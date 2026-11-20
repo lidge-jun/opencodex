@@ -350,10 +350,10 @@ async function readCallerMainUsage(
       : data;
     observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), dispatch.writer, writerGeneration);
     const quota = parseUsageQuota(usage);
-    if (!quota) return false;
     const policyQuota = parseMainPolicyUsageQuota(usage);
     setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, policyQuota,
-      undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null);
+      undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null, { data: usage });
+    if (!quota) return false;
     publishQuotaDispatch(sequence);
     usable = true;
     return hasMainUsageObservation(policyQuota);
