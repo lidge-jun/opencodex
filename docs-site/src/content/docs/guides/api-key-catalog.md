@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 112 built-in presets: 90 key-based, 18 OAuth, three local, and one default
+opencodex ships 113 built-in presets: 91 key-based, 18 OAuth, three local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -104,6 +104,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | AI Stupid Level | `https://aistupidlevel.info/v1` |
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
+| WorldRouter | `https://inference-api.worldrouter.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -254,6 +255,17 @@ with zero data retention. `glm-5.3` and `glm-5.3-fast` are text only, so images 
 vision sidecar. `reasoning_effort` is sent as `low`, `medium` or `high`; higher levels are sent as
 `high`. AbliteratedLLM's [terms](https://abliteratedllm.dev/terms) and
 [privacy policy](https://abliteratedllm.dev/privacy) apply to requests sent to this service.
+
+**WorldRouter** is a pay-per-token API gateway for Claude, GPT, Gemini, DeepSeek, Kimi and GLM models
+behind one key. Create an [API key](https://www.worldrouter.ai/dashboard/api-keys), then select
+**WorldRouter** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add worldrouter`, and give it the key directly or as the reference
+`${WORLDROUTER_API_KEY}`. The preset sends every client through Chat Completions at
+`https://inference-api.worldrouter.ai/v1`. `GET /v1/models` needs the key, so live discovery lists
+the models your key can call and the same request validates the key. Model ids are unprefixed;
+`claude-sonnet-5-5` is the default, and the catalog with context windows and prices is at
+[worldrouter.ai/models](https://www.worldrouter.ai/models). `deepseek-v4-flash` is text only, so
+images for it go to the vision sidecar.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

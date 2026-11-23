@@ -1466,6 +1466,36 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     reasoningEfforts: ["low", "medium", "high"],
     note: "Pay-per-token API for abliterated (refusal-removed) and stock open-weight models, prepaid in USD by card or crypto. Create an API key at abliteratedllm.dev/dashboard/keys. glm-5.3-flash-abliterated is the default. On 2026-11-15 the public model list showed 15 models: glm-5.3-flash-abliterated, the only abliterated one, and 14 labelled Stock model, the vendors' original weights. None was labelled Official DeepSeek API, the privacy policy's label for requests forwarded to DeepSeek's own API; the listed models, the DeepSeek ones included, run on Fireworks AI with zero data retention. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
   },
+  {
+    // WorldRouter. Contract checked 2026-11-23: https://www.worldrouter.ai/docs/quickstart and
+    // https://www.worldrouter.ai/docs/api. GET /v1/models is key-gated (401 without a valid key)
+    // and lists unprefixed ids, so live discovery is on and the model list validates a key. The
+    // service also serves Responses and Anthropic Messages, but the preset sends every client
+    // through Chat Completions, where tool calls, JSON-schema output and streaming were checked
+    // live on claude-sonnet-5-5, gemini-4-neon and deepseek-v4-flash. Windows are the models
+    // page's context column (1M for every seeded id). deepseek-v4-flash returns no content for
+    // image parts, so it is seeded as text only. The env reference derived from the id is
+    // ${WORLDROUTER_API_KEY}.
+    id: "worldrouter",
+    label: "WorldRouter",
+    adapter: "openai-chat",
+    baseUrl: "https://inference-api.worldrouter.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://www.worldrouter.ai/dashboard/api-keys",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "claude-sonnet-5-5",
+    models: ["claude-sonnet-5-5", "claude-opus-5-5", "gpt-5.4", "gemini-4-neon", "deepseek-v4-flash"],
+    modelContextWindows: {
+      "claude-sonnet-5-5": 1_000_000, "claude-opus-5-5": 1_000_000, "gpt-5.4": 1_000_000,
+      "gemini-4-neon": 1_000_000, "deepseek-v4-flash": 1_000_000,
+    },
+    modelInputModalities: {
+      "claude-sonnet-5-5": ["text", "image"], "claude-opus-5-5": ["text", "image"], "gpt-5.4": ["text", "image"],
+      "gemini-4-neon": ["text", "image"], "deepseek-v4-flash": ["text"],
+    },
+    note: "Pay-per-token API gateway for Claude, GPT, Gemini, DeepSeek, Kimi and GLM models behind one key. Create an API key at worldrouter.ai/dashboard/api-keys. Live discovery lists the models your key can call; claude-sonnet-5-5 is the default. Chat Completions only.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
