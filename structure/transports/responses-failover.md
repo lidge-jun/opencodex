@@ -287,7 +287,7 @@ changing tool choice invalidates message cache only. Client-only summaries keep 
 empty summaries and abnormal completions before delivery;
 only successful prose reaches the single synthetic compaction item. Truncated completions retain the existing incomplete outcome.
 Signed progress is not summary prose.
-`tests/responses/responses-anthropic-compaction-prefix.test.ts` covers the prefix and both delivery modes; image handling follows the [image-context recovery contract](../providers/anthropic-cache-lifecycle.md).
+`tests/responses/responses-anthropic-compaction-prefix.test.ts` covers the prefix and both delivery modes; image handling follows the [image-context recovery contract](../providers/anthropic-cache-lifecycle.md). Routed Vertex summaries use the same guard before streaming and buffered delivery: non-whitespace assistant text is required, tool calls and thought events are discarded (including alongside valid prose), and a completed turn without prose fails with `compaction_invalid_summary` without publishing replacement history or sending another generation (`tests/responses/responses-vertex-compaction.test.ts` covers both delivery modes and V1 HTTP handoff).
 
 `src/server/responses/compaction-routing.ts` applies `compactionRouting` before model routing in
 both `request-prepare.ts` and `compact.ts`. It requires explicit `request_kind: "compaction"` in
