@@ -1,7 +1,7 @@
 import { getEffectiveCodexAutoSwitchThreshold } from "../account-auto-switch";
-import { codexAccountUsesCreditsAfterLimit, isCodexAccountHeldForCredits } from "../account-credit-use";
+import { codexAccountUsesCreditsAfterLimit, isCodexAccountHeldForCredits, isCodexUsageLimitReached } from "../account-credit-use";
 import { isCodexAccountPaused } from "../account-pause";
-import { pinnedCodexAccountId } from "../account-priority";
+import { codexAccountPriorityFailbackEnabled, CODEX_PRIORITY_FAILBACK_REFRESH_MS, pinnedCodexAccountId } from "../account-priority";
 import { codexSelectionPriorityLookup } from "../account-preservation";
 import { isSelectableCodexPoolAccount } from "../account-id";
 import { isAccountNeedsReauth } from "../account-runtime-state";
@@ -34,7 +34,7 @@ import {
 } from "./health-store";
 import { bindThreadAffinity, type CodexAffinityReason } from "./thread-affinity";
 import { resetNearWeightOf } from "../../routing/machine-weighted-routing";
-import { codexQuotaUsageObservedAt } from "../quota-observation-freshness";
+import { codexQuotaHasFreshUsage, codexQuotaUsageObservedAt } from "../quota-observation-freshness";
 import {
   getEffectiveActiveCodexAccountId,
   manualPreferenceBlocks,
@@ -207,6 +207,18 @@ export function withoutModelDeniedAccounts(
   return remaining.length > 0 ? remaining : ids;
 }
 
+/** In an already eligible list, a confirmed full window means serving requires credits. */
+export function codexPoolAccountNeedsCredits(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  selectionOptions?: CodexAccountUsabilityOptions,
+): boolean {
+  return config.codexPool?.creditsLast === true && isCodexUsageLimitReached(
+    getAccountQuota(accountId), getPoolAccountPlanForSelection(config, accountId, selectionOptions), now,
+  );
+}
+
 export function getEligiblePoolAccounts(
   config: OcxConfig,
   excludeId?: string,
@@ -214,6 +226,7 @@ export function getEligiblePoolAccounts(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
   skipFailoverReadyCandidates = false,
+  includedOnly = false,
 ): readonly string[] {
   const excludedPlans = excludedCodexPoolPlanKeys(config);
   const ids = (config.codexAccounts ?? [])
@@ -262,8 +275,14 @@ export function getEligiblePoolAccounts(
   const pinned = pinnedCodexAccountId(config);
   const ranks = selectionOptions?.daybreakAccountRanks;
   const ranked = ranks && ids.length > 1 ? newestDaybreakAccounts(ids, ranks, pinned) : ids;
+  let candidates = withoutModelDeniedAccounts(ranked, selectionOptions?.deniedModelAccountIds, pinned);
+  if (config.codexPool?.creditsLast === true && (includedOnly || pinned === undefined
+    || !candidates.includes(pinned) || !hasCodexQuotaHeadroom(config, pinned, selectionOptions, now))) {
+    const included = candidates.filter(id => !codexPoolAccountNeedsCredits(config, id, now, selectionOptions));
+    if (includedOnly || included.length > 0) candidates = included;
+  }
   return selectPriorityTier(
-    withoutModelDeniedAccounts(ranked, selectionOptions?.deniedModelAccountIds, pinned),
+    candidates,
     codexSelectionPriorityLookup(config),
     id => hasCodexQuotaHeadroom(config, id, selectionOptions, now),
     pinned,
@@ -665,6 +684,7 @@ export function pickLowerUsageAccount(
     quotaScope,
     selectionOptions,
     skipFailoverReadyCandidates,
+    !codexPoolAccountNeedsCredits(config, active, now, selectionOptions),
   )) {
     const usage = computeCodexUsageScore(
       getAccountQuota(id),
@@ -855,6 +875,10 @@ export function pickPriorityPreemption(
     && eligible.includes(pinned)
     && hasCodexQuotaHeadroom(config, pinned, selectionOptions, now)
   ) return null;
+  const activeNeedsCredits = codexPoolAccountNeedsCredits(config, active, now, selectionOptions);
+  const tierNeedsCredits = codexPoolAccountNeedsCredits(config, eligible[0]!, now, selectionOptions);
+  if (activeNeedsCredits && !tierNeedsCredits) return pickLowestUsageAmong(config, eligible, selectionOptions, now);
+  if (!activeNeedsCredits && tierNeedsCredits) return null;
   const priorityOf = codexSelectionPriorityLookup(config);
   if (priorityOf(eligible[0]!) <= priorityOf(active)) return null;
   // Members without headroom are in the tier only because a sibling has some;
@@ -865,6 +889,60 @@ export function pickPriorityPreemption(
     selectionOptions,
     now,
   );
+}
+
+/** The opt-in may preempt priority, never eligibility, a quota refusal or a manual pin. */
+export function pickAffinityPriorityFailback(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+): string | null {
+  if (!codexAccountPriorityFailbackEnabled(config, accountId)
+    || accountPoolStrategyForScope(config, quotaScope) !== "quota") return null;
+  if (!pickPriorityPreemption(config, accountId, now, quotaScope, selectionOptions)) return null;
+  // The selected tier can contain a stale cooler account beside a fresh one.
+  // Check every member before the lowest-usage picker sees it.
+  const candidates = getEligiblePoolAccounts(config, undefined, now, quotaScope, selectionOptions).filter(id => {
+    if (!hasCodexQuotaHeadroom(config, id, selectionOptions, now)
+      || hasUnrecoveredCodexQuotaRefusal(id, quotaScope)
+      || shouldFailover(config, id, now)) return false;
+    const quota = getAccountQuota(id);
+    const plan = getPoolAccountPlanForSelection(config, id, selectionOptions);
+    // Retained bars alone are not a reason to discard a healthy conversation's cache.
+    if (!quota || !codexQuotaHasFreshUsage(quota, plan, now, CODEX_PRIORITY_FAILBACK_REFRESH_MS)
+      || !Number.isFinite(quota.updatedAt)
+      || now - quota.updatedAt >= CODEX_PRIORITY_FAILBACK_REFRESH_MS
+      || (quota.shortObservedAt !== undefined
+        && now - quota.shortObservedAt >= CODEX_PRIORITY_FAILBACK_REFRESH_MS)) return false;
+    const usage = computeCodexUsageScore(quota, plan, now, codexAccountUsesCreditsAfterLimit(config, id));
+    const threshold = getEffectiveCodexAutoSwitchThreshold(config, id);
+    return !isUnknownUsage(usage) && usage < 100 && (threshold <= 0 || usage < threshold);
+  });
+  return pickLowestUsageAmong(config, candidates, selectionOptions, now);
+}
+
+/** Billing preference outranks cache affinity, but not an explicit selection or file ownership. */
+export function pickIncludedUsageReplacement(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+): string | null {
+  if (!codexPoolAccountNeedsCredits(config, accountId, now, selectionOptions)
+    || selectionOptions?.retainAccountForUploadedFiles
+    || selectionOptions?.explicitAccountSelector
+    || (pinnedCodexAccountId(config) === accountId
+      && hasCodexQuotaHeadroom(config, accountId, selectionOptions, now))) return null;
+  const ranks = selectionOptions?.daybreakAccountRanks;
+  const activeRank = ranks?.get(accountId) ?? Infinity;
+  const candidates = getEligiblePoolAccounts(config, accountId, now, quotaScope, selectionOptions, true, true)
+    .filter(id => !selectionOptions?.deniedModelAccountIds?.has(id)
+      && !hasUnrecoveredCodexQuotaRefusal(id, quotaScope)
+      && (ranks?.get(id) ?? Infinity) <= activeRank);
+  return pickLowestUsageAmong(config, candidates, selectionOptions, now);
 }
 
 export function applyQuotaAutoSwitch(

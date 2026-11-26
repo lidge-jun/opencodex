@@ -1,13 +1,12 @@
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { clearIdleWindowSteering, pickIdleWindowAccount } from "./routing/idle-window";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
-import { codexQuotaHasFreshUsage } from "./quota-observation-freshness";
 import { saveConfigPreservingClaudeCode } from "../config";
 import { isCodexAccountGenerationLive, registerCodexRefreshGenerationHandoff } from "./account-store";
 import { handOffThreadAffinityGeneration } from "./routing/thread-affinity";
 import { codexAccountLogLabel } from "./account-label";
 import { isCodexAccountPaused } from "./account-pause";
-import { clearCodexAccountPin, pinnedCodexAccountId, codexAccountPriorityFailbackEnabled, CODEX_PRIORITY_FAILBACK_REFRESH_MS } from "./account-priority";
+import { clearCodexAccountPin, pinnedCodexAccountId } from "./account-priority";
 import { isCodexAccountUsable, type CodexAccountUsabilityOptions } from "./account-usability";
 import { markAccountNeedsReauth } from "./account-runtime-state";
 import { codexAccountPinDrainReason } from "./routing/pin-drain";
@@ -103,6 +102,7 @@ import {
   applyFailureFailover,
   applyQuotaAutoSwitch,
   codexAccountBlockReason,
+  codexPoolAccountNeedsCredits,
   getEligiblePoolAccounts,
   getPoolAccountPlanForSelection,
   hasCodexQuotaHeadroom,
@@ -111,7 +111,9 @@ import {
   isCodexAccountSelectable,
   isHealthySharedCodexSelection,
   isUnknownUsage,
+  pickAffinityPriorityFailback,
   pickAlternateCodexAccount,
+  pickIncludedUsageReplacement,
   pickLowerUsageAccount,
   pickLowestUsageAmong,
   pickLowestUsageCodexAccount,
@@ -352,6 +354,7 @@ function transientDetourAccount(
     && !hasUnrecoveredCodexQuotaRefusal(held, quotaScope)
     && !shouldFailover(config, held, now)
     && !isCodexAccountSoftAvoided(held, now)
+    && !pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions)
   ) {
     return held;
   }
@@ -402,6 +405,7 @@ function lineageServingAccountId(
       && !hasUnrecoveredCodexQuotaRefusal(serving, quotaScope)
       && !shouldFailover(config, serving, now)
       && !isCodexAccountSoftAvoided(serving, now)
+      && !pickIncludedUsageReplacement(config, serving, now, quotaScope, selectionOptions)
     ? serving
     : null;
 }
@@ -508,38 +512,6 @@ export function resolveCodexAccountForThread(
   return resolution.status === "selected" ? resolution.accountId : null;
 }
 
-/** The opt-in may preempt priority, never eligibility, a quota refusal or a manual pin. */
-function pickAffinityPriorityFailback(
-  config: OcxConfig,
-  accountId: string,
-  now: number,
-  quotaScope?: CodexQuotaScope,
-  selectionOptions?: CodexAccountUsabilityOptions,
-): string | null {
-  if (!codexAccountPriorityFailbackEnabled(config, accountId)
-    || accountPoolStrategyForScope(config, quotaScope) !== "quota") return null;
-  if (!pickPriorityPreemption(config, accountId, now, quotaScope, selectionOptions)) return null;
-  // The selected tier can contain a stale cooler account beside a fresh one.
-  // Check every member before the lowest-usage picker sees it.
-  const candidates = getEligiblePoolAccounts(config, undefined, now, quotaScope, selectionOptions).filter(id => {
-    if (!hasCodexQuotaHeadroom(config, id, selectionOptions, now)
-      || hasUnrecoveredCodexQuotaRefusal(id, quotaScope)
-      || shouldFailover(config, id, now)) return false;
-    const quota = getAccountQuota(id);
-    const plan = getPoolAccountPlanForSelection(config, id, selectionOptions);
-    // Retained bars alone are not a reason to discard a healthy conversation's cache.
-    if (!quota || !codexQuotaHasFreshUsage(quota, plan, now, CODEX_PRIORITY_FAILBACK_REFRESH_MS)
-      || !Number.isFinite(quota.updatedAt)
-      || now - quota.updatedAt >= CODEX_PRIORITY_FAILBACK_REFRESH_MS
-      || (quota.shortObservedAt !== undefined
-        && now - quota.shortObservedAt >= CODEX_PRIORITY_FAILBACK_REFRESH_MS)) return false;
-    const usage = computeCodexUsageScore(quota, plan, now, codexAccountUsesCreditsAfterLimit(config, id));
-    const threshold = getEffectiveCodexAutoSwitchThreshold(config, id);
-    return !isUnknownUsage(usage) && usage < 100 && (threshold <= 0 || usage < threshold);
-  });
-  return pickLowestUsageAmong(config, candidates, selectionOptions, now);
-}
-
 function previewReusableAffinityAccount(
   entry: ThreadAffinityEntry | undefined,
   config: OcxConfig,
@@ -573,6 +545,8 @@ function previewReusableAffinityAccount(
     }
     return null;
   }
+  const included = pickIncludedUsageReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+  if (included) return included;
   if (accountPoolStrategyForScope(config, quotaScope) === "reset-first") {
     return resetFirstAffinityReplacement(entry, config, now, quotaScope, selectionOptions) ?? entry.accountId;
   }
@@ -618,7 +592,8 @@ function resetFirstAffinityReplacement(
   if (threshold <= 0) return null;
   const usage = computeCodexUsageScore(getAccountQuota(entry.accountId), getPoolAccountPlanForSelection(config, entry.accountId, selectionOptions), now, codexAccountUsesCreditsAfterLimit(config, entry.accountId));
   if (!mayRebindAffinityForQuota(config, entry.accountId, usage, threshold, selectionOptions)) return null;
-  const candidates = getEligiblePoolAccounts(config, entry.accountId, now, quotaScope, selectionOptions, true)
+  const candidates = getEligiblePoolAccounts(config, entry.accountId, now, quotaScope, selectionOptions, true,
+    !codexPoolAccountNeedsCredits(config, entry.accountId, now, selectionOptions))
     // Headroom alone answers true for an UNMEASURED account, which is the right default for an
     // unbound request and the wrong bet for a bound one. The quota strategy already excludes
     // those through the strictly-cooler compare; reset ordering has no such compare, so it has
@@ -672,6 +647,7 @@ function pickCacheSafeQuotaReplacement(
     quotaScope,
     selectionOptions,
     true,
+    !codexPoolAccountNeedsCredits(config, boundAccountId, now, selectionOptions),
   ).filter(id => hasCodexQuotaHeadroom(config, id, selectionOptions, now));
   const best = pickLowestUsageAmong(config, candidates, selectionOptions, now);
   if (best === null || best === boundAccountId) return null;
@@ -694,6 +670,8 @@ function reevaluateAffinityQuota(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): string | null {
+  const included = pickIncludedUsageReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+  if (included) return included;
   const strategy = accountPoolStrategyForScope(config, quotaScope);
   if (strategy === "reset-first") {
     const replacement = resetFirstAffinityReplacement(entry, config, now, quotaScope, selectionOptions);
@@ -1045,6 +1023,7 @@ export function resolveCodexAccountForThreadDetailed(
         && !hasUnrecoveredCodexQuotaRefusal(expiredDetour, quotaScope)
         && !shouldFailover(config, expiredDetour, now)
         && !isCodexAccountSoftAvoided(expiredDetour, now)
+        && !pickIncludedUsageReplacement(config, expiredDetour, now, quotaScope, selectionOptions)
       ) {
         if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(expiredDetour, selectionOptions)) {
           promoteActiveCodexAccount(config, expiredDetour);
