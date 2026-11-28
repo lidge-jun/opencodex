@@ -238,6 +238,48 @@ describe("LanguageProvider async race and error handling", () => {
     expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.en["nav.providers"]);
   });
 
+  test("keeps displayed locale, catalog, and documentElement.lang consistent while loading an uncached locale", async () => {
+    const jaGate = deferred<Catalog>();
+    setLocaleLoaderOverrideForTest(locale => {
+      if (locale === "ja") return jaGate.promise;
+      return Promise.resolve(DICTS[locale]);
+    });
+
+    const host = await mountHarness();
+    await act(async () => {
+      switchLocale("de");
+      await Promise.resolve();
+    });
+    expect(host.querySelector("[data-locale]")?.textContent).toBe("de");
+    expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.de["nav.providers"]);
+    expect(win.document.documentElement.lang).toBe("de");
+
+    // Start loading uncached Japanese — displayed locale, copy, and <html lang> must all stay German until settled.
+    await act(async () => {
+      switchLocale("ja");
+    });
+    expect(host.querySelector("[data-locale]")?.textContent).toBe("de");
+    expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.de["nav.providers"]);
+    expect(win.document.documentElement.lang).toBe("de");
+
+    // Commit locale, catalog, and <html lang> together once Japanese finishes loading.
+    await act(async () => {
+      jaGate.resolve(DICTS.ja);
+      await jaGate.promise;
+    });
+    expect(host.querySelector("[data-locale]")?.textContent).toBe("ja");
+    expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.ja["nav.providers"]);
+    expect(win.document.documentElement.lang).toBe("ja");
+
+    // Switching back to already-cached German happens immediately without waiting for async resolution.
+    await act(async () => {
+      switchLocale("de");
+    });
+    expect(host.querySelector("[data-locale]")?.textContent).toBe("de");
+    expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.de["nav.providers"]);
+    expect(win.document.documentElement.lang).toBe("de");
+  });
+
   test("falls back cleanly to English when dynamic import fails without crashing", async () => {
     let shouldFail = true;
     setLocaleLoaderOverrideForTest(async locale => {
@@ -253,15 +295,17 @@ describe("LanguageProvider async race and error handling", () => {
       await Promise.resolve();
     });
     expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.fr["nav.providers"]);
+    expect(win.document.documentElement.lang).toBe("fr");
 
     shouldFail = true;
     await act(async () => {
       switchLocale("ja");
       await Promise.resolve();
     });
-    expect(host.querySelector("[data-locale]")?.textContent).toBe("ja");
+    expect(host.querySelector("[data-locale]")?.textContent).toBe("en");
     expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.en["nav.providers"]);
     expect(host.querySelector("[data-lab]")?.textContent).toBe(DICTS.en["lab.title"]);
+    expect(win.document.documentElement.lang).toBe("en");
   });
 
   test("re-selecting the same locale after a failed load retries and applies the recovered catalog", async () => {
@@ -281,10 +325,11 @@ describe("LanguageProvider async race and error handling", () => {
       await Promise.resolve();
     });
     expect(jaCalls).toBe(1);
-    expect(host.querySelector("[data-locale]")?.textContent).toBe("ja");
+    expect(host.querySelector("[data-locale]")?.textContent).toBe("en");
     expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.en["nav.providers"]);
+    expect(win.document.documentElement.lang).toBe("en");
 
-    // Network recovers; selecting the already-active failed locale again must retry and apply Japanese.
+    // Network recovers; selecting the failed locale again must retry and apply Japanese.
     shouldFail = false;
     await act(async () => {
       switchLocale("ja");
@@ -294,6 +339,7 @@ describe("LanguageProvider async race and error handling", () => {
     expect(host.querySelector("[data-locale]")?.textContent).toBe("ja");
     expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.ja["nav.providers"]);
     expect(host.querySelector("[data-lab]")?.textContent).toBe(DICTS.ja["lab.title"]);
+    expect(win.document.documentElement.lang).toBe("ja");
   });
 
   test("createBootScreen awaits parallel locale load before first mount with stable t identity", async () => {
