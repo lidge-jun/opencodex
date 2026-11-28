@@ -853,6 +853,12 @@ dashboard or `custom` in `ocx init` and enter the base URL. See the
 [Configuration reference](/reference/configuration/) for every provider field
 (`headers`, `noReasoningModels`, `noVisionModels`, `models`, …).
 
+JembatanAI appears in the free-provider directory under `signup-credit` for its
+[one-time trial per Telegram account](https://jembatanai.com/en/pricing.html).
+To configure it manually, use the base URL and model ID from the
+[JembatanAI API guide](https://jembatanai.com/en/docs.html) with a key that
+[permits gateway use](https://jembatanai.com/en/terms.html).
+
 For Claude models reached through the translated Chat adapter, opencodex flattens tool-schema root
 `oneOf`, `anyOf`, and `allOf` into an object. This uses the actual upstream model id whose final
 slash-separated segment starts with `claude-` (case-insensitive), not every model on the gateway.

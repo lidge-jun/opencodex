@@ -506,6 +506,12 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 
 Si un proveedor habla Chat Completions, el adaptador `openai-chat` lo maneja: elija **Personalizado** en el tablero de instrumentos o `custom` en `ocx init` e ingrese la URL base. Ver el [Referencia de configuración](/es/reference/configuration/) para cada campo de proveedor (`headers`, `noReasoningModels`, `noVisionModels`, `models`,...).
 
+JembatanAI figura en la categoría `signup-credit` del directorio por su
+[prueba gratuita, disponible una vez por cuenta de Telegram](https://jembatanai.com/en/pricing.html).
+Para configurarlo manualmente, consulta la URL base y el identificador del modelo en la
+[guía de JembatanAI](https://jembatanai.com/en/docs.html) y usa una clave que
+[permita el uso de pasarelas](https://jembatanai.com/en/terms.html).
+
 <a id="approval-reviewer-per-provider"></a>
 
 ## Revisor de aprobación por proveedor
