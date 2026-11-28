@@ -1,25 +1,46 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { I18nContext, LOCALES, detectInitial, interpolate, setActiveLocale, useI18n, type Locale, type TFn, type TKey, type Vars } from "./shared";
-import { EN_CATALOG, getCatalogOrFallback, getLoadedCatalog, loadLocaleCatalog, type Catalog } from "./loader";
+import { EN_CATALOG, getLoadedCatalog, loadLocaleCatalog, type Catalog } from "./loader";
+
+interface DisplayedLocaleState {
+  locale: Locale;
+  catalog: Catalog;
+}
+
+function initialDisplayedState(requested: Locale): DisplayedLocaleState {
+  const cached = getLoadedCatalog(requested);
+  if (cached) {
+    return { locale: requested, catalog: cached };
+  }
+  return { locale: "en", catalog: EN_CATALOG };
+}
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    const initial = detectInitial();
-    setActiveLocale(initial);
+  const [requestedLocale, setRequestedLocale] = useState<Locale>(() => detectInitial());
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [displayed, setDisplayed] = useState<DisplayedLocaleState>(() => {
+    const initial = initialDisplayedState(requestedLocale);
+    setActiveLocale(initial.locale);
     return initial;
   });
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [catalog, setCatalog] = useState<Catalog>(() => getCatalogOrFallback(locale));
   const requestSeqRef = useRef(0);
   const pendingLoadRef = useRef<{ locale: Locale; promise: Promise<Catalog> } | null>(null);
 
+  const commitDisplayed = useCallback((nextLocale: Locale, nextCatalog: Catalog) => {
+    setActiveLocale(nextLocale);
+    setDisplayed(prev =>
+      prev.locale === nextLocale && prev.catalog === nextCatalog
+        ? prev
+        : { locale: nextLocale, catalog: nextCatalog },
+    );
+  }, []);
+
   const setLocale = useCallback((next: Locale) => {
-    setActiveLocale(next);
-    setLocaleState(next);
+    setRequestedLocale(next);
     const cached = getLoadedCatalog(next);
     if (cached) {
       pendingLoadRef.current = null;
-      setCatalog(cached);
+      commitDisplayed(next, cached);
     } else {
       // Bump attempt counter so re-selecting a previously failed locale re-runs the effect
       // and applies the recovered catalog once it resolves.
@@ -30,46 +51,55 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       void promise.catch(() => {});
       pendingLoadRef.current = { locale: next, promise };
     }
-  }, []);
+  }, [commitDisplayed]);
 
   useEffect(() => {
-    const meta = LOCALES.find(l => l.code === locale) ?? LOCALES[0];
+    setActiveLocale(displayed.locale);
+    const meta = LOCALES.find(l => l.code === displayed.locale) ?? LOCALES[0];
     document.documentElement.lang = meta.htmlLang;
-    try { localStorage.setItem("ocx-lang", locale); } catch { /* ignore */ }
+  }, [displayed.locale]);
+
+  useEffect(() => {
+    try { localStorage.setItem("ocx-lang", requestedLocale); } catch { /* ignore */ }
 
     const seq = ++requestSeqRef.current;
     const pending = pendingLoadRef.current;
     pendingLoadRef.current = null;
-    const cached = getLoadedCatalog(locale);
+    const cached = getLoadedCatalog(requestedLocale);
     if (cached) {
-      setCatalog(cached);
+      commitDisplayed(requestedLocale, cached);
       return;
     }
 
     let cancelled = false;
-    const promise = pending && pending.locale === locale ? pending.promise : loadLocaleCatalog(locale);
+    const promise = pending && pending.locale === requestedLocale
+      ? pending.promise
+      : loadLocaleCatalog(requestedLocale);
     void promise.then(
       loaded => {
         if (!cancelled && requestSeqRef.current === seq) {
-          setCatalog(loaded);
+          commitDisplayed(requestedLocale, loaded);
         }
       },
       () => {
         if (!cancelled && requestSeqRef.current === seq) {
-          setCatalog(EN_CATALOG);
+          commitDisplayed("en", EN_CATALOG);
         }
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [locale, loadAttempt]);
+  }, [requestedLocale, loadAttempt, commitDisplayed]);
 
   const t: TFn = useCallback(
-    (key, vars) => interpolate(catalog[key] ?? EN_CATALOG[key] ?? key, vars),
-    [catalog],
+    (key, vars) => interpolate(displayed.catalog[key] ?? EN_CATALOG[key] ?? key, vars),
+    [displayed.catalog],
   );
-  const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
+  const value = useMemo(
+    () => ({ locale: displayed.locale, setLocale, t }),
+    [displayed.locale, setLocale, t],
+  );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
