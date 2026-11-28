@@ -1281,6 +1281,7 @@
   "gpt62-provider-rows.test.ts": "providers",
   "aistupidlevel-provider.test.ts": "providers",
   "cheapaimodel-provider.test.ts": "providers",
+  "jembatanai-provider.test.ts": "providers",
   "abliteratedllm-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
   "tokenlab-provider.test.ts": "providers", "optional-shutdown-hooks.test.ts": "lib",
