@@ -382,10 +382,12 @@ async function handleChatCompletionsWithBudget(
       return admissionModelDeniedResponse(err);
     }
     if (err instanceof ModelDeniedError) {
-      // Operator policy, not a credential or a typo: 403 with its own wire type.
-      projectModelDeniedLog(err, logCtx);
+      // Operator policy, not a credential or a typo: 403 with its own wire type. `requestedModel`
+      // is read before the `--fast`/effort-row rewrite above, so the refusal echoes the selector
+      // the caller actually sent rather than the synthetic row's base id.
+      const denial = projectModelDeniedLog(err, logCtx, requestedModel);
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
-      return modelDeniedResponse(err);
+      return modelDeniedResponse(denial);
     }
     if (err instanceof UnknownRoutingPolicyError) {
       logCtx.requestedModel = requestedModel;
