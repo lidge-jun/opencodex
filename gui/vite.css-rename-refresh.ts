@@ -51,11 +51,12 @@ export function refreshReplacedDashboardCss(): Plugin {
 
       // FSEvents reports the real target of a symlinked CSS file, which lives outside `src`.
       // Map it back to the logical module Vite loaded so the suppressed rename is not dropped.
+      // `@import`-only CSS is a file-only node, absent from `idToModuleMap`, so scan the file map.
       const logicalImported = (file: string): string | undefined => {
         if (file.startsWith(src)) return undefined
-        for (const module of graph.idToModuleMap.values()) {
-          const loaded = module.file && normalizePath(module.file)
-          if (!loaded || !loaded.startsWith(src) || !loaded.endsWith('.css')) continue
+        for (const key of graph.fileToModulesMap.keys()) {
+          const loaded = normalizePath(key)
+          if (!loaded.startsWith(src) || !loaded.endsWith('.css')) continue
           try {
             if (normalizePath(realpathSync(loaded)) === file) return loaded
           } catch {
