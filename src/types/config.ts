@@ -981,6 +981,17 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * Unset or omitted by default.
    */
   blockedModelRedirects?: Record<string, string>;
+  /**
+   * Hard denylist of resolved destinations this proxy refuses to route.
+   *
+   * Evaluated after `blockedModelRedirects`, at the point a route becomes concrete, so an
+   * alias, combo child, policy candidate, sub-agent fallback, compact/helper call and a
+   * hand-written `provider/model` selector are all refused with one stable 403.
+   * `disabledModels` is presentation (what the catalog shows); this is permission (what the
+   * proxy will run). Entries take `provider/model`, the Codex-facing one-slash slug, or a
+   * bare native id. Unset or empty by default.
+   */
+  deniedModels?: string[];
   /** Multi-agent surface override; mode selection and consent follow MultiAgentMode. */
   multiAgentMode?: MultiAgentMode;
   /**

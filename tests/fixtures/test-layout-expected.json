@@ -915,7 +915,7 @@
   "desktop-remote-store.test.ts": "clients", "desktop-runtime-identity.test.ts": "clients",
   "desktop-start-at-login-default.test.ts": "clients", "desktop-startup-surface.test.ts": "clients", "desktop-telemetry-installer.test.ts": "clients",
   "desktop-update-surface.test.ts": "clients", "desktop-tray-availability.test.ts": "clients",
-  "desktop-widget-entry.test.ts": "clients", "destination-policy-resolved.test.ts": "routing",
+  "desktop-widget-entry.test.ts": "clients", "denied-models.test.ts": "routing", "destination-policy-resolved.test.ts": "routing",
   "devin-adapter-reset-wait.test.ts": "providers", "devin-adapter.test.ts": "providers",
   "devin-chat-wire-fixes.test.ts": "providers", "devin-cli-authmode-migration.test.ts": "providers",
   "devin-effort-ladder.test.ts": "providers", "devin-family-resolution.test.ts": "providers",

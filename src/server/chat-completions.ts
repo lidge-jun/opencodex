@@ -54,6 +54,7 @@ import {
 } from "../lib/upstream-retry";
 import { estimateTokens } from "../lib/token-estimate";
 import { AnthropicSecondaryInstanceUnavailableError, captureRouteStaticPolicy, NoEligiblePolicyCandidateError, UnknownRoutingPolicyError, routeModel } from "../router";
+import { modelDeniedResponse, ModelDeniedError, projectModelDeniedLog } from "../lib/denied-models";
 import { evidenceFromBody } from "../routing/request-evidence";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
 import { resolveOpenCodeGoTransport } from "../providers/opencode-go-transport";
@@ -379,6 +380,12 @@ async function handleChatCompletionsWithBudget(
       projectAdmissionModelDeniedLog(err, logCtx);
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
       return admissionModelDeniedResponse(err);
+    }
+    if (err instanceof ModelDeniedError) {
+      // Operator policy, not a credential or a typo: 403 with its own wire type.
+      projectModelDeniedLog(err, logCtx);
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
+      return modelDeniedResponse(err);
     }
     if (err instanceof UnknownRoutingPolicyError) {
       logCtx.requestedModel = requestedModel;

@@ -894,7 +894,7 @@
     "optional-desktop-upstream.test.ts": "lib",
     "opaque-proxy-tunnel.test.ts": "lib",
     "opaque-proxy-tunnel-protocol.test.ts": "lib",
-    "destination-policy-resolved.test.ts": "routing",
+    "denied-models.test.ts": "routing", "destination-policy-resolved.test.ts": "routing",
     "devin-adapter-reset-wait.test.ts": "providers",
     "devin-adapter.test.ts": "providers",
     "devin-chat-wire-fixes.test.ts": "providers",
