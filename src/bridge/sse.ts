@@ -109,6 +109,8 @@ export function bridgeToResponsesSSE(
     /** One-shot: first non-empty text/thinking/raw-reasoning/tool-input delta observed. */
     onFirstOutput?: () => void;
     onTerminal?: (status: ResponsesTerminalStatus) => void;
+    /** Observe immediately after enqueue; implementations must not retain the payload. */
+    onRelayedFrame?: (name: string, data: Record<string, unknown>) => void;
     onCompletedResponse?: (response: Record<string, unknown>, providerState?: OcxProviderContinuationState) => void;
     /**
      * Raw adapter-reported usage at the terminal event, BEFORE wire normalization.
@@ -338,6 +340,9 @@ export function bridgeToResponsesSSE(
           // total equal the adapter total by construction -- erasing the one discrepancy these
           // counters exist to expose (#3983).
           delivery?.noteRelayedEvent(classifyRelayedResponseEvent(name, data));
+          if (options?.onRelayedFrame) {
+            try { options.onRelayedFrame(name, data); } catch { /* diagnostics cannot change delivery */ }
+          }
         } catch (error) {
           if (isTranslatorBudgetExceededError(error)) {
             terminateForTranslatorOverflow?.(error);

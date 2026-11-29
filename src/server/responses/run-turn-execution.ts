@@ -1,3 +1,4 @@
+import { cursorToolTraceForRequest, observeCursorTraceRelay, observeCursorTraceSse } from "../../adapters/cursor/tool-trace";
 import { expandInferenceSearchSendBudget } from "../inference/context";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { mapSpendLedgerStorageError } from "./spend-storage-error";
@@ -247,6 +248,9 @@ export async function executeResponsesRunTurn(
       runTurnWebSearchIterationLimit(wsPlan.maxSearches) * iterationSendLimit);
   }
 
+    const cursorToolTrace = !wsPlan && !routedCompaction && !options.comboAttempt && !options.internalDecisionCall
+      && !options.inboundTransport && !options.internalSidecarCall
+      && inboundWire === "responses" && transportState.runTurnAdapter.name === "cursor" ? cursorToolTraceForRequest(req) : undefined;
     const runTurnAbort = new AbortController();
     const cleanupRequestAbort = linkAbortSignal(runTurnAbort, req.signal);
     const cleanupOptionAbort = linkAbortSignal(runTurnAbort, options.abortSignal);
@@ -380,6 +384,7 @@ export async function executeResponsesRunTurn(
           {
             headers: requestState.selectedForwardHeaders,
             inboundTransport: options.inboundTransport,
+            ...(cursorToolTrace && transportState.runTurnAdapter.name === "cursor" ? { cursorToolTrace } : {}),
             agyAcpUnattendedHttpTurn: options.agyAcpUnattendedHttpTurn,
             abortSignal: producerAbort.signal,
             comboAttempt: options.comboAttempt === true,
@@ -875,6 +880,7 @@ export async function executeResponsesRunTurn(
         queue.close();
         cleanupRunTurnAbort();
         releaseSearchProbeLease();
+        cursorToolTrace?.relay("adapter_error");
         return authRecoveryRefusal;
       }
       if (grokDevinPreflight) {
@@ -989,6 +995,10 @@ export async function executeResponsesRunTurn(
             // zero-default detail objects, so provenance must come from here (cache_detail_missing).
             transportState.bindKeyUsageFromBridge(usage);
           },
+          ...(cursorToolTrace ? {
+            onRelayedFrame: (name: string, data: Record<string, unknown>) => observeCursorTraceSse(cursorToolTrace, name, data),
+            onTerminal: (status: string) => { if (status === "failed") cursorToolTrace.relay("adapter_error"); },
+          } : {}),
           onCompletedResponse: (response: Record<string, unknown>, providerState?: OcxProviderContinuationState) => {
             commitReasoningReplayServingRoute();
             rememberKiroDeliveredFinalAnswer(transportState.adapter.name, response);
@@ -1012,7 +1022,10 @@ export async function executeResponsesRunTurn(
       // account's cooldown-recovery probe. Hand it back when the stream ends —
       // completion, failure, or client cancel; a search that ran already
       // settled it through recordOutcome, so this release is a safe no-op then.
-      const trackedSse = trackStreamLifetime(sseStream, bridgeTurnAc, releaseSearchProbeLease, options.turnAdmissionLease);
+      const trackedSse = trackStreamLifetime(sseStream, bridgeTurnAc, cursorToolTrace ? () => {
+        try { releaseSearchProbeLease(); } finally { cursorToolTrace.finish(); }
+      } : releaseSearchProbeLease, options.turnAdmissionLease);
+      cursorToolTrace?.waitForStream();
       const response = new Response(trackedSse, {
         headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no" },
       });
@@ -1022,6 +1035,7 @@ export async function executeResponsesRunTurn(
         // Every pre-response exit hands the probe lease back too: a turn that
         // never started streaming has no later owner to release it.
         releaseSearchProbeLease();
+        cursorToolTrace?.relay("adapter_error");
         throw error;
       }
     }
@@ -1042,6 +1056,7 @@ export async function executeResponsesRunTurn(
       queue.close();
       cleanupRunTurnAbort();
       releaseSearchProbeLease();
+      cursorToolTrace?.relay("adapter_error");
       return authRecoveryRefusal;
     }
     if (grokDevinPreflight) {
@@ -1184,9 +1199,11 @@ export async function executeResponsesRunTurn(
         status: (json.error as OcxErrorPayload | undefined)?.code === SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE ? 503 : 200,
         headers: { "Content-Type": "application/json" },
       });
+      if (cursorToolTrace) observeCursorTraceRelay(cursorToolTrace, json);
       runTurnAdapterSseResponses.add(response);
       return response;
     } catch (error) {
+      cursorToolTrace?.relay("adapter_error");
       if (!isTranslatorBudgetExceededError(error)) throw error;
       runTurnAbort.abort();
       return formatErrorResponse(502, "upstream_error", "upstream translation buffer exceeded the safe limit", {
@@ -1195,6 +1212,9 @@ export async function executeResponsesRunTurn(
     } finally {
       translatorBudget.releaseRetained(searchOutputBytes, { kind: "retained_collectors" });
     }
+    } catch (error) {
+      cursorToolTrace?.relay("adapter_error");
+      throw error;
     } finally {
       // The buffered turn ends inside this function, so its every exit —
       // JSON response, combo failure, or thrown error — hands the lease back.

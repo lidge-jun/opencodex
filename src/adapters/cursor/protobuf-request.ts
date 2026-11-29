@@ -1,3 +1,4 @@
+import { classifyCursorTraceWire, type CursorTraceWire } from "./tool-trace";
 import { create, fromBinary, toBinary, toJson } from "@bufbuild/protobuf";
 import { fromJson, type JsonValue } from "@bufbuild/protobuf";
 import { ValueSchema } from "@bufbuild/protobuf/wkt";
@@ -1547,6 +1548,7 @@ function modelVisibleToolText(definition: McpToolDefinition): string {
 }
 
 export interface PreparedCursorRunRequest {
+  cursorTraceWire?: CursorTraceWire;
   bytes: Uint8Array;
   blobRequestScope: CursorBlobRequestScopeToken;
   /** Only present when the caller asked for it; see prepareCursorRunRequest(). */
@@ -1568,7 +1570,7 @@ export interface PreparedCursorRunRequest {
 function buildPreparedCursorRunRequest(
   request: CursorRunRequest,
   requestScope: CursorBlobRequestScopeToken,
-  options?: { estimateInputTokens?: boolean },
+  options?: { estimateInputTokens?: boolean; traceToolCatalog?: boolean },
 ): PreparedCursorRunRequest {
   const rawText = activePromptText(request);
   // Use the same visible catalog as mcp_tools, including tool_choice, for every history path.
@@ -1936,7 +1938,8 @@ function buildPreparedCursorRunRequest(
     message: { case: "runRequest", value: runRequest },
   });
   const bytes = toBinary(AgentClientMessageSchema, message);
-  if (!options?.estimateInputTokens) return { bytes, blobRequestScope: requestScope };
+  const catalog = options?.traceToolCatalog ? { cursorTraceWire: classifyCursorTraceWire(mcpToolDefs, visibleTools ?? []) } : {};
+  if (!options?.estimateInputTokens) return { bytes, blobRequestScope: requestScope, ...catalog };
 
   // Same instances that produced `bytes`, so the estimate cannot count history or
   // tools the payload dropped — the defect that blocked PR #376.
@@ -1964,12 +1967,13 @@ function buildPreparedCursorRunRequest(
     bytes,
     blobRequestScope: requestScope,
     estimatedInputTokens: estimateTokens(modelVisibleParts.join("\n"), request.modelId),
+    ...catalog,
   };
 }
 
 export function prepareCursorRunRequest(
   request: CursorRunRequest,
-  options?: { estimateInputTokens?: boolean },
+  options?: { estimateInputTokens?: boolean; traceToolCatalog?: boolean },
 ): PreparedCursorRunRequest {
   const requestScope = createCursorBlobRequestScope();
   try {

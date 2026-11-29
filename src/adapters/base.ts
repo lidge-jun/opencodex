@@ -7,6 +7,8 @@ import type { ProviderRequestSlot } from "../providers/request-pacing";
 
 /** Metadata about the caller's incoming request, for auth-forwarding adapters. */
 export interface IncomingMeta {
+  /** Opaque request-owned Cursor observation sink; not client-derived metadata. */
+  cursorToolTrace?: import("./cursor/tool-trace").CursorToolTraceSink;
   headers: Headers;
   /** Client ingress transport, carried from the Responses bridge. */
   inboundTransport?: "websocket";

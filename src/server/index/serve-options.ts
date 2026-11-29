@@ -1,3 +1,4 @@
+import { beginCursorToolTrace, cursorTraceHeaderRefusal, stripCursorTraceHeader } from "./cursor-tool-trace-http";
 import { messagesUnknownEndpointMessage } from "../../lib/messages-error-body";
 import type { Server, ServerWebSocket } from "bun";
 import {
@@ -1467,11 +1468,13 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           logged = true;
           addFinalRequestLog(requestId, start, logCtx, status, meta);
         };
-        const sessionReq = withCallerSessionIdentity(withGrokSessionIdentity(req), admission);
+        const sessionReq = withCallerSessionIdentity(withGrokSessionIdentity(stripCursorTraceHeader(req)), admission);
         // Capture at authentication: runAdmittedHttpTurn can wait for body capacity first (#7859).
         const advisorAdmissionPolicy = captureAdmissionPolicy(config, admission);
         return runAdmittedHttpTurn(sessionReq, policy, async turnAdmissionLease => {
-          let response: Response;
+          const cursorToolTrace = beginCursorToolTrace(req, sessionReq, config, ingress);
+          if (cursorToolTrace instanceof Response) return withCors(cursorToolTrace, req, policy);
+          let response: Response | undefined;
           try {
             response = await handleResponses(sessionReq, config, logCtx, {
               turnAdmissionLease,
@@ -1504,7 +1507,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               { closeReason: req.signal.aborted ? "client_cancel" : "non_stream" },
             );
             throw error;
-          }
+          } finally { cursorToolTrace?.finishUnlessStreaming(Boolean(response)); }
           return withRequestLogId(
             withCors(responseWithDeferredRequestLog(response, requestId, start, logCtx), req, policy),
             requestId,
@@ -1987,7 +1990,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
   // x-opencodex-served-by on GET /v1/models, whichever branch answered (src/remote/served-by.ts).
   // Each request runs with its own caller slot, which admission fills for turn-state handle binding.
   // Each request also carries its peer snapshot (listener + kernel-observed address), read by local-only providers.
-  return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => runWithRequestPeer(
+  return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => cursorTraceHeaderRefusal(req) ?? runWithRequestPeer(
     classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address, config.dashboardTrustedProxy, req.headers), () => runTurnStateCallerScope(async () =>
       stampServedBy(req.method, codexCompatibleUrl(req.url).pathname, await routeFetch(req, requestServer)))) } as const;
 }

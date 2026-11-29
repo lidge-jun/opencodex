@@ -16,6 +16,7 @@ const HEX = "0123456789abcdef";
 
 export interface CursorHttp1BidiCallbacks {
   onCommitted(): void;
+  onHttpError?(): void;
   onData(chunk: Uint8Array): void;
   onEnd(): void;
   onError(error: Error): void;
@@ -264,6 +265,7 @@ export class CursorHttp1BidiConnection {
       ? fetchWithPhysicalSendReceipt(this.fetchImpl, url, init, this.options.onRunDispatch)
       : this.fetchImpl(url, init));
     if (response.status !== 200) {
+      this.options.callbacks.onHttpError?.();
       void response.body?.cancel().catch(() => undefined);
       throw cursorHttp1Error("RunSSE", response.status);
     }
@@ -329,6 +331,7 @@ export class CursorHttp1BidiConnection {
       }
       this.markCommitted();
       if (response.status !== 200) {
+        this.options.callbacks.onHttpError?.();
         void response.body?.cancel().catch(() => undefined);
         throw cursorHttp1Error("BidiAppend", response.status);
       }

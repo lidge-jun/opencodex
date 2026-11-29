@@ -20,6 +20,7 @@ export interface CursorTransport {
 }
 
 export interface CursorTransportFactoryInput {
+  cursorToolTrace?: import("./tool-trace").CursorToolTraceSink;
   provider: OcxProviderConfig;
   translatorBudget: TranslatorBudget;
   headers?: Headers;

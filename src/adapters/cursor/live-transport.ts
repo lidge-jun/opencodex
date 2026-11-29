@@ -13,6 +13,7 @@ import {
   TranslatorBudgetExceededError,
   type TranslatorBudget,
 } from "../../lib/translator-budget";
+import { classifyCursorTraceFrame, type CursorTraceWire } from "./tool-trace";
 import { activePromptText, prepareCursorRunRequest } from "./protobuf-request";
 import { prepareCursorRawMessages, resolveActiveCursorImages } from "./images";
 import { isCursorExternalWireModel } from "./discovery";
@@ -740,6 +741,7 @@ class LiveCursorTransport implements CursorTransport {
     // carry-forward to fall back on — with a carry present it would never be used (#373).
     const prepared = prepareCursorRunRequest(activeRequest, {
       estimateInputTokens: contextUsage.carryForwardTokens === undefined,
+      traceToolCatalog: this.input.cursorToolTrace !== undefined,
     });
     this.blobRequestScope = prepared.blobRequestScope;
     try {
@@ -766,7 +768,7 @@ class LiveCursorTransport implements CursorTransport {
         this.releaseBlobRequestScope();
         done = true;
         wake();
-      });
+      }, prepared.cursorTraceWire);
     } catch (error) {
       this.releaseBlobRequestScope();
       throw error;
@@ -1116,6 +1118,7 @@ class LiveCursorTransport implements CursorTransport {
     push: (message: CursorServerMessage) => void,
     fail: (error: Error) => void,
     finish: () => void,
+    traceWire?: CursorTraceWire,
   ): void {
     if (signal?.aborted) {
       fail(signal.reason instanceof Error ? signal.reason : new Error("Cursor request was aborted"));
@@ -1277,6 +1280,7 @@ class LiveCursorTransport implements CursorTransport {
           elapsedMs: Date.now() - this.turnStartedAt,
         } : { framesReceived: this.framesReceived, elapsedMs: Date.now() - this.turnStartedAt });
         if (endError) {
+          this.input.cursorToolTrace?.upstream("upstream_error");
           failAndClear(endError);
           return;
         }
@@ -1324,6 +1328,10 @@ class LiveCursorTransport implements CursorTransport {
         this.streamHealthFail = failAndClear;
       }
       this.noteInboundFrame(livenessOnly);
+      if (traceWire) {
+        const observed = classifyCursorTraceFrame(decoded, traceWire.execNames);
+        if (observed) this.input.cursorToolTrace?.upstream(observed);
+      }
       await this.handleServerMessage(decoded, state, push);
     };
     const drainPendingFrames = () => {
@@ -1394,7 +1402,10 @@ class LiveCursorTransport implements CursorTransport {
     const onTrailers = (trailers: http2.IncomingHttpHeaders) => {
       const status = trailers["grpc-status"];
       if (status !== undefined) debugProviderDiagnostic("cursor", "trailers", { grpcStatus: String(status) });
-      if (status && status !== "0") failAndClear(new Error(`Cursor gRPC error ${status}`));
+      if (status && status !== "0") {
+        this.input.cursorToolTrace?.upstream("upstream_error");
+        failAndClear(new Error(`Cursor gRPC error ${status}`));
+      }
     };
     const onStreamError = (err: unknown) => {
       const realErr = err instanceof Error ? err : new Error(String(err));
@@ -1492,6 +1503,7 @@ class LiveCursorTransport implements CursorTransport {
         translatorBudget: this.translatorBudget,
         onRunDispatch: this.input.onRunDispatch,
         callbacks: {
+          ...(this.input.cursorToolTrace ? { onHttpError: () => this.input.cursorToolTrace?.upstream("upstream_error") } : {}),
           onCommitted: () => {
             this.committed = true;
             debugProviderDiagnostic("cursor", "connected", {
@@ -1508,6 +1520,16 @@ class LiveCursorTransport implements CursorTransport {
       this.http1Connection.start();
     } else {
       session!.on("error", onSessionError);
+      if (this.input.cursorToolTrace) {
+        stream!.on("response", headers => {
+          const status = headers[":status"];
+          const grpcStatus = headers["grpc-status"];
+          if ((typeof status === "number" && (status < 200 || status >= 300))
+            || (grpcStatus !== undefined && String(grpcStatus).trim() !== "0")) {
+            this.input.cursorToolTrace?.upstream("upstream_error");
+          }
+        });
+      }
       stream!.on("data", onData);
       stream!.on("trailers", onTrailers);
       stream!.on("error", onStreamError);
@@ -1528,6 +1550,8 @@ class LiveCursorTransport implements CursorTransport {
     }
 
     this.writeConnectFrame(encodeConnectFrame(encodedRequest));
+    // This records a locally queued wire frame, not a remote receipt.
+    if (traceWire) this.input.cursorToolTrace?.wire(traceWire.catalog);
     this.heartbeat = setInterval(() => {
       this.writeConnectFrame(encodeClientMessage({
         message: { case: "clientHeartbeat", value: create(ClientHeartbeatSchema, {}) },

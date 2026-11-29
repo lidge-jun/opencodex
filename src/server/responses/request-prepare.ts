@@ -1,3 +1,4 @@
+import { cursorToolTraceParseOptions } from "../../adapters/cursor/tool-trace";
 import { selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { projectLocalModelRefusalLog } from "../request-log-failure-detail";
@@ -567,18 +568,16 @@ export async function prepareResponsesRequest(
   let toolBridgeMaps: ReturnType<typeof buildToolBridgeMaps>;
   let clientToolCatalogRestriction: ClientToolCatalogRestriction | undefined;
   try {
-    parsed = parseRequest(body);
+    parsed = parseRequest(body, cursorToolTraceParseOptions(req));
     // Antigravity direct lane: the body carried only the request settings, so the parse above
     // produced them with an empty conversation; the conversation itself comes straight from the
     // client body. Inside this try so a decode error answers exactly like a parse error.
     if (options.directRequest) parsed = options.directRequest.decode(parsed);
     parsed._nativeReasoningRetention = resolveNativeReasoningRetention(config);
-    // Capture before route rewrites or hosted sidecars can add tools; replayed catalogs are history.
-    // Direct decoders already own current function names (including legacy Chat functions).
-    // Project only those names; bridging the conversation would retain its reasoning twice.
-    const catalogBody = options.directRequest && parsed.context.tools?.length
-      ? { tools: parsed.context.tools.map(tool => ({ type: "function", name: tool.name })) } : parsed._rawBody;
-    const currentCatalog = currentTurnWireToolCatalogBody(catalogBody, parsed._replayPrefixLen);
+    // Capture client declarations before route rewrites; replayed catalogs are history.
+    // For direct decoders project only function names, without retaining conversation reasoning twice.
+    const currentCatalog = currentTurnWireToolCatalogBody(options.directRequest && parsed.context.tools?.length
+      ? { tools: parsed.context.tools.map(tool => ({ type: "function", name: tool.name })) } : parsed._rawBody, parsed._replayPrefixLen);
     // A hosted tool declared this turn authorizes the function name its translation uses.
     const translatedHostedNames = collectTranslatedHostedToolNames(currentCatalog);
     clientToolCatalogRestriction = {

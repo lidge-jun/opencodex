@@ -225,7 +225,11 @@ function nameDestinationContent(
  */
 export function parseRequest(
   body: unknown,
-  parseOptions?: { replayCacheScope?: OcxReasoningReplayScopeRef },
+  parseOptions?: {
+    replayCacheScope?: OcxReasoningReplayScopeRef;
+    /** Current top-level declarations only, before merging tool-search results or replay state. */
+    onClientDeclarations?: (tools: readonly Pick<OcxTool, "name" | "namespace" | "freeform">[]) => void;
+  },
 ): OcxParsedRequest {
   const replayCacheScope = parseOptions?.replayCacheScope;
   const replayedInputPrefixLength = previousResponseReplayPrefixLength(body);
@@ -680,6 +684,7 @@ export function parseRequest(
   }
 
   const declaredTools = buildTools(data.tools as unknown[] | undefined) ?? [];
+  parseOptions?.onClientDeclarations?.(declaredTools);
   const loadedTools = buildTools(loadedToolSpecs) ?? [];
   const loadedToolNames = new Set(loadedTools.map(t => namespacedToolName(t.namespace, t.name)));
   const wireOwners = new Map<string, OcxTool>();

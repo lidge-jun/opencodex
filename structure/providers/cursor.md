@@ -12,6 +12,19 @@ Cursor's direct adapter does not enter the OpenAI Chat serializer's
 
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
 
+## One-request tool diagnostic
+
+`server/management/cursor-tool-trace-routes.ts` issues a bounded, expiring one-shot ticket
+only to a loopback management admin on a standalone listener. HTTP Responses claims it
+after normal admission, independently of any supplied session/thread identity, and strips
+the header. `adapters/cursor/tool-trace.ts` projects current declarations, encoded MCP
+definitions, decoded frame tags and the relayed output to fixed enums. Reports are read
+once through the same local admin gate and do not include the ticket or payloads. This
+observer neither authorizes tool execution nor changes routing, retries or bridge rules.
+For freeform execution, match structured upstream aliases against the encoded send catalog; an
+ordinary function with the same name is not an execution observation.
+See the [one-request diagnostic guide](../../docs-site/src/content/docs/guides/cursor-tool-trace.md).
+
 ## Cursor Native Exec
 
 Cursor's experimental live transport can receive server-driven local read/write/delete/ls/grep,

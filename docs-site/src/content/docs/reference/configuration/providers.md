@@ -1486,7 +1486,7 @@ so passthrough stays byte-for-byte identical.
 
 ## Cursor provider (`adapter: "cursor"`)
 
-The Cursor bridge is experimental. After `ocx login cursor`, add or edit `providers.cursor`.
+The experimental Cursor bridge uses `providers.cursor` after `ocx login cursor`. See [one-request tool diagnostics](/guides/cursor-tool-trace/) for troubleshooting.
 
 If a proxy cannot carry Cursor's default HTTP/2 stream, set `upstreamHttpVersion` to `"http1.1"`
 or its `"h1"` alias.
