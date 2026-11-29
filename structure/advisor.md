@@ -392,11 +392,11 @@ evicts the oldest remaining entry if needed. Changing Advisor settings resets th
 Without a stable task identity the window applies only to the current request plan. During the window the runtime
 skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
 Normal and web-search turns withhold the optional synthetic tool. Even when the window was already
-active at the start of the request, a stale synthetic call must not discard the worker's text or
-caller-owned tools. When a legitimate search continues an Anthropic turn, the original assistant
-blocks are replayed intact; a stale synthetic call gets a paired unavailable result without contacting
-the Advisor. Explicit external CLI and MCP consultations remain
-available under their existing consent and budget checks.
+active at the start of the request, a stale synthetic call, including an unowned `default.advisor`
+echo, must not discard the worker's text or caller-owned tools. When a legitimate search continues
+an Anthropic turn, the original assistant blocks are replayed intact; a stale synthetic call gets a
+paired unavailable result without contacting the Advisor. Explicit external CLI and MCP consultations
+remain available under their existing consent and budget checks.
 
 Adaptive spending state is separate: `src/advisor/budget.ts` reserves attempts in private
 `advisor-budget.sqlite` under the resolved config home, with a SQLite immediate transaction.

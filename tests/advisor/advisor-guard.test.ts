@@ -125,6 +125,18 @@ describe("caller-owned Advisor delivery policy", () => {
   const advisor = { type: "function", name: "advisor", parameters: { type: "object" } };
   const modes = ["streaming", "buffered", "empty-completion retry", "fetch search"] as const;
 
+  test("only an unowned default.advisor echo is stale during cooldown", () => {
+    const wrapped = "default.advisor";
+    expect(createAdvisorCallResolver(baseParsed(), "cooldown")(wrapped)).toBe("stale");
+    for (const active of [true, false]) expect(createAdvisorCallResolver(baseParsed(), active)(wrapped)).toBeUndefined();
+    for (const name of [wrapped, "default__advisor"]) {
+      const parsed = parseRequest({ model: "worker", input: "task", tools: [{ ...advisor, name }] });
+      expect(createAdvisorCallResolver(parsed, "cooldown")(wrapped)).toBeUndefined();
+    }
+    const parsed = parseRequest({ model: "worker", input: "task", tools: [{ type: "namespace", name: "default", tools: [advisor] }] });
+    expect(createAdvisorCallResolver(parsed, "cooldown")(wrapped)).toEqual({ clientWireName: "default__advisor" });
+  });
+
   test.each(modes.flatMap(mode => aliases.map(alias => ({ mode, ...alias }))))(
     "retains no denied call fields in %j",
     async ({ mode, name, namespace }) => {

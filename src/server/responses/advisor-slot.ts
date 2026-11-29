@@ -81,7 +81,16 @@ export function createAdvisorCallResolver(
     // Only an unowned Advisor name can be a stale synthetic echo. A caller's declaration
     // still needs the authorization and alias checks below, including during a pause.
     const disposition = synthetic === "cooldown" ? "stale" : synthetic ? "synthetic" : "refused";
-    return name => name === ADVISOR_TOOL_NAME ? disposition : undefined;
+    return name => {
+      if (name === ADVISOR_TOOL_NAME) return disposition;
+      if (synthetic !== "cooldown" || name !== "default.advisor") return undefined;
+      // Keep a caller's literal dotted or flattened identity under the normal tool rules.
+      const callerOwnsWrapper = callerCatalog.some(tool => {
+        const wire = namespacedToolName(tool.namespace, tool.name);
+        return wire === name || wire === "default__advisor";
+      });
+      return callerOwnsWrapper ? undefined : "stale";
+    };
   }
   const { explicitClientToolChoices, toolChoice } = parsed.options;
   const catalog = parsed.context.tools ?? [];

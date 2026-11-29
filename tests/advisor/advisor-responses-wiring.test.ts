@@ -98,7 +98,7 @@ function advisorConfig(advisor: OcxConfig["advisor"], workerFetch: typeof fetch)
   return config;
 }
 
-const advisorCallFramesWith = (args: object) => [
+const advisorCallFramesWith = (args: object, name = "advisor") => [
   { choices: [{ delta: { content: "Let me consult the expert." }, finish_reason: null }] },
   {
     choices: [{
@@ -107,7 +107,7 @@ const advisorCallFramesWith = (args: object) => [
           index: 0,
           id: "call_adv_1",
           type: "function",
-          function: { name: "advisor", arguments: JSON.stringify(args) },
+          function: { name, arguments: JSON.stringify(args) },
         }],
       },
       finish_reason: null,
@@ -214,10 +214,11 @@ describe("advisor responses wiring (end-to-end)", () => {
     expect(workerBodies[5]).toContain("Skip repeat Advisor calls");
     expect(JSON.parse(workerBodies[5]!).tool_choice ?? "none").not.toBe("required");
   });
-  test.each(["normal", "web-search"])("a fresh %s turn in the retry window preserves primary output and caller tools", async path => {
+  const pausedTurns = ["normal", "web-search"].flatMap(path => ["advisor", "default.advisor"].map(name => ({ path, name })));
+  test.each(pausedTurns)("a fresh $path turn in the retry window preserves primary output and caller tools ($name)", async ({ path, name }) => {
     releaseSpendHome = acquireOwnedSpendHome();
     const workerBodies: string[] = [], chatRequests: string[] = [];
-    const stale = advisorCallFramesWith({ question: "stale call arguments" }).slice(1);
+    const stale = advisorCallFramesWith({ question: "stale call arguments" }, name).slice(1);
     const mixed = [
       { choices: [{ delta: { content: "Worker answer during the pause." }, finish_reason: null }] },
       stale[0],
@@ -232,7 +233,7 @@ describe("advisor responses wiring (end-to-end)", () => {
     loopbackInterceptor(config, { chatRequests });
     const tools = path === "web-search" ? [{ type: "web_search" }] : [];
     const lookup = { type: "function", name: "lookup", parameters: { type: "object" } };
-    const thread = `withdrawn-advisor-${path}`;
+    const thread = `withdrawn-advisor-${path}-${name}`;
     const run = async (catalog: unknown[], choice?: unknown) => {
       const response = await handleResponses(workerRequest("Run the worker", thread, true, catalog, choice), config, { model: "", provider: "" });
       return response.text();
