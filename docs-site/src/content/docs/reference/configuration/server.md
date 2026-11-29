@@ -860,7 +860,7 @@ set the top-level `compactionAdditionalInstructions` string in `config.json` (up
 **Show built-in compaction prompts** displays the actual standard prompt and the separate
 cache-preserving Anthropic variant. These prompts apply only when OpenCodex generates the summary,
 whether compaction is automatic or manual and whether or not a model override is set. Native
-compaction and client-authored local checkpoint prompts are not changed. Leaving this field blank
+compaction and client-authored local checkpoint prompts are not changed. Leaving this field blank or whitespace-only
 keeps the original prompt exactly. Additional instructions are sent to the summarizing provider, so
 do not include secrets.
 

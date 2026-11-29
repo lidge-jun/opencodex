@@ -134,6 +134,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
   const [sources, setSources] = useState<string[]>([]);
   const [sourceQuery, setSourceQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [feedback, setFeedback] = useState<"saved" | "failed" | null>(null);
   const [comboProviders, setComboProviders] = useState<Map<string, string[]>>(() => new Map());
@@ -170,6 +171,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
     const request = createBoundedFetch(15_000);
     pending.current = request;
     setLoadError(false);
+    setLoading(true);
     try {
       const response = await fetch(`${apiBase}/api/settings`, { signal: request.signal });
       const payload = await requireJson<SettingsPayload>(response);
@@ -181,6 +183,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
       if (active.current && pending.current === request) setLoadError(true);
     } finally {
       request.clear();
+      if (active.current && pending.current === request) setLoading(false);
       if (pending.current === request) pending.current = null;
     }
   }, [apiBase, accept]);
@@ -247,7 +250,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
   // Saved selectors the catalog no longer lists stay visible, so saving never drops them by
   // omission and the operator removes them deliberately.
   const savedOnlySelectors = (saved?.sourceModels ?? []).filter(selector => !knownSelectors.has(selector));
-  const disabled = busy || saved === undefined || loadError;
+  const disabled = busy || loading || saved === undefined || loadError;
   const savedScope = saved?.sourceModels ? "selected" : "all";
   const savedSources = new Set(saved?.sourceModels);
   const routingDirty = model !== (saved?.model ?? "")
@@ -367,8 +370,12 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
       {promptDefaults && <div className="compaction-prompt-settings">
         <label className="field-label" htmlFor="compaction-additional-instructions">{t("compactionRouting.additionalInstructions")}</label>
         <textarea id="compaction-additional-instructions" className="input" rows={3} value={instructions}
-          aria-describedby="compaction-additional-instructions-hint" maxLength={promptDefaults.maxAdditionalInstructionsLength}
-          disabled={disabled} onChange={event => { setInstructions(event.target.value); setFeedback(null); }} />
+          aria-describedby="compaction-additional-instructions-hint"
+          disabled={disabled} onChange={event => {
+            // The server caps code points; HTML maxlength counts UTF-16 units, so emoji would hit the UI limit first.
+            setInstructions([...event.target.value].slice(0, promptDefaults.maxAdditionalInstructionsLength).join(""));
+            setFeedback(null);
+          }} />
         <div id="compaction-additional-instructions-hint" className="muted setting-hint">{t("compactionRouting.additionalInstructionsHint")}</div>
         <details className="pv2-more">
           <summary>{t("compactionRouting.builtInPrompts")}</summary>

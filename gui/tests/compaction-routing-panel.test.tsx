@@ -18,6 +18,7 @@ const promptDefaults = { standard: "built-in standard prompt", preservePrefix: "
 let failLoad: boolean;
 let failSave: boolean;
 let combosUnavailable: boolean;
+let combosDelay: Promise<void> | null;
 let writes: unknown[];
 const models = [{ id: "cheap", provider: "gateway", namespaced: "gateway/cheap" }, { id: "compact", provider: "combo", namespaced: "combo/compact" }];
 // A combo reached through an alias carries no `combo/` prefix, which is the shape #5216 was
@@ -32,9 +33,10 @@ beforeEach(() => {
   }
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
   win.localStorage.setItem("ocx-lang", "en");
-  setting = null; additionalInstructions = null; supportsPromptSettings = false; failLoad = false; failSave = false; combosUnavailable = false; writes = [];
+  setting = null; additionalInstructions = null; supportsPromptSettings = false; failLoad = false; failSave = false; combosUnavailable = false; combosDelay = null; writes = [];
   Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (_input: unknown, init?: RequestInit) => {
     if (String(_input).endsWith("/api/combos")) {
+      if (combosDelay) await combosDelay;
       if (combosUnavailable) return Response.json({ error: "unavailable" }, { status: 503 });
       return Response.json({ combos: [
         { id: "compact", model: "combo/compact", targets: [{ provider: "gateway", model: "a" }, { provider: "openai-apikey", model: "b" }, { provider: "gateway", model: "c" }] },
@@ -117,9 +119,11 @@ test("shows server-provided defaults and saves or clears additional instructions
   const details = field().parentElement!.querySelector("details")!;
   expect(details.open).toBe(false);
   expect([...details.querySelectorAll("pre")].map(pre => pre.textContent)).toEqual([promptDefaults.standard, promptDefaults.preservePrefix]);
-  expect(field().maxLength).toBe(8192);
   expect(field().parentElement!.textContent).toContain("Native compaction is unchanged.");
   expect(saveButton().disabled).toBe(true);
+  // The server caps code points, not UTF-16 units, so an emoji-heavy paste must reach the same limit.
+  await change("🙂".repeat(8193));
+  expect([...field().value].length).toBe(8192);
   await change("Keep unresolved tasks and failed checks.");
   await save();
   expect(writes).toEqual([{ compactionAdditionalInstructions: "Keep unresolved tasks and failed checks." }]);
@@ -130,6 +134,25 @@ test("shows server-provided defaults and saves or clears additional instructions
   await save();
   expect(writes.at(-1)).toEqual({ compactionAdditionalInstructions: null });
   expect(field().value).toBe("");
+});
+
+test("keeps Save disabled until the combo catalog settles so the first save is never lost", async () => {
+  supportsPromptSettings = true;
+  let release!: () => void;
+  combosDelay = new Promise<void>(resolve => { release = resolve; });
+  await render();
+  const field = container.querySelector<HTMLTextAreaElement>("#compaction-additional-instructions")!;
+  expect(field.disabled).toBe(true);
+  expect(saveButton().disabled).toBe(true);
+  release();
+  await flush();
+  expect(field.disabled).toBe(false);
+  expect(saveButton().disabled).toBe(true);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(field, "draft");
+    field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  expect(saveButton().disabled).toBe(false);
 });
 
 test("saves routing and additional instructions together, keeps draft on failure, and tolerates null prompt defaults", async () => {
