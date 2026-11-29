@@ -11,7 +11,7 @@ description: manual、preflight、証拠に基づく adaptive ポリシーによ
 
 `autoMountMcp` の既定値は `false` です。`ocx advisor set --auto-mount-mcp on` で対応ルートに自動接続するか、`--mcp-clients <ids>` で選択します。`auto` は明示リストを解除し、`none` は選択を空にします。外部クライアントは `ocx advisor mcp` の `consult_advisor`、または `ocx advisor consult --question "..."` と `ocx advisor consult --consultation-id <id>` による取得を使えます。現在の同意が必要です。
 
-`context` は制限されたコンテキストを共有し、`question-only` は質問のみを送信して自動相談を停止します。`full` では上限が広がり、運用者は CLI の `--task-id`、または API のセッション ID・タスク ID・許可されたパスで一致するローカル記録を添付できます。MCP の ID は適応型ポリシーの相談回数を数えるためだけに使われます。MCP で相談に必要な情報は、`question-only` モードでは `question` に、`context` または `full` モードでは `context` に含めてください。記録が見つかると、その内容やツールの結果が相談先のプロバイダーに送信される場合があります。
+`context` は制限されたコンテキストを共有し、`question-only` は質問のみを送信して自動相談を停止します。`full` では上限が広がります。CLI と管理 API のどちらでも、ローカル記録を添付できるのは `full` モードだけです。運用者は CLI の `--task-id`、または管理 API の `sessionId`、`taskId`、`transcriptPath`（許可されたパス）で対象の記録を指定します。MCP の ID は適応型ポリシーの相談回数を数えるためだけに使われます。MCP で相談に必要な情報は、`question-only` モードでは `question` に、`context` または `full` モードでは `context` に含めてください。記録が見つかると、その内容やツールの結果が相談先のプロバイダーに送信される場合があります。
 
 `timeoutMs` は無通信の制限で、受信データによりリセットされます。全体の上限は `max(4 × timeoutMs, 600000 ms)`、既定値は 600000 ms、設定可能な最大値は 1800000 ms です。
 
