@@ -11,7 +11,7 @@ description: 獨立專家諮詢，支援 manual、preflight 與依據證據的 a
 
 `autoMountMcp` 預設為 `false`。使用 `ocx advisor set --auto-mount-mcp on` 跟隨相容路由，或以 `--mcp-clients <ids>` 指定用戶端。`auto` 清除明確清單，`none` 不選擇用戶端。外部用戶端可透過 `ocx advisor mcp` 使用 `consult_advisor`，或以 `ocx advisor consult --question "..."` 啟動並用 `ocx advisor consult --consultation-id <id>` 查詢。需要目前版本的同意。
 
-`context` 分享受限上下文；`question-only` 只傳送問題並暫停自動諮詢；`full` 擴大限制，並可在提供工作階段、任務 ID 或允許路徑時附加相符的本機紀錄。紀錄和工具結果可能傳送給顧問供應商，不能保證找到紀錄。
+`context` 分享有限的上下文。`question-only` 只傳送問題，並暫停自動諮詢。`full` 放寬上下文限制。操作人員可透過 CLI 的 `--task-id`，或透過 API 提供工作階段 ID、任務 ID 或允許的路徑，附加相符的本機紀錄。MCP 的工作階段與任務 ID 僅用於計算調適型政策下的諮詢次數。請在 `context` 中直接提供所需資料。若找到紀錄，其內容與工具結果可能會傳送給顧問供應商。
 
 `timeoutMs` 是無資料逾時，收到資料會重設計時器。總上限為 `max(4 × timeoutMs, 600000 ms)`；預設 600000 ms，可設定最大值 1800000 ms。
 

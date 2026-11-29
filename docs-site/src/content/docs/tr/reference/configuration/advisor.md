@@ -11,7 +11,7 @@ Bu, alt ajan yüzeyinden farklıdır (bkz. [Ajan yapılandırması](/tr/referenc
 
 `autoMountMcp` varsayılan olarak `false` değerindedir. Uyumlu rotaları izlemek için `ocx advisor set --auto-mount-mcp on`, istemci seçmek için `--mcp-clients <ids>` kullanın. `auto` açık listeyi temizler, `none` hiçbir istemci seçmez. Harici istemciler `ocx advisor mcp` üzerinden `consult_advisor` kullanabilir veya `ocx advisor consult --question "..."` ile başlayıp `ocx advisor consult --consultation-id <id>` ile sonucu sorgulayabilir. Güncel onay gerekir.
 
-`context` sınırlı bağlam paylaşır; `question-only` yalnızca soruyu gönderir ve otomatik danışmaları duraklatır; `full` sınırları genişletir ve oturum, görev kimliği veya izin verilen yol sağlanırsa eşleşen yerel dökümü ekleyebilir. Metin ve araç sonuçları danışman sağlayıcısına gönderilebilir; dökümün bulunması garanti değildir.
+`context` sınırlı bağlam paylaşır. `question-only` yalnızca soruyu gönderir ve otomatik danışmaları duraklatır. `full` sınırları genişletir. Operatör, CLI üzerinden `--task-id` ile veya API üzerinden oturum kimliği, görev kimliği ya da izin verilen bir yol ile eşleşen yerel dökümü ekleyebilir. MCP kimlikleri yalnızca uyarlamalı politikanın danışma sınırını uygulamak için kullanılır. Gerekli bilgileri `context` alanında paylaşın. Döküm bulunursa içeriği ve araç sonuçları danışman sağlayıcısına gönderilebilir.
 
 `timeoutMs` hareketsizlik sınırıdır ve gelen veri sayacı sıfırlar. Toplam üst sınır `max(4 × timeoutMs, 600000 ms)` değeridir; varsayılan 600000 ms, ayarlanabilir azami değer 1800000 ms'dir.
 

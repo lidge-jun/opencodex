@@ -11,7 +11,7 @@ description: manual, preflight 및 증거 기반 adaptive 정책을 제공하는
 
 `autoMountMcp` 기본값은 `false`입니다. `ocx advisor set --auto-mount-mcp on`으로 호환 라우트를 자동 연결하거나 `--mcp-clients <ids>`로 직접 선택합니다. `auto`는 명시적 목록을 지우고 `none`은 아무 클라이언트도 선택하지 않습니다. 외부 클라이언트는 `ocx advisor mcp`의 `consult_advisor` 도구를 쓰거나 `ocx advisor consult --question "..."`로 시작하고 `ocx advisor consult --consultation-id <id>`로 결과를 확인할 수 있습니다. 현재 버전의 동의가 필요합니다.
 
-`context`는 제한된 맥락을 공유하고, `question-only`는 질문만 보내며 자동 상담을 중지합니다. `full`은 제한을 늘리고 세션·작업 ID 또는 허용된 경로가 제공되면 일치하는 로컬 기록을 첨부할 수 있습니다. 기록과 도구 결과가 어드바이저 제공자에게 전송될 수 있으며 기록을 찾는다고 보장하지 않습니다.
+`context`는 제한된 맥락을 공유하고, `question-only`는 질문만 보내며 자동 상담을 중지합니다. `full`은 한도를 늘립니다. 운영자는 CLI의 `--task-id` 또는 API의 세션 ID, 작업 ID, 허용된 경로로 일치하는 로컬 기록을 첨부할 수 있습니다. MCP의 세션·작업 ID는 적응형 정책의 상담 횟수를 계산할 때만 사용합니다. 상담에 필요한 내용은 `context`에 직접 넣으세요. 기록을 찾으면 그 내용과 도구 결과가 어드바이저 제공자에게 전송될 수 있습니다.
 
 `timeoutMs`는 무응답 제한이며 데이터를 받으면 타이머가 초기화됩니다. 전체 상한은 `max(4 × timeoutMs, 600000 ms)`입니다. 기본값은 600000 ms, 설정 가능한 최대값은 1800000 ms입니다.
 

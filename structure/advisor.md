@@ -508,9 +508,9 @@ comments; default `timeoutMs` is `600_000` ms / 10 min, max `1_800_000` ms / 30 
 For harnesses whose built-in models bypass the OpenCodex proxy,
 `src/server/management/advisor-routes.ts` exposes `POST /api/advisor/consult`, backed by `src/advisor/external-consult.ts` with uniform consent checks
 (matching routed paths, including `question-only`), fail-closed adaptive task-budget enforcement
-(deriving `external:<taskId|sessionId>` or canonical `external:transcript:<path>` and rejecting
+(deriving `external:<budgetId|taskId|sessionId>` or canonical `external:transcript:<path>` and rejecting
 adaptive requests without a stable identity with `400 advisor_budget_identity_required`),
-content-hashed request dedup (including `taskId` and transcript digest), explicit-ID/path local
+content-hashed request dedup (including the budget identity, task ID and transcript digest), explicit-ID/path local
 `.jsonl` session transcript attachment in `contextMode: "full"` across `~/.workbuddy`,
 `~/.workbuddy-ai`, `~/.qoder`, `~/.qoder-cn`, `~/.commandcode`, and `~/.claude/projects`,
 preferring exact session IDs over task-ID fallbacks and excluding prior Advisor calls and results
@@ -522,6 +522,8 @@ API, CLI (`ocx advisor consult`), and stdio MCP (`src/advisor/mcp-server.ts`, `o
 annotated `readOnlyHint: false, openWorldHint: true`)
 to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consultationId, afterElapsedMs }`)
 accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
+The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
+those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
 The MCP client bounds the local HTTP request and body read to `waitMs` plus one second, combines caller cancellation, and advises polling the same ID after a transport deadline.
 Advisor CLI settings output reports MCP reconciliation errors separately from mounted-client trust status; JSON retains the management response.
 The dashboard keeps a failed MCP reconciliation retry available across edits and failed saves, until a response confirms successful reconciliation.
