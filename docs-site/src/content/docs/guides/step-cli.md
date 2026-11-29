@@ -34,10 +34,13 @@ StepCode:
 - **One process per conversation:** StepCode carries conversation context only inside its own
   process — its input channel reduces every message to text and images — so a conversation maps onto
   one long-lived process that OpenCodex keys to your authenticated caller identity, provider and
-  thread. Requests without an identifiable caller get a private process and cannot continue tool calls
-  across requests. Keep the tool catalog unchanged when returning a held result. A process that dies is reported,
-  not silently restarted, because tool results already delivered cannot be replayed through this
-  route.
+  thread. If OpenCodex cannot identify the caller or the conversation, any process it opens is
+  private to that request and closes when the request ends. A follow-up containing only a tool result
+  cannot resume that call. For an authenticated caller, send the same `thread-id` or
+  `x-session-affinity` header value on every request in the conversation. Keep the tool catalog
+  unchanged when returning a held result.
+  A process that dies is reported, not silently restarted, because tool results already delivered
+  cannot be replayed through this route.
 - **Graceful stop** waits for StepCode process cleanup within the proxy's shutdown window and
   reports a shutdown failure if it cannot confirm cleanup. On macOS and Linux, this can happen
   if the process group leader exits before group termination. Descendants may still be running.
