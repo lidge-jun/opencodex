@@ -49,6 +49,21 @@ export function refreshReplacedDashboardCss(): Plugin {
       const tracked = (file: string) =>
         file.startsWith(src) && file.endsWith('.css') && !!graph.getModulesByFile(file)?.size
 
+      // FSEvents reports the real target of a symlinked CSS file, which lives outside `src`.
+      // Map it back to the logical module Vite loaded so the suppressed rename is not dropped.
+      const logicalImported = (file: string): string | undefined => {
+        if (file.startsWith(src)) return undefined
+        for (const module of graph.idToModuleMap.values()) {
+          const loaded = module.file && normalizePath(module.file)
+          if (!loaded || !loaded.startsWith(src) || !loaded.endsWith('.css')) continue
+          try {
+            if (normalizePath(realpathSync(loaded)) === file) return loaded
+          } catch {
+            // A missing target cannot match; its own watcher event handles the deletion.
+          }
+        }
+      }
+
       const observe = (file: string) => {
         const path = canonicalize(normalizePath(resolve(server.config.root, file)))
         if (!tracked(path)) return
@@ -69,8 +84,9 @@ export function refreshReplacedDashboardCss(): Plugin {
           && typeof directory === 'string' && isAbsolute(directory)
         const fromFSEvents = (event === 'moved' || event === 'created') && isAbsolute(name)
         if (!fromDirectory && !fromFSEvents) return
-        const file = canonicalize(normalizePath(fromDirectory ? resolve(directory, name) : resolve(name)))
-        if (!tracked(file)) return
+        const resolved = canonicalize(normalizePath(fromDirectory ? resolve(directory, name) : resolve(name)))
+        const file = tracked(resolved) ? resolved : logicalImported(resolved)
+        if (!file) return
         const previous = pending.get(file)
         if (previous) clearTimeout(previous)
         else if (pending.size >= MAX_TRACKED) return

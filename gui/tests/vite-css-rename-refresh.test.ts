@@ -263,4 +263,39 @@ describe('Vite imported CSS atomic saves', () => {
     replayDirectoryEvent(server, imported)
     await waitForCss(get, 'blue')
   })
+
+  test('refreshes a symlinked imported CSS file when FSEvents reports its real target', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ocx-css-refresh-'))
+    const src = join(root, 'src')
+    const external = join(root, 'external')
+    await mkdir(src)
+    await mkdir(external)
+    const target = join(external, 'tokens.css')
+    const imported = normalizePath(join(src, 'tokens.css'))
+    await writeFile(target, css('red'))
+    await symlink(target, imported)
+    await writeFile(join(src, 'styles.css'), '@import "./tokens.css";\n')
+
+    const server = vite = await createServer({
+      root,
+      configFile,
+      cacheDir: join(root, 'vite-cache'),
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: {
+        middlewareMode: true,
+        ws: false,
+      },
+    })
+    const get = async () => (await server.transformRequest('/src/styles.css'))?.code ?? ''
+    expect(await get()).toContain('--refresh-probe: red')
+
+    server.watcher.unwatch(imported)
+    server.watcher.unwatch(target)
+    await atomicReplace(target, 'blue')
+    expect(await get()).toContain('--refresh-probe: red')
+    const realTarget = normalizePath(await realpath(target))
+    server.watcher.emit('raw', 'moved', realTarget, { event: 'moved', type: 'file' })
+    await waitForCss(get, 'blue')
+  })
 })
