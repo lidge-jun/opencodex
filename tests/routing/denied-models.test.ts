@@ -157,6 +157,7 @@ describe("ModelDeniedError — refusal payload", () => {
     expect(modelDeniedBody(error)).toEqual({
       error: {
         type: "model_denied",
+        code: "model_denied",
         message: error.message,
         model: "command-code/google/gemini-3.8-flash",
       },

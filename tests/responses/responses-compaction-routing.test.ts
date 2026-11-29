@@ -64,6 +64,22 @@ afterEach(async () => {
   }
 });
 
+test.each([undefined, { sourceModel: "gw/original" }])("compact preserves the selector on a model denial (%j)", async (compactionRoutingOverride) => {
+  const log: RequestLogContext = { model: "", provider: "" };
+  const response = await handleResponsesCompact(
+    compactionRequest({ model: "gw/some-model", input: [] }),
+    { ...keyProviderConfig(), deniedModels: ["gw/some-model"] },
+    log,
+    undefined,
+    undefined,
+    { compactionRoutingOverride },
+  );
+  const model = compactionRoutingOverride?.sourceModel ?? "gw/some-model";
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ error: { type: "model_denied", code: "model_denied", model } });
+  expect(log.requestedModel).toBe(model);
+});
+
 describe("supportsNativeResponsesCompactEndpoint (#422)", () => {
   const canonicalForward = {
     adapter: "openai-responses",

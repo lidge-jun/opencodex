@@ -54,7 +54,7 @@ import {
 } from "../lib/upstream-retry";
 import { estimateTokens } from "../lib/token-estimate";
 import { AnthropicSecondaryInstanceUnavailableError, captureRouteStaticPolicy, NoEligiblePolicyCandidateError, UnknownRoutingPolicyError, routeModel } from "../router";
-import { modelDeniedResponse, ModelDeniedError, projectModelDeniedLog } from "../lib/denied-models";
+import { MODEL_DENIED, modelDeniedResponse, ModelDeniedError, projectModelDeniedLog } from "../lib/denied-models";
 import { evidenceFromBody } from "../routing/request-evidence";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
 import { resolveOpenCodeGoTransport } from "../providers/opencode-go-transport";
@@ -774,6 +774,9 @@ async function handleChatCompletionsWithBudget(
     } else if (upstreamCode === "claude_subscription_cooldown") {
       classified.code = "claude_subscription_cooldown";
       classified.type = "rate_limit_error";
+    } else if (upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED) {
+      classified.code = MODEL_DENIED;
+      classified.type = MODEL_DENIED;
     } else if (upstreamCode === "model_not_found") {
       // Structured model_not_found must win over classifyError's generic remaps.
       classified.code = "model_not_found";

@@ -1,4 +1,5 @@
-import { clientFacingModelLabel, type ClientFacingModelLabel } from "../../lib/error-destination";
+import { assertModelNotDenied, ModelDeniedError, modelDeniedResponse, projectModelDeniedLog } from "../../lib/denied-models";
+import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLabel } from "../../lib/error-destination";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -756,6 +757,7 @@ export async function handleResponsesCompact(
     });
   } catch (err) {
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
+    if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(clientModelLabel)));
     if (err instanceof NoEligiblePolicyCandidateError) {
       // Persist the evaluation trace (per-candidate exclusions + the
       // no-eligible reason) so a failed compact policy request stays
@@ -804,6 +806,15 @@ export async function handleResponsesCompact(
     logCtx.wireModel = virtual.wireModelId;
   } else {
     logCtx.resolvedModel = route.modelId;
+  }
+  try {
+    assertModelNotDenied(config.deniedModels, clientFacingModelText(clientModelLabel), {
+      providerName: route.providerName,
+      modelId: accountGatedCompactWireModel ?? route.modelId,
+    });
+  } catch (err) {
+    if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx));
+    throw err;
   }
   if (compactFastRow) {
     // Resolved AFTER the virtual-model rewrite above, and against `route.modelId`, which is
