@@ -397,6 +397,13 @@ mapping or disabling that model's service-tier support removes the generated rou
 from both the catalog and cache on the next successful sync.
 The active declaration also controls the Ultra Fast choice when Codex loads its model list over HTTP.
 
+For native Codex Pool requests, Ultra Fast uses the existing account selection strategy
+among accounts whose authenticated model list offers Ultra Fast for the requested model.
+Accounts with a known exhausted usage window are excluded. Set `ultraFastAccountIds`
+in the Home configuration to restrict this pool further (for example, `["work-account"]`).
+An empty list disables Ultra Fast Pool dispatch. When no eligible account is available,
+the request fails before generation. Normal and Fast use the ordinary pool.
+
 For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers from the
 same exact persisted row; generated routed tiers are not treated as operator-supplied.
 For bare native `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` and `gpt-6.2-sol` rows and their trusted account-bound clones,

@@ -2486,3 +2486,45 @@ test("pool exhaustion never falls back to an observed paused main caller", async
     requestScopedMainCredential: true,
   })).toMatchObject({ kind: "main", accountId: null });
 });
+
+test("Ultra Fast pool excludes an active account outside the tier allowlist", async () => {
+  const cfg = config();
+  cfg.ultraFastAccountIds = [];
+  saveCodexAccountCredential("pool-a", {
+    accessToken: "pool_a_token", refreshToken: "pool_a_refresh",
+    expiresAt: Date.now() + 300_000, chatgptAccountId: "pool_acc",
+  });
+  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", {
+    modelId: "gpt-6.2-astra", serviceTier: "ultrafast",
+  })).rejects.toThrow(/Ultra Fast/);
+});
+
+test("Ultra Fast requires a confirmed model grant and skips an exhausted pinned account", async () => {
+  const cfg = config();
+  const modelId = "gpt-6.2-astra";
+  cfg.activeCodexAccountPinned = "pool-a";
+  cfg.codexAccounts!.push({ id: "pool-b", email: "b@example.test", isMain: false });
+  const ids = ["pool-a", "pool-b"];
+  for (const id of ids) {
+    saveCodexAccountCredential(id, {
+      accessToken: id + "-token", refreshToken: id + "-refresh",
+      expiresAt: Date.now() + 300_000, chatgptAccountId: id + "-account",
+    });
+  }
+  const grants = new Map(ids.map(id => [id, new Set([modelId])]));
+  const options = {
+    modelId, serviceTier: "ultrafast",
+    resolveCodexModelEntitlements: async () => ({
+      modelsByAccount: grants, ultraFastModelsByAccount: grants, confirmedAccountIds: new Set(ids),
+      credentialIdentities: new Map<string, string>(), clientVersionByAccount: new Map<string, string>(),
+    }),
+  };
+  setAccountQuotaFromParsed("pool-a", { weeklyPercent: 100, weeklyResetAt: Date.now() + 60_000 });
+  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", options))
+    .resolves.toMatchObject({ accountId: "pool-b" });
+  cfg.ultraFastAccountIds = ["pool-a"];
+  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", options)).rejects.toThrow(/Ultra Fast/);
+  cfg.ultraFastAccountIds = ["pool-b"];
+  grants.delete("pool-b");
+  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", options)).rejects.toThrow(/Ultra Fast/);
+});

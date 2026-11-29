@@ -271,6 +271,7 @@ export const configSchema = z.object({
   fastRows: z.boolean().default(true).catch(false),
   // Ultra Fast is opt-in for the same reason and degrades the same way: a malformed hand
   // edit turns the tier off rather than rejecting the config that carries it.
+  ultraFastAccountIds: z.array(z.string().min(1)).optional(),
   ultraFastTier: z.boolean().optional().catch(false),
   // Default-on policy (#5694): absence and malformed hand edits both mean "on", and only an
   // explicit `false` written by the settings PUT opts out.

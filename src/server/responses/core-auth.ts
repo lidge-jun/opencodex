@@ -238,6 +238,7 @@ export async function resolveResponsesCodexAuth(
   options: HandleResponsesOptions,
   credentialDomainWasRewritten = false,
   retainAccountForUploadedFiles = false,
+  serviceTier?: string,
 ): Promise<ResponsesAuthResolution> {
   let authCtx: CodexAuthContext | undefined;
   // Ingress already refuses assertion_only; a later internal hop must not reach a pool or
@@ -318,6 +319,7 @@ export async function resolveResponsesCodexAuth(
         signal: options.abortSignal,
         nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
         retainAccountForUploadedFiles,
+        serviceTier,
       });
       options.onCodexAuthContextResolved?.(authCtx);
     } else {
