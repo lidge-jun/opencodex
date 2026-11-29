@@ -29,20 +29,16 @@ aprobarlas y ejecutarlas:
 - **Herramientas.** Las herramientas se declaran a través del SDK de StepCode. El adaptador recibe
   sus llamadas por stdio y el cliente se encarga de aprobarlas y ejecutarlas. OpenCodex no monta un
   servidor MCP para esta ruta ni guarda los resultados de herramientas por su cuenta.
-- **Un proceso por conversación.** StepCode conserva el contexto dentro de su proceso. OpenCodex
-  asocia ese proceso a la identidad autenticada, el proveedor y el hilo. Si OpenCodex no puede
-  identificar al cliente o la conversación, el proceso que abra será exclusivo de esa solicitud y
-  se cerrará cuando termine. Una solicitud posterior que solo contenga el resultado de una
-  herramienta no puede reanudar esa llamada. Una vez que OpenCodex procesa la solicitud autenticada,
-  StepCode comprueba `thread-id`, `session_id`, `session-id` y `x-session-affinity` en ese orden y
-  usa el primer valor que no esté en blanco. Si faltan los tres primeros, OpenCodex puede obtener
-  `session_id` de un `x-session-id` válido en las solicitudes HTTP. Si también falta `x-session-id`,
-  la API Responses puede obtenerlo de un `prompt_cache_key` válido que el cliente envíe en el cuerpo.
-  En ambos casos, cambiar el valor de origen puede seleccionar otra conversación aunque
-  `x-session-affinity` siga igual. Envíe el mismo `thread-id`
-  en cada turno o, si lo omite, el mismo `session_id`. Mantenga el catálogo de herramientas al
-  devolver un resultado pendiente. Si el proceso termina, OpenCodex informa del error. Los
-  resultados ya entregados no se pueden reproducir por esta ruta.
+- **Un proceso por conversación.** StepCode conserva la conversación en el proceso que la atiende.
+  Para devolver el resultado de una herramienta, use la misma identidad autenticada, el mismo
+  proveedor y el mismo catálogo de herramientas. Envíe el mismo `thread-id` no vacío en cada
+  turno o, si lo omite, el mismo `session_id`. Si OpenCodex obtiene el ID de sesión de Responses
+  de un `prompt_cache_key` del cuerpo, mantenga esa clave. Si OpenCodex no puede identificar al
+  cliente o la conversación, el proceso es exclusivo de esa solicitud. Esto incluye las solicitudes
+  de Responses que identifican la conversación solo mediante `x-session-affinity`. Una solicitud
+  posterior que contenga solo el resultado de una herramienta no podrá reanudar la llamada
+  pendiente. Si el proceso termina de forma inesperada, OpenCodex informa del fallo porque los
+  resultados ya entregados no se pueden reproducir.
 - **Apagado ordenado.** El proxy espera a que terminen los procesos de StepCode dentro de su plazo
   de apagado e informa de un error si no puede confirmarlo. En macOS y Linux, esto puede ocurrir si
   el líder del grupo de procesos sale antes de que termine el grupo. Algunos procesos descendientes

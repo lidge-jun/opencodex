@@ -31,21 +31,15 @@ StepCode:
 - **Tools stay with the client:** the request's tool catalog is declared to StepCode as SDK tools,
   and a call comes back over stdio as a reverse request the adapter captures. Approval and execution
   stay in your client; OpenCodex stages no MCP server and holds no tool results itself.
-- **One process per conversation:** StepCode carries conversation context only inside its own
-  process — its input channel reduces every message to text and images — so a conversation maps onto
-  one long-lived process that OpenCodex keys to your authenticated caller identity, provider and
-  thread. If OpenCodex cannot identify the caller or the conversation, any process it opens is
-  private to that request and closes when the request ends. A follow-up containing only a tool result
-  cannot resume that call. After OpenCodex processes an authenticated request, StepCode checks
-  `thread-id`, `session_id`, `session-id` and `x-session-affinity` in order and uses the first
-  nonblank value. When the first three headers are absent, OpenCodex can derive `session_id`
-  from a valid `x-session-id` on HTTP requests. If `x-session-id` is also absent, the Responses
-  API can derive it from a valid caller-supplied `prompt_cache_key` in the body. In either case,
-  changing the value used to derive the ID can select a different conversation even if `x-session-affinity`
-  stays the same. Send the same `thread-id` on every turn, or the same
-  `session_id` if you omit `thread-id`. Keep the tool catalog unchanged when returning a held result.
-  A process that dies is reported, not silently restarted, because tool results already delivered
-  cannot be replayed through this route.
+- **One process per conversation.** StepCode keeps the conversation in its running process. To
+  return a tool result, use the same authenticated caller, provider and tool catalog. Send the
+  same nonblank `thread-id` on every turn, or the same `session_id` if you omit `thread-id`.
+  If OpenCodex derives your Responses session ID from a body `prompt_cache_key`, keep that key
+  stable. If OpenCodex cannot identify the caller or conversation, the process is private to the
+  request. This includes Responses requests that identify the conversation only by
+  `x-session-affinity`. A later request containing only a tool result cannot resume the pending call.
+  If the process dies, OpenCodex reports the failure because previously delivered tool results
+  cannot be replayed.
 - **Graceful stop** waits for StepCode process cleanup within the proxy's shutdown window and
   reports a shutdown failure if it cannot confirm cleanup. On macOS and Linux, this can happen
   if the process group leader exits before group termination. Descendants may still be running.
