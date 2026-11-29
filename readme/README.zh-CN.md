@@ -108,6 +108,8 @@ ocx start                         # 代理 + 仪表板：localhost:10100
 | Claude Code | 安装 `claude` CLI 后运行 `ocx claude`。它会在需要时启动代理，并通过代理启动 Claude Code。 |
 | Claude Desktop | 运行 `ocx claude desktop`。全新安装时会为整个应用设置网关配置；已有的 first-party 设置会保持原样，可运行 `ocx claude desktop apply --gateway` 明确切换。详见 [Claude Code 指南](https://opencodex.me/zh-cn/guides/claude-code/)。 切换后请完全退出并重新打开 Claude Desktop。 |
 | Grok Build | 在本地监听且启用 Grok 集成时，若 `~/.grok` 存在，`ocx start` 会注册模型；在 Grok Build 中选择 `ocx-*` 模型。远程配置请参见 [Grok Build 指南](https://opencodex.me/zh-cn/guides/grok-build/)。添加提供商后，重启代理（或在启用 Codex 自启动时运行 `ocx ensure`）以刷新列表。 |
+| Google Antigravity（桌面版） | 在控制台打开 **路由 → Antigravity**（也可从 **路由 → 客户端** 进入），或在安装客户端的机器上运行 `ocx connect antigravity`。 |
+| agy (CLI) | 打开 **路由 → Antigravity**，或在安装客户端的机器上运行 `ocx connect agy`。运行 `agy` 前，重新加载提示的 shell 配置文件。 |
 | 有托管集成的工具 | 使用仪表盘 **路由** 页面，或运行 `ocx integration client enable --client <id>`。 |
 | 其他工具 | 将自定义 OpenAI 兼容 base URL 设为 `http://localhost:10100/v1`，或将 Anthropic base URL 设为 `http://localhost:10100`。 |
 

@@ -111,6 +111,8 @@ Conecta la herramienta que ya utilizas:
 | Claude Code | Una vez instalada la CLI `claude`, ejecuta `ocx claude`. Inicia el proxy si hace falta y abre Claude Code a través de él. |
 | Claude Desktop | Ejecuta `ocx claude desktop`. Para una instalación nueva configura el perfil de puerta de enlace para toda la aplicación. Conserva una configuración oficial existente; `ocx claude desktop apply --gateway` cambia explícitamente al perfil de puerta de enlace. Consulta la [guía de Claude Code](https://opencodex.me/es/guides/claude-code/). Cierra por completo y vuelve a abrir Claude Desktop después de cambiar. |
 | Grok Build | Si el proxy escucha localmente, la integración de Grok está habilitada y existe `~/.grok`, `ocx start` registra los modelos. Elige un modelo `ocx-*` en Grok Build. Para el acceso remoto, consulta la [guía de Grok Build](https://opencodex.me/es/guides/grok-build/). Después de añadir proveedores, reinicia el proxy (o ejecuta `ocx ensure` si está habilitado el inicio automático con Codex) para actualizar la lista. |
+| Google Antigravity (escritorio) | En el panel, abre **Enrutamiento → Antigravity** (también hay un enlace en **Enrutamiento → Clientes**) o ejecuta `ocx connect antigravity` en el equipo donde esté instalado. |
+| agy (CLI) | Abre **Enrutamiento → Antigravity** o ejecuta `ocx connect agy` en el equipo donde esté instalado. Vuelve a cargar el perfil de shell indicado antes de ejecutar `agy`. |
 | Herramientas con integración administrada | Usa **Enrutamiento** en el panel o `ocx integration client enable --client <id>`. |
 | Cualquier otra herramienta | Configura `http://localhost:10100/v1` como URL base compatible con OpenAI o `http://localhost:10100` como URL base para Anthropic. |
 

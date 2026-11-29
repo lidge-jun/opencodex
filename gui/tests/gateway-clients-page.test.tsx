@@ -21,6 +21,7 @@ let mountCount = 0;
 let apiBase = "";
 let clients: GatewayClientStatus[];
 let actionResponse: () => Response;
+let statusResponse: () => Response;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -63,12 +64,14 @@ beforeEach(() => {
       notes: [{ code: "agy-version", text: "Gateway support needs agy 1.2.15 or newer." }],
     }),
   ];
+  statusResponse = () => json({ clients });
   actionResponse = () => json({ ok: true, id: "antigravity", action: "connect", changed: true, changedFiles: [], message: "Antigravity now uses OpenCodex.", notes: [{ code: "restart-app", text: "Restart Antigravity to apply a change." }], status: clients[0] });
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const method = init?.method ?? "GET";
     requests.push({ method, url, body: typeof init?.body === "string" ? init.body : null });
-    return method === "POST" ? actionResponse() : json({ clients });
+    if (url === `${apiBase}/api/gateway-clients` && method === "GET") return statusResponse();
+    return method === "POST" ? actionResponse() : json({}, 404);
   }) as typeof fetch;
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
@@ -200,4 +203,79 @@ test("agy disconnect shows the affected shell profile and recovery instructions"
     "OpenCodex could not verify the agy profile at ~/.zshrc. Restore the complete marked agy block or the saved original profile, then retry.",
   );
   expect(button(agy, "Disconnect").disabled).toBe(false);
+});
+
+async function mountClientsOverview(): Promise<HTMLElement> {
+  const [{ createRoot }, { LanguageProvider }, { default: Integrations }] = await Promise.all([
+    import("react-dom/client"),
+    import("../src/i18n/provider"),
+    import("../src/pages/Integrations"),
+  ]);
+  testWindow.location.hash = "#integrations";
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<LanguageProvider><Integrations apiBase={apiBase} /></LanguageProvider>);
+  });
+  await settle();
+  const section = container.querySelector<HTMLElement>("[aria-labelledby='gateway-client-overview-title']");
+  if (!section) throw new Error("no gateway clients section in the Clients overview");
+  return section;
+}
+
+test("Clients lists both gateway clients without writes, and setup opens the existing Antigravity tab", async () => {
+  clients[0]!.state = "connected";
+  const section = await mountClientsOverview();
+  expect(Array.from(section.querySelectorAll("h4"), node => node.textContent)).toEqual(["Antigravity (desktop)", "agy (CLI)"]);
+  expect(Array.from(section.querySelectorAll(".badge"), node => node.textContent)).toEqual(["Override detected", "Connected"]);
+  expect(Array.from(section.querySelectorAll(".badge"), node => node.getAttribute("data-integration-state")))
+    .toEqual(["stale", "current"]);
+  expect(section.textContent).not.toContain("/home/u");
+  expect(section.textContent).not.toContain("settings.json");
+  expect(section.querySelectorAll("button")).toHaveLength(0);
+  const links = [...section.querySelectorAll("a")];
+  expect(links.map(link => link.getAttribute("href"))).toEqual(["#integrations/antigravity", "#integrations/antigravity"]);
+  expect(requests.filter(request => request.url.endsWith("/api/gateway-clients"))).toHaveLength(1);
+  expect((container.querySelector(".connect-disable-all") as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => { links[1]!.click(); });
+  await settle();
+  expect(testWindow.location.hash).toBe("#integrations/antigravity");
+  expect(container.querySelector("#integrations-tab-antigravity")?.getAttribute("aria-selected")).toBe("true");
+  expect(card("agy").textContent).toContain("Needs agy");
+  expect(requests.every(request => request.method === "GET")).toBe(true);
+});
+
+test("a failed gateway status read keeps both setup links and does not report a false disconnect", async () => {
+  statusResponse = () => json({}, 503);
+  const section = await mountClientsOverview();
+  expect(Array.from(section.querySelectorAll(".badge"), node => node.textContent)).toEqual(["Status unknown", "Status unknown"]);
+  expect(section.querySelectorAll("a[href='#integrations/antigravity']")).toHaveLength(2);
+  expect(requests.every(request => request.method === "GET")).toBe(true);
+});
+
+test("after a dedicated setup action Clients rereads state instead of keeping its previous badge", async () => {
+  const section = await mountClientsOverview();
+  const agyBadge = () => section.querySelectorAll(".badge")[1]?.textContent;
+  expect(agyBadge()).toBe("Connected");
+  await act(async () => { section.querySelectorAll("a")[1]!.click(); });
+  await settle();
+  actionResponse = () => {
+    clients[1]!.state = "disconnected";
+    return json({ ok: true, id: "agy", action: "disconnect", changed: true, restore: "exact" });
+  };
+  await act(async () => { button(card("agy"), "Disconnect").click(); });
+  await settle();
+  expect(requests.filter(request => request.method === "POST").map(request => request.url))
+    .toEqual([`${apiBase}/api/gateway-clients/agy/disconnect`]);
+  const reads = requests.filter(request => request.url.endsWith("/api/gateway-clients")).length;
+  await act(async () => { (container.querySelector("#integrations-tab-overview") as HTMLButtonElement).click(); });
+  await settle();
+  expect(requests.filter(request => request.url.endsWith("/api/gateway-clients"))).toHaveLength(reads + 1);
+  expect(agyBadge()).toBe("Not connected");
+
+  await act(async () => { section.querySelectorAll("a")[0]!.click(); });
+  await settle();
+  statusResponse = () => json({}, 503);
+  await act(async () => { (container.querySelector("#integrations-tab-overview") as HTMLButtonElement).click(); });
+  await settle();
+  expect(agyBadge()).toBe("Status unknown");
 });

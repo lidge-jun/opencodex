@@ -48,6 +48,31 @@ export async function loadGatewayClients(apiBase: string, signal?: AbortSignal):
   }
 }
 
+type GatewayClientOverview = Partial<Record<GatewayClientId, { state: GatewayClientState; overridden: boolean }>>;
+
+/** The overview only consumes known IDs and state. It neither stores nor displays paths and details. */
+export async function loadGatewayClientOverview(apiBase: string, signal?: AbortSignal): Promise<GatewayClientOverview> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  const clients = await loadGatewayClients(apiBase, signal);
+  if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  if (!clients) throw new Error("gateway client status unavailable");
+  const result: GatewayClientOverview = {};
+  const seen = new Set<GatewayClientId>();
+  for (const client of clients) {
+    if (!client || (client.id !== "antigravity" && client.id !== "agy")) continue;
+    if (seen.has(client.id)) {
+      delete result[client.id];
+      continue;
+    }
+    seen.add(client.id);
+    if (
+      (client.state === "connected" || client.state === "disconnected" || client.state === "drifted")
+      && Array.isArray(client.overrides)
+    ) result[client.id] = { state: client.state, overridden: client.overrides.length > 0 };
+  }
+  return result;
+}
+
 const RESTORES = new Set(["exact", "path-wise", "none"]);
 
 type ActionBody = { ok?: unknown; code?: unknown; message?: unknown; profilePath?: unknown; changed?: unknown; restore?: unknown };
