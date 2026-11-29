@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { handleResponses } from "../../src/server/responses/core";
+import * as adapterResolveModule from "../../src/server/adapter-resolve";
 import {
   inspectResponseLogJson, inspectResponseLogSsePayload, type RequestLogContext,
 } from "../../src/server/request-log";
@@ -435,5 +436,33 @@ describe("Anthropic adapter records the model the upstream reported", () => {
   test("the client still receives its own selector, not the upstream model", async () => {
     const { body } = await postAnthropicWire({ selector: "fixture-anthropic/claude-sonnet-5", reported: "claude-sonnet-5", stream: false });
     expect((JSON.parse(body) as Record<string, unknown>).model).toBe("fixture-anthropic/claude-sonnet-5");
+  });
+});
+
+// A forwarded credential returns from the served-model wrap before any later parser wrapping runs.
+function forwardConfig(): OcxConfig {
+  const config = routedConfig("fixture-anthropic", "anthropic", "claude-sonnet-5");
+  config.providers["fixture-anthropic"]!.authMode = "forward";
+  return config;
+}
+
+describe("served-model parser wrapping tolerates adapters without parseStream", () => {
+  test("a pre-send build failure propagates unchanged", async () => {
+    releaseSpendHome?.();
+    releaseSpendHome = acquireOwnedSpendHome();
+    const adapterSpy = spyOn(adapterResolveModule, "resolveAdapter").mockReturnValue({
+      name: "openai-responses",
+      passthrough: true,
+      buildRequest: async () => { throw new Error("synthetic build failure"); },
+    } as unknown as ReturnType<typeof adapterResolveModule.resolveAdapter>);
+    try {
+      await expect(handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "fixture-anthropic/claude-sonnet-5", input: "ping", stream: false }),
+      }), forwardConfig(), { model: "", provider: "" } as RequestLogContext, {}))
+        .rejects.toThrow("synthetic build failure");
+    } finally {
+      adapterSpy.mockRestore();
+    }
   });
 });

@@ -805,8 +805,10 @@ export async function prepareResponsesTransport(
     // log through the same validation as a Responses body: known ids only, never the client's echo.
     // Registered before the forward-mode return so a caller-forwarded credential is observed too.
     const bindServedModel = (response: object): void => { observeResponseServedModel(response, model => recordObservedServedModel(logCtx, model)); };
-    const parseStreamServed = resolved.parseStream.bind(resolved);
-    resolved.parseStream = (...args) => { bindServedModel(args[0]); return parseStreamServed(...args); };
+    if (resolved.parseStream) {
+      const parseStreamServed = resolved.parseStream.bind(resolved);
+      resolved.parseStream = (...args) => { bindServedModel(args[0]); return parseStreamServed(...args); };
+    }
     if (resolved.parseResponse) {
       const parseResponseServed = resolved.parseResponse.bind(resolved);
       resolved.parseResponse = (...args) => { bindServedModel(args[0]); return parseResponseServed(...args); };
