@@ -30,8 +30,8 @@ aprobarlas y ejecutarlas:
   sus llamadas por stdio y el cliente se encarga de aprobarlas y ejecutarlas. OpenCodex no monta un
   servidor MCP para esta ruta ni guarda los resultados de herramientas por su cuenta.
 - **Un proceso por conversación.** StepCode conserva el contexto dentro de su proceso. OpenCodex
-  asocia ese proceso a la identidad autenticada, el proveedor y el hilo. Si la solicitud carece de
-  credenciales, se abre un proceso por solicitud y las llamadas a herramientas no se pueden
+  asocia ese proceso a la identidad autenticada, el proveedor y el hilo. Si OpenCodex no puede
+  identificar al cliente, se abre un proceso por solicitud y las llamadas a herramientas no se pueden
   continuar entre solicitudes. Mantenga el catálogo de herramientas al devolver un resultado
   pendiente. Si el proceso termina, OpenCodex informa del error. Los resultados ya entregados no
   se pueden reproducir por esta ruta.
@@ -56,10 +56,14 @@ aprobarlas y ejecutarlas:
   notificación de salida. Si el lanzador ya ha salido o la limpieza sigue sin confirmarse después
   de que la utilidad haya podido ejecutarse, OpenCodex pone la sesión en cuarentena, registra una
   advertencia fija e informa de que la limpieza quedó incompleta.
-- **Capacidad de conversaciones.** Cada proxy admite ocho sesiones de StepCode por directorio de OpenCodex.
-  Si las ocho plazas están ocupadas, las conversaciones existentes pueden continuar. Una nueva
-  recibe el error `step_cli_pool_full` y puede reintentarse cuando se libere una plaza.
-  Las sesiones inactivas siguen contando hasta que termina su cierre tras diez minutos de inactividad.
+- **Capacidad de conversaciones.** Hay ocho plazas de StepCode por directorio de OpenCodex.
+  Cada cliente identificado puede usar cuatro en total entre todos sus hilos y proveedores
+  configurados. Las solicitudes sin cliente identificado comparten un límite de cuatro plazas
+  dentro de las mismas ocho. Si se alcanza cualquiera de los dos límites, una solicitud puede
+  continuar su propia conversación, incluso si aún se está abriendo. Abrir otra devuelve
+  `step_cli_pool_full` y puede reintentarse cuando se libere una plaza. Las sesiones en apertura
+  y en cuarentena cuentan para ambos límites. Las sesiones inactivas se cierran tras diez minutos
+  y su plaza se libera cuando se confirma el cierre.
   Para iniciar una conversación, envía texto de usuario. Un resultado de herramienta por sí solo
   puede reanudar la llamada correspondiente en una conversación existente.
   Un mensaje en blanco o que contenga solo historial restaurado devuelve `step_cli_no_user_text` y permite reanudar la llamada de herramienta pendiente.

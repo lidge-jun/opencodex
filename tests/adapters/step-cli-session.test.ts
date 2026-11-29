@@ -390,7 +390,11 @@ describe("StepCode session pool", () => {
     killGraceMs: 10,
   });
 
-  test("pool capacity counts opening and closing sessions while existing conversations can continue", async () => {
+  test.each([
+    { limit: "home", principals: ["a", "a", "a", "a", "b", "b", "b", "b"], nextPrincipal: "c" },
+    { limit: "admitted principal", principals: Array<string>(4).fill("a"), nextPrincipal: "a" },
+    { limit: "anonymous principal", principals: Array<undefined>(4).fill(undefined), nextPrincipal: undefined },
+  ])("$limit capacity counts opening and closing sessions while existing conversations can continue", async ({ principals, nextPrincipal }) => {
     const children: FakeStep["child"][] = [];
     const pool = new StepSessionPool(
       { openCodexHome: tmpdir(), idleTimeoutMs: 60_000, buildOptions: () => ({ ...options(), cwd: tmpdir() }) },
@@ -401,20 +405,25 @@ describe("StepCode session pool", () => {
         return child;
       }, platform: "linux" },
     );
-    const refs = Array.from({ length: 8 }, () => pool.nextRef());
+    const refs = principals.map(() => pool.nextRef());
     const next = pool.nextRef();
+    const admission = { existingOnly: false, principalId: nextPrincipal };
     try {
-      const opening = refs.map(ref => pool.open(ref));
-      const reuse = pool.open(refs[0]!);
-      const continuation = pool.open(refs[0]!, { existingOnly: true });
-      await expect(pool.open(next).catch(mapSessionFailure)).resolves.toMatchObject({
+      const opening = refs.map((ref, i) => pool.open(ref, { existingOnly: false, principalId: principals[i] }));
+      const reuse = pool.open(refs[0]!, { existingOnly: false, principalId: principals[0] });
+      const continuation = pool.open(refs[0]!, { existingOnly: true, principalId: principals[0] });
+      await expect(pool.open(next, admission).catch(mapSessionFailure)).resolves.toMatchObject({
         status: 503, code: "step_cli_pool_full", errorType: "server_error", retryable: true,
       });
       const sessions = await Promise.all(opening);
       expect(await reuse).toBe(sessions[0]!);
       expect(await continuation).toBe(sessions[0]!);
-      expect(await pool.open(refs[1]!)).toBe(sessions[1]!);
-      expect(children).toHaveLength(8);
+      expect(await pool.open(refs[1]!, { existingOnly: true, principalId: principals[1] })).toBe(sessions[1]!);
+      expect(children).toHaveLength(refs.length);
+      if (refs.length < 8) {
+        expect(await pool.open(pool.nextRef(), { existingOnly: false, principalId: "other" })).toBeDefined();
+      }
+      const beforeClose = children.length;
 
       const closingPeer = Promise.withResolvers<FakeStep["child"]>();
       for (const child of children) {
@@ -425,13 +434,13 @@ describe("StepCode session pool", () => {
       }
       const closing = sessions[0]!.close();
       const child = await closingPeer.promise;
-      await expect(pool.open(next)).rejects.toMatchObject({ code: "step_cli_pool_full" });
+      await expect(pool.open(next, admission)).rejects.toMatchObject({ code: "step_cli_pool_full" });
       child.exitCode = 0;
       child.emit("close", 0, null);
       await closing;
-      const replacement = await pool.open(next);
+      const replacement = await pool.open(next, admission);
       expect(pool.get(next)).toBe(replacement);
-      expect(children).toHaveLength(9);
+      expect(children).toHaveLength(beforeClose + 1);
     } finally {
       for (const child of children) {
         child.exitCode = 0;

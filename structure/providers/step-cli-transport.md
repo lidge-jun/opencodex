@@ -45,8 +45,11 @@ permission denials.
 
 `session-pool.ts` latches shutdown before awaiting sessions and in-flight opens. The pool owns
 each session before workspace setup, so shutdown can close an opening session before it spawns.
-At eight owned sessions a home pool refuses new conversations with retryable `step_cli_pool_full`.
-Existing handles and coalesced opens still work. Only confirmed cleanup releases capacity.
+Each home pool admits eight sessions total and up to four per admitted principal across threads
+and provider rows. Requests without an admitted principal share a separate four-slot budget within
+the home limit. Each still opens its own private session. At either limit the pool refuses a new
+conversation with retryable `step_cli_pool_full`. Existing handles and coalesced opens still work.
+Opening and quarantined sessions count toward both limits. Only confirmed cleanup releases capacity.
 A fresh session requires user text. A turn containing only a tool result can join its existing or
 opening conversation, where the conversation lock and held-call checks decide whether it resumes.
 The pool retains ownership of adapter, idle-timer and sweep closes until termination is
