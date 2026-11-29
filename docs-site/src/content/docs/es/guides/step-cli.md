@@ -33,10 +33,13 @@ aprobarlas y ejecutarlas:
   asocia ese proceso a la identidad autenticada, el proveedor y el hilo. Si OpenCodex no puede
   identificar al cliente o la conversación, el proceso que abra será exclusivo de esa solicitud y
   se cerrará cuando termine. Una solicitud posterior que solo contenga el resultado de una
-  herramienta no puede reanudar esa llamada. Si el cliente está autenticado, envíe el mismo valor
-  del encabezado `thread-id` o `x-session-affinity` en todas las solicitudes de la conversación.
-  Mantenga el catálogo de herramientas al devolver un resultado pendiente. Si el proceso termina,
-  OpenCodex informa del error. Los resultados ya entregados no se pueden reproducir por esta ruta.
+  herramienta no puede reanudar esa llamada. Si el cliente está autenticado, OpenCodex comprueba
+  `thread-id`, `session_id`, `session-id` y `x-session-affinity` en ese orden y usa el primer valor
+  que no esté en blanco. En cada solicitud debe quedar seleccionado el mismo encabezado con el mismo
+  valor. Por ejemplo, si se selecciona `session_id`, cambiar su valor dirige la solicitud a otra
+  conversación aunque `x-session-affinity` siga igual. Mantenga el catálogo de herramientas al
+  devolver un resultado pendiente. Si el proceso termina, OpenCodex informa del error. Los
+  resultados ya entregados no se pueden reproducir por esta ruta.
 - **Apagado ordenado.** El proxy espera a que terminen los procesos de StepCode dentro de su plazo
   de apagado e informa de un error si no puede confirmarlo. En macOS y Linux, esto puede ocurrir si
   el líder del grupo de procesos sale antes de que termine el grupo. Algunos procesos descendientes

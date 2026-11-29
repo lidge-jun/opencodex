@@ -36,9 +36,11 @@ StepCode:
   one long-lived process that OpenCodex keys to your authenticated caller identity, provider and
   thread. If OpenCodex cannot identify the caller or the conversation, any process it opens is
   private to that request and closes when the request ends. A follow-up containing only a tool result
-  cannot resume that call. For an authenticated caller, send the same `thread-id` or
-  `x-session-affinity` header value on every request in the conversation. Keep the tool catalog
-  unchanged when returning a held result.
+  cannot resume that call. For an authenticated caller, OpenCodex checks `thread-id`, `session_id`,
+  `session-id` and `x-session-affinity` in that order and uses the first nonblank value. Make sure
+  the same header supplies the same value on every request in the conversation. For example, when
+  `session_id` takes precedence, changing its value sends the follow-up to a different conversation
+  even if `x-session-affinity` stays the same. Keep the tool catalog unchanged when returning a held result.
   A process that dies is reported, not silently restarted, because tool results already delivered
   cannot be replayed through this route.
 - **Graceful stop** waits for StepCode process cleanup within the proxy's shutdown window and
