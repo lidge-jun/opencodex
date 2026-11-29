@@ -222,16 +222,28 @@ describe('Vite imported CSS atomic saves', () => {
 
     const logicalImported = normalizePath(join(linkRoot, 'src', 'tokens.css'))
     const realImported = normalizePath(await realpath(logicalImported))
+    const changes: string[] = []
+    server.watcher.on('change', (path: string) => {
+      if (path.endsWith('.css')) changes.push(path)
+    })
     server.watcher.unwatch(logicalImported)
     server.watcher.unwatch(realImported)
     await atomicReplace(realImported, 'blue')
     expect(await get()).toContain('--refresh-probe: red')
     server.watcher.emit('raw', 'moved', realImported, { event: 'moved', type: 'file' })
     await waitForCss(get, 'blue')
+
+    const before = changes.length
+    await atomicReplace(realImported, 'green')
+    server.watcher.emit('change', logicalImported)
+    server.watcher.emit('raw', 'moved', realImported, { event: 'moved', type: 'file' })
+    await waitForCss(get, 'green')
+    await delay(180)
+    expect(changes.slice(before)).toEqual([logicalImported])
   })
 
   test('refreshes a symlinked imported CSS file when its target is atomically replaced', async () => {
-    root = await mkdtemp(join(tmpdir(), 'ocx-css-refresh-'))
+    root = await realpath(await mkdtemp(join(tmpdir(), 'ocx-css-refresh-')))
     const src = join(root, 'src')
     const external = join(root, 'external')
     await mkdir(src)
@@ -264,17 +276,24 @@ describe('Vite imported CSS atomic saves', () => {
     await waitForCss(get, 'blue')
   })
 
-  test('refreshes a symlinked imported CSS file when FSEvents reports its real target', async () => {
-    root = await mkdtemp(join(tmpdir(), 'ocx-css-refresh-'))
+  test.each(['moved', 'created'])('refreshes both importers on a real-target FSEvents %s', async event => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'ocx-css-refresh-')))
     const src = join(root, 'src')
     const external = join(root, 'external')
     await mkdir(src)
     await mkdir(external)
     const target = join(external, 'tokens.css')
     const imported = normalizePath(join(src, 'tokens.css'))
+    const otherLink = normalizePath(join(src, 'other-tokens.css'))
+    const unrelated = normalizePath(join(external, 'not-dashboard.css'))
+    const unrelatedTokens = normalizePath(join(external, 'not-dashboard-tokens.css'))
     await writeFile(target, css('red'))
     await symlink(target, imported)
+    await symlink(target, otherLink)
     await writeFile(join(src, 'styles.css'), '@import "./tokens.css";\n')
+    await writeFile(join(src, 'other.css'), '@import "./other-tokens.css";\n')
+    await writeFile(unrelated, '@import "./not-dashboard-tokens.css";\n')
+    await writeFile(unrelatedTokens, css('gray'))
 
     const server = vite = await createServer({
       root,
@@ -287,15 +306,42 @@ describe('Vite imported CSS atomic saves', () => {
         ws: false,
       },
     })
-    const get = async () => (await server.transformRequest('/src/styles.css'))?.code ?? ''
-    expect(await get()).toContain('--refresh-probe: red')
-
-    server.watcher.unwatch(imported)
-    server.watcher.unwatch(target)
-    await atomicReplace(target, 'blue')
-    expect(await get()).toContain('--refresh-probe: red')
+    const get = (url: string) => async () => (await server.transformRequest(url))?.code ?? ''
+    const main = get('/src/styles.css')
+    const other = get('/src/other.css')
+    const notDashboard = get('/external/not-dashboard.css')
     const realTarget = normalizePath(await realpath(target))
-    server.watcher.emit('raw', 'moved', realTarget, { event: 'moved', type: 'file' })
-    await waitForCss(get, 'blue')
+    const realUnrelatedTokens = normalizePath(await realpath(unrelatedTokens))
+    expect(await main()).toContain('--refresh-probe: red')
+    expect(await other()).toContain('--refresh-probe: red')
+    expect(await notDashboard()).toContain('--refresh-probe: gray')
+
+    const changes: string[] = []
+    server.watcher.on('change', (path: string) => {
+      if (path.endsWith('.css')) changes.push(path)
+    })
+    server.watcher.unwatch([imported, otherLink, target, realTarget, unrelatedTokens, realUnrelatedTokens])
+
+    // A loaded, file-only CSS dependency of an external stylesheet is not dashboard CSS.
+    await atomicReplace(unrelatedTokens, 'black')
+    server.watcher.emit('raw', event, realUnrelatedTokens, { event, type: 'file' })
+    await atomicReplace(target, 'blue')
+    expect(await main()).toContain('--refresh-probe: red')
+    expect(await other()).toContain('--refresh-probe: red')
+    server.watcher.emit('raw', event, realTarget, { event, type: 'file' })
+    server.watcher.emit('raw', event, realTarget, { event, type: 'file' })
+    await waitForCss(main, 'blue')
+    await waitForCss(other, 'blue')
+    expect(await notDashboard()).toContain('--refresh-probe: gray')
+    expect(changes).toEqual([realTarget])
+
+    // The native notification already invalidated both importers: do not replay it.
+    await atomicReplace(target, 'green')
+    server.watcher.emit('change', realTarget)
+    server.watcher.emit('raw', event, realTarget, { event, type: 'file' })
+    await waitForCss(main, 'green')
+    await waitForCss(other, 'green')
+    await delay(180)
+    expect(changes).toEqual([realTarget, realTarget])
   })
 })
