@@ -33,12 +33,13 @@ aprobarlas y ejecutarlas:
   asocia ese proceso a la identidad autenticada, el proveedor y el hilo. Si OpenCodex no puede
   identificar al cliente o la conversación, el proceso que abra será exclusivo de esa solicitud y
   se cerrará cuando termine. Una solicitud posterior que solo contenga el resultado de una
-  herramienta no puede reanudar esa llamada. Si el cliente está autenticado, OpenCodex comprueba
-  `thread-id`, `session_id`, `session-id` y `x-session-affinity` en ese orden y usa el primer valor
-  que no esté en blanco. En la API Responses, si el cliente omite los cuatro encabezados de sesión
-  (`thread-id`, `session_id`, `session-id` y `x-session-id`), OpenCodex obtiene `session_id` de un
-  `prompt_cache_key` válido enviado por el cliente en el cuerpo. En ese caso, cambiar la clave
-  selecciona otra conversación aunque `x-session-affinity` siga igual. Envíe el mismo `thread-id`
+  herramienta no puede reanudar esa llamada. Una vez que OpenCodex procesa la solicitud autenticada,
+  StepCode comprueba `thread-id`, `session_id`, `session-id` y `x-session-affinity` en ese orden y
+  usa el primer valor que no esté en blanco. Si faltan los tres primeros, OpenCodex puede obtener
+  `session_id` de un `x-session-id` válido en las solicitudes HTTP. Si también falta `x-session-id`,
+  la API Responses puede obtenerlo de un `prompt_cache_key` válido que el cliente envíe en el cuerpo.
+  En ambos casos, cambiar el valor de origen puede seleccionar otra conversación aunque
+  `x-session-affinity` siga igual. Envíe el mismo `thread-id`
   en cada turno o, si lo omite, el mismo `session_id`. Mantenga el catálogo de herramientas al
   devolver un resultado pendiente. Si el proceso termina, OpenCodex informa del error. Los
   resultados ya entregados no se pueden reproducir por esta ruta.

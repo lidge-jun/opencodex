@@ -36,12 +36,13 @@ StepCode:
   one long-lived process that OpenCodex keys to your authenticated caller identity, provider and
   thread. If OpenCodex cannot identify the caller or the conversation, any process it opens is
   private to that request and closes when the request ends. A follow-up containing only a tool result
-  cannot resume that call. For an authenticated caller, OpenCodex checks `thread-id`, `session_id`,
-  `session-id` and `x-session-affinity` in that order and uses the first nonblank value. On the
-  Responses API, a valid caller-supplied `prompt_cache_key` in the body supplies `session_id`
-  when the request omits all four session headers (`thread-id`, `session_id`, `session-id` and
-  `x-session-id`). Changing that key then selects a different conversation even if
-  `x-session-affinity` stays the same. Send the same `thread-id` on every turn, or the same
+  cannot resume that call. After OpenCodex processes an authenticated request, StepCode checks
+  `thread-id`, `session_id`, `session-id` and `x-session-affinity` in order and uses the first
+  nonblank value. When the first three headers are absent, OpenCodex can derive `session_id`
+  from a valid `x-session-id` on HTTP requests. If `x-session-id` is also absent, the Responses
+  API can derive it from a valid caller-supplied `prompt_cache_key` in the body. In either case,
+  changing the value used to derive the ID can select a different conversation even if `x-session-affinity`
+  stays the same. Send the same `thread-id` on every turn, or the same
   `session_id` if you omit `thread-id`. Keep the tool catalog unchanged when returning a held result.
   A process that dies is reported, not silently restarted, because tool results already delivered
   cannot be replayed through this route.
