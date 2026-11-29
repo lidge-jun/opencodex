@@ -35,9 +35,11 @@ aprobarlas y ejecutarlas:
   se cerrará cuando termine. Una solicitud posterior que solo contenga el resultado de una
   herramienta no puede reanudar esa llamada. Si el cliente está autenticado, OpenCodex comprueba
   `thread-id`, `session_id`, `session-id` y `x-session-affinity` en ese orden y usa el primer valor
-  que no esté en blanco. En cada solicitud debe quedar seleccionado el mismo encabezado con el mismo
-  valor. Por ejemplo, si se selecciona `session_id`, cambiar su valor dirige la solicitud a otra
-  conversación aunque `x-session-affinity` siga igual. Mantenga el catálogo de herramientas al
+  que no esté en blanco. En la API Responses, si el cliente omite los cuatro encabezados de sesión
+  (`thread-id`, `session_id`, `session-id` y `x-session-id`), OpenCodex obtiene `session_id` de un
+  `prompt_cache_key` válido enviado por el cliente en el cuerpo. En ese caso, cambiar la clave
+  selecciona otra conversación aunque `x-session-affinity` siga igual. Envíe el mismo `thread-id`
+  en cada turno o, si lo omite, el mismo `session_id`. Mantenga el catálogo de herramientas al
   devolver un resultado pendiente. Si el proceso termina, OpenCodex informa del error. Los
   resultados ya entregados no se pueden reproducir por esta ruta.
 - **Apagado ordenado.** El proxy espera a que terminen los procesos de StepCode dentro de su plazo
