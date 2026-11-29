@@ -87,7 +87,13 @@ export function locateLegacy(io: StoreIO, owner: DesktopRemoteOwner, known: read
     if (!file) { if (entry.id === meta.value.appliedId) throw new DesktopStoreError("unsafe"); continue; }
     const credential = profileCredential(file.value);
     if (!credential || credential.origin !== owner.serverUrl) continue;
-    if (entry.name !== "opencodex" || !known.includes(credential.fingerprint) || found) throw new DesktopStoreError("conflict");
+    if (
+      entry.name !== "opencodex" ||
+      (!known.includes(credential.fingerprint) && !isSealedDesktopApiKey(file.value?.inferenceGatewayApiKey)) ||
+      found
+    ) {
+      throw new DesktopStoreError("conflict");
+    }
     found = { id: entry.id, file };
   }
   return found;
@@ -163,14 +169,22 @@ export function artifact(io: StoreIO, bundle: Bundle, next: Projection, kind: Ar
   const before = projectionHash(current?.value ?? null), after = projectionHash(next);
   const selection = meta.value.appliedId ?? null;
   const pending = state.pending;
+  const nextKeys = typeof next.inferenceGatewayApiKey === "string" ? [next.inferenceGatewayApiKey] : [];
   if (pending) {
-    if (pending.kind !== kind || pending.after !== after || pending.tokenFingerprint !== tokenFingerprint
-      || (before !== pending.before && before !== pending.after)) throw new DesktopStoreError("conflict");
+    if (
+      pending.kind !== kind ||
+      pending.after !== after ||
+      pending.tokenFingerprint !== tokenFingerprint ||
+      (!projectionMatchesHash(current?.value ?? null, pending.before, nextKeys) &&
+        !projectionMatchesHash(current?.value ?? null, pending.after, nextKeys))
+    ) {
+      throw new DesktopStoreError("conflict");
+    }
     if (kind === "apply" && selection !== pending.beforeSelection && selection !== pending.afterSelection) throw new DesktopStoreError("conflict");
   } else if (!projectionMatchesHash(
     current?.value ?? null,
     state.lastProjectionHash,
-    typeof next.inferenceGatewayApiKey === "string" ? [next.inferenceGatewayApiKey] : [],
+    nextKeys,
   )) {
     // Consent covers only edited fields of the selected, settled, already-owned row.
     // Owner, path, metadata, token and pending-transaction checks remain mandatory.
