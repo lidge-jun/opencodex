@@ -38,6 +38,7 @@ import {
 import { decodeRoutedModelId, decodeRoutedModelIdOrThrow, encodeRoutedModelId } from "./providers/slug-codec";
 import { effectiveProviderAliasDecision, resolveModelAlias } from "./providers/default-aliases";
 import { resolveBlockedModelRedirect } from "./lib/shadow-call";
+import { matchingDeniedModel, ModelDeniedError } from "./lib/denied-models";
 import { workBuddyCatalogIdentity } from "./providers/workbuddy";
 import { agyCatalogSelection } from "./adapters/agy-acp/profiles";
 import { getRoutingCached } from "./codex/model-cache";
@@ -297,6 +298,13 @@ const MAX_BLOCKED_MODEL_REDIRECT_EDGES = 5;
 interface BlockedModelRedirectState {
   visited: Set<string>;
   edges: number;
+  /**
+   * The selector the CLIENT sent, carried unchanged through alias, combo, policy and
+   * redirect recursion. A nested call receives a concrete `provider/model` string, so
+   * without this the denylist refusal would name an internal destination the caller never
+   * wrote. Initialized from the model id of the outermost `routeModelInternal` call.
+   */
+  requestedModel?: string;
 }
 
 function crossProviderRedirectTarget(config: OcxConfig, providerName: string, value: string | undefined): string | undefined {
@@ -373,6 +381,20 @@ function routeResult(
   const redirected = bare;
   const effectiveModelId = redirected ?? modelId;
   const effectiveRouteReason = redirected ? "blocked-model-redirect" : routeReason;
+  // Hard denylist, last: it sees the destination this route will ACTUALLY bill, after
+  // alias/combo/policy resolution and after any `blockedModelRedirects` substitution. A
+  // denied model fails closed here rather than being rewritten, so an operator's refusal
+  // cannot be silently turned into a request to a model they did not name.
+  const deniedEntry = config
+    ? matchingDeniedModel(config.deniedModels, { providerName, modelId: effectiveModelId })
+    : undefined;
+  if (deniedEntry !== undefined) {
+    throw new ModelDeniedError(
+      redirectState.requestedModel ?? `${providerName}/${effectiveModelId}`,
+      { providerName, modelId: effectiveModelId },
+      deniedEntry,
+    );
+  }
   const codexAccountMode = providerCodexAccountMode(providerName, provider);
   const routedProvider = routedProviderConfig(providerName, provider);
   const effectiveAlias = config
@@ -435,7 +457,7 @@ function routeModelInternal(
   policyEvidence?: PolicyRequestEvidence,
   allowCompactionNativeFallback = false,
   preview = false,
-  redirectState: BlockedModelRedirectState = { visited: new Set<string>(), edges: 0 },
+  redirectState: BlockedModelRedirectState = { visited: new Set<string>(), edges: 0, requestedModel: modelId },
 ): RouteResult {
   const slash = modelId.indexOf("/");
   // Policy namespace is system-reserved: an explicit `policy/<id>` or a

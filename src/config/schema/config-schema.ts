@@ -12,6 +12,7 @@ import { workflowBudgetSchema } from "./workflow-budget";
 import { routedCatalogDefaultsSchema } from "./routed-catalog-defaults";
 import { desktopCompatibilitySchema } from "./desktop-compatibility";
 import { blockedModelRedirectsSchema } from "./blocked-model-redirects";
+import { deniedModelsSchema } from "./denied-models";
 import { mainAccountHardLockFallbackSchema } from "./main-account-hard-lock-fallback";
 import { fallbackPolicySchema } from "./fallback-policy";
 import { subscriptionReserveSchema } from "./subscription-reserve";
@@ -440,6 +441,7 @@ export const configSchema = z.object({
   // path below and wipe providers/pool accounts. Warning emitted in loadConfig.
   streamMode: z.enum(["auto", "legacy-tee", "eager-relay"]).optional().catch(undefined),
   blockedModelRedirects: blockedModelRedirectsSchema.optional().catch(undefined),
+  deniedModels: deniedModelsSchema.optional().catch(undefined),
   // Degrade malformed hand edits locally; candidate writes reject them before parsing.
   // An invalid native preference retains the legacy route instead of enabling native by default.
   anthropicAccountPool: anthropicAccountPoolSchema,
