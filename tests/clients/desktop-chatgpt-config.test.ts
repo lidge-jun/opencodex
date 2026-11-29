@@ -16,6 +16,17 @@ describe("experimental ChatGPT desktop config", () => {
       expect(validateConfigCandidate({ ...base, chatgptDesktop: { appServerShim } }).ok).toBe(true);
     }
   });
+  test("spendCredits is an optional boolean and stays off unless true", () => {
+    for (const spendCredits of [undefined, false, true]) {
+      const desktop = { appServerShim: true, spendCredits };
+      const parsed = configSchema.parse({ ...base, chatgptDesktop: desktop });
+      expect(parsed.chatgptDesktop?.spendCredits === true).toBe(spendCredits === true);
+      expect(validateConfigCandidate({ ...base, chatgptDesktop: desktop }).ok).toBe(true);
+    }
+    const write = validateConfigCandidate({ ...base, chatgptDesktop: { spendCredits: "yes" } });
+    expect(write.ok).toBe(false);
+    if (!write.ok) expect(write.error).toContain("chatgptDesktop.spendCredits");
+  });
   test("malformed reads disable only the experimental feature; writes reject unknown and malformed fields", () => {
     for (const chatgptDesktop of [null, true, [], "yes", { appServerShim: "true" }, { appServerShim: true, unblockSend: true }, { port: 1234 }]) {
       const candidate = { ...base, port: 12345, chatgptDesktop };
@@ -80,6 +91,8 @@ describe("experimental ChatGPT desktop config", () => {
   });
   test("hidden self-test works and rejects extra options", async () => {
     expect(await handleInternalCommand(["chatgpt-app-server-filter", "--self-test"])).toBe(0);
+    expect(await handleInternalCommand(["chatgpt-app-server-filter", "--self-test", "--spend-credits"])).toBe(0);
     expect(await handleInternalCommand(["chatgpt-app-server-filter", "--invalid"])).toBe(2);
+    expect(await handleInternalCommand(["chatgpt-app-server-filter", "--spend-credits", "--spend-credits"])).toBe(2);
   });
 });

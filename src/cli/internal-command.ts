@@ -18,7 +18,7 @@
  */
 import type { CodexExecBoundaryAsyncDeps } from "../codex/exec-boundary";
 
-const USAGE = "Usage: ocx internal desktop-restart-handoff --plan <path> | chatgpt-app-server-filter [--self-test] | codex-exec-target [--bundle-root <path>] -- <path>";
+const USAGE = "Usage: ocx internal desktop-restart-handoff --plan <path> | chatgpt-app-server-filter [--self-test] [--spend-credits] | codex-exec-target [--bundle-root <path>] -- <path>";
 
 function optionValue(args: readonly string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -53,8 +53,9 @@ export async function handleInternalCommand(args: readonly string[], execBoundar
     }
   }
   if (sub === "chatgpt-app-server-filter") {
-    const known = ["--self-test", "--spend-credits"];
-    if (args.length > known.length || args.some(arg => arg !== undefined && !known.includes(arg))) {
+    const flags = args.slice(1);
+    const known = new Set(["--self-test", "--spend-credits"]);
+    if (flags.length > known.size || new Set(flags).size !== flags.length || flags.some(arg => !known.has(arg))) {
       console.error(USAGE);
       return 2;
     }
