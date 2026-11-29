@@ -20,6 +20,8 @@ import type { RequestLogContext } from "../request-log";
 export interface ComboDenialPolicy {
   /** True when this member's resolved destination is denied by the operator policy. */
   denies(provider: string, model: string): boolean;
+  /** Records a denial found when routing a member for dispatch, after selection already ran. */
+  observe(error: ModelDeniedError): void;
   /** The 403 for a ladder that found nothing but denied members, or undefined when none were. */
   response(): Response | undefined;
 }
@@ -48,6 +50,9 @@ export function comboDenialPolicy(
       }
       verdicts.set(key, denied);
       return denied;
+    },
+    observe(error) {
+      firstDenial ??= error;
     },
     response() {
       if (!firstDenial) return undefined;

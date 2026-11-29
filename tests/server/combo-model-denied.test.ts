@@ -36,6 +36,7 @@ let releaseSpendHome: () => void;
 
 const permittedModel = "gpt-5.4";
 const deniedModel = "gpt-5.5";
+const secondDeniedModel = "gpt-5.6";
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "ocx-combo-model-denied-"));
@@ -64,7 +65,15 @@ afterEach(() => {
   removeTreeWithRetry(home);
 });
 
-async function run(deniedModels: string[]): Promise<{ status: number; body: string; sends: string[] }> {
+async function run(
+  deniedModels: string[],
+  options: {
+    permittedStatus?: number;
+    /** Adds these entries to the live config during the permitted member's send. */
+    denyAfterSend?: string[];
+    targets?: Array<{ provider: string; model: string }>;
+  } = {},
+): Promise<{ status: number; body: string; sends: string[] }> {
   const config: OcxConfig = {
     port: 10100,
     defaultProvider: "openai",
@@ -74,7 +83,7 @@ async function run(deniedModels: string[]): Promise<{ status: number; body: stri
       authMode: "forward", codexAccountMode: "direct",
     } },
     codexAccounts: [],
-    combos: { plans: { strategy: "failover", targets: [
+    combos: { plans: { strategy: "failover", targets: options.targets ?? [
       { provider: "openai", model: deniedModel },
       { provider: "openai", model: permittedModel },
     ] } },
@@ -92,6 +101,12 @@ async function run(deniedModels: string[]): Promise<{ status: number; body: stri
     }
     const payload = await new Response(init?.body).json() as { model: string };
     sends.push(payload.model);
+    // The operator's config object is updated in place, which is what a live reload does.
+    if (options.denyAfterSend) config.deniedModels = [...deniedModels, ...options.denyAfterSend];
+    if (options.permittedStatus !== undefined) {
+      return Response.json({ error: { message: "upstream overloaded", type: "server_error" } },
+        { status: options.permittedStatus });
+    }
     return Response.json(responsesSuccess("ok", payload.model));
   }) as typeof fetch;
   const response = await handleResponses(new Request("http://localhost/v1/responses", {
@@ -124,4 +139,80 @@ test("a ladder whose every member is denied answers 403 model_denied without sen
       model: "combo/plans",
     },
   });
+});
+
+test("a permitted member's own failure outranks the policy refusal of a sibling denied mid-flight", async () => {
+  // An operator reload during the first send is the only way both facts are true at once: a
+  // permitted member was attempted and failed, and a sibling became denied after selection had
+  // already cleared it. The client must see the permitted member's failure — the 403 belongs to
+  // a ladder with no permitted destination left, and answering it here hides the upstream status.
+  const result = await run([], {
+    permittedStatus: 503,
+    // The reload denies the second target while the first one's send is in flight.
+    denyAfterSend: [`openai/${deniedModel}`],
+    targets: [
+      { provider: "openai", model: permittedModel },
+      { provider: "openai", model: deniedModel },
+    ],
+  });
+  expect(new Set(result.sends)).toEqual(new Set([permittedModel]));
+  expect(result.status).toBe(503);
+  expect(result.body).not.toContain("model_denied");
+});
+
+test("an all-denied ladder echoes the caller's label, not the rewritten combo selector", async () => {
+  // A compaction override rewrites the body to `combo/plans` while the client's own selector
+  // survives only in `clientModelLabel`. The refusal must name what the caller sent.
+  const config: OcxConfig = {
+    port: 10100,
+    defaultProvider: "openai",
+    deniedModels: [`openai/${deniedModel}`, `openai/${permittedModel}`],
+    providers: { openai: {
+      adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+      authMode: "forward", codexAccountMode: "direct",
+    } },
+    codexAccounts: [],
+    combos: { plans: { strategy: "failover", targets: [
+      { provider: "openai", model: deniedModel },
+      { provider: "openai", model: permittedModel },
+    ] } },
+  };
+  const caller = fakeChatGptJwt({ exp: Math.floor(Date.now() / 1000) + 3600,
+    "https://api.openai.com/auth": { chatgpt_account_id: "fixture-caller", chatgpt_user_id: "fixture-user" } });
+  const headers = new Headers({ "content-type": "application/json",
+    authorization: `Bearer ${caller}` });
+  const callerDirectAuth = captureCallerDirectAuth(headers, config);
+  expect(callerDirectAuth).not.toBeNull();
+  globalThis.fetch = (async () => {
+    throw new Error("a denied ladder must never reach the network");
+  }) as typeof fetch;
+  const response = await handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST", headers, body: JSON.stringify({ model: "combo/plans", input: "hello" }),
+  }), config, { model: "", provider: "" } as RequestLogContext, {
+    callerDirectAuth, compactionRoutingOverride: { sourceModel: "gw/caller-label" },
+  });
+  expect(response.status).toBe(403);
+  const body = await response.json() as { error: { type: string; model: string } };
+  expect(body.error.type).toBe("model_denied");
+  expect(body.error.model).toBe("gw/caller-label");
+});
+
+test("a dispatch-time denial is recorded even when selection already ran", async () => {
+  // Selection and dispatch read the live config at different moments, and an operator reload
+  // between them can deny a member the selection had just approved. The ladder must still be
+  // able to answer 403 for it, so `observe` records a denial found at dispatch.
+  const { comboDenialPolicy } = await import("../../src/server/responses/combo-model-denial");
+  const { ModelDeniedError } = await import("../../src/lib/denied-models");
+  const config = { deniedModels: [], providers: {} } as unknown as OcxConfig;
+  const logCtx = { model: "", provider: "" } as unknown as RequestLogContext;
+
+  const silent = comboDenialPolicy(config, "combo/plans", logCtx);
+  expect(silent.response()).toBeUndefined();
+
+  const observed = comboDenialPolicy(config, "combo/plans", logCtx);
+  observed.observe(new ModelDeniedError("openai/gpt-5.5",
+    { providerName: "openai", modelId: "gpt-5.5" }, "openai/gpt-5.5"));
+  const response = observed.response();
+  expect(response?.status).toBe(403);
+  expect(await response!.json()).toMatchObject({ error: { type: "model_denied", model: "combo/plans" } });
 });

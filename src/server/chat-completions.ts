@@ -803,12 +803,16 @@ async function handleChatCompletionsWithBudget(
         message,
         upstreamRetryAfter: upstream.headers.get("retry-after"),
       });
+    // A proxy-authored denial names the selector it refused; every other envelope keeps its
+    // existing shape, and the ingress refusal carries the same `model` field.
+    const proxyModelDenied = upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED;
     const legacyEnvelope = JSON.stringify({
       error: {
         message: classified.message,
         type: classified.type,
         param: null,
         code: classified.code,
+        ...(proxyModelDenied ? { model: requestedModel } : {}),
       },
     });
     const localReason = logCtx.errorCode ?? (wasAccountAutoPaused(upstream) ? "credentials_paused" : undefined);
