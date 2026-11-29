@@ -827,7 +827,8 @@ export async function executeComboResponses(
       if (!scope) return true;
       try {
         return routeAllowedByScope(scope, routeConcreteModel(config, `${target.provider}/${target.model}`));
-      } catch {
+      } catch (error) {
+        if (error instanceof ModelDeniedError) { denial.observe(error); }
         return false;
       }
     };
@@ -997,7 +998,7 @@ export async function executeComboResponses(
     });
     // A completed decision belongs to the parent log even if no model can be dispatched.
     if (selectionUnavailable) {
-      return comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
+      return denial.response() ?? comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
         targetEligible(target) && target.provider !== JEV_PROVIDER_ID && jevChoiceEfforts(config, target, false) !== undefined));
     }
   }
