@@ -570,6 +570,15 @@ describe("selfContainedResponsesBody", () => {
       input: [{ type: "image_generation_call", id: "ig1" }],
     })).toBe(false);
   });
+
+  test("accepts agent history and effort records that execute nothing on the origin", () => {
+    for (const item of [
+      { type: "agent_message", author: "/root", recipient: "/root/worker", content: [{ type: "input_text", text: "done" }] },
+      { type: "configuration_update", reasoning: { effort: "low" } },
+    ]) {
+      expect(selfContainedResponsesBody({ ...clientTurn, input: [...clientTurn.input, item] })).toBe(true);
+    }
+  });
 });
 
 describe("selfContainedChatBody", () => {

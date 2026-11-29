@@ -75,6 +75,9 @@ const CLIENT_INPUT_ITEM_TYPES: ReadonlySet<string> = new Set([
   "function_call", "function_call_output",
   "custom_tool_call", "custom_tool_call_output",
   "tool_search_call",
+  // Codex history that executes nothing on the origin. agent_message is input
+  // delivered to the parent agent; configuration_update only restates reasoning effort.
+  "agent_message", "configuration_update",
 ]);
 const MESSAGE_ROLES: ReadonlySet<string> = new Set(["user", "assistant", "system", "developer"]);
 /** Bounded traversal: a catalog is operator data, not a reason to walk forever. */
