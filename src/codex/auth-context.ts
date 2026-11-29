@@ -83,7 +83,8 @@ import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge"
 import { markProxyError } from "../lib/client-error-body";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
 import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
-import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
+import { getPoolAccountPlan } from "./routing/selection";
+import { codexAccountUsesCreditsAfterLimit, isCodexUsageLimitReached } from "./account-credit-use";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
@@ -957,6 +958,7 @@ export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown):
 }
 
 export interface ResolveCodexAuthContextOptions {
+  serviceTier?: string;
   admission?: Pick<DataPlaneAdmission, "source">;
   /** Live policy owner when the routing config is a caller-specific replay snapshot. */
   codexAuthPolicy?: CodexAuthPolicyConfig;
@@ -1159,6 +1161,11 @@ async function resolveCodexAuthContextUnannotated(
   // #7410: automatic Pool resolution under `codexPool.poolOnly` never serves native main. Explicit
   // selectors (fixed account, Reserve) and Direct mode are operator choices outside the policy.
   // Read from the routing config, the same object the shared usability decision reads.
+  const ultraFastPool = mode === "pool" && options.serviceTier === "ultrafast";
+  const unavailableUltraFast = () => new CodexModelAvailabilityError(
+    "temporarily_unavailable", "No eligible Codex account is available for Ultra Fast",
+  );
+  if (ultraFastPool && (!options.modelId || config.ultraFastAccountIds?.length === 0)) throw unavailableUltraFast();
   const poolOnlyApplies = mode === "pool" && fixedAccountId === undefined && codexPoolOnlyExcludesMain(config);
   const quotaScope = codexQuotaScopeForModel(options.modelId);
   // Pool pins and fallback must not resurrect an observed main credential that is cooling
@@ -1191,6 +1198,7 @@ async function resolveCodexAuthContextUnannotated(
     throw new Error("Codex auth context cannot select and exclude an account simultaneously");
   }
   const resolveCallerOwnedMainContext = async (): Promise<CodexAuthContext> => {
+    if (ultraFastPool) throw unavailableUltraFast();
     const substituteStoredMain = options.substituteMainCredentialForDirect === true;
     // An internal route change can strip the admission bearer before this point.
     // Trusted substitution still has to claim and validate stored main below.
@@ -1275,7 +1283,7 @@ async function resolveCodexAuthContextUnannotated(
   // is the one exception where that exclusion is selection evidence in the opposite direction.
   // Validate the caller's own gated-model roster before using it, and fall through to a Pool model
   // detour when it lacks the grant. This branch performs no physical-main credential read.
-  if (!poolOnlyApplies && preserveRequestOwnedMainPin()) {
+  if (!ultraFastPool && !poolOnlyApplies && preserveRequestOwnedMainPin()) {
     const callerEntitled = !options.modelId
       || !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)
       || await (
@@ -1371,7 +1379,7 @@ async function resolveCodexAuthContextUnannotated(
       ? new Set([MAIN_CODEX_ACCOUNT_ID])
       : undefined;
     const mainModelGrantUnobserved = excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID) === true;
-    const entitlementSnapshot = options.modelId && ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)
+    const entitlementSnapshot = options.modelId && (ultraFastPool || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId))
       ? await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
         excludeAccountIds,
         signal: options.signal,
@@ -1383,9 +1391,21 @@ async function resolveCodexAuthContextUnannotated(
     const entitledAccountIds = entitlementSnapshot
       ? daybreakRanks ? new Set(daybreakRanks.keys()) : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
       : undefined;
-    const modelEligibleAccountIds = entitledAccountIds
+    let modelEligibleAccountIds = entitledAccountIds
       ? new Set([...entitledAccountIds].filter(candidate => !excludeAccountIds?.has(candidate)))
       : undefined;
+    if (ultraFastPool) {
+      const eligible = new Set<string>();
+      for (const [id, models] of entitlementSnapshot?.ultraFastModelsByAccount ?? []) {
+        if (excludeAccountIds?.has(id) || !models.has(options.modelId!)
+          || (modelEligibleAccountIds && !modelEligibleAccountIds.has(id))
+          || (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(id))
+          || isCodexUsageLimitReached(getAccountQuota(id), getPoolAccountPlan(config, id), Date.now())) continue;
+        eligible.add(id);
+      }
+      if (!eligible.size) throw unavailableUltraFast();
+      modelEligibleAccountIds = eligible;
+    }
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
     // Roster absence is an ordering preference. Exact upstream refusals additionally prevent
     // an automatic selection from resending while current refusal evidence remains valid.

@@ -418,6 +418,7 @@ interface CachedAccountModels {
   readonly models: ReadonlySet<string>;
   readonly accessProgramsByModel?: ReadonlyMap<string, CodexAvailableAccessPrograms>;
   readonly availabilityNuxByModel?: ReadonlyMap<string, { message: string }>;
+  readonly ultraFastModels?: ReadonlySet<string>;
   readonly capabilitiesByModel?: ReadonlyMap<string, NativeRosterCapabilities>;
   readonly confirmed: boolean;
   readonly provenance?: CodexModelEntitlementProvenance;
@@ -427,6 +428,7 @@ export interface CodexModelEntitlementSnapshot {
   readonly modelsByAccount: ReadonlyMap<string, ReadonlySet<string>>;
   readonly accessProgramsByAccount?: ReadonlyMap<string, ReadonlyMap<string, CodexAvailableAccessPrograms>>;
   readonly availabilityNuxByAccount?: ReadonlyMap<string, ReadonlyMap<string, { message: string }>>;
+  readonly ultraFastModelsByAccount?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly capabilitiesByAccount?: ReadonlyMap<string, ReadonlyMap<string, NativeRosterCapabilities>>;
   readonly clientVersionByAccount: ReadonlyMap<string, string>;
   readonly confirmedAccountIds: ReadonlySet<string>;
@@ -719,6 +721,7 @@ function boundedAvailabilityMessage(message: string): string {
 /** Keep valid roster slugs while dropping malformed program and availability metadata. */
 function parseAccountModels(text: string): {
   discoveredRows: Record<string, unknown>[];
+  ultraFastModels: ReadonlySet<string>;
   models: ReadonlySet<string>;
   accessProgramsByModel: ReadonlyMap<string, CodexAvailableAccessPrograms>;
   availabilityNuxByModel: ReadonlyMap<string, { message: string }>;
@@ -730,10 +733,15 @@ function parseAccountModels(text: string): {
     const accessProgramsByModel = new Map<string, CodexAvailableAccessPrograms>();
     const availabilityNuxByModel = new Map<string, { message: string }>();
     const capabilitiesByModel = new Map<string, NativeRosterCapabilities>();
+    const ultraFastModels = new Set<string>();
     const models = payload.models.flatMap(entry => {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
       const row = entry as Record<string, unknown>;
       if (typeof row.slug !== "string" || row.supported_in_api !== true || row.visibility === "hide") return [];
+      if ((Array.isArray(row.service_tiers) && row.service_tiers.some(tier => tier?.id === "ultrafast"))
+        || (Array.isArray(row.additional_speed_tiers) && row.additional_speed_tiers.includes("ultrafast"))) {
+        ultraFastModels.add(row.slug);
+      }
       if (BUILT_IN_NATIVE_OPENAI_MODELS.includes(row.slug)) capabilitiesByModel.set(row.slug, nativeRosterCapabilities(row));
       const nux = row.availability_nux;
       if (nux && typeof nux === "object" && !Array.isArray(nux)) {
@@ -753,7 +761,7 @@ function parseAccountModels(text: string): {
       }
       return [row.slug];
     });
-    return { models: new Set(models), accessProgramsByModel, availabilityNuxByModel, capabilitiesByModel,
+    return { models: new Set(models), ultraFastModels, accessProgramsByModel, availabilityNuxByModel, capabilitiesByModel,
       discoveredRows: validateDiscoveredNativeRows(payload.models) };
   } catch {
     return null;
@@ -853,6 +861,7 @@ async function fetchAccountModels(
       models,
       accessProgramsByModel,
       availabilityNuxByModel,
+      ultraFastModels: parsed.ultraFastModels,
       capabilitiesByModel: parsed.capabilitiesByModel,
       confirmed: true,
       credentialFingerprint: credentialFingerprint(credential),
@@ -1448,6 +1457,8 @@ export async function resolveCodexModelEntitlements(
   }));
   const snapshot: CodexModelEntitlementSnapshot = {
     modelsByAccount: new Map(results.map(({ credential, result }) => [credential.accountId, result.models])),
+    ultraFastModelsByAccount: new Map(results.flatMap(({ credential, result }) =>
+      result.confirmed && result.ultraFastModels ? [[credential.accountId, result.ultraFastModels] as const] : [])),
     capabilitiesByAccount: new Map(results.flatMap(({ credential, result }) => (
       result.confirmed && result.capabilitiesByModel
         ? [[credential.accountId, result.capabilitiesByModel] as const] : []
