@@ -15,6 +15,7 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { resendPermission } from "../../src/lib/request-failure-model";
 import { hasUpstreamReplayRefusal, isReplayRefusalResponse, markResponseNonReplayable, retainReplayRefusal } from "../../src/lib/upstream-retry";
 import { attachComboFailureEvidence } from "../../src/lib/client-error-body";
+import { markUndeclaredToolGuardRefusal, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../src/lib/errors";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { executeComboResponses } from "../../src/server/responses/core-combo";
 import { consumeComboFailure } from "../../src/server/responses/core-combo-failure";
@@ -181,6 +182,19 @@ test("a wire replay refusal keeps its identity over legacy cyber evidence", asyn
   expect(failure.nonReplayable).toBe(true);
   expect((await failure.response.json()).error.code).toBe(code);
   expect(failure.response.headers.get("x-should-retry")).toBe("false");
+});
+
+test("a wire replay refusal takes precedence over a marked undeclared tool call", async () => {
+  const code = "upstream_response_refused";
+  const upstream = Response.json({ error: { code } }, { status: 502 });
+  expect(await hasUpstreamReplayRefusal(upstream)).toBe(true);
+  const log: RequestLogContext = { model: "combo/test", provider: "combo" };
+  markUndeclaredToolGuardRefusal(log);
+  attachComboFailureEvidence(upstream, JSON.stringify({ error: { code: UNDECLARED_TOOL_CALL_ERROR_CODE } }));
+  const failure = await consumeComboFailure(upstream, undefined, Date.now(), log);
+  expect(failure.undeclaredToolCallRefusal).toBeUndefined();
+  expect(failure.nonReplayable).toBe(true);
+  expect(failure.upstreamCode).toBe(code);
 });
 
 test("combo rebuild carries a replay-refusal marker even without a parseable error code", async () => {

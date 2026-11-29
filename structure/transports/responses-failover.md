@@ -85,8 +85,7 @@ fit inside the allowance the leg already had, and it is charged to the same coun
 send goes through; initial Combo bookings follow the [prepaid-send contract](responses-spend.md#prepaid-initial-sends).
 Native passthrough judges the inbound body minus a `previous_response_id` this proxy already expanded from its own replay state, because the native adapter strips that id from every send; an unexpanded id still refuses. Every ambiguous refusal on that lane is logged with its stage and reason (`ambiguous-no-policy`, `ambiguous-request-not-replayable`, `ambiguous-allowance-spent`) and nothing from the body. Coverage: `tests/responses/responses-reset-replay-chained.test.ts` (#8453). It ALSO judges the physical attempt: `createPhysicalReplayGuard` fences a replacement whose outbound body or provider-executed substitution metadata is no longer self-contained, rechecked at physical dispatch after credential rebuilding; a replacement that fails that recheck is refused before the send, preserving the original stream or refusal. For native Responses SSE, a clean prelude-only EOF after uncommitted lifecycle events uses the same grant and send budget, and behind an already committed head it must agree with that head on the normalized identity subset -- status, status text, content-type media type, `openai-model` and `x-codex-turn-state` -- while a read error keeps the reset lane's existing replacement behaviour; the [combo stream boundary](responses-combo-boundaries.md) owns the rule and its reasons.
 
-A terminal HTTP refusal on a native post-header replacement settles the turn at once. The
-[combo stream boundary](responses-combo-boundaries.md) defines HTTP and SSE delivery for it.
+A native post-header replacement's terminal HTTP refusal ends the turn. The [combo stream boundary](responses-combo-boundaries.md) defines its HTTP and SSE delivery.
 
 Generic translated dispatch in `src/server/responses/adapter-dispatch.ts` asks the same pre-header gate for initial and rebuilt sends, sharing the replacement grant and charging each physical send once to the existing request/workflow budgets. Adapter-owned transports and translated post-header failures are excluded. Coverage: `tests/responses/responses-translated-reset.test.ts`. The number of replacements is the request's as well. A leg reads it from `route.provider`, which
 credential rotation, OAuth refresh, transport resolution and each combo target reassign inside one
@@ -285,7 +284,7 @@ Search/media sidecar execution stays disabled; Anthropic server-tool declaration
 with wire `tool_choice: none` when server tools exist, preventing upstream execution.
 [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#what-invalidates-the-cache)
 orders the prefix as tools, system, messages: changing tool definitions invalidates all three;
-changing tool choice invalidates message cache only. Client-only summaries keep an optional choice unchanged; a mandatory choice (required, named, or required allowed tools) keeps the caller's choice for catalog derivation and sets `_summaryProhibitsToolCalls`; `src/adapters/anthropic.ts` builds tools and system from that choice, provider name transforms included, then sends `tool_choice: none`, so tools and system stay byte-identical. Search sidecar declarations are not injected for summaries, so a request whose ordinary turn advertised a sidecar search tool still changes its tool prefix.
+changing tool choice invalidates message cache only. Client-only summaries keep an optional choice unchanged; a mandatory choice (required, named, or required allowed tools) keeps the caller's choice for catalog derivation and sets `_summaryProhibitsToolCalls`; `src/adapters/anthropic.ts` builds tools and system from that choice, provider name transforms included, then sends `tool_choice: none`, so tools and system stay byte-identical. A summary plans the search sidecar exactly as the ordinary turn would (`src/server/responses/sidecar-execution.ts`, helper resolved by `request-sidecar-auth.ts`): with a plan it declares the same synthetic `web_search` tool and restores replayed search pairs instead of stripping them, then releases the helper probe lease without searching. A proxy advisor's tool is not declared for summaries, so an advisor turn still changes its tool prefix.
 `src/responses/compaction-summary.ts` suppresses tool/search events and rejects tool attempts,
 empty summaries and abnormal completions before delivery;
 only successful prose reaches the single synthetic compaction item. Truncated completions retain the existing incomplete outcome.
@@ -558,6 +557,8 @@ Precommit Codex model refusals use bounded account recovery for HTTP `detail` an
 `error.message` bodies. Only an exact HTTP 400 refusal naming the requested or wire model establishes
 denial evidence; ordinary malformed requests and committed stream errors do not authorize another
 send. Account selectors, uploaded files and send budgets retain their existing restrictions.
+When the only alternate is a main login refused by its hard lock or credits-off hold, the client
+receives that policy refusal with its reset instead of the first account's model 400.
 
 OpenCode Go inference POSTs obey the same operator gate; the destination itself does not authorize
 replay. A granted pre-header replacement that returns transient 5xx has its body cancelled and returns
