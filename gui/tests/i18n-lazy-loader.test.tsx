@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { act, Suspense, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createBootScreen } from "../src/boot-screen";
-import { DICTS, LOCALES, localeDisplayName, useI18n, type Locale } from "../src/i18n/shared";
+import { DICTS, LOCALES, getActiveLocale, localeDisplayName, useI18n, type Locale } from "../src/i18n/shared";
 import {
   EN_CATALOG,
   LOCALE_NATIVE_NAMES,
@@ -236,6 +236,30 @@ describe("LanguageProvider async race and error handling", () => {
 
     expect(host.querySelector("[data-locale]")?.textContent).toBe("en");
     expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.en["nav.providers"]);
+  });
+
+  test("invalidates an in-flight locale immediately in setLocale before effects flush", async () => {
+    const frGate = deferred<Catalog>();
+    setLocaleLoaderOverrideForTest(() => frGate.promise);
+
+    const host = await mountHarness();
+    await act(async () => {
+      switchLocale("fr");
+    });
+
+    let activeBeforeEffectFlush: Locale | null = null;
+    await act(async () => {
+      switchLocale("en");
+      frGate.resolve(DICTS.fr);
+      await frGate.promise;
+      await Promise.resolve();
+      activeBeforeEffectFlush = getActiveLocale();
+    });
+
+    expect(activeBeforeEffectFlush).toBe("en");
+    expect(host.querySelector("[data-locale]")?.textContent).toBe("en");
+    expect(host.querySelector("[data-label]")?.textContent).toBe(DICTS.en["nav.providers"]);
+    expect(win.document.documentElement.lang).toBe("en");
   });
 
   test("keeps displayed locale, catalog, and documentElement.lang consistent while loading an uncached locale", async () => {

@@ -36,6 +36,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setLocale = useCallback((next: Locale) => {
+    // Invalidate completions from the previous selection before state/effects flush.
+    requestSeqRef.current += 1;
     setRequestedLocale(next);
     const cached = getLoadedCatalog(next);
     if (cached) {
