@@ -155,6 +155,12 @@ A denied model is never rewritten into a permitted one. Configure `blockedModelR
 substitution is what you want: it is evaluated first, so a redirect target that is itself denied
 still fails closed.
 
+Inside a Combo, a denied member is treated like a disabled provider: it is skipped during selection
+and an eligible sibling still serves the turn. The `403` above is reserved for a ladder with no
+permitted destination left, so a combo whose every member is denied answers `model_denied` rather
+than `combo_unavailable` — an availability refusal would read as a transient outage and invite a
+retry at the destination the policy refused.
+
 Entries are matched against the resolved destination, in either routed spelling:
 
 - `provider/model` — the raw provider-qualified selector.

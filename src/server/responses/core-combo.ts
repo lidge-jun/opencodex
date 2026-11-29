@@ -114,6 +114,8 @@ import {
   targetIncompatibleResponse,
   unreadableEncryptedAgentTaskResponse,
 } from "./core-errors";
+import { ModelDeniedError } from "../../lib/denied-models";
+import { comboDenialPolicy } from "./combo-model-denial";
 import {
   buildComboChildHeaders,
   comboAccountExhaustionCanAdvance,
@@ -587,8 +589,11 @@ export async function executeComboResponses(
     capabilityCandidate(target) && (omittingImages && capability.unservable !== "image"
       ? capability.imageDegradationEligible(target)
       : !visionRejectedTargets.has(targetKey(target)) && capability.eligible(target));
+  // Operator denials exclude a member from selection like a disabled provider does; the refusal
+  // itself is only owed when the ladder has no permitted destination at all.
+  const denial = comboDenialPolicy(config, requestedModel, logCtx);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
-    payloadEligible(target) && recoveryEligible(target);
+    payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
     const excludedKeys = new Set(excluded);
     const remaining = combo.targets.filter(target => {
@@ -766,6 +771,11 @@ export async function executeComboResponses(
       return comboUnavailableResponse("No available targets for combo; targets cannot preserve mandatory tool_choice",
         { diagnostics: unsupportedToolChoice(0) });
     }
+    // A ladder whose only usable members were denied is a policy answer, not an availability one:
+    // 403 `model_denied` names what the operator refused, where `combo_unavailable` would read as
+    // a transient outage and invite a retry at the same denied destination.
+    const denied = denial.response();
+    if (denied) return denied;
     return options.abortSignal?.aborted
       ? clientCancelledResponse()
       : comboUnavailable(comboId, undefined, comboExclusion(config, comboId, targetEligible, initialNow, quotaExhausted));
@@ -1111,12 +1121,20 @@ export async function executeComboResponses(
     const firstComboTarget = comboTargetsDispatched === 0;
     // The physical destination after provider aliases and blockedModelRedirects: hops are
     // classified by where the request really goes, not by the selector the combo names.
-    const targetRoute = routeConcreteModel(config, `${pick.target.provider}/${pick.target.model}`);
+    let targetRoute: ReturnType<typeof routeConcreteModel> | null = null;
+    try {
+      targetRoute = routeConcreteModel(config, `${pick.target.provider}/${pick.target.model}`);
+    } catch (error) {
+      // A denied destination is never dispatched. Selection already excluded it, so this only fires
+      // for a pick that predates the latest policy read; the skip below handles it like any other
+      // member this request cannot use, instead of escaping the ladder as an unhandled throw.
+      if (!(error instanceof ModelDeniedError)) throw error;
+    }
     // Every child send rechecks live metered consent and the key's current scope; a member that
     // fails either is skipped and an eligible sibling may still run.
     const dispatchScope = currentAdmissionScope();
-    const scopeAllowed = routeAllowedByScope(dispatchScope, targetRoute);
-    if (!scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
+    const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
+    if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
       if (scopeAllowed && combo.quotaOnlyFallback) return comboMeteredConsentRefused();
       const skipped: ComboPick = pick;
       pick = combo.quotaOnlyFallback ? null : await pickWithWait({
@@ -1128,10 +1146,13 @@ export async function executeComboResponses(
       if (options.abortSignal?.aborted) return clientCancelledResponse();
       if (!pick) {
         // A scope refusal keeps the child's own 403; a consent refusal ends like any exhausted ladder.
-        if (!scopeAllowed) {
+        if (!scopeAllowed && targetRoute !== null) {
           return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(
             new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
         }
+        // A ladder that ran out only on denied members owes the policy refusal, not availability.
+        const denied = denial.response();
+        if (denied) return denied;
         return lastFailure ? exhaustedFailure() : comboUnavailable(comboId);
       }
       jevDecision = undefined;
