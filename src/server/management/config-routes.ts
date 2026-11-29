@@ -916,7 +916,9 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         if (previousSettings.hasCodexClientCompaction) {
           config.codexClientCompaction = previousSettings.codexClientCompaction;
         } else deleteConfigTopLevelKey(config, "codexClientCompaction");
-        restoreCompactionRouting();
+        // Once the file was published it is the authority; rolling the live object back would let
+        // the next save overwrite what disk already holds (same rule as the shadow-call handler).
+        if (!(error instanceof ConfigWritePublishedError)) restoreCompactionRouting();
         throw error;
       }
       return null;

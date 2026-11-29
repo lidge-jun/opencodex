@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import { writeRuntimePort } from "../../src/config/process-state";
 import { handleManagementAPI, type ManagementApiDeps } from "../../src/server/management-api";
 import { invalidateStartupHealthCache } from "../../src/server/startup-health-cache";
@@ -1146,6 +1147,15 @@ describe("manual compaction settings", () => {
     const deps = { saveConfigPreservingClaudeCode() { throw new Error("disk write failed"); } };
     await expect(putSettings(config, { compactionAdditionalInstructions: null }, deps)).rejects.toThrow("disk write failed");
     expect(config.compactionAdditionalInstructions).toBe("keep open decisions");
+  });
+
+  test("a save that failed after publication keeps the published instructions live", async () => {
+    const config = baseConfig();
+    config.compactionAdditionalInstructions = "old instructions";
+    const deps = { saveConfigPreservingClaudeCode() { throw new ConfigWritePublishedError(new Error("bookkeeping")); } };
+    await expect(putSettings(config, { compactionAdditionalInstructions: "new instructions" }, deps))
+      .rejects.toBeInstanceOf(ConfigWritePublishedError);
+    expect(config.compactionAdditionalInstructions).toBe("new instructions");
   });
 
   test("saves, reloads, replaces effort, and clears without changing other settings", async () => {
