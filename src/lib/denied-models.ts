@@ -103,11 +103,12 @@ export const MODEL_DENIED = "model_denied";
 
 /** The HTTP body a denylist refusal returns. */
 export function modelDeniedBody(error: ModelDeniedError): {
-  error: { type: string; message: string; model: string };
+  error: { type: string; code: string; message: string; model: string };
 } {
   return {
     error: {
       type: MODEL_DENIED,
+      code: MODEL_DENIED,
       message: error.message,
       model: error.requestedModel,
     },
@@ -141,9 +142,12 @@ export function modelDeniedResponse(error: ModelDeniedError): Response {
 export function projectModelDeniedLog(
   error: ModelDeniedError,
   logCtx: RequestLogContext,
+  requestedModel = error.requestedModel,
 ): ModelDeniedError {
-  logCtx.requestedModel = error.requestedModel;
-  return error;
+  logCtx.requestedModel = requestedModel;
+  return requestedModel === error.requestedModel ? error : new ModelDeniedError(requestedModel, {
+    providerName: error.deniedProvider, modelId: error.deniedModel,
+  }, error.policyEntry);
 }
 
 /**
