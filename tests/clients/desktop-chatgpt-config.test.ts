@@ -27,6 +27,15 @@ describe("experimental ChatGPT desktop config", () => {
     expect(write.ok).toBe(false);
     if (!write.ok) expect(write.error).toContain("chatgptDesktop.spendCredits");
   });
+  test("a secret-shaped unknown desktop key is redacted in the write error", () => {
+    const secret = "sk-testkey123";
+    const write = validateConfigCandidate({ ...base, chatgptDesktop: { [secret]: true } });
+    expect(write.ok).toBe(false);
+    if (!write.ok) {
+      expect(write.error).toContain("chatgptDesktop");
+      expect(write.error).not.toContain(secret);
+    }
+  });
   test("malformed reads disable only the experimental feature; writes reject unknown and malformed fields", () => {
     for (const chatgptDesktop of [null, true, [], "yes", { appServerShim: "true" }, { appServerShim: true, unblockSend: true }, { port: 1234 }]) {
       const candidate = { ...base, port: 12345, chatgptDesktop };

@@ -780,7 +780,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     if (!parsedDesktop.success) {
       const issue = parsedDesktop.error.issues[0];
       const field = issue?.path.join(".");
-      return { ok: false, error: "schema_invalid: chatgptDesktop" + (field ? "." + field : "") + ": " + (issue?.message ?? "invalid configuration") };
+      return { ok: false, error: redactSecretString("schema_invalid: chatgptDesktop" + (field ? "." + field : "") + ": " + (issue?.message ?? "invalid configuration")) };
     }
   }
   const compactionRouting = rawConfigRecord(value)?.compactionRouting;
