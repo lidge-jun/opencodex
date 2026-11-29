@@ -391,8 +391,11 @@ and Advisor model, effort, context mode and policy. At capacity it prunes expire
 evicts the oldest remaining entry if needed. Changing Advisor settings resets the table.
 Without a stable task identity the window applies only to the current request plan. During the window the runtime
 skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
-Normal and web-search turns withhold the optional synthetic tool. An already requested synthetic
-call receives a paired unavailable result. Explicit external CLI and MCP consultations remain
+Normal and web-search turns withhold the optional synthetic tool. Even when the window was already
+active at the start of the request, a stale synthetic call must not discard the worker's text or
+caller-owned tools. When a legitimate search continues an Anthropic turn, the original assistant
+blocks are replayed intact; a stale synthetic call gets a paired unavailable result without contacting
+the Advisor. Explicit external CLI and MCP consultations remain
 available under their existing consent and budget checks.
 
 Adaptive spending state is separate: `src/advisor/budget.ts` reserves attempts in private
@@ -513,7 +516,10 @@ so `policy: adaptive` retains task identity without altering upstream wire heade
 During intercepted tool calls, `src/server/responses/advisor-slot.ts` (`withAdvisorHeartbeats`)
 yields `{ type: "heartbeat" }` events so the worker SSE stall timer stays alive during long
 expert turns. `src/advisor/consult.ts` sends `stream: true`, detects headerless SSE incrementally
-while streaming; it assembles multiline SSE data fields per event and stops at `[DONE]`. Data fields reset `createInactivitySignal` before EOF (ignoring `: ` heartbeat
+while streaming. It assembles multiline SSE data fields per event. A complete rejection event
+that starts a retry window ends the read immediately, without waiting for `[DONE]` or EOF.
+Caller cancellation during cleanup takes precedence over the rejection. Ordinary streams end at
+`[DONE]` or EOF. Data fields reset `createInactivitySignal` before EOF (ignoring `: ` heartbeat
 comments; default `timeoutMs` is `600_000` ms / 10 min, max `1_800_000` ms / 30 min).
 `src/server/advisor-destination.ts` compares the Advisor selector's resolved provider and model with the actual route for native Chat and Messages self-route exemptions; unresolved, combo and policy selectors stay on the bridge.
 

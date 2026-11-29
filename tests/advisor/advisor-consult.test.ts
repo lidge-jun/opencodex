@@ -38,6 +38,42 @@ describe("consultAdvisor", () => {
     }
   });
 
+  for (const tail of ["stall", "read error"] as const) {
+    test(`a complete rate-limit event starts backoff before a trailing ${tail}`, async () => {
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"error":{"type":"rate_limit_error"}}\n\n'));
+        },
+        pull(controller) {
+          if (tail === "read error") controller.error(new Error("upstream disconnected"));
+        },
+        cancel() { cancelled = true; },
+      });
+      globalThis.fetch = (async () => new Response(stream, {
+        headers: { "content-type": "text/event-stream", "retry-after": "7200" },
+      })) as typeof fetch;
+
+      const result = await consultAdvisor(baseInput, {}, "max", 100, undefined, "http://advisor.test");
+      expect(result).toMatchObject({ ok: false, advice: "", error: "advisor stream rejected", backoffMs: 7_200_000 });
+      if (tail === "stall") expect(cancelled).toBe(true);
+    });
+  }
+
+  test("caller cancellation while closing a rejected SSE body avoids backoff", async () => {
+    const caller = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"error":{"type":"rate_limit_error"}}\n\n'));
+      },
+      cancel() { caller.abort(); },
+    });
+    globalThis.fetch = (async () => new Response(stream)) as typeof fetch;
+    const result = await consultAdvisor(baseInput, {}, "max", 100, caller.signal, "http://advisor.test");
+    expect(result).toMatchObject({ ok: false, cancelled: true, error: "advisor cancelled by the caller" });
+    expect(result.backoffMs).toBeUndefined();
+  });
+
   test("parses multiline SSE events and headerless event fields split across chunks", async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

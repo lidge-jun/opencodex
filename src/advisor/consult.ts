@@ -366,8 +366,8 @@ export async function consultAdvisor(
         if (chunkUsage) streamUsage = chunkUsage;
       };
       const processSseLine = (line: string) => {
-        // [DONE] ends the stream: anything after it is ignored however the transport chunked it.
-        if (sawDone) return;
+        // A completed rejection or [DONE] ends the stream, even mid-transport chunk.
+        if (sawDone || backoffError) return;
         if (line === "") { dispatchSseEvent(); return; }
         if (line.startsWith(":")) return;
         const colon = line.indexOf(":");
@@ -419,7 +419,11 @@ export async function consultAdvisor(
               const lines = sseBuffer.split(/\r?\n/);
               sseBuffer = lines.pop() ?? "";
               for (const line of lines) processSseLine(line);
-              if (sawDone) { void reader.cancel().catch(() => {}); break; }
+              if (sawDone || backoffError) {
+                cancelLockedReader();
+                linkedSignal.signal.throwIfAborted();
+                break;
+              }
             }
           }
           const flushed = decoder.decode();

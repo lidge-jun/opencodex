@@ -59,6 +59,46 @@ const baseParsed = (): OcxParsedRequest => parseRequest({
 });
 
 describe("caller-owned Advisor delivery policy", () => {
+  test.each([true, false])("a fresh cooling guard keeps the text and usage following a stale call (stream=%s)", async stream => {
+    const recorder = { consults: [] };
+    const { requests, continuation } = makeContinuation();
+    const parsed = { ...baseParsed(), stream };
+    const answer = { type: "text_delta", text: "Worker answer" } as const;
+    const done = { type: "done", usage: { inputTokens: 3, outputTokens: 4, totalTokens: 7 } } as const;
+    const firstEvents = (async function* () { yield* advisorCallEvents("private-stale"); yield answer; yield done; })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder), undefined, false)({ parsed, firstEvents, continuation }));
+    expect(events).toEqual([answer, expect.objectContaining(done)]);
+    expect(recorder.consults).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+  test("a pause still refuses a caller's disallowed Advisor even alongside a real answer", async () => {
+    const recorder = { consults: [] };
+    const { requests, continuation } = makeContinuation();
+    const parsed = parseRequest({ model: "worker", input: "task", stream: true, tool_choice: "none",
+      tools: [{ type: "function", name: "advisor", parameters: { type: "object" } }] });
+    const firstEvents = (async function* (): AsyncGenerator<AdapterEvent> {
+      yield* advisorCallEvents("denied-client");
+      yield { type: "text_delta", text: "real answer" };
+      yield { type: "done" };
+    })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder), undefined, false)({ parsed, firstEvents, continuation }));
+    expect(events).toEqual([expect.objectContaining({ type: "error", code: "undeclared_tool_call" })]);
+    expect(recorder.consults).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+  test("signed thinking alongside a stale Advisor call is not a primary answer", async () => {
+    const recorder = { consults: [] };
+    const { requests, continuation } = makeContinuation();
+    const firstEvents = (async function* (): AsyncGenerator<AdapterEvent> {
+      yield { type: "text_delta", text: "private thinking", anthropicThinkingSignature: "signature" };
+      yield* advisorCallEvents("stale");
+      yield { type: "done" };
+    })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder), undefined, false)({ parsed: baseParsed(), firstEvents, continuation }));
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "undeclared_tool_call" });
+    expect(recorder.consults).toEqual([]);
+    expect(requests).toEqual([]);
+  });
   test.each(["stale", "mixed"])("a withdrawn Advisor cannot restart the worker (%s)", async mode => {
     const recorder = { consults: [], outcome: { ok: false, isError: true, blocked: "cooldown" as const, content: "Unavailable." } };
     const next = makeContinuation();

@@ -214,6 +214,53 @@ describe("advisor responses wiring (end-to-end)", () => {
     expect(workerBodies[5]).toContain("Skip repeat Advisor calls");
     expect(JSON.parse(workerBodies[5]!).tool_choice ?? "none").not.toBe("required");
   });
+  test.each(["normal", "web-search"])("a fresh %s turn in the retry window preserves primary output and caller tools", async path => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const workerBodies: string[] = [], chatRequests: string[] = [];
+    const stale = advisorCallFramesWith({ question: "stale call arguments" }).slice(1);
+    const mixed = [
+      { choices: [{ delta: { content: "Worker answer during the pause." }, finish_reason: null }] },
+      stale[0],
+      { choices: [{ delta: { tool_calls: [{ index: 1, id: "call_lookup", type: "function",
+        function: { name: "lookup", arguments: "{}" } }] }, finish_reason: null }] },
+      ...stale.slice(1),
+    ];
+    const config = advisorConfig({ enabled: true, model: "expert/gpt-6-astra", policy: "manual", contextSharingConsent: "v1" },
+      workerProviderFetch([advisorCallFrames, plainFrames("First request finished."), mixed, stale, advisorCallFrames], workerBodies));
+    config.providers.expert!.fetch = (async () => Response.json({ error: { type: "rate_limit_error" } }, { status: 429 })) as typeof fetch;
+    config.webSearchSidecar = { backend: "exa", exaApiKey: "fixture-search-key" };
+    loopbackInterceptor(config, { chatRequests });
+    const tools = path === "web-search" ? [{ type: "web_search" }] : [];
+    const lookup = { type: "function", name: "lookup", parameters: { type: "object" } };
+    const thread = `withdrawn-advisor-${path}`;
+    const run = async (catalog: unknown[], choice?: unknown) => {
+      const response = await handleResponses(workerRequest("Run the worker", thread, true, catalog, choice), config, { model: "", provider: "" });
+      return response.text();
+    };
+    expect(await run(tools)).toContain("First request finished.");
+    const result = await run([...tools, lookup]);
+    expect(result).toContain("response.completed");
+    expect(result).toContain("Worker answer during the pause.");
+    expect(result).toContain("call_lookup");
+    expect(result).not.toContain("call_adv_1");
+    expect(result).not.toContain("stale call arguments");
+    // Generic required can still be satisfied by the search sidecar alone.
+    const staleOnly = await run(tools, path === "web-search" ? "required" : undefined);
+    expect(staleOnly).toContain("undeclared_tool_call");
+    expect(staleOnly).not.toContain("call_adv_1");
+    for (const body of workerBodies.slice(2)) {
+      const names = (JSON.parse(body).tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
+      expect(names).not.toContain("advisor");
+      if (path === "web-search") expect(names).toContain("web_search");
+      expect(body).not.toContain("ocx-advisor-worker-notice");
+    }
+    const callerTool = { ...lookup, name: "advisor", description: "Caller-owned Advisor" };
+    const client = await run([...tools, callerTool]);
+    expect(client).toContain("call_adv_1");
+    expect(workerBodies.at(-1)).toContain("Caller-owned Advisor");
+    expect(workerBodies).toHaveLength(5);
+    expect(chatRequests).toHaveLength(1);
+  });
   for (const form of ["named", "allowed_tools"] as const) {
     test.each([{ stream: true }, { stream: false }])(`functions.advisor selects the synthetic Advisor (${form}, stream=$stream)`, async ({ stream }) => {
       releaseSpendHome = acquireOwnedSpendHome();
