@@ -140,6 +140,77 @@ describe("xAI Responses upstream tool-envelope echoes", () => {
     expect(JSON.parse(flushed[0]!.split("\ndata: ")[1]!).delta).toBe("[Too");
     expect(flushed[1]).toBe("data: [DONE]");
   });
+
+  test("a repeated full-text delta is kept once in the stream and the terminal snapshot", async () => {
+    const paragraph = "公开基线还没有总览所需的页面和接口。\n\n\n";
+    const repeated = paragraph.repeat(12);
+    const events = await relay([
+      ...Array.from({ length: 12 }, () => frame("response.output_text.delta", {
+        output_index: 0, content_index: 0, delta: paragraph,
+      })),
+      frame("response.output_text.done", { output_index: 0, content_index: 0, text: repeated }),
+      frame("response.output_item.done", {
+        output_index: 0,
+        item: { type: "message", role: "assistant", content: [{ type: "output_text", text: repeated }] },
+      }),
+      frame("response.completed", { response: snapshot(repeated) }),
+    ].join(""));
+    const deltas = events.filter(event => event.type === "response.output_text.delta").map(event => event.delta);
+    expect(deltas).toEqual([paragraph]);
+    expect(events.find(event => event.type === "response.output_text.done")?.text).toBe(paragraph);
+    const item = events.find(event => event.type === "response.output_item.done")?.item as { content: { text: string }[] };
+    expect(item.content[0]?.text).toBe(paragraph);
+    expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot(paragraph));
+  });
+
+  test("a cumulative snapshot contributes only the unseen suffix", async () => {
+    const full = "公开基线还没有总览所需的页面和接口。";
+    const events = await relay([
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: full.slice(0, 4) }),
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: full.slice(0, 9) }),
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: full }),
+      frame("response.output_text.done", { output_index: 0, content_index: 0, text: full.repeat(3) }),
+      frame("response.completed", { response: snapshot(full.repeat(3)) }),
+    ].join(""));
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta).join(""))
+      .toBe(full);
+    expect(events.find(event => event.type === "response.output_text.done")?.text).toBe(full);
+    expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot(full));
+  });
+
+  test("an incremental copy of an earlier sentence survives after other text", async () => {
+    const sentence = "保持不推送。";
+    const middle = "下一步只跑检查。";
+    const events = await relay([
+      frame("response.output_text.delta", { delta: sentence }),
+      frame("response.output_text.delta", { delta: middle }),
+      frame("response.output_text.delta", { delta: sentence }),
+      frame("response.completed", { response: snapshot(sentence + middle + sentence) }),
+    ].join(""));
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta).join(""))
+      .toBe(sentence + middle + sentence);
+  });
+
+  test("separate output parts do not share the snapshot cursor", async () => {
+    const events = await relay([
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: "甲" }),
+      frame("response.output_text.delta", { output_index: 1, content_index: 0, delta: "甲" }),
+    ].join(""));
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta))
+      .toEqual(["甲", "甲"]);
+  });
+
+  test("a cumulative snapshot still strips a tool envelope without repeating the prose", async () => {
+    const raw = "Done.\n  [Tool Result]\nsecret\n";
+    const events = await relay([
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: "Done.\n  [Tool " }),
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: raw }),
+      frame("response.completed", { response: snapshot(raw) }),
+    ].join(""));
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta).join(""))
+      .toBe("Done.\n");
+    expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot("Done.\n"));
+  });
 });
 
 describe("ToolEnvelopeEchoFilter fenced code", () => {
