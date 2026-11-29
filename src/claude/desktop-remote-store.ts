@@ -89,7 +89,17 @@ export function inspectRemoteDesktopStore(owner: DesktopRemoteOwner): {
       const target = profilePath(bundle.paths.library, bundle.state.targetId);
       site.path = target;
       const file = io.read(target);
-      if (!projectionMatchesHash(file?.value ?? null, bundle.state.lastProjectionHash)) return { kind: "conflict", reason: "profile_edited", path: target };
+      const restoredKey =
+        bundle.state.phase === "restored" ? bundle.baseline?.projection.inferenceGatewayApiKey : undefined;
+      if (
+        !projectionMatchesHash(
+          file?.value ?? null,
+          bundle.state.lastProjectionHash,
+          typeof restoredKey === "string" ? [restoredKey] : [],
+        )
+      ) {
+        return { kind: "conflict", reason: "profile_edited", path: target };
+      }
       return { kind: bundle.state.phase === "restored" ? "restored" : "active" };
     }
     if (existsSync(bundle.paths.root) && !receipt(io)) return { kind: "unsafe", reason: "root_without_state", path: bundle.paths.root };
@@ -329,7 +339,16 @@ export function finishRemoteDesktopCleanup(held: ClientLifecycleHeld, owner: Des
     if (!bundle.state) return absent(io);
     if (bundle.state.phase !== "restored" && bundle.state.phase !== "cleaned") throw new DesktopStoreError("conflict");
     const target = io.read(profilePath(bundle.paths.library, bundle.state.targetId));
-    if (!projectionMatchesHash(target?.value ?? null, bundle.state.lastProjectionHash)) throw new DesktopStoreError("conflict");
+    const restoredKey = bundle.baseline?.projection.inferenceGatewayApiKey;
+    if (
+      !projectionMatchesHash(
+        target?.value ?? null,
+        bundle.state.lastProjectionHash,
+        typeof restoredKey === "string" ? [restoredKey] : [],
+      )
+    ) {
+      throw new DesktopStoreError("conflict");
+    }
     cleanBackup(io, bundle, [r.tokenFingerprint, bundle.state.tokenFingerprint]);
     // Mark cleanup before unlink so a crash between the two remains recoverable.
     if (bundle.state.phase !== "cleaned") saveState(io, bundle, { ...bundle.state, phase: "cleaned" });

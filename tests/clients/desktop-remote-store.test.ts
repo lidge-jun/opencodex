@@ -1,7 +1,7 @@
 import { removeDesktop3pStandardPivot, writeDesktop3pConfig } from "../../src/claude/desktop-3p";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import * as configIO from "../../src/config";
@@ -410,5 +410,19 @@ describe("connection-owned Desktop projection store", () => {
     const reapplied = read(profileFilePath);
     atomicWriteFile(profileFilePath, JSON.stringify({ ...reapplied, inferenceGatewayApiKey: "__sealed__:v1:ZmFrZS1zZWFsZWQta2V5" }));
     expect(locked(held => restoreRemoteDesktopStore(held, { owner, knownTokenFingerprints: [fingerprint] }))).toMatchObject({ ok: true, status: "restored" });
+  });
+
+  test("locateLegacy recognizes sealed opencodex profile after state directory reset", () => {
+    initial({ custom: true });
+    expect(apply()).toMatchObject({ ok: true, status: "applied" });
+    const meta = read(join(library, "_meta.json"));
+    const targetId = meta.appliedId as string;
+    const profileFilePath = join(library, `${targetId}.json`);
+    const current = read(profileFilePath);
+    atomicWriteFile(profileFilePath, JSON.stringify({ ...current, inferenceGatewayApiKey: "__sealed__:v1:ZmFrZS1zZWFsZWQta2V5" }));
+
+    rmSync(join(dir, "ocx", "desktop-remote"), { recursive: true, force: true });
+    expect(inspectRemoteDesktopStore(owner)).toMatchObject({ kind: "legacy_current_connection" });
+    expect(apply()).toMatchObject({ ok: true, status: "applied" });
   });
 });
