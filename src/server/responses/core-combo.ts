@@ -18,7 +18,7 @@ import { isCodexAccountCooldownResponse } from "../../codex/account-cooldown-res
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { parseSyntheticRowId } from "../fast-row";
 import { resolveOpenAiVirtualModel } from "../../providers/openai-virtual-models";
-import { comboCooldownRetryAfterSeconds, isDefiniteContextOverflow, type CodexAccountModelRefusal } from "../../combos/failover";
+import { isDefiniteContextOverflow, type CodexAccountModelRefusal } from "../../combos/failover";
 import { fallbackTriggerForStatus, guardFallbackHop } from "../../routing/fallback-policy";
 import {
   isCodexReasoningEffort,
@@ -57,7 +57,6 @@ import {
   comboExclusion,
   comboUnavailableDiagnostics,
   comboTargetUnavailableCause,
-  comboTargetSkipTrigger,
   noteComboSuccess,
   settleComboReprobeSuccess,
   comboFailureDecision,
@@ -116,6 +115,7 @@ import {
 } from "./core-errors";
 import { ModelDeniedError } from "../../lib/denied-models";
 import { comboDenialPolicy } from "./combo-model-denial";
+import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
   buildComboChildHeaders,
   comboAccountExhaustionCanAdvance,
@@ -796,27 +796,15 @@ export async function executeComboResponses(
   let pendingHopCommit: (() => void) | undefined;
   if (!toolLoopPin && (combo.strategy ?? "failover") === "failover" && primaryTarget
     && targetKey(primaryTarget) !== targetKey(pick.target)) {
-    const primaryCooling = isComboTargetInCooldown(comboId, primaryTarget, initialNow);
-    const from = resolvedComboDestination(config, primaryTarget);
-    const to = resolvedComboDestination(config, pick.target);
     // A continuation's lock follows the model of the target its lane remembers, not the first target's.
-    if (preservedModel !== undefined && to.model !== preservedModel) {
+    if (preservedModel !== undefined
+      && resolvedComboDestination(config, pick.target).model !== preservedModel) {
       return comboModelChangeRefused();
     }
-    const proactive = guardFallbackHop(config, {
-      site: "combo",
-      route: `combo/${comboId}`,
-      aliases: [requestedModel],
-      from,
-      to,
-      trigger: combo.quotaOnlyFallback ? "quota_exhausted"
-        : primaryCooling ? "cooldown" : comboTargetSkipTrigger(config, primaryTarget, initialNow),
-      admission: options.admission,
-      retryAfter: primaryCooling ? comboCooldownRetryAfterSeconds(comboId, initialNow) ?? null : null,
-      now: initialNow,
-    });
-    if (!proactive.ok) return proactive.response;
-    pendingHopCommit = proactive.commit;
+    const proactive = comboPrimaryHop(config, comboId, requestedModel, primaryTarget, pick.target,
+      { quotaOnlyFallback: combo.quotaOnlyFallback, admission: options.admission }, initialNow);
+    if (proactive && !proactive.ok) return proactive.response;
+    pendingHopCommit = proactive?.commit;
   }
   let jevDecision: JevDecision | undefined;
   let failedPinEffortDecision: JevDecision | undefined;
@@ -923,6 +911,9 @@ export async function executeComboResponses(
       };
     }
     let selected = choices.find(choice => choice.candidate.key === decision.targetKey) ?? first;
+    // The target the decision itself chose, before revalidation can reassign `selected`. The hop
+    // a later reselection makes is measured from here, not from the replacement.
+    const decidedTarget = selected.pick.target;
     const recordDecision = (observedDecision: JevDecision) => logCtx.jevDecision = !options.clientModelLabel || requestedModel === responseModel ? normalizePersistedJevDecision({
       version: 1,
       comboId,
@@ -1000,6 +991,14 @@ export async function executeComboResponses(
     if (selectionUnavailable) {
       return denial.response() ?? comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
         targetEligible(target) && target.provider !== JEV_PROVIDER_ID && jevChoiceEfforts(config, target, false) !== undefined));
+    }
+    // A reselection the decision made is a hop the pre-loop guard never saw: it ran against the
+    // original pick, before the decision. The policy decides the replacement before it is sent.
+    if (!toolLoopPin) {
+      const hop = comboDecisionHop(config, comboId, requestedModel, decidedTarget, pick.target,
+        options.admission);
+      if (!hop.ok) return hop.response;
+      pendingHopCommit = hop.commit;
     }
   }
   // One immutable combo selection trace, before any child dispatch; child

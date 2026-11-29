@@ -703,6 +703,31 @@ describe("JEV Combo runtime", () => {
     const body = await response.json() as { error: { type: string; model: string } };
     expect(body.error.type).toBe("model_denied");
   });
+
+  test("a JEV reselection onto another model obeys the fallback policy", async () => {
+    // The decided target is denied while the decision call is in flight, so JEV falls back to an
+    // eligible sibling. That replacement is a hop the configured policy refuses for this route,
+    // and the pre-loop guard ran before the decision, against the original pick. Without a check
+    // on the reselected destination the sibling is dispatched under a refused fallback.
+    const config = makeConfig({
+      jevFetch: (async () => {
+        config.deniedModels = ["sol/gpt-5.6-sol"];
+        return Response.json({ answers: { route: { choice: "sol/gpt-5.6-sol:high", confidence: 0.8 } } });
+      }) as typeof fetch,
+    });
+    config.fallback = { routes: { "combo/auto": { model: false, provider: false } } };
+    let modelDispatches = 0;
+
+    const response = await execute(config, body => {
+      modelDispatches += 1;
+      return success(String(body.model));
+    }, {}, undefined, { model: "", provider: "" }, { admissionScope: { providers: [], models: [] } });
+
+    expect(modelDispatches).toBe(0);
+    expect(response.status).toBe(503);
+    const body = await response.json() as { error: { type: string } };
+    expect(body.error.type).toBe("fallback_refused");
+  });
 });
 
 test("JEV quota uses ordinary native alias resolution but preserves the configured target allowlist", async () => {
