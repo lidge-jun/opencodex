@@ -15,7 +15,7 @@ const call = (name: string, id: string, incomplete = false): AdapterEvent[] => [
 ];
 const answer: AdapterEvent[] = [{ type: "text_delta", text: "Final answer" }, { type: "done", usage: usage(30) }];
 
-async function drive(passes: AdapterEvent[][], maxSearches = 1, clientAdvisor = false, toolChoice?: OcxParsedRequest["options"]["toolChoice"]) {
+async function drive(passes: AdapterEvent[][], maxSearches = 1, clientAdvisor = false, toolChoice?: OcxParsedRequest["options"]["toolChoice"], cooling = false) {
   const consultations: string[] = [];
   const searches: string[] = [];
   const requests: OcxParsedRequest[] = [];
@@ -23,6 +23,7 @@ async function drive(passes: AdapterEvent[][], maxSearches = 1, clientAdvisor = 
   const advisor = createAdvisorSidecarStep({
     consult: async (_parsed, _reason, question) => {
       consultations.push(question!);
+      if (cooling) return { ok: false, isError: true, blocked: "cooldown" as const, content: "Advisor is unavailable." };
       return { ok: true, isError: false, content: `advice for ${question}` };
     },
     formatUnavailable: () => "Advisor unavailable: request limit",
@@ -70,6 +71,17 @@ const advisorLimitChoices: OcxParsedRequest["options"]["toolChoice"][] = [
   // Direct-loop controls only: the web-search planner rejects Advisor-only choices.
   { name: "advisor" }, { allowedTools: ["advisor"], mode: "required" },
 ];
+test.each(["stale", "mixed"])("a withdrawn Advisor cannot restart the search worker (%s)", async mode => {
+  const stale = call("advisor", "private-stale");
+  const next = mode === "mixed" ? [...stale, ...call("write", "real-call"), ...answer] : [...stale, { type: "done", usage: usage(30) } as const];
+  const result = await drive([[...call("advisor", "first"), { type: "done", usage: usage(10) }], next], 1, false, undefined, true);
+  expect(result.requests).toHaveLength(2);
+  expect(result.consultations).toHaveLength(1);
+  expect(result.text).not.toContain("private-stale");
+  expect(result.text).toContain(mode === "mixed" ? "real-call" : "undeclared_tool_call");
+  if (mode === "mixed") expect(result.text).toContain("Final answer");
+});
+
 test.each(advisorLimitChoices)("Advisor limit reports every billed worker leg once (choice=%j)", async toolChoice => {
   const result = await drive(Array.from({ length: 5 }, (_, i) => [
     ...call("advisor", `advisor-${i}`), { type: "done", usage: usage(10) },

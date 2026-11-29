@@ -339,9 +339,9 @@ remains a paired tool result whose `toolName` is the synthetic advisor tool and 
 The preflight ledger is an atomic CLAIM table, not a has-then-mark pair: `claim` returns
 `claimed` / `inflight` / `complete` / `cooldown` with an ownership token, and a settlement whose
 token no longer matches is a no-op.
-Success suppresses for the task lifetime; a failure suppresses only for a one-minute cooldown
-(the minute scale the repository already uses for polling), so a transient outage pauses the
-policy instead of silencing it; a client cancellation releases the claim with no cooldown. Keys
+Success suppresses for the task lifetime. A transient failure such as a timeout puts the claim
+on a one-minute cooldown. A provider rejection covered by [the task retry window](#state) releases
+the claim and lets that window govern the next attempt. A client cancellation releases the claim. Keys
 are conversation identity + task boundary + worker model, reusing the existing `thread-id` /
 Cursor / replay-scope identities. A client with NO stable identity stays out of the ledger
 entirely: it is limited to request-scoped dedup and genuine in-history provenance (fail-open),
@@ -371,7 +371,7 @@ Trust boundaries:
 | Duplicate consultation | Atomic claim ledger with an ownership token. |
 | Accidental backend-secret injection | The context builder reads parsed task state, not env, config secrets, or auth headers. |
 | Logging of prompt or error bodies | Consultation logs carry model ids, timing, and a bounded status. HTTP failures omit the upstream body. |
-| Saturated ledger or provider failure | Saturated ledger fails open for the worker. Provider failure uses a short cooldown and does not fail the coding request. |
+| Saturated ledger or provider failure | The worker continues. The claim ledger and the task retry window govern subsequent automatic attempts. |
 
 ## State
 
@@ -381,6 +381,19 @@ per-request plan closure. Task-scoped preflight state is a bounded, process-loca
 worker model; a client with no stable identity is excluded from it on purpose. After a proxy
 restart the table is empty, so a task in progress may receive one more preflight attempt —
 fail-open for correctness and only one extra expert call.
+
+Rate limits, access denials and missing models or endpoints start a separate process-local retry window.
+The consultation executor opens the window on HTTP 401, 403, 404 or 429, or on a typed rate-limit,
+credential, permission or missing-model error in JSON or streamed responses. The window lasts one
+hour or the provider's longer `Retry-After`.
+The live config owns up to 512 entries keyed by task digest, caller principal and admission policy,
+and Advisor model, effort, context mode and policy. At capacity it prunes expired entries, then
+evicts the oldest remaining entry if needed. Changing Advisor settings resets the table.
+Without a stable task identity the window applies only to the current request plan. During the window the runtime
+skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
+Normal and web-search turns withhold the optional synthetic tool. An already requested synthetic
+call receives a paired unavailable result. Explicit external CLI and MCP consultations remain
+available under their existing consent and budget checks.
 
 Adaptive spending state is separate: `src/advisor/budget.ts` reserves attempts in private
 `advisor-budget.sqlite` under the resolved config home, with a SQLite immediate transaction.
@@ -405,7 +418,7 @@ Activity and worker results distinguish a request consultation `limit` from a du
   first worker reasoning turn that arrives with orientation evidence — an assistant tool call OR
   a tool result — since the latest user message.
 
-  Preflight has two independent suppression checks:
+  After checking the task retry window, preflight checks two other sources of suppression:
 
   1. A genuine manual Advisor tool result since the latest user message
      (`historyHasManualAdvisorResult`: `toolName` is the synthetic `advisor` tool and the content
@@ -419,10 +432,9 @@ Activity and worker results distinguish a request consultation `limit` from a du
   Developer-message Advisor text and markers are informational transport and are not used as
   suppression authority.
 
-  A failed attempt is recorded under its own ledger key (no retry storm within the TTL)
-  and injected with the `<opencodex_advisor_unavailable>` wrapper, which
-  historyHasManualAdvisorResult deliberately does not match: a failure is not advice and does not permanently suppress the
-  policy. No semantic stagnation detection exists. Both policies require current
+  An automatic attempt that starts the task retry window adds no message to worker history.
+  Other dispatched failures such as timeouts produce an `<opencodex_advisor_unavailable>`
+  notice and settle the failure in the claim ledger. No semantic stagnation detection exists. Both policies require current
   `contextSharingConsent` before any task context is sent. Without it, preflight does not run
   and a manual call returns a consent-required result. Consent is re-read from the live config
   immediately before dispatch; a revocation after plan creation (or after a preflight claim)
@@ -441,7 +453,7 @@ Activity and worker results distinguish a request consultation `limit` from a du
 
   The preflight ledger key and each failed-repair event key are independent, so initial advice
   or a successful manual consultation cannot suppress a later repair event. A claim still
-  serializes concurrent consultations of the same event and failure uses the existing cooldown.
+  serializes concurrent consultations of the same event, subject to the task retry window.
   Event identity uses the paired tool-call IDs; shifting history positions changes source
   references without granting the same failed repair a second consultation.
   Automatic adaptive calls require stable conversation identity; clients without it retain only

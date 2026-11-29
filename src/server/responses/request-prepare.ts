@@ -726,8 +726,7 @@ export async function prepareResponsesRequest(
     // bridgeSearchReplayScope yields no scope, so nothing is recorded or restored for it. The
     // field is always rewritten so an absent principal also clears one a reused holder carried.
     const clientPrincipalId = options.replayPrincipal
-      ? options.replayPrincipal.clientPrincipalId
-      : resolveContextPrincipal(req, config, options.admission);
+      ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
     parsed._reasoningReplayScope = { ...parsed._reasoningReplayScope, clientPrincipalId };
   }
   // Prefer a pre-populated id (routed Claude) over Responses headers that may be
@@ -1967,6 +1966,7 @@ export async function prepareResponsesRequest(
     inboundSelector,
     admissionScope,
     advisorAdmissionPolicy,
+    advisorCallerPrincipal: replayPrincipal,
     translatorBudget,
     parsed,
     toolBridgeMaps,

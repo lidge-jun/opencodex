@@ -27,6 +27,7 @@ import type {
   OcxMessage,
   OcxParsedRequest,
   OcxTool,
+  OcxToolChoice,
   OcxToolResultMessage,
   OcxUsage,
 } from "../../types";
@@ -46,6 +47,18 @@ export function advisorToolAllowed(
   const { explicitRootFunctionChoices, toolChoice } = parsed.options;
   if (explicitRootFunctionChoices && !explicitRootFunctionChoices.includes(advisorTool.name)) return false;
   return toolChoiceToolPredicate(toolChoice, [...(parsed.context.tools ?? []), advisorTool])(advisorTool);
+}
+
+/** When Advisor leaves the catalog, retain the caller's remaining allowed choices. */
+export function withoutAdvisorChoice(choice: OcxToolChoice | undefined, tools: readonly OcxTool[], coolingDown: boolean): OcxToolChoice | undefined {
+  if (coolingDown && typeof choice === "object" && "allowedTools" in choice && choice.allowedTools.includes(ADVISOR_TOOL_NAME)) {
+    const allowedTools = choice.allowedTools.filter(name => name !== ADVISOR_TOOL_NAME);
+    if (!allowedTools.length) return "none";
+    return { ...choice, allowedTools };
+  }
+  if ((typeof choice === "object" && "name" in choice && choice.name === ADVISOR_TOOL_NAME)
+    || (choice === "required" && !tools.length)) return "auto";
+  return choice;
 }
 
 type AdvisorCallDisposition = "synthetic" | "refused" | { clientWireName: string } | undefined;
@@ -122,7 +135,7 @@ export interface AdvisorConsultOutcome {
    * Operator config blocked the consultation before any outbound call. Not a provider
    * failure: preflight must release a claim instead of recording a cooldown.
    */
-  blocked?: "consent" | "settings" | "budget" | "limit";
+  blocked?: "consent" | "settings" | "budget" | "limit" | "cooldown";
 }
 
 /** The structural plan the optional advisor subsystem registers per request. */
@@ -163,6 +176,7 @@ export function createAdvisorSidecarStep(plan: AdvisorPlan) {
   let consultations = 0;
   let continuations = 0;
   let finalContinuationUsed = false;
+  let coolingDown = false;
   return {
     beginLeg(): Extract<AdapterEvent, { type: "error" }> | undefined {
       const final = consultations >= MAX_ADVISOR_CONSULTATIONS_PER_REQUEST;
@@ -202,15 +216,43 @@ export function createAdvisorSidecarStep(plan: AdvisorPlan) {
           };
         }
       }
+      coolingDown ||= outcome.blocked === "cooldown";
       return { outcome, message: advisorToolResult(call, outcome, Date.now()) };
     },
+    coolingDown: () => coolingDown,
     exhausted(): boolean {
-      return consultations >= MAX_ADVISOR_CONSULTATIONS_PER_REQUEST;
+      return coolingDown || consultations >= MAX_ADVISOR_CONSULTATIONS_PER_REQUEST;
     },
   };
 }
 
 export type AdvisorSidecarStep = ReturnType<typeof createAdvisorSidecarStep>;
+
+/** The worker already received the failed tool result. A stale echo alone cannot buy another leg. */
+export function createStaleAdvisorFilter(budget?: TranslatorBudget) {
+  let staleCall = false;
+  let sawStale = false;
+  let hasPrimaryOutput = false;
+  return (event: AdapterEvent): AdapterEvent | undefined => {
+    if (event.type === "tool_call_start") {
+      staleCall = event.name === ADVISOR_TOOL_NAME;
+      sawStale ||= staleCall;
+      hasPrimaryOutput ||= !staleCall;
+    }
+    if (staleCall && (event.type === "tool_call_start" || event.type === "tool_call_delta" || event.type === "tool_call_end")) {
+      if (budget) releaseTranslatedEvent(event, budget);
+      if (event.type === "tool_call_end") staleCall = false;
+      return undefined;
+    }
+    if (event.type === "text_delta" && event.phase !== "commentary" && event.text.trim()) hasPrimaryOutput = true;
+    if (event.type === "done" && sawStale && !hasPrimaryOutput && event.stopReason !== "max_tokens" && event.stopReason !== "content_filter") {
+      if (budget) releaseTranslatedEvent(event, budget);
+      return { type: "error", status: 502, errorType: "upstream_error", code: UNDECLARED_TOOL_CALL_ERROR_CODE,
+        message: "routed provider repeated the unavailable Advisor tool after its result", usage: event.usage };
+    }
+    return event;
+  };
+}
 
 interface HeldAdvisorCall {
   id: string;
@@ -333,6 +375,7 @@ export function createAdvisorStreamGuard(options: AdvisorGuardOptions): AsyncGen
 export function createAdvisorGuard(
   plan: AdvisorPlan,
   heartbeatIntervalMs?: number,
+  syntheticAvailable = true,
 ): NonNullable<OcxParsedRequest["_advisorGuard"]> {
   // Shared across invocations of this request's guard, including an empty-completion retry.
   const sidecar = createAdvisorSidecarStep(plan);
@@ -345,7 +388,7 @@ export function createAdvisorGuard(
     try {
     while (true) {
       // A continuation or reused guard may have a narrower choice than the original turn.
-      const resolveAdvisorCall = createAdvisorCallResolver(parsed, advisorToolAllowed(parsed), callerCatalog);
+      const resolveAdvisorCall = createAdvisorCallResolver(parsed, syntheticAvailable && advisorToolAllowed(parsed), callerCatalog);
       const held: HeldAdvisorCall[] = [];
       const legEvents: AdapterEvent[] = [];
       let legTextChars = 0;
@@ -360,7 +403,10 @@ export function createAdvisorGuard(
       let terminalEvent: Extract<AdapterEvent, { type: "done" }> | undefined;
       let bufferedRefusal: Extract<AdapterEvent, { type: "error" }> | undefined;
 
-      for await (const event of source) {
+      const filter = sidecar.coolingDown() ? createStaleAdvisorFilter(options.translatorBudget) : undefined;
+      for await (const raw of source) {
+        const event = filter ? filter(raw) : raw;
+        if (!event) continue;
         if (bufferedRefusal) {
           // Non-streaming delivery has already parsed the response. Discard its suffix while
           // preserving the reported worker usage; never drain a live stream after a refusal.
@@ -503,10 +549,7 @@ export function createAdvisorGuard(
       const nextParsed: OcxParsedRequest = {
         ...parsed,
         context: { ...parsed.context, messages, tools },
-        options: exhausted && ((typeof choice === "object" && choice !== null && "name" in choice && choice.name === ADVISOR_TOOL_NAME)
-          || (choice === "required" && !tools?.length))
-          ? { ...parsed.options, toolChoice: "auto" }
-          : parsed.options,
+        options: exhausted ? { ...parsed.options, toolChoice: withoutAdvisorChoice(choice, tools ?? [], sidecar.coolingDown()) } : parsed.options,
       };
       parsed = nextParsed;
       // All replay owners were admitted while the raw leg was still live.

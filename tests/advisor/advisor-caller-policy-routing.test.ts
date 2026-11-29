@@ -127,7 +127,10 @@ for (const variant of ["combo", "nested", "native"] as const) {
     expect(f.consults()).toBe(1);
     expect(f.calls).toContain("expert/primary");
     expect(f.calls).not.toContain("backup/m");
-    if (variant !== "nested") expect(f.workerBodies.join()).toContain("opencodex_advisor_unavailable");
+    expect(f.calls).toContain("worker/m");
+    // The denied fallback leaves a definite model rejection. Preflight releases the worker
+    // without injecting the optional failure into its task.
+    if (variant !== "nested") expect(f.workerBodies.join()).not.toContain("opencodex_advisor_unavailable");
   });
 }
 

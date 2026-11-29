@@ -11,7 +11,7 @@ import type { ResponsesSendBudget } from "./request-send-budget";
 import { formatErrorResponse } from "../../bridge";
 import { planWebSearch, buildWebSearchTool, runWithWebSearch } from "../../web-search";
 import { createRegisteredAdvisorPlan } from "./advisor-plan-slot";
-import { ADVISOR_TOOL_NAME, advisorToolAllowed, createAdvisorSidecarStep } from "./advisor-slot";
+import { ADVISOR_TOOL_NAME, advisorToolAllowed, createAdvisorSidecarStep, withoutAdvisorChoice } from "./advisor-slot";
 import { advisorServerToolDestination, hasAdvisorServerTools, withholdAdvisorServerTools } from "../../adapters/anthropic/advisor-tool";
 import { addProtocolEntryReason } from "../../protocols/trace";
 import { responsesHostedAdvisorSpendTarget } from "./request-spend-target";
@@ -55,7 +55,7 @@ import {
 } from "../../oauth/anthropic-routing";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { bindRouteReasoningReplayScope, adapterNeedsForcedContinuation, adapterNeedsToolCallContinuation } from "./core-replay";
-import { namespacedToolName, toolChoiceCandidates } from "../../types";
+import { namespacedToolName, toolChoiceCandidates, toolChoiceToolPredicate } from "../../types";
 import { providerFetch } from "./fetch-helpers";
 import { createAnthropicImageRecovery } from "./image-context-recovery";
 import type { AttemptRecoveryKind } from "../../usage/log";
@@ -99,6 +99,7 @@ export async function executeResponsesSidecars(
     | "responseStateOptions"
     | "admissionScope"
     | "advisorAdmissionPolicy"
+    | "advisorCallerPrincipal"
   >,
   transportState: Pick<
     ResponsesTransport,
@@ -270,6 +271,7 @@ export async function executeResponsesSidecars(
       config,
       workerIdentity: `${route.modelId} (provider ${route.providerName})`,
       workerModelId: route.modelId,
+      callerPrincipal: requestState.advisorCallerPrincipal,
       admissionScope,
       admissionPolicy: requestState.advisorAdmissionPolicy,
       abortSignal: options.abortSignal,
@@ -282,10 +284,20 @@ export async function executeResponsesSidecars(
     // When the caller already brings an external `consult_advisor` MCP tool, it remains callable
     // across dispatch paths; synthetic-tool paths inject the worker notice only once that path
     // actually attaches the callable synthetic `advisor` tool below.
-    if (hasExternalAdvisorMcp) {
-      advisorPlan.injectWorkerNotice?.(parsed);
-    }
+    if (hasExternalAdvisorMcp) advisorPlan.injectWorkerNotice?.(parsed);
     await advisorPlan.preflightInject(parsed);
+  }
+  // An explicitly selected synthetic call still needs one paired result. Other requests can
+  // continue with their allowed client tools, including a client-owned tool named advisor.
+  const choice = parsed.options.toolChoice;
+  let hideCoolingAdvisor = false;
+  if (advisorPlan?.coolingDown?.(parsed) && !hasExternalAdvisorMcp && advisorToolAllowed(parsed, advisorPlan.tool)) {
+    const tools = parsed.context.tools ?? [];
+    const optional = !choice || choice === "auto" || (typeof choice === "object" && "allowedTools" in choice && choice.mode === "auto");
+    hideCoolingAdvisor = optional || tools.some(toolChoiceToolPredicate(choice, tools));
+    if (hideCoolingAdvisor && !toolChoiceCandidates(tools, ADVISOR_TOOL_NAME).length) {
+      parsed.options = { ...parsed.options, toolChoice: withoutAdvisorChoice(choice, tools, true) };
+    }
   }
   // The synthetic `advisor` owns the name for the whole turn it joins, so a typed Advisor declaration
   // is withheld here, not only while the function is on the catalog: a later loop iteration that
@@ -851,7 +863,7 @@ export async function executeResponsesSidecars(
   if (canRunWebSearch && wsPlan) {
     const requestedTools = parsed.context.tools ?? [];
     const advisorAllowed = advisorPlan && !hasExternalAdvisorMcp && advisorToolAllowed(parsed, advisorPlan.tool);
-    const webSearchAdvisor = advisorPlan && advisorAllowed && !routedCompaction && !options.anthropicHostedAdvisorSelection
+    const webSearchAdvisor = advisorPlan && advisorAllowed && !hideCoolingAdvisor && !routedCompaction && !options.anthropicHostedAdvisorSelection
       && typeof advisorPlan.consult === "function" && typeof advisorPlan.formatUnavailable === "function"
       ? advisorPlan
       : undefined;
@@ -990,11 +1002,11 @@ export async function executeResponsesSidecars(
   // MCP tool). Web-search handles advisor in its own loop above; the image/video and run-turn
   // loops cannot intercept it. Preflight still applies to those paths.
   if (advisorPlan && !routedCompaction && !hasExternalAdvisorMcp && !transportState.adapter.runTurn && !wsPlan && !imgPlan && !vidPlan) {
-    if (!advisorToolAllowed(parsed, advisorPlan.tool)) {
+    if (!advisorToolAllowed(parsed, advisorPlan.tool) || hideCoolingAdvisor) {
       // Keep the refusal guard without injecting or shadowing tools. Direct Messages delivery
       // must not expose a forbidden synthetic call merely because it was never advertised.
       normalizeWithheldAdvisorChoice();
-      advisorPlan.attachGuard(parsed);
+      advisorPlan.attachGuard(parsed, !hideCoolingAdvisor);
       return undefined;
     }
     if (!options.anthropicHostedAdvisorSelection) {

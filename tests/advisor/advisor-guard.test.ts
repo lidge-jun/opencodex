@@ -59,6 +59,21 @@ const baseParsed = (): OcxParsedRequest => parseRequest({
 });
 
 describe("caller-owned Advisor delivery policy", () => {
+  test.each(["stale", "mixed"])("a withdrawn Advisor cannot restart the worker (%s)", async mode => {
+    const recorder = { consults: [], outcome: { ok: false, isError: true, blocked: "cooldown" as const, content: "Unavailable." } };
+    const next = makeContinuation();
+    const legitimate: AdapterEvent[] = mode === "mixed" ? [
+      { type: "text_delta", text: "Result" }, { type: "tool_call_start", id: "real", name: "shell" }, { type: "tool_call_end" },
+    ] : [];
+    next.queues.push([...advisorCallEvents("private-stale"), ...legitimate, { type: "done" }]);
+    const firstEvents = (async function* (): AsyncGenerator<AdapterEvent> { yield* advisorCallEvents("first"); yield { type: "done" }; })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder))({ parsed: baseParsed(), firstEvents, continuation: next.continuation }));
+    expect(next.requests).toHaveLength(1);
+    expect(recorder.consults).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain("private-stale");
+    if (mode === "mixed") expect(events).toEqual(expect.arrayContaining(legitimate));
+    else expect(events.at(-1)).toMatchObject({ type: "error", code: "undeclared_tool_call" });
+  });
   const aliases = [
     { name: "advisor", namespace: undefined },
     { name: "work__advisor", namespace: "work" },

@@ -24,6 +24,20 @@ const baseInput = {
 };
 
 describe("consultAdvisor", () => {
+  test("only typed stream or model rejections pause optional calls", async () => {
+    for (const [response, expected] of [
+      [new Response('data: {"error":{"type":"rate_limit_error"}}\n\n'), true],
+      [Response.json({ error: { code: "model_not_found" } }, { status: 400 }), true],
+      [Response.json({ error: { message: "model_not_found" } }, { status: 400 }), false],
+      [new Response('data: {"error":{"type":"server_error","message":"429"}}\n\n'), false],
+    ] as const) {
+      globalThis.fetch = (async () => response) as typeof fetch;
+      const result = await consultAdvisor(baseInput, {}, "max", 5_000, undefined, "http://advisor.test");
+      expect(result.ok).toBe(false);
+      expect(result.backoffMs !== undefined).toBe(expected);
+    }
+  });
+
   test("parses multiline SSE events and headerless event fields split across chunks", async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

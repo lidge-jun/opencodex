@@ -46,6 +46,8 @@ import { newSidecarSearchCellId, rememberSidecarSearch, restoreSidecarSearchResu
 import {
   ADVISOR_TOOL_NAME,
   advisorToolAllowed,
+  createStaleAdvisorFilter,
+  withoutAdvisorChoice,
   createAdvisorCallResolver,
   MAX_ADVISOR_CONTINUATIONS_PER_REQUEST,
   parseAdvisorQuestionArgs,
@@ -999,7 +1001,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
         if (prepared.responseAdapter.name === "anthropic") releaseCapture = enableAnthropicReplayCapture(response);
         return prepared.responseAdapter.parseStream(response, budget);
       };
-      for await (const event of parseStreamWithProgress(prepared.response, parse, {
+      const filter = deps.advisor?.coolingDown() ? createStaleAdvisorFilter(translatorBudget) : undefined;
+      for await (const raw of parseStreamWithProgress(prepared.response, parse, {
         signal,
         inactivityTimeoutMs: routedModelStallTimeoutMs,
         translatorBudget,
@@ -1010,6 +1013,9 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           takeUsage(usage);
         },
       })) {
+        const event = filter ? filter(raw) : raw;
+        if (!event) continue;
+        if (raw.type === "done" && event.type === "error") throw new LoopError(502, event.message, event);
         if (event.type === "done") {
           anthropicReplay = takeAnthropicReplay(event);
           if (anthropicReplay) replaySnapshots.add(anthropicReplay);
@@ -1108,9 +1114,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     messages.push(consulted.message);
     if (advisor.exhausted()) {
       allTools = allTools.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME);
-      if ((typeof activeToolChoice === "object" && activeToolChoice !== null
-        && "name" in activeToolChoice && activeToolChoice.name === ADVISOR_TOOL_NAME)
-        || (activeToolChoice === "required" && allTools.length === 0)) activeToolChoice = "auto";
+      activeToolChoice = withoutAdvisorChoice(activeToolChoice, allTools, advisor.coolingDown());
     }
   }
 

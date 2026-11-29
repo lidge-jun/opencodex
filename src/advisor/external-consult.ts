@@ -539,7 +539,7 @@ function settleConsultationBody(
       advisorModel: result.advisorModel,
       durationMs: result.durationMs,
       error: { code: "advisor_failed", message: reason },
-      content: formatAdvisorUnavailable("manual", reason),
+      content: formatAdvisorUnavailable("manual", reason, result.backoffMs !== undefined),
     },
   };
 }
