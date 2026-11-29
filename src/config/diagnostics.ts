@@ -87,7 +87,9 @@ import {
   spendSchema,
   chatgptDesktopSchema,
   chatgptDesktopConfigIssue,
+  compactionAdditionalInstructionsSchema,
   compactionRoutingSchema,
+  MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS,
   reasoningRetentionSchema,
   skillsConfigSchema,
   telemetryConfigSchema,
@@ -777,6 +779,10 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
   const chatgptDesktop = rawConfigRecord(value)?.chatgptDesktop;
   if (chatgptDesktop !== undefined && !chatgptDesktopSchema.safeParse(chatgptDesktop).success) {
     return { ok: false, error: "schema_invalid: chatgptDesktop: requires an optional boolean appServerShim and no other fields" };
+  }
+  const additionalInstructions = rawConfigRecord(value)?.compactionAdditionalInstructions;
+  if (additionalInstructions !== undefined && !compactionAdditionalInstructionsSchema.safeParse(additionalInstructions).success) {
+    return { ok: false, error: `schema_invalid: compactionAdditionalInstructions: requires a string of at most ${MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS} characters` };
   }
   const compactionRouting = rawConfigRecord(value)?.compactionRouting;
   const reasoningRetention = rawConfigRecord(value)?.reasoningRetention;

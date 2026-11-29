@@ -614,6 +614,9 @@ Esto está habilitado de forma predeterminada y no necesita configuración. Se c
 
 En **Tablero → Visión de conjunto → Enrutamiento de compactación**, elija un modelo, que activa que se aplica a, un esfuerzo de razonamiento opcional, y si la anulación cubre todos los modelos de origen o sólo fuentes seleccionadas. Para las fuentes seleccionadas, compruebe los modelos individuales o las entradas `provider/*` de todo el proveedor y, a continuación, haga clic en **Guardar**. Seleccione **Usar el modelo de conversación** y guarde para eliminar la anulación. Los cambios se aplican a la siguiente solicitud de compactación sin reiniciar el proxy.
 
+Para personalizar solo los resúmenes que genera OpenCodex, complete **Instrucciones adicionales para el resumen** o configure la cadena `compactionAdditionalInstructions` de nivel superior en `config.json` (hasta 8192 caracteres).
+**Mostrar los prompts de compactación integrados** muestra el prompt estándar y la variante de Anthropic que conserva el prefijo de caché. Se aplica a los resúmenes automáticos y manuales generados por OpenCodex, con o sin un modelo de compactación alternativo. No modifica la compactación nativa ni los puntos de control locales creados por el cliente. Si deja el campo vacío, el prompt original no cambia. El texto adicional se envía al proveedor que genera el resumen; no incluya secretos.
+
 Establecer `compactionRouting` en OpenCodex `config.json` para anular las solicitudes de compactación del modelo Codex. La configuración está desactivada cuando se omite.
 
 ```json

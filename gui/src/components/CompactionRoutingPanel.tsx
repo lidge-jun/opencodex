@@ -8,6 +8,21 @@ import { comboModelId, parseComboList } from "../combo-workspace-data";
 import { formatNamespacedModelId } from "../provider-icons";
 
 type Setting = { model: string; reasoningEffort?: string; triggers?: string[]; sourceModels?: string[] } | null;
+type PromptDefaults = { standard: string; preservePrefix: string; maxAdditionalInstructionsLength: number };
+type SettingsPayload = { compactionRouting?: unknown; compactionAdditionalInstructions?: unknown; routedCompactionPromptDefaults?: unknown };
+
+function readPromptDefaults(value: unknown): PromptDefaults {
+  if (!value || typeof value !== "object") throw new Error("invalid compaction prompt defaults");
+  const record = value as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(record, "standard") || typeof record.standard !== "string" || !record.standard.length
+    || !Object.prototype.hasOwnProperty.call(record, "preservePrefix") || typeof record.preservePrefix !== "string" || !record.preservePrefix.length
+    || !Object.prototype.hasOwnProperty.call(record, "maxAdditionalInstructionsLength") || typeof record.maxAdditionalInstructionsLength !== "number"
+    || !Number.isSafeInteger(record.maxAdditionalInstructionsLength) || record.maxAdditionalInstructionsLength < 1) {
+    throw new Error("invalid compaction prompt defaults");
+  }
+  return { standard: record.standard, preservePrefix: record.preservePrefix, maxAdditionalInstructionsLength: record.maxAdditionalInstructionsLength };
+}
+
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const TRIGGERS = ["manual", "auto"];
 const SOURCE_RENDER_CAP = 300;
@@ -64,7 +79,7 @@ function readComboProviders(payload: unknown): Map<string, string[]> {
   return result;
 }
 
-function readSetting(payload: { compactionRouting?: unknown }): Setting {
+function readSetting(payload: SettingsPayload): Setting {
   const value = payload.compactionRouting;
   if (value == null) return null;
   if (!value || typeof value !== "object" || !("model" in value) || typeof value.model !== "string" || !value.model.trim()) {
@@ -109,6 +124,9 @@ export default function CompactionRoutingPanel(props: { apiBase: string; models:
 function CompactionRoutingControls({ apiBase, models, providers: providerList = [] }: { apiBase: string; models: ModelInfo[]; providers?: Array<{ name: string; baseUrl: string }> }) {
   const t = useT();
   const [saved, setSaved] = useState<Setting | undefined>(undefined);
+  const [promptDefaults, setPromptDefaults] = useState<PromptDefaults | null>(null);
+  const [savedInstructions, setSavedInstructions] = useState("");
+  const [instructions, setInstructions] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [triggers, setTriggers] = useState("manual");
@@ -122,7 +140,16 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
   const active = useRef(false);
   const pending = useRef<ReturnType<typeof createBoundedFetch> | null>(null);
 
-  const accept = useCallback((value: Setting) => {
+  const accept = useCallback((payload: SettingsPayload, isSave = false) => {
+    const value = readSetting(payload);
+    const extra = payload.compactionAdditionalInstructions;
+    if (extra != null && typeof extra !== "string") throw new Error("invalid compaction instructions");
+    // Defaults are GET-only; preserve the loaded preview across saves and hide it if a reload omits or nulls them.
+    if (payload.routedCompactionPromptDefaults != null) setPromptDefaults(readPromptDefaults(payload.routedCompactionPromptDefaults));
+    else if (!isSave) setPromptDefaults(null);
+    const normalizedExtra = extra?.trim() ? extra : "";
+    setSavedInstructions(normalizedExtra);
+    setInstructions(normalizedExtra);
     setSaved(value);
     setModel(value?.model ?? "");
     setEffort(value?.reasoningEffort ?? "");
@@ -145,8 +172,8 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
     setLoadError(false);
     try {
       const response = await fetch(`${apiBase}/api/settings`, { signal: request.signal });
-      const value = readSetting(await requireJson(response));
-      if (active.current && pending.current === request) accept(value);
+      const payload = await requireJson<SettingsPayload>(response);
+      if (active.current && pending.current === request) accept(payload);
       const combos = await fetch(`${apiBase}/api/combos`, { signal: request.signal })
         .then(requireJson).then(readComboProviders).catch(() => new Map<string, string[]>());
       if (active.current && pending.current === request) setComboProviders(combos);
@@ -181,20 +208,21 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          compactionRouting: model
+          ...(routingDirty ? { compactionRouting: model
             ? {
               model,
               ...(effort ? { reasoningEffort: effort } : {}),
               ...(choiceToTriggers(triggers) ? { triggers: choiceToTriggers(triggers) } : {}),
               ...(scope === "selected" && sources.length > 0 ? { sourceModels: sources } : {}),
             }
-            : null,
+            : null } : {}),
+          ...(instructionsDirty ? { compactionAdditionalInstructions: instructions.trim() ? instructions : null } : {}),
         }),
         signal: request.signal,
       });
-      const value = readSetting(await requireJson(response));
+      const payload = await requireJson<SettingsPayload>(response);
       if (active.current && pending.current === request) {
-        accept(value);
+        accept(payload, true);
         setFeedback("saved");
       }
     } catch {
@@ -222,13 +250,14 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
   const disabled = busy || saved === undefined || loadError;
   const savedScope = saved?.sourceModels ? "selected" : "all";
   const savedSources = new Set(saved?.sourceModels);
-  const dirty = model !== (saved?.model ?? "")
+  const routingDirty = model !== (saved?.model ?? "")
     || effort !== (saved?.reasoningEffort ?? "")
     || triggers !== triggersToChoice(saved?.triggers)
     || scope !== savedScope
     || (scope === "selected"
       && (sources.length !== (saved?.sourceModels?.length ?? 0)
         || sources.some(selector => !savedSources.has(selector))));
+  const instructionsDirty = promptDefaults !== null && (instructions.trim() ? instructions : "") !== (savedInstructions.trim() ? savedInstructions : "");
   const scopeEmpty = scope === "selected" && sources.length === 0;
   const selectedSources = new Set(sources);
   const filteredSources = [...new Set(models.map(item => item.namespaced))]
@@ -306,7 +335,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
               options={[{ value: "", label: t("compactionRouting.currentEffort") }, ...EFFORTS.map(value => ({ value, label: t(`models.reasoningEffort.${value}` as TKey) }))]}
               onChange={value => { setEffort(value); setFeedback(null); }} />
           </div>
-          <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !dirty || scopeEmpty} onClick={() => { void save(); }}>
+          <button type="button" className="btn btn-primary btn-sm" disabled={disabled || (!routingDirty && !instructionsDirty) || (routingDirty && scopeEmpty)} onClick={() => { void save(); }}>
             {busy ? t("common.saving") : t("common.save")}
           </button>
         </div>
@@ -334,6 +363,20 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
           </fieldset>}
           {scopeEmpty && <div className="muted setting-hint">{t("compactionRouting.sourcesNone")}</div>}
         </div>
+      </div>}
+      {promptDefaults && <div className="compaction-prompt-settings">
+        <label className="field-label" htmlFor="compaction-additional-instructions">{t("compactionRouting.additionalInstructions")}</label>
+        <textarea id="compaction-additional-instructions" className="input" rows={3} value={instructions}
+          aria-describedby="compaction-additional-instructions-hint" maxLength={promptDefaults.maxAdditionalInstructionsLength}
+          disabled={disabled} onChange={event => { setInstructions(event.target.value); setFeedback(null); }} />
+        <div id="compaction-additional-instructions-hint" className="muted setting-hint">{t("compactionRouting.additionalInstructionsHint")}</div>
+        <details className="pv2-more">
+          <summary>{t("compactionRouting.builtInPrompts")}</summary>
+          <p id="compaction-standard-prompt-label" className="field-label">{t("compactionRouting.standardPrompt")}</p>
+          <pre aria-labelledby="compaction-standard-prompt-label">{promptDefaults.standard}</pre>
+          <p id="compaction-cache-prompt-label" className="field-label">{t("compactionRouting.cachePreservingPrompt")}</p>
+          <pre aria-labelledby="compaction-cache-prompt-label">{promptDefaults.preservePrefix}</pre>
+        </details>
       </div>}
       {warningText && <div className="notice-warn" role="note" style={{ marginTop: 12 }}><IconAlert width={14} /> {warningText}</div>}
       {model && routesAutomatic && <div className="notice-warn" role="note" style={{ marginTop: 12 }}><IconAlert width={14} /> {t("compactionRouting.autoNotice")}</div>}

@@ -5,7 +5,8 @@ import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { resolveMainAccountHardLockThresholds } from "../../codex/main-account-hard-lock";
 import { getMainAccountExternalUsageWarning } from "../../codex/main-account-external-usage";
 import { getObservedMainQuotaIdentityKey } from "../../codex/main-account-cache";
-import { compactionRoutingSchema, memoryModelsSchema, reasoningRetentionSchema } from "../../config/schema/leaf-validators";
+import { compactionAdditionalInstructionsSchema, compactionRoutingSchema, MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS, memoryModelsSchema, reasoningRetentionSchema } from "../../config/schema/leaf-validators";
+import { routedCompactionPrompt } from "../../responses/compaction";
 import { agyAcpUnattendedTargetIssues } from "../../config/schema/agy-acp-references";
 import { compactionRecoverySchema } from "../../config/schema/compaction-recovery";
 import { mainAccountHardLockFallbackSchema } from "../../config/schema/main-account-hard-lock-fallback";
@@ -477,6 +478,14 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       codexClientCompaction: config.codexClientCompaction === true,
       codexDesktopSwitches: describeCodexDesktopSwitches(config, await observedCodexDesktopSwitchApply()),
       compactionRouting: config.compactionRouting ?? null,
+      compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
+        ? config.compactionAdditionalInstructions
+        : null,
+      routedCompactionPromptDefaults: {
+        standard: routedCompactionPrompt(false),
+        preservePrefix: routedCompactionPrompt(true),
+        maxAdditionalInstructionsLength: MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS,
+      },
       compactionRecovery: config.compactionRecovery ?? null,
       reasoningRetention: config.reasoningRetention ?? null,
       // Absent means both phases keep their existing routes; the GUI renders that as "Off".
@@ -577,6 +586,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       codexReserveEnabled?: unknown;
       codexClientCompaction?: unknown;
       compactionRouting?: unknown;
+      compactionAdditionalInstructions?: unknown;
       compactionRecovery?: unknown;
       memoryModels?: unknown;
       reasoningRetention?: unknown;
@@ -597,10 +607,11 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.codexReserveEnabled === undefined
       && body.codexClientCompaction === undefined
       && body.compactionRouting === undefined
+      && body.compactionAdditionalInstructions === undefined
       && body.compactionRecovery === undefined
       && body.reasoningRetention === undefined
       && body.memoryModels === undefined) {
-      return jsonResponse({ error: "provide codexAutoStart, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionRecovery, reasoningRetention, or memoryModels" }, 400);
+      return jsonResponse({ error: "provide codexAutoStart, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, or memoryModels" }, 400);
     }
     if (body.codexAutoStart !== undefined && typeof body.codexAutoStart !== "boolean") {
       return jsonResponse({ error: "codexAutoStart boolean is required" }, 400);
@@ -654,6 +665,12 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     }
     if (body.codexClientCompaction !== undefined && typeof body.codexClientCompaction !== "boolean") {
       return jsonResponse({ error: "codexClientCompaction boolean is required" }, 400);
+    }
+    const compactionAdditionalInstructions = body.compactionAdditionalInstructions == null
+      ? body.compactionAdditionalInstructions
+      : compactionAdditionalInstructionsSchema.safeParse(body.compactionAdditionalInstructions);
+    if (compactionAdditionalInstructions != null && !compactionAdditionalInstructions.success) {
+      return jsonResponse({ error: `compactionAdditionalInstructions requires a string of at most ${MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS} characters` }, 400);
     }
     const compactionRouting = body.compactionRouting == null
       ? body.compactionRouting
@@ -728,7 +745,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       const reserveWasEnabled = isCodexReserveEnabled(config);
       const clientCompactionWasEnabled = config.codexClientCompaction === true;
       const fastRowsWasEnabled = config.fastRows !== false;
-      const restoreCompactionRouting = captureConfigTopLevelRollback(config, ["compactionRouting", "compactionRecovery", "memoryModels", "reasoningRetention"]);
+      const restoreCompactionRouting = captureConfigTopLevelRollback(config, ["compactionRouting", "compactionAdditionalInstructions", "compactionRecovery", "memoryModels", "reasoningRetention"]);
       const previousSettings = {
         codexAutoStart: config.codexAutoStart,
         hasCodexAutoStart: Object.hasOwn(config, "codexAutoStart"),
@@ -815,6 +832,9 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         else if (body.codexClientCompaction === false) deleteConfigTopLevelKey(config, "codexClientCompaction");
         if (compactionRouting === null) deleteConfigTopLevelKey(config, "compactionRouting");
         else if (compactionRouting?.success) config.compactionRouting = compactionRouting.data;
+        if (compactionAdditionalInstructions === null || (compactionAdditionalInstructions?.success && !compactionAdditionalInstructions.data.trim())) {
+          deleteConfigTopLevelKey(config, "compactionAdditionalInstructions");
+        } else if (compactionAdditionalInstructions?.success) config.compactionAdditionalInstructions = compactionAdditionalInstructions.data;
         if (compactionRecovery === null) deleteConfigTopLevelKey(config, "compactionRecovery");
         else if (compactionRecovery?.success) config.compactionRecovery = compactionRecovery.data;
         if (reasoningRetention === null) deleteConfigTopLevelKey(config, "reasoningRetention");
@@ -949,6 +969,9 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       codexClientCompaction: clientCompactionIsEnabled,
       codexDesktopSwitches,
       compactionRouting: config.compactionRouting ?? null,
+      compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
+        ? config.compactionAdditionalInstructions
+        : null,
       compactionRecovery: config.compactionRecovery ?? null,
       reasoningRetention: config.reasoningRetention ?? null,
       // The panel re-reads its own save response, so a missing block would render both

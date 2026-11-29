@@ -319,6 +319,7 @@ model) as a recursion guard so combo children and fallbacks keep their targets. 
 combo recall, and do not publish replacement combo/handoff recall. They never change the conversation's model or compactions outside the
 configured triggers.
 
+Only proxy-generated manual or automatic summaries append non-blank `compactionAdditionalInstructions`; blank or missing text keeps the original wire prompt. See [dashboard and usage](../dashboard-and-usage.md) for prompt previews and the Anthropic cache-prefix contract.
 `compactionRoutingKeepsProviderIdentity` compares the source model's concrete route with the
 selected route (provider name, Codex account mode and namespace; combos on either side never
 match, and a bare source model the lane remembers as a combo target counts as a combo source,

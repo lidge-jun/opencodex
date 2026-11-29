@@ -869,6 +869,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   subagentEffortCap?: string;
   /** Global model effort overrides, after provider model/wide pins; none means omission. */
   modelPinnedEfforts?: Record<string, string>;
+  /** Optional summary instructions for proxy-generated compaction only (manual and automatic). */
+  compactionAdditionalInstructions?: string;
   compactionRouting?: {
     model: string;
     /** Incoming model allowlist: exact selectors or provider/*; omitted means all models. */
