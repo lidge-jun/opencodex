@@ -900,7 +900,7 @@ from the URL and headers before the request is logged or forwarded. Errors use G
   delete it; a keyless loopback caller shares one owner. Retention is best effort: each key keeps at most
   200 interactions and 16 MiB, the proxy keeps at most 1,000 and 64 MiB in total, and the proxy's memory
   budget can remove interactions earlier. Keys make room only by removing their own oldest interactions;
-  new keyless loopback writes leave retained interactions in place. At the shared or global limit,
+  a keyless loopback write leaves retained interactions in place. If that write would exceed the shared or global limit,
   the proxy returns the answer without storing the new interaction. A key with nothing of its own to make room
   with at the global limit likewise gets its answer without the interaction being kept, as does one larger
   than 8 MiB or the configured inbound body limit, whichever is smaller. A buffered answer reports whether it
