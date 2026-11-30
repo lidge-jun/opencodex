@@ -130,6 +130,8 @@ export interface OcxParsedRequest {
   _cursorConversationId?: string;
   /** Stable upstream client thread identity, used only to derive provider-scoped continuation ids. */
   _clientThreadId?: string;
+  /** Server-resolved caller for resource admission, including requests without conversation identity. */
+  _admissionPrincipalId?: string;
   /**
    * This request's OWN Codex thread id (`thread-id`), as opposed to `_clientThreadId`, which
    * carries `x-codex-parent-thread-id` and is therefore shared by every parallel child of one

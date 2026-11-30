@@ -185,6 +185,24 @@ describe("service status JSON shape per platform branch", () => {
   });
 });
 
+describe("service install --allow-uac argument gate", () => {
+  test("only an explicit Windows scheduler install can opt in", () => {
+    const win = { platform: "win32" as const, readBackend: () => "scheduler" as const,
+      probeInstallation: (): never => { throw new Error("unexpected probe"); } };
+    for (const args of [["install", "--allow-uac"], ["install", "--scheduler", "--allow-uac"]]) {
+      expect(planServiceCommand(args, win)).toMatchObject({ ok: true, command: "install", parsed: { allowUac: true } });
+    }
+    expect(parseServiceArgs(["install", "--scheduler"]).allowUac).toBeFalsy();
+    for (const args of [["--allow-uac"], ["--scheduler", "--allow-uac"], ["repair", "--allow-uac"], ["install", "--native", "--allow-uac"]]) {
+      expect(planServiceCommand(args, win)).toMatchObject({ ok: false });
+    }
+    expect(planServiceCommand(["install", "--allow-uac"], { platform: "linux" })).toMatchObject({ ok: false });
+    const native = { ...win, readBackend: () => "native" as const };
+    expect(planServiceCommand(["install", "--allow-uac"], native)).toMatchObject({ ok: false });
+    expect(planServiceCommand(["install", "--scheduler", "--allow-uac"], native)).toMatchObject({ ok: true, parsed: { backend: "scheduler" } });
+  });
+});
+
 describe("service status --json argument gate", () => {
   test("--json is parsed for status and refused for every other verb", () => {
     expect(parseServiceArgs(["status", "--json"])).toEqual({ sub: "status", backend: null, invalid: [], json: true });

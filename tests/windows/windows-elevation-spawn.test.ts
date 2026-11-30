@@ -34,6 +34,7 @@ import {
   describeElevatedRegistrationFailure,
 } from "../../src/service";
 import type { WindowsSchedulerInstallVerification } from "../../src/service";
+import { runStagedElevatedSchedulerRegistration } from "../../src/service/windows-ops";
 import {
   hardenSecretDir,
   hardenSecretPath,
@@ -48,6 +49,27 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
  * surface, so access, redirection and tamper-evidence each have to hold.
  */
 describe("elevated Task Scheduler payload staging", () => {
+  test("successful elevated registration followed by staging cleanup failure reports the possible remaining task", async () => {
+    const calls: string[] = [];
+    const cleanupError = new Error("staging directory is busy");
+    const result = await runStagedElevatedSchedulerRegistration(
+      "opencodex-proxy", "<Task />", false, undefined, "Background service install failed",
+      {
+        stage: () => ({
+          xml: { path: "staged.xml", byteLength: 0, sha256: "" },
+          cleanup: () => { calls.push("cleanup"); throw cleanupError; },
+        }),
+        register: async () => { calls.push("register"); return 0; },
+      },
+    ).then(() => null, (error: Error) => error);
+
+    expect(calls).toEqual(["register", "cleanup"]);
+    expect(result?.cause).toBe(cleanupError);
+    expect(result?.message).toContain("staging cleanup failed: staging directory is busy");
+    expect(result?.message).toContain("task opencodex-proxy may still be registered");
+    expect(result?.message).toContain("Check 'ocx service status' before retrying");
+  });
+
   test("hardens before writing, digests the exact bytes, and cleans up", () => {
     const parent = mkdtempSync(join(tmpdir(), "ocx-elevated-stage-"));
     const stageDir = join(parent, "private-stage");

@@ -832,14 +832,16 @@ subscription with a warning when detection is inconclusive. See
 
 For translated providers and routed Responses gateways, OpenCodex automatically frames
 plain-text user requests before the latest readable Codex checkpoint as historical context.
-Requests the checkpoint reports as completed should not be repeated; retained text remains
+The same framing applies to external tasks the client replays as standalone inputs before that checkpoint.
+Requests the checkpoint reports as completed should not be repeated. Retained details remain
 available for unfinished work within its existing authorization. Later user input takes priority,
 including pauses, cancellations and changes of scope. A checkpoint grants no new permission.
 
-This is enabled by default and needs no setting. Original request text and canonical thread/replay
-history are preserved. Native OpenAI Responses passthrough, context wrappers, images/files and
-assistant/tool items are unchanged. The framing applies to plaintext checkpoints beginning with
-Codex's summary prefix; decoded OpenCodex checkpoints retain their existing continuation guidance.
+This is enabled by default and needs no setting. Original request text, content blocks and canonical
+thread/replay history are preserved. Native OpenAI Responses passthrough, context wrappers,
+images/files, assistant messages and paired tool results keep their usual handling. Framing applies
+to readable portable checkpoints and to plaintext checkpoints beginning with Codex's summary prefix.
+Decoded OpenCodex checkpoints retain their existing continuation guidance.
 A routed summary request (Codex `compaction_trigger`) gets the same historical framing as the
 ordinary request before it. After a decoded OpenCodex checkpoint, the Anthropic Messages route
 also repeats that request's continuation guidance, so the summary keeps the ordinary request's prompt-cache prefix; its

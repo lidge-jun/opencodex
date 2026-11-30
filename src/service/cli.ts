@@ -57,6 +57,7 @@ export interface ParsedServiceArgs {
   invalid: string[];
   /** `--json`: accepted for `status` only; planServiceCommand rejects it elsewhere. */
   json: boolean;
+  allowUac?: boolean;
 }
 
 export type ServiceInstallationState = "installed" | "absent" | "unknown";
@@ -140,7 +141,7 @@ export type ServiceCommandPlan =
 
 export function planServiceCommand(
   args: string[],
-  options: { platform?: NodeJS.Platform; probeInstallation?: () => ServiceInstallationProbe } = {},
+  options: { platform?: NodeJS.Platform; probeInstallation?: () => ServiceInstallationProbe; readBackend?: () => ServiceBackend } = {},
 ): ServiceCommandPlan {
   const parsed = parseServiceArgs(args);
   if (parsed.invalid.length > 0) {
@@ -157,6 +158,13 @@ export function planServiceCommand(
   }
 
   const hasExplicitSubcommand = args.some(arg => !arg.startsWith("--"));
+  if (parsed.allowUac) {
+    if (!hasExplicitSubcommand || parsed.sub !== "install" || (options.platform ?? process.platform) !== "win32"
+      || (parsed.backend ?? (options.readBackend ?? readServiceBackend)()) !== "scheduler") {
+      return { ok: false, message: "--allow-uac requires an explicit Windows service install using the Task Scheduler backend." };
+    }
+    parsed.backend = "scheduler";
+  }
   let installed = false;
   if (!hasExplicitSubcommand && parsed.backend === null) {
     const probe = (options.probeInstallation ?? probeServiceInstallation)();
@@ -184,9 +192,11 @@ export function parseServiceArgs(args: string[]): ParsedServiceArgs {
   let sub: string | undefined;
   let backend: ServiceBackend | null = null;
   let json = false;
+  let allowUac = false;
   const invalid: string[] = [];
   for (const arg of args) {
     if (arg === "--json") json = true;
+    else if (arg === "--allow-uac") allowUac = true;
     else if (arg === "--native") {
       if (backend === "scheduler") { invalid.push("--native (conflicts with --scheduler)"); continue; }
       backend = "native";
@@ -199,7 +209,7 @@ export function parseServiceArgs(args: string[]): ParsedServiceArgs {
     else if (sub === undefined) sub = arg;
     else invalid.push(arg);
   }
-  return { sub: normalizeServiceSubcommand(sub), backend, invalid, json };
+  return { sub: normalizeServiceSubcommand(sub), backend, invalid, json, ...(allowUac ? { allowUac } : {}) };
 }
 
 /** Remove the service credential only when no client connection can own it. */
@@ -329,7 +339,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
             throw new Error(`Task Scheduler state could not be verified before install: ${scheduler.detail}`);
           }
           if (scheduler.status === "absent") {
-            await installFreshWindowsSchedulerSafely({ supervisionLatch });
+            await installFreshWindowsSchedulerSafely({ supervisionLatch, allowUac: parsed.allowUac });
           } else {
             await installServiceSafely(backend, ops.install, { supervisionLatch });
           }

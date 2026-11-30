@@ -115,6 +115,62 @@ describe("checked Windows stop, part A", () => {
     expect(result).toMatchObject({ outcome: "stopped", changed: false });
   });
 
+  test("the Scheduler install passes its unused bind time to the live idle-task proof", async () => {
+    const xml = buildWindowsTaskXml(undefined, windowsLauncherVbsPath(), undefined, userSid)
+      .replace('<Principal id="Author">', '<Principal id="Author"><UserId>' + userSid + '</UserId>');
+    const proof = Buffer.from(JSON.stringify({ xml, sid: userSid, count: 0, engines: [] })).toString("base64");
+    const h = harness({}, []);
+    h.deps.enumerate = () => { h.clock.advance(400); return []; };
+    h.deps.endTask = windowsCheckedStopLiveDeps({
+      taskEngineIdentity: () => null,
+      run: async (_program, _args, timeoutMs, authorizeProof) => {
+        expect(timeoutMs).toBe(4_000);
+        h.clock.advance(2_928);
+        expect(await authorizeProof?.(proof)).toBe(true);
+        return { status: 0, stdout: "not-running", stderr: "", timedOut: false };
+      },
+    }).endTask;
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: true }, schedulerInstall: true },
+    });
+    expect(result).toMatchObject({ outcome: "stopped", changed: false });
+  });
+
+  test.each([
+    { install: true, bindMs: 4_400, reused: false, capMs: 2_600, outcome: "unknown" },
+    { install: true, bindMs: 5_000, reused: false, capMs: 2_000, outcome: "unknown" },
+    { install: true, bindMs: 0, reused: true, capMs: 2_000, outcome: "unknown" },
+    { install: false, bindMs: 400, reused: false, capMs: 2_000, outcome: "unknown" },
+  ])("cold Scheduler proof: install=$install bind=$bindMs reused=$reused", async ({ install, bindMs, reused, capMs, outcome }) => {
+    const h = harness({}, []);
+    h.deps.enumerate = () => { h.clock.advance(bindMs); return []; };
+    let observedCap = 0;
+    h.deps.endTask = timeoutMs => {
+      observedCap = timeoutMs;
+      h.clock.advance(2_928);
+      return "not-running";
+    };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: true }, schedulerInstall: install },
+      ...(reused ? { bindSnapshot: [] } : {}),
+    });
+    expect(observedCap).toBe(capMs);
+    expect(result.outcome).toBe(outcome);
+  });
+
+  test("pre-command authorization consumes the unused install bind time", async () => {
+    const h = harness({}, []);
+    h.deps.enumerate = () => { h.clock.advance(3_000); return []; };
+    let observedCap = 0;
+    h.deps.endTask = timeoutMs => { observedCap = timeoutMs; return "denied"; };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: true }, schedulerInstall: true },
+      authorize: () => { h.clock.advance(1_500); },
+    });
+    expect(observedCap).toBe(2_500);
+    expect(result.outcome).toBe("denied");
+  });
+
   test.each([false, true])("another user's path-only wrapper cannot veto the stop (registered=%s)", async registered => {
     const created = "2026-11-12T01:02:03.1234567Z";
     const foreign = parseWindowsProcessSnapshot(JSON.stringify({

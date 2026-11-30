@@ -240,6 +240,11 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       }
       const synthesizeMissingCallOutputs = !forward && (stateless || pairedToolResults);
       if (forward || stateless || pairedToolResults) {
+        // Orphan repair lowers a keyless task delivery to a user message and loses its envelope.
+        // Ordinary repaired outputs still need the usual framing pass after repair.
+        if (parsed._compactionRequest !== true && !isOpenAiOperatedResponsesDestination(provider) && isPlainObject(outBody)) {
+          outBody = frameCompactionHistory(outBody, { externalTasksOnly: true });
+        }
         // A stateful destination can resolve an output-only delta against the call stored behind
         // an unexpanded previous_response_id. All other shapes have no hidden call to preserve.
         const repairOrphanOutputs = forward || stateless || !unexpandedMiss;

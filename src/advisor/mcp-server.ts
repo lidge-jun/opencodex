@@ -31,9 +31,9 @@ export function resolveDefaultMcpWaitMs(rawEnv: string | undefined = process.env
 export const consultAdvisorInput = {
   question: z.string().max(32_000).optional().describe("Focused engineering question for the advisor model. Required when starting a new consultation."),
   context: z.string().max(400_000).optional().describe("Optional task background, failing commands/errors, file snippets, or draft notes."),
-  workerModel: z.string().max(200).optional().describe("Optional caller/worker model identifier (auto-detected from the local session transcript when available)."),
-  taskId: z.string().max(256).optional().describe("Task or session identifier. Under adaptive policy, taskId or sessionId is required to enforce the per-task consultation limit."),
-  sessionId: z.string().max(128).optional().describe("Client session UUID so OpenCodex can attach the raw local session transcript and scope adaptive task budgets."),
+  workerModel: z.string().max(200).optional().describe("Optional caller/worker model identifier."),
+  taskId: z.string().max(256).optional().describe("Stable task identifier used only to scope the adaptive per-task consultation limit."),
+  sessionId: z.string().max(128).optional().describe("Client session identifier used only as a fallback scope for adaptive task budgets."),
   consultationId: z.string().max(128).optional().describe("Resume/poll an in-progress consultation returned by a prior consult_advisor call."),
   afterElapsedMs: z.number().int().min(0).optional().describe("Elapsed milliseconds from the previous in_progress result when polling so repeated poll calls stay distinct."),
 };
@@ -88,14 +88,17 @@ export async function callAdvisorConsultApi(
     };
   }
   const effectiveWaitMs = options.waitMs ?? resolveDefaultMcpWaitMs();
+  // Model-controlled identifiers are budget labels, never filesystem authority. In particular,
+  // do not forward them as sessionId/taskId, which the operator-facing API may use to select a
+  // local transcript when contextMode is "full".
+  const budgetId = input.taskId?.trim() || input.sessionId?.trim();
   const payload: Record<string, unknown> = consultationId
     ? { consultationId, waitMs: effectiveWaitMs }
     : {
         question,
         ...(input.context?.trim() ? { context: input.context.trim() } : {}),
         ...(input.workerModel?.trim() ? { workerModel: input.workerModel.trim() } : {}),
-        ...(input.taskId?.trim() ? { taskId: input.taskId.trim() } : {}),
-        ...(input.sessionId?.trim() ? { sessionId: input.sessionId.trim() } : {}),
+        ...(budgetId ? { budgetId } : {}),
         waitMs: effectiveWaitMs,
       };
   const deadline = new AbortController();

@@ -259,7 +259,11 @@ ocx service uninstall
 
 在 Windows 上，`ocx service status` 会单独报告 Task Scheduler 注册状态和已身份验证的 OpenCodex 代理可达性。它不会打印本地化的 `schtasks` 表格，因此在不同 Windows 代码页下摘要仍然可读。
 
-在 Windows 上，创建 Task Scheduler 条目需要提升权限。识别到本地化的访问被拒绝文本时，会沿用现有的指导路径。如果该文本不可读，则回退要求命令形态为 `/create /tn opencodex-proxy /xml <non-empty-path> /f`，状态为 1，并且令牌明确为非提升权限；这时仪表盘的 Startup Safety 操作可以自动请求 UAC。如果该回退无法判断令牌状态，它会保留原始调度器错误。外部任务和操作绝不会发出自动提升标记。请批准仪表盘的 UAC 提示，或在提升权限的 PowerShell 窗口中重新运行 `ocx service install`。
+在 Windows 上使用任务计划程序全新安装时，CLI 会先尝试以当前权限注册任务。如果访问被拒绝，可在以管理员身份打开的 PowerShell 中运行 `ocx service install --scheduler`，或运行 `ocx service install --scheduler --allow-uac`，允许 Windows 请求提升权限。省略该选项时，注册任务和安装失败后的清理均不会触发 UAC 提示。如果回滚时尝试删除任务，且能够验证删除结果，CLI 会报告任务是否仍已注册。每次安装失败后，请先运行 `ocx service status` 查看状态，再重试。该选项仅适用于显式执行的任务计划程序 `service install` 命令。提升权限仍需批准，安装也可能失败。
+
+如果 Windows 任务计划程序中没有 OpenCodex 的任务，OpenCodex 会在不加 `/f` 的情况下注册任务。`ocx service install` 识别到访问被拒绝时会报告错误，不会弹出 UAC 提示。在仪表盘中为任务计划程序选择**安装**会运行 `ocx service install --allow-uac`，允许 CLI 在 Windows 拒绝注册时请求提升权限。
+
+使用 `/f` 替换自己的现有任务时，如果确认进程未提升权限，OpenCodex 也可以将退出码 1 判定为访问被拒绝。仪表盘只会为**安装**单独尝试提升权限并重试。**修复**会自行处理所需的权限提升。
 
 如果启动时报告 `another process owns the runtime mutation lease`，或者 `ocx service status` 显示 `Runtime mutation lease busy`，说明即使代理没有在运行，这个租约也在阻止启动或服务变更。消息中包含锁路径、记录的 PID、该 PID 当前是否存活、能获取时的可执行文件名，以及租约已持有的时长。进程身份未经验证：PID 可能已被复用，因此存活状态和可执行文件名描述的是当前占用该 PID 的进程。请等待操作结束后重试；不要仅凭这个 PID 删除锁或终止进程。当租约时长超过 30 秒且记录的 PID 已不再存活时，之后的变更操作可以回收这个过期租约；`ocx service status` 只查看它，不会回收。
 

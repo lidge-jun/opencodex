@@ -229,7 +229,7 @@ macOS 代理使用 `ProcessType=Interactive`，避免預設 daemon 類別的 CPU
 | 子指令 | 動作 |
 | --- | --- |
 | 無 | 服務不存在時安裝並啟動；已存在時執行 `repair`。正常的 Windows 工作排程器定義會沿用；過時的定義可能會重新註冊並需要提高權限。 |
-| `install` | 建立並啟動服務。註冊它，在 Windows 上需要提高權限。 |
+| `install` | 建立並啟動服務。Windows 工作排程器會先使用目前的權限註冊新工作。 |
 | `repair` | 就地重新整理已安裝的服務。在 macOS 上，僅在有變更時才重新載入 launchd，因此正常且未變更的工作會繼續執行，repair 不會造成中斷。在 Linux 和 Windows 上會重啟服務；正常的 Windows 工作排程器定義會沿用，過時的定義可能會重新註冊並需要提高權限。 |
 | `restart` | 執行相同的重新整理，並在所有平台上保證重啟。在 macOS 上，未變更且已載入的工作會就地 kickstart。不是 `repair` 的別名。 |
 | `start` | 啟動已安裝的服務。 |
@@ -266,7 +266,11 @@ ocx service uninstall
 
 在 Windows 上，`ocx service status` 將 Task Scheduler 註冊與身分驗證過的 OpenCodex 代理可達性分開回報。它不印出本地化的 `schtasks` 表格，使摘要在各 Windows code page 中保持可讀。
 
-在 Windows 上，建立 Task Scheduler 項目需要提高權限。可識別的本地化存取拒絕文字保持既有的指引路徑。若該文字不可讀，後備方案需要擁有的指令形式 `/create /tn opencodex-proxy /xml <non-empty-path> /f`、狀態 1，以及確認的非提高 token；儀表板的 Startup Safety 動作隨後可自動請求 UAC。若該後備無法判斷 token 狀態，則保留原始排程器錯誤。外部工作與操作永不發出自動提高標記。請核准儀表板 UAC 提示，或在提高的 PowerShell 視窗中重新執行 `ocx service install`。
+在 Windows 上使用工作排程器全新安裝時，CLI 會先嘗試以目前的權限註冊工作。如果存取遭拒，可在以系統管理員身分開啟的 PowerShell 中執行 `ocx service install --scheduler`，或執行 `ocx service install --scheduler --allow-uac`，允許 Windows 詢問是否提升權限。省略這個選項時，註冊工作與安裝失敗後的清理都不會觸發 UAC 提示。如果復原時嘗試刪除工作，且可以驗證刪除結果，CLI 會回報工作是否仍在排程器中註冊。每次安裝失敗後，請先執行 `ocx service status` 查看狀態，再重試。這個選項僅適用於明確執行的工作排程器 `service install` 命令。提升權限仍須核准，安裝也可能失敗。
+
+如果 Windows 工作排程器中沒有 OpenCodex 的工作，OpenCodex 會在不加 `/f` 的情況下註冊工作。`ocx service install` 辨識出存取遭拒時會回報錯誤，不會顯示 UAC 提示。在儀表板中為工作排程器選取**安裝**會執行 `ocx service install --allow-uac`，讓 CLI 得以在 Windows 拒絕註冊時要求提升權限。
+
+使用 `/f` 取代自己的既有工作時，如果確認程序尚未提升權限，OpenCodex 也可以將結束代碼 1 判定為存取遭拒。儀表板只會針對**安裝**另外嘗試提升權限並重試。**修復**會自行處理所需的權限提升。
 
 如果啟動時回報 `another process owns the runtime mutation lease`，或 `ocx service status` 顯示 `Runtime mutation lease busy`，表示即使代理沒有在執行，這個租約也正在阻擋啟動或服務變更。訊息中包含鎖定路徑、記錄的 PID、該 PID 目前是否存活、可取得時的執行檔名稱，以及租約已持有的時間。程序身分未經驗證：PID 可能已被重複使用，因此存活狀態與執行檔名稱描述的是目前占用該 PID 的程序。請等待作業結束後再試；不要只憑這個 PID 刪除鎖定或停止程序。當租約時間超過 30 秒且記錄的 PID 已不再存活時，之後的變更作業可以回收這個過期租約；`ocx service status` 只會檢查它，不會回收。
 
