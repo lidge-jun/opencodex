@@ -166,13 +166,18 @@ const states = new Map<string, State>();
 let autoEnabled = false;
 let testFetch: typeof fetch | null = null;
 
+/** A cached epoch that `Date` can represent; a finite but out-of-range one would throw in `toISOString()`. */
+function validEpochMs(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(new Date(value).getTime());
+}
+
 function loadFile(dir: string, s: State): void {
   try {
     const file = record(JSON.parse(readFileSync(join(dir, FILENAME), "utf8")));
     if (file?.version !== 1) return;
     for (const def of SOURCES) {
       const src = record(record(file.sources)?.[def.id]);
-      if (!src || typeof src.fetchedAt !== "number" || !Number.isFinite(src.fetchedAt)) continue;
+      if (!src || !validEpochMs(src.fetchedAt)) continue;
       const prices = new Map<string, Row>();
       for (const [key, v] of Object.entries(record(src.prices) ?? {})) {
         const r = record(v);
@@ -182,7 +187,7 @@ function loadFile(dir: string, s: State): void {
           cost4: { input: c.input, output: c.output, cacheRead: c.cacheRead, cacheWrite: c.cacheWrite },
           vendor: r.vendor,
           vendorModelId: r.vendorModelId,
-          ...(typeof r.fetchedAt === "number" ? { fetchedAt: r.fetchedAt } : {}),
+          ...(validEpochMs(r.fetchedAt) ? { fetchedAt: r.fetchedAt } : {}),
         });
       }
       s.snapshots.set(def.id, { fetchedAt: src.fetchedAt, prices });

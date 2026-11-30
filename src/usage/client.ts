@@ -1,3 +1,5 @@
+import { redactSecretString } from "../lib/redact";
+
 /** A bounded, observational client label. Header values themselves are never returned. */
 export const USAGE_CLIENTS = [
   "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop",
@@ -47,6 +49,18 @@ export function classifyUsageClient(headers: Headers): UsageClient {
 }
 
 const CLIENT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+/** An unbroken letters-and-digits run this long, with at least one of each, reads as a key, not a word. */
+const KEY_LIKE_RUN_RE = /(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}/;
+
+/**
+ * A product name is a short word chain such as `curl`, `python-requests` or `multica-agent-sdk`.
+ * A token the shared secret redactor would mask (`sk-…`, `ghp_…`), or one carrying a long mixed
+ * letters-and-digits run, is credential-shaped: a caller can put a key in `originator`, and the
+ * name is persisted in request logs and usage rows, so such a token is never a name.
+ */
+function isProductName(token: string): boolean {
+  return CLIENT_NAME_RE.test(token) && !KEY_LIKE_RUN_RE.test(token) && redactSecretString(token) === token;
+}
 
 /**
  * A bounded product name for a client the closed roster does not recognize, so the usage report
@@ -62,11 +76,11 @@ export function usageClientName(headers: Headers): string | undefined {
   const token = claudeEntrypoint === "sdk-ts" || claudeEntrypoint === "sdk-py" ? "claude-agent-sdk"
     : claudeEntrypoint ? `claude-cli-${claudeEntrypoint}`
     : (originator || userAgent).split(/[\s/;(]/, 1)[0]!.toLowerCase();
-  return CLIENT_NAME_RE.test(token) ? token : undefined;
+  return isProductName(token) ? token : undefined;
 }
 
 export function normalizeUsageClientName(value: unknown): string | undefined {
-  return typeof value === "string" && CLIENT_NAME_RE.test(value) ? value : undefined;
+  return typeof value === "string" && isProductName(value) ? value : undefined;
 }
 
 /** Request-log fields for the caller: the closed label, plus a name only when the label is unknown. */

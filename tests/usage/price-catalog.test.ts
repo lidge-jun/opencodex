@@ -232,4 +232,16 @@ describe("price catalog cache", () => {
     expect(lookupCatalogPrice("good")?.cost4.input).toBe(1);
     expect(lookupCatalogPrice("bad")).toBeNull();
   });
+
+  test("a cached timestamp Date cannot represent never reaches a price", async () => {
+    const row = { cost4: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, vendor: "deepseek", vendorModelId: "good" };
+    writeFileSync(cacheFile(), JSON.stringify({ version: 1, sources: { "models-dev": { fetchedAt: 1e20, prices: { good: row } } } }));
+    expect(lookupCatalogPrice("good")).toBeNull();
+    resetPriceCatalogForTests();
+    const fetchedAt = Date.now();
+    writeFileSync(cacheFile(), JSON.stringify({ version: 1, sources: { "models-dev": { fetchedAt, prices: { good: { ...row, fetchedAt: 1e20 } } } } }));
+    const hit = lookupCatalogPrice("good");
+    expect(hit?.fetchedAt).toBe(fetchedAt);
+    expect(() => new Date(hit!.fetchedAt).toISOString()).not.toThrow();
+  });
 });
