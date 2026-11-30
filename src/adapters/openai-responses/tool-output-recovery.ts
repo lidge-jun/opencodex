@@ -465,7 +465,7 @@ export function repairOrphanedInputItems(
   };
   const outputKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
-    if (item.type === "function_call_output") return `function:${item.call_id}`;
+    if (item.type === "function_call_output" || item.type === "shell_call_output") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call_output") return `custom:${item.call_id}`;
     return null;
   };
@@ -628,6 +628,18 @@ function normalizeAdjacentToolBatches(body: unknown): unknown {
     else map.set(key, [index]);
   };
 
+  // A placeholder for a dangling shell_call is a function_call_output, but the call stays a
+  // shell_call. Indexing that output with no call makes this pass return the body unchanged
+  // and skips every other batch. Ignore only that placeholder. A real shell_call_output is
+  // not indexed here, so a complete hosted pair still does not join the reordering.
+  const shellIds = new Set<string>();
+  const functionIds = new Set<string>();
+  for (const item of input) {
+    if (!isPlainObject(item) || typeof item.call_id !== "string" || item.call_id.length === 0) continue;
+    if (item.type === "shell_call") shellIds.add(item.call_id);
+    else if (item.type === "function_call" || item.type === "local_shell_call") functionIds.add(item.call_id);
+  }
+  const shellOnly = new Set([...shellIds].filter(id => !functionIds.has(id)));
   for (let index = 0; index < input.length; index += 1) {
     const item = input[index];
     if (!isPlainObject(item) || typeof item.call_id !== "string" || item.call_id.length === 0) continue;
@@ -636,6 +648,7 @@ function normalizeAdjacentToolBatches(body: unknown): unknown {
     } else if (item.type === "custom_tool_call") {
       appendIndex(calls, `custom:${item.call_id}`, index);
     } else if (item.type === "function_call_output") {
+      if (shellOnly.has(item.call_id)) continue;
       appendIndex(outputs, `function:${item.call_id}`, index);
     } else if (item.type === "custom_tool_call_output") {
       appendIndex(outputs, `custom:${item.call_id}`, index);
