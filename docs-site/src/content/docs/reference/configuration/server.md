@@ -1130,17 +1130,14 @@ For example, if you have OpenAI and Anthropic subscription routes configured, cr
 select it as the shadow target using the `combo/` prefix. Substitute model IDs from your configuration.
 
 ```sh
-ocx combo set title-helpers --strategy failover --targets "openai/gpt-5.6-sol,anthropic/claude-opus-4-8"
+ocx combo set title-helpers --strategy failover --targets "openai/gpt-5.6-sol,anthropic/claude-haiku-5-5" --quota-only-fallback on
 ocx models shadow set combo/title-helpers --enabled on
 ```
 
-The combo can try the next eligible target after a retryable failure before output begins. To limit
-fallback to confirmed quota or billing exhaustion, enable the quota-only setting. With this setting,
-temporary throttling ends the request at the current target.
-
-```sh
-ocx combo set title-helpers --quota-only-fallback on
-```
+In this example, the combo tries the next eligible target only after confirmed quota or billing
+exhaustion before output begins. Temporary throttling returns a rate-limit error to the caller. Set
+`--quota-only-fallback off` on the combo to allow fallback for other retryable failures before output
+begins.
 
 See [Combos](/guides/combos/) for target eligibility and [metered fallback consent](/guides/combos/#metered-fallback-consent).
 
