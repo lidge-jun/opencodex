@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
+import type { OcxConfig } from "../../src/types";
 import {
   applyTerminalRefusalClientHeaders,
   replayRefusalResponse,
@@ -28,4 +30,11 @@ test("deterministic contract errors stay terminal when retryable refusals are en
   const headers = new Headers();
   applyTerminalRefusalClientHeaders(headers);
   expect(headers.get("x-should-retry")).toBe("false");
+});
+
+test("the server's installed config sets the refusal status", () => {
+  setLiveStateStoreConfig({ providers: {}, replayRefusalRetryable: true } as unknown as OcxConfig);
+  expect(replayRefusalResponse().status).toBe(502);
+  setLiveStateStoreConfig({ providers: {} } as unknown as OcxConfig);
+  expect(replayRefusalResponse().status).toBe(429);
 });
