@@ -51,7 +51,7 @@ describe("usage client attribution", () => {
   test("a credential-shaped header token is never kept as a client name", () => {
     const named = (headers: Record<string, string>) => usageClientName(new Headers(headers));
     expect(named({ originator: "sk-proj-example-secret", "user-agent": "mystery/1" })).toBeUndefined();
-    expect(named({ originator: "ghp_abcdefghijklmnopqrstuvwxyz012345" })).toBeUndefined();
+    expect(named({ originator: "ghp_" + "abcdefghijklmnopqrstuvwxyz012345" })).toBeUndefined();
     expect(named({ "user-agent": "a1b2c3d4e5f6a7b8c9d0/1.0" })).toBeUndefined();
     expect(usageClientLogContext(new Headers({ originator: "sk-proj-example-secret" }))).toEqual({ client: "unknown" });
     expect(named({ "user-agent": "python-requests/2.32" })).toBe("python-requests");

@@ -154,7 +154,8 @@ ignored); its rates are already per 1M tokens. OpenRouter rows come from `data[]
 contain `:` (such as `:free`) or start with `openrouter/`, and multiply the per-token strings by
 1,000,000. Rows with both input and output zero, or any invalid rate, are skipped. Lookup is
 synchronous from `<configDir>/price-catalog-cache.json` (loaded lazily, a missing or corrupt file
-means no catalog) and never touches the network.
+means no catalog, and a source or row timestamp `Date` cannot represent is dropped so an online hit
+never throws) and never touches the network.
 `src/usage/price-catalog-version.ts` holds the version counter that
 `userCostOverlayVersion()` folds in, so the estimate memo and the usage caches rebuild when a
 snapshot changes.
