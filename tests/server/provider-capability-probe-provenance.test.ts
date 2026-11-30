@@ -6,6 +6,8 @@ import { loadConfig, saveConfig } from "../../src/config";
 import { sanitizeCapabilityDeclarationsForLoad } from "../../src/config/load-degrade";
 import { modelCapabilityProbesConfigError, pruneModelCapabilityProbes } from "../../src/config/provider-validation";
 import { handleManagementAPI } from "../../src/server/management-api";
+import { providerEditorConfigDTO } from "../../src/server/auth-cors";
+import { modelCapabilitySourceResolver } from "../../src/server/management/model-capability-sources";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -137,6 +139,23 @@ describe("modelCapabilityProbes management round trip", () => {
     expect(live.providers.caps!.modelCapabilityProbes).toBeUndefined();
   });
 
+  test("batch editor save drops flags on a changed declaration or destination and keeps the rest", async () => {
+    const live = fixture();
+    saveConfig(live);
+    const baseline = providerEditorConfigDTO(loadConfig());
+    const next = structuredClone(baseline);
+    (next.providers.caps as any).modelCapabilities = { ...(next.providers.caps as any).modelCapabilities, m: { inputModalities: ["text"], contextTier: "long_context" } };
+    expect((await request(live, "PUT", "/api/providers", { baseline, next })).status).toBe(200);
+    expect(loadConfig().providers.caps!.modelCapabilityProbes).toEqual({
+      m: { probedAt: AT, reasoningEfforts: true }, n: { probedAt: AT, inputModalities: true } });
+
+    const moved = providerEditorConfigDTO(loadConfig());
+    const elsewhere = structuredClone(moved);
+    (elsewhere.providers.caps as any).baseUrl = "https://other.example.test/v1";
+    expect((await request(live, "PUT", "/api/providers", { baseline: moved, next: elsewhere })).status).toBe(200);
+    expect(loadConfig().providers.caps!.modelCapabilityProbes).toBeUndefined();
+  });
+
   test("model-settings edit of a probed ladder makes it manual and stays sparse", async () => {
     const live = fixture();
     live.providers.caps!.modelCapabilityProbes = { m: { probedAt: AT, reasoningEfforts: true } };
@@ -145,5 +164,22 @@ describe("modelCapabilityProbes management round trip", () => {
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ changed: true, saved: true });
     expect("modelCapabilityProbes" in loadConfig().providers.caps!).toBe(false);
+  });
+});
+
+describe("capability source of a probe-written ladder", () => {
+  const config = (flag: boolean): OcxConfig => ({ port: 0, defaultProvider: "caps", providers: { caps: {
+    adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["m"],
+    reasoningEfforts: ["low", "medium", "high"], modelReasoningEfforts: { m: ["low", "medium", "high"] },
+    ...(flag ? { modelCapabilityProbes: { m: { probedAt: AT, reasoningEfforts: true } } } : {}),
+  } } } as OcxConfig);
+  const source = (flag: boolean) => modelCapabilitySourceResolver(config(flag))(
+    { provider: "caps", id: "m" } as any,
+    { reasoningOverridden: false, reasoningEfforts: ["low", "medium", "high"] },
+  ).capabilitySources.reasoningEfforts;
+
+  test("a probe that confirmed the inherited ladder is labeled probed, an unprobed one reported", () => {
+    expect(source(true)).toBe("probed");
+    expect(source(false)).toBe("reported");
   });
 });

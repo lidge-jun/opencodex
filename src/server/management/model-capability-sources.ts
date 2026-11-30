@@ -33,15 +33,20 @@ interface RowFacts {
 export function modelCapabilitySourceResolver(config: OcxConfig) {
   const infer = createModelCapabilityInference(config);
   return (row: Pick<CatalogModel, "provider" | "id" | "contextWindow" | "contextWindowInference" | "inputModalities">, facts: RowFacts): ModelCapabilitySourceFields => {
-    const probes = config.providers[row.provider]?.modelCapabilityProbes?.[row.id];
+    const provider = config.providers[row.provider];
+    const probes = provider?.modelCapabilityProbes?.[row.id];
     const declared = (manual: boolean, probed: boolean | undefined): CapabilitySource | undefined =>
       manual ? (probed === true ? "probed" : "manual") : undefined;
+    // A probe that confirmed the inherited ladder writes a declaration equal to it: no override,
+    // but the stored ladder is still the probe's, so it is not merely reported.
+    const probedLadder = probes?.reasoningEfforts === true && !!provider?.modelReasoningEfforts
+      && Object.hasOwn(provider.modelReasoningEfforts, row.id) && Array.isArray(provider.modelReasoningEfforts[row.id]);
     const contextWindow = declared(facts.contextWindowDeclared !== undefined, false)
       ?? (row.contextWindowInference ? "inferred" : typeof row.contextWindow === "number" && row.contextWindow > 0 ? "reported" : "unknown");
     const inputModalities = declared(facts.inputModalitiesDeclared !== undefined, probes?.inputModalities)
       ?? (Array.isArray(row.inputModalities) && row.inputModalities.length > 0 ? "reported" : "unknown");
     const reasoningEfforts = declared(facts.reasoningOverridden === true, probes?.reasoningEfforts)
-      ?? (facts.reasoningEfforts !== undefined ? "reported" : "unknown");
+      ?? (probedLadder ? "probed" : facts.reasoningEfforts !== undefined ? "reported" : "unknown");
     const inferred = infer(row.id, row.provider);
     return {
       capabilitySources: { contextWindow, inputModalities, reasoningEfforts },

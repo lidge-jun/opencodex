@@ -217,6 +217,29 @@ function renameInRecord(value: unknown, from: string, to: string): Record<string
   return next;
 }
 
+/**
+ * Probe provenance labels the declaration it was written with. When the new id already has its own
+ * declaration on an axis, the rename keeps that declaration and discards the retired one, so the
+ * retired id's flag for that axis is dropped instead of moved onto a value the probe never measured.
+ */
+function renameProbeRecord(
+  value: unknown,
+  from: string,
+  to: string,
+  targetDeclares: { inputModalities: boolean; reasoningEfforts: boolean },
+): Record<string, unknown> | null {
+  const next = renameInRecord(value, from, to);
+  if (!next || to in (value as Record<string, unknown>)) return next;
+  const moved = next[to];
+  if (!moved || typeof moved !== "object" || Array.isArray(moved)) return next;
+  const kept: Record<string, unknown> = { ...moved as Record<string, unknown> };
+  if (targetDeclares.inputModalities) delete kept.inputModalities;
+  if (targetDeclares.reasoningEfforts) delete kept.reasoningEfforts;
+  if (kept.inputModalities === true || kept.reasoningEfforts === true) next[to] = kept;
+  else delete next[to];
+  return next;
+}
+
 /** Drop the retired key entirely, leaving any entry already saved under the new id. */
 function dropFromRecord(value: unknown, from: string): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -392,6 +415,11 @@ export function projectModelRenames(
       window: publishes(row.modelContextWindows, rename.to),
       efforts: publishes(row.modelReasoningEfforts, rename.to),
     };
+    // Read before the record loop renames `modelCapabilities` and `modelReasoningEfforts`.
+    const targetDeclares = {
+      inputModalities: publishes(row.modelCapabilities, rename.to),
+      reasoningEfforts: publishes(row.modelReasoningEfforts, rename.to),
+    };
     let touched = false;
     for (const field of MODEL_ID_LISTS) {
       if (isRegistryResidue(seed, field, row[field], rename)) continue;
@@ -413,9 +441,12 @@ export function projectModelRenames(
       if (isRegistryResidue(seed, field, row[field], rename)) continue;
       const next = rename.dropReasoningEffortMap && field === "modelReasoningEffortMap"
         ? dropFromRecord(row[field], rename.from)
-        : renameInRecord(row[field], rename.from, rename.to);
+        : field === "modelCapabilityProbes"
+          ? renameProbeRecord(row[field], rename.from, rename.to, targetDeclares)
+          : renameInRecord(row[field], rename.from, rename.to);
       if (!next) continue;
-      row[field] = next;
+      if (field === "modelCapabilityProbes" && Object.keys(next).length === 0) delete row[field];
+      else row[field] = next;
       touched = true;
     }
     for (const field of MODEL_NESTED_RECORDS) {

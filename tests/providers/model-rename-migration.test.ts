@@ -156,6 +156,33 @@ describe("registry model rename migration (#1610)", () => {
     expect(config.providers["alibaba-token-plan-intl"]!.models).toEqual(["qwen3.8-max", "qwen3.7-max"]);
   });
 
+  test("probe provenance moves with its declaration and never onto the target's own", () => {
+    const AT = "2026-11-01T00:00:00.000Z";
+    const moves = staleConfig();
+    const moving = moves.providers[RENAME.provider]!;
+    moving.modelCapabilities = { [RENAME.from]: { inputModalities: ["text", "image"] } };
+    moving.modelCapabilityProbes = { [RENAME.from]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } };
+    expect(projectModelRenames(moves, [RENAME]).config.providers[RENAME.provider]!.modelCapabilityProbes)
+      .toEqual({ [RENAME.to]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } });
+
+    // The target's saved modalities win the rename, so the retired modality flag must not label them.
+    const modalityOwned = staleConfig();
+    const partly = modalityOwned.providers[RENAME.provider]!;
+    partly.modelCapabilities = { [RENAME.from]: { inputModalities: ["text", "image"] }, [RENAME.to]: { inputModalities: ["text"] } };
+    partly.modelCapabilityProbes = { [RENAME.from]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } };
+    expect(projectModelRenames(modalityOwned, [RENAME]).config.providers[RENAME.provider]!.modelCapabilityProbes)
+      .toEqual({ [RENAME.to]: { probedAt: AT, reasoningEfforts: true } });
+
+    const fullyOwned = staleConfig();
+    const owned = fullyOwned.providers[RENAME.provider]!;
+    owned.modelCapabilities = { [RENAME.to]: { inputModalities: ["text"] } };
+    owned.modelReasoningEfforts = { [RENAME.from]: ["low"], [RENAME.to]: ["high"] };
+    owned.modelCapabilityProbes = { [RENAME.from]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } };
+    const migrated = projectModelRenames(fullyOwned, [RENAME]).config.providers[RENAME.provider]!;
+    expect(migrated.modelReasoningEfforts?.[RENAME.to]).toEqual(["high"]);
+    expect(migrated.modelCapabilityProbes).toBeUndefined();
+  });
+
   test("does nothing when the provider is not configured", () => {
     const empty = { providers: {} } as unknown as OcxConfig;
     expect(projectModelRenames(empty, [RENAME]).changed).toBe(false);
