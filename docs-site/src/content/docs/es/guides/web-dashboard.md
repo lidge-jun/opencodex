@@ -448,3 +448,5 @@ reglas se guardan como `openRouterRouting` y `modelOpenRouterRouting`; consulta
 [Enrutamiento del proveedor OpenRouter](/es/reference/configuration/providers/#enrutamiento-del-proveedor-openrouter).
 Una regla que define `order` y `only` a la vez, o que desactiva las alternativas sin un orden, no tiene
 equivalente en el panel: aparece en solo lectura con **Editar en config.json** y se puede eliminar.
+**Añadir regla** nunca sustituye una regla guardada: un modelo, o la regla predeterminada, que ya tiene
+una se edita o se elimina desde su propia fila.

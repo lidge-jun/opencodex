@@ -2222,6 +2222,7 @@ export const ru: Record<TKey, string> = {
   "pws.orRouting.editorNew": "Новое правило",
   "pws.orRouting.customRule": "Редактируйте в config.json",
   "pws.orRouting.customRuleHint": "Панель не может показать это правило, не изменив его. Отредактируйте его в config.json или удалите здесь.",
+  "pws.orRouting.ruleExists": "Для {model} уже есть правило. Измените или удалите его в списке.",
   "pws.pacingRuleRequired": "Сначала задайте лимит провайдера или правило модели.",
   "pws.pacingCapInvalid": "Максимальное количество одновременных запросов должно быть целым числом не меньше 1.",
   "pws.pacingValueInvalid": "Введите допустимое значение ограничения: RPM 1/60–60 000, задержка 1–3 600 000 мс, параллелизм 1 или больше.",

@@ -2249,6 +2249,7 @@ export const tr: Record<TKey, string> = {
   "pws.orRouting.editorNew": "Yeni kural",
   "pws.orRouting.customRule": "config.json içinde düzenleyin",
   "pws.orRouting.customRuleHint": "Panel bu kuralı değiştirmeden gösteremez. config.json içinde düzenleyin veya buradan kaldırın.",
+  "pws.orRouting.ruleExists": "{model} için zaten bir kural var. Listede düzenleyin veya kaldırın.",
   "pws.pacingRuleRequired": "Önce bir sağlayıcı sınırı veya model kuralı belirleyin.",
   "pws.pacingCapInvalid": "Maksimum eşzamanlı istek sayısı 1 veya daha büyük bir tam sayı olmalıdır.",
   "pws.pacingValueInvalid": "Geçerli bir hız değeri girin: RPM 1/60–60.000, gecikme 1–3.600.000 ms, eşzamanlılık 1 veya daha fazla.",

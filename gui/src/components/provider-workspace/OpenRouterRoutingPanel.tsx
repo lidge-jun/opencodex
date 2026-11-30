@@ -177,6 +177,7 @@ export default function OpenRouterRoutingPanel({
       key: ruleKey("model", model), scope: "model" as const, model, preference: item.modelOpenRouterRouting![model]!,
     })),
   ], [item.modelOpenRouterRouting, item.openRouterRouting]);
+  const ruleKeys = useMemo(() => new Set(rules.map(rule => rule.key)), [rules]);
 
   // The saved-row flash and the undo offer are transient by design.
   useEffect(() => {
@@ -236,6 +237,8 @@ export default function OpenRouterRoutingPanel({
     setEditor({ origin, scope, model, ...routingToDraft(saved) });
     setError(null);
     setUndo(null);
+    // A replaced editor must not receive the endpoint list its predecessor was still loading.
+    loadSeq.current += 1;
     setLoad({ status: "idle" });
     if (model) void loadEndpoints(model);
   }
@@ -266,13 +269,15 @@ export default function OpenRouterRoutingPanel({
     if (!editor) return;
     const model = editor.model.trim();
     if ((editor.scope === "model" && !model) || editor.selected.length === 0) return;
+    const key = ruleKey(editor.scope, model);
+    // A new rule never replaces a stored one: that one is edited, or removed, from its own row.
+    if (editor.origin === NEW_RULE && ruleKeys.has(key)) return;
     const routing = draftToRouting(editor);
     const patch: ProviderUpdatePatch = editor.scope === "default"
       ? { openRouterRouting: routing }
       : { modelOpenRouterRouting: { [model]: routing } };
     if (needsChat) patch.adapter = "openai-chat";
     if (!await send(patch) || !mounted.current) return;
-    const key = ruleKey(editor.scope, model);
     setSavedKey(key);
     setAnnouncement(t("pws.orRouting.saved"));
     closeEditor(key);
@@ -331,6 +336,7 @@ export default function OpenRouterRoutingPanel({
     <RuleEditor
       state={state}
       isNew={state.origin === NEW_RULE}
+      ruleKeys={ruleKeys}
       load={load}
       sort={sort}
       availableModels={availableModels}
@@ -455,11 +461,13 @@ function RuleRow({ rule, summary, editable, justSaved, disabled, reduce, onEdit,
 }
 
 function RuleEditor({
-  state, isNew, load, sort, availableModels, needsChat, saving, canSave, locale, reduce,
+  state, isNew, ruleKeys, load, sort, availableModels, needsChat, saving, canSave, locale, reduce,
   onChange, onLoad, onSort, onCancel, onSave,
 }: {
   state: EditorState;
   isNew: boolean;
+  /** Keys of the stored rules; a new rule cannot take one of them. */
+  ruleKeys: ReadonlySet<string>;
   load: LoadState;
   sort: OpenRouterEndpointSort;
   availableModels: string[];
@@ -491,7 +499,10 @@ function RuleEditor({
   const lowest = useMemo(() => load.status === "ready" ? cheapestPrices(load.endpoints) : {}, [load]);
   const missingModel = state.scope === "model" && !state.model.trim();
   const missingSelection = state.selected.length === 0;
-  const hint = missingModel ? t("pws.orRouting.needModel") : missingSelection ? t("pws.orRouting.needSelection") : "";
+  const taken = isNew && !missingModel && ruleKeys.has(ruleKey(state.scope, state.model.trim()));
+  const hint = missingModel ? t("pws.orRouting.needModel")
+    : taken ? t("pws.orRouting.ruleExists", { model: state.scope === "default" ? t("pws.orRouting.defaultScope") : state.model.trim() })
+    : missingSelection ? t("pws.orRouting.needSelection") : "";
   // A new rule starts with one question (which model); the rest appears once there is an answer.
   const ready = !isNew || state.scope === "default" || load.status !== "idle" || state.selected.length > 0;
 

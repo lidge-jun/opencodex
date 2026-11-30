@@ -3437,6 +3437,7 @@ export const de: Record<TKey, string> = {
   "pws.orRouting.editorNew": "Neue Regel",
   "pws.orRouting.customRule": "In config.json bearbeiten",
   "pws.orRouting.customRuleHint": "Das Panel kann diese Regel nicht anzeigen, ohne sie zu ändern. Bearbeiten Sie sie in config.json oder entfernen Sie sie hier.",
+  "pws.orRouting.ruleExists": "{model} hat bereits eine Regel. Bearbeiten oder entfernen Sie sie in der Liste.",
   "pws.pacingRuleRequired": "Legen Sie zuerst ein Anbieterlimit oder eine Modellregel fest.",
   "pws.pacingCapInvalid": "Die maximale Anzahl gleichzeitiger Anfragen muss eine ganze Zahl größer oder gleich 1 sein.",
   "pws.pacingValueInvalid": "Geben Sie einen gültigen Pacing-Wert ein: RPM 1/60–60.000, Verzögerung 1–3.600.000 ms, Parallelität 1 oder mehr.",
