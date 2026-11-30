@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { WindowsSchtasksError, WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER } from "../../src/lib/windows-elevation";
-import { schtasks, schtasksErrorDetail, startWindowsSchedulerService, windowsSchedulerStartRecovery, type WindowsSchedulerTaskProbe } from "../../src/service/windows-scheduler";
+import { rollbackWindowsSchedulerTaskOwnedByAttempt, schtasks, schtasksErrorDetail, startWindowsSchedulerService, windowsSchedulerStartRecovery, type WindowsSchedulerTaskProbe } from "../../src/service/windows-scheduler";
 import { isWindowsSchedulerEndBenign } from "../../src/service/windows-ops";
+import { buildWindowsTaskXml } from "../../src/service/windows-taskxml";
 
 const task = "opencodex-proxy";
 // Literal CP949 bytes; UTF-8 decoding corrupts the child's diagnostic before formatting.
@@ -125,4 +126,31 @@ describe("Windows Scheduler start recovery (#9038)", () => {
         .toThrow(missing);
     }
   });
+});
+
+describe("fresh scheduler rollback without UAC (#9038)", () => {
+  for (const residual of [{ status: "present" }, { status: "unknown", detail: "unreadable" }, { status: "absent" }] as const) {
+    test(`reads back a failed ordinary deletion when the residual task is ${residual.status}`, async () => {
+      const calls: string[] = [];
+      const nonce = "rollback-attempt";
+      const result = await rollbackWindowsSchedulerTaskOwnedByAttempt(nonce, task, {
+        queryXml: () => buildWindowsTaskXml("wrapper.cmd", "launcher.vbs", nonce, "S-1-5-21-111-222-333-1001"),
+        deleteTask: args => {
+          expect(args).toEqual(deleteArgs);
+          calls.push("delete");
+          throw new Error("delete denied");
+        },
+        elevateDeleteTask: async () => { calls.push("UAC"); },
+        probe: () => { calls.push("probe"); return residual; },
+      });
+
+      expect(calls).toEqual(["delete", "probe"]);
+      if (residual.status === "absent") {
+        expect(result).toBeNull();
+      } else {
+        expect(result).toContain("Rollback deletion failed: delete denied");
+        expect(result).toContain(residual.status === "present" ? "still present after rollback" : "task presence is unknown");
+      }
+    });
+  }
 });

@@ -828,13 +828,15 @@ are on the [API-key catalog](/guides/api-key-catalog/) page. Its sections:
 
 ### RunAPI
 
-[RunAPI](https://runapi.co) is a Standard sponsor. Select **RunAPI** in **Add provider** or
-run `ocx provider add runapi` and enter a RunAPI API key. The preset uses OpenAI Chat
-Completions with the base URL `https://runapi.co/v1`, and live discovery lists the models your
-key can use. RunAPI is a unified gateway to 200+ models from OpenAI, Anthropic, Google, xAI,
-DeepSeek, Alibaba, Moonshot and others, billed pay-as-you-go. RunAPI also serves the same API at
-`https://runapi.host`, a mirror for networks that cannot reach `runapi.co`; to use it, change the
-provider's base URL to `https://runapi.host/v1`.
+[RunAPI](https://runapi.host/register?aff=5RJC) is a Standard sponsor; the link keeps its
+referral parameter. Select **RunAPI** in **Add provider** or run `ocx provider add runapi` and
+enter a RunAPI API key. The preset uses the base URL `https://runapi.host/v1` with OpenAI Chat
+Completions, and live `/v1/models` discovery lists the models your key can use; the preset pins
+no model list and no default model. RunAPI is a unified gateway to 200+ models from OpenAI,
+Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot and others, billed pay-as-you-go. It supports
+OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by model. A provider
+saved with the earlier `https://runapi.co/v1` base URL keeps that endpoint; change its base URL
+to `https://runapi.host/v1` to follow the preset.
 
 ## 4. Local providers
 
@@ -932,6 +934,8 @@ Providers with a live probe: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi,
 Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,
 Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed
 or Abliteration custom provider.
+
+**Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 
 **Anthropic monthly usage.** Usage-based seats such as Enterprise can show a monthly
 extra-usage bar when Anthropic reports enabled extra usage and no plan windows. The reading
