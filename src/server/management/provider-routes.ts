@@ -42,7 +42,8 @@ import {
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
-import { canonicalAutoReviewModelKey, mergeModelPinnedEfforts, modelPinnedEffortsConfigError, pinnedReasoningEffortConfigError } from "../../config/provider-validation";
+import { canonicalAutoReviewModelKey } from "../../config/provider-validation";
+import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
 import { captureModelsOAuthTarget, mayResolveModelsOAuth, modelsOAuthTargetMatches } from "../../oauth/model-discovery-auth";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
@@ -331,27 +332,6 @@ function adoptProviderEditorCandidate(live: OcxConfig, persisted: OcxConfig): vo
   else live.disabledModels = [...persisted.disabledModels];
   if (persisted.modelDiscovery === undefined) delete live.modelDiscovery;
   else live.modelDiscovery = structuredClone(persisted.modelDiscovery);
-}
-
-/** Share pin merge/clear semantics between POST and the PATCH mask. */
-function applyProviderPinFields(
-  next: OcxProviderConfig,
-  patch: Record<string, unknown>,
-  current: OcxProviderConfig | undefined,
-): string | null {
-  const scalarError = pinnedReasoningEffortConfigError(patch.pinnedReasoningEffort, true);
-  const mapError = modelPinnedEffortsConfigError(patch.modelPinnedReasoningEfforts, "modelPinnedReasoningEfforts", true);
-  if (scalarError || mapError) return scalarError ?? mapError;
-  const scalar = Object.hasOwn(patch, "pinnedReasoningEffort")
-    ? patch.pinnedReasoningEffort : current?.pinnedReasoningEffort;
-  const map = Object.hasOwn(patch, "modelPinnedReasoningEfforts")
-    ? mergeModelPinnedEfforts(current?.modelPinnedReasoningEfforts, patch.modelPinnedReasoningEfforts)
-    : current?.modelPinnedReasoningEfforts;
-  if (scalar === undefined || scalar === null || scalar === "") delete next.pinnedReasoningEffort;
-  else next.pinnedReasoningEffort = scalar as string;
-  if (map === undefined) delete next.modelPinnedReasoningEfforts;
-  else next.modelPinnedReasoningEfforts = { ...map };
-  return null;
 }
 
 /**
