@@ -419,15 +419,18 @@ export function resolveBunTestArgs(
 /**
  * Write the committed CI durations for this platform as a Bun `--timings` file in `directory`.
  * With it, `--parallel` starts the slowest files first and `--shard` balances by time. Files
- * without a row keep Bun's default placement. Returns null when the table cannot be read.
+ * without a row keep Bun's default placement. Returns null when the table cannot be read or the
+ * file cannot be written, so the run continues in Bun's default order.
  */
 export function writeDefaultTestTimings(directory: string, platform: string = process.platform): string | null {
-  let table: string;
-  try { table = readFileSync(platform === "win32" ? WINDOWS_DURATIONS_TABLE : DURATIONS_TABLE, "utf8"); }
-  catch { return null; }
-  const file = join(directory, "bun-test-timings.json");
-  writeFileSync(file, JSON.stringify({ version: 1, files: Object.fromEntries(parseTable(table)) }));
-  return file;
+  try {
+    const table = readFileSync(platform === "win32" ? WINDOWS_DURATIONS_TABLE : DURATIONS_TABLE, "utf8");
+    const file = join(directory, "bun-test-timings.json");
+    writeFileSync(file, JSON.stringify({ version: 1, files: Object.fromEntries(parseTable(table)) }));
+    return file;
+  } catch {
+    return null;
+  }
 }
 
 // Paths relative to tests/. An entry moves with its file (scripts/test-layout/move.ts rewrites
@@ -855,11 +858,15 @@ if (import.meta.main) {
       onAcquiredAfterWait: elapsedMs => console.warn(`[test] acquired the user lock after ${Math.round(elapsedMs / 1000)}s.`),
     });
     const startedAt = Date.now();
-    // A caller's own --timings wins; otherwise the committed CI durations order the run.
-    const timingsDirectory = hasCliFlag(requestedTests, "--timings") ? null : mkdtempSync(join(tmpdir(), "opencodex-test-timings-"));
-    const timings = timingsDirectory ? writeDefaultTestTimings(timingsDirectory) : null;
-    const laneRequests = timings ? [`--timings=${timings}`, ...requestedTests] : requestedTests;
+    let timingsDirectory: string | null = null;
     try {
+      // A caller's own --timings wins; otherwise the committed CI durations order the run.
+      let laneRequests = requestedTests;
+      if (!hasCliFlag(requestedTests, "--timings")) {
+        timingsDirectory = mkdtempSync(join(tmpdir(), "opencodex-test-timings-"));
+        const timings = writeDefaultTestTimings(timingsDirectory);
+        if (timings) laneRequests = [`--timings=${timings}`, ...requestedTests];
+      }
       const inheritedLock = process.platform === "win32" && lockPath && lock.owner
         ? { lockPath, ownerToken: lock.owner.token }
         : undefined;
@@ -887,8 +894,11 @@ if (import.meta.main) {
       }
       process.exitCode = exitCode;
     } finally {
-      lock.release();
-      if (timingsDirectory) rmSync(timingsDirectory, { recursive: true, force: true });
+      try {
+        lock.release();
+      } finally {
+        if (timingsDirectory) rmSync(timingsDirectory, { recursive: true, force: true });
+      }
     }
   }
 }
