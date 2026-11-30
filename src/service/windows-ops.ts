@@ -748,17 +748,17 @@ export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsSe
       // assets it runs and start it again, but only while it is still the registration read above:
       // checked before the restore, so another writer's assets are never overwritten, and again
       // before `/run`.
-      const assertPredecessorUnchanged = () => {
+      const assertPredecessorUnchanged = (assets: string) => {
         let currentXml = "";
         try { currentXml = readXml(); } catch { /* unreadable: refused below */ }
         if (!windowsSchedulerRegistrationMatchesSnapshot(currentXml, registeredXml)) {
-          throw new Error("The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted, and the scheduler assets were not restored over it.");
+          throw new Error(`The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted, and ${assets}.`);
         }
       };
       try {
-        assertPredecessorUnchanged();
+        assertPredecessorUnchanged("the scheduler assets were not restored over it");
         restoreAssets();
-        assertPredecessorUnchanged();
+        assertPredecessorUnchanged("the previous scheduler assets had already been restored");
         command(["/run", "/tn", TASK]);
       } catch (recoveryError) {
         // The CLI prints only the outer message, so it carries both the guidance and the cause.

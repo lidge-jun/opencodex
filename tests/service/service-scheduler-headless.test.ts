@@ -452,6 +452,8 @@ describe("install over an existing registration keeps a headless task headless",
     );
     expect(order).toEqual(["snapshot", "stop", "assets:headless", "/create", "restore"]);
     expect(error).toBeInstanceOf(AggregateError);
+    expect((error as Error).message).toContain("had already been restored");
+    expect((error as Error).message).not.toContain("not restored over it");
   });
 
   test("a reinstall over a headless task refuses a non-elevated token before anything is stopped", () => {
