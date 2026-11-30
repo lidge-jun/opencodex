@@ -510,7 +510,7 @@ Un estado pendiente no se confirma solo por bytes o comando iguales. Conserva cu
 | Subcomando | Medidas adoptadas |
 | --- | --- |
 | Ninguno | Instale e inicie cuando esté ausente; de lo contrario, `repair` el servicio existente. Se reutiliza una definición saludable del planificador Windows; una definición obsoleta puede volver a registrarse y requerir elevación. |
-| `install` | Crear e iniciar el servicio. Lo registra, que en Windows necesita elevación. |
+| `install` | Crea e inicia el servicio. El Programador de tareas de Windows intenta registrar la tarea nueva con los permisos actuales. |
 | `repair` | Actualizar un servicio instalado en su lugar. En macOS, el administrador se recarga solo cuando algo cambia, por lo que un trabajo saludable y sin cambios sigue funcionando y la reparación no es una interrupción. En Linux y Windows, el servicio se reinicia; se reutiliza una definición de planificador de Windows saludable, mientras que una definición obsoleta puede volver a registrarse y requerir elevación. |
 | `restart` | La misma actualización y un reinicio garantizado en todas las plataformas. En el macOS se inicia un trabajo sin cambios y ya cargado. No es un alias de `repair`. |
 | `start` | Iniciar un servicio instalado. |
