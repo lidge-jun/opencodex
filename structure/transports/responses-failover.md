@@ -77,7 +77,7 @@ one thing the table names but does not implement — the narrowly scoped operato
 The override is bounded on three axes at once. The provider opts in with
 `providers.<name>.retryOnReset`; the request must be one
 `src/server/responses/reset-replay.ts` can judge self-contained, meaning nothing stored, no
-server-side continuation state, complete input and only client-executed tools; and the whole
+server-side continuation state, complete input (including client-owned shell, computer and patch call/output pairs for same-origin reset replay; cross-provider compaction recovery still refuses those pairs) and only client-executed tools; and the whole
 logical request holds one replacement grant, whichever stage asks for it. The grant lives on the
 request's execution budget, so a combo child that derives its own scope draws on the same
 counter rather than holding a second. A replacement never widens a send budget: it still has to
@@ -473,6 +473,8 @@ acceptance evidence is a count, not a shape — `tests/server/replay-refusal-par
 the proxy over a socket, drives all four surfaces with a client that implements the published
 SDK rule, and asserts one physical upstream send per logical request, with a rate-limit control
 that shows the same client resending.
+
+The top-level `replayRefusalRetryable` opt-in (default off) is the one operator exception: `replayRefusedStatus()` and `replayRefusalClientHeaders()` then answer the refusal with 502 and `x-should-retry: true`, accepting that the client resends a turn that may already have run. `setLiveStateStoreConfig` copies the flag when the server installs its config, so a change applies on restart. The proxy's own recovery still reads the in-process marker rather than the status, and the deterministic required-tool contract failure keeps `x-should-retry: false` through `applyTerminalRefusalClientHeaders`. Coverage: `tests/server/replay-refusal-retryable-config.test.ts`.
 
 The existing provider HTTP-status policy and the shared physical-send budget remain
 independent: zero refuses dispatch, invalid counts fail, and a stopped send is counted once.

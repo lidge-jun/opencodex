@@ -207,7 +207,8 @@ function isAssistantTurnItem(item: unknown): boolean {
 
 function isClientToolCallItem(item: unknown): boolean {
   return isPlainObject(item)
-    && (item.type === "function_call" || item.type === "custom_tool_call" || item.type === "local_shell_call");
+    && (item.type === "function_call" || item.type === "custom_tool_call" || item.type === "local_shell_call"
+      || item.type === "shell_call" || item.type === "computer_call" || item.type === "apply_patch_call");
 }
 
 /**

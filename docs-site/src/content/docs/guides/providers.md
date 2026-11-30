@@ -828,13 +828,15 @@ are on the [API-key catalog](/guides/api-key-catalog/) page. Its sections:
 
 ### RunAPI
 
-[RunAPI](https://runapi.co) is a Standard sponsor. Select **RunAPI** in **Add provider** or
-run `ocx provider add runapi` and enter a RunAPI API key. The preset uses OpenAI Chat
-Completions with the base URL `https://runapi.co/v1`, and live discovery lists the models your
-key can use. RunAPI is a unified gateway to 200+ models from OpenAI, Anthropic, Google, xAI,
-DeepSeek, Alibaba, Moonshot and others, billed pay-as-you-go. RunAPI also serves the same API at
-`https://runapi.host`, a mirror for networks that cannot reach `runapi.co`; to use it, change the
-provider's base URL to `https://runapi.host/v1`.
+[RunAPI](https://runapi.host/register?aff=5RJC) is a Standard sponsor; the link keeps its
+referral parameter. Select **RunAPI** in **Add provider** or run `ocx provider add runapi` and
+enter a RunAPI API key. The preset uses the base URL `https://runapi.host/v1` with OpenAI Chat
+Completions, and live `/v1/models` discovery lists the models your key can use; the preset pins
+no model list and no default model. RunAPI is a unified gateway to 200+ models from OpenAI,
+Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot and others, billed pay-as-you-go. It supports
+OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by model. A provider
+saved with the earlier `https://runapi.co/v1` base URL keeps that endpoint; change its base URL
+to `https://runapi.host/v1` to follow the preset.
 
 ## 4. Local providers
 
