@@ -401,6 +401,38 @@ describe("OpenRouter routing through PATCH /api/providers", () => {
     expect(loadConfig().providers.openrouter!.openRouterRouting).toBeUndefined();
   });
 
+  async function post(config: OcxConfig, row: Partial<OcxProviderConfig>): Promise<Response> {
+    const request = new ManagementRequest("http://127.0.0.1/api/providers", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "openrouter", provider: row }),
+    });
+    const response = await handleManagementAPI(request, new URL(request.url), config, {
+      createManagementConvergeCodex: catalogConvergenceFactory(),
+    });
+    return response!;
+  }
+
+  test("a same-destination POST that omits the rules keeps them, and a move drops them", async () => {
+    const rules = {
+      openRouterRouting: { only: ["deepseek"] },
+      modelOpenRouterRouting: { [MODEL]: { order: ["sail-research/fp4"], allowFallbacks: true } },
+    };
+    const config = seeded(rules);
+    // The dashboard's provider form replaces the row through POST and cannot send either field.
+    const edit = await post(config, provider("https://openrouter.ai/api/v1", { apiKey: "sk-or-rotated" }));
+    expect(edit.status).toBe(200);
+    expect(loadConfig().providers.openrouter).toMatchObject({ apiKey: "sk-or-rotated", ...rules });
+
+    // On another destination the rules would name providers of an upstream the row no longer uses.
+    const moved = await post(config, provider("https://relay.example/v1"));
+    expect(moved.status).toBe(200);
+    const saved = loadConfig().providers.openrouter!;
+    expect(saved.baseUrl).toBe("https://relay.example/v1");
+    expect(saved.openRouterRouting).toBeUndefined();
+    expect(saved.modelOpenRouterRouting).toBeUndefined();
+  });
+
   for (const [label, body] of [
     ["an empty order", { modelOpenRouterRouting: { [MODEL]: { order: [] } } }],
     ["an unknown field", { modelOpenRouterRouting: { [MODEL]: { order: ["deepseek"], sort: "price" } } }],
@@ -576,6 +608,26 @@ describe("GET /api/providers/openrouter-endpoints", () => {
     );
     expect(response.status).toBe(504);
     expect(await response.json()).toMatchObject({ code: "timeout" });
+  });
+
+  test("the deadline also bounds a lookup that never sees the signal, and a late answer is cancelled", async () => {
+    const req = request(`name=openrouter&model=${encodeURIComponent(MODEL)}`);
+    let cancelled = false;
+    const late = new Response(new ReadableStream({ cancel() { cancelled = true; } }));
+    // The outbound helper resolves DNS before it passes the signal to fetch; a stalled lookup ignores it.
+    const stalled = (async () => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return late;
+    }) as typeof providerOutbound.providerOutboundGet;
+    const started = performance.now();
+    const response = await handleOpenRouterEndpointsRoute(
+      { req, url: new URL(req.url), config: config() },
+      { outboundGet: stalled, timeoutMs: 20 },
+    );
+    expect(response.status).toBe(504);
+    expect(performance.now() - started).toBeLessThan(300);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    expect(cancelled).toBe(true);
   });
 });
 

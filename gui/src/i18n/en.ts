@@ -2268,6 +2268,8 @@ export const en = {
   "pws.orRouting.editorDefault": "Default rule for all models",
   "pws.orRouting.editorEdit": "Rule for {model}",
   "pws.orRouting.editorNew": "New rule",
+  "pws.orRouting.customRule": "Edit in config.json",
+  "pws.orRouting.customRuleHint": "The panel cannot show this rule without changing it. Edit it in config.json, or remove it here.",
   "pws.pacingRuleRequired": "Enable request pacing only after setting a provider limit or a model override.",
   "pws.pacingCapInvalid": "Max concurrent requests must be a whole number of 1 or more.",
   "pws.pacingValueInvalid": "Enter a valid pacing value: RPM 1/60–60,000, delay 1–3,600,000 ms, concurrency 1 or more.",

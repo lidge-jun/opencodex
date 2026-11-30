@@ -3462,6 +3462,8 @@ export const zh: Record<TKey, string> = {
   "pws.orRouting.editorDefault": "所有模型的默认规则",
   "pws.orRouting.editorEdit": "{model} 的规则",
   "pws.orRouting.editorNew": "新规则",
+  "pws.orRouting.customRule": "请在 config.json 中编辑",
+  "pws.orRouting.customRuleHint": "面板无法在不更改此规则的情况下显示它。请在 config.json 中编辑，或在此删除。",
   "pws.pacingRuleRequired": "请先设置提供商限制或模型规则，再启用请求节流。",
   "pws.pacingCapInvalid": "最大并发请求数必须是大于或等于 1 的整数。",
   "pws.pacingValueInvalid": "请输入有效的限速值：RPM 1/60–60,000，延迟 1–3,600,000 毫秒，并发数 1 或以上。",

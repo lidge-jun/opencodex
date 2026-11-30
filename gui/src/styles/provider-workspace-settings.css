@@ -278,6 +278,8 @@
 .pwi-openrouter-advanced-body { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
 .pwi-openrouter-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 .pwi-openrouter-footer .pwi-settings-hint { margin: 0 auto 0 0; }
+/* While a save is in flight the draft is frozen (the panel ignores edits), and it looks it. */
+.pwi-openrouter-editor[aria-busy="true"] > :not(.pwi-openrouter-footer) { opacity: 0.6; pointer-events: none; }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .pwi-openrouter-table thead th { background: var(--surface); }

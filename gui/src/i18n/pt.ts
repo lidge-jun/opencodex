@@ -2252,6 +2252,8 @@ export const pt: Record<TKey, string> = {
   "pws.orRouting.editorDefault": "Regra padrão para todos os modelos",
   "pws.orRouting.editorEdit": "Regra para {model}",
   "pws.orRouting.editorNew": "Nova regra",
+  "pws.orRouting.customRule": "Editar no config.json",
+  "pws.orRouting.customRuleHint": "O painel não consegue mostrar esta regra sem alterá-la. Edite-a no config.json ou remova-a aqui.",
   "pws.pacingRuleRequired": "Ative o ritmo de requisições somente após definir um limite do provedor ou uma substituição por modelo.",
   "pws.pacingCapInvalid": "O máximo de requisições simultâneas deve ser um número inteiro igual ou maior que 1.",
   "pws.pacingValueInvalid": "Informe um valor de ritmo válido: RPM 1/60–60.000, atraso 1–3.600.000 ms, concorrência 1 ou mais.",

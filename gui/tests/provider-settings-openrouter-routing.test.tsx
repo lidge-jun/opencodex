@@ -13,7 +13,9 @@ import {
   cheapestPrices,
   draftToRouting,
   formatPerMillion,
+  isPanelRouting,
   moveTag,
+  routingAsText,
   routingToDraft,
   shouldReorder,
   sortEndpoints,
@@ -65,6 +67,15 @@ describe("OpenRouter routing view model", () => {
     const above = { top: -46, bottom: -6 }; // centre -26
     expect(shouldReorder(row, -25, -1, above)).toBe(false); // top edge at -25
     expect(shouldReorder(row, -27, -1, above)).toBe(true);
+  });
+
+  test("only the three panel shapes are editable in place", () => {
+    expect(isPanelRouting({ order: ["a"] })).toBe(true);
+    expect(isPanelRouting({ order: ["a"], allowFallbacks: false })).toBe(true);
+    expect(isPanelRouting({ only: ["a"] })).toBe(true);
+    expect(isPanelRouting({ order: ["a"], only: ["a", "b"] })).toBe(false);
+    expect(isPanelRouting({ only: ["a"], allowFallbacks: false })).toBe(false);
+    expect(isPanelRouting({ allowFallbacks: false })).toBe(false);
   });
 });
 
@@ -122,14 +133,16 @@ function openrouter(overrides: Partial<WorkspaceItem> = {}): WorkspaceItem {
   return { name: "openrouter", adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1", hasApiKey: true, ...overrides };
 }
 
-async function mount(item: WorkspaceItem, patches: ProviderUpdatePatch[]): Promise<void> {
+type Respond = (patch: ProviderUpdatePatch) => Promise<{ ok: boolean; error?: string }>;
+
+async function mount(item: WorkspaceItem, patches: ProviderUpdatePatch[], respond?: Respond): Promise<void> {
   const { createRoot } = await import("react-dom/client");
   root = createRoot(host);
   await act(async () => {
     root!.render(
       <LanguageProvider>
         <ProviderSettings item={item} apiBase="" availableModels={[MODEL]}
-          onUpdateProvider={async (_name, patch) => { patches.push(patch); return { ok: true }; }} />
+          onUpdateProvider={async (_name, patch) => { patches.push(patch); return respond ? respond(patch) : { ok: true }; }} />
       </LanguageProvider>,
     );
   });
@@ -268,3 +281,107 @@ test("editing preloads the rule in place; Escape closes it and returns focus", a
   await click(button(card, "Save rule"));
   expect(patches).toEqual([{ modelOpenRouterRouting: { [MODEL]: { only: ["sail-research/fp4"] } } }]);
 });
+
+
+test("a rule the panel cannot show without changing it is listed read-only and stays removable", async () => {
+  const patches: ProviderUpdatePatch[] = [];
+  // Valid config: try Sail first, never leave the allowlist. The panel's modes cannot hold both.
+  const preference = { order: ["sail-research/fp4"], only: ["sail-research/fp4", "pearl-research/fp8"] };
+  await mount(openrouter({ modelOpenRouterRouting: { [MODEL]: preference } }), patches);
+  const card = panel()!;
+  expect(card.textContent).toContain("Edit in config.json");
+  expect(routingAsText(preference)).toBe('{ "order": [ "sail-research/fp4" ], "only": [ "sail-research/fp4", "pearl-research/fp8" ] }');
+  expect(card.textContent).toContain(routingAsText(preference));
+  expect(card.querySelector(`[data-or-edit="${MODEL}"]`)).toBeNull();
+
+  await click(button(card, `Remove the routing rule for ${MODEL}`));
+  expect(patches).toEqual([{ modelOpenRouterRouting: { [MODEL]: null } }]);
+});
+
+test("a failed restore keeps Undo so it can be retried", async () => {
+  const patches: ProviderUpdatePatch[] = [];
+  const outcomes = [{ ok: true }, { ok: false, error: "config.json is read-only" }, { ok: true }];
+  const preference = { only: ["sail-research/fp4"] };
+  await mount(openrouter({ modelOpenRouterRouting: { [MODEL]: preference } }), patches, async () => outcomes.shift()!);
+  const card = panel()!;
+
+  await click(button(card, `Remove the routing rule for ${MODEL}`));
+  await click(button(card, "Undo"));
+  expect(card.textContent).toContain("config.json is read-only");
+  await click(button(card, "Undo"));
+  expect(patches.slice(1)).toEqual([
+    { modelOpenRouterRouting: { [MODEL]: preference } },
+    { modelOpenRouterRouting: { [MODEL]: preference } },
+  ]);
+  expect(card.querySelector(".pwi-openrouter-undo")).toBeNull();
+});
+
+test("the draft stays as submitted while its save is in flight", async () => {
+  const patches: ProviderUpdatePatch[] = [];
+  let finish: (ok: boolean) => void = () => {};
+  await mount(openrouter(), patches, () => new Promise(resolve => { finish = ok => resolve({ ok }); }));
+  const card = panel()!;
+  await click(button(card, "Add rule"));
+  await type(card.querySelector<HTMLInputElement>(".pwi-openrouter-editor input.input")!, MODEL);
+  await click(card.querySelector<HTMLInputElement>('input[aria-label="Use sail-research/fp4"]')!);
+  await click(button(card, "Save rule"));
+  expect(card.querySelector(".pwi-openrouter-editor")?.getAttribute("aria-busy")).toBe("true");
+
+  // A late edit would be lost when the save closes the editor, so it does not land.
+  await click(card.querySelector<HTMLInputElement>('input[aria-label="Use pearl-research/fp8"]')!);
+  expect(selectedTags(card)).toEqual(["sail-research/fp4"]);
+
+  await act(async () => { finish(true); });
+  await settle();
+  expect(patches).toEqual([{ modelOpenRouterRouting: { [MODEL]: { order: ["sail-research/fp4"], allowFallbacks: true } } }]);
+  expect(card.querySelector(".pwi-openrouter-editor")).toBeNull();
+});
+
+test("a new model retires the previous model's endpoint list, even one still loading", async () => {
+  const pending: Array<(response: Response) => void> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.startsWith("/api/providers/openrouter-endpoints")) return new Promise<Response>(resolve => { pending.push(resolve); });
+    if (url.startsWith("/api/provider-request-pacing")) return Response.json({ enabled: false, queued: 0, nextSlotInMs: 0 });
+    if (url === "/api/provider-presets") return Response.json({ providers: [] });
+    return Response.json({});
+  }) as typeof fetch;
+  await mount(openrouter(), []);
+  const card = panel()!;
+  await click(button(card, "Add rule"));
+  const model = card.querySelector<HTMLInputElement>(".pwi-openrouter-editor input.input")!;
+  await type(model, MODEL);
+  expect(pending).toHaveLength(1);
+
+  await type(model, "acme/custom-model");
+  await act(async () => { pending[0]!(Response.json({ model: MODEL, endpoints: ENDPOINTS })); });
+  await settle();
+  expect(card.querySelector(".pwi-openrouter-table")).toBeNull();
+  expect(button(card, "Show providers")).toBeDefined();
+});
+
+test("in only-these mode no provider is labelled as tried first", async () => {
+  await mount(openrouter(), []);
+  const card = panel()!;
+  await click(button(card, "Add rule"));
+  await type(card.querySelector<HTMLInputElement>(".pwi-openrouter-editor input.input")!, MODEL);
+  await click(card.querySelector<HTMLInputElement>('input[aria-label="Use sail-research/fp4"]')!);
+  await click(card.querySelector<HTMLInputElement>('input[aria-label="Use pearl-research/fp8"]')!);
+  const firstLabel = () => card.querySelector(".pwi-openrouter-order-item .pwi-openrouter-first")?.textContent;
+  expect(firstLabel()).toBe("Tried first");
+  await click(card.querySelector<HTMLInputElement>('input[type="radio"][value="only"]')!);
+  expect(firstLabel()).toBe("");
+});
+
+test("the saved mark on the provider-wide rule expires like a model rule's", async () => {
+  await mount(openrouter({ openRouterRouting: { only: ["deepseek"] } }), []);
+  const card = panel()!;
+  await click(button(card, "Edit the routing rule for All models (default)"));
+  await click(button(card, "Save rule"));
+  const row = () => card.querySelector(".pwi-openrouter-rule");
+  expect(row()?.hasAttribute("data-just-saved")).toBe(true);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_600)); });
+  expect(row()?.hasAttribute("data-just-saved")).toBe(false);
+});
+

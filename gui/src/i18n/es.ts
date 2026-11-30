@@ -2252,6 +2252,8 @@ export const es = {
   "pws.orRouting.editorDefault": "Regla predeterminada para todos los modelos",
   "pws.orRouting.editorEdit": "Regla para {model}",
   "pws.orRouting.editorNew": "Nueva regla",
+  "pws.orRouting.customRule": "Editar en config.json",
+  "pws.orRouting.customRuleHint": "El panel no puede mostrar esta regla sin cambiarla. Edítala en config.json o elimínala aquí.",
   "pws.pacingRuleRequired": "Habilitar el ritmo de solicitud solo después de establecer un límite de proveedor o una anulación de modelo.",
   "pws.pacingCapInvalid": "Las solicitudes simultáneas máximas deben ser un número entero de 1 o más.",
   "pws.pacingValueInvalid": "Introduce un valor válido para controlar el ritmo: entre 1/60 y 60.000 RPM, una demora de 1 a 3.600.000 ms o una concurrencia de al menos 1.",
