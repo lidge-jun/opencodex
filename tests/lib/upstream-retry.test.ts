@@ -50,6 +50,8 @@ describe("isConnectionResetError", () => {
     // Message-only match (no code property).
     expect(isConnectionResetError(new Error("The socket connection was closed unexpectedly."))).toBe(true);
     expect(isConnectionResetError(new Error("read: connection reset by peer"))).toBe(true);
+    expect(isConnectionResetError(new Error("The connection was closed."))).toBe(true);
+    expect(isConnectionResetError(new Error("the connection was closed unexpectedly"))).toBe(false);
 
     expect(isConnectionResetError(new DOMException("Timeout elapsed", "TimeoutError"))).toBe(false);
     expect(isConnectionResetError(new DOMException("The operation was aborted", "AbortError"))).toBe(false);

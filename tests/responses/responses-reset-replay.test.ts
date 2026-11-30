@@ -564,11 +564,36 @@ describe("selfContainedResponsesBody", () => {
     })).toBe(true);
   });
 
+  test("Codex history records from multi-agent threads and effort changes replay like messages (#9185)", () => {
+    expect(selfContainedResponsesBody({
+      ...clientTurn,
+      input: [
+        ...clientTurn.input,
+        { type: "agent_message", author: "/root", recipient: "/root/reader", content: [{ type: "input_text", text: "read it" }] },
+        { type: "configuration_update", reasoning: { effort: "low" } },
+      ],
+    })).toBe(true);
+  });
+
   test("an input item type this proxy does not recognise is refused", () => {
     expect(selfContainedResponsesBody({
       ...clientTurn,
       input: [{ type: "image_generation_call", id: "ig1" }],
     })).toBe(false);
+  });
+
+  test("accepts client-owned shell, computer and patch history", () => {
+    for (const type of [
+      "local_shell_call", "local_shell_call_output",
+      "shell_call", "shell_call_output",
+      "computer_call", "computer_call_output",
+      "apply_patch_call", "apply_patch_call_output",
+    ]) {
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        input: [...clientTurn.input, { type, call_id: "call_client" }],
+      })).toBe(true);
+    }
   });
 });
 

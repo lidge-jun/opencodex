@@ -119,7 +119,7 @@ import {
 } from "../grok-responses-control-frame";
 import { createGrokResponsesSparseTerminalBlockRewrite } from "../grok-responses-snapshot-repair";
 import { isXaiGrokOAuth, isXaiLegacyPrivacyError, xaiPrivacyModeRefusal } from "../../providers/xai-privacy-mode";
-import { isXaiResponsesDestination } from "../../providers/xai-transport";
+import { isXaiGrokCliResponsesDestination, isXaiResponsesDestination } from "../../providers/xai-transport";
 import {
   createGrokUpstreamEnvelopeEchoBlockRewrite,
   responsesRequestMayReplayToolOutput,
@@ -1008,6 +1008,7 @@ export async function deliverPassthroughResponse(
               if (requiredStreamGuard) requiredStreamGuard.rememberCompleted(response, rememberPassthroughResponseChecked);
               else rememberPassthroughResponseChecked(response);
             } : undefined,
+            { collapseCumulativeDeltas: isXaiGrokCliResponsesDestination(route.provider) },
           )
           : undefined,
         requiredStreamGuard?.blockRewrite,

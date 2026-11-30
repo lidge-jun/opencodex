@@ -8,6 +8,10 @@ explicit own `thread-id` header. Parent-thread and session/cache cohorts do not 
 its existing process-local context principal and provider-opaque state ownership
 remain unchanged. A different credential or signing key starts a different scope.
 
+Request preparation also carries the admitted caller's process-local identity to
+StepCode's [session pool](../providers/step-cli-transport.md) for capacity accounting,
+including on requests with no thread identity. This field does not grant replay membership.
+
 `src/responses/turn-membership.ts` verifies versioned item IDs bound to that caller,
 thread, turn nonce, item kind and ordinal. IDs prove structural grouping only:
 they do not authenticate payload bytes, completion, execution permission or vendor

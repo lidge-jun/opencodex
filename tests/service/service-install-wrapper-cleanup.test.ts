@@ -7,6 +7,15 @@ import { partAResult, partBResult } from "../helpers/windows-stop-caller-fixture
 // the tracked proxy stops next, and Part B must find the port free before anything is
 // published or started.
 describe("service install preparation wrapper cleanup", () => {
+  test.each(["scheduler", "native"] as const)("only the scheduler install requests the cold proof budget (%s)", async backend => {
+    await expect(prepareServiceInstall(backend, {
+      platform: "win32", windowsStopPort: () => 10100,
+      windowsPartA: async request => {
+        expect(request.admission?.schedulerInstall).toBe(backend === "scheduler");
+        return partAResult("denied");
+      },
+    })).rejects.toThrow("could not be proven stopped");
+  });
   test("install claims the discovered orphan endpoint and carries it to the stop", async () => {
     const endpoint = { hostname: "127.0.0.1", port: 12001 };
     let claimed: unknown;

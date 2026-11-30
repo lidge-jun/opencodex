@@ -14,6 +14,7 @@ import { reconcileCodexQuotaAccounts } from "../codex/quota";
 import { reconcileQuotaRecovery, sweepExpiredQuotaRecovery } from "../codex/quota-401-recovery";
 import { bindUpstreamRequestCompressionConfig } from "../server/responses/request-compression";
 import { bindWorkflowBudgetConfig } from "./workflow-budget-config";
+import { setReplayRefusalRetryable } from "./upstream-retry";
 import {
   listLiveCodexAccountIds,
   reconcileCodexRoutingHealth,
@@ -90,6 +91,8 @@ export function setLiveStateStoreConfig(config: OcxConfig): void {
   bindUpstreamHistorySlimConfig(config);
   bindCodexWsIncrementalConfig(config);
   bindWorkflowBudgetConfig(config);
+  // Copied when the server installs its config, so a change to the refusal status applies on restart.
+  setReplayRefusalRetryable(config.replayRefusalRetryable === true);
   notifyLiveConfigObservers(config);
 }
 

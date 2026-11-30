@@ -30,6 +30,17 @@ type Options = HandleResponsesOptions & { translatorBudget: TranslatorBudget };
 type Dispatch = (req: Request, config: OcxConfig, log: RequestLogContext, options: Options) => Promise<Response>;
 const MAX_BYTES = 32 * 1024 * 1024;
 const RETAINED_USER_CHARS = 80_000;
+/**
+ * Same-origin reset replay admits client-owned shell, computer and patch pairs, but cross-provider
+ * compaction recovery parses the input through `parseRequest`, which cannot preserve these items
+ * (and translated routes refuse `computer_call_output`). Keep them out of `portableBody`.
+ */
+const NON_PORTABLE_CLIENT_TOOL_HISTORY_TYPES: ReadonlySet<string> = new Set([
+  "local_shell_call", "local_shell_call_output",
+  "shell_call", "shell_call_output",
+  "computer_call", "computer_call_output",
+  "apply_patch_call", "apply_patch_call_output",
+]);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const token = (value: unknown): string | undefined => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
 
@@ -59,9 +70,14 @@ function settlePhysicalSends(log: RequestLogContext, budget: RequestExecutionBud
 
 function portableBody(body: Record<string, unknown>): boolean {
   if (!Array.isArray(body.input) || body.store === true || conversationCarriesUploadedFiles(body)) return false;
+  if (body.input.some(item => record(item) && typeof item.type === "string" && NON_PORTABLE_CLIENT_TOOL_HISTORY_TYPES.has(item.type))) return false;
   // Native ciphertext cannot be summarized by another provider. Never silently replace it with a note.
   if (body.input.some(item => record(item) && ["compaction", "compaction_summary", "context_compaction"].includes(String(item.type))
     && typeof item.encrypted_content === "string" && !item.encrypted_content.startsWith("ocx1:") && !decodeRetainedCompaction(item.encrypted_content))) return false;
+  // The replay check accepts these because a second send to the same origin only repeats the
+  // inference. Another provider is a different question: agent_message content can be backend
+  // ciphertext it cannot read (#9185).
+  if (body.input.some(item => record(item) && (item.type === "agent_message" || item.type === "configuration_update"))) return false;
   const input = body.input.filter(item => !record(item) || item.type !== "compaction_trigger");
   return selfContainedResponsesBody({ ...body, store: false, input });
 }

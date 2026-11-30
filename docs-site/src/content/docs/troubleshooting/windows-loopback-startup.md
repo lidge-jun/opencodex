@@ -26,3 +26,8 @@ Use `ocx service status` and `ocx status` to check the registered service and
 the proxy. If startup still reports an ownership conflict, check what owns the
 reported port and retry after that owner has stopped or recovered. Keep the PID
 record and recovery journal for the next ownership check.
+
+If the error includes `pid-probe-failed`, Windows may have reused a recorded
+PID for a process OpenCodex cannot query. A closed port does not prove
+process identity. Do not terminate a process based on the recorded PID alone,
+especially if Windows identifies it as a system process.

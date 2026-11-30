@@ -1,7 +1,7 @@
 import { removeDesktop3pStandardPivot, writeDesktop3pConfig } from "../../src/claude/desktop-3p";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import * as configIO from "../../src/config";
@@ -394,4 +394,58 @@ describe("connection-owned Desktop projection store", () => {
     expect(child.stdout.trim()).toBe("unsafe");
     expect(lstatSync(target).isFIFO()).toBe(true);
   }, 20000);
+
+  test("Claude Desktop sealing inferenceGatewayApiKey to __sealed__:v1:... does not trigger profile_edited or block re-apply/restore", () => {
+    initial({ custom: true });
+    expect(apply()).toMatchObject({ ok: true, status: "applied" });
+    const meta = read(join(library, "_meta.json"));
+    const targetId = meta.appliedId as string;
+    const profileFilePath = join(library, `${targetId}.json`);
+    const current = read(profileFilePath);
+    atomicWriteFile(profileFilePath, JSON.stringify({ ...current, inferenceGatewayApiKey: "__sealed__:v1:ZmFrZS1zZWFsZWQta2V5" }));
+
+    expect(inspectRemoteDesktopStore(owner)).toMatchObject({ kind: "active" });
+    expect(apply()).toMatchObject({ ok: true, status: "applied" });
+
+    const reapplied = read(profileFilePath);
+    atomicWriteFile(profileFilePath, JSON.stringify({ ...reapplied, inferenceGatewayApiKey: "__sealed__:v1:ZmFrZS1zZWFsZWQta2V5" }));
+    expect(locked(held => restoreRemoteDesktopStore(held, { owner, knownTokenFingerprints: [fingerprint] }))).toMatchObject({ ok: true, status: "restored" });
+  });
+
+  test("locateLegacy recognizes sealed opencodex profile after state directory reset", () => {
+    initial({ custom: true });
+    expect(apply()).toMatchObject({ ok: true, status: "applied" });
+    const meta = read(join(library, "_meta.json"));
+    const targetId = meta.appliedId as string;
+    const profileFilePath = join(library, `${targetId}.json`);
+    const current = read(profileFilePath);
+    atomicWriteFile(profileFilePath, JSON.stringify({ ...current, inferenceGatewayApiKey: "__sealed__:v1:ZmFrZS1zZWFsZWQta2V5" }));
+
+    rmSync(join(dir, "ocx", "desktop-remote"), { recursive: true, force: true });
+    expect(inspectRemoteDesktopStore(owner)).toMatchObject({ kind: "legacy_current_connection" });
+    expect(apply()).toMatchObject({ ok: true, status: "applied" });
+  });
+
+  test("a sealed key rotates to the replacement, but a sealed profile with an edited managed field still conflicts", () => {
+    const sealed = "__sealed__:v1:ZmFrZS1zZWFsZWQta2V5";
+    initial(remote());
+    expect(apply().ok).toBe(true);
+    atomicWriteFile(join(library, "original.json"), JSON.stringify({ ...profile(), inferenceGatewayApiKey: sealed }));
+    writeTokenBackup(fingerprint);
+    const replacementKey = "ocx_data_store_fixture_replacement";
+    const pending = loadConfig();
+    pending.client!.pendingOperation = { kind: "rotate", rotationId: "fixture-rotation", newKeyIssuedAt: owner.connectedAt, oldKeyBackupPath: serviceApiTokenBackupPath() };
+    saveConfig(pending);
+    replaceServiceApiTokenFile(replacementKey);
+    expect(locked(held => replaceRemoteDesktopCredential(held, { owner, expectedTokenFingerprint: fingerprint, replacementKey })).ok).toBe(true);
+    expect(hash(String(profile().inferenceGatewayApiKey))).toBe(hash(replacementKey));
+
+    // Sealing hides only the key: any other managed edit is still a conflict, never an overwrite.
+    const edited = { ...profile(), inferenceGatewayApiKey: sealed, inferenceGatewayBaseUrl: "https://other.example.test" };
+    atomicWriteFile(join(library, "original.json"), JSON.stringify(edited));
+    const before = hash(readFileSync(join(library, "original.json"), "utf8"));
+    expect(inspectRemoteDesktopStore(owner)).toMatchObject({ kind: "conflict", reason: "profile_edited" });
+    expect(locked(held => restoreRemoteDesktopStore(held, { owner, knownTokenFingerprints: [fingerprint] }))).toMatchObject({ ok: false, reason: "conflict" });
+    expect(hash(readFileSync(join(library, "original.json"), "utf8"))).toBe(before);
+  });
 });

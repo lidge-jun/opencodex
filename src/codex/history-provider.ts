@@ -166,21 +166,28 @@ type FirstLineProviderPlan =
 function readFirstRolloutLine(fd: number): string | null {
   // session_meta lines embed base_instructions and can be tens of KB; grow until the line
   // actually ends rather than imposing a small fixed probe that would reject valid history.
+  // Chunks are joined once. Concatenating the accumulated buffer on every read copied a
+  // multi-megabyte line once per chunk, the same quadratic the tail reader below avoids.
   const CHUNK = 1 << 16;
   const MAX_FIRST_LINE = 1 << 24;
-  let collected = Buffer.alloc(0);
+  const chunks: Buffer[] = [];
+  let collected = 0;
   let nlIndex = -1;
   let pos = 0;
   while (nlIndex === -1) {
     const chunk = Buffer.alloc(CHUNK);
     const read = readSync(fd, chunk, 0, CHUNK, pos);
     if (read === 0) break;
-    collected = Buffer.concat([collected, chunk.subarray(0, read)]);
-    nlIndex = collected.indexOf(0x0a);
+    const slice = chunk.subarray(0, read);
+    const localNl = slice.indexOf(0x0a);
+    if (localNl !== -1) nlIndex = collected + localNl;
+    chunks.push(slice);
+    collected += read;
     pos += read;
-    if (collected.length > MAX_FIRST_LINE) return null;
+    if (collected > MAX_FIRST_LINE) return null;
   }
-  return nlIndex === -1 ? null : collected.subarray(0, nlIndex).toString("utf8");
+  if (nlIndex === -1) return null;
+  return Buffer.concat(chunks, collected).subarray(0, nlIndex).toString("utf8");
 }
 
 /**
