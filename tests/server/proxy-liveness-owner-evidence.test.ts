@@ -148,8 +148,10 @@ test("F4 confirmed foreign reused PID permits definitive absence without signall
 
 for (const commandLine of [undefined, "", "  ", "ocx start", "ocx update", "bun /repo/src/cli/index.ts start"]) {
   test(`F4 unreadable or OpenCodex PID remains unknown: ${JSON.stringify(commandLine)}`, async () => {
+    const reasons: string[] = [];
     expect(await observeProxyLiveness({ ...base, readPidFn: () => 4242, readCommandLineFn: () => commandLine,
-      fetchFn: (async () => { throw refused(); }) as typeof fetch })).toEqual({ kind: "unknown", live: null });
+      fetchFn: (async () => { throw refused(); }) as typeof fetch }, reason => reasons.push(reason))).toEqual({ kind: "unknown", live: null });
+    expect(reasons).toEqual(["pid-identity-unverified"]);
   });
 }
 
@@ -183,6 +185,7 @@ test("F3 unavailable family alone may be excluded; unknown availability is still
 
 test("F3 family probes run concurrently and stop retrying at the shared deadline", async () => {
   let now = 0, calls = 0;
+  const reasons: string[] = [];
   const arrivals: Array<() => void> = [];
   expect(await observeProxyLiveness({ ...base, configFn: () => ({ port: 10100 }),
     loopbackAvailabilityFn: () => "available", deadlineAt: 50, nowFn: () => now,
@@ -192,8 +195,9 @@ test("F3 family probes run concurrently and stop retrying at the shared deadline
       await new Promise<void>(resolve => { arrivals.push(resolve); if (arrivals.length === 2) arrivals.forEach(done => done()); });
       throw refused();
     }) as typeof fetch,
-  })).toEqual({ kind: "unknown", live: null });
+  }, reason => reasons.push(reason))).toEqual({ kind: "unknown", live: null });
   expect(calls).toBe(2);
+  expect(reasons).toEqual(["probe-budget-exhausted"]);
 });
 
 test("F3 a live family retains its probe address separately from bind scope", async () => {
