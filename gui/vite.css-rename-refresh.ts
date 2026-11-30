@@ -4,7 +4,7 @@ import { normalizePath, type Plugin } from 'vite'
 
 // Chokidar's default atomic window is 100 ms and Vite can suppress rapid duplicate changes.
 // Wait past that window so ordinary CSS change/add events settle before replaying a rename.
-const SETTLE_MS = 120
+export const SETTLE_MS = 120
 const MAX_TRACKED = 128
 
 function fileIdentity(file: string): string | undefined {

@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, normalizePath, type ViteDevServer } from 'vite'
+import { SETTLE_MS } from '../vite.css-rename-refresh.ts'
 
 const configFile = fileURLToPath(new URL('../vite.config.ts', import.meta.url))
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+// Outlast the plugin's replay timer, or a "no extra change" assertion passes before it fires.
+const SETTLED_MS = SETTLE_MS + 60
 const css = (color: string) => `.probe { --refresh-probe: ${color}; }\n`
 let root: string | undefined
 let vite: ViteDevServer | undefined
@@ -94,12 +97,12 @@ describe('Vite imported CSS atomic saves', () => {
     replayDirectoryEvent(server, join(src, 'unloaded.css'))
     replayDirectoryEvent(server, join(dirname(src), 'outside.css'))
     server.watcher.emit('raw', 'rename', imported, { watchedPath: src })
-    await delay(180)
+    await delay(SETTLED_MS)
     expect(changes).toEqual([imported])
 
     await rm(imported)
     replayDirectoryEvent(server, imported)
-    await delay(160)
+    await delay(SETTLED_MS)
     expect(changes).toEqual([imported])
   })
 
@@ -111,13 +114,13 @@ describe('Vite imported CSS atomic saves', () => {
 
     await atomicReplace(imported, 'blue')
     replayDirectoryEvent(server, imported)
-    await delay(70)
+    await delay(SETTLE_MS * 0.6)
     await atomicReplace(imported, 'green')
     replayDirectoryEvent(server, imported)
-    await delay(70)
+    await delay(SETTLE_MS * 0.6)
     server.watcher.emit('change', imported)
     await waitForCss(get, 'green')
-    await delay(160)
+    await delay(SETTLED_MS)
     expect(changes).toEqual([imported])
   })
 
@@ -133,7 +136,7 @@ describe('Vite imported CSS atomic saves', () => {
     if (watch !== null) server.watcher.unwatch(imported)
     await atomicReplace(imported, 'blue')
     replayDirectoryEvent(server, imported)
-    await delay(160)
+    await delay(SETTLED_MS)
     expect(changes).toEqual([])
   })
 
@@ -191,7 +194,7 @@ describe('Vite imported CSS atomic saves', () => {
     replayDirectoryEvent(server, imported)
     await server.close()
     vite = undefined
-    await delay(160)
+    await delay(SETTLED_MS)
     expect(server.watcher.listenerCount('raw')).toBe(0)
     expect(changes).toEqual([])
   })
@@ -238,7 +241,7 @@ describe('Vite imported CSS atomic saves', () => {
     server.watcher.emit('change', logicalImported)
     server.watcher.emit('raw', 'moved', realImported, { event: 'moved', type: 'file' })
     await waitForCss(get, 'green')
-    await delay(180)
+    await delay(SETTLED_MS)
     expect(changes.slice(before)).toEqual([logicalImported])
   })
 
@@ -341,7 +344,7 @@ describe('Vite imported CSS atomic saves', () => {
     server.watcher.emit('raw', event, realTarget, { event, type: 'file' })
     await waitForCss(main, 'green')
     await waitForCss(other, 'green')
-    await delay(180)
+    await delay(SETTLED_MS)
     expect(changes).toEqual([realTarget, realTarget])
   })
 })
