@@ -11,7 +11,7 @@ import { inspectWindowsCertificateTrust } from "./windows-certificate-trust";
 import { createNativeIdentityReader } from "./native-identity";
 import { UsageRelayController, type UsageIdentity } from "./usage-controller";
 import type { ApplyScope } from "./usage-activation";
-import { hasRoutedProviderCapacity } from "./routed-capacity";
+import { createRoutedCapacityWatch, hasRoutedProviderCapacity } from "./routed-capacity";
 import { createUsageControlledFetch } from "./usage-controlled-fetch";
 import { startDesktopRelay } from "./relay-listener";
 import { launchWindowsCodexCompatibilityAsync } from "./windows-package-launch";
@@ -164,7 +164,9 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
       if (connection.id !== runId || connection.connectPort !== proxyPort || connection.pacPort !== pac.port) throw new Error("desktop_compatibility_connection_changed");
       if (didRunOptionalShutdownHooks()) throw new Error("desktop_compatibility_stopping");
       const active = controller; let ticking = false, deadlineHandled = false, lastContextCheck = Date.now();
-      let lastCapacityCheck = 0, lastCapacity: boolean | null = null;
+      // A routed policy follows capacity changes: closing bound usage streams makes the app
+      // fetch a snapshot that is corrected, or left original, for the current capacity.
+      const watchCapacity = createRoutedCapacityWatch(routedCapacity, () => active.refreshRouted());
       timer = setInterval(() => {
         if (ticking) return; ticking = true;
         const expired = Date.now() >= deadline;
@@ -174,14 +176,7 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
             lastContextCheck = Date.now();
             if (!await contextValid() && active.snapshot().mode === "apply") { await active.observeOnly(); return; }
           }
-          // A routed policy follows capacity changes: closing bound usage streams makes the app
-          // fetch a snapshot that is corrected, or left original, for the current capacity.
-          if (!expired && active.snapshot().mode === "routed" && Date.now() - lastCapacityCheck >= 30000) {
-            lastCapacityCheck = Date.now();
-            const capacity = await routedCapacity().catch(() => false);
-            if (lastCapacity !== null && capacity !== lastCapacity) await active.refreshRouted();
-            lastCapacity = capacity;
-          }
+          if (!expired) await watchCapacity(active.snapshot().mode === "routed", Date.now());
           await (expired && !deadlineHandled ? (deadlineHandled = true, active.observeOnly()) : active.expireIfNeeded());
         })();
         void work.catch(() => {}).finally(() => { ticking = false; });

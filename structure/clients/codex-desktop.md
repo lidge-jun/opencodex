@@ -228,7 +228,8 @@ deadline. Each eligible record is corrected only while `routed-capacity.ts` find
 enabled provider other than the native ChatGPT forward provider whose provider quota report is not
 exhausted; it reads the dashboard's provider quota reports, so a provider without quota evidence
 never counts. Otherwise the original record passes. The runtime rechecks capacity every 30 seconds
-and closes bound usage streams when it changes, so the app reads a matching snapshot. Recovery,
+and closes bound usage streams when it changes, so the app reads a matching snapshot. A failed
+capacity read is not a change, and each routed period starts from a fresh baseline. Recovery,
 protected observations and later exhaustion do not end the policy; observation, Stop, an identity,
 package or routing change, and the certificate deadline do. The correction remains account-wide:
 GPT turns submitted while it is active still reach the exhausted account and fail upstream.
@@ -362,7 +363,8 @@ off with a generic diagnostic; shutdown cancels this optional wait without delay
 
 `desktopCompatibility.routedProviderUnlock` is a separate opt-in boolean. When it is true and
 observation starts, startup activates the `routed-provider-capacity` policy with account-wide
-consent; a refusal leaves observation running and warns with the refusal reason. It changes
+consent; a refusal or activation error leaves observation running and warns that only the policy
+did not start, with the refusal reason or a generic `activation-failed` code. It changes
 nothing when observation does not start, and the dashboard startup toggle preserves it.
 
 `service.ts` shares one runtime between startup and management. Server shutdown retains

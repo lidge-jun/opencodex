@@ -128,4 +128,17 @@ test("the routed-provider preference starts the standing policy after observatio
     expect(warnings).toEqual(routedProviderUnlock ? [expect.stringContaining("fixture-refusal")] : []);
   }
 });
+test("a rejected routed-provider activation is reported apart from observation startup", async () => {
+  const warnings: string[] = [];
+  const runtime = createDesktopCompatibilityRuntime({ platform: "linux" });
+  runtime.start = async () => runtime.status();
+  runtime.apply = async () => { throw new Error("fixture-sensitive-error"); };
+  const handle = scheduleDesktopCompatibilityStartup({ ...getDefaultConfig(), desktopCompatibility: { startOnProxyStart: true, routedProviderUnlock: true } },
+    { platform: "win32", testGuard: false, sibling: false, warn: text => warnings.push(text),
+      load: async () => ({ getDesktopCompatibilityRuntime: () => runtime, shutdownDesktopCompatibility: async () => {} }) });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await handle.shutdown();
+  expect(warnings).toEqual([expect.stringContaining("is observing, but the routed-provider usage policy did not start (activation-failed)")]);
+  expect(warnings[0]).not.toContain("fixture-sensitive-error");
+});
 

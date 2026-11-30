@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { evaluateUsageRewrite } from "../../src/codex/desktop-compatibility/usage-policy";
 import { UsageActivation } from "../../src/codex/desktop-compatibility/usage-activation";
 import { UsageRelayController, type UsageIdentity } from "../../src/codex/desktop-compatibility/usage-controller";
-import { routedCapacityFromReports } from "../../src/codex/desktop-compatibility/routed-capacity";
+import { createRoutedCapacityWatch, routedCapacityFromReports } from "../../src/codex/desktop-compatibility/routed-capacity";
 import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-forward-destination";
 import type { ProviderQuotaReport } from "../../src/providers/quota/report-cache";
 import type { OcxProviderConfig } from "../../src/types";
@@ -89,6 +89,26 @@ describe("routed capacity evidence", () => {
   test("an exhausted or unreported provider does not count", () => {
     expect(routedCapacityFromReports({ providers }, [report("anthropic", 100)], now)).toBe(false);
     expect(routedCapacityFromReports({ providers }, [], now)).toBe(false);
+  });
+});
+
+describe("routed capacity watch", () => {
+  test("refreshes only on a real change, ignores failed reads and rebaselines each routed period", async () => {
+    const reads: (boolean | Error)[] = [true, new Error("quota read failed"), true, false, false, true];
+    let refreshes = 0;
+    const watch = createRoutedCapacityWatch(async () => {
+      const next = reads.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    }, async () => { refreshes++; }, 30);
+    await watch(true, 100); expect(refreshes).toBe(0);
+    await watch(true, 110); expect(reads).toHaveLength(5);
+    await watch(true, 130); expect(refreshes).toBe(0);
+    await watch(true, 160); expect(refreshes).toBe(0);
+    await watch(true, 190); expect(refreshes).toBe(1);
+    await watch(false, 200);
+    await watch(true, 210); expect(refreshes).toBe(1);
+    await watch(true, 240); expect(refreshes).toBe(2);
   });
 });
 

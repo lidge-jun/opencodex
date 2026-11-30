@@ -26,3 +26,20 @@ export async function hasRoutedProviderCapacity(): Promise<boolean> {
   const { reports } = await fetchProviderQuotaReports(config);
   return routedCapacityFromReports(config, reports, Date.now());
 }
+
+/**
+ * Follows routed capacity across runtime ticks and refreshes usage streams only on a real change.
+ * Each routed period starts from a fresh baseline, and a failed probe is not a capacity change.
+ */
+export function createRoutedCapacityWatch(read: () => Promise<boolean>, refresh: () => Promise<unknown>, intervalMs = 30000) {
+  let lastCheck = 0, last: boolean | null = null;
+  return async (routed: boolean, now: number) => {
+    if (!routed) { last = null; lastCheck = 0; return; }
+    if (now - lastCheck < intervalMs) return;
+    lastCheck = now;
+    const capacity = await read().catch(() => null);
+    if (capacity === null) return;
+    if (last !== null && capacity !== last) await refresh();
+    last = capacity;
+  };
+}
