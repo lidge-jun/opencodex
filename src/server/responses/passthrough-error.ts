@@ -3,6 +3,7 @@ import { isCyberPolicyCode, isCyberPolicyMessage } from "../../lib/errors";
 import {
   applyReplayRefusalClientHeaders,
   isReplayRefusalCode,
+  replayRefusedStatus,
   retainReplayRefusal,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../../lib/upstream-retry";
@@ -153,7 +154,7 @@ export function formatPassthroughUpstreamError(
     else headers.delete("Retry-After");
     if (replayRefusal) applyReplayRefusalClientHeaders(headers);
     const rewritten = new Response(bodyText, {
-      status,
+      status: replayRefusal ? replayRefusedStatus() : status,
       ...(options?.statusText ? { statusText: options.statusText } : {}),
       headers,
     });

@@ -474,6 +474,8 @@ the proxy over a socket, drives all four surfaces with a client that implements 
 SDK rule, and asserts one physical upstream send per logical request, with a rate-limit control
 that shows the same client resending.
 
+The top-level `replayRefusalRetryable` opt-in (default off) is the one operator exception: `replayRefusedStatus()` and `replayRefusalClientHeaders()` then answer the refusal with 502 and `x-should-retry: true`, accepting that the client resends a turn that may already have run. `setLiveStateStoreConfig` copies the flag when the server installs its config, so a change applies on restart. The proxy's own recovery still reads the in-process marker rather than the status, and the deterministic required-tool contract failure keeps `x-should-retry: false` through `applyTerminalRefusalClientHeaders`. Coverage: `tests/server/replay-refusal-retryable-config.test.ts`.
+
 The existing provider HTTP-status policy and the shared physical-send budget remain
 independent: zero refuses dispatch, invalid counts fail, and a stopped send is counted once.
 A denied first combo target returns a local typed 429 `request_send_budget_exhausted` without dispatch; a denied later hop, like a ladder with no target left, retains the first confirmed HTTP 400 context refusal and its child diagnostics as `context_length_exceeded`, otherwise the last real upstream failure, without contacting that target. Every attempt keeps its usage; later fatal errors stop immediately. See [context-window refusals](responses-combo-boundaries.md#context-window-refusals).
