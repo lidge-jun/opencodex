@@ -66,10 +66,21 @@ function novelUpstreamDelta(seen: string, delta: string): string {
   return seen.length > 0 && delta.startsWith(seen) ? delta.slice(seen.length) : delta;
 }
 
+export type GrokUpstreamEnvelopeEchoOptions = {
+  /**
+   * Collapse repeated or cumulative `output_text.delta` snapshots to their unseen suffix.
+   * Opt-in only for xAI's Grok CLI OAuth proxy (`cli-chat-proxy.grok.com`); public xAI
+   * API hosts emit standard incremental deltas where repeated tokens must be preserved.
+   */
+  collapseCumulativeDeltas?: boolean;
+};
+
 /** Keep xAI text deltas, done events, terminal snapshots and replay state in agreement. */
 export function createGrokUpstreamEnvelopeEchoBlockRewrite(
   onCompletedResponse?: (response: Record<string, unknown>) => void,
+  options?: GrokUpstreamEnvelopeEchoOptions,
 ): SseBlockRewrite {
+  const collapseCumulativeDeltas = options?.collapseCumulativeDeltas === true;
   const states = new Map<string, TextState>();
   let errorCompletionSeen = false;
   const key = (output: unknown, content: unknown): string =>
@@ -95,8 +106,8 @@ export function createGrokUpstreamEnvelopeEchoBlockRewrite(
         state = { filter: new ToolEnvelopeEchoFilter(), delivered: "", seen: "", lastDeltaBlock: "", lastDeltaEvent: event };
         states.set(id, state);
       }
-      const novel = novelUpstreamDelta(state.seen, event.delta);
-      if (novel.length === 0) return [];
+      const novel = collapseCumulativeDeltas ? novelUpstreamDelta(state.seen, event.delta) : event.delta;
+      if (collapseCumulativeDeltas && novel.length === 0) return [];
       state.seen += novel;
       state.lastDeltaBlock = block;
       state.lastDeltaEvent = event;
