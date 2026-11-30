@@ -392,8 +392,8 @@ describe("StepCode session pool", () => {
 
   test.each([
     { limit: "home", principals: ["a", "a", "a", "a", "b", "b", "b", "b"], nextPrincipal: "c" },
-    { limit: "admitted principal", principals: Array<string>(4).fill("a"), nextPrincipal: "a" },
-    { limit: "anonymous principal", principals: Array<undefined>(4).fill(undefined), nextPrincipal: undefined },
+    { limit: "admitted principal", principals: [...Array<string>(4).fill("a"), "b"], nextPrincipal: "a" },
+    { limit: "anonymous principal", principals: [...Array<undefined>(4).fill(undefined), "b"], nextPrincipal: undefined },
   ])("$limit capacity counts opening and closing sessions while existing conversations can continue", async ({ principals, nextPrincipal }) => {
     const children: FakeStep["child"][] = [];
     const pool = new StepSessionPool(
@@ -448,6 +448,67 @@ describe("StepCode session pool", () => {
       }
       await pool.closeAll();
     }
+  });
+
+  function capacityPool() {
+    const children: FakeStep["child"][] = [];
+    const pool = new StepSessionPool(
+      { openCodexHome: tmpdir(), idleTimeoutMs: 60_000, buildOptions: () => ({ ...options(), cwd: tmpdir() }) },
+      { onEvent: () => undefined },
+      { spawn: () => {
+        const child = fakeChild();
+        children.push(child);
+        return child;
+      }, platform: "linux" },
+    );
+    const open = (principalId: string | undefined) => pool.open(pool.nextRef(), { existingOnly: false, principalId });
+    const release = async () => {
+      for (const child of children) {
+        child.exitCode = 0;
+        child.emit("close", 0, null);
+      }
+      await pool.closeAll();
+    };
+    return { pool, children, open, release };
+  }
+
+  test.each([
+    { caller: "admitted", principalId: "a" },
+    { caller: "anonymous", principalId: undefined },
+  ])("a lone $caller caller keeps the whole home pool", async ({ principalId }) => {
+    const { children, open, release } = capacityPool();
+    try {
+      for (let i = 0; i < 8; i++) await open(principalId);
+      expect(children).toHaveLength(8);
+      await expect(open(principalId)).rejects.toMatchObject({
+        code: "step_cli_pool_full",
+        message: expect.stringContaining("home is full"),
+      });
+    } finally { await release(); }
+  });
+
+  test("a caller is held to its share once another caller holds sessions", async () => {
+    const { children, open, release } = capacityPool();
+    const perCaller = { code: "step_cli_pool_full", message: expect.stringContaining("another caller") };
+    try {
+      for (let i = 0; i < 4; i++) await open("a");
+      await open("b");
+      await expect(open("a")).rejects.toMatchObject(perCaller);
+      for (let i = 0; i < 3; i++) await open("b");
+      expect(children).toHaveLength(8);
+      await expect(open("b")).rejects.toMatchObject({ code: "step_cli_pool_full" });
+    } finally { await release(); }
+  });
+
+  test("a caller that burst past its share alone is capped when another caller arrives", async () => {
+    const { children, open, release } = capacityPool();
+    try {
+      for (let i = 0; i < 6; i++) await open(undefined);
+      await open("b");
+      await expect(open(undefined)).rejects.toMatchObject({ message: expect.stringContaining("another caller") });
+      await open("b");
+      expect(children).toHaveLength(8);
+    } finally { await release(); }
   });
 
   test("two concurrent opens of one conversation share a single process", async () => {

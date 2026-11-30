@@ -135,13 +135,17 @@ export class StepSessionPool implements StepConversationHost {
     // A tool result may join an opening session and wait for its turn, but cannot start a conversation.
     if (options?.existingOnly) return undefined;
     const principal = options?.principalId;
+    // The per-caller share only applies under contention: a lone caller (the keyless loopback
+    // default puts every request in one anonymous bucket) keeps the whole home pool.
     let ownedCount = 0;
+    let contended = false;
     for (const owner of this.#sessions.values()) {
       if (owner === principal) ownedCount++;
+      else contended = true;
     }
-    if (ownedCount >= MAX_SESSIONS_PER_PRINCIPAL) {
+    if (contended && ownedCount >= MAX_SESSIONS_PER_PRINCIPAL) {
       throw new StepSessionError(
-        `This StepCode caller already owns ${MAX_SESSIONS_PER_PRINCIPAL} sessions. Retry when one closes.`,
+        `This StepCode caller already owns ${MAX_SESSIONS_PER_PRINCIPAL} sessions while another caller holds the pool. Retry when one closes.`,
         "step_cli_pool_full",
       );
     }

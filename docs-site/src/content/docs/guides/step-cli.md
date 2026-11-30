@@ -57,12 +57,13 @@ StepCode:
   accepted this residual risk on 2026-11-19 alongside the POSIX reap-ordering risk.
   If the wrapper has already exited or cleanup is unconfirmed after the helper may have run,
   OpenCodex quarantines the session, logs a fixed warning and reports incomplete cleanup.
-- **Conversation capacity.** Each OpenCodex home has eight StepCode slots. Each identified caller
-  can use four across all threads and provider rows. Requests without an identifiable caller share
-  a separate four-slot limit within the same eight. When either limit is reached, a request can
-  still join its own open or opening conversation. Starting another returns `step_cli_pool_full`
-  and can be retried when a slot frees up. Opening and quarantined sessions count toward both
-  limits. Idle sessions close after ten minutes, and their slots free up once cleanup is confirmed.
+- **Conversation capacity.** Each OpenCodex home has eight StepCode slots. A caller alone in the
+  pool can use all eight. Once another caller holds a session, each identified caller is limited to
+  four across all threads and provider rows, and requests without an identifiable caller share one
+  four-slot limit. Sessions already over that share keep running until they close. When a limit is
+  reached, a request can still join its own open or opening conversation. Starting another returns
+  `step_cli_pool_full` and can be retried when a slot frees up. Opening and quarantined sessions
+  count toward both limits. Idle sessions close after ten minutes, and their slots free up once cleanup is confirmed.
   Send user text to start a conversation.
   A tool result on its own can resume its matching call in an existing conversation.
   A blank follow-up or one containing only restored history returns `step_cli_no_user_text` and leaves a pending tool call available to resume.

@@ -61,9 +61,11 @@ aprobarlas y ejecutarlas:
   de que la utilidad haya podido ejecutarse, OpenCodex pone la sesión en cuarentena, registra una
   advertencia fija e informa de que la limpieza quedó incompleta.
 - **Capacidad de conversaciones.** Hay ocho plazas de StepCode por directorio de OpenCodex.
-  Cada cliente identificado puede usar cuatro en total entre todos sus hilos y proveedores
-  configurados. Las solicitudes sin cliente identificado comparten un límite de cuatro plazas
-  dentro de las mismas ocho. Si se alcanza cualquiera de los dos límites, una solicitud puede
+  Un cliente que está solo en el grupo puede usar las ocho. Cuando otro cliente mantiene una
+  sesión, cada cliente identificado queda limitado a cuatro en total entre todos sus hilos y
+  proveedores configurados, y las solicitudes sin cliente identificado comparten un límite de
+  cuatro plazas. Las sesiones que ya superan esa parte siguen activas hasta que se cierran.
+  Si se alcanza cualquiera de los límites, una solicitud puede
   continuar su propia conversación, incluso si aún se está abriendo. Abrir otra devuelve
   `step_cli_pool_full` y puede reintentarse cuando se libere una plaza. Las sesiones en apertura
   y en cuarentena cuentan para ambos límites. Las sesiones inactivas se cierran tras diez minutos
