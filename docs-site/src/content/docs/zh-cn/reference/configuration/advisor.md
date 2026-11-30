@@ -11,7 +11,7 @@ description: 独立专家咨询，支持 manual、preflight 与基于证据的 a
 
 `autoMountMcp` 默认是 `false`。通过 `ocx advisor set --auto-mount-mcp on` 跟随兼容路由，或用 `--mcp-clients <ids>` 指定客户端。`auto` 清除显式列表，`none` 不选择客户端。外部客户端可通过 `ocx advisor mcp` 使用 `consult_advisor`，或用 `ocx advisor consult --question "..."` 发起并用 `ocx advisor consult --consultation-id <id>` 查询。需要当前版本的同意。
 
-`context` 共享受限上下文；`question-only` 只发送问题并暂停自动咨询；`full` 扩大限制，并可在提供会话、任务 ID 或允许的路径时附加匹配的本地记录。记录和工具结果可能发送给顾问提供商，不能保证找到记录。
+`context` 共享受限上下文。`question-only` 只发送问题，并暂停自动咨询。`full` 放宽上下文限制。只有在 `full` 模式下，操作员才能附加匹配的本地记录。可通过 CLI 的 `--task-id` 指定记录，也可在管理 API 中提供 `sessionId`、`taskId`，或通过 `transcriptPath` 指定允许的路径。MCP 会话和任务 ID 仅用于统计自适应策略下的咨询次数。通过 MCP 咨询时，请在 `question-only` 模式下将所需资料写入 `question` 字段，在 `context` 或 `full` 模式下写入 `context` 字段。若找到记录，其内容和工具结果可能会发送给顾问提供商。
 
 `timeoutMs` 是无数据超时，收到数据会重置计时器。总上限为 `max(4 × timeoutMs, 600000 ms)`；默认 600000 ms，可配置最大值 1800000 ms。
 
