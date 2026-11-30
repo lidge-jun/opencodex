@@ -141,6 +141,7 @@ function remember(keep: Keep, meta: InteractionMeta, answer: InteractionAnswer, 
       owner: keep.owner,
       history: assistant ? [...keep.history, assistant] : keep.history,
       resource: { ...resource, steps: [...keep.inputSteps, ...(resource.steps as Record<string, unknown>[])] },
+      ...(keep.previous ? { previous: keep.previous } : {}),
     }, Date.now(), keep.maxBytes);
   } catch {
     // Storing is best effort; the settled answer still goes out.

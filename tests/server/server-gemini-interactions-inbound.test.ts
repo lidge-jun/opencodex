@@ -9,7 +9,7 @@ import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import {
   KEYLESS_INTERACTION_OWNER, MAX_OWNER_INTERACTIONS, clearInteractionsForTests,
-  interactionsRetainedStoreSnapshot, rememberInteraction,
+  interactionsRetainedStoreSnapshot, recallInteraction, rememberInteraction,
 } from "../../src/server/gemini-interactions-store";
 
 const DATA_TOKEN = "ocx_data_interactionsfixture";
@@ -461,6 +461,16 @@ describe("Gemini Interactions state: ownership and chaining rules", () => {
         expect(keyed.status).toBe(200);
         expect(keyed.headers.get("x-opencodex-interaction-stored")).toBe("true");
         await keyed.text();
+
+        // A keyless continuation retires only its own conversation's earlier turn to make room.
+        const chained = await post(base, path, { ...turn, previous_interaction_id: firstId }, {});
+        expect(chained.headers.get("x-opencodex-interaction-stored")).toBe("true");
+        const { id: chainedId } = await chained.json() as { id: string };
+        const superseded = await fetch(new URL(path + "/" + firstId, base));
+        expect(superseded.status).toBe(404);
+        await superseded.text();
+        expect((await fetch(new URL(path + "/" + chainedId, base))).status).toBe(200);
+        expect(recallInteraction("capacity-fixture-1", KEYLESS_INTERACTION_OWNER)).toBeDefined();
       });
     } finally {
       clearInteractionsForTests();

@@ -73,6 +73,20 @@ describe("stored Gemini interactions", () => {
     expect(interactionsRetainedStoreSnapshot().count).toBe(MAX_OWNER_INTERACTIONS);
   });
 
+  test("a long keyless conversation keeps its newest turn past 16 MiB without touching another conversation", () => {
+    const turn = { role: "user", content: "x".repeat(20_000) };
+    expect(rememberInteraction(entry("other", KEYLESS_INTERACTION_OWNER), 0)).toBe(true);
+    const history: Record<string, unknown>[] = [];
+    for (let i = 0; i < 60; i++) {
+      history.push(turn);
+      const previous = i === 0 ? {} : { previous: `t${i - 1}` };
+      expect(rememberInteraction({ id: `t${i}`, owner: KEYLESS_INTERACTION_OWNER, history: [...history], resource: {}, ...previous }, 1 + i)).toBe(true);
+    }
+    expect(recallInteraction("t59", KEYLESS_INTERACTION_OWNER, 100)?.history).toHaveLength(60);
+    expect(recallInteraction("t0", KEYLESS_INTERACTION_OWNER, 100)).toBeUndefined();
+    expect(recallInteraction("other", KEYLESS_INTERACTION_OWNER, 100)).toBeDefined();
+  });
+
   test("the app-owned budget sees every byte as evictable and evicts oldest first", () => {
     rememberInteraction(entry("a", "o"), 5);
     rememberInteraction(entry("b", "o"), 6);

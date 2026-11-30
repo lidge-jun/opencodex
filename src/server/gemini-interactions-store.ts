@@ -9,8 +9,9 @@
  * an expired entry is dropped on the next write or lookup, and the app-owned memory budget can evict it
  * before that. Bounds: 24 hours from the last
  * write, 1,000 entries and 64 MiB in total, 200 entries and 16 MiB per owner, 8 MiB per entry. A write
- * can rotate entries belonging to its own key. Shared keyless writes never rotate retained history.
- * A new interaction that cannot fit is not kept. Only the app-owned memory budget evicts across owners.
+ * can rotate entries belonging to its own key. A shared keyless write rotates only earlier turns of its
+ * own conversation, never another retained conversation. A new interaction that cannot fit is not kept.
+ * Only the app-owned memory budget evicts across owners.
  */
 import type { RetainedStoreSnapshot } from "../lib/app-owned-memory";
 
@@ -31,6 +32,8 @@ export interface StoredInteraction {
   resource: Record<string, unknown>;
   bytes: number;
   writtenAt: number;
+  /** First stored turn of the conversation; a continuation inherits its predecessor's chain. */
+  chain: string;
 }
 
 const entries = new Map<string, StoredInteraction>();
@@ -57,8 +60,10 @@ function sweep(now: number): void {
   }
 }
 
-function oldestOf(owner: string, exceptId: string): string | undefined {
-  for (const [id, entry] of entries) if (entry.owner === owner && id !== exceptId) return id;
+function oldestOf(owner: string, exceptId: string, chain?: string): string | undefined {
+  for (const [id, entry] of entries) {
+    if (entry.owner === owner && id !== exceptId && (chain === undefined || entry.chain === chain)) return id;
+  }
   return undefined;
 }
 
@@ -68,12 +73,15 @@ export function interactionEntryBytes(entry: Pick<StoredInteraction, "history" |
 
 /** Store an interaction. Returns false when it is too large to keep; the answer is unaffected. */
 export function rememberInteraction(
-  entry: { id: string; owner: string; history: Record<string, unknown>[]; resource: Record<string, unknown> },
+  entry: { id: string; owner: string; history: Record<string, unknown>[]; resource: Record<string, unknown>; previous?: string },
   now = Date.now(),
   maxBytes = MAX_INTERACTION_BYTES,
 ): boolean {
   const bytes = interactionEntryBytes(entry);
   if (bytes > Math.min(maxBytes, MAX_INTERACTION_BYTES)) return false;
+  // Read before the sweep: an expired predecessor still names the conversation its successor continues.
+  const parent = entry.previous === undefined ? undefined : entries.get(entry.previous);
+  const chain = parent?.owner === entry.owner ? parent.chain : entry.previous ?? entry.id;
   sweep(now);
   const previous = entries.get(entry.id);
   if (previous && previous.owner !== entry.owner) return false;
@@ -82,13 +90,14 @@ export function rememberInteraction(
   const owned = () => ownerTotals.get(entry.owner) ?? { count: 0, bytes: 0 };
   while (owned().count + extraCount > MAX_OWNER_INTERACTIONS || owned().bytes + extraBytes > MAX_OWNER_INTERACTION_BYTES
     || entries.size + extraCount > MAX_STORED_INTERACTIONS || totalBytes + extraBytes > MAX_INTERACTION_STORE_BYTES) {
-    if (entry.owner === KEYLESS_INTERACTION_OWNER) return false;
-    const oldest = oldestOf(entry.owner, entry.id);
+    // Keyless callers share one owner, so a keyless write may only retire its own conversation's earlier
+    // turns; each stored turn carries the full history, so the newest turn supersedes them.
+    const oldest = oldestOf(entry.owner, entry.id, entry.owner === KEYLESS_INTERACTION_OWNER ? chain : undefined);
     if (oldest === undefined) return false;
     drop(oldest);
   }
   drop(entry.id);
-  entries.set(entry.id, { ...entry, bytes, writtenAt: now });
+  entries.set(entry.id, { id: entry.id, owner: entry.owner, history: entry.history, resource: entry.resource, bytes, writtenAt: now, chain });
   totalBytes += bytes;
   const totals = owned();
   ownerTotals.set(entry.owner, { count: totals.count + 1, bytes: totals.bytes + bytes });
