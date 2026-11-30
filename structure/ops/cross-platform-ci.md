@@ -80,7 +80,8 @@ so four-core runners keep four. Without a caller `--timeout`, each test gets the
 timeout every CI lane passes, instead of Bun's 5 seconds. Without a caller `--timings`,
 `writeDefaultTestTimings` writes the platform's durations table as a Bun timings file in a
 temporary directory that the run removes, so `--parallel` starts the slowest files first and
-`--shard` balances by time. `tests/ci-workflows/test-runner.test.ts` pins these defaults.
+`--shard` balances by time. A test file without a row weighs the table's median, as in the CI
+shard balancer, instead of starting last. `tests/ci-workflows/test-runner.test.ts` pins these defaults.
 
 `scripts/test.ts` pins the default `BUN_RUNTIME_TRANSPILER_CACHE_PATH` beneath its exclusively
 created test root, in a `bun-transpiler-cache` directory (mode 0700 on POSIX). Cached JavaScript is

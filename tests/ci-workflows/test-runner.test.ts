@@ -854,15 +854,21 @@ describe("bun test argv", () => {
   test("default timings come from the committed durations table of the platform", () => {
     for (const [platform, table] of [["win32", "test-durations.windows.tsv"], ["linux", "test-durations.tsv"]] as const) {
       const directory = mkdtempSync(join(tmpdir(), "opencodex-default-timings-"));
-      const file = writeDefaultTestTimings(directory, platform);
+      const rows = readFileSync(repoPath("scripts", "ci", table), "utf8").split(/\r?\n/).filter(line => /^\d+\t/.test(line));
+      const [ms, path] = rows[0]!.split("\t");
+      const file = writeDefaultTestTimings(directory, platform, [path!, "tests\\unrecorded\\fixture.test.ts"]);
       expect(file).toBe(join(directory, "bun-test-timings.json"));
       const timings = JSON.parse(readFileSync(file!, "utf8")) as { version: number; files: Record<string, number> };
-      const rows = readFileSync(repoPath("scripts", "ci", table), "utf8").split(/\r?\n/).filter(line => /^\d+\t/.test(line));
+      const recorded = rows.map(row => Number(row.split("\t")[0])).sort((left, right) => left - right);
       expect(timings.version).toBe(1);
-      expect(Object.keys(timings.files)).toHaveLength(rows.length);
-      const [ms, path] = rows[0]!.split("\t");
+      expect(Object.keys(timings.files)).toHaveLength(rows.length + 1);
       expect(timings.files[path!]).toBe(Number(ms));
+      // A file the table does not know weighs the median, as in the CI shard balancer.
+      expect(timings.files["tests/unrecorded/fixture.test.ts"]).toBe(recorded[Math.floor((recorded.length - 1) / 2)]);
     }
+    const listed = writeDefaultTestTimings(mkdtempSync(join(tmpdir(), "opencodex-default-timings-")), "linux");
+    const listedFiles = (JSON.parse(readFileSync(listed!, "utf8")) as { files: Record<string, number> }).files;
+    expect(listedFiles["tests/ci-workflows/test-runner.test.ts"]).toBeGreaterThan(0);
     // An unwritable destination leaves the run in Bun's default order instead of failing it.
     expect(writeDefaultTestTimings(join(tmpdir(), "opencodex-default-timings-missing", "nested"))).toBeNull();
   });
