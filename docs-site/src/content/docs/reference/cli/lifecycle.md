@@ -1181,12 +1181,14 @@ echoing localized child stderr, which may use a different Windows code page. An 
 unreadable task after a failed delete keeps exit code 1 alone from confirming an access
 denial; recognized access-denied text from the delete is still classified as one.
 
-When the operator chooses to install the Windows service from the dashboard, recognized localized
-access-denied text keeps the existing guidance path. If that text is unreadable, the fallback
-requires the owned command shape `/create /tn opencodex-proxy /xml <non-empty-path> /f`, status 1,
-and a confirmed non-elevated token; the dashboard's Startup Safety action can then request UAC
-automatically. If that fallback cannot determine the token state, it retains the original scheduler
-error. Foreign tasks and operations can never emit the automatic-elevation marker.
+When the Windows scheduler task is absent, OpenCodex registers it without `/f`. Plain
+`ocx service install` reports a recognized access denial without opening a UAC prompt.
+Choosing **Install** for Task Scheduler in the dashboard runs `ocx service install --allow-uac`,
+so the CLI can ask for elevation if Windows denies registration.
+
+When replacing its own existing task with `/f`, OpenCodex can also interpret exit code 1
+as access denied if it confirms the process is running without elevation. The dashboard's
+separate elevation retry applies only to **Install**. **Repair** handles its own elevation.
 
 For a fresh install where the OpenCodex scheduler task is confirmed absent, registration and any
 required UAC approval happen before the installer stops an existing proxy. Its unique registration XML is staged in

@@ -466,14 +466,9 @@ okunabilir kalır.
 
 Windows Görev Zamanlayıcı ile yeni bir kurulumda CLI önce görevi mevcut izinlerle kaydetmeyi dener. Erişim reddedilirse yönetici olarak açılmış PowerShell'de `ocx service install --scheduler` komutunu çalıştırın veya `ocx service install --scheduler --allow-uac` ile Windows'un yükseltme onayı istemesine izin verin. Seçenek belirtilmezse kayıt sırasında veya başarısız bir kurulumun temizliği sırasında UAC istemi açılmaz. Görevin kayıtlı kalmış olabileceği durumda CLI bunu bildirir. Bu seçenek yalnızca Görev Zamanlayıcı için açıkça verilen `service install` komutuyla kullanılabilir. Yükseltme onay gerektirir ve kurulum yine de başarısız olabilir.
 
-Tanınan
-yerelleştirilmiş erişim reddedildi metni mevcut rehberlik yolunu korur. Bu metin
-okunamıyorsa geri dönüş `/create /tn opencodex-proxy /xml <bos-olmayan-yol> /f`
-sahip olunan komut şeklini, durum 1'i ve onaylanmış yükseltilmemiş bir belirteci
-gerektirir; kontrol panelinin Başlangıç Güvenliği eylemi daha sonra UAC'yi
-otomatik olarak isteyebilir. Bu geri dönüş belirteç durumunu belirleyemezse
-orijinal zamanlayıcı hatasını korur. Yabancı görevler ve işlemler asla otomatik
-yükseltme işaretçisini yayamaz.
+Windows Görev Zamanlayıcı'da OpenCodex görevi yoksa görev `/f` kullanılmadan kaydedilir. `ocx service install` tanıdığı bir erişim reddini UAC istemi açmadan bildirir. Kontrol panelinde Görev Zamanlayıcı için **Yükle** seçildiğinde `ocx service install --allow-uac` çalışır. Böylece Windows kayda izin vermezse CLI yetki yükseltme isteyebilir.
+
+OpenCodex kendi mevcut görevini `/f` ile değiştirirken işlemin yükseltilmiş yetkiyle çalışmadığını doğrularsa çıkış kodu 1'i de erişim reddi olarak yorumlayabilir. Kontrol panelinin yükseltilmiş yetkiyle ayrıca yeniden deneme davranışı yalnızca **Yükle** için geçerlidir. **Onar** gerektiğinde yetki yükseltmeyi kendi içinde yönetir.
 
 OpenCodex görevinin bulunmadığı doğrulandığında, mevcut proxy durdurulmadan önce
 görev kaydedilir ve gerekirse UAC onayı alınır.
