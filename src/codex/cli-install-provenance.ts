@@ -1074,7 +1074,7 @@ async function inspectWindowsStandaloneCandidate(
     ? deps.windowsStandaloneBinDir
     : await standaloneModule.defaultWindowsStandaloneCodexBinDir();
   if (!binDir) return null;
-  if (candidate && !samePath(candidate.command, win32.join(binDir, "codex.exe"), "win32")) return null;
+  if (candidate && !samePath(win32.normalize(candidate.command), win32.join(binDir, "codex.exe"), "win32")) return null;
   const install = await standaloneModule.inspectWindowsStandaloneCodexInstall(binDir);
   if (!install) return null;
   return freezeReport({

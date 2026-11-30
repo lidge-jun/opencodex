@@ -1298,12 +1298,15 @@ describe("Windows standalone installer layout", () => {
         reason: "unverified_standalone", packageVersion: "0.172.0", versionEvidence: { kind: "package-manifest" },
         location: "<path>/codex.exe",
       });
-      const configured = await inspectCodexCliInstall({
-        platform: "win32", env: { CODEX_CLI_PATH: join(visible, "codex.exe"), PATH: "" }, windowsStandaloneBinDir: visible,
-      });
-      expect(configured).toMatchObject({
-        candidateSource: "environment", provenance: "standalone-unverified", packageVersion: "0.172.0",
-      });
+      // A dot component names the same launcher and must not fall back to lexical classification.
+      for (const launcher of [join(visible, "codex.exe"), visible + "\\.\\codex.exe"]) {
+        const configured = await inspectCodexCliInstall({
+          platform: "win32", env: { CODEX_CLI_PATH: launcher, PATH: "" }, windowsStandaloneBinDir: visible,
+        });
+        expect(configured).toMatchObject({
+          candidateSource: "environment", provenance: "standalone-unverified", packageVersion: "0.172.0",
+        });
+      }
 
       // A plain directory holding copied binaries is outside the recognized layout.
       const copied = join(root, "Copied", "bin");
