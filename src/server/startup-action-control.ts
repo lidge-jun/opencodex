@@ -5,6 +5,7 @@ import { durableBunChildEnv, durableBunPath } from "../lib/bun-runtime";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { isDesktopSupervised } from "../lib/system-restart-contract";
 import { withLoginShellPath } from "./login-shell-path";
+import { readServiceBackend } from "../service/state";
 import {
   WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER,
   isWindowsSchtasksCreateAccessDenied,
@@ -126,9 +127,12 @@ export function resetStartupInstallStateForTests(): void {
 export function startupInstallArgv(
   action: StartupInstallAction,
   options?: { repair?: boolean },
+  installedBackend = readServiceBackend,
 ): string[] {
   if (action === "install-service") {
-    return options?.repair ? ["service", "repair"] : ["service", "install"];
+    if (options?.repair) return ["service", "repair"];
+    return process.platform === "win32" && installedBackend() === "scheduler"
+      ? ["service", "install", "--allow-uac"] : ["service", "install"];
   }
   return ["codex-shim", "install"];
 }

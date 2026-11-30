@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
 import {
   clearReasoningReplayCacheForTests, commitReasoningReplayServingIdentity,
   getReasoningReplayOpaqueBlobRejection, nativeReasoningTag,
@@ -13,7 +14,7 @@ import { resetThoughtSignatureReplayForTests } from "../../src/responses/thought
 import { bindRouteReasoningReplayScope, mandatoryResponsesReasoningReplayUnavailable,
   nativeReasoningOwnerForRoute } from "../../src/server/responses/core-replay";
 import { handleResponses } from "../../src/server/responses/core";
-import { resolveResponsesApiAuth } from "../../src/server/auth-cors";
+import { resolveContextPrincipal, resolveResponsesApiAuth } from "../../src/server/auth-cors";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -149,4 +150,46 @@ test("HTTP handler keeps recovery memoization for the admitted principal only", 
   }
   // Same-principal and same-keyless follow-ups strip preflight; each new namespace first recovers once.
   expect(sent).toEqual([true, false, false, true, false, true, false, false]);
+});
+
+test("threadless Responses turns give StepCode the authenticated principal even without replay scope", async () => {
+  releaseSpend = acquireOwnedSpendHome();
+  const key = "synthetic-step-caller";
+  const config: OcxConfig = {
+    port: 0, hostname: "127.0.0.1", defaultProvider: "step",
+    apiKeys: [{ id: "caller", name: "caller", key, createdAt: "2026-01-01" }],
+    providers: { step: { adapter: "step-cli", baseUrl: "https://step.example.test", authMode: "key",
+      apiKey: "synthetic-step-provider", models: ["step-5-preview"] } },
+  };
+  const received: Array<string | undefined> = [];
+  const registry = ADAPTER_REGISTRY["step-cli"];
+  const create = registry.create;
+  const override = spyOn(registry, "create").mockImplementation((...args) => ({
+    ...create(...args),
+    async runTurn(parsed, _incoming, emit) {
+      expect(parsed._reasoningReplayScope).toBeUndefined();
+      received.push(parsed._admissionPrincipalId);
+      emit({ type: "text_delta", text: "step fixture" });
+      emit({ type: "done" });
+    },
+  }));
+  try {
+    for (const authenticated of [true, false]) {
+      const req = new Request("http://localhost/v1/responses", { method: "POST", headers: {
+        "content-type": "application/json", "x-opencodex-client-principal-id": "client-claimed",
+        ...(authenticated ? { "x-opencodex-api-key": key } : {}),
+      }, body: JSON.stringify({ model: "step/step-5-preview", input: "hello", store: false, stream: false,
+        _admissionPrincipalId: "client-claimed", replayPrincipal: { clientPrincipalId: "client-claimed" },
+      }) });
+      const admission = resolveResponsesApiAuth(req, config);
+      expect(admission?.kind).toBe("loopback");
+      const expected = resolveContextPrincipal(req, config, admission!);
+      if (authenticated) expect(expected).toBeDefined();
+      else expect(expected).toBeUndefined();
+      const response = await handleResponses(req, config, { model: "", provider: "" }, { admission: admission! });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("step fixture");
+      expect(received.pop()).toBe(expected);
+    }
+  } finally { override.mockRestore(); }
 });

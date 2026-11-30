@@ -134,6 +134,8 @@ Desktop before updating the CLI install. Service stop and uninstall remain avail
 latch in `src/update/index.ts` and `src/update/restart-ownership.ts`, the update-restart
 surface in `src/cli/update-restart.ts`, and stop guidance in
 `src/cli/desktop-runtime-guidance.ts`.
+After the supervision guard admits a Scheduler install, its checked stop can use the
+[install proof budget](windows-checked-stop.md) while preparing the service.
 These decisions follow [runtime ownership](../runtime.md#background-service-runtime-ownership).
 
 Update recovery computes the Node install argv (including its backend read) and

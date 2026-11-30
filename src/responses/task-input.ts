@@ -40,16 +40,21 @@ function hasPairingKey(item: Record<string, unknown>): boolean {
   return true;
 }
 
-/** Recognize Codex external task input without repairing ordinary orphaned tool results. */
-export function externalTaskInputContent(item: unknown): string | OcxContentPart[] | undefined {
+/** Recognize Codex external task input and keep its original wire blocks. */
+export function externalTaskInputOutput(item: unknown): string | TaskInputBlock[] | undefined {
   if (!isObj(item) || item.type !== "function_call_output" || hasPairingKey(item)) return undefined;
   if (!nonBlank(item.id) || !nonBlank(item.name) || !nonBlank(item.namespace)) return undefined;
   const output = item.output;
   if (typeof output === "string") return nonBlank(output) ? output : undefined;
+  // The general converter drops unknown blocks. Reject a partial delivery before converting it.
   if (!Array.isArray(output) || output.length === 0 || !output.every(supportedBlock)) return undefined;
   if (!output.some(block => block.type === "input_image" || nonBlank(block.text))) return undefined;
-  // Validate the entire array first: the general converter intentionally drops unknown
-  // blocks, while a partial external task would silently lose the caller's input.
+  return output;
+}
+
+export function externalTaskInputContent(item: unknown): string | OcxContentPart[] | undefined {
+  const output = externalTaskInputOutput(item);
+  if (!Array.isArray(output)) return output;
   return inputContentParts(output.map(block =>
     block.type === "output_text" ? { ...block, type: "input_text" } : block,
   ));
@@ -64,8 +69,8 @@ export function externalTaskInputContent(item: unknown): string | OcxContentPart
  * result. Recognition is shared with the parser so both paths agree on what is task input.
  */
 export function externalTaskInputResponsesContent(item: unknown): Record<string, unknown>[] | undefined {
-  if (externalTaskInputContent(item) === undefined) return undefined;
-  const output = (item as { output: string | TaskInputBlock[] }).output;
+  const output = externalTaskInputOutput(item);
+  if (output === undefined) return undefined;
   if (typeof output === "string") return [{ type: "input_text", text: output }];
   return output.map(block => block.type === "input_image"
     ? { type: "input_image", image_url: block.image_url, ...(block.detail ? { detail: block.detail === "original" ? "high" : block.detail } : {}) }

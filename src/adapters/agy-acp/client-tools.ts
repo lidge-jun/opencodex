@@ -3,8 +3,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
+import { jsonUtf8Bytes } from "../../lib/json-byte-size";
+import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../lib/translator-budget";
 import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_TOOL_PREFIX, CODEBUDDY_MCP_SERVER_NAME } from "../codebuddy/tool-bridge";
 import { codeBuddyMcpInvocation } from "../coding-agent/turn";
+
+const TOOL_ARGUMENT_SHAPE = { maxDepth: 64, maxNodes: 10_000 };
 
 // Adapt the capture-only MCP transport from OpenCodex PR 8776. The client
 // executes the resulting structured call with its regular sandbox and approvals.
@@ -32,6 +36,7 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
     const args = { ...input } as Record<string, unknown>;
     const props = tool.schema.properties;
     if (!(props && typeof props === "object" && Object.hasOwn(props, "toolSummary"))) delete args.toolSummary;
+    jsonUtf8Bytes(args, TRANSLATOR_MAX_CALL_ARGUMENT_BYTES, TOOL_ARGUMENT_SHAPE);
     // Each ACP session may number calls starting at one. Responses ids must be unique across sessions.
     return { id: call.toolCallId, events: [
       { type: "tool_call_start", id: "call_" + randomUUID(), name: tool.wire },

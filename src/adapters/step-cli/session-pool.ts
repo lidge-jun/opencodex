@@ -1,6 +1,13 @@
 import { StepCliSession, StepSessionError, type StepSessionDeps, type StepSessionEvent, type StepSessionHandlers, type StepSessionOptions } from "./session";
 
 const MAX_SESSIONS_PER_HOME = 8;
+const MAX_SESSIONS_PER_PRINCIPAL = 4;
+
+interface OpenOptions {
+  existingOnly: boolean;
+  /** Opaque admission identity. Unidentified callers share a capacity budget only. */
+  principalId?: string;
+}
 
 /** Conversation identity the client echoes back through `providerState`. */
 export interface StepConversationRef {
@@ -54,7 +61,7 @@ interface PoolEntry {
 export interface StepConversationHost {
   get(ref: StepConversationRef | undefined): StepConversationSession | undefined;
   open(ref: StepConversationRef): Promise<StepConversationSession>;
-  open(ref: StepConversationRef, options: { existingOnly: boolean }): Promise<StepConversationSession | undefined>;
+  open(ref: StepConversationRef, options: OpenOptions): Promise<StepConversationSession | undefined>;
   nextRef(): StepConversationRef;
   rememberHeldTool(ref: StepConversationRef, held: StepHeldTool): void;
   takeHeldTool(ref: StepConversationRef): StepHeldTool | undefined;
@@ -79,7 +86,7 @@ export class StepSessionPool implements StepConversationHost {
    */
   readonly #opening = new Map<string, Promise<StepCliSession>>();
   /** Track ownership from construction through confirmed cleanup, even for an in-flight open. */
-  readonly #sessions = new Set<StepCliSession>();
+  readonly #sessions = new Map<StepCliSession, string | undefined>();
   readonly #options: StepSessionPoolOptions;
   readonly #deps: StepSessionDeps;
   readonly #handlers: StepSessionHandlers;
@@ -109,8 +116,8 @@ export class StepSessionPool implements StepConversationHost {
 
   /** Open a session for a conversation, coalescing concurrent opens of the same handle. */
   async open(ref: StepConversationRef): Promise<StepCliSession>;
-  async open(ref: StepConversationRef, options: { existingOnly: boolean }): Promise<StepCliSession | undefined>;
-  async open(ref: StepConversationRef, options?: { existingOnly: boolean }): Promise<StepCliSession | undefined> {
+  async open(ref: StepConversationRef, options: OpenOptions): Promise<StepCliSession | undefined>;
+  async open(ref: StepConversationRef, options?: OpenOptions): Promise<StepCliSession | undefined> {
     if (this.#closing) throw new StepSessionError("StepCode session pool is closing.");
     const existing = this.get(ref);
     if (existing) return existing;
@@ -127,9 +134,24 @@ export class StepSessionPool implements StepConversationHost {
     }
     // A tool result may join an opening session and wait for its turn, but cannot start a conversation.
     if (options?.existingOnly) return undefined;
+    const principal = options?.principalId;
+    // The per-caller share only applies under contention: a lone caller (the keyless loopback
+    // default puts every request in one anonymous bucket) keeps the whole home pool.
+    let ownedCount = 0;
+    let contended = false;
+    for (const owner of this.#sessions.values()) {
+      if (owner === principal) ownedCount++;
+      else contended = true;
+    }
+    if (contended && ownedCount >= MAX_SESSIONS_PER_PRINCIPAL) {
+      throw new StepSessionError(
+        `This StepCode caller already owns ${MAX_SESSIONS_PER_PRINCIPAL} sessions while another caller holds the pool. Retry when one closes.`,
+        "step_cli_pool_full",
+      );
+    }
     const opening = (async () => {
       const session = await StepCliSession.open(this.#options.buildOptions(), this.#handlers, this.#deps, owned => {
-        this.#sessions.add(owned);
+        this.#sessions.set(owned, principal);
         owned.onExit(() => this.#sessions.delete(owned));
       });
       if (this.#closing) {
@@ -206,7 +228,7 @@ export class StepSessionPool implements StepConversationHost {
   closeAll(deadlineMs?: number): Promise<void> {
     this.#closing = true;
     if (deadlineMs !== undefined) {
-      for (const session of this.#sessions) session.closeBy(deadlineMs);
+      for (const session of this.#sessions.keys()) session.closeBy(deadlineMs);
     }
     if (this.#closePromise) return this.#closePromise;
     this.#stopSweep();
@@ -217,7 +239,7 @@ export class StepSessionPool implements StepConversationHost {
       // An open owns its child until it returns. Its closing branch reaps that child before
       // resolving, so shutdown cannot finish while a late open can still publish a session.
       const opened = await Promise.allSettled(opening);
-      const cleanup = await Promise.allSettled([...this.#sessions].map(session => session.close()));
+      const cleanup = await Promise.allSettled([...this.#sessions.keys()].map(session => session.close()));
       const failure = [...closed, ...opened, ...cleanup].find(result => result.status === "rejected");
       if (failure?.status === "rejected") throw failure.reason;
     })();
@@ -226,7 +248,7 @@ export class StepSessionPool implements StepConversationHost {
 
   forceShutdown(): void {
     let failed = false;
-    for (const session of this.#sessions) {
+    for (const session of this.#sessions.keys()) {
       try { session.forceShutdown(); }
       catch { failed = true; }
     }

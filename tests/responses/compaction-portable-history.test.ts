@@ -1,5 +1,6 @@
 /** Offline wire contracts for #7816; no model task-selection claim. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { CHECKPOINT_CONTINUATION_NOTE, COMPACT_PROMPT, SUMMARY_PREFIX, decodeCompactionSummary, encodeCompactionSummary } from "../../src/responses/compaction";
 import { frameCompactionHistory, HISTORICAL_REQUEST_END, HISTORICAL_REQUEST_START } from "../../src/responses/compaction-history-framing";
@@ -98,6 +99,88 @@ describe("default portable compaction and replacement replay (#7816)", () => {
       }
     });
   }
+});
+
+describe("retained external task input", () => {
+  const old = { ...envelope, output: "<codex_delegation>Review alpha.txt.</codex_delegation>" };
+  const fresh = { ...envelope, id: "fco_new", output: "<codex_delegation>Review gamma.txt.</codex_delegation>" };
+  const call = { type: "function_call", name: old.name, call_id: "call_paired", arguments: "{}" };
+  const result = { ...old, id: "fco_paired", call_id: call.call_id };
+  const checkpoint = { type: "compaction", encrypted_content: encodeCompactionSummary("Alpha is complete. Continue with beta.txt.") };
+  const input = [old, call, result, checkpoint, fresh];
+  const historical = [HISTORICAL_REQUEST_START, old.output, HISTORICAL_REQUEST_END].join("\n");
+
+  test("the translated parser marks only the delivery before the checkpoint", () => {
+    const body = { model: "m", input };
+    const canonical = structuredClone(body);
+    const parsed = parseRequest(body);
+    expect(parsed.context.messages.map(message => message.role)).toEqual(["user", "assistant", "toolResult", "user", "user"]);
+    expect(parsed.context.messages[0]?.content).toBe(historical);
+    expect(parsed.context.messages[2]).toMatchObject({ toolCallId: call.call_id, content: old.output });
+    expect(parsed.context.messages[4]?.content).toBe(fresh.output);
+    expect(parsed._rawBody).toBe(body);
+    expect(body).toEqual(canonical);
+    const framed = frameCompactionHistory(body);
+    expect(frameCompactionHistory(framed)).toBe(framed);
+  });
+
+  test("Chat sends the old and fresh deliveries as distinct user messages", async () => {
+    const chat = createOpenAIChatAdapter({ ...keyProviderConfig().providers.gw!, adapter: "openai-chat" });
+    const request = await withTestTranslatorBudget(chat).buildRequest(parseRequest({ model: "m", input }));
+    const { messages } = JSON.parse(request.body);
+    expect(messages).toContainEqual({ role: "user", content: historical });
+    expect(messages.at(-1)).toEqual({ role: "user", content: fresh.output });
+  });
+
+  for (const statelessResponses of [false, true]) {
+    test(`routed Responses frames only the old delivery (stateless=${statelessResponses})`, () => {
+      const outbound = wire(input, keyProviderConfig({ statelessResponses }).providers.gw!);
+      expect(outbound.input[0]).toEqual(user(historical));
+      expect(outbound.input[2]).toMatchObject({ type: "function_call_output", call_id: call.call_id, output: old.output });
+      expect(outbound.input.at(-1)).toEqual(user(fresh.output));
+    });
+  }
+
+  test("framing preserves original blocks and metadata, including a literal opening marker", () => {
+    const blocks = [
+      { type: "input_text", text: HISTORICAL_REQUEST_START },
+      { type: "input_image", image_url: "https://example.invalid/item.png", detail: "original" },
+      { type: "output_text", text: "  Caption\r\n", annotations: [] },
+    ];
+    const delivery = { ...old, output: blocks, internal_chat_message_metadata_passthrough: { retain_across_windows: true } };
+    const body = { input: [delivery, checkpoint] as const };
+    const framed = frameCompactionHistory(body);
+    expect(framed.input[0].output).toEqual([
+      { type: "input_text", text: HISTORICAL_REQUEST_START }, ...blocks, { type: "input_text", text: HISTORICAL_REQUEST_END },
+    ]);
+    blocks.forEach((block, i) => expect(framed.input[0].output[i + 1]).toBe(block));
+    expect(framed.input[0].internal_chat_message_metadata_passthrough).toBe(delivery.internal_chat_message_metadata_passthrough);
+    expect(delivery.output).toHaveLength(3);
+    expect(frameCompactionHistory(framed)).toBe(framed);
+  });
+
+  test("a nonempty raw call_id or an incomplete envelope stays outside task framing", () => {
+    const body = { input: [result, { ...old, call_id: "   " }, { ...old, namespace: "" }, checkpoint] };
+    expect(frameCompactionHistory(body)).toBe(body);
+  });
+
+  test("native forwarding and local summarization keep the original delivery", () => {
+    const native = { ...keyProviderConfig().providers.gw!, baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" as const };
+    expect(wire(input, native).input[0]).toEqual(user(old.output));
+    const localSummary = wire([...input, user(COMPACT_PROMPT)], keyProviderConfig({ statelessResponses: true }).providers.gw!);
+    expect(localSummary.input[0]).toEqual(user(old.output));
+  });
+
+  test("ordinary orphan output keeps each gateway's existing framing beside a retained delivery", () => {
+    const orphan = { type: "function_call_output", output: "file list" };
+    const item = user("[tool output for unknown call]\nfile list");
+    for (const statelessResponses of [false, true]) {
+      const outbound = wire([orphan, old, checkpoint], keyProviderConfig({ statelessResponses }).providers.gw!);
+      expect(outbound.input[0]).toEqual(statelessResponses ? { ...item, content: [
+        { type: "input_text", text: HISTORICAL_REQUEST_START }, ...item.content, { type: "input_text", text: HISTORICAL_REQUEST_END },
+      ] } : item);
+    }
+  });
 });
 
 describe("portable checkpoint framing boundaries", () => {
