@@ -466,6 +466,7 @@ export function removeWindowsSchedulerRegistrationStage(xmlPath: string): void {
 }
 
 export interface FreshWindowsSchedulerRegistrationDeps {
+  allowUac?: boolean;
   create?: (args: string[]) => void;
   elevate?: (
     taskName: string,
@@ -476,7 +477,7 @@ export interface FreshWindowsSchedulerRegistrationDeps {
   probe?: () => WindowsSchedulerTaskProbe;
   queryXml?: () => string;
   readExistingXml?: () => string;
-  rollback?: () => Promise<string | null>;
+  rollback?: typeof rollbackWindowsSchedulerTaskOwnedByAttempt;
 }
 
 export async function registerFreshWindowsSchedulerTask(
@@ -486,6 +487,7 @@ export async function registerFreshWindowsSchedulerTask(
   expectedExistingXml?: string,
 ): Promise<void> {
   const replace = expectedExistingXml !== undefined;
+  const allowUac = deps.allowUac === true;
   const readExistingXml = deps.readExistingXml ?? statusWindowsXml;
   const assertReplacementPrecondition = (): void => {
     if (!replace) return;
@@ -524,6 +526,13 @@ export async function registerFreshWindowsSchedulerTask(
     ) {
       throw error;
     }
+    if (!allowUac) {
+      throw new Error(
+        "Windows denied access to create the Task Scheduler task. "
+        + "With an operator present, run 'ocx service install --scheduler --allow-uac' to approve the UAC prompt, "
+        + "or run 'ocx service install --scheduler' from an already elevated terminal.",
+      );
+    }
     // Register from the captured XML string inside the elevated process. Another
     // same-user process can mutate its own temp files, so the captured bytes are staged
     // privately and the elevated script verifies their digest before registering them.
@@ -545,7 +554,7 @@ export async function registerFreshWindowsSchedulerTask(
     await elevate(TASK, expectedXml, replace, expectedExistingXml);
   }
 
-  const rollbackTask = deps.rollback ?? (() => rollbackWindowsSchedulerTaskOwnedByAttempt(attemptNonce, TASK));
+  const rollbackTask = () => (deps.rollback ?? rollbackWindowsSchedulerTaskOwnedByAttempt)(attemptNonce, TASK, { allowUac });
   const probe = (deps.probe ?? (() => probeWindowsSchedulerTask(TASK)))();
   if (probe.status === "absent") {
     throw new Error("Task Scheduler reported success, but the new registration is absent; no service cleanup was started.");
@@ -681,7 +690,7 @@ export async function reregisterWindowsSchedulerTask(
 ): Promise<void> {
   const stagedXml = stageWindowsSchedulerRegistrationXml(attemptNonce);
   try {
-    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, {}, expectedExistingXml);
+    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac: true }, expectedExistingXml);
   } finally {
     removeWindowsSchedulerRegistrationStage(stagedXml);
   }

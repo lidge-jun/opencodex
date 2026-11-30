@@ -464,19 +464,19 @@ OpenCodex proxy erişilebilirliğinden ayrı olarak bildirir. Yerelleştirilmiş
 `schtasks` tablosunu yazdırmaz, bu nedenle özet Windows kod sayfaları arasında
 okunabilir kalır.
 
-Windows'ta Görev Zamanlayıcı girdisini oluşturmak yükseltme gerektirir. Tanınan
+Windows Görev Zamanlayıcı ile yeni bir kurulumda CLI önce görevi mevcut izinlerle kaydetmeyi dener. Erişim reddedilirse yönetici olarak açılmış PowerShell'de `ocx service install --scheduler` komutunu çalıştırın veya `ocx service install --scheduler --allow-uac` ile Windows'un yükseltme onayı istemesine izin verin. Seçenek belirtilmezse kayıt sırasında veya başarısız bir kurulumun temizliği sırasında UAC istemi açılmaz. Görevin kayıtlı kalmış olabileceği durumda CLI bunu bildirir. Bu seçenek yalnızca Görev Zamanlayıcı için açıkça verilen `service install` komutuyla kullanılabilir. Yükseltme onay gerektirir ve kurulum yine de başarısız olabilir.
+
+Tanınan
 yerelleştirilmiş erişim reddedildi metni mevcut rehberlik yolunu korur. Bu metin
 okunamıyorsa geri dönüş `/create /tn opencodex-proxy /xml <bos-olmayan-yol> /f`
 sahip olunan komut şeklini, durum 1'i ve onaylanmış yükseltilmemiş bir belirteci
 gerektirir; kontrol panelinin Başlangıç Güvenliği eylemi daha sonra UAC'yi
 otomatik olarak isteyebilir. Bu geri dönüş belirteç durumunu belirleyemezse
 orijinal zamanlayıcı hatasını korur. Yabancı görevler ve işlemler asla otomatik
-yükseltme işaretçisini yayamaz. Kontrol paneli UAC istemini onaylayın veya
-yükseltilmiş bir PowerShell penceresinde `ocx service install`'ı yeniden
-çalıştırın.
+yükseltme işaretçisini yayamaz.
 
-OpenCodex zamanlayıcı görevinin kesinlikle bulunmadığı yeni bir kurulum için UAC
-onayı artık yükleyici mevcut herhangi bir proxy'yi durdurmadan önce gerçekleşir.
+OpenCodex görevinin bulunmadığı doğrulandığında, mevcut proxy durdurulmadan önce
+görev kaydedilir ve gerekirse UAC onayı alınır.
 Görev çalıştırılmadan kaydedilir; yalnızca kayıt başarılı olduktan sonra
 OpenCodex eski dinleyiciyi durdurur, servis varlıklarını yayınlar ve zamanlanmış
 görevi başlatır. Bu nedenle UAC'yi iptal etmek veya reddetmek çalışan proxy'yi

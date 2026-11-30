@@ -591,9 +591,13 @@ export const OBSERVE_SYSTEM_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["service", "install"], summary: "Install the local background service.",
-    usage: "ocx service install [--native|--scheduler]",
+    usage: "ocx service install [--native|--scheduler] [--allow-uac]",
     routes: [],
-    flags: [{"name": "--native", "value": "boolean", "summary": "Windows WinSW backend; exclusive with --scheduler."}, {"name": "--scheduler", "value": "boolean", "summary": "Scheduled backend; exclusive with --native."}],
+    flags: [
+      { name: "--native", value: "boolean", summary: "Windows WinSW backend; exclusive with --scheduler." },
+      { name: "--scheduler", value: "boolean", summary: "Scheduled backend; exclusive with --native." },
+      { name: "--allow-uac", value: "boolean", summary: "Allow Windows to prompt for elevation during a fresh Task Scheduler install or its cleanup. Requires explicit install and is incompatible with --native." },
+    ],
     mutates: true, json: "none",
     details: ["Local OS service manager: macOS launchd, Linux systemd, Windows Task Scheduler or WinSW. No management API or JSON mode.", "Backend options apply only to install; other verbs use the installed backend."],
   },

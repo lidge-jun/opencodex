@@ -22,6 +22,7 @@ import {
   toWindowsSchtasksError,
   windowsCmdQuote,
 } from "../../src/lib/windows-elevation";
+import { buildWindowsSchtasksCreateArgsForXml } from "../../src/service/windows-taskxml";
 
 describe("windows elevation helpers", () => {
   test("detects English and German access-denied text", () => {
@@ -120,6 +121,59 @@ describe("windows elevation helpers", () => {
       expect(structured.machineMarker).toBe(WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER);
     } finally {
       setWindowsElevationProbeForTests(null);
+    }
+  });
+
+  test("fresh XML registration recognizes explicit child denial without emitting the legacy dashboard marker", () => {
+    const args = buildWindowsSchtasksCreateArgsForXml("staged task.xml", false);
+    for (const result of [
+      { status: 1, stderr: Buffer.from("ERROR: Access is denied.") },
+      { status: 1, stdout: "FEHLER: Zugriff verweigert" },
+      { status: 5, stderr: "" },
+    ]) {
+      const failure = Object.assign(new Error("Command failed"), result);
+      const error = toWindowsSchtasksError(failure, args);
+      expect(error.operation).toBe("create");
+      expect(error.reason).toBe("access-denied");
+      expect(error.machineMarker).toBeNull();
+      expect(isWindowsSchtasksCreateAccessDenied(error.message)).toBe(false);
+    }
+  });
+
+  test("fresh create exit 1, collision and unstructured errors cannot request elevation", () => {
+    const args = buildWindowsSchtasksCreateArgsForXml("C:\\Access Denied\\staged.xml", false);
+    setWindowsElevationProbeForTests(() => false);
+    try {
+      for (const failure of [
+        Object.assign(new Error(`Command failed: schtasks ${args.join(" ")}`), { status: 1, stderr: "" }),
+        Object.assign(new Error("Command failed"), { status: 1, stderr: "The specified task already exists." }),
+        new Error("Access is denied."),
+        "Access is denied.",
+      ]) {
+        const error = toWindowsSchtasksError(failure, args);
+        expect(error.reason).toBe("other");
+        expect(error.machineMarker).toBeNull();
+        expect(isWindowsSchtasksCreateAccessDenied(error.message)).toBe(false);
+      }
+    } finally {
+      setWindowsElevationProbeForTests(null);
+    }
+  });
+
+  test("only the local owned XML-create shape accepts a child denial", () => {
+    const args = buildWindowsSchtasksCreateArgsForXml("task.xml", false);
+    const denied = Object.assign(new Error("Command failed"), { status: 1, stderr: "Access is denied." });
+    for (const unrelated of [
+      args.with(2, "someone-elses-task"),
+      args.with(4, ""),
+      args.with(4, "/f"),
+      [...args, "/s", "remote-host"],
+      [...args, "/f", "/s", "remote-host"],
+    ]) {
+      const error = toWindowsSchtasksError(denied, unrelated);
+      expect(error.reason).toBe("other");
+      expect(error.machineMarker).toBeNull();
+      expect(isWindowsSchtasksCreateAccessDenied(error.message)).toBe(false);
     }
   });
 

@@ -388,8 +388,10 @@ async function elevateSchtasks(args: string[]): Promise<void> {
 }
 
 export interface WindowsSchedulerRollbackDeps {
+  allowUac?: boolean;
   queryXml?: () => string;
-  deleteTask?: () => Promise<void>;
+  deleteTask?: (args: string[]) => void | Promise<void>;
+  elevateDeleteTask?: (args: string[]) => Promise<void>;
   probe?: () => WindowsSchedulerTaskProbe;
 }
 
@@ -412,18 +414,22 @@ export async function rollbackWindowsSchedulerTaskOwnedByAttempt(
     return `Task Scheduler task ${taskName} ownership could not be proven because its attempt nonce does not match. Residual scheduler state: task ${taskName} remains registered; no rollback deletion was attempted.`;
   }
 
+  let deletionFailure = "";
   try {
-    await (deps.deleteTask ?? (() => elevateSchtasks(["/delete", "/tn", taskName, "/f"])))();
+    const deleteTask = deps.allowUac === true
+      ? (deps.elevateDeleteTask ?? elevateSchtasks)
+      : (deps.deleteTask ?? schtasks);
+    await deleteTask(["/delete", "/tn", taskName, "/f"]);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return `Rollback deletion failed: ${detail}. Residual scheduler state: task ${taskName} may remain registered.`;
+    deletionFailure = `Rollback deletion failed: ${detail}. `;
   }
   const probe = (deps.probe ?? (() => resolveWindowsSchedulerTaskProbe(taskName)))();
   if (probe.status === "absent") return null;
   if (probe.status === "unknown") {
-    return `Task Scheduler task ${taskName} presence could not be verified after rollback: ${probe.detail}. Residual scheduler state: task presence is unknown.`;
+    return `${deletionFailure}Task Scheduler task ${taskName} presence could not be verified after rollback: ${probe.detail}. Residual scheduler state: task presence is unknown.`;
   }
-  return `Residual scheduler state: task ${taskName} is still present after rollback.`;
+  return `${deletionFailure}Residual scheduler state: task ${taskName} is still present after rollback.`;
 }
 
 // Legacy dashboard finalization creates and runs in one elevated child, whose protocol
