@@ -467,7 +467,7 @@ export function removeWindowsSchedulerRegistrationStage(xmlPath: string): void {
 
 export interface FreshWindowsSchedulerRegistrationDeps {
   allowUac?: boolean;
-  create?: (args: string[]) => void;
+  create?: (args: string[], options: { freshRegistration: boolean }) => void;
   elevate?: (
     taskName: string,
     xml: string,
@@ -517,7 +517,7 @@ export async function registerFreshWindowsSchedulerTask(
     throw new Error("The staged Task Scheduler registration failed OpenCodex ownership or shape validation.");
   }
   try {
-    (deps.create ?? schtasks)(args);
+    (deps.create ?? schtasks)(args, { freshRegistration: !replace });
   } catch (error) {
     if (
       !(error instanceof WindowsSchtasksError)

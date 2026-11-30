@@ -2059,7 +2059,7 @@ describe("service lifecycle cleanup ordering", () => {
       },
       register: (path, nonce, policy) => registerFreshWindowsSchedulerTask(path, nonce, {
         ...policy,
-        create: args => schtasks(args, { run: () => {
+        create: (args, options) => schtasks(args, { ...options, run: () => {
           calls.push("create");
           throw Object.assign(new Error("scheduler command failed"), { status: 1, stderr: Buffer.from("ERROR: Access is denied.") });
         } }),

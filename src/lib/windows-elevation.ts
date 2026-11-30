@@ -365,16 +365,7 @@ function ownedSchedulerCreateMode(args: string[]): "fresh" | "replace" | null {
 }
 
 function isWindowsSchtasksAccessDeniedError(error: unknown, args: string[], taskPresent = false): boolean {
-  const createMode = ownedSchedulerCreateMode(args);
-  if (createMode === "fresh") {
-    // A non-forced create can exit 1 on a name collision. Only accept positive
-    // denial evidence from the child, never its echoed command or XML pathname.
-    if (!(error instanceof Error)) return false;
-    const child = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
-    return schedulerExitStatus(child) === 5
-      || [child.stderr, child.stdout].some(output => output && windowsAccessDeniedText(String(output)));
-  }
-  if (createMode === "replace") {
+  if (ownedSchedulerCreateMode(args) === "replace") {
     return isWindowsAccessDeniedError(error)
       || (schedulerExitStatus(error) === 1 && isCurrentWindowsProcessElevated() === false);
   }
@@ -418,9 +409,8 @@ export class WindowsElevationError extends Error {
 /** Replace raw schtasks access-denied output with dashboard-friendly guidance. */
 export function formatWindowsSchtasksError(error: unknown, args: string[], taskPresent = false): string {
   const operation = schtasksOperationFromArgs(args);
-  const fresh = ownedSchedulerCreateMode(args) === "fresh";
   const classifiedAccessDenied = isWindowsSchtasksAccessDeniedError(error, args, taskPresent);
-  const accessDenied = classifiedAccessDenied || (!fresh && isWindowsAccessDeniedError(error));
+  const accessDenied = classifiedAccessDenied || isWindowsAccessDeniedError(error);
   const argsText = args.map(arg => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ");
   if (!accessDenied) {
     // Keep the already-stopped contract, but never echo execFileSync's message: it
@@ -440,9 +430,6 @@ export function formatWindowsSchtasksError(error: unknown, args: string[], taskP
     return "Windows access denied while running Task Scheduler. "
       + `Run this command from an elevated terminal (Run as administrator): schtasks ${argsText}`;
   }
-  if (fresh) {
-    return "Windows denied access to create the Task Scheduler task.";
-  }
   const guidance = [
     "Windows access denied while running Task Scheduler.",
     `Command: schtasks ${argsText}`,
@@ -460,8 +447,21 @@ export function toWindowsSchtasksError(error: unknown, args: string[], taskPrese
   const reason: WindowsSchtasksFailureReason = isWindowsSchtasksAccessDeniedError(error, args, taskPresent)
     ? "access-denied"
     : "other";
-  const message = formatWindowsSchtasksError(error, args, taskPresent);
-  return new WindowsSchtasksError(operation, reason, message, ownedSchedulerCreateMode(args) === "fresh" ? null : undefined);
+  return new WindowsSchtasksError(operation, reason, formatWindowsSchtasksError(error, args, taskPresent));
+}
+
+/** The fresh-install transaction handles a proven denial itself, before destructive preparation. */
+export function toFreshWindowsSchedulerCreateError(error: unknown, args: string[]): WindowsSchtasksError {
+  if (error instanceof Error && !(error instanceof WindowsSchtasksError) && ownedSchedulerCreateMode(args) === "fresh") {
+    // A non-forced create can exit 1 on a name collision. Require a denial from
+    // the child rather than its command line (the XML path can contain arbitrary text).
+    const child = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
+    if (schedulerExitStatus(child) === 5
+      || [child.stderr, child.stdout].some(output => output && windowsAccessDeniedText(String(output)))) {
+      return new WindowsSchtasksError("create", "access-denied", "Windows denied access to create the Task Scheduler task.", null);
+    }
+  }
+  return toWindowsSchtasksError(error, args);
 }
 
 /**

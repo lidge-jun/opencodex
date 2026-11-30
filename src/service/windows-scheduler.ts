@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { findLiveProxy } from "../server/proxy-liveness";
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { ELEVATION_REQUEST_TIMEOUT_MS, OCX_ELEVATED_PROTOCOL_FAILED, raceWithTimeout, resolveTrustedWindowsSchtasksExe, startElevatedSchtasksCreateAndRun, runWindowsElevated, toWindowsSchtasksError, WindowsElevationError, WindowsSchtasksError, type ElevatedSchedulerOutcome, type ElevatedSchtasksCreateAndRunExecution, type ElevatedSchtasksCreateAndRunResult } from "../lib/windows-elevation";
+import { ELEVATION_REQUEST_TIMEOUT_MS, OCX_ELEVATED_PROTOCOL_FAILED, raceWithTimeout, resolveTrustedWindowsSchtasksExe, startElevatedSchtasksCreateAndRun, runWindowsElevated, toFreshWindowsSchedulerCreateError, toWindowsSchtasksError, WindowsElevationError, WindowsSchtasksError, type ElevatedSchedulerOutcome, type ElevatedSchtasksCreateAndRunExecution, type ElevatedSchtasksCreateAndRunResult } from "../lib/windows-elevation";
 import { statusWinswRaw } from "../lib/winsw";
 import { decodeWindowsTextBytes, type WindowsTextDecodeOptions } from "../lib/windows-text";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
@@ -100,6 +100,7 @@ export function setQuerySchtasksForTests(next: ((args: string[]) => string) | nu
 export function schtasks(args: string[], control: (() => void) | {
   run?: (args: string[]) => string;
   probeTask?: () => WindowsSchedulerTaskProbe;
+  freshRegistration?: boolean;
 } = {}): string {
   const beforeMutation = typeof control === "function" ? control : undefined;
   const io = typeof control === "function" ? {} : control;
@@ -111,6 +112,7 @@ export function schtasks(args: string[], control: (() => void) | {
     if (refused) throw error;
     let taskPresent = false;
     const normalized = args.map(arg => arg.toLowerCase());
+    if (io.freshRegistration && normalized[0] === "/create") throw toFreshWindowsSchedulerCreateError(error, args);
     const taskIndex = normalized.indexOf("/tn");
     if (normalized[0] === "/delete" && taskIndex > 0 && normalized[taskIndex + 1] === TASK
       && error && typeof error === "object" && "status" in error && error.status === 1) {
