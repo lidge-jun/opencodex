@@ -570,6 +570,20 @@ describe("selfContainedResponsesBody", () => {
       input: [{ type: "image_generation_call", id: "ig1" }],
     })).toBe(false);
   });
+
+  test("accepts client-owned shell, computer and patch history", () => {
+    for (const type of [
+      "local_shell_call", "local_shell_call_output",
+      "shell_call", "shell_call_output",
+      "computer_call", "computer_call_output",
+      "apply_patch_call", "apply_patch_call_output",
+    ]) {
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        input: [...clientTurn.input, { type, call_id: "call_client" }],
+      })).toBe(true);
+    }
+  });
 });
 
 describe("selfContainedChatBody", () => {

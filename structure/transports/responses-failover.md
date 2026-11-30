@@ -77,7 +77,7 @@ one thing the table names but does not implement — the narrowly scoped operato
 The override is bounded on three axes at once. The provider opts in with
 `providers.<name>.retryOnReset`; the request must be one
 `src/server/responses/reset-replay.ts` can judge self-contained, meaning nothing stored, no
-server-side continuation state, complete input and only client-executed tools; and the whole
+server-side continuation state, complete input (including client-owned shell, computer and patch call/output pairs for same-origin reset replay; cross-provider compaction recovery still refuses those pairs) and only client-executed tools; and the whole
 logical request holds one replacement grant, whichever stage asks for it. The grant lives on the
 request's execution budget, so a combo child that derives its own scope draws on the same
 counter rather than holding a second. A replacement never widens a send budget: it still has to

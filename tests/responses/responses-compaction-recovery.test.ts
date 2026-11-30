@@ -519,6 +519,23 @@ describe("routed compaction emergency integration", () => {
     expect(urls).toEqual(["https://api.openai.com/v1/responses/compact"]);
     expect(calls).toHaveLength(0);
   });
+
+  test("client-owned shell, computer and patch history is not forwarded to another compaction provider", async () => {
+    for (const type of [
+      "local_shell_call", "local_shell_call_output",
+      "shell_call", "shell_call_output",
+      "computer_call", "computer_call_output",
+      "apply_patch_call", "apply_patch_call_output",
+    ]) {
+      calls = [];
+      const payload = body(false);
+      (payload.input as unknown[]).splice(2, 0, { type, call_id: "call_client" });
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      // Translated routes reject computer_call_output before dispatch; the other pairs reach the
+      // source model and must still not be forwarded to the cross-provider compaction fallback.
+      expect(calls.map(call => call.model)).toEqual(type === "computer_call_output" ? [] : ["swe-2"]);
+    }
+  });
 });
 
 
