@@ -2206,6 +2206,8 @@ export const fr: Record<TKey, string> = {
   "pws.orRouting.editorDefault": "Règle par défaut pour tous les modèles",
   "pws.orRouting.editorEdit": "Règle pour {model}",
   "pws.orRouting.editorNew": "Nouvelle règle",
+  "pws.orRouting.customRule": "À modifier dans config.json",
+  "pws.orRouting.customRuleHint": "Le panneau ne peut pas afficher cette règle sans la modifier. Modifiez-la dans config.json, ou supprimez-la ici.",
   "pws.pacingRuleRequired": "Activez le cadencement des requêtes seulement après avoir défini une limite de fournisseur ou un remplacement par modèle.",
   "pws.pacingCapInvalid": "Le nombre maximal de requêtes simultanées doit être un nombre entier supérieur ou égal à 1.",
   "pws.pacingValueInvalid": "Saisissez une valeur de cadencement valide : RPM 1/60–60 000, délai 1–3 600 000 ms, concurrence 1 ou plus.",

@@ -99,6 +99,30 @@ export function summarizeOpenRouterEndpoints(payload: unknown): OpenRouterEndpoi
   return summaries;
 }
 
+/**
+ * Settle with `work`, or reject as soon as `signal` aborts. The outbound helper resolves DNS before
+ * it hands the signal to fetch, so a stalled lookup would otherwise outlive the route's deadline. A
+ * response that arrives after the abort is cancelled.
+ */
+function untilAborted(work: Promise<Response>, signal: AbortSignal): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    work.then(
+      response => {
+        signal.removeEventListener("abort", abort);
+        if (signal.aborted) void response.body?.cancel().catch(() => {});
+        else resolve(response);
+      },
+      error => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      },
+    );
+  });
+}
+
 export async function handleOpenRouterEndpointsRoute(
   { req, url, config }: Pick<ManagementContext, "req" | "url" | "config">,
   deps: OpenRouterEndpointsDependencies = {},
@@ -117,10 +141,10 @@ export async function handleOpenRouterEndpointsRoute(
   const signal = AbortSignal.any([req.signal, deadline]);
   let response: Response;
   try {
-    response = await (deps.outboundGet ?? providerOutboundGet)(name, provider, target, {
+    response = await untilAborted((deps.outboundGet ?? providerOutboundGet)(name, provider, target, {
       headers: { accept: "application/json" },
       signal,
-    }, { isCanonicalUrl: (_name, requestUrl) => requestUrl === target });
+    }, { isCanonicalUrl: (_name, requestUrl) => requestUrl === target }), signal);
   } catch (error) {
     if (error instanceof ProviderOutboundPolicyError) {
       return jsonResponse({ error: "OpenRouter destination refused by policy", code: "destination_refused" }, 502);

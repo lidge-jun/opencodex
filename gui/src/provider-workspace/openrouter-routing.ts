@@ -34,6 +34,23 @@ export function draftToRouting(draft: OpenRouterRoutingDraft): OpenRouterProvide
   return { order: tags, allowFallbacks: draft.mode === "prefer" };
 }
 
+/**
+ * True when one of the three modes reproduces `preference` (a missing `allowFallbacks` is
+ * OpenRouter's default, true). Anything else, such as `order` together with `only` or fallbacks
+ * turned off without an order, would change on save, so the panel lists that rule read-only.
+ */
+export function isPanelRouting(preference: OpenRouterProviderRouting): boolean {
+  const order = preference.order ?? [];
+  const only = preference.only ?? [];
+  if (order.length > 0) return only.length === 0;
+  return only.length > 0 && preference.allowFallbacks !== false;
+}
+
+/** The stored preference as one line of JSON with spaces, so a long rule can wrap in its row. */
+export function routingAsText(preference: OpenRouterProviderRouting): string {
+  return JSON.stringify(preference, null, 1).replace(/\s*\n\s*/g, " ");
+}
+
 /** Move one tag by `delta` positions, clamped to the list. */
 export function moveTag(selected: readonly string[], tag: string, delta: -1 | 1): string[] {
   const from = selected.indexOf(tag);

@@ -3482,6 +3482,8 @@ export const ko: Record<TKey, string> = {
   "pws.orRouting.editorDefault": "모든 모델의 기본 규칙",
   "pws.orRouting.editorEdit": "{model} 규칙",
   "pws.orRouting.editorNew": "새 규칙",
+  "pws.orRouting.customRule": "config.json에서 편집",
+  "pws.orRouting.customRuleHint": "이 규칙은 패널에서 변경 없이 표시할 수 없습니다. config.json에서 편집하거나 여기에서 삭제하세요.",
   "pws.pacingRuleRequired": "프로바이더 제한이나 모델별 제한을 하나 이상 설정한 뒤 요청 속도 조절을 켜세요.",
   "pws.pacingCapInvalid": "최대 동시 요청 수는 1 이상의 정수여야 합니다.",
   "pws.pacingValueInvalid": "유효한 속도 제한 값을 입력하세요. RPM 1/60~60,000, 지연 1~3,600,000ms, 동시성 1 이상.",

@@ -39,8 +39,10 @@ import {
   cheapestPrices,
   draftToRouting,
   formatPerMillion,
+  isPanelRouting,
   moveTag,
   routedModelIds,
+  routingAsText,
   routingToDraft,
   shouldReorder,
   sortEndpoints,
@@ -178,7 +180,8 @@ export default function OpenRouterRoutingPanel({
 
   // The saved-row flash and the undo offer are transient by design.
   useEffect(() => {
-    if (!savedKey) return;
+    // The provider-wide rule's key is the empty string, so test for null rather than falsiness.
+    if (savedKey === null) return;
     const timer = setTimeout(() => setSavedKey(null), SAVED_FLASH_MS);
     return () => clearTimeout(timer);
   }, [savedKey]);
@@ -199,6 +202,7 @@ export default function OpenRouterRoutingPanel({
   }, [editor, rules]);
 
   const summary = (preference: OpenRouterProviderRouting): string => {
+    if (!isPanelRouting(preference)) return routingAsText(preference);
     const draft = routingToDraft(preference);
     return t(SUMMARY_LABELS[draft.mode], { list: draft.selected.join(" → ") });
   };
@@ -295,10 +299,30 @@ export default function OpenRouterRoutingPanel({
   async function undoRemove(): Promise<void> {
     if (!undo) return;
     const restore = undo;
+    const restored = await send(restore.patch);
+    if (!mounted.current) return;
+    // A failed restore keeps the offer, with a fresh window, so it can be retried.
+    if (!restored) {
+      setUndo({ ...restore });
+      return;
+    }
     setUndo(null);
-    if (!await send(restore.patch) || !mounted.current) return;
     setSavedKey(restore.key);
     setAnnouncement(t("pws.orRouting.restored"));
+  }
+
+  /**
+   * Edits made while a save is in flight would be dropped when that save closes the editor, so the
+   * editor ignores them until the save settles. A changed model also retires the endpoint list of
+   * the previous one, including a load still in flight.
+   */
+  function changeEditor(next: EditorState): void {
+    if (saving || !editor) return;
+    if (next.model.trim() !== editor.model.trim()) {
+      loadSeq.current += 1;
+      setLoad({ status: "idle" });
+    }
+    setEditor(next);
   }
 
   const reveal = revealProps(reduce);
@@ -315,8 +339,8 @@ export default function OpenRouterRoutingPanel({
       canSave={Boolean(onUpdateProvider)}
       locale={locale}
       reduce={reduce}
-      onChange={next => setEditor(next)}
-      onLoad={model => { void loadEndpoints(model); }}
+      onChange={changeEditor}
+      onLoad={model => { if (!saving) void loadEndpoints(model); }}
       onSort={setSort}
       onCancel={() => closeEditor(null)}
       onSave={() => { void saveRule(); }}
@@ -351,6 +375,7 @@ export default function OpenRouterRoutingPanel({
                           <RuleRow
                             rule={rule}
                             summary={summary(rule.preference)}
+                            editable={isPanelRouting(rule.preference)}
                             justSaved={savedKey === rule.key}
                             disabled={saving || !onUpdateProvider || editor !== null}
                             reduce={reduce}
@@ -386,9 +411,11 @@ export default function OpenRouterRoutingPanel({
   );
 }
 
-function RuleRow({ rule, summary, justSaved, disabled, reduce, onEdit, onRemove }: {
+function RuleRow({ rule, summary, editable, justSaved, disabled, reduce, onEdit, onRemove }: {
   rule: Rule;
   summary: string;
+  /** False for a rule the panel cannot show without changing it: listed read-only, still removable. */
+  editable: boolean;
   justSaved: boolean;
   disabled: boolean;
   reduce: boolean;
@@ -400,7 +427,7 @@ function RuleRow({ rule, summary, justSaved, disabled, reduce, onEdit, onRemove 
   return (
     <div className="pwi-pacing-row pwi-openrouter-rule" data-just-saved={justSaved || undefined}>
       {rule.scope === "default" ? <strong>{label}</strong> : <code>{label}</code>}
-      <span>{summary}</span>
+      <span className={editable ? undefined : "mono"}>{summary}</span>
       <div className="pwi-openrouter-actions">
         <AnimatePresence>
           {justSaved && (
@@ -410,10 +437,14 @@ function RuleRow({ rule, summary, justSaved, disabled, reduce, onEdit, onRemove 
             </m.span>
           )}
         </AnimatePresence>
-        <button type="button" data-or-edit={rule.key} className="btn btn-ghost btn-sm btn-icon" disabled={disabled}
-          onClick={onEdit} aria-label={t("pws.orRouting.editAria", { model: label })}>
-          <IconPencil />
-        </button>
+        {editable ? (
+          <button type="button" data-or-edit={rule.key} className="btn btn-ghost btn-sm btn-icon" disabled={disabled}
+            onClick={onEdit} aria-label={t("pws.orRouting.editAria", { model: label })}>
+            <IconPencil />
+          </button>
+        ) : (
+          <span className="badge badge-muted" title={t("pws.orRouting.customRuleHint")}>{t("pws.orRouting.customRule")}</span>
+        )}
         <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={disabled}
           onClick={onRemove} aria-label={t("pws.orRouting.removeAria", { model: label })}>
           <IconTrash />
@@ -486,6 +517,7 @@ function RuleEditor({
       className="pwi-openrouter-editor"
       role="group"
       aria-labelledby={headingId}
+      aria-busy={saving || undefined}
       onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         event.preventDefault();
@@ -607,7 +639,8 @@ function RuleEditor({
             <h4>{t("pws.orRouting.selected")}</h4>
             {state.selected.length === 0
               ? <p className="pwi-settings-hint">{t("pws.orRouting.selectHint")}</p>
-              : <SelectedProviders tags={state.selected} reduce={reduce} onChange={selected => onChange({ ...state, selected })} />}
+              : <SelectedProviders tags={state.selected} ordered={state.mode !== "only"} reduce={reduce}
+                onChange={selected => onChange({ ...state, selected })} />}
 
             <fieldset className="pwi-openrouter-modes">
               <legend className="pwi-settings-label">{t("pws.orRouting.mode")}</legend>
@@ -671,8 +704,10 @@ function RuleEditor({
   );
 }
 
-function SelectedProviders({ tags, reduce, onChange }: {
+function SelectedProviders({ tags, ordered, reduce, onChange }: {
   tags: string[];
+  /** False in "only these" mode, where OpenRouter picks the order: no row is tried first. */
+  ordered: boolean;
   reduce: boolean;
   onChange: (next: string[]) => void;
 }) {
@@ -712,6 +747,7 @@ function SelectedProviders({ tags, reduce, onChange }: {
           tag={tag}
           index={index}
           count={tags.length}
+          ordered={ordered}
           listRef={listRef}
           reduce={reduce}
           onDrag={reorderDuringDrag}
@@ -728,10 +764,11 @@ function SelectedProviders({ tags, reduce, onChange }: {
   );
 }
 
-function SelectedProvider({ tag, index, count, listRef, reduce, onDrag, onMove, onRemove }: {
+function SelectedProvider({ tag, index, count, ordered, listRef, reduce, onDrag, onMove, onRemove }: {
   tag: string;
   index: number;
   count: number;
+  ordered: boolean;
   listRef: RefObject<HTMLOListElement | null>;
   reduce: boolean;
   onDrag: (tag: string, row: HTMLElement | null, offset: number, velocity: number) => void;
@@ -779,7 +816,7 @@ function SelectedProvider({ tag, index, count, listRef, reduce, onDrag, onMove, 
       </button>
       <span className="pwi-openrouter-rank">{index + 1}</span>
       <code>{tag}</code>
-      <span className="pwi-openrouter-first">{index === 0 ? t("pws.orRouting.first") : ""}</span>
+      <span className="pwi-openrouter-first">{ordered && index === 0 ? t("pws.orRouting.first") : ""}</span>
       <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={onRemove}
         aria-label={t("pws.orRouting.unselect", { tag })}>
         <IconX />

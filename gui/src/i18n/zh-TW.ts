@@ -1910,6 +1910,8 @@ export const zhTW: Record<TKey, string> = {
   "pws.orRouting.editorDefault": "所有模型的預設規則",
   "pws.orRouting.editorEdit": "{model} 的規則",
   "pws.orRouting.editorNew": "新規則",
+  "pws.orRouting.customRule": "請在 config.json 中編輯",
+  "pws.orRouting.customRuleHint": "面板無法在不變更此規則的情況下顯示它。請在 config.json 中編輯，或在此移除。",
   "pws.pacingRuleRequired": "請先設定供應商限制或模型規則，再啟用請求節流。",
   "pws.pacingCapInvalid": "最大同時請求數必須是 1 以上的整數。",
   "pws.pacingValueInvalid": "請輸入有效的限速值：RPM 1/60–60,000，延遲 1–3,600,000 毫秒，並行數 1 或以上。",

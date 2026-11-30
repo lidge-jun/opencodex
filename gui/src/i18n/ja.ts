@@ -2128,6 +2128,8 @@ export const ja: Record<TKey, string> = {
   "pws.orRouting.editorDefault": "すべてのモデルの既定ルール",
   "pws.orRouting.editorEdit": "{model} のルール",
   "pws.orRouting.editorNew": "新しいルール",
+  "pws.orRouting.customRule": "config.json で編集",
+  "pws.orRouting.customRuleHint": "このルールはパネルで表示すると内容が変わってしまいます。config.json で編集するか、ここで削除してください。",
   "pws.pacingRuleRequired": "プロバイダー制限またはモデル別設定を追加してから有効にしてください。",
   "pws.pacingCapInvalid": "最大同時リクエスト数は 1 以上の整数にしてください。",
   "pws.pacingValueInvalid": "有効なペーシング値を入力してください: RPM 1/60～60,000、遅延 1～3,600,000 ms、同時実行数 1 以上。",
