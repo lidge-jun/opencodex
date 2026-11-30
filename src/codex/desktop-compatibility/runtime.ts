@@ -166,7 +166,10 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
       const active = controller; let ticking = false, deadlineHandled = false, lastContextCheck = Date.now();
       // A routed policy follows capacity changes: closing bound usage streams makes the app
       // fetch a snapshot that is corrected, or left original, for the current capacity.
-      const watchCapacity = createRoutedCapacityWatch(routedCapacity, () => active.refreshRouted());
+      const watchCapacity = createRoutedCapacityWatch(routedCapacity, () => active.refreshRouted(), () => {
+        const usage = active.snapshot();
+        return usage.mode === "routed" ? usage.generation : null;
+      });
       timer = setInterval(() => {
         if (ticking) return; ticking = true;
         const expired = Date.now() >= deadline;
@@ -176,7 +179,7 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
             lastContextCheck = Date.now();
             if (!await contextValid() && active.snapshot().mode === "apply") { await active.observeOnly(); return; }
           }
-          if (!expired) await watchCapacity(active.snapshot().mode === "routed", Date.now());
+          if (!expired) await watchCapacity(Date.now());
           await (expired && !deadlineHandled ? (deadlineHandled = true, active.observeOnly()) : active.expireIfNeeded());
         })();
         void work.catch(() => {}).finally(() => { ticking = false; });

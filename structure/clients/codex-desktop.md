@@ -229,7 +229,9 @@ enabled provider other than the native ChatGPT forward provider whose provider q
 exhausted; it reads the dashboard's provider quota reports, so a provider without quota evidence
 never counts. Otherwise the original record passes. The runtime rechecks capacity every 30 seconds
 and closes bound usage streams when it changes, so the app reads a matching snapshot. A failed
-capacity read is not a change, and each routed period starts from a fresh baseline. Recovery,
+capacity read is not a change. The watch is bound to the activation generation, so each routed
+activation starts from a fresh baseline even when observation and a new activation both happen
+between two ticks, and a read that finishes under another generation is discarded. Recovery,
 protected observations and later exhaustion do not end the policy; observation, Stop, an identity,
 package or routing change, and the certificate deadline do. The correction remains account-wide:
 GPT turns submitted while it is active still reach the exhausted account and fail upstream.

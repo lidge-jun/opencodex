@@ -29,16 +29,20 @@ export async function hasRoutedProviderCapacity(): Promise<boolean> {
 
 /**
  * Follows routed capacity across runtime ticks and refreshes usage streams only on a real change.
- * Each routed period starts from a fresh baseline, and a failed probe is not a capacity change.
+ * `period` names the current routed activation (its generation), or null outside routed mode.
+ * Each activation starts from a fresh baseline, even when the mode changed between two ticks, and
+ * a failed probe or one that finished under another activation is not a capacity change.
  */
-export function createRoutedCapacityWatch(read: () => Promise<boolean>, refresh: () => Promise<unknown>, intervalMs = 30000) {
-  let lastCheck = 0, last: boolean | null = null;
-  return async (routed: boolean, now: number) => {
-    if (!routed) { last = null; lastCheck = 0; return; }
-    if (now - lastCheck < intervalMs) return;
+export function createRoutedCapacityWatch(read: () => Promise<boolean>, refresh: () => Promise<unknown>,
+  period: () => number | null, intervalMs = 30000) {
+  let lastCheck = 0, last: boolean | null = null, lastPeriod: number | null = null;
+  return async (now: number) => {
+    const current = period();
+    if (current !== lastPeriod) { lastPeriod = current; last = null; lastCheck = 0; }
+    if (current === null || now - lastCheck < intervalMs) return;
     lastCheck = now;
     const capacity = await read().catch(() => null);
-    if (capacity === null) return;
+    if (capacity === null || period() !== current) return;
     if (last !== null && capacity !== last) await refresh();
     last = capacity;
   };

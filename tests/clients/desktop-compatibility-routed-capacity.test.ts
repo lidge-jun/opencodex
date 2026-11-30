@@ -95,20 +95,33 @@ describe("routed capacity evidence", () => {
 describe("routed capacity watch", () => {
   test("refreshes only on a real change, ignores failed reads and rebaselines each routed period", async () => {
     const reads: (boolean | Error)[] = [true, new Error("quota read failed"), true, false, false, true];
-    let refreshes = 0;
+    let refreshes = 0, period: number | null = 1;
     const watch = createRoutedCapacityWatch(async () => {
       const next = reads.shift()!;
       if (next instanceof Error) throw next;
       return next;
-    }, async () => { refreshes++; }, 30);
-    await watch(true, 100); expect(refreshes).toBe(0);
-    await watch(true, 110); expect(reads).toHaveLength(5);
-    await watch(true, 130); expect(refreshes).toBe(0);
-    await watch(true, 160); expect(refreshes).toBe(0);
-    await watch(true, 190); expect(refreshes).toBe(1);
-    await watch(false, 200);
-    await watch(true, 210); expect(refreshes).toBe(1);
-    await watch(true, 240); expect(refreshes).toBe(2);
+    }, async () => { refreshes++; }, () => period, 30);
+    await watch(100); expect(refreshes).toBe(0);
+    await watch(110); expect(reads).toHaveLength(5);
+    await watch(130); expect(refreshes).toBe(0);
+    await watch(160); expect(refreshes).toBe(0);
+    await watch(190); expect(refreshes).toBe(1);
+    period = null; await watch(200);
+    period = 3; await watch(210); expect(refreshes).toBe(1);
+    await watch(240); expect(refreshes).toBe(2);
+  });
+  test("a new activation between two ticks, or during a read, never reuses the old baseline", async () => {
+    let refreshes = 0, period: number | null = 1, capacity = true;
+    let duringRead: (() => void) | null = null;
+    const watch = createRoutedCapacityWatch(async () => { duringRead?.(); return capacity; }, async () => { refreshes++; }, () => period, 30);
+    await watch(100);
+    capacity = false; period = 3;
+    await watch(200); expect(refreshes).toBe(0);
+    capacity = true; duringRead = () => { period = 5; };
+    await watch(300); expect(refreshes).toBe(0);
+    duringRead = null;
+    await watch(400); capacity = false;
+    await watch(500); expect(refreshes).toBe(1);
   });
 });
 
