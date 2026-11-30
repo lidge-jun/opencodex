@@ -403,6 +403,7 @@ describe("install over an existing registration keeps a headless task headless",
       commitWindowsInstall(runtime, {
         recordSchedulerOwnership: () => true, removeNativeService: () => {},
         readSchedulerXml,
+        snapshotSchedulerAssets: () => { order.push("snapshot"); return () => { order.push("restore"); }; },
         stopScheduler: () => { order.push("stop"); },
         writeSchedulerAssets: (_runtime, mode) => { order.push(`assets:${mode.kind}`); },
         schedulerCommand: args => { order.push(args[0]!); return args[0] === "/create" ? create() : ""; },
@@ -413,17 +414,31 @@ describe("install over an existing registration keeps a headless task headless",
   }
 
   test("renders the headless shape for an existing headless task and the interactive one otherwise", () => {
-    expect(install(() => exportedHeadlessXml()).order).toEqual(["stop", "assets:headless", "/create", "/run", "state"]);
+    expect(install(() => exportedHeadlessXml()).order).toEqual(["snapshot", "stop", "assets:headless", "/create", "/run", "state"]);
     expect(install(() => buildWindowsTaskXml(undefined, undefined, undefined, SID)).order)
       .toEqual(["stop", "assets:interactive", "/create", "/run", "state"]);
   });
 
-  test("a non-elevated create of the headless shape names the elevation it needs and keeps the structured error", () => {
+  test("a denied headless create restores the predecessor's assets and restarts it, keeping the structured error", () => {
     const denied = new WindowsSchtasksError("create", "access-denied", "ERROR: Access is denied.");
     const { order, error } = install(() => exportedHeadlessXml(), () => { throw denied; });
-    expect(order).toEqual(["stop", "assets:headless", "/create"]);
+    expect(order).toEqual(["snapshot", "stop", "assets:headless", "/create", "restore", "/run"]);
     expect(error).toBe(denied);
     expect((error as Error).message).toContain("requires administrator rights");
+    expect((error as Error).message).toContain("restored and it was restarted");
+  });
+
+  test("a denied headless create does not restart a registration that changed meanwhile", () => {
+    const denied = new WindowsSchtasksError("create", "access-denied", "ERROR: Access is denied.");
+    let reads = 0;
+    const { order, error } = install(
+      () => (reads++ === 0 ? exportedHeadlessXml() : exportedHeadlessXml({ boot: "<Enabled>true</Enabled>" })),
+      () => { throw denied; },
+    );
+    expect(order).toEqual(["snapshot", "stop", "assets:headless", "/create", "restore"]);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors[0]).toBe(denied);
+    expect((error as AggregateError).errors[1]).toMatchObject({ message: expect.stringContaining("preserved and not restarted") });
   });
 
   test("a reinstall over a headless task refuses a non-elevated token before anything is stopped", () => {

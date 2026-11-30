@@ -667,6 +667,8 @@ export interface WindowsServiceInstallDeps extends RuntimePreflightDeps {
   writeSchedulerAssets?: (runtime: DurableBunRuntime, mode: WindowsTaskLaunchMode) => void;
   /** Reads the registration an install over an existing task replaces; empty when absent. */
   readSchedulerXml?: () => string;
+  /** Captures the current scheduler assets and returns their restore; see snapshotWindowsSchedulerAssets. */
+  snapshotSchedulerAssets?: () => () => void;
   schedulerCommand?: typeof schtasks;
   writeState?: (backend: "scheduler" | "native", runtime: DurableBunRuntime) => void;
   assertNativeAccount?: () => void;
@@ -703,7 +705,7 @@ export function existingWindowsSchedulerLaunchMode(readXml: () => string = statu
  * Refuse, before install preparation stops anything, a reinstall that must re-register a headless
  * task from a token that cannot: a BootTrigger + S4U task can only be registered by an
  * administrator, and finding that out at `/create` leaves the proxy stopped. An unknown token
- * state proceeds; `commitWindowsInstall` still names the requirement if `/create` is denied.
+ * state proceeds; `commitWindowsInstall` then recovers the predecessor if `/create` is denied.
  */
 export function assertHeadlessSchedulerReinstallAllowed(
   deps: { readSchedulerXml?: () => string; elevated?: () => boolean | null } = {},
@@ -721,7 +723,13 @@ export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsSe
   (deps.recordSchedulerOwnership ?? recordWindowsSchedulerOwnership)();
   (deps.removeNativeService ?? removeNativeWindowsServiceForScheduler)();
   // Read before the stop: the mode decides the XML the assets below are rendered with.
-  const mode = existingWindowsSchedulerLaunchMode(deps.readSchedulerXml);
+  const readXml = deps.readSchedulerXml ?? statusWindowsXml;
+  let registeredXml = "";
+  try { registeredXml = readXml(); } catch { /* unreadable: interactive, as before */ }
+  const mode = existingWindowsSchedulerLaunchMode(() => registeredXml);
+  // A headless reinstall can still be denied at `/create` when the token state was unknown up
+  // front; keep what the predecessor runs so that denial can put it back.
+  const restoreAssets = mode.kind === "headless" ? (deps.snapshotSchedulerAssets ?? snapshotWindowsSchedulerAssets)() : null;
   // End a running task BEFORE rewriting the assets it is executing — cmd.exe reading the
   // script mid-rewrite runs a torn batch file, and its open handle can fail the write.
   try { (deps.stopScheduler ?? stopWindows)(); } catch { /* not running */ }
@@ -733,9 +741,23 @@ export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsSe
     // A BootTrigger + S4U task can only be registered by an administrator, so a non-elevated
     // install that would have silently downgraded the task now names what it needs instead.
     // The structured error is kept, so callers still recognize the access denial.
-    if (mode.kind === "headless" && error instanceof WindowsSchtasksError && error.reason === "access-denied") {
+    if (restoreAssets && error instanceof WindowsSchtasksError && error.reason === "access-denied") {
       error.message += " The registered task runs headless (S4U at startup), and re-registering that shape requires administrator rights; "
         + "run 'ocx service install' from an elevated terminal. The existing registration was not replaced.";
+      // The denied create left the predecessor registered; it was only stopped. Put back the
+      // assets it runs and start it again, but only while it is still the registration read above.
+      try {
+        restoreAssets();
+        let currentXml = "";
+        try { currentXml = readXml(); } catch { /* unreadable: refused below */ }
+        if (!windowsSchedulerRegistrationMatchesSnapshot(currentXml, registeredXml)) {
+          throw new Error("The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted.");
+        }
+        command(["/run", "/tn", TASK]);
+      } catch (recoveryError) {
+        throw new AggregateError([error, recoveryError], "The headless task could not be re-registered, and the previous registration was not restarted.");
+      }
+      error.message += " Its previous assets were restored and it was restarted.";
     }
     throw error;
   }
