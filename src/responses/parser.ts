@@ -217,6 +217,43 @@ function nameDestinationContent(
   return changed ? parts : content;
 }
 
+function appendShellPiece(pieces: string[], piece: string): void {
+  if (piece.length === 0) return;
+  if (pieces.length > 0 && !pieces[pieces.length - 1]!.endsWith("\n")) pieces.push("\n");
+  pieces.push(piece);
+}
+
+/** One hosted shell chunk: stdout, stderr, then exit code or timeout. */
+function shellChunkText(chunk: Record<string, unknown>): string {
+  const pieces: string[] = [];
+  if (typeof chunk.stdout === "string") appendShellPiece(pieces, chunk.stdout);
+  if (typeof chunk.stderr === "string") appendShellPiece(pieces, chunk.stderr);
+  const outcome = chunk.outcome;
+  if (isObj(outcome)) {
+    if (outcome.type === "timeout") appendShellPiece(pieces, "[timeout]");
+    else if (outcome.type === "exit" && typeof outcome.exit_code === "number") appendShellPiece(pieces, `[exit ${outcome.exit_code}]`);
+  }
+  return pieces.join("");
+}
+
+/**
+ * Hosted `shell_call_output.output` is an array of `{stdout, stderr, outcome}` chunks.
+ * Content-part arrays and plain strings stay on the shared tool-result helper.
+ */
+function shellCallOutputContent(output: string | unknown[] | undefined): string | OcxContentPart[] {
+  if (!Array.isArray(output)) return outputToToolResultContent(output);
+  const chunks: string[] = [];
+  let structured = false;
+  for (const raw of output) {
+    if (!isObj(raw)) continue;
+    if (!("stdout" in raw) && !("stderr" in raw) && !("outcome" in raw)) continue;
+    structured = true;
+    const text = shellChunkText(raw);
+    if (text.length > 0) chunks.push(text);
+  }
+  return structured ? chunks.join("\n") : outputToToolResultContent(output);
+}
+
 /**
  * Validate a Responses body and normalize its tools, options and conversation.
  * Restores signed or opaque reasoning from replayed items; late signatures require
@@ -659,7 +696,10 @@ export function parseRequest(
         messages.push({
           role: "toolResult", toolCallId: output.call_id,
           toolName: toolInfo.name, toolNamespace: toolInfo.namespace,
-          content: outputToToolResultContent(output.output), isError: false, timestamp: now,
+          content: effectiveType === "shell_call_output"
+            ? shellCallOutputContent(output.output)
+            : outputToToolResultContent(output.output),
+          isError: false, timestamp: now,
           ...(toolOutputContainsEncryptedContent(output.output) ? { containsEncryptedContent: true } : {}),
         });
         continue;

@@ -924,7 +924,10 @@ describe("codex-rs compat surface (260707)", () => {
   test("shell_call pairs with its shell_call_output", () => {
     const parsed = parseRequest({ ...base, input: [
       { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
-      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+      { type: "shell_call_output", call_id: "hosted-shell", output: [
+        { stdout: "/workspace\n", stderr: "", outcome: { type: "exit", exit_code: 0 } },
+        { stdout: "", stderr: "timed out\n", outcome: { type: "timeout" } },
+      ] },
     ]});
     const assistant = parsed.context.messages.find(m => m.role === "assistant");
     const call = (assistant?.content as { type: string; id?: string; name?: string; arguments?: Record<string, unknown> }[])
@@ -935,6 +938,15 @@ describe("codex-rs compat surface (260707)", () => {
     const result = parsed.context.messages.find(m => m.role === "toolResult");
     expect(result?.toolCallId).toBe("hosted-shell");
     expect(result?.toolName).toBe("shell");
+    expect(result?.content).toBe("/workspace\n[exit 0]\ntimed out\n[timeout]");
+  });
+
+  test("a plain shell_call_output string stays intact", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    const result = parsed.context.messages.find(m => m.role === "toolResult");
     expect(result?.content).toBe("ok");
   });
 
