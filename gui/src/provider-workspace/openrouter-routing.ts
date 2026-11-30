@@ -60,7 +60,7 @@ export function sortEndpoints(
   endpoints: readonly OpenRouterEndpointSummary[],
   sort: OpenRouterEndpointSort,
 ): OpenRouterEndpointSummary[] {
-  return [...endpoints].sort((a, b) => {
+  return endpoints.toSorted((a, b) => {
     const pa = priceOf(a, sort);
     const pb = priceOf(b, sort);
     if (pa === undefined && pb !== undefined) return 1;
@@ -80,4 +80,37 @@ export function formatPerMillion(value: number | undefined): string {
 /** Model ids that already have their own rule, sorted for a stable list. */
 export function routedModelIds(rules: Record<string, OpenRouterProviderRouting> | undefined): string[] {
   return Object.keys(rules ?? {}).sort((a, b) => a.localeCompare(b));
+}
+
+/** The lowest listed price per column, so the table can emphasize it without colour. */
+export function cheapestPrices(
+  endpoints: readonly OpenRouterEndpointSummary[],
+): Partial<Record<OpenRouterEndpointSort, number>> {
+  const lowest: Partial<Record<OpenRouterEndpointSort, number>> = {};
+  for (const sort of ["input", "cache", "output"] as const) {
+    for (const endpoint of endpoints) {
+      const price = priceOf(endpoint, sort);
+      if (price !== undefined && (lowest[sort] === undefined || price < lowest[sort]!)) lowest[sort] = price;
+    }
+  }
+  return lowest;
+}
+
+/** A row's layout box on the list axis, ignoring transforms. */
+export interface ReorderBox {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Whether a dragged row should trade places with its neighbour in the drag direction: its leading
+ * edge (layout box plus the live drag offset) has crossed the neighbour's centre. This is the
+ * check `motion`'s Reorder uses, so a row moves the moment it visibly covers half its neighbour and
+ * never flips back and forth while the pointer rests on a boundary.
+ */
+export function shouldReorder(dragged: ReorderBox, offset: number, direction: 1 | -1, neighbour: ReorderBox): boolean {
+  const neighbourCentre = (neighbour.top + neighbour.bottom) / 2;
+  return direction === 1
+    ? dragged.bottom + offset > neighbourCentre
+    : dragged.top + offset < neighbourCentre;
 }

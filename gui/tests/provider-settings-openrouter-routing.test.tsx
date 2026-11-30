@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { MotionGlobalConfig } from "motion/react";
 import { configureApiTargets } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 import ProviderSettings from "../src/components/provider-workspace/ProviderSettings";
@@ -9,14 +10,15 @@ import type { ProviderUpdatePatch } from "../src/components/provider-workspace/t
 import { LanguageProvider } from "../src/i18n/provider";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import {
+  cheapestPrices,
   draftToRouting,
   formatPerMillion,
   moveTag,
   routingToDraft,
+  shouldReorder,
   sortEndpoints,
   type OpenRouterEndpointSummary,
 } from "../src/provider-workspace/openrouter-routing";
-import { chooseOption, selectTrigger } from "./helpers/custom-select";
 
 const MODEL = "deepseek/deepseek-v4.1-flash-1017";
 const ENDPOINTS: OpenRouterEndpointSummary[] = [
@@ -42,20 +44,34 @@ describe("OpenRouter routing view model", () => {
     expect(routingToDraft(undefined)).toEqual({ selected: [], mode: "prefer" });
   });
 
-  test("moves, sorts cheapest first and formats small per-million prices", () => {
+  test("moves, sorts cheapest first, finds the lowest price per column and formats it", () => {
     expect(moveTag(["a", "b", "c"], "c", -1)).toEqual(["a", "c", "b"]);
     expect(moveTag(["a", "b"], "a", -1)).toEqual(["a", "b"]);
     expect(sortEndpoints(ENDPOINTS, "cache").map(e => e.tag)).toEqual(["pearl-research/fp8", "sail-research/fp4", "inference-net/fp8"]);
     expect(sortEndpoints(ENDPOINTS, "output").map(e => e.tag)).toEqual(["sail-research/fp4", "pearl-research/fp8", "inference-net/fp8"]);
+    expect(cheapestPrices(ENDPOINTS)).toEqual({ input: 0.04, cache: 0.003, output: 0.1 });
     expect(formatPerMillion(0.007)).toBe("$0.007");
     expect(formatPerMillion(0.0025)).toBe("$0.0025");
     expect(formatPerMillion(0.666)).toBe("$0.666");
     expect(formatPerMillion(1.2)).toBe("$1.2");
     expect(formatPerMillion(undefined)).toBe("—");
   });
+
+  test("a dragged row trades places once its leading edge covers the neighbour's centre", () => {
+    const row = { top: 0, bottom: 40 };
+    const below = { top: 46, bottom: 86 }; // centre 66
+    expect(shouldReorder(row, 25, 1, below)).toBe(false); // bottom edge at 65
+    expect(shouldReorder(row, 27, 1, below)).toBe(true); // bottom edge at 67
+    const above = { top: -46, bottom: -6 }; // centre -26
+    expect(shouldReorder(row, -25, -1, above)).toBe(false); // top edge at -25
+    expect(shouldReorder(row, -27, -1, above)).toBe(true);
+  });
 });
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
+// motion's animation loop reads these as bare globals (as in a browser); without them an animation
+// started by one test throws on a later tick and fails whichever test is running then.
+const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "Element", "SVGElement",
+  "getComputedStyle", "matchMedia", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previous: Record<string, unknown>;
 let win: Window;
 let root: Root | undefined;
@@ -68,11 +84,17 @@ beforeEach(() => {
   win = new Window({ url: "http://localhost/#providers" });
   Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
   for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator,
-    localStorage: win.localStorage, HTMLElement: win.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+    localStorage: win.localStorage, HTMLElement: win.HTMLElement, Element: win.Element, SVGElement: win.SVGElement,
+    getComputedStyle: win.getComputedStyle.bind(win), matchMedia: win.matchMedia.bind(win),
+    requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
+    IS_REACT_ACT_ENVIRONMENT: true })) {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
   host = document.createElement("div");
   document.body.append(host);
+  // Springs settle instantly here: these tests are about what each interaction commits, and
+  // happy-dom's Web Animations reject a cancelled animation where browsers stay quiet.
+  MotionGlobalConfig.skipAnimations = true;
   // The packaged dashboard talks to its own proxy same-origin (apiBase ""); pin that target so a
   // target configured by another test file in the same process cannot refuse these requests.
   configureApiTargets(standaloneApiTargets(""));
@@ -90,6 +112,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   root = undefined;
+  MotionGlobalConfig.skipAnimations = false;
   globalThis.fetch = originalFetch;
   win.close();
   for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
@@ -117,14 +140,19 @@ function panel(): HTMLElement | null {
 }
 
 function button(scope: ParentNode, label: string): HTMLButtonElement {
-  const found = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label || b.getAttribute("aria-label") === label);
+  const found = [...scope.querySelectorAll<HTMLButtonElement>("button")]
+    .find(b => b.textContent?.trim() === label || b.getAttribute("aria-label") === label);
   if (!found) throw new Error(`no button ${label}`);
   return found;
 }
 
+async function settle(): Promise<void> {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
 async function click(element: HTMLElement): Promise<void> {
   await act(async () => { element.click(); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  await settle();
 }
 
 async function type(input: HTMLInputElement, value: string): Promise<void> {
@@ -132,7 +160,18 @@ async function type(input: HTMLInputElement, value: string): Promise<void> {
     Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new win.Event("input", { bubbles: true }));
   });
+  await settle();
 }
+
+async function key(target: HTMLElement, name: string): Promise<void> {
+  await act(async () => { target.dispatchEvent(new win.KeyboardEvent("keydown", { key: name, bubbles: true }) as unknown as Event); });
+  await settle();
+}
+
+const rowTags = (card: HTMLElement) =>
+  [...card.querySelectorAll<HTMLTableRowElement>(".pwi-openrouter-table tbody tr")].map(row => row.querySelector("code")?.textContent);
+const selectedTags = (card: HTMLElement) =>
+  [...card.querySelectorAll<HTMLElement>(".pwi-openrouter-order-item code")].map(code => code.textContent);
 
 test("the panel appears only on the canonical OpenRouter destination", async () => {
   await mount(openrouter({ name: "relay", baseUrl: "https://relay.example/v1" }), []);
@@ -143,61 +182,89 @@ test("the panel appears only on the canonical OpenRouter destination", async () 
   await mount(openrouter(), []);
   expect(panel()).not.toBeNull();
   expect(panel()!.textContent).toContain("No rule yet");
+  // The adapter warning belongs next to the save that acts on it, not on the resting card.
+  expect(panel()!.textContent).not.toContain("switches this provider's adapter");
 });
 
-test("adding a rule lists live prices, keeps the picked order and moves a legacy row onto Chat", async () => {
+test("picking a known model lists live prices at once; rows, sorting, order and mode build the saved rule", async () => {
   const patches: ProviderUpdatePatch[] = [];
   await mount(openrouter({ adapter: "openai-responses" }), patches);
   const card = panel()!;
-  expect(card.textContent).toContain("switches this provider's adapter to openai-chat");
 
   await click(button(card, "Add rule"));
-  await type(card.querySelector<HTMLInputElement>(".pwi-openrouter-editor input.input")!, MODEL);
-  await click(button(card, "Show providers"));
+  const model = card.querySelector<HTMLInputElement>(".pwi-openrouter-editor input.input")!;
+  expect(document.activeElement).toBe(model);
+  expect(button(card, "Save rule").disabled).toBe(true);
+  await type(model, MODEL);
 
+  // No extra click: a model from the list loads its endpoints immediately.
   expect(requests).toContain(`/api/providers/openrouter-endpoints?name=openrouter&model=${encodeURIComponent(MODEL)}`);
-  const rows = [...card.querySelectorAll<HTMLTableRowElement>(".pwi-openrouter-table tbody tr")];
-  expect(rows.map(row => row.querySelector("code")?.textContent)).toEqual(["sail-research/fp4", "pearl-research/fp8", "inference-net/fp8"]);
-  expect(rows[0]!.textContent).toContain("$0.007");
-  expect(rows[1]!.textContent).toContain("No tool calls");
+  expect(rowTags(card)).toEqual(["sail-research/fp4", "pearl-research/fp8", "inference-net/fp8"]);
+  await click([...card.querySelectorAll<HTMLButtonElement>(".pwi-openrouter-sort")].find(b => b.textContent === "Cache read")!);
+  expect(rowTags(card)).toEqual(["pearl-research/fp8", "sail-research/fp4", "inference-net/fp8"]);
+  const cheapestCache = card.querySelector<HTMLTableCellElement>(".pwi-openrouter-table tbody tr td[data-cheapest][title='Cheapest']");
+  expect(cheapestCache?.textContent).toBe("$0.003");
+  expect(card.querySelector(".pwi-openrouter-table tbody tr")!.textContent).toContain("No tool calls");
 
+  // The whole row is the hit target; the checkbox still works on its own.
+  const sailRow = [...card.querySelectorAll<HTMLTableRowElement>(".pwi-openrouter-table tbody tr")].find(r => r.textContent?.includes("sail-research/fp4"))!;
+  await click(sailRow);
   await click(card.querySelector<HTMLInputElement>('input[aria-label="Use pearl-research/fp8"]')!);
-  await click(card.querySelector<HTMLInputElement>('input[aria-label="Use sail-research/fp4"]')!);
-  await click(button(card, "Move sail-research/fp4 up"));
-  await chooseOption(selectTrigger(card, '[role="combobox"][aria-label="Routing mode"]'), "strict");
+  expect(selectedTags(card)).toEqual(["sail-research/fp4", "pearl-research/fp8"]);
+
+  // The grip reorders with the arrow keys and keeps focus on the moved row.
+  const pearlGrip = card.querySelector<HTMLButtonElement>('[data-grip="pearl-research/fp8"]')!;
+  await key(pearlGrip, "ArrowUp");
+  expect(selectedTags(card)).toEqual(["pearl-research/fp8", "sail-research/fp4"]);
+  expect(document.activeElement?.getAttribute("data-grip")).toBe("pearl-research/fp8");
+
+  await click(card.querySelector<HTMLInputElement>('input[type="radio"][value="strict"]')!);
+  expect(card.textContent).toContain("switches this provider's adapter to openai-chat");
+  expect(button(card, "Save rule").disabled).toBe(false);
   await click(button(card, "Save rule"));
 
   expect(patches).toEqual([{
-    modelOpenRouterRouting: { [MODEL]: { order: ["sail-research/fp4", "pearl-research/fp8"], allowFallbacks: false } },
+    modelOpenRouterRouting: { [MODEL]: { order: ["pearl-research/fp8", "sail-research/fp4"], allowFallbacks: false } },
     adapter: "openai-chat",
   }]);
-  expect(card.textContent).toContain("Routing rule saved.");
 });
 
-test("saved rules are summarized and can be removed one model at a time", async () => {
+test("removing a rule is immediate and can be undone", async () => {
   const patches: ProviderUpdatePatch[] = [];
+  const preference = { order: ["sail-research/fp4", "pearl-research/fp8"] };
   await mount(openrouter({
     openRouterRouting: { only: ["deepseek"] },
-    modelOpenRouterRouting: { [MODEL]: { order: ["sail-research/fp4", "pearl-research/fp8"] } },
+    modelOpenRouterRouting: { [MODEL]: preference },
   }), patches);
   const card = panel()!;
   expect(card.textContent).toContain("All models (default)");
   expect(card.textContent).toContain("Only deepseek");
   expect(card.textContent).toContain("sail-research/fp4 → pearl-research/fp8, then any provider");
-  expect(card.textContent).not.toContain("switches this provider's adapter");
 
   await click(button(card, `Remove the routing rule for ${MODEL}`));
   expect(patches).toEqual([{ modelOpenRouterRouting: { [MODEL]: null } }]);
+  expect(card.textContent).toContain(`Rule removed for ${MODEL}.`);
+
+  await click(button(card, "Undo"));
+  expect(patches[1]).toEqual({ modelOpenRouterRouting: { [MODEL]: preference } });
 });
 
-test("editing an existing rule preloads its model, providers and mode", async () => {
+test("editing preloads the rule in place; Escape closes it and returns focus", async () => {
   const patches: ProviderUpdatePatch[] = [];
   await mount(openrouter({ modelOpenRouterRouting: { [MODEL]: { only: ["sail-research/fp4"] } } }), patches);
   const card = panel()!;
-  await click(button(card, `Edit the routing rule for ${MODEL}`));
+  const edit = button(card, `Edit the routing rule for ${MODEL}`);
+  await click(edit);
 
-  expect(card.querySelector<HTMLInputElement>(".pwi-openrouter-editor input.input")!.value).toBe(MODEL);
+  expect(card.querySelector(".pwi-openrouter-editor h4")?.textContent).toBe(`Rule for ${MODEL}`);
   expect(card.querySelector<HTMLInputElement>('input[aria-label="Use sail-research/fp4"]')!.checked).toBe(true);
+  expect(card.querySelector<HTMLInputElement>('input[type="radio"][value="only"]')!.checked).toBe(true);
+
+  await key(card.querySelector<HTMLElement>(".pwi-openrouter-editor h4")!, "Escape");
+  expect(patches).toEqual([]);
+  expect(document.activeElement?.getAttribute("data-or-edit")).toBe(MODEL);
+
+  await click(button(card, `Edit the routing rule for ${MODEL}`));
   await click(button(card, "Save rule"));
   expect(patches).toEqual([{ modelOpenRouterRouting: { [MODEL]: { only: ["sail-research/fp4"] } } }]);
 });

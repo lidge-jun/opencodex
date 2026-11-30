@@ -420,24 +420,29 @@ OpenRouter sirve la mayoría de los modelos a través de varios proveedores de i
 en precio, cuantización y tasa de aciertos de la caché de prompts. En un proveedor que apunta a
 `https://openrouter.ai/api/v1`, la pestaña **Settings** muestra **OpenRouter provider routing**:
 
-1. Selecciona **Add rule**, escribe o elige un id de modelo y selecciona **Show providers**. La tabla
-   procede de la lista pública de endpoints de OpenRouter para ese modelo: proveedor, etiqueta del
-   endpoint, precisión, precios de entrada, lectura de caché y salida en USD por millón de tokens,
-   ventana de contexto y disponibilidad reciente. Ordénala por cualquiera de los tres precios. En las
-   sesiones de agentes que reenvían un prompt largo en caché, el precio de lectura de caché suele
+1. Selecciona **Add rule** y elige un modelo. Un modelo de la lista muestra sus proveedores al instante;
+   para un id que la lista no ofrece, pulsa Intro. La tabla procede de la lista pública de endpoints de
+   OpenRouter: proveedor, etiqueta del endpoint, precisión, precios de entrada, lectura de caché y salida
+   en USD por millón de tokens, ventana de contexto y disponibilidad reciente. Selecciona el encabezado
+   de una columna de precio para ordenar por ella; el precio más bajo de cada columna aparece en negrita.
+   En las sesiones de agentes que reenvían un prompt largo en caché, el precio de lectura de caché suele
    decidir la factura.
-2. Marca proveedores. El primero se prueba primero; reordénalos con las flechas o añade un
-   identificador de proveedor que la tabla no muestre (un identificador simple como `deepinfra` cubre
-   todos los endpoints de DeepInfra, mientras que una etiqueta como `deepinfra/fp8` elige uno).
+2. Selecciona una fila para añadir ese proveedor. El primero se prueba primero. Arrastra un proveedor
+   por su asa para cambiar el orden, o enfoca el asa y usa las flechas arriba y abajo.
 3. Elige un **Routing mode**: probar estos primero y luego dejar que OpenRouter use otro proveedor,
    usar solo estos proveedores en este orden, o usar solo estos proveedores en el orden que elija
    OpenRouter.
-4. Selecciona **Save rule**. Marca **Use as the default for models without their own rule** para
-   guardar una preferencia para todo el proveedor en lugar de una por modelo.
+4. **More options** contiene **Use as the default for models without their own rule**, que guarda una
+   preferencia para todo el proveedor en lugar de una por modelo, y un campo para un identificador de
+   proveedor que la tabla no muestra (un identificador simple como `deepinfra` cubre todos los
+   endpoints de DeepInfra, mientras que una etiqueta como `deepinfra/fp8` elige uno).
+5. Selecciona **Save rule**. El editor se cierra sobre la regla guardada. **Edit** vuelve a abrir una
+   regla en su sitio, Escape cierra el editor sin guardar, y eliminar una regla surte efecto al instante
+   con **Undo** disponible durante unos segundos.
 
 Cada regla se guarda por separado, sin esperar a los demás ajustes de la pestaña. OpenRouter solo
 recibe las preferencias de enrutamiento por el transporte Chat Completions, así que cuando el
 adaptador del proveedor sigue siendo `openai-responses` (filas creadas por versiones anteriores), el
-panel lo indica y el guardado también cambia el adaptador a `openai-chat`. Las reglas se guardan como
-`openRouterRouting` y `modelOpenRouterRouting`; consulta
+editor lo indica junto a **Save rule** y el guardado también cambia el adaptador a `openai-chat`. Las
+reglas se guardan como `openRouterRouting` y `modelOpenRouterRouting`; consulta
 [Enrutamiento del proveedor OpenRouter](/es/reference/configuration/providers/#enrutamiento-del-proveedor-openrouter).
