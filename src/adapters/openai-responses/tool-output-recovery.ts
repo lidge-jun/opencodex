@@ -197,7 +197,7 @@ export function repairUnidentifiedToolOutputItems(body: unknown): unknown {
  * expansion misses (proxy restart, unrecorded prior turn), previous_response_id is stripped
  * (the ChatGPT backend rejects it), so the delta may carry items that reference now-absent
  * prior items and 400 upstream:
- * - `function_call`/`local_shell_call`/`custom_tool_call` without their paired output item
+ * - `function_call`/`local_shell_call`/`shell_call`/`custom_tool_call` without their paired output item
  *   ("No tool output found for tool call <call_id>"). A stateless upstream cannot resolve
  *   the pair from its own storage, so a placeholder output is synthesized to keep the
  *   turn continuable without pretending the result was real. Synthetic outputs are
@@ -210,7 +210,10 @@ export function repairUnidentifiedToolOutputItems(body: unknown): unknown {
  *   `repairOrphanOutputs` is enabled
  *   ("No tool call found for function call output with call_id ..."). Converted to user
  *   messages so the result text survives. `function_call_output` also pairs with
- *   `local_shell_call` (codex-rs emits shell outputs as function_call_output).
+ *   `local_shell_call` (codex-rs emits shell outputs as function_call_output). A hosted
+ *   `shell_call` is satisfied by `shell_call_output` or `function_call_output`; a missing
+ *   result is still synthesized as `function_call_output`. The hosted output item itself
+ *   is left unchanged.
  * - `reasoning` items ("Item 'rs_*' ... was provided without its required following item").
  *   Dropped, but only when `dropReasoning` (unexpanded miss): on a replay hit the prior
  *   reasoning chain is intact and must be preserved.
@@ -378,9 +381,9 @@ export function repairOrphanedInputItems(
   const customOutputIds = new Set<string>();
   for (const item of input) {
     if (!isPlainObject(item) || typeof item.call_id !== "string") continue;
-    if (item.type === "function_call" || item.type === "local_shell_call") functionCallIds.add(item.call_id);
+    if (item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call") functionCallIds.add(item.call_id);
     else if (item.type === "custom_tool_call") customCallIds.add(item.call_id);
-    else if (item.type === "function_call_output") functionOutputIds.add(item.call_id);
+    else if (item.type === "function_call_output" || item.type === "shell_call_output") functionOutputIds.add(item.call_id);
     else if (item.type === "custom_tool_call_output") customOutputIds.add(item.call_id);
   }
 
@@ -428,7 +431,7 @@ export function repairOrphanedInputItems(
         continue;
       }
     }
-    const isFnCall = item.type === "function_call" || item.type === "local_shell_call";
+    const isFnCall = item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call";
     const isCustomCall = item.type === "custom_tool_call";
     if (isFnCall || isCustomCall) {
       repaired.push(item);
@@ -456,7 +459,7 @@ export function repairOrphanedInputItems(
 
   const callKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
-    if (item.type === "function_call" || item.type === "local_shell_call") return `function:${item.call_id}`;
+    if (item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call") return `custom:${item.call_id}`;
     return null;
   };
