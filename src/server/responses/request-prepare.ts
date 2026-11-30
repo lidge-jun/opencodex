@@ -572,8 +572,8 @@ export async function prepareResponsesRequest(
     // produced them with an empty conversation; the conversation itself comes straight from the
     // client body. Inside this try so a decode error answers exactly like a parse error.
     if (options.directRequest) parsed = options.directRequest.decode(parsed);
-    parsed._admissionPrincipalId = replayPrincipal;
     parsed._nativeReasoningRetention = resolveNativeReasoningRetention(config);
+    parsed._admissionPrincipalId = replayPrincipal;
     // Capture before route rewrites or hosted sidecars can add tools; replayed catalogs are history.
     // Direct decoders already own current function names (including legacy Chat functions).
     // Project only those names; bridging the conversation would retain its reasoning twice.
