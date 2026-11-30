@@ -413,3 +413,31 @@ Termina un inicio de sesión o borrado OAuth antes de empezar el otro. Si no pue
 Los borradores de Ajustes y JSON se conservan en memoria por servidor: cambiarlo aparca el borrador; guardar escribe donde comenzó. Si cambió la configuración guardada, elige conservar tu borrador o cargarla. JSON combina solo tus cambios y señala conflictos; Ajustes solo escribe campos modificados. Un relay antiguo comprueba destino antes de enviar sin garantía atómica y avisa; actualiza el proxy. Cerrar o recargar pierde los borradores.
 
 - Créditos prepagados con 90% usado prevalecen en el titular si la ventana habitual no es crítica; si también lo es, se conserva esa ventana.
+
+## Elegir los proveedores de inferencia de OpenRouter
+
+OpenRouter sirve la mayoría de los modelos a través de varios proveedores de inferencia que difieren
+en precio, cuantización y tasa de aciertos de la caché de prompts. En un proveedor que apunta a
+`https://openrouter.ai/api/v1`, la pestaña **Settings** muestra **OpenRouter provider routing**:
+
+1. Selecciona **Add rule**, escribe o elige un id de modelo y selecciona **Show providers**. La tabla
+   procede de la lista pública de endpoints de OpenRouter para ese modelo: proveedor, etiqueta del
+   endpoint, precisión, precios de entrada, lectura de caché y salida en USD por millón de tokens,
+   ventana de contexto y disponibilidad reciente. Ordénala por cualquiera de los tres precios. En las
+   sesiones de agentes que reenvían un prompt largo en caché, el precio de lectura de caché suele
+   decidir la factura.
+2. Marca proveedores. El primero se prueba primero; reordénalos con las flechas o añade un
+   identificador de proveedor que la tabla no muestre (un identificador simple como `deepinfra` cubre
+   todos los endpoints de DeepInfra, mientras que una etiqueta como `deepinfra/fp8` elige uno).
+3. Elige un **Routing mode**: probar estos primero y luego dejar que OpenRouter use otro proveedor,
+   usar solo estos proveedores en este orden, o usar solo estos proveedores en el orden que elija
+   OpenRouter.
+4. Selecciona **Save rule**. Marca **Use as the default for models without their own rule** para
+   guardar una preferencia para todo el proveedor en lugar de una por modelo.
+
+Cada regla se guarda por separado, sin esperar a los demás ajustes de la pestaña. OpenRouter solo
+recibe las preferencias de enrutamiento por el transporte Chat Completions, así que cuando el
+adaptador del proveedor sigue siendo `openai-responses` (filas creadas por versiones anteriores), el
+panel lo indica y el guardado también cambia el adaptador a `openai-chat`. Las reglas se guardan como
+`openRouterRouting` y `modelOpenRouterRouting`; consulta
+[Enrutamiento del proveedor OpenRouter](/es/reference/configuration/providers/#enrutamiento-del-proveedor-openrouter).

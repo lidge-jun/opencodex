@@ -413,6 +413,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PATCH", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
   { method: "POST", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
   { method: "POST", path: "/api/providers/test-completion", module: "server/management/provider-routes", mutates: true },
+  { method: "GET", path: "/api/providers/openrouter-endpoints", module: "server/management/provider-routes", mutates: false, exempt: { reason: "gui-only", why: "Feeds the dashboard's OpenRouter routing picker with each endpoint's prices; the CLI writes the same openRouterRouting fields through ocx config set or ocx provider apply, and OpenRouter publishes the list itself at /api/v1/models/{id}/endpoints." } },
   { method: "POST", path: "/api/providers/test", module: "server/management/provider-routes", mutates: true },
   { method: "PUT", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
   { method: "PUT", path: "/api/provider-context-caps", module: "server/management/provider-routes", mutates: true },

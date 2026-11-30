@@ -175,12 +175,27 @@
 .pwi-pacing-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pwi-pacing-row span { color: var(--muted); font-size: var(--text-caption); }
 
+/* ── OpenRouterRoutingPanel ───────────────────────────────── */
+.pwi-openrouter-actions { display: flex; gap: 4px; }
+.pwi-openrouter-editor { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+.pwi-openrouter-model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.pwi-openrouter-check { flex-direction: row; align-items: center; gap: 8px; }
+.pwi-openrouter-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pwi-openrouter-table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-xs); }
+.pwi-openrouter-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); white-space: nowrap; }
+.pwi-openrouter-table td { vertical-align: top; }
+.pwi-openrouter-table tbody tr.pwi-openrouter-picked td { background: var(--green-soft); }
+.pwi-openrouter-provider { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pwi-openrouter-provider code { color: var(--muted); }
+.pwi-openrouter-order { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+
 @media (max-width: 760px) {
   .pwi-pacing-head { flex-direction: column; }
   .pwi-pacing-grid, .pwi-pacing-grid--model, .pwi-pacing-status { grid-template-columns: 1fr; }
   .pwi-pacing-grid--model .btn { width: 100%; }
   .pwi-pacing-row { grid-template-columns: minmax(0, 1fr) auto; }
   .pwi-pacing-row span { grid-column: 1 / -1; grid-row: 2; }
+  .pwi-openrouter-model-row { grid-template-columns: 1fr; }
 }
 
 /* ── ProviderJsonEditor ────────────────────────────────────── */
