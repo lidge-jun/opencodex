@@ -711,14 +711,16 @@ function taskXmlOnlyChildren(xml: string, tags: readonly string[]): boolean {
  * The headless launch mode a registration declares, or null when it is not that shape.
  *
  * Shape only — the run-as account, the action and the settings are checked by
- * windowsTaskHeadlessRegistrationHealthy(). The shape is strict so a re-rendered headless
- * registration loses nothing a recognized one carried:
+ * windowsTaskHeadlessRegistrationHealthy(). The principal and boot trigger are strict, so a
+ * re-rendered headless registration keeps both exactly:
  * - exactly one principal, `S4U`, no group, `LeastPrivilege` (or the omitted default). An
  *   elevated (`HighestAvailable`) S4U task would hand the full administrator token, with no
  *   consent prompt, to a launcher that lives in the user's writable profile, so it is not ours;
  * - exactly one enabled `BootTrigger` holding nothing but `Enabled` and an optional `Delay`.
- *   Other trigger elements are tolerated as they are for the interactive shape: they only add
- *   start times for the same launcher, and `IgnoreNew` keeps a running proxy from starting twice.
+ * Other trigger elements are tolerated exactly as the interactive shape tolerates them: they only
+ * add start times for the same launcher, and `IgnoreNew` keeps a running proxy from starting
+ * twice. Like an interactive re-registration, a headless one renders only the canonical trigger
+ * set, so an operator-added extra trigger does not survive a rewrite.
  */
 function windowsTaskHeadlessLaunchMode(xml: string): WindowsTaskHeadlessLaunchMode | null {
   const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
@@ -758,6 +760,12 @@ function windowsTaskHeadlessPrincipalMatches(xml: string, expectedUserId: Expect
   return userId !== undefined && !WINDOWS_TASK_SERVICE_ACCOUNTS.includes(taskXmlDecodeEntities(userId).trim().toLowerCase());
 }
 
+/**
+ * Health (the default) requires a task `/run` can start: enabled, and not refusing an on-demand
+ * start, since repair and restart stop the task and then start it on demand. `allowDisabled` is
+ * for callers that only prove ownership of the registration — the checked stop and the launch
+ * mode a rewrite keeps — and accepts a disabled or boot-only task as well.
+ */
 function windowsTaskHeadlessRegistrationHealthy(
   xml: string,
   wscript: string,
@@ -765,8 +773,10 @@ function windowsTaskHeadlessRegistrationHealthy(
   expectedUserId: ExpectedWindowsTaskUserId | undefined,
   options: { allowLossyPaths?: boolean; allowDisabled?: boolean } = {},
 ): boolean {
+  const settings = taskXmlSection(taskXmlWithoutCommentsAndCdata(xml), "Settings");
   return windowsTaskHeadlessLaunchMode(xml) !== null
     && windowsTaskHeadlessPrincipalMatches(xml, expectedUserId)
+    && (options.allowDisabled === true || taskXmlOptionalValueEquals(settings, "AllowStartOnDemand", "true"))
     && windowsTaskCommonHealthy(xml, wscript, launcher, options);
 }
 
@@ -780,9 +790,10 @@ export function windowsTaskLaunchModesEqual(a: WindowsTaskLaunchMode, b: Windows
 }
 
 /**
- * The launch mode a rewrite of this registration must keep: headless only when the registration
- * is a healthy headless OpenCodex task of the expected account, interactive otherwise. Rewriting a
- * headless task to InteractiveToken leaves a sessionless host with a task that never launches.
+ * The launch mode a rewrite of this registration must keep: headless when the registration is a
+ * headless OpenCodex task of the expected account — enabled or not, since a rewrite re-enables
+ * it — and interactive otherwise. Rewriting a headless task to InteractiveToken leaves a
+ * sessionless host with a task that never launches.
  */
 export function windowsTaskPreservedLaunchMode(
   xml: string,
@@ -791,7 +802,7 @@ export function windowsTaskPreservedLaunchMode(
   launcher = windowsLauncherVbsPath(),
 ): WindowsTaskLaunchMode {
   const headless = windowsTaskHeadlessLaunchMode(xml);
-  return headless && windowsTaskHeadlessRegistrationHealthy(xml, wscript, launcher, expectedUserId ?? undefined)
+  return headless && windowsTaskHeadlessRegistrationHealthy(xml, wscript, launcher, expectedUserId ?? undefined, { allowDisabled: true })
     ? headless
     : WINDOWS_TASK_INTERACTIVE_MODE;
 }

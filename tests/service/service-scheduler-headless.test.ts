@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { repairService, type RepairServiceDeps } from "../../src/service/repair";
 import { deriveWindowsServiceDiagnostic, resolveWindowsTaskDiagnosticUserId } from "../../src/service/diagnostics";
-import { commitWindowsInstall, existingWindowsSchedulerLaunchMode, stageWindowsSchedulerRegistrationXml } from "../../src/service/windows-ops";
+import { assertHeadlessSchedulerReinstallAllowed, commitWindowsInstall, existingWindowsSchedulerLaunchMode, stageWindowsSchedulerRegistrationXml } from "../../src/service/windows-ops";
 import { windowsLauncherVbsPath } from "../../src/service/state";
 import { windowsWscript } from "../../src/service/windows-wscript";
 import { WindowsSchtasksError } from "../../src/lib/windows-elevation";
@@ -218,11 +218,25 @@ describe("headless (S4U, at-startup) registration recognition", () => {
     expect(healthy(xml)).toBe(false);
   });
 
-  test("stop accepts a disabled headless task with exact ownership, but health does not", () => {
+  test("a disabled headless task is kept headless and stoppable with exact ownership, but is not healthy", () => {
     const disabled = exportedHeadlessXml().replace("<Enabled>true</Enabled>\n    <Hidden>", "<Enabled>false</Enabled>\n    <Hidden>");
     expect(healthy(disabled)).toBe(false);
     expect(windowsTaskRegistrationMatchesForStop(disabled, launcher, IDS)).toBe(true);
     expect(windowsTaskRegistrationMatchesForStop(disabled, launcher, [FOREIGN_SID])).toBe(false);
+    // A reinstall re-enables it, and must not rewrite it to InteractiveToken while doing so.
+    expect(windowsTaskPreservedLaunchMode(disabled, IDS, wscript, launcher)).toEqual(HEADLESS);
+    expect(windowsTaskPreservedLaunchMode(disabled, [FOREIGN_SID], wscript, launcher)).toEqual(WINDOWS_TASK_INTERACTIVE_MODE);
+  });
+
+  // Restart and repair stop the task and then start it with `/run`; a task that refuses on-demand
+  // starts would stay down until the next boot, so it is not healthy. It is still ours to stop.
+  test("a headless task that refuses on-demand starts is not healthy, but is stoppable and kept headless", () => {
+    const bootOnly = exportedHeadlessXml().replace("<AllowStartOnDemand>true</AllowStartOnDemand>", "<AllowStartOnDemand>false</AllowStartOnDemand>");
+    expect(healthy(bootOnly)).toBe(false);
+    expect(windowsTaskRegistrationMatchesForStop(bootOnly, launcher, IDS)).toBe(true);
+    expect(windowsTaskPreservedLaunchMode(bootOnly, IDS, wscript, launcher)).toEqual(HEADLESS);
+    // Omitted means the schema default, true.
+    expect(healthy(exportedHeadlessXml().replace("<AllowStartOnDemand>true</AllowStartOnDemand>", ""))).toBe(true);
   });
 });
 
@@ -279,14 +293,28 @@ describe("repair and restart keep a headless registration headless", () => {
       writeSchedulerState: () => { effects.push("state"); },
       reregisterScheduler: async () => { throw new Error("a current headless registration must not be re-registered"); },
       settleSchedulerRead: () => {},
+      // Restart-only steps: every one is injected so the restart never reaches the live machine.
+      assertSchedulerRestartTarget: async () => { effects.push("restart-target"); },
+      prepareDisconnectedClientRestart: async () => {},
+      stopTrackedProxy: async () => { effects.push("tracked"); },
+      killServiceWrappers: () => { effects.push("wrappers"); },
+      schedulerProxyStillLive: async () => { effects.push("verify-stopped"); return null; },
       ...overrides,
     };
   }
+
+  const RESTART_STOP = ["restart-target", "stop", "tracked", "wrappers", "verify-stopped"];
 
   test("repair of a current headless task rewrites headless assets and never re-registers", async () => {
     const effects: string[] = [];
     await repairService(deps({}, effects));
     expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, "start", "state"]);
+  });
+
+  test("restart of a current headless task stops the tracked proxy, then rewrites headless assets and starts it", async () => {
+    const effects: string[] = [];
+    await repairService(deps({ verb: "restart" }, effects));
+    expect(effects).toEqual([...RESTART_STOP, `assets:${JSON.stringify(HEADLESS)}`, "start", "state"]);
   });
 
   test("the operator's exported task is accepted by repair, not refused as unrecognized", async () => {
@@ -312,7 +340,7 @@ describe("repair and restart keep a headless registration headless", () => {
     expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, `reregister:${JSON.stringify(HEADLESS)}`, "start", "state"]);
   });
 
-  test("a refresh that came back interactive is refused and the headless registration restarted", async () => {
+  test("a refresh that came back interactive is refused and not started", async () => {
     const effects: string[] = [];
     const stale = headlessRegistered.replace("<Priority>4</Priority>", "<Priority>7</Priority>");
     let current = stale;
@@ -348,10 +376,11 @@ describe("repair and restart keep a headless registration headless", () => {
   test("restart of an interactive task keeps the interactive assets", async () => {
     const effects: string[] = [];
     await repairService(deps({
+      verb: "restart",
       readSchedulerXml: () => buildWindowsTaskXml(undefined, undefined, undefined, SID),
       resolveExpectedUserId: () => SID,
     }, effects));
-    expect(effects).toEqual(["stop", `assets:${JSON.stringify(WINDOWS_TASK_INTERACTIVE_MODE)}`, "start", "state"]);
+    expect(effects).toEqual([...RESTART_STOP, `assets:${JSON.stringify(WINDOWS_TASK_INTERACTIVE_MODE)}`, "start", "state"]);
   });
 });
 
@@ -395,6 +424,18 @@ describe("install over an existing registration keeps a headless task headless",
     expect(order).toEqual(["stop", "assets:headless", "/create"]);
     expect(error).toBe(denied);
     expect((error as Error).message).toContain("requires administrator rights");
+  });
+
+  test("a reinstall over a headless task refuses a non-elevated token before anything is stopped", () => {
+    const headless = () => exportedHeadlessXml();
+    expect(() => assertHeadlessSchedulerReinstallAllowed({ readSchedulerXml: headless, elevated: () => false }))
+      .toThrow("requires administrator rights");
+    // Elevated, or a token state that cannot be read, proceeds to the install itself.
+    expect(() => assertHeadlessSchedulerReinstallAllowed({ readSchedulerXml: headless, elevated: () => true })).not.toThrow();
+    expect(() => assertHeadlessSchedulerReinstallAllowed({ readSchedulerXml: headless, elevated: () => null })).not.toThrow();
+    // An interactive task never needs elevation for a reinstall.
+    const interactive = () => buildWindowsTaskXml(undefined, undefined, undefined, SID);
+    expect(() => assertHeadlessSchedulerReinstallAllowed({ readSchedulerXml: interactive, elevated: () => false })).not.toThrow();
   });
 
   test("the staged registration for a headless refresh is the healthy headless document", () => {

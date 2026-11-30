@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getConfigDir } from "../config";
-import { OCX_ELEVATED_STAGING_UNREADABLE, runWindowsElevatedScheduledTaskRegistration, WindowsSchtasksError, type StagedWindowsTaskXml } from "../lib/windows-elevation";
+import { isCurrentWindowsProcessElevated, OCX_ELEVATED_STAGING_UNREADABLE, runWindowsElevatedScheduledTaskRegistration, WindowsSchtasksError, type StagedWindowsTaskXml } from "../lib/windows-elevation";
 import { defaultWinswEntry, installWinswService, statusWinswRaw, uninstallWinswService, WINSW_SERVICE_ID, type WinswStatus } from "../lib/winsw";
 import { forgetEphemeralSecretDir, forgetEphemeralSecretPath, hardenElevatedStageDir, hardenElevatedStagePath, hardenSecretDir } from "../lib/windows-secret-acl";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
@@ -697,6 +697,23 @@ export function existingWindowsSchedulerLaunchMode(readXml: () => string = statu
   if (windowsTaskLaunchMode(xml).kind !== "headless") return WINDOWS_TASK_INTERACTIVE_MODE;
   const sid = resolvedWindowsTaskSid();
   return windowsTaskPreservedLaunchMode(xml, cachedWindowsTaskUserIds() ?? [sid]);
+}
+
+/**
+ * Refuse, before install preparation stops anything, a reinstall that must re-register a headless
+ * task from a token that cannot: a BootTrigger + S4U task can only be registered by an
+ * administrator, and finding that out at `/create` leaves the proxy stopped. An unknown token
+ * state proceeds; `commitWindowsInstall` still names the requirement if `/create` is denied.
+ */
+export function assertHeadlessSchedulerReinstallAllowed(
+  deps: { readSchedulerXml?: () => string; elevated?: () => boolean | null } = {},
+): void {
+  if (existingWindowsSchedulerLaunchMode(deps.readSchedulerXml).kind !== "headless") return;
+  if ((deps.elevated ?? isCurrentWindowsProcessElevated)() !== false) return;
+  throw new Error(
+    "The registered opencodex-proxy task runs headless (S4U at startup), and re-registering that shape requires administrator rights. "
+      + "Run 'ocx service install' from an elevated terminal; nothing was stopped or changed.",
+  );
 }
 
 /** Internal commit boundary: the caller has admitted this frozen runtime before cleanup. */
