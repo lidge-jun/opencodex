@@ -629,5 +629,16 @@ describe("GET /api/providers/openrouter-endpoints", () => {
     await new Promise(resolve => setTimeout(resolve, 450));
     expect(cancelled).toBe(true);
   });
+
+  test("a body that stalls after prompt headers is reported as a timeout", async () => {
+    const req = request(`name=openrouter&model=${encodeURIComponent(MODEL)}`);
+    const stalled = () => new Response(new ReadableStream({ start() {} }), { headers: { "content-type": "application/json" } });
+    const response = await handleOpenRouterEndpointsRoute(
+      { req, url: new URL(req.url), config: config() },
+      { outboundGet: fakeGet([], stalled), bodyInactivityTimeoutMs: 20 },
+    );
+    expect(response.status).toBe(504);
+    expect(await response.json()).toMatchObject({ code: "timeout" });
+  });
 });
 

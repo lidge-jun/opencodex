@@ -427,7 +427,8 @@ en precio, cuantización y tasa de aciertos de la caché de prompts. En un prove
    de una columna de precio para ordenar por ella; el precio más bajo de cada columna aparece en negrita.
    En las sesiones de agentes que reenvían un prompt largo en caché, el precio de lectura de caché suele
    decidir la factura.
-2. Selecciona una fila para añadir ese proveedor. El primero se prueba primero. Arrastra un proveedor
+2. Selecciona una fila para añadir ese proveedor. En los dos modos con orden, el primero se prueba
+   primero; con **Solo estos**, OpenRouter elige el orden. Arrastra un proveedor
    por su asa para cambiar el orden, o enfoca el asa y usa las flechas arriba y abajo.
 3. Elige un **Modo de enrutamiento**: probar estos primero y luego dejar que OpenRouter use otro proveedor,
    usar solo estos proveedores en este orden, o usar solo estos proveedores en el orden que elija
