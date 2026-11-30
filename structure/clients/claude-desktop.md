@@ -438,7 +438,7 @@ by apply, rotation/recovery or direct disconnect without a new flag or prerequis
 Its explicit standard-fallback outcome is distinct from original restoration: only owned gateway
 settings are removed, with user fields and independent valid selection preserved. Unknown keys,
 changed managed fields or damaged restoration records remain conflicts, not permission to capture
-new originals or overwrite user data.
+new originals or overwrite user data. A key Desktop sealed in place (`__sealed__:v1:`) is not unknown: it is checked as a known key, so the profile still matches only while every other managed field does (#9052).
 
 Rotation changes credentials without changing model IDs, family/default choices or selecting the
 managed profile again. The CLI reports `rotation: "committed"` only for the new active generation;

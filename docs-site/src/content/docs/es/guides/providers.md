@@ -482,13 +482,16 @@ están en la página [Catálogo de proveedores con clave API](/es/guides/api-key
 
 ### RunAPI
 
-[RunAPI](https://runapi.co) es un patrocinador Standard. Selecciona **RunAPI** en **Añadir proveedor**
-o ejecuta `ocx provider add runapi` e introduce una clave API de RunAPI. El preajuste usa Chat
-Completions de OpenAI con la URL base `https://runapi.co/v1`, y el descubrimiento en vivo muestra
-los modelos que tu clave puede usar. RunAPI es una pasarela unificada a más de 200 modelos de OpenAI,
-Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot y otros, con pago por uso. RunAPI también sirve la
-misma API en `https://runapi.host`, un espejo para redes que no llegan a `runapi.co`; para usarlo,
-cambia la URL base del proveedor a `https://runapi.host/v1`.
+[RunAPI](https://runapi.host/register?aff=5RJC) es un patrocinador Standard; el enlace conserva su
+parámetro de referencia. Selecciona **RunAPI** en **Añadir proveedor** o ejecuta
+`ocx provider add runapi` e introduce una clave API de RunAPI. El preajuste usa la URL base
+`https://runapi.host/v1` con Chat Completions de OpenAI, y el descubrimiento en vivo de `/v1/models`
+muestra los modelos que tu clave puede usar; el preajuste no fija ninguna lista de modelos ni un modelo
+predeterminado. RunAPI es una pasarela unificada a más de 200 modelos de OpenAI, Anthropic, Google, xAI,
+DeepSeek, Alibaba, Moonshot y otros, con pago por uso. Admite OpenAI Chat Completions, OpenAI Responses
+y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base anterior
+`https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
+seguir el preajuste.
 
 ## 4. Proveedores locales
 
@@ -538,6 +541,8 @@ Los campos de proveedor están disponibles a través de la configuración, `PATC
 La sección **Límites de solicitudes** de la descripción general de proveedores muestra las barras de utilización en vivo actualizadas desde el punto final de uso/facturación de cada proveedor cuando existe uno. Las barras muestran la cantidad de una ventana (5 horas, semanal, mensual o específica del proveedor) que ya se consume.
 
 Proveedores con una consulta activa: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi, Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code y proveedores personalizados basados en a6api o Abliteration.
+
+**Saldos de Venice.** Cualquier alias de proveedor que utilice el endpoint canónico `https://api.venice.ai/api/v1` puede mostrar ventanas separadas de saldo DIEM y USD. La ventana DIEM también muestra el uso del periodo cuando está disponible. La sonda consulta primero `/billing/balance` y recurre a `/api_keys/rate_limits` si la facturación falla o no devuelve un saldo utilizable.
 
 **Uso mensual de Anthropic.** Las cuentas con facturación por uso, como las de Enterprise,
 pueden mostrar una barra mensual cuando Anthropic indica que el uso adicional está activado

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { findLiveProxy } from "../server/proxy-liveness";
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { ELEVATION_REQUEST_TIMEOUT_MS, OCX_ELEVATED_PROTOCOL_FAILED, raceWithTimeout, resolveTrustedWindowsSchtasksExe, startElevatedSchtasksCreateAndRun, runWindowsElevated, toWindowsSchtasksError, WindowsElevationError, WindowsSchtasksError, type ElevatedSchedulerOutcome, type ElevatedSchtasksCreateAndRunExecution, type ElevatedSchtasksCreateAndRunResult } from "../lib/windows-elevation";
+import { ELEVATION_REQUEST_TIMEOUT_MS, OCX_ELEVATED_PROTOCOL_FAILED, raceWithTimeout, resolveTrustedWindowsSchtasksExe, startElevatedSchtasksCreateAndRun, runWindowsElevated, toFreshWindowsSchedulerCreateError, toWindowsSchtasksError, WindowsElevationError, WindowsSchtasksError, type ElevatedSchedulerOutcome, type ElevatedSchtasksCreateAndRunExecution, type ElevatedSchtasksCreateAndRunResult } from "../lib/windows-elevation";
 import { statusWinswRaw } from "../lib/winsw";
 import { decodeWindowsTextBytes, type WindowsTextDecodeOptions } from "../lib/windows-text";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
@@ -100,6 +100,7 @@ export function setQuerySchtasksForTests(next: ((args: string[]) => string) | nu
 export function schtasks(args: string[], control: (() => void) | {
   run?: (args: string[]) => string;
   probeTask?: () => WindowsSchedulerTaskProbe;
+  freshRegistration?: boolean;
 } = {}): string {
   const beforeMutation = typeof control === "function" ? control : undefined;
   const io = typeof control === "function" ? {} : control;
@@ -111,6 +112,7 @@ export function schtasks(args: string[], control: (() => void) | {
     if (refused) throw error;
     let taskPresent = false;
     const normalized = args.map(arg => arg.toLowerCase());
+    if (io.freshRegistration && normalized[0] === "/create") throw toFreshWindowsSchedulerCreateError(error, args);
     const taskIndex = normalized.indexOf("/tn");
     if (normalized[0] === "/delete" && taskIndex > 0 && normalized[taskIndex + 1] === TASK
       && error && typeof error === "object" && "status" in error && error.status === 1) {
@@ -388,8 +390,10 @@ async function elevateSchtasks(args: string[]): Promise<void> {
 }
 
 export interface WindowsSchedulerRollbackDeps {
+  allowUac?: boolean;
   queryXml?: () => string;
-  deleteTask?: () => Promise<void>;
+  deleteTask?: (args: string[]) => void | Promise<void>;
+  elevateDeleteTask?: (args: string[]) => Promise<void>;
   probe?: () => WindowsSchedulerTaskProbe;
 }
 
@@ -412,18 +416,22 @@ export async function rollbackWindowsSchedulerTaskOwnedByAttempt(
     return `Task Scheduler task ${taskName} ownership could not be proven because its attempt nonce does not match. Residual scheduler state: task ${taskName} remains registered; no rollback deletion was attempted.`;
   }
 
+  let deletionFailure = "";
   try {
-    await (deps.deleteTask ?? (() => elevateSchtasks(["/delete", "/tn", taskName, "/f"])))();
+    const deleteTask = deps.allowUac === true
+      ? (deps.elevateDeleteTask ?? elevateSchtasks)
+      : (deps.deleteTask ?? schtasks);
+    await deleteTask(["/delete", "/tn", taskName, "/f"]);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return `Rollback deletion failed: ${detail}. Residual scheduler state: task ${taskName} may remain registered.`;
+    deletionFailure = `Rollback deletion failed: ${detail}. `;
   }
   const probe = (deps.probe ?? (() => resolveWindowsSchedulerTaskProbe(taskName)))();
   if (probe.status === "absent") return null;
   if (probe.status === "unknown") {
-    return `Task Scheduler task ${taskName} presence could not be verified after rollback: ${probe.detail}. Residual scheduler state: task presence is unknown.`;
+    return `${deletionFailure}Task Scheduler task ${taskName} presence could not be verified after rollback: ${probe.detail}. Residual scheduler state: task presence is unknown.`;
   }
-  return `Residual scheduler state: task ${taskName} is still present after rollback.`;
+  return `${deletionFailure}Residual scheduler state: task ${taskName} is still present after rollback.`;
 }
 
 // Legacy dashboard finalization creates and runs in one elevated child, whose protocol

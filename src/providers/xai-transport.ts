@@ -30,6 +30,22 @@ export function isXaiResponsesDestination(provider: Pick<OcxProviderConfig, "bas
   }
 }
 
+/**
+ * True only for xAI's Grok CLI OAuth proxy (`https://cli-chat-proxy.grok.com`), whose
+ * Responses stream can repeat or send cumulative `output_text.delta` snapshots. Public
+ * xAI API hosts (`api.x.ai`, `us.api.x.ai`) emit standard incremental deltas.
+ */
+export function isXaiGrokCliResponsesDestination(provider: Pick<OcxProviderConfig, "baseUrl">): boolean {
+  try {
+    const url = new URL(provider.baseUrl);
+    return url.protocol === "https:"
+      && url.hostname.toLowerCase() === "cli-chat-proxy.grok.com"
+      && (url.port === "" || url.port === "443");
+  } catch {
+    return false;
+  }
+}
+
 export const XAI_GROK_COMPATIBILITY = {
   version: "1.0.46",
   userAgent: "opencodex-grok/1.0.46",

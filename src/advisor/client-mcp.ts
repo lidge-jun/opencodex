@@ -525,9 +525,9 @@ cat <<'EOF'
 Consult it PROACTIVELY (not only when asked) before committing to a complex/high-risk architecture design, after 2 failed repair attempts on the same issue, or for final verification. If MCP lazy-loading is active, use \`mcp_get\` / \`mcp_call\` on \`mcp__opencodex_advisor__consult_advisor\` with a focused \`question\` and optional \`context\`.
 EOF
 if [ -n "$SESSION_ID" ]; then
-  printf 'Pass sessionId="%s" when available. In full-context mode, OpenCodex may attach a matching local session transcript if found. ' "$SESSION_ID"
+  printf 'Pass sessionId="%s" when available to scope adaptive consultation budgets. Include relevant task material explicitly in context. ' "$SESSION_ID"
 else
-  printf 'In full-context mode, OpenCodex may attach a matching local session transcript when a session or task ID is available. '
+  printf 'Include relevant task material explicitly in context. MCP-provided session and task IDs never select local transcripts. '
 fi
 cat <<'EOF'
 If it returns status="in_progress" with nextCallArguments ({ "consultationId": "...", "afterElapsedMs": <elapsedMs> }), immediately call it again with nextCallArguments to keep waiting cleanly until finished.
@@ -553,7 +553,7 @@ You have access to the stronger OpenCodex Advisor model via \`consult_advisor\` 
 ## How to invoke
 - Direct MCP clients: call \`consult_advisor({ question, context?, sessionId? })\`.
 - Lazy-loading MCP clients (e.g. Qoder): call \`mcp_get({ toolName: "mcp__opencodex_advisor__consult_advisor" })\` or \`mcp_call({ toolName: "mcp__opencodex_advisor__consult_advisor", arguments: { question, context?, sessionId? } })\`.
-- Pass \`sessionId\` when available. In full-context mode, OpenCodex may attach a matching local session transcript if found.
+- Pass \`sessionId\` when available to scope adaptive consultation budgets. MCP-provided session and task IDs never select local transcripts; include relevant task material explicitly in \`context\`.
 - If the call returns \`status: "in_progress"\` with \`consultationId\` and \`elapsedMs\`, immediately poll again with \`{ "consultationId": "...", "afterElapsedMs": <elapsedMs> }\` (updating \`afterElapsedMs\` each round avoids duplicate-tool-call guards).
 `;
 
