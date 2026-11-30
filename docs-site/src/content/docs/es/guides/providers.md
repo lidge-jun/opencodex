@@ -482,13 +482,16 @@ están en la página [Catálogo de proveedores con clave API](/es/guides/api-key
 
 ### RunAPI
 
-[RunAPI](https://runapi.co) es un patrocinador Standard. Selecciona **RunAPI** en **Añadir proveedor**
-o ejecuta `ocx provider add runapi` e introduce una clave API de RunAPI. El preajuste usa Chat
-Completions de OpenAI con la URL base `https://runapi.co/v1`, y el descubrimiento en vivo muestra
-los modelos que tu clave puede usar. RunAPI es una pasarela unificada a más de 200 modelos de OpenAI,
-Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot y otros, con pago por uso. RunAPI también sirve la
-misma API en `https://runapi.host`, un espejo para redes que no llegan a `runapi.co`; para usarlo,
-cambia la URL base del proveedor a `https://runapi.host/v1`.
+[RunAPI](https://runapi.host/register?aff=5RJC) es un patrocinador Standard; el enlace conserva su
+parámetro de referencia. Selecciona **RunAPI** en **Añadir proveedor** o ejecuta
+`ocx provider add runapi` e introduce una clave API de RunAPI. El preajuste usa la URL base
+`https://runapi.host/v1` con Chat Completions de OpenAI, y el descubrimiento en vivo de `/v1/models`
+muestra los modelos que tu clave puede usar; el preajuste no fija ninguna lista de modelos ni un modelo
+predeterminado. RunAPI es una pasarela unificada a más de 200 modelos de OpenAI, Anthropic, Google, xAI,
+DeepSeek, Alibaba, Moonshot y otros, con pago por uso. Admite OpenAI Chat Completions, OpenAI Responses
+y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base anterior
+`https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
+seguir el preajuste.
 
 ## 4. Proveedores locales
 
