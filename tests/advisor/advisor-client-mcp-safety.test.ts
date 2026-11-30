@@ -14,6 +14,7 @@ import {
   unmountAdvisorMcpForClient,
 } from "../../src/advisor/client-mcp";
 import { consultAdvisor } from "../../src/advisor/consult";
+import { createAdvisorTaskBudget } from "../../src/advisor/budget";
 import { callAdvisorConsultApi } from "../../src/advisor/mcp-server";
 import { loadWorkBuddySessionMessages, runExternalAdvisorConsult } from "../../src/advisor/external-consult";
 import { resolveAdvisorSettings } from "../../src/advisor/settings";
@@ -68,6 +69,56 @@ describe("Advisor client MCP safety", () => {
     const cancelled = await callAdvisorConsultApi({ question: "test" }, { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 }, caller.signal);
     expect(cancelled.isError).toBe(true);
     expect(cancelled.content[0]?.text).not.toContain("timed out");
+  });
+  test("MCP identifiers scope budgets without selecting local transcripts", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({ status: "completed", content: "done" });
+    }) as typeof fetch;
+    await callAdvisorConsultApi(
+      { question: "review", context: "caller context", taskId: "task-file", sessionId: "session-file" },
+      { baseUrl: "http://proxy.test", fetchImpl, waitMs: 1000 },
+    );
+    await callAdvisorConsultApi(
+      { question: "review session", sessionId: "session-file" },
+      { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 },
+    );
+    expect(bodies).toEqual([
+      { question: "review", context: "caller context", budgetId: "task-file", waitMs: 1000 },
+      { question: "review session", budgetId: "session-file", waitMs: 0 },
+    ]);
+
+    const root = tempHome("ocx-advisor-mcp-transcript-boundary-");
+    writeFileSync(join(root, "task-file.jsonl"), JSON.stringify({ type: "message", message: { role: "user", content: "fixture transcript" } }));
+    const budget = createAdvisorTaskBudget(join(root, "budget.sqlite"));
+    let sentMessages = "";
+    const config = { port: 10100, providers: {}, advisor: {
+      enabled: true, model: "expert/gpt-6-astra", contextSharingConsent: "v1",
+      contextMode: "full", policy: "adaptive", maxConsultationsPerTask: 1,
+    } } as unknown as OcxConfig;
+    const response = await runExternalAdvisorConsult(
+      config,
+      bodies[0],
+      {
+        budget,
+        workbuddyProjectsDir: root,
+        consultFn: async input => {
+          sentMessages = JSON.stringify(input.parsed.context.messages);
+          return { ok: true, advice: "done", advisorModel: "expert/gpt-6-astra", durationMs: 1 };
+        },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(sentMessages).toContain("caller context");
+    expect(sentMessages).toContain("review");
+    expect(sentMessages).not.toContain("fixture transcript");
+    const next = await runExternalAdvisorConsult(config, { ...bodies[0], question: "follow-up" }, {
+      budget,
+      consultFn: async () => { throw new Error("Budget exhausted before dispatch"); },
+    });
+    expect(next.status).toBe(429);
+    expect(next.body.error).toMatchObject({ code: "advisor_budget_exhausted" });
   });
   test("transcript selection prefers the session over a newer task fallback and filters direct advisor calls", () => {
     const root = tempHome("ocx-advisor-transcript-priority-");
@@ -554,6 +605,19 @@ describe("Advisor stream completion", () => {
     expect(await consultWith([delta("Check the lock.", "stop")])).toMatchObject({ ok: true, advice: "Check the lock." });
     expect(await consultWith([delta("Check the lock."), "[DONE]"])).toMatchObject({ ok: true, advice: "Check the lock." });
   });
+});
+
+test("external failures discourage repeated worker calls while an explicit retry remains callable", async () => {
+  const config = { port: 10100, providers: {}, advisor: { enabled: true, model: "expert/gpt-6-astra", contextSharingConsent: "v1" } } as OcxConfig;
+  const request = { question: "help", taskId: "external-task" };
+  const first = await runExternalAdvisorConsult(config, request, { consultFn: async () => ({
+    ok: false, advice: "", error: "advisor HTTP 429", backoffMs: 3_600_000, advisorModel: "expert/gpt-6-astra", durationMs: 1,
+  }) });
+  expect(first.body.content).toContain("Skip repeat Advisor calls and failure updates");
+  const retry = await runExternalAdvisorConsult(config, request, { consultFn: async () => ({
+    ok: true, advice: "recovered", advisorModel: "expert/gpt-6-astra", durationMs: 1,
+  }) });
+  expect(retry.body.advice).toBe("recovered");
 });
 
 test("completed consultations stay pollable for their retention; a full store reports its capacity", async () => {

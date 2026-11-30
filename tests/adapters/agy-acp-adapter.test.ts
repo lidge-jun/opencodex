@@ -8,6 +8,7 @@ import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-budget";
 import { createAgyAcpAdapter, AGY_ACP_ARGS, type AgyAcpDeps } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
@@ -1147,18 +1148,44 @@ describe("host tools and multimodal replay", () => {
   }
   const call = { toolCallId: "local-1", name: "mcp_opencodex_read_fixture", rawInput: { toolSummary: "Read fixture" } };
 
+  test("enforces the host argument limits on both ACP call paths and cleans up the turn", async () => {
+    let nested: unknown = null;
+    for (let depth = 0; depth < 64; depth++) nested = [nested];
+    const cases = [
+      { rawInput: { items: nested } },
+      { rawInput: { items: Array(10_000).fill(null) } },
+      { args: { text: "x".repeat(TRANSLATOR_MAX_CALL_ARGUMENT_BYTES) } },
+    ];
+    for (const args of cases) {
+      const result = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt") return;
+        const toolCall = { toolCallId: call.toolCallId, name: call.name, ...args };
+        if ("args" in args) api.request(101, "session/request_permission", { sessionId: "s1", toolCall });
+        else api.notify({ sessionUpdate: "tool_call", ...toolCall });
+        return true;
+      }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+      expect(terminal(result)).toMatchObject([{ type: "error", code: "agy_acp_protocol" }]);
+      expect(result.events.some(event => event.type === "tool_call_start")).toBe(false);
+      expect(existsSync(result.cwd)).toBe(false);
+    }
+  });
+
   test("returns a declared call to the host after cleanup and replays its image result alongside the attachment", async () => {
     const request = withTool();
     const first = await run(script((frame, api) => {
       if (frame.method !== "session/prompt") return;
-      api.request(101, "session/request_permission", { sessionId: "s1", toolCall: call });
+      api.request(101, "session/request_permission", { sessionId: "s1", toolCall: {
+        ...call, rawInput: { ...call.rawInput, rows: [{ text: "café", ready: false }, null] },
+      } });
       return true;
     }), { parsed: request, deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
     expect(existsSync(first.cwd)).toBe(false);
     expect(first.sent.find(frame => frame.id === 101)?.result).toEqual({ outcome: { outcome: "cancelled" } });
     const start = first.events.find(event => event.type === "tool_call_start");
     expect(start?.name).toBe(tool.name);
-    expect(first.events.find(event => event.type === "tool_call_delta")).toMatchObject({ arguments: "{}" });
+    expect(first.events.find(event => event.type === "tool_call_delta")).toMatchObject({
+      arguments: JSON.stringify({ rows: [{ text: "café", ready: false }, null] }),
+    });
     expect(terminal(first)).toMatchObject([{ type: "done", stopReason: "tool_use" }]);
 
     const image = (data: string) => ({ type: "image" as const, imageUrl: "data:image/png;base64," + data });

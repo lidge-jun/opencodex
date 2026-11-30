@@ -12,7 +12,8 @@
  *    With a task registered or a stray sweep running, the Schedule host PID is read (2 s).
  *    Admission runs here, after the probe and before anything changes.
  * 2. Bind (src/service/windows-stop-binding.ts) and open an exit watch per wrapper.
- * 3. Ask the manager: verified Task Scheduler instances (2 s); WinSW a non-waiting stop (2 s) and an SCM poll
+ * 3. Ask the manager: verified Task Scheduler instances (2 s, plus unused bind time during Scheduler install);
+ *    WinSW a non-waiting stop (2 s) and an SCM poll
  *    capped at <stoptimeout> + 2 s. Denied is denied; an overrun is unknown; neither goes on.
  * 4. Terminate the bound survivors through the checked primitive, deepest first.
  * 5. Wait on the bind-time watches (steps 4 and 5 share 3 s), then read the manager state
@@ -93,6 +94,8 @@ export interface WindowsStopAdmission {
   /** Absolute deadline on the deps clock. */
   deadlineAt: number;
   budget: Omit<WindowsStopBudgetInput, "managers" | "enumerationReused">;
+  /** Allow the Scheduler install to reuse time from its own process enumeration. */
+  schedulerInstall?: boolean;
 }
 
 export interface WindowsCheckedStopOptions {
@@ -279,9 +282,11 @@ export async function stopWindowsServiceChecked(
     }
 
     // Step 2: bind.
+    let bindStartedAt: number | undefined;
     if (taskRegistered || winswRegistered) {
       let processes = options.bindSnapshot ?? null;
       if (processes === null) {
+        if (taskRegistered && options.admission?.schedulerInstall) bindStartedAt = clock.now();
         const snapshot = await runCapped(clock, C.enumeration, deps.enumerate);
         if (!snapshot.ok || snapshot.value === null) {
           return finish("unknown", "evidence-unreadable", "the process list could not be read");
@@ -327,7 +332,10 @@ export async function stopWindowsServiceChecked(
       // Check before launching the helper, then again at its mutation boundary.
       await authorize();
       let mutationKnown = false;
-      const ended = await runCapped(clock, C.taskEnd,
+      // Count everything since the bind began, including watches and authorization.
+      const unusedBindMs = bindStartedAt === undefined ? 0 : Math.max(0, C.enumeration - Math.ceil(clock.now() - bindStartedAt));
+      const taskEndMs = Math.min(C.installTaskEndCeiling, C.taskEnd + unusedBindMs);
+      const ended = await runCapped(clock, taskEndMs,
         timeoutMs => deps.endTask(timeoutMs, options.authorize ? authorize : undefined, (attempted, pending = false) => {
           mutationKnown = true;
           pendingManagerMutation = pending;

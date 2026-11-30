@@ -603,7 +603,11 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         return;
       }
       sawFrame = true;
-      handle(parsedFrame);
+      try {
+        handle(parsedFrame);
+      } catch {
+        fail("agy_acp_protocol", "malformed frame");
+      }
     }
 
     incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
