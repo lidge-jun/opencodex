@@ -491,7 +491,7 @@ export async function prepareServiceInstall(
     // looping: with nothing registered it binds no orphan, and an unbound survivor
     // refuses instead of being killed by path alone.
     const partA = await (deps.windowsPartA ?? runWindowsServiceStopPartA)({
-      admission: windowsStopAdmission({ orphanDiscovery: true }),
+      admission: { ...windowsStopAdmission({ orphanDiscovery: true }), schedulerInstall: requestedBackend === "scheduler" },
     });
     if (partA.outcome !== "stopped" && partA.outcome !== "absent") {
       throw new Error(`The installed Windows service could not be proven stopped (${partA.outcome}); nothing was replaced. ${describeWindowsPartA(partA)}`);
