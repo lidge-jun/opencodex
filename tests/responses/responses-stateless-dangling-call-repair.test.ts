@@ -2,7 +2,7 @@
  * Stateless Responses wire repair for orphaned tool CALLS.
  *
  * DeepSeek's official Responses route is stateless and strict: a `function_call`,
- * `local_shell_call`, or `custom_tool_call` item with no matching output item in the same
+ * `local_shell_call`, `shell_call`, or `custom_tool_call` item with no matching output item in the same
  * body 400s with "No tool output found for tool call <call_id>". A Codex thread can reach
  * that state when an interrupted tool turn records the call but not its late-arriving
  * result. ocx already repaired orphaned OUTPUTS (output without call); these tests pin the
@@ -83,6 +83,27 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(input[0]).toMatchObject({ type: "local_shell_call", call_id: "call_dangling_sh" });
     expect(input[1]).toMatchObject({ type: "function_call_output", call_id: "call_dangling_sh" });
     expect(String((input[1] as { output: unknown }).output)).toContain("no tool result was recorded");
+  });
+
+  test("synthesizes a function_call_output after a dangling shell_call", async () => {
+    const { body } = await drive([
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input[0]).toMatchObject({ type: "shell_call", call_id: "hosted-shell" });
+    expect(input[1]).toMatchObject({ type: "function_call_output", call_id: "hosted-shell" });
+    expect(String((input[1] as { output: unknown }).output)).toContain("no tool result was recorded");
+    expect(input).toHaveLength(2);
+  });
+
+  test("keeps a shell_call_output instead of synthesizing a second result", async () => {
+    const { body } = await drive([
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type)).toEqual(["shell_call", "shell_call_output"]);
+    expect(input[1]).toMatchObject({ call_id: "hosted-shell", output: "ok" });
   });
 
   test("synthesizes a custom_tool_call_output after a dangling custom_tool_call", async () => {
