@@ -384,7 +384,7 @@ ve hiçbir şeyi değiştirmeyen bir repair hiçbir şeyi yeniden yüklemez. Bun
 | Alt komut | Eylem |
 | --- | --- |
 | none | Servis yoksa kurup başlatın; varsa mevcut servise `repair` uygulayın. Sağlıklı bir Windows Task Scheduler tanımı yeniden kullanılır; eski bir tanım yeniden kaydedilebilir ve yükseltme gerektirebilir. |
-| `install` | Servisi oluşturun ve başlatın. Kaydeder, bu da Windows'ta yükseltme gerektirir. |
+| `install` | Servisi oluşturur ve başlatır. Windows Görev Zamanlayıcısı yeni görevi önce mevcut izinlerle kaydetmeyi dener. |
 | `repair` | Kurulu bir servisi yerinde yenileyin. macOS'ta yönetici yalnızca bir şey değiştiğinde yeniden yüklenir; böylece sağlıklı, değişmemiş bir iş çalışmaya devam eder ve yenileme bir kesinti olmaz. Linux ve Windows'ta servis yeniden başlatılır; sağlıklı bir Windows Task Scheduler tanımı yeniden kullanılır, eski bir tanım ise yeniden kaydedilebilir ve yükseltme gerektirebilir. |
 | `restart` | Aynı yenileme ve her platformda garantili yeniden başlatma. macOS'ta değişmemiş, zaten yüklü bir iş yerinde kickstart edilir. `repair` komutunun takma adı değildir. |
 | `start` | Kurulu bir servisi başlatın. |
@@ -464,19 +464,14 @@ OpenCodex proxy erişilebilirliğinden ayrı olarak bildirir. Yerelleştirilmiş
 `schtasks` tablosunu yazdırmaz, bu nedenle özet Windows kod sayfaları arasında
 okunabilir kalır.
 
-Windows'ta Görev Zamanlayıcı girdisini oluşturmak yükseltme gerektirir. Tanınan
-yerelleştirilmiş erişim reddedildi metni mevcut rehberlik yolunu korur. Bu metin
-okunamıyorsa geri dönüş `/create /tn opencodex-proxy /xml <bos-olmayan-yol> /f`
-sahip olunan komut şeklini, durum 1'i ve onaylanmış yükseltilmemiş bir belirteci
-gerektirir; kontrol panelinin Başlangıç Güvenliği eylemi daha sonra UAC'yi
-otomatik olarak isteyebilir. Bu geri dönüş belirteç durumunu belirleyemezse
-orijinal zamanlayıcı hatasını korur. Yabancı görevler ve işlemler asla otomatik
-yükseltme işaretçisini yayamaz. Kontrol paneli UAC istemini onaylayın veya
-yükseltilmiş bir PowerShell penceresinde `ocx service install`'ı yeniden
-çalıştırın.
+Windows Görev Zamanlayıcı ile yeni bir kurulumda CLI önce görevi mevcut izinlerle kaydetmeyi dener. Erişim reddedilirse yönetici olarak açılmış PowerShell'de `ocx service install --scheduler` komutunu çalıştırın veya `ocx service install --scheduler --allow-uac` ile Windows'un yükseltme onayı istemesine izin verin. Seçenek belirtilmezse kayıt sırasında veya başarısız bir kurulumun temizliği sırasında UAC istemi açılmaz. Geri alma sırasında görev silinmeye çalışılırsa ve sonuç doğrulanabilirse CLI görevin hâlâ kayıtlı olup olmadığını bildirir. Kurulum başarısız olursa yeniden denemeden önce `ocx service status` ile durumu kontrol edin. Bu seçenek yalnızca Görev Zamanlayıcı için açıkça verilen `service install` komutuyla kullanılabilir. Yükseltme onay gerektirir ve kurulum yine de başarısız olabilir.
 
-OpenCodex zamanlayıcı görevinin kesinlikle bulunmadığı yeni bir kurulum için UAC
-onayı artık yükleyici mevcut herhangi bir proxy'yi durdurmadan önce gerçekleşir.
+Windows Görev Zamanlayıcı'da OpenCodex görevi yoksa görev `/f` kullanılmadan kaydedilir. `ocx service install` tanıdığı bir erişim reddini UAC istemi açmadan bildirir. Kontrol panelinde Görev Zamanlayıcı için **Yükle** seçildiğinde `ocx service install --allow-uac` çalışır. Böylece Windows kayda izin vermezse CLI yetki yükseltme isteyebilir.
+
+OpenCodex kendi mevcut görevini `/f` ile değiştirirken işlemin yükseltilmiş yetkiyle çalışmadığını doğrularsa çıkış kodu 1'i de erişim reddi olarak yorumlayabilir. Kontrol panelinin yükseltilmiş yetkiyle ayrıca yeniden deneme davranışı yalnızca **Yükle** için geçerlidir. **Onar** gerektiğinde yetki yükseltmeyi kendi içinde yönetir.
+
+OpenCodex görevinin bulunmadığı doğrulandığında, mevcut proxy durdurulmadan önce
+görev kaydedilir ve gerekirse UAC onayı alınır.
 Görev çalıştırılmadan kaydedilir; yalnızca kayıt başarılı olduktan sonra
 OpenCodex eski dinleyiciyi durdurur, servis varlıklarını yayınlar ve zamanlanmış
 görevi başlatır. Bu nedenle UAC'yi iptal etmek veya reddetmek çalışan proxy'yi

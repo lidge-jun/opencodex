@@ -140,7 +140,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 ### `ocx service install`
 
-Usage: `ocx service install [--native|--scheduler]`
+Usage: `ocx service install [--native|--scheduler] [--allow-uac]`
 
 Install the local background service.
 
@@ -152,6 +152,7 @@ Drives no management route.
 |---|---|---|
 | `--native` | boolean | Windows WinSW backend; exclusive with --scheduler. |
 | `--scheduler` | boolean | Scheduled backend; exclusive with --native. |
+| `--allow-uac` | boolean | Allow Windows to prompt for elevation during a fresh Task Scheduler install or its cleanup. Requires explicit install and is incompatible with --native. |
 
 - Local OS service manager: macOS launchd, Linux systemd, Windows Task Scheduler or WinSW. No management API or JSON mode.
 - Backend options apply only to install; other verbs use the installed backend.

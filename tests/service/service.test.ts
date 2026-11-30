@@ -13,7 +13,8 @@ import { definitionCarriesCredential, resolvedProxyEnv, writeServiceApiTokenFile
 import { buildWinswXml } from "../../src/lib/winsw";
 import { CONFIG_OWNER_FILE, CONFIG_UNINSTALL_MANIFEST, recordOwnedConfigPath, removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { serviceApiTokenFilePath } from "../../src/lib/service-secrets";
-import { WindowsSchtasksError } from "../../src/lib/windows-elevation";
+import { isWindowsSchtasksCreateAccessDenied, WindowsSchtasksError } from "../../src/lib/windows-elevation";
+import { schtasks } from "../../src/service/windows-scheduler";
 import { resolveCurrentWindowsPrincipal, setWindowsPrincipalRunnerForTests } from "../../src/lib/windows-user-principal";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import type { OcxConfig } from "../../src/types";
@@ -1679,23 +1680,13 @@ describe("service lifecycle cleanup ordering", () => {
 
   const registrationAttemptNonce = "service-test-attempt";
 
-  test("rollback preserves a task owned by another install attempt and reports residual state", async () => {
+  test.each([false, true])("rollback preserves a foreign task with allowUac=%s", async allowUac => {
     const deleteCalls: string[] = [];
-    const rollbackOwned = (serviceModule as unknown as {
-      rollbackWindowsSchedulerTaskOwnedByAttempt: (
-        attemptNonce: string,
-        taskName: string,
-        deps: {
-          queryXml: () => string;
-          deleteTask: () => Promise<void>;
-          probe: () => { status: "absent" | "present" | "unknown"; detail: string };
-        },
-      ) => Promise<string | null>;
-    }).rollbackWindowsSchedulerTaskOwnedByAttempt;
-
-    const result = await rollbackOwned("attempt-a", "opencodex-proxy", {
+    const result = await serviceModule.rollbackWindowsSchedulerTaskOwnedByAttempt("attempt-a", "opencodex-proxy", {
+      allowUac,
       queryXml: () => buildWindowsTaskXml("ignored.cmd", "launcher.vbs", "attempt-b"),
       deleteTask: async () => { deleteCalls.push("delete"); },
+      elevateDeleteTask: async () => { deleteCalls.push("elevate"); },
       probe: () => ({ status: "present", detail: "present" }),
     });
 
@@ -1704,27 +1695,17 @@ describe("service lifecycle cleanup ordering", () => {
     expect(result).toContain("Residual scheduler state: task opencodex-proxy remains registered");
   });
 
-  test("rollback deletes a task carrying this install attempt's nonce", async () => {
+  test.each([false, true])("rollback deletes this attempt's task with allowUac=%s", async allowUac => {
     const deleteCalls: string[] = [];
-    const rollbackOwned = (serviceModule as unknown as {
-      rollbackWindowsSchedulerTaskOwnedByAttempt: (
-        attemptNonce: string,
-        taskName: string,
-        deps: {
-          queryXml: () => string;
-          deleteTask: () => Promise<void>;
-          probe: () => { status: "absent" | "present" | "unknown"; detail: string };
-        },
-      ) => Promise<string | null>;
-    }).rollbackWindowsSchedulerTaskOwnedByAttempt;
-
-    const result = await rollbackOwned("attempt-a", "opencodex-proxy", {
+    const result = await serviceModule.rollbackWindowsSchedulerTaskOwnedByAttempt("attempt-a", "opencodex-proxy", {
+      allowUac,
       queryXml: () => buildWindowsTaskXml("ignored.cmd", "launcher.vbs", "attempt-a"),
-      deleteTask: async () => { deleteCalls.push("delete"); },
+      deleteTask: args => { deleteCalls.push(args.join(" ")); },
+      elevateDeleteTask: async args => { deleteCalls.push(`elevate ${args.join(" ")}`); },
       probe: () => ({ status: "absent", detail: "absent" }),
     });
 
-    expect(deleteCalls).toEqual(["delete"]);
+    expect(deleteCalls).toEqual([`${allowUac ? "elevate " : ""}/delete /tn opencodex-proxy /f`]);
     expect(result).toBeNull();
   });
 
@@ -1737,6 +1718,7 @@ describe("service lifecycle cleanup ordering", () => {
     try {
       writeFileSync(stagedXml, `\uFEFF${expectedXml}`, "utf16le");
       await registerFreshWindowsSchedulerTask(stagedXml, registrationAttemptNonce, {
+        allowUac: true,
         create: args => {
           calls.push(`create:${args.join(" ")}`);
           throw new WindowsSchtasksError("create", "access-denied", "denied");
@@ -1768,6 +1750,7 @@ describe("service lifecycle cleanup ordering", () => {
     try {
       writeFileSync(stagedXml, `\uFEFF${buildWindowsTaskXml(undefined, undefined, registrationAttemptNonce)}`, "utf16le");
       await expect(registerFreshWindowsSchedulerTask(stagedXml, registrationAttemptNonce, {
+        allowUac: true,
         create: () => {
           calls.push("create");
           throw new WindowsSchtasksError("create", "access-denied", "denied");
@@ -1791,6 +1774,7 @@ describe("service lifecycle cleanup ordering", () => {
     try {
       writeFileSync(stagedXml, `\uFEFF${buildWindowsTaskXml(undefined, undefined, registrationAttemptNonce)}`, "utf16le");
       await expect(registerFreshWindowsSchedulerTask(stagedXml, registrationAttemptNonce, {
+        allowUac: true,
         create: () => { calls.push("create"); throw new Error("scheduler unavailable"); },
         elevate: async () => { calls.push("elevate"); },
         probe: () => { calls.push("probe"); return { status: "present", detail: "present" }; },
@@ -1824,17 +1808,23 @@ describe("service lifecycle cleanup ordering", () => {
     }
   });
 
-  test("fresh registration requires the live Task Scheduler XML before cleanup can begin", async () => {
+  test.each([false, true])("fresh registration rolls back unreadable live XML with allowUac=%s", async allowUac => {
     const calls: string[] = [];
     const parent = mkdtempSync(join(tmpdir(), "ocx-service-live-xml-"));
     const xml = join(parent, "attempt.xml");
     try {
       writeFileSync(xml, `\uFEFF${buildWindowsTaskXml(undefined, undefined, registrationAttemptNonce)}`, "utf16le");
       await expect(registerFreshWindowsSchedulerTask(xml, registrationAttemptNonce, {
+        allowUac,
         create: () => { calls.push("create"); },
         probe: () => { calls.push("probe"); return { status: "present", detail: "present" }; },
         queryXml: () => { calls.push("query"); throw new Error("query denied"); },
-        rollback: async () => { calls.push("rollback"); return null; },
+        rollback: async (nonce, _task, options) => {
+          expect(nonce).toBe(registrationAttemptNonce);
+          expect(options?.allowUac).toBe(allowUac);
+          calls.push("rollback");
+          return null;
+        },
       })).rejects.toThrow(/live XML could not be verified/);
 
       expect(calls).toEqual(["create", "probe", "query", "rollback"]);
@@ -1852,6 +1842,7 @@ describe("service lifecycle cleanup ordering", () => {
     try {
       writeFileSync(xmlPath, `\uFEFF${originalXml}`, "utf16le");
       await registerFreshWindowsSchedulerTask(xmlPath, registrationAttemptNonce, {
+        allowUac: true,
         create: () => {
           writeFileSync(xmlPath, `\uFEFF${foreignXml}`, "utf16le");
           throw new WindowsSchtasksError("create", "access-denied", "denied");
@@ -2052,18 +2043,29 @@ describe("service lifecycle cleanup ordering", () => {
     }
   });
 
-  test("UAC cancellation removes only staged XML and never enters cleanup or asset publication", async () => {
+  test.each([undefined, true])("denied registration removes only staging with allowUac=%s", async allowUac => {
     const calls: string[] = [];
     mkdirSync(TEST_DIR, { recursive: true });
+    const stagedXml = join(TEST_DIR, "attempt.xml");
     const routingPath = join(TEST_DIR, "config.toml");
     const routingBefore = 'openai_base_url = "http://127.0.0.1:10100/v1"\nmodel_catalog_json = "keep.json"\n';
     writeFileSync(routingPath, routingBefore, "utf8");
-    await expect(installFreshWindowsSchedulerSafely({
-      stageRegistrationXml: () => { calls.push("stage"); return "attempt.xml"; },
-      register: async path => {
-        calls.push(`register:${path}`);
-        throw new Error("UAC prompt was cancelled");
+    const error = await installFreshWindowsSchedulerSafely({
+      allowUac,
+      stageRegistrationXml: nonce => {
+        calls.push("stage");
+        writeFileSync(stagedXml, `\uFEFF${buildWindowsTaskXml(undefined, undefined, nonce)}`, "utf16le");
+        return stagedXml;
       },
+      register: (path, nonce, policy) => registerFreshWindowsSchedulerTask(path, nonce, {
+        ...policy,
+        create: (args, options) => schtasks(args, { ...options, run: () => {
+          calls.push("create");
+          throw Object.assign(new Error("scheduler command failed"), { status: 1, stderr: Buffer.from("ERROR: Access is denied.") });
+        } }),
+        elevate: async () => { calls.push("elevate"); throw new Error("UAC prompt was cancelled"); },
+        probe: () => { throw new Error("unexpected probe"); },
+      }),
       recordOwnership: () => { calls.push("record-ownership"); return true; },
       prepare: async () => { calls.push("prepare"); },
       removeNativeService: () => { calls.push("remove-native-service"); },
@@ -2071,20 +2073,22 @@ describe("service lifecycle cleanup ordering", () => {
       runTask: () => { calls.push("run-task"); },
       writeState: () => { calls.push("write-state"); },
       rollbackTask: async () => { calls.push("rollback-task"); return null; },
-      removeStagedXml: path => { calls.push(`remove:${path}`); },
-    })).rejects.toThrow("UAC prompt was cancelled");
+      removeStagedXml: path => { expect(path).toBe(stagedXml); calls.push("remove"); },
+    }).then(() => null, (cause: unknown) => cause);
 
-    expect(calls).toEqual([
-      "stage",
-      "register:attempt.xml",
-      "remove:attempt.xml",
-    ]);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(WindowsSchtasksError);
+    const message = (error as Error).message;
+    expect(message).toMatch(allowUac ? /UAC prompt was cancelled/ : /ocx service install --scheduler --allow-uac.*already elevated terminal/);
+    expect(isWindowsSchtasksCreateAccessDenied(message)).toBe(false);
+    expect(calls).toEqual(allowUac ? ["stage", "create", "elevate", "remove"] : ["stage", "create", "remove"]);
     expect(readFileSync(routingPath, "utf8")).toBe(routingBefore);
   });
 
-  test("a pre-run commit failure rolls back only the newly-created registration", async () => {
+  test.each([false, true])("a pre-run commit failure rolls back the new registration with allowUac=%s", async allowUac => {
     const calls: string[] = [];
     await expect(installFreshWindowsSchedulerSafely({
+      allowUac,
       stageRegistrationXml: () => "attempt.xml",
       register: async () => { calls.push("register"); },
       recordOwnership: () => { calls.push("record-ownership"); return true; },
@@ -2093,7 +2097,11 @@ describe("service lifecycle cleanup ordering", () => {
       publishAssets: () => { calls.push("publish-assets"); },
       runTask: () => { calls.push("run-task"); },
       writeState: () => { calls.push("write-state"); },
-      rollbackTask: async () => { calls.push("rollback-task"); return null; },
+      rollbackTask: async (_nonce, _task, options) => {
+        expect(options?.allowUac).toBe(allowUac);
+        calls.push("rollback-task");
+        return null;
+      },
       removeStagedXml: () => { calls.push("remove-stage"); },
     })).rejects.toThrow(/previous proxy\/routing state was not assumed restored/);
 
@@ -2448,9 +2456,9 @@ describe("service lifecycle cleanup ordering", () => {
     const service = await readText("src/service/cli.ts");
     const installCase = service.slice(service.indexOf('case "install":'), service.indexOf('case "start":'));
     expect(installCase).toContain('scheduler.status === "absent"');
-    expect(installCase).toContain("await installFreshWindowsSchedulerSafely({ supervisionLatch })");
+    expect(installCase).toContain("await installFreshWindowsSchedulerSafely({ supervisionLatch, allowUac: parsed.allowUac })");
     expect(installCase.indexOf('scheduler.status === "absent"')).toBeLessThan(
-      installCase.indexOf("await installFreshWindowsSchedulerSafely({ supervisionLatch })"),
+      installCase.indexOf("await installFreshWindowsSchedulerSafely({ supervisionLatch, allowUac: parsed.allowUac })"),
     );
   });
 
