@@ -696,6 +696,9 @@ seleccionada carece del modelo y no se permite usar otra cuenta, el proxy devuel
 y el proyecto siempre proceden de la misma cuenta. Las solicitudes de `/v1` y las de otros
 proveedores usan el puente de Chat.
 
+La generación nativa usa la [configuración de proxy saliente](/es/reference/configuration/providers/#what-the-route-covers)
+del proveedor Antigravity. El intercambio y la renovación de tokens OAuth usan la ruta de todo el proceso.
+
 El proxy conserva el JSON de la solicitud y de las respuestas correctas, incluidos los
 campos desconocidos, los enteros grandes, los argumentos de funciones y las firmas de
 razonamiento. La transmisión usa SSE con `alt=sse` y una matriz JSON en los demás casos.
