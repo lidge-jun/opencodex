@@ -562,7 +562,7 @@ Cuerpo de la solicitud:
   "efforts": ["low", "medium", "high"], "confirmMetered": true, "apply": false }
 ```
 
-- `checks` incluye ambas comprobaciones por defecto. `efforts` solo es válido con la comprobación `reasoning`, acepta nombres de esfuerzo declarados (`none`, `minimal`, `low` … `ultra`, como máximo 6) y por defecto usa la escala configurada del modelo o, si no hay, `low`, `medium`, `high`.
+- `checks` incluye ambas comprobaciones por defecto. `efforts` solo es válido con la comprobación `reasoning`, acepta nombres de esfuerzo declarados (`none`, `minimal`, `low` … `ultra`, como máximo 6) y por defecto usa la escala configurada del modelo. Una escala configurada con más de 6 esfuerzos descarta primero `none` y `minimal` y luego conserva los 6 primeros; una escala vacía, o la ausencia de escala, usa `low`, `medium`, `high`. Con `apply: true`, la escala escrita contiene solo los esfuerzos sondeados que fueron aceptados, así que un esfuerzo que el valor por defecto dejó fuera se elimina de la escala guardada.
 - Un proveedor que se autentica con una clave de API y apunta a un destino no local es **medido**. Sin `confirmMetered: true` no se envía nada y la respuesta es `{ "applicable": true, "sent": false, "requiresConfirmation": true, "metered": true, "plannedRequests": n }`.
 - Los proveedores OAuth, con autenticación reenviada, deshabilitados o con adaptador no compatible responden `{ "applicable": false, "reason": ..., "sent": false }` sin enviar nada.
 

@@ -892,7 +892,10 @@ Request body:
 
 - `checks` defaults to both. `efforts` is valid only with the `reasoning` check, accepts declared
   effort names (`none`, `minimal`, `low` … `ultra`, at most 6), and defaults to the model's
-  configured ladder, else `low`, `medium`, `high`.
+  configured ladder. A configured ladder with more than 6 efforts drops `none` and `minimal` first
+  and then keeps the first 6; an empty one, or no ladder, falls back to `low`, `medium`, `high`.
+  With `apply: true` the written ladder holds only the probed efforts that were accepted, so an
+  effort the default left out is removed from the stored ladder.
 - A provider that authenticates with an API key and points at a non-local destination is
   **metered**. Without `confirmMetered: true` nothing is sent and the response is
   `{ "applicable": true, "sent": false, "requiresConfirmation": true, "metered": true, "plannedRequests": n }`.
