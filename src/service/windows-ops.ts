@@ -745,17 +745,25 @@ export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsSe
       error.message += " The registered task runs headless (S4U at startup), and re-registering that shape requires administrator rights; "
         + "run 'ocx service install' from an elevated terminal. The existing registration was not replaced.";
       // The denied create left the predecessor registered; it was only stopped. Put back the
-      // assets it runs and start it again, but only while it is still the registration read above.
-      try {
-        restoreAssets();
+      // assets it runs and start it again, but only while it is still the registration read above:
+      // checked before the restore, so another writer's assets are never overwritten, and again
+      // before `/run`.
+      const assertPredecessorUnchanged = () => {
         let currentXml = "";
         try { currentXml = readXml(); } catch { /* unreadable: refused below */ }
         if (!windowsSchedulerRegistrationMatchesSnapshot(currentXml, registeredXml)) {
-          throw new Error("The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted.");
+          throw new Error("The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted, and the scheduler assets were not restored over it.");
         }
+      };
+      try {
+        assertPredecessorUnchanged();
+        restoreAssets();
+        assertPredecessorUnchanged();
         command(["/run", "/tn", TASK]);
       } catch (recoveryError) {
-        throw new AggregateError([error, recoveryError], "The headless task could not be re-registered, and the previous registration was not restarted.");
+        // The CLI prints only the outer message, so it carries both the guidance and the cause.
+        const cause = recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
+        throw new AggregateError([error, recoveryError], `${error.message} The previous registration was not restarted: ${cause}`);
       }
       error.message += " Its previous assets were restored and it was restarted.";
     }

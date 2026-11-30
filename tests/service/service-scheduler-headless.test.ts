@@ -428,17 +428,30 @@ describe("install over an existing registration keeps a headless task headless",
     expect((error as Error).message).toContain("restored and it was restarted");
   });
 
-  test("a denied headless create does not restart a registration that changed meanwhile", () => {
+  test("a denied headless create neither restores assets over nor restarts a registration that changed meanwhile", () => {
     const denied = new WindowsSchtasksError("create", "access-denied", "ERROR: Access is denied.");
     let reads = 0;
     const { order, error } = install(
       () => (reads++ === 0 ? exportedHeadlessXml() : exportedHeadlessXml({ boot: "<Enabled>true</Enabled>" })),
       () => { throw denied; },
     );
-    expect(order).toEqual(["snapshot", "stop", "assets:headless", "/create", "restore"]);
+    expect(order).toEqual(["snapshot", "stop", "assets:headless", "/create"]);
     expect(error).toBeInstanceOf(AggregateError);
     expect((error as AggregateError).errors[0]).toBe(denied);
-    expect((error as AggregateError).errors[1]).toMatchObject({ message: expect.stringContaining("preserved and not restarted") });
+    // The outer message is what the CLI prints: it carries the guidance and the recovery cause.
+    expect((error as Error).message).toContain("requires administrator rights");
+    expect((error as Error).message).toContain("not restored over it");
+  });
+
+  test("a registration that changes while the assets are restored is not restarted", () => {
+    const denied = new WindowsSchtasksError("create", "access-denied", "ERROR: Access is denied.");
+    let reads = 0;
+    const { order, error } = install(
+      () => (reads++ < 2 ? exportedHeadlessXml() : exportedHeadlessXml({ boot: "<Enabled>true</Enabled>" })),
+      () => { throw denied; },
+    );
+    expect(order).toEqual(["snapshot", "stop", "assets:headless", "/create", "restore"]);
+    expect(error).toBeInstanceOf(AggregateError);
   });
 
   test("a reinstall over a headless task refuses a non-elevated token before anything is stopped", () => {
