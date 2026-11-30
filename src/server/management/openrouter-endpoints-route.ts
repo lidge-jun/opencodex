@@ -29,6 +29,8 @@ const MAX_MODEL_ID_LENGTH = 256;
 export interface OpenRouterEndpointsDependencies {
   outboundGet?: typeof providerOutboundGet;
   timeoutMs?: number;
+  /** The body reader's own idle deadline (its default otherwise); shortened by tests. */
+  bodyInactivityTimeoutMs?: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -167,7 +169,14 @@ export async function handleOpenRouterEndpointsRoute(
   }
   let summaries: OpenRouterEndpointSummary[] | null = null;
   try {
-    const body = await readBoundedResponseBody(response, { signal, maxBytes: OPENROUTER_ENDPOINTS_MAX_BYTES });
+    const body = await readBoundedResponseBody(response, {
+      signal,
+      maxBytes: OPENROUTER_ENDPOINTS_MAX_BYTES,
+      ...(deps.bodyInactivityTimeoutMs !== undefined ? { inactivityTimeoutMs: deps.bodyInactivityTimeoutMs } : {}),
+    });
+    // The reader returns its own deadline instead of throwing: a body that stalls after prompt
+    // headers is a timeout, not an unreadable list.
+    if (body.timedOut) return jsonResponse({ error: "OpenRouter did not answer in time", code: "timeout" }, 504);
     if (body.oversized) return jsonResponse({ error: "OpenRouter endpoint list is too large", code: "too_large" }, 502);
     if (!body.truncated) summaries = summarizeOpenRouterEndpoints(JSON.parse(body.text) as unknown);
   } catch {

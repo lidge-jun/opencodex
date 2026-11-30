@@ -687,7 +687,8 @@ the **Settings** tab shows **OpenRouter provider routing**:
    context window and recent uptime. Select a price column header to sort by it; the lowest price in
    each column is in bold. For agent sessions that resend a long cached prompt, the cache-read price
    usually decides the bill.
-2. Select a row to add that provider. The first one is tried first. Drag a provider by its handle to
+2. Select a row to add that provider. In the two ordered modes the first one is tried first; with
+   **Only these**, OpenRouter picks the order. Drag a provider by its handle to
    change the order, or focus the handle and use the up and down arrow keys.
 3. Choose a **Routing mode**: try these first and then let OpenRouter use another provider, use only
    these providers in this order, or use only these providers in an order OpenRouter picks.
