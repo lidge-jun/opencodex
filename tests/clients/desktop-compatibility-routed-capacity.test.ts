@@ -1,0 +1,94 @@
+import { describe, expect, test } from "bun:test";
+import { evaluateUsageRewrite } from "../../src/codex/desktop-compatibility/usage-policy";
+import { UsageActivation } from "../../src/codex/desktop-compatibility/usage-activation";
+import { UsageRelayController, type UsageIdentity } from "../../src/codex/desktop-compatibility/usage-controller";
+import { routedCapacityFromReports } from "../../src/codex/desktop-compatibility/routed-capacity";
+import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-forward-destination";
+import type { ProviderQuotaReport } from "../../src/providers/quota/report-cache";
+import type { OcxProviderConfig } from "../../src/types";
+
+const account: UsageIdentity = { id: "fixture-account", userId: "fixture-user", plan: "pro", structure: "personal" };
+// Shape of a real exhausted Pro snapshot as read by Codex Desktop 26.1120.
+const usage = { account_id: account.id, user_id: account.userId, plan_type: "pro",
+  rate_limit: { allowed: false, limit_reached: true, primary_window: { used_percent: 100, reset_at: 123456 } },
+  rate_limit_reached_type: { type: "rate_limit_reached", details: "default" },
+  spend_control: { reached: false }, credits: { has_credits: false, unlimited: false, overage_limit_reached: false } };
+const exchange = { method: "GET", pathname: "/backend-api/wham/usage", status: 200 };
+const routed = { scope: "routed-provider-capacity" as const, accountWideConsent: true };
+const corrected = { ...usage, rate_limit: { ...usage.rate_limit, allowed: true, limit_reached: false }, rate_limit_reached_type: null };
+
+describe("usage gate correction", () => {
+  test("clears the plain quota reason that the current Desktop gate also reads", () => {
+    const result = evaluateUsageRewrite(usage, { enabled: true, mode: "apply", status: 200, pathname: exchange.pathname, account });
+    expect(result).toMatchObject({ changed: true, value: corrected });
+    expect(usage.rate_limit_reached_type).toEqual({ type: "rate_limit_reached", details: "default" });
+  });
+  test("keeps an absent reason absent and leaves other reasons protected", () => {
+    const { rate_limit_reached_type: _reason, ...withoutReason } = usage;
+    const result = evaluateUsageRewrite(withoutReason, { enabled: true, mode: "apply", status: 200, pathname: exchange.pathname, account });
+    expect(result.changed).toBe(true); expect("rate_limit_reached_type" in (result.value as object)).toBe(false);
+    const workspace = { ...usage, rate_limit_reached_type: { type: "workspace_owner_credits_depleted" } };
+    expect(evaluateUsageRewrite(workspace, { enabled: true, mode: "apply", status: 200, pathname: exchange.pathname, account }).changed).toBe(false);
+  });
+});
+
+describe("routed provider capacity policy", () => {
+  test("starts without an exhaustion observation, never expires and survives recovery", async () => {
+    let now = 1000, refreshes = 0;
+    const activation = new UsageActivation("account", async () => { refreshes++; return { requested: 1, closed: 1, failed: 0 }; },
+      async () => "account", () => now);
+    expect(await activation.activate({ ...routed, accountWideConsent: false })).toMatchObject({ accepted: false, reason: "account-wide-scope-not-accepted" });
+    expect(await activation.activate(routed)).toMatchObject({ accepted: true, mode: "routed" }); expect(refreshes).toBe(1);
+    expect((await activation.activate(routed)).reason).toBe("activation-already-pending");
+    now += 3_600_000;
+    expect(await activation.expireIfNeeded()).toBe(false);
+    activation.observe("account", "available"); activation.observe("account", "protected");
+    expect(activation.snapshot().mode).toBe("routed");
+    expect(activation.recordOutput("account", activation.snapshot().generation)).toBe(true);
+    await activation.refreshRouted(); expect(refreshes).toBe(2);
+    await activation.observeOnly(); expect(activation.snapshot().mode).toBe("observe");
+    expect(await activation.refreshRouted()).toBeNull(); expect(refreshes).toBe(3);
+  });
+  test("an identity change revokes the standing policy", async () => {
+    const activation = new UsageActivation("account", async () => ({ requested: 0, closed: 0, failed: 0 }), async () => "account", () => 1000);
+    await activation.activate(routed);
+    const generation = activation.snapshot().generation;
+    activation.invalidateIdentity();
+    expect(activation.snapshot().mode).toBe("observe"); expect(activation.recordOutput("account", generation)).toBe(false);
+  });
+  test("corrects a usage record only while another provider has usage", async () => {
+    let capacity: boolean | Error = true;
+    const ctl = new UsageRelayController(account, async () => account, async () => account, () => 1000, 10_000_000, 180000, () => true,
+      async () => { if (capacity instanceof Error) throw capacity; return capacity; });
+    expect(await ctl.rewriteJson(JSON.stringify(usage), exchange)).toBeNull();
+    expect((await ctl.activate(routed)).accepted).toBe(true);
+    expect(JSON.parse((await ctl.rewriteJson(JSON.stringify(usage), exchange))!)).toEqual(corrected);
+    capacity = false; expect(await ctl.rewriteJson(JSON.stringify(usage), exchange)).toBeNull();
+    capacity = new Error("quota read failed"); expect(await ctl.rewriteJson(JSON.stringify(usage), exchange)).toBeNull();
+    capacity = true;
+    expect(await ctl.rewriteJson(JSON.stringify({ ...usage, spend_control: { reached: true } }), exchange)).toBeNull();
+    expect(ctl.snapshot()).toMatchObject({ mode: "routed", outputs: 1 });
+  });
+});
+
+describe("routed capacity evidence", () => {
+  const now = 1_000_000;
+  const providers: Record<string, OcxProviderConfig> = {
+    openai: { adapter: "openai-responses", authMode: "forward", baseUrl: CODEX_FORWARD_BASE_URL },
+    anthropic: { adapter: "anthropic", authMode: "oauth" },
+    paused: { adapter: "anthropic", authMode: "oauth", disabled: true },
+  } as Record<string, OcxProviderConfig>;
+  const report = (provider: string, weeklyPercent: number): ProviderQuotaReport => ({ provider, label: provider, source: "fixture",
+    quota: { weeklyPercent, weeklyResetAt: now + 60_000, updatedAt: now }, updatedAt: now });
+  test("only an enabled provider other than the native ChatGPT account counts", () => {
+    expect(routedCapacityFromReports({ providers }, [report("openai", 10)], now)).toBe(false);
+    expect(routedCapacityFromReports({ providers }, [report("paused", 10)], now)).toBe(false);
+    expect(routedCapacityFromReports({ providers }, [report("removed", 10)], now)).toBe(false);
+    expect(routedCapacityFromReports({ providers }, [report("openai", 100), report("anthropic", 47)], now)).toBe(true);
+  });
+  test("an exhausted or unreported provider does not count", () => {
+    expect(routedCapacityFromReports({ providers }, [report("anthropic", 100)], now)).toBe(false);
+    expect(routedCapacityFromReports({ providers }, [], now)).toBe(false);
+  });
+});
+

@@ -47,7 +47,11 @@ export function scheduleDesktopCompatibilityStartup(config: OcxConfig, io: Start
     }
     module = await (io.load?.() ?? import("../../codex/desktop-compatibility/service"));
     if (stopped) return;
-    await module.getDesktopCompatibilityRuntime().start();
+    const runtime = module.getDesktopCompatibilityRuntime();
+    await runtime.start();
+    if (stopped || config.desktopCompatibility?.routedProviderUnlock !== true) return;
+    const activation = await runtime.apply(true, "routed-provider-capacity");
+    if (!activation.accepted) (io.warn ?? console.warn)(`Desktop compatibility is observing, but the routed-provider usage policy did not start (${activation.reason}).`);
   }).catch(() => { (io.warn ?? console.warn)("Desktop compatibility observation did not start. Inspect Desktop compatibility status; no automatic trust or correction was applied."); }) : Promise.resolve();
   return { async shutdown() {
     stopped = true; cancelReadiness?.(); unbind(); await pending;
