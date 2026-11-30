@@ -964,6 +964,59 @@ describe("codex-rs compat surface (260707)", () => {
     expect(parsed.context.messages.find(m => m.role === "user")?.content).toBe("ok");
   });
 
+  test("a custom shell tool replays the command as freeform input", () => {
+    const parsed = parseRequest({ ...base, tools: [{ type: "custom", name: "shell" }], input: [
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    const call = (parsed.context.messages.find(m => m.role === "assistant")?.content as { type: string; arguments?: Record<string, unknown>; customWireName?: string }[])
+      .find(part => part.type === "toolCall");
+    expect(call?.arguments).toEqual({ input: "pwd" });
+    expect(call?.customWireName).toBe("shell");
+    expect(parsed.context.messages.find(m => m.role === "toolResult")?.content).toBe("ok");
+  });
+
+  test("an additional_tools shell declaration keeps the hosted call paired", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "additional_tools", tools: [{ type: "function", name: "shell", parameters: { type: "object" } }] },
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    const call = (parsed.context.messages.find(m => m.role === "assistant")?.content as { type: string; arguments?: Record<string, unknown> }[])
+      .find(part => part.type === "toolCall");
+    expect(call?.arguments).toEqual({ command: ["pwd"] });
+    expect(parsed.context.messages.find(m => m.role === "toolResult")?.content).toBe("ok");
+  });
+
+  test("a shell function loaded by tool_search_output keeps the hosted call paired", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "tool_search_output", call_id: "ts", status: "completed", tools: [{ type: "function", name: "shell", parameters: { type: "object" } }] },
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    const call = (parsed.context.messages.find(m => m.role === "assistant")?.content as { type: string; arguments?: Record<string, unknown> }[])
+      ?.find(part => part.type === "toolCall" && part.arguments && "command" in part.arguments);
+    expect(call?.arguments).toEqual({ command: ["pwd"] });
+  });
+
+  test("hosted shell text stays on the assistant turn while a function call is open", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "function_call", call_id: "c1", name: "read", arguments: "{}" },
+      { type: "shell_call", call_id: "s1", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "s1", output: [{ stdout: "/workspace\n", stderr: "", outcome: { type: "exit", exit_code: 0 } }] },
+      { type: "function_call_output", call_id: "c1", output: "file" },
+    ]});
+    expect(parsed.context.messages.map(message => message.role)).toEqual(["assistant", "toolResult"]);
+    const assistant = parsed.context.messages[0];
+    expect(assistant?.content).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "toolCall", id: "c1", name: "read" }),
+      { type: "text", text: "pwd" },
+      { type: "text", text: "/workspace\n[exit 0]" },
+    ]));
+    expect(parsed.context.messages[1]?.toolCallId).toBe("c1");
+    expect(parsed.context.messages[1]?.content).toBe("file");
+  });
+
   test("web_search_call replay stays out of assistant-visible history text", () => {
     const parsed = parseRequest({ ...base, input: [
       { type: "web_search_call", status: "completed", action: { type: "search", query: "bun 1.3 release" } },

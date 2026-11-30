@@ -254,18 +254,57 @@ function shellCallOutputContent(output: string | unknown[] | undefined): string 
   return structured ? chunks.join("\n") : outputToToolResultContent(output);
 }
 
-/** A function or custom tool named shell will be declared on translated routes. Hosted `{type:"shell"}` will not. */
-function declaresCallableShell(tools: unknown): boolean {
-  if (!Array.isArray(tools)) return false;
-  const namedShell = (tool: unknown): boolean => {
-    if (!isObj(tool)) return false;
-    if ((tool.type === "function" || tool.type === "custom") && tool.name === "shell") return true;
-    return tool.type === "function" && isObj(tool.function) && tool.function.name === "shell";
+type ShellReplay = "function" | "custom" | "text";
+
+function namedShellKind(tool: unknown): Exclude<ShellReplay, "text"> | undefined {
+  if (!isObj(tool)) return undefined;
+  if (tool.type === "function" && (tool.name === "shell" || (isObj(tool.function) && tool.function.name === "shell"))) return "function";
+  if (tool.type === "custom" && tool.name === "shell") return "custom";
+  return undefined;
+}
+
+/** Function wins over custom. Hosted `{type:"shell"}` is not callable on a translated route. */
+function shellReplayKind(tools: unknown): ShellReplay {
+  if (!Array.isArray(tools)) return "text";
+  let custom = false;
+  const consider = (tool: unknown): boolean => {
+    const kind = namedShellKind(tool);
+    if (kind === "function") return true;
+    if (kind === "custom") custom = true;
+    if (isObj(tool) && tool.type === "namespace" && tool.name === "functions" && Array.isArray(tool.tools)) {
+      for (const inner of tool.tools) if (consider(inner)) return true;
+    }
+    return false;
   };
-  return tools.some(tool => {
-    if (namedShell(tool)) return true;
-    return isObj(tool) && tool.type === "namespace" && tool.name === "functions" && Array.isArray(tool.tools) && tool.tools.some(namedShell);
-  });
+  for (const tool of tools) if (consider(tool)) return "function";
+  return custom ? "custom" : "text";
+}
+
+function shellCatalog(bodyTools: unknown, items: unknown): unknown[] {
+  const catalog: unknown[] = Array.isArray(bodyTools) ? [...bodyTools] : [];
+  if (!Array.isArray(items)) return catalog;
+  for (const item of items) {
+    if (!isObj(item)) continue;
+    if ((item.type === "additional_tools" || item.type === "tool_search_output") && Array.isArray(item.tools)) {
+      catalog.push(...item.tools);
+    }
+  }
+  return catalog;
+}
+
+/** True while an assistant tool call is still waiting for its tool result. */
+function hasOpenToolBatch(messages: OcxMessage[]): boolean {
+  let pending = 0;
+  for (const message of messages) {
+    if (message.role === "assistant" && Array.isArray(message.content)) {
+      pending += message.content.filter(part => part.type === "toolCall").length;
+    } else if (message.role === "toolResult") {
+      if (pending > 0) pending -= 1;
+    } else {
+      pending = 0;
+    }
+  }
+  return pending > 0;
 }
 
 /**
@@ -348,7 +387,7 @@ export function parseRequest(
     messages.push({ role: "user", content: data.input, timestamp: now });
   } else if (data.input) {
     const inputItems = (webSearchReplay?.items ?? data.input) as typeof data.input;
-    const replayShellAsTool = declaresCallableShell(data.tools);
+    const shellReplay = shellReplayKind(shellCatalog(data.tools, inputItems));
     for (let itemIndex = 0; itemIndex < inputItems.length; itemIndex++) {
       const item = inputItems[itemIndex];
       // Boundaries are measured on the caller's input, before any replayed-search rewrite.
@@ -649,11 +688,13 @@ export function parseRequest(
         const listed = Array.isArray(call.action?.commands)
           ? call.action.commands
           : Array.isArray(call.action?.command) ? call.action.command : [];
-        if (replayShellAsTool && callId) {
+        if (shellReplay !== "text" && callId) {
+          const commandText = listed.filter((part): part is string => typeof part === "string" && part.length > 0).join("\n");
           const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
           assistantHolderWithReasoning().content.push({
             type: "toolCall", id: callId, name: "shell",
-            arguments: listed.length > 0 ? { command: listed } : {},
+            arguments: shellReplay === "custom" ? { input: commandText } : (listed.length > 0 ? { command: listed } : {}),
+            ...(shellReplay === "custom" ? { customWireName: "shell" } : {}),
             ...(remembered ? { providerMetadata: remembered } : {}),
           });
           continue;
@@ -718,10 +759,15 @@ export function parseRequest(
       }
 
       if (effectiveType === "function_call_output" || effectiveType === "shell_call_output") {
-        if (effectiveType === "shell_call_output" && !replayShellAsTool) {
+        if (effectiveType === "shell_call_output" && shellReplay === "text") {
           pendingReasoning.length = 0;
           const content = shellCallOutputContent((item as { output?: string | unknown[] }).output);
-          if (content.length > 0) messages.push({ role: "user", content, timestamp: now });
+          if (content.length > 0 && hasOpenToolBatch(messages)) {
+            if (typeof content === "string") assistantHolderWithReasoning().content.push({ type: "text", text: content });
+            else assistantHolderWithReasoning().content.push(...content);
+          } else if (content.length > 0) {
+            messages.push({ role: "user", content, timestamp: now });
+          }
           continue;
         }
         if (externalTaskInput !== undefined) {
