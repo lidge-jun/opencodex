@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { isConnectionRefused, loopbackProbeHosts, observeProxyLiveness, type LivenessIo } from "../../src/server/proxy-liveness";
 import { normalizeBindHostname } from "../../src/server/bind-host";
 
@@ -115,6 +115,26 @@ for (const ownerHost of ["127.0.0.1", "::1"]) {
   });
 }
 }
+
+test("F4 permission-denied orphan PID reports a fixed reason and still refuses", async () => {
+  const reasons: string[] = [];
+  const probe = spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("private diagnostic must not leak"), { code: "EPERM" });
+  });
+  try {
+    const fetchFn = (async () => { throw refused(); }) as typeof fetch;
+    expect(await observeProxyLiveness({ ...base, attempts: 1, fetchFn,
+      readRuntimeFn: () => ({ pid: 4242, port: 10100, hostname: "127.0.0.1" }),
+    }, reason => reasons.push(reason))).toEqual({ kind: "unknown", live: null });
+    expect(probe.mock.calls).toEqual([[4242, 0]]);
+    expect(reasons).toEqual(["pid-probe-failed"]);
+    reasons.length = 0;
+    expect(await observeProxyLiveness({ ...base, attempts: 1,
+      fetchFn: (async () => { throw Object.assign(new Error("reset"), { code: "ECONNRESET" }); }) as typeof fetch,
+    }, reason => reasons.push(reason))).toEqual({ kind: "unknown", live: null });
+    expect(reasons).toEqual(["endpoint-unverified"]);
+  } finally { probe.mockRestore(); }
+});
 
 test("F4 confirmed foreign reused PID permits definitive absence without signalling it", async () => {
   const foreign = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdout: "ignore", stderr: "ignore" });

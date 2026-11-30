@@ -82,7 +82,7 @@ for (const identity of scenario.startsWith("F3") || scenario.startsWith("F5") ? 
           ]), { code: "ECONNREFUSED" });
           run = new Function("observeProxyLiveness", "START_OWNERSHIP_LIVENESS", "removePidIfValueIs", "markCrossHomeSibling", "reconcileStartupJournal",
             ${JSON.stringify(executable)} + "; return recoverStartJournalAfterOwnerRecheck;")(
-            budget => observe({ ...budget, sleepFn: async () => {}, fetchFn: async () => { throw mixed; } }),
+            (budget, onUnknown) => observe({ ...budget, sleepFn: async () => {}, fetchFn: async () => { throw mixed; } }, onUnknown),
             START_OWNERSHIP_LIVENESS, removePidIfValueIs, markCrossHomeSibling, reconcileStartupJournal);
         }
         // Recovery consumes identity evidence; PowerShell cold-start latency is not its subject.
@@ -144,6 +144,7 @@ for (const identity of scenario.startsWith("F3") || scenario.startsWith("F5") ? 
       else expect(readFileSync(pidPath, "utf8")).toBe(String(result.pid));
       if (scenario.startsWith("F2")) {
         expect(result.refusal).toContain("ownership is unverified"); expect(result.refusal).not.toContain("untrusted-secret");
+        expect(result.refusal).toContain("(Check: endpoint-unverified)");
       } else {
         expect(result.refusal).toBeUndefined();
         expect(result.live?.source).toBe("runtime");
