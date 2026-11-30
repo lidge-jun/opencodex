@@ -2240,6 +2240,7 @@ export const vi: Record<TKey, string> = {
   "pws.orRouting.editorNew": "Quy tắc mới",
   "pws.orRouting.customRule": "Sửa trong config.json",
   "pws.orRouting.customRuleHint": "Bảng điều khiển không thể hiển thị quy tắc này mà không thay đổi nó. Hãy sửa trong config.json hoặc xóa tại đây.",
+  "pws.orRouting.ruleExists": "{model} đã có quy tắc. Hãy sửa hoặc xóa nó trong danh sách.",
   "pws.pacingRuleRequired": "Chỉ bật pacing yêu cầu sau khi đã thiết lập giới hạn provider hoặc một ghi đè model.",
   "pws.pacingCapInvalid": "Số yêu cầu đồng thời tối đa phải là số nguyên lớn hơn hoặc bằng 1.",
   "pws.pacingValueInvalid": "Nhập giá trị giới hạn hợp lệ: RPM 1/60–60.000, độ trễ 1–3.600.000 ms, đồng thời 1 trở lên.",

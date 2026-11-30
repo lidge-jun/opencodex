@@ -707,3 +707,5 @@ save also switches the adapter to `openai-chat`. Rules are stored as `openRouter
 [OpenRouter provider routing](/reference/configuration/providers/#openrouter-provider-routing).
 A rule that sets `order` and `only` together, or turns fallbacks off without an order, has no
 equivalent in the panel: it is listed read-only with **Edit in config.json** and can still be removed.
+**Add rule** never replaces a stored rule: a model, or the default, that already has one is edited
+or removed from its own row.

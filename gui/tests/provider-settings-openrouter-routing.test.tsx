@@ -385,3 +385,49 @@ test("the saved mark on the provider-wide rule expires like a model rule's", asy
   expect(row()?.hasAttribute("data-just-saved")).toBe(false);
 });
 
+
+test("a new rule cannot take the place of a stored one, for a model or for the default", async () => {
+  const patches: ProviderUpdatePatch[] = [];
+  // The stored model rule is one the panel shows read-only; replacing it would drop its allowlist.
+  await mount(openrouter({
+    openRouterRouting: { only: ["deepseek"] },
+    modelOpenRouterRouting: { [MODEL]: { order: ["sail-research/fp4"], only: ["sail-research/fp4", "pearl-research/fp8"] } },
+  }), patches);
+  const card = panel()!;
+
+  await click(button(card, "Add rule"));
+  await type(card.querySelector<HTMLInputElement>(".pwi-openrouter-editor input.input")!, MODEL);
+  await click(card.querySelector<HTMLInputElement>('input[aria-label="Use pearl-research/fp8"]')!);
+  expect(card.textContent).toContain(`${MODEL} already has a rule.`);
+  expect(button(card, "Save rule").disabled).toBe(true);
+
+  await click(button(card, "More options"));
+  await click(card.querySelector<HTMLInputElement>(".pwi-openrouter-check input[type=checkbox]")!);
+  expect(card.textContent).toContain("All models (default) already has a rule.");
+  expect(button(card, "Save rule").disabled).toBe(true);
+  expect(patches).toEqual([]);
+});
+
+test("a replaced editor does not receive the endpoint list its predecessor was loading", async () => {
+  const pending: Array<(response: Response) => void> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.startsWith("/api/providers/openrouter-endpoints")) return new Promise<Response>(resolve => { pending.push(resolve); });
+    if (url.startsWith("/api/provider-request-pacing")) return Response.json({ enabled: false, queued: 0, nextSlotInMs: 0 });
+    if (url === "/api/provider-presets") return Response.json({ providers: [] });
+    return Response.json({});
+  }) as typeof fetch;
+  await mount(openrouter({ modelOpenRouterRouting: { [MODEL]: { only: ["sail-research/fp4"] } } }), []);
+  const card = panel()!;
+  await click(button(card, `Edit the routing rule for ${MODEL}`));
+  expect(pending).toHaveLength(1);
+
+  await click(button(card, "Add rule"));
+  await act(async () => { pending[0]!(Response.json({ model: MODEL, endpoints: ENDPOINTS })); });
+  await settle();
+  expect(card.querySelector(".pwi-openrouter-editor h4")?.textContent).toBe("New rule");
+  expect(card.querySelector(".pwi-openrouter-table")).toBeNull();
+});
+
+
