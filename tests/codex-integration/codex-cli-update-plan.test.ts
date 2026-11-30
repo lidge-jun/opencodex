@@ -130,6 +130,28 @@ describe("Codex CLI update dry-run plan", () => {
     expect(plan.session.state).toBe("not-evaluated");
   });
 
+  test("a Windows standalone installer refuses as not managed and reports its version", async () => {
+    let queries = 0;
+    let scans = 0;
+    const plan = await createCodexCliUpdatePlan(planDeps({
+      platform: "win32",
+      inspect: async () => report({
+        reason: "unverified_standalone", managed: false, provenance: "standalone-unverified",
+        candidateSource: "installer-default", selectionAttested: false, packageVersion: "0.172.0",
+        installDigest: null, installContentDigest: null,
+      }),
+      resolveTarget: () => { queries += 1; return RESOLVED; },
+      scanProcesses: () => { scans += 1; return { kind: "observed", processes: [] }; },
+    }));
+    expect(plan.applicable).toBe(false);
+    expect(plan.refusal).toBe("not_managed");
+    expect(plan.provenance).toBe("standalone-unverified");
+    expect(plan.installedVersion).toBe("0.172.0");
+    expect(plan.planId).toBeNull();
+    expect(queries).toBe(0);
+    expect(scans).toBe(0);
+  });
+
   test("an installation we do not own is never adopted", async () => {
     for (const owned of [
       report({ managed: false, provenance: "app-bundle", reason: "app_bundle" }),
