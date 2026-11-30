@@ -23,7 +23,7 @@ export function catalogIds(options: unknown): string[] {
     // Some ACP versions use opaque wire values. Advertise a label only if the
     // turn adapter resolves it unambiguously back to this specific option.
     for (const id of [item.value, normalizeLabel(item.name)]) {
-      if (!/^gemini[-.][a-z0-9][a-z0-9.-]{0,126}$/i.test(id)) continue;
+      if (!/^(?:gemini|claude)[-.][a-z0-9][a-z0-9.-]{0,126}$/i.test(id)) continue;
       const match = matchValue(choices, [id]);
       if (match.ok && match.value === item) {
         ids.add(id);

@@ -927,7 +927,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 - **Refresh models:** In the provider settings, enable **Discover models from provider** and click
   **Discover now**, or run `ocx provider edit antigravity-acp --live-models on` followed by
   `ocx models discover antigravity-acp`. OpenCodex opens a sandboxed ACP session using the selected
-  login and selects each advertised Gemini model to read its thinking levels, without sending a prompt.
+  login and selects each advertised Gemini or Claude model to read its thinking levels, without sending a prompt.
   The refresh saves those choices and the CLI's selected level for each visible model in the Codex catalog.
   Models without a thinking-level selector have no effort choices and run with CLI-managed thinking even if Codex sends a global effort. An unsuccessful discovery falls back to the last successful list for
   that login or the configured seed. The model selection and new-model visibility settings still apply.

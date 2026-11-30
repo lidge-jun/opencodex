@@ -393,12 +393,13 @@ describe("ACP model discovery", () => {
       { value: "gemini-4-neon", name: "Gemini 4 Neon" },
       { value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
       { value: "opaque-next", name: "Gemini Next" },
-      { value: "claude-model", name: "Claude Model" },
+      { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+      { value: "gpt-5", name: "GPT 5" },
       { value: "gemini-x", name: "Claude Model" },
       { value: "gemini-b", name: "B" }, { value: "gemini-b", name: "B" },
       { value: "gemini-a/b", name: "Gemini A/B" },
     ];
-    expect(catalogIds([{ ...option, options: choices }])).toEqual(["gemini-4-neon", "gemini-pro-orchestrator", "gemini-next"]);
+    expect(catalogIds([{ ...option, options: choices }])).toEqual(["gemini-4-neon", "gemini-pro-orchestrator", "gemini-next", "claude-opus-5-5"]);
     expect(catalogIds([])).toEqual([]);
     expect(catalogIds([{ ...option, options: choices }, { ...option, id: "second", options: choices }])).toEqual([]);
   });
