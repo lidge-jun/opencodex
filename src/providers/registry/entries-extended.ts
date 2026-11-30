@@ -1589,6 +1589,41 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     reasoningEfforts: ["low", "medium", "high"],
     note: "Pay-per-token API for abliterated (refusal-removed) and stock open-weight models, prepaid in USD by card or crypto. Create an API key at abliteratedllm.dev/dashboard/keys. glm-5.3-flash-abliterated is the default. On 2026-11-15 the public model list showed 15 models: glm-5.3-flash-abliterated, the only abliterated one, and 14 labelled Stock model, the vendors' original weights. None was labelled Official DeepSeek API, the privacy policy's label for requests forwarded to DeepSeek's own API; the listed models, the DeepSeek ones included, run on Fireworks AI with zero data retention. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
   },
+  {
+    // Atlara (https://atlara.ai), operated by Saara Inc., doing business as Atlara (Delaware), per
+    // https://atlara.ai/terms. Contract checked 2026-11-30: https://cloud.atlara.ai/docs. A
+    // local-first, OpenAI-compatible API: the Atlara desktop app runs open models on the user's
+    // computer, and https://api.atlara.ai/v1 serves them in the cloud. GET /v1/models answers 401
+    // without a valid key, so it validates the key, but it also lists the workspace's embedding,
+    // image and audio models, so live discovery is off and the curated chat models are seeded.
+    // Context windows and input modalities are from the public catalogue at
+    // https://api.atlara.ai/v1/model-catalogue (no key needed). All eight models call tools.
+    // The env reference derived from the id is ${ATLARA_API_KEY}.
+    id: "atlara",
+    label: "Atlara",
+    adapter: "openai-chat",
+    baseUrl: "https://api.atlara.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://cloud.atlara.ai",
+    liveModels: false,
+    preserveCustomDestination: true,
+    defaultModel: "DeepSeek-V4.1-Flash",
+    models: [
+      "DeepSeek-V4.1-Flash", "NVIDIA-Nemotron-3-Ultra-550B-A55B", "GLM-5.3", "deepseek/deepseek-v4-pro",
+      "moonshotai/kimi-k3.1-pro", "qwen3.5:122b", "gemma4:26b", "meta-llama/llama-4-maverick",
+    ],
+    modelContextWindows: {
+      "DeepSeek-V4.1-Flash": 1_000_000, "NVIDIA-Nemotron-3-Ultra-550B-A55B": 256_000, "GLM-5.3": 1_000_000,
+      "deepseek/deepseek-v4-pro": 1_048_576, "moonshotai/kimi-k3.1-pro": 1_048_576, "qwen3.5:122b": 262_144,
+      "gemma4:26b": 262_144, "meta-llama/llama-4-maverick": 1_048_576,
+    },
+    modelInputModalities: {
+      "DeepSeek-V4.1-Flash": ["text", "image"], "NVIDIA-Nemotron-3-Ultra-550B-A55B": ["text"], "GLM-5.3": ["text"],
+      "deepseek/deepseek-v4-pro": ["text"], "moonshotai/kimi-k3.1-pro": ["text", "image"],
+      "qwen3.5:122b": ["text", "image"], "gemma4:26b": ["text", "image"], "meta-llama/llama-4-maverick": ["text", "image"],
+    },
+    note: "Local-first, OpenAI-compatible API for open models: the Atlara desktop app runs open models on your own computer, and api.atlara.ai serves them in the cloud. Create an API key at cloud.atlara.ai. DeepSeek-V4.1-Flash is the default; the preset seeds Atlara's curated chat models, all with tool calling. The preset sends every client through Chat Completions.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
