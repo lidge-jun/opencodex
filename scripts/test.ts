@@ -419,14 +419,23 @@ export function resolveBunTestArgs(
 /**
  * Write the committed CI durations for this platform as a Bun `--timings` file in `directory`.
  * With it, `--parallel` starts the slowest files first and `--shard` balances by time. Files
- * without a row keep Bun's default placement. Returns null when the table cannot be read or the
- * file cannot be written, so the run continues in Bun's default order.
+ * `testFiles` without a row weigh the table's median, as in `scripts/ci/run-bun-test-batches.sh`,
+ * instead of starting last. Returns null when the table cannot be read or the file cannot be
+ * written, so the run continues in Bun's default order.
  */
-export function writeDefaultTestTimings(directory: string, platform: string = process.platform): string | null {
+export function writeDefaultTestTimings(
+  directory: string,
+  platform: string = process.platform,
+  testFiles: Iterable<string> = new Bun.Glob("tests/**/*.test.{ts,tsx}").scanSync({ cwd: join(import.meta.dir, "..") }),
+): string | null {
   try {
-    const table = readFileSync(platform === "win32" ? WINDOWS_DURATIONS_TABLE : DURATIONS_TABLE, "utf8");
+    const recorded = parseTable(readFileSync(platform === "win32" ? WINDOWS_DURATIONS_TABLE : DURATIONS_TABLE, "utf8"));
+    const sorted = [...recorded.values()].sort((left, right) => left - right);
+    const median = sorted.length > 0 ? sorted[Math.floor((sorted.length - 1) / 2)]! : 1000;
+    const files = Object.fromEntries(recorded);
+    for (const file of testFiles) files[file.replaceAll("\\", "/")] ??= median;
     const file = join(directory, "bun-test-timings.json");
-    writeFileSync(file, JSON.stringify({ version: 1, files: Object.fromEntries(parseTable(table)) }));
+    writeFileSync(file, JSON.stringify({ version: 1, files }));
     return file;
   } catch {
     return null;
