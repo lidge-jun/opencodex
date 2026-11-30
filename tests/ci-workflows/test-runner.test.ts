@@ -863,6 +863,8 @@ describe("bun test argv", () => {
       const [ms, path] = rows[0]!.split("\t");
       expect(timings.files[path!]).toBe(Number(ms));
     }
+    // An unwritable destination leaves the run in Bun's default order instead of failing it.
+    expect(writeDefaultTestTimings(join(tmpdir(), "opencodex-default-timings-missing", "nested"))).toBeNull();
   });
 
   test("option-only arguments still count as a full suite run", () => {
