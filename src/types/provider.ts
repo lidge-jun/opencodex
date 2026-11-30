@@ -1,6 +1,9 @@
 import type { UpstreamHttpVersion, ReasoningSummaryDelivery, CodexAccountMode, ThinkingDisplayPolicy } from "./wire";
 import type { AccountAutoPausePolicy, AccountPauseDetails } from "./account-auto-pause";
 import type { AnthropicAccountPoolConfig } from "./anthropic-account-pool";
+import type { OpenRouterProviderRouting } from "../providers/openrouter-routing-contract";
+
+export type { OpenRouterProviderRouting };
 
 /**
  * Per-provider proactive-refresh policy. The guardian only ever touches a provider whose EFFECTIVE
@@ -40,15 +43,6 @@ export interface ProviderApiKeySelection {
   cacheAffinity?: boolean;
   /** Opaque process-local credential and destination generation for an affinity pick. */
   cacheAffinityGeneration?: string;
-}
-
-export interface OpenRouterProviderRouting {
-  /** OpenRouter provider slugs to try first, in priority order. */
-  order?: string[];
-  /** Restrict routing to these OpenRouter provider slugs. */
-  only?: string[];
-  /** Whether OpenRouter may use providers outside `order`. Defaults to OpenRouter's policy. */
-  allowFallbacks?: boolean;
 }
 
 export interface VercelGatewayRouting {

@@ -394,8 +394,8 @@ Providers can expose a built-in shorthand, such as `agy` for `google-antigravity
 | `supportsNativeCompactionTrigger?` | `boolean` | `openai-responses` only: declare support for native v2 `compaction_trigger` input items. Defaults off for noncanonical gateways; preserves native compaction rather than requesting a portable text summary. Independent of the v1 endpoint and blob replay capabilities. |
 | `supportsNativeCompactEndpoint?` | `boolean` | `openai-responses` only: declare support for native v1 `POST /responses/compact`. Defaults off for custom gateways. Key/local/forward routes use the provider's Responses URL plus `/compact` and its normal transport authentication; OAuth keeps routed compaction and its existing credential lifecycle. Does not enable v2 triggers or grant official OpenAI identity. |
 | `decodesNativeCompactionBlobs?` | `boolean` | Declare that this destination can replay native, non-`ocx1:` compaction blobs. Independent of either generation capability; a known serving-provider mismatch still degrades foreign ciphertext. Enable only after testing compact and a subsequent turn on the same backend. |
-| `openRouterRouting?` | `OpenRouterProviderRouting` | Default OpenRouter `order`, `only`, and `allowFallbacks` preferences; valid only for canonical OpenRouter with `openai-chat`. |
-| `modelOpenRouterRouting?` | `Record<string, OpenRouterProviderRouting>` | Exact model-id overrides that replace the provider-wide OpenRouter preference. |
+| `openRouterRouting?` | `OpenRouterProviderRouting` | Default OpenRouter `order`, `only`, and `allowFallbacks` preferences; valid only for canonical OpenRouter with `openai-chat`. Editable from the dashboard Settings tab; `PATCH` accepts an object or `null` to clear it. |
+| `modelOpenRouterRouting?` | `Record<string, OpenRouterProviderRouting>` | Exact model-id overrides that replace the provider-wide OpenRouter preference. Editable from the dashboard Settings tab; `PATCH` merges entries and accepts `null` for one entry or the whole map. |
 | `vercelGatewayRouting?` | `VercelGatewayRouting` | Default Vercel AI Gateway `order`, `only`, and `sort` (`"cost"` \| `"ttft"` \| `"tps"`) preferences; valid only for canonical Vercel AI Gateway with `openai-chat`. |
 | `modelVercelGatewayRouting?` | `Record<string, VercelGatewayRouting>` | Exact model-id overrides that replace the provider-wide Vercel AI Gateway preference. |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` | Authentication mode (default `key`). OAuth/subscription credentials are stored outside `config.json`; `local` is limited to providers whose registry entry permits it. |
@@ -1628,6 +1628,16 @@ eligible provider after the ordered list. `only` is always an allowlist.
   }
 }
 ```
+
+The dashboard edits both fields from the provider's **Settings** tab, with OpenRouter's live price
+list for the chosen model (see [Choose OpenRouter's inference providers](/guides/web-dashboard/#choose-openrouters-inference-providers)).
+`PATCH /api/providers?name=<provider>` accepts them too: `openRouterRouting` replaces the default, or
+clears it with `null`; `modelOpenRouterRouting` merges per model, so an entry replaces that model's
+rule, a `null` entry removes it, and `null` for the whole map removes every model rule. A PATCH that
+adds routing to a row still saved with `openai-responses` must send `"adapter": "openai-chat"` in the
+same body. Endpoint tags such as `sail-research/fp4` or `deepinfra/fp8/flex` select one endpoint of a
+provider; `GET /api/providers/openrouter-endpoints?name=<provider>&model=<id>` lists them with their
+per-million prices.
 
 ## Vercel AI Gateway provider routing
 

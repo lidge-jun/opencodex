@@ -521,7 +521,8 @@ Justo después del primer arranque, antes de que exista el archivo de identidad,
 | --- | --- | --- |
 | `GET /api/providers` | Listar la configuración del proveedor redactado y el estado de descubrimiento | — |
 | `POST /api/providers` | Agregar o reemplazar un proveedor validado y, opcionalmente, hacerlo predeterminado | 400 destino o configuración no válido/peligroso; 409 Colisión de espacio de nombres |
-| `PATCH /api/providers?name=...` | Actualizar los campos de proveedor permitidos (incluido un bloque `headers` combinado), estado habilitado/por defecto o modo de cuenta OpenAI | 400 campo no válido o transición; 404 proveedor desconocido |
+| `PATCH /api/providers?name=...` | Actualizar los campos de proveedor permitidos (incluidos un bloque `headers` combinado y entradas `modelOpenRouterRouting` combinadas), estado habilitado/por defecto o modo de cuenta OpenAI | 400 campo no válido o transición; 404 proveedor desconocido |
+| `GET /api/providers/openrouter-endpoints?name=...&model=...` | Listar los endpoints de OpenRouter que sirven un modelo (etiqueta, proveedor, cuantización, USD por millón de tokens de entrada/lectura de caché/salida, contexto, disponibilidad) para un proveedor OpenRouter canónico. Solo lectura; no envía credenciales | 400 `not_openrouter` o `invalid_model`; 404 proveedor desconocido o `model_not_found`; 502/504 fallo del upstream |
 | `DELETE /api/providers?name=...` | Eliminar un proveedor, reasignar el valor predeterminado cuando sea posible | 404 proveedor desconocido; 409 `last_provider`; 409 `provider_has_dependent_combos` |
 | `POST /api/providers/test?name=...` | Realizar una sonda de conectividad/descubrimiento de proveedor en vivo limitada | 404 proveedor desconocido; las fallas normalmente se devuelven como evidencia `ok: false` |
 | `GET /api/provider-quotas` | Leer los informes de cuotas de proveedores; `refresh=1` fuerzas refrescan | — |

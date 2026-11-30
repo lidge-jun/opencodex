@@ -277,8 +277,8 @@ Los proveedores pueden exponer una abreviatura incorporada, como `agy` para `goo
 | `supportsNativeCompactionTrigger?` | `boolean` | Solo `openai-responses`: declara soporte para elementos de entrada nativos v2 `compaction_trigger`. Predeterminados para puertas de enlace no canónicas; preserva la compactación nativa en lugar de solicitar un resumen de texto portátil. Independiente de las capacidades de reproducción de v1 y blob. |
 | `supportsNativeCompactEndpoint?` | `boolean` | `openai-responses` solamente: declara soporte para v1 nativo `POST /responses/compact`. Predeterminados desactivados para puertas de enlace personalizadas. Las rutas clave/local/directas usan el URL Responses del proveedor más `/compact` y su autenticación de transporte normal; OAuth mantiene la compactación enrutada y su ciclo de vida de credenciales existente. No habilita los disparadores v2 ni otorga la identidad oficial OpenAI. |
 | `decodesNativeCompactionBlobs?` | `boolean` | Declare que este destino puede reproducir blobs de compactación nativos, no `ocx1:`. Independientemente de cualquier capacidad de generación; un desajuste de proveedor de servicio conocido todavía degrada el texto cifrado extraño. Habilite solo después de probar el compacto y una vuelta posterior en el mismo backend. |
-| `openRouterRouting?` | `OpenRouterProviderRouting` | Predeterminado OpenRouter `order`, `only` y `allowFallbacks` preferencias; válido sólo para canónica OpenRouter con `openai-chat`. |
-| `modelOpenRouterRouting?` | `Record<string, OpenRouterProviderRouting>` | El identificador de modelo exacto reemplaza la preferencia OpenRouter de todo el proveedor. |
+| `openRouterRouting?` | `OpenRouterProviderRouting` | Predeterminado OpenRouter `order`, `only` y `allowFallbacks` preferencias; válido sólo para canónica OpenRouter con `openai-chat`. Editable desde la pestaña Settings del panel de control; `PATCH` acepta un objeto o `null` para borrarlo. |
+| `modelOpenRouterRouting?` | `Record<string, OpenRouterProviderRouting>` | El identificador de modelo exacto reemplaza la preferencia OpenRouter de todo el proveedor. Editable desde la pestaña Settings del panel de control; `PATCH` combina entradas y acepta `null` para una entrada o para todo el mapa. |
 | `vercelGatewayRouting?` | `VercelGatewayRouting` | Preferencias predeterminadas de Vercel AI Gateway `order`, `only` y `sort` (`"cost"` + `"ttft"` + `"tps"`); válidas solo para la puerta de enlace canónica de Vercel AI con `openai-chat`. |
 | `modelVercelGatewayRouting?` | `Record<string, VercelGatewayRouting>` | El ID de modelo exacto reemplaza la preferencia de Vercel AI Gateway para todo el proveedor. |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` | Modo de autenticación (por defecto `key` ). OAuth /las credenciales de suscripción se almacenan fuera de `config.json`; `local` se limita a los proveedores cuya entrada en el registro lo permita. |
@@ -1095,6 +1095,18 @@ Los nombres de los proveedores son OpenRouter identificadores. `allowFallbacks: 
 ```
 
 <a id="vercel-ai-gateway-provider-routing"></a>
+
+El panel de control edita ambos campos desde la pestaña **Settings** del proveedor, con la lista de
+precios en vivo de OpenRouter para el modelo elegido (consulta
+[Elegir los proveedores de inferencia de OpenRouter](/es/guides/web-dashboard/#elegir-los-proveedores-de-inferencia-de-openrouter)).
+`PATCH /api/providers?name=<provider>` también los acepta: `openRouterRouting` reemplaza el valor
+predeterminado o lo borra con `null`; `modelOpenRouterRouting` se combina por modelo, de modo que una
+entrada reemplaza la regla de ese modelo, una entrada `null` la elimina y `null` para todo el mapa
+elimina todas las reglas por modelo. Un PATCH que añade enrutamiento a una fila guardada aún con
+`openai-responses` debe enviar `"adapter": "openai-chat"` en el mismo cuerpo. Las etiquetas de endpoint
+como `sail-research/fp4` o `deepinfra/fp8/flex` eligen un endpoint de un proveedor;
+`GET /api/providers/openrouter-endpoints?name=<provider>&model=<id>` las lista con sus precios por
+millón de tokens.
 
 ## Enrutamiento del proveedor de Vercel AI Gateway
 
