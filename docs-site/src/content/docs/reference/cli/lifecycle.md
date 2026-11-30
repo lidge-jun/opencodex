@@ -234,6 +234,9 @@ service cannot be proven stopped, and install also stops when another program ho
 Windows on Arm the wrappers cannot be ended yet, so a stop that would need to end one reports
 `evidence-unreadable`; end the wrapper by hand, then retry.
 
+During a Task Scheduler install, unused time from the process scan can give the CLI up to
+four seconds to verify the registered task and stop its running instances within the same deadline.
+
 For a desktop-approved takeover, `ocx stop --json` also accepts the complete set of
 `--expect-*` values supplied by `ocx resolve --json`. On Windows, this guarded stop can
 stop a Task Scheduler task only when its registered definition, running state, and wrapper
