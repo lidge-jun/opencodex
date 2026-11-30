@@ -254,6 +254,20 @@ function shellCallOutputContent(output: string | unknown[] | undefined): string 
   return structured ? chunks.join("\n") : outputToToolResultContent(output);
 }
 
+/** A function or custom tool named shell will be declared on translated routes. Hosted `{type:"shell"}` will not. */
+function declaresCallableShell(tools: unknown): boolean {
+  if (!Array.isArray(tools)) return false;
+  const namedShell = (tool: unknown): boolean => {
+    if (!isObj(tool)) return false;
+    if ((tool.type === "function" || tool.type === "custom") && tool.name === "shell") return true;
+    return tool.type === "function" && isObj(tool.function) && tool.function.name === "shell";
+  };
+  return tools.some(tool => {
+    if (namedShell(tool)) return true;
+    return isObj(tool) && tool.type === "namespace" && tool.name === "functions" && Array.isArray(tool.tools) && tool.tools.some(namedShell);
+  });
+}
+
 /**
  * Validate a Responses body and normalize its tools, options and conversation.
  * Restores signed or opaque reasoning from replayed items; late signatures require
@@ -334,6 +348,7 @@ export function parseRequest(
     messages.push({ role: "user", content: data.input, timestamp: now });
   } else if (data.input) {
     const inputItems = (webSearchReplay?.items ?? data.input) as typeof data.input;
+    const replayShellAsTool = declaresCallableShell(data.tools);
     for (let itemIndex = 0; itemIndex < inputItems.length; itemIndex++) {
       const item = inputItems[itemIndex];
       // Boundaries are measured on the caller's input, before any replayed-search rewrite.
@@ -606,20 +621,16 @@ export function parseRequest(
         continue;
       }
 
-      if (effectiveType === "local_shell_call" || effectiveType === "shell_call") {
-        // local_shell_call replays through function_call_output and action.command.
-        // Hosted shell_call replays through shell_call_output and action.commands.
-        // Dropping either call leaves the following result unpaired.
+      if (effectiveType === "local_shell_call") {
+        // codex-rs local shell replays through function_call_output and action.command.
         const call = item as {
           id?: string;
           call_id?: string;
-          action?: { type?: string; command?: string[]; commands?: string[] };
+          action?: { type?: string; command?: string[] };
         };
         const callId = call.call_id ?? call.id;
         if (callId) {
-          const commands = call.action?.commands;
-          const commandField = call.action?.command;
-          const command = Array.isArray(commands) ? commands : Array.isArray(commandField) ? commandField : [];
+          const command = Array.isArray(call.action?.command) ? call.action.command : [];
           const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
           assistantHolderWithReasoning().content.push({
             type: "toolCall", id: callId, name: "shell",
@@ -627,6 +638,29 @@ export function parseRequest(
             ...(remembered ? { providerMetadata: remembered } : {}),
           });
         }
+        continue;
+      }
+
+      if (effectiveType === "shell_call") {
+        // Hosted shell uses action.commands. A translated route only keeps it as a tool call
+        // when a callable shell tool is declared; otherwise Anthropic rejects the tool_use.
+        const call = item as { id?: string; call_id?: string; action?: { command?: unknown; commands?: unknown } };
+        const callId = call.call_id ?? call.id;
+        const listed = Array.isArray(call.action?.commands)
+          ? call.action.commands
+          : Array.isArray(call.action?.command) ? call.action.command : [];
+        if (replayShellAsTool && callId) {
+          const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
+          assistantHolderWithReasoning().content.push({
+            type: "toolCall", id: callId, name: "shell",
+            arguments: listed.length > 0 ? { command: listed } : {},
+            ...(remembered ? { providerMetadata: remembered } : {}),
+          });
+          continue;
+        }
+        const text = listed.filter((part): part is string => typeof part === "string" && part.length > 0).join("\n");
+        if (text.length > 0) assistantHolderWithReasoning().content.push({ type: "text", text });
+        else if (pendingReasoning.length > 0) assistantHolderWithReasoning();
         continue;
       }
 
@@ -684,6 +718,12 @@ export function parseRequest(
       }
 
       if (effectiveType === "function_call_output" || effectiveType === "shell_call_output") {
+        if (effectiveType === "shell_call_output" && !replayShellAsTool) {
+          pendingReasoning.length = 0;
+          const content = shellCallOutputContent((item as { output?: string | unknown[] }).output);
+          if (content.length > 0) messages.push({ role: "user", content, timestamp: now });
+          continue;
+        }
         if (externalTaskInput !== undefined) {
           pendingReasoning.length = 0;
           messages.push({ role: "user", content: externalTaskInput, timestamp: now });

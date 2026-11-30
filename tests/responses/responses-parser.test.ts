@@ -922,7 +922,7 @@ describe("codex-rs compat surface (260707)", () => {
   });
 
   test("shell_call pairs with its shell_call_output", () => {
-    const parsed = parseRequest({ ...base, input: [
+    const parsed = parseRequest({ ...base, tools: [{ type: "function", name: "shell", parameters: { type: "object" } }], input: [
       { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
       { type: "shell_call_output", call_id: "hosted-shell", output: [
         { stdout: "/workspace\n", stderr: "", outcome: { type: "exit", exit_code: 0 } },
@@ -941,13 +941,27 @@ describe("codex-rs compat surface (260707)", () => {
     expect(result?.content).toBe("/workspace\n[exit 0]\ntimed out\n[timeout]");
   });
 
-  test("a plain shell_call_output string stays intact", () => {
+  test("hosted shell history stays text when no callable shell tool is declared", () => {
     const parsed = parseRequest({ ...base, input: [
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: [
+        { stdout: "/workspace\n", stderr: "", outcome: { type: "exit", exit_code: 0 } },
+      ] },
+    ]});
+    const assistant = parsed.context.messages.find(m => m.role === "assistant");
+    expect(assistant?.content).toEqual([{ type: "text", text: "pwd" }]);
+    const user = parsed.context.messages.find(m => m.role === "user");
+    expect(user?.content).toBe("/workspace\n[exit 0]");
+    expect(parsed.context.messages.some(m => m.role === "toolResult")).toBe(false);
+  });
+
+  test("a hosted shell declaration alone does not become a tool call", () => {
+    const parsed = parseRequest({ ...base, tools: [{ type: "shell" }], input: [
       { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
       { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
     ]});
-    const result = parsed.context.messages.find(m => m.role === "toolResult");
-    expect(result?.content).toBe("ok");
+    expect(parsed.context.messages.find(m => m.role === "assistant")?.content).toEqual([{ type: "text", text: "pwd" }]);
+    expect(parsed.context.messages.find(m => m.role === "user")?.content).toBe("ok");
   });
 
   test("web_search_call replay stays out of assistant-visible history text", () => {
