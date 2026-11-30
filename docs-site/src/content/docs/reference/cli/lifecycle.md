@@ -234,6 +234,9 @@ service cannot be proven stopped, and install also stops when another program ho
 Windows on Arm the wrappers cannot be ended yet, so a stop that would need to end one reports
 `evidence-unreadable`; end the wrapper by hand, then retry.
 
+During a Task Scheduler install, unused time from the process scan can give the CLI up to
+four seconds to verify the registered task and stop its running instances within the same deadline.
+
 For a desktop-approved takeover, `ocx stop --json` also accepts the complete set of
 `--expect-*` values supplied by `ocx resolve --json`. On Windows, this guarded stop can
 stop a Task Scheduler task only when its registered definition, running state, and wrapper
@@ -915,6 +918,17 @@ to refresh its XML before it can hand off to a newer install.
 If `ocx service start` reports that the Windows Task Scheduler service is not installed,
 run `ocx service install` to register it. `start` exits with status 1 when the registration is missing.
 
+On Windows, the install syntax is `ocx service install [--native|--scheduler] [--allow-uac]`.
+For a fresh Task Scheduler install, the CLI first tries to register the task with the current
+permissions. If Windows denies access, run `ocx service install --scheduler` from an administrator
+PowerShell, or run `ocx service install --scheduler --allow-uac` to allow Windows to ask for elevation.
+The prompt still requires approval and installation can still fail. Without the flag, the CLI
+opens no UAC prompt for registration or for cleanup if the install fails. When rollback attempts to delete the task,
+the CLI reports whether it is still registered if it can verify the result. After any failed install,
+check `ocx service status` before retrying.
+The flag applies only to an explicit Task Scheduler install. WinSW (`--native`) and
+`ocx service repair` have their own elevation behavior.
+
 On Windows Task Scheduler, the service wrapper restarts the proxy after five seconds
 even when an external tool terminates it with exit code 0. If another opencodex proxy
 already owns the port, the wrapper exits deliberately. Use `ocx stop` or
@@ -1001,7 +1015,7 @@ If the proxy is newer instead, check the CLI installation and `PATH` as describe
 | Subcommand | Action |
 | --- | --- |
 | none | Install and start when absent; otherwise `repair` the existing service. A healthy Windows scheduler definition is reused; a stale definition may be re-registered and require elevation. |
-| `install` | Create and start the service. Registers it, which on Windows needs elevation. |
+| `install` | Create and start the service. Windows Task Scheduler first tries to register a new task with the current permissions. |
 | `repair` | Refresh an installed service in place. On macOS, the manager is reloaded only when something changed, so a healthy, unchanged job keeps running and the repair is not an outage. On Linux and Windows, the service is restarted; a healthy Windows scheduler definition is reused, while a stale definition may be re-registered and require elevation. |
 | `restart` | The same refresh and a guaranteed restart on every platform. On macOS an unchanged, already-loaded job is kickstarted in place. Not an alias of `repair`. |
 | `start` | Start an installed service. |
@@ -1171,16 +1185,17 @@ echoing localized child stderr, which may use a different Windows code page. An 
 unreadable task after a failed delete keeps exit code 1 alone from confirming an access
 denial; recognized access-denied text from the delete is still classified as one.
 
-On Windows, creating the Task Scheduler entry requires elevation. Recognized localized
-access-denied text keeps the existing guidance path. If that text is unreadable, the fallback
-requires the owned command shape `/create /tn opencodex-proxy /xml <non-empty-path> /f`, status 1,
-and a confirmed non-elevated token; the dashboard's Startup Safety action can then request UAC
-automatically. If that fallback cannot determine the token state, it retains the original scheduler
-error. Foreign tasks and operations can never emit the automatic-elevation marker. Approve the
-dashboard UAC prompt or rerun `ocx service install` in an elevated PowerShell window.
+When the Windows scheduler task is absent, OpenCodex registers it without `/f`. Plain
+`ocx service install` reports a recognized access denial without opening a UAC prompt.
+Choosing **Install** for Task Scheduler in the dashboard runs `ocx service install --allow-uac`,
+so the CLI can ask for elevation if Windows denies registration.
 
-For a fresh install where the OpenCodex scheduler task is confirmed absent, UAC approval now
-happens before the installer stops any existing proxy. Its unique registration XML is staged in
+When replacing its own existing task with `/f`, OpenCodex can also interpret exit code 1
+as access denied if it confirms the process is running without elevation. The dashboard's
+separate elevation retry applies only to **Install**. **Repair** handles its own elevation.
+
+For a fresh install where the OpenCodex scheduler task is confirmed absent, registration and any
+required UAC approval happen before the installer stops an existing proxy. Its unique registration XML is staged in
 an ACL-hardened private directory outside the OpenCodex config root, and the task is registered
 without being run. Only after
 registration succeeds does OpenCodex remove that XML, require ownership metadata for a genuinely

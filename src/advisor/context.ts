@@ -291,6 +291,14 @@ function isRuntimeAdvisorWorkerNotice(message: OcxMessage): boolean {
     && inner.endsWith(ADVISOR_NOTICE_FOOTER);
 }
 
+/** Continuation builders share this message array while pairing outstanding tool calls. */
+export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
+  const messages = parsed.context.messages;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (isRuntimeAdvisorWorkerNotice(messages[i]!)) messages.splice(i, 1);
+  }
+}
+
 /**
  * Inject or re-anchor the advisor notice close to the generation frontier without stacking
  * duplicate runtime developer notices or splitting assistant `tool_call` -> `toolResult` pairs.
@@ -396,7 +404,9 @@ export function neutralizeAdvisorMarkers(text: string): string {
  * detector (`historyHasAdvisorResult`) must not treat it as one. Upstream error text is untrusted
  * and is neutralized so it cannot forge a genuine marker either.
  */
-export function formatAdvisorUnavailable(kind: "preflight" | "manual" | "limit" | "budget" | "consent", error: string): string {
+export const ADVISOR_BACKOFF_NOTICE = "Advisor is unavailable. Continue the task independently. Skip repeat Advisor calls and failure updates for this task until the retry window expires, the settings change, or the operator requests a retry.";
+
+export function formatAdvisorUnavailable(kind: "preflight" | "manual" | "limit" | "budget" | "consent", error: string, backoff = false): string {
   const lead = kind === "limit"
     ? "Advisor consultation limit reached for this request; no further advice is available."
     : kind === "budget"
@@ -410,7 +420,7 @@ export function formatAdvisorUnavailable(kind: "preflight" | "manual" | "limit" 
     `consultation kind: ${kind}`,
     `failure: ${neutralizeAdvisorMarkers(error)}`,
     "",
-    "Continue the task with your own judgment. This is not advice.",
+    backoff ? ADVISOR_BACKOFF_NOTICE : "Continue the task with your own judgment. This is not advice.",
     "</opencodex_advisor_unavailable>",
   ].join("\n");
 }

@@ -335,7 +335,9 @@ async function mockedWindowsPool(count: number, terminate: () => Promise<void>) 
       return terminate();
     },
   });
-  for (let i = 0; i < count; i++) await pool.open({ handle: String(i), sessionId: "" });
+  for (let i = 0; i < count; i++) {
+    await pool.open(pool.nextRef(), { existingOnly: false, principalId: `caller-${i}` });
+  }
   return { pool, killed: () => killed };
 }
 

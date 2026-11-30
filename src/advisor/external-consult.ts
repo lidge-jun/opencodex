@@ -42,6 +42,8 @@ export interface ExternalAdvisorConsultRequest {
   question?: string;
   context?: string;
   workerModel?: string;
+  /** Stable accounting label only; never used to locate a transcript. */
+  budgetId?: string;
   taskId?: string;
   sessionId?: string;
   transcriptPath?: string;
@@ -539,7 +541,7 @@ function settleConsultationBody(
       advisorModel: result.advisorModel,
       durationMs: result.durationMs,
       error: { code: "advisor_failed", message: reason },
-      content: formatAdvisorUnavailable("manual", reason),
+      content: formatAdvisorUnavailable("manual", reason, result.backoffMs !== undefined),
     },
   };
 }
@@ -620,6 +622,9 @@ export async function runExternalAdvisorConsult(
   if (rawBody.workerModel !== undefined && (typeof rawBody.workerModel !== "string" || rawBody.workerModel.trim().length > MAX_WORKER_MODEL_CHARS)) {
     return errorResponse(400, "invalid_worker_model", "workerModel must be a string of at most 200 characters");
   }
+  if (rawBody.budgetId !== undefined && (typeof rawBody.budgetId !== "string" || rawBody.budgetId.trim().length > MAX_TASK_ID_CHARS)) {
+    return errorResponse(400, "invalid_budget_id", "budgetId must be a string of at most 256 characters");
+  }
   if (rawBody.taskId !== undefined && (typeof rawBody.taskId !== "string" || rawBody.taskId.trim().length > MAX_TASK_ID_CHARS)) {
     return errorResponse(400, "invalid_task_id", "taskId must be a string of at most 256 characters");
   }
@@ -646,6 +651,7 @@ export async function runExternalAdvisorConsult(
   const rawQuestion = rawBody.question.trim();
   const question = rawQuestion.length > MAX_QUESTION_CHARS ? rawQuestion.slice(0, MAX_QUESTION_CHARS) : rawQuestion;
   const contextText = typeof rawBody.context === "string" ? rawBody.context.trim() : "";
+  const budgetId = typeof rawBody.budgetId === "string" ? rawBody.budgetId.trim() : "";
   const sessionId = typeof rawBody.sessionId === "string" && rawBody.sessionId.trim() ? rawBody.sessionId.trim() : undefined;
   const transcriptPath = typeof rawBody.transcriptPath === "string" && rawBody.transcriptPath.trim() ? rawBody.transcriptPath.trim() : undefined;
   const taskId = typeof rawBody.taskId === "string" ? rawBody.taskId.trim() : "";
@@ -693,6 +699,7 @@ export async function runExternalAdvisorConsult(
       workerModel,
       question,
       contextText,
+      budgetId,
       taskId,
       sessionId ?? "",
       transcriptPath ?? "",
@@ -719,7 +726,7 @@ export async function runExternalAdvisorConsult(
     );
   }
 
-  const explicitBudgetId = taskId || sessionId;
+  const explicitBudgetId = budgetId || taskId || sessionId;
   let budgetIdentity: string | undefined;
   if (explicitBudgetId) {
     budgetIdentity = `external:${explicitBudgetId}`;
@@ -747,7 +754,7 @@ export async function runExternalAdvisorConsult(
       return errorResponse(
         400,
         "advisor_budget_identity_required",
-        "Adaptive advisor policy requires a stable taskId, sessionId, or validated transcriptPath to enforce the per-task consultation limit.",
+        "Adaptive advisor policy requires a stable budgetId, taskId, sessionId, or validated transcriptPath to enforce the per-task consultation limit.",
         formatAdvisorUnavailable("budget", "adaptive policy requires a stable taskId or sessionId; no consultation sent"),
       );
     }

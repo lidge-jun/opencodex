@@ -491,7 +491,7 @@ export async function prepareServiceInstall(
     // looping: with nothing registered it binds no orphan, and an unbound survivor
     // refuses instead of being killed by path alone.
     const partA = await (deps.windowsPartA ?? runWindowsServiceStopPartA)({
-      admission: windowsStopAdmission({ orphanDiscovery: true }),
+      admission: { ...windowsStopAdmission({ orphanDiscovery: true }), schedulerInstall: requestedBackend === "scheduler" },
     });
     if (partA.outcome !== "stopped" && partA.outcome !== "absent") {
       throw new Error(`The installed Windows service could not be proven stopped (${partA.outcome}); nothing was replaced. ${describeWindowsPartA(partA)}`);
@@ -582,10 +582,11 @@ export async function installServiceSafely(
 }
 
 export interface FreshWindowsSchedulerInstallDeps extends RuntimePreflightDeps {
+  allowUac?: boolean;
   inspectSupervision?: SupervisionInspector;
   supervisionLatch?: SupervisionLatch;
   stageRegistrationXml?: (attemptNonce: string) => string;
-  register?: (xmlPath: string, attemptNonce: string) => Promise<void>;
+  register?: (xmlPath: string, attemptNonce: string, options: { allowUac: boolean }) => Promise<void>;
   recordOwnership?: () => boolean;
   prepare?: () => Promise<ServiceInstallPreparationResult | void>;
   removeNativeService?: () => void;
@@ -597,12 +598,12 @@ export interface FreshWindowsSchedulerInstallDeps extends RuntimePreflightDeps {
   settleSchedulerRead?: (delayMs: number) => void | Promise<void>;
   runTask?: () => void;
   writeState?: (runtime: DurableBunRuntime) => void;
-  rollbackTask?: (attemptNonce: string) => Promise<string | null>;
+  rollbackTask?: typeof rollbackWindowsSchedulerTaskOwnedByAttempt;
   removeStagedXml?: (xmlPath: string) => void;
 }
 
 /**
- * Fresh Windows scheduler install with UAC before the destructive commit.
+ * Fresh Windows scheduler install with optional UAC before the destructive commit.
  *
  * The registration is created but never run before `prepare`: UAC cancellation and
  * create failure therefore cannot stop the existing proxy or trigger its native-routing
@@ -614,6 +615,7 @@ export async function installFreshWindowsSchedulerSafely(
 ): Promise<void> {
   const latch = deps.supervisionLatch ?? createSupervisionLatch();
   assertNoDesktopSupervision(deps.inspectSupervision, latch);
+  const allowUac = deps.allowUac === true;
   const stage = deps.stageRegistrationXml ?? stageWindowsSchedulerRegistrationXml;
   const register = deps.register ?? registerFreshWindowsSchedulerTask;
   const recordOwnership = deps.recordOwnership ?? recordWindowsSchedulerOwnership;
@@ -636,9 +638,7 @@ export async function installFreshWindowsSchedulerSafely(
   ));
   const runTask = deps.runTask ?? startWindows;
   const writeState = deps.writeState ?? ((runtime: DurableBunRuntime) => writeServiceInstallState("scheduler", undefined, {}, runtime));
-  const rollbackTask = deps.rollbackTask ?? ((attemptNonce: string) => (
-    rollbackWindowsSchedulerTaskOwnedByAttempt(attemptNonce, TASK)
-  ));
+  const rollbackTask = deps.rollbackTask ?? rollbackWindowsSchedulerTaskOwnedByAttempt;
   const removeStagedXml = deps.removeStagedXml ?? ((path: string) => {
     removeWindowsSchedulerRegistrationStage(path);
   });
@@ -652,7 +652,7 @@ export async function installFreshWindowsSchedulerSafely(
   let started = false;
   try {
     stagedXml = stage(attemptNonce);
-    await register(stagedXml, attemptNonce);
+    await register(stagedXml, attemptNonce, { allowUac });
     registered = true;
     assertNoDesktopSupervision(deps.inspectSupervision, latch);
 
@@ -688,7 +688,7 @@ export async function installFreshWindowsSchedulerSafely(
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     if (registered && !started) {
-      const rollback = await rollbackTask(attemptNonce);
+      const rollback = await rollbackTask(attemptNonce, TASK, { allowUac });
       throw new Error(
         `${detail}\n`
         + (rollback

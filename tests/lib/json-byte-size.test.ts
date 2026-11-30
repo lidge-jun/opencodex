@@ -36,6 +36,13 @@ describe("jsonUtf8Bytes", () => {
     expect(reads).toBeLessThan(16);
   });
 
+  test("applies optional depth and node limits to the serialized values, including array holes", () => {
+    const value = { rows: [undefined, 7], omitted: undefined };
+    expect(jsonUtf8Bytes(value, 100, { maxDepth: 2, maxNodes: 4 })).toBe(serialized(value));
+    expect(() => jsonUtf8Bytes(value, 100, { maxDepth: 1, maxNodes: 4 })).toThrow(RangeError);
+    expect(() => jsonUtf8Bytes(value, 100, { maxDepth: 2, maxNodes: 3 })).toThrow(RangeError);
+  });
+
   test("rejects non-JSON values, including a top-level undefined", () => {
     expect(() => jsonUtf8Bytes(undefined)).toThrow(TypeError);
     expect(() => jsonUtf8Bytes({ f: () => 1 })).toThrow(TypeError);
