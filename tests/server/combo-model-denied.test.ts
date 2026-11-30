@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleResponses } from "../../src/server/responses";
 import { captureCallerDirectAuth } from "../../src/providers/caller-authorization";
-import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { clearComboSelectionState, clearComboTargetCooldowns, coolComboTarget } from "../../src/combos";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { clearResponseStateForTests } from "../../src/responses/state";
 import type { OcxConfig } from "../../src/types";
@@ -157,6 +157,17 @@ test("a permitted member's own failure outranks the policy refusal of a sibling 
   });
   expect(new Set(result.sends)).toEqual(new Set([permittedModel]));
   expect(result.status).toBe(503);
+  expect(result.body).not.toContain("model_denied");
+});
+
+test("a denied member beside a cooling permitted member reports the outage, not the policy", async () => {
+  // The denial only means "never bill that member". Here the ladder still has a permitted
+  // destination; it is just cooling down. Answering 403 would tell the client the operator
+  // refused the combo, and a retry after the cooldown would have been served.
+  coolComboTarget("plans", { provider: "openai", model: permittedModel }, { retryAfter: "600", status: 429 });
+  const result = await run([`openai/${deniedModel}`]);
+  expect(result.sends).toEqual([]);
+  expect(result.status).not.toBe(403);
   expect(result.body).not.toContain("model_denied");
 });
 

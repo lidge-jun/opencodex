@@ -1,5 +1,6 @@
 import { ModelDeniedError, modelDeniedResponse, projectModelDeniedLog } from "../../lib/denied-models";
 import { routeConcreteModel } from "../../router";
+import { JEV_PROVIDER_ID } from "../../combos/jev-service-exchange";
 import type { OcxConfig } from "../../types";
 import type { RequestLogContext } from "../request-log";
 
@@ -22,8 +23,15 @@ export interface ComboDenialPolicy {
   denies(provider: string, model: string): boolean;
   /** Records a denial found when routing a member for dispatch, after selection already ran. */
   observe(error: ModelDeniedError): void;
-  /** The 403 for a ladder that found nothing but denied members, or undefined when none were. */
-  response(): Response | undefined;
+  /**
+   * The 403 for a ladder with no permitted destination left, or undefined otherwise.
+   *
+   * `members` is the ladder being answered for. The refusal is owed only when every one of them is
+   * denied right now: a permitted member that is merely cooling down, disabled or out of quota
+   * keeps the availability answer, because a retry later would be served. Without `members` the
+   * answer rests on the denials observed alone (a caller that has no ladder to weigh).
+   */
+  response(members?: Iterable<{ provider: string; model: string }>): Response | undefined;
 }
 
 export function comboDenialPolicy(
@@ -33,30 +41,51 @@ export function comboDenialPolicy(
 ): ComboDenialPolicy {
   const verdicts = new Map<string, boolean>();
   let firstDenial: ModelDeniedError | undefined;
+  // Read against the live config, uncached: selection and dispatch read it at different moments,
+  // and a reload in between must be able to move a member either way.
+  const deniedNow = (provider: string, model: string): boolean => {
+    try {
+      routeConcreteModel(config, `${provider}/${model}`);
+      return false;
+    } catch (error) {
+      if (!(error instanceof ModelDeniedError)) return false;
+      firstDenial ??= error;
+      return true;
+    }
+  };
   return {
     denies(provider, model) {
       const key = `${provider}\u0000${model}`;
       const known = verdicts.get(key);
       if (known !== undefined) return known;
-      let denied: boolean;
-      try {
-        routeConcreteModel(config, `${provider}/${model}`);
-        denied = false;
-      } catch (error) {
-        denied = error instanceof ModelDeniedError;
-        // Any other routing failure keeps its existing surface: the member is not excluded here,
-        // so the selection and dispatch path reports what it always reported.
-        if (denied) firstDenial ??= error as ModelDeniedError;
-      }
+      // Any other routing failure keeps its existing surface: the member is not excluded here,
+      // so the selection and dispatch path reports what it always reported.
+      const denied = deniedNow(provider, model);
       verdicts.set(key, denied);
       return denied;
     },
     observe(error) {
       firstDenial ??= error;
     },
-    response() {
+    response(members) {
+      if (members !== undefined) {
+        let any = false;
+        for (const member of members) {
+          any = true;
+          if (!deniedNow(member.provider, member.model)) return undefined;
+        }
+        if (!any) return undefined;
+      }
       if (!firstDenial) return undefined;
       return modelDeniedResponse(projectModelDeniedLog(firstDenial, logCtx, requestedModel));
     },
   };
+}
+
+/**
+ * The members a policy refusal is weighed against. The JEV decision backend is not a destination
+ * the ladder bills for the turn, so it never keeps an all-denied ladder "permitted".
+ */
+export function comboBilledMembers<T extends { provider: string }>(targets: readonly T[]): T[] {
+  return targets.filter(target => target.provider !== JEV_PROVIDER_ID);
 }

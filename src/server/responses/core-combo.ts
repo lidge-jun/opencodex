@@ -114,7 +114,7 @@ import {
   unreadableEncryptedAgentTaskResponse,
 } from "./core-errors";
 import { ModelDeniedError } from "../../lib/denied-models";
-import { comboDenialPolicy } from "./combo-model-denial";
+import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
 import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
   buildComboChildHeaders,
@@ -592,6 +592,7 @@ export async function executeComboResponses(
   // Operator denials exclude a member from selection like a disabled provider does; the refusal
   // itself is owed only when no permitted destination remains, and echoes the caller's label.
   const denial = comboDenialPolicy(config, responseModel, logCtx);
+  const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
     payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
@@ -774,7 +775,7 @@ export async function executeComboResponses(
     // A ladder whose only usable members were denied is a policy answer, not an availability one:
     // 403 `model_denied` names what the operator refused, where `combo_unavailable` would read as
     // a transient outage and invite a retry at the same denied destination.
-    const denied = denial.response();
+    const denied = denial.response(comboMembers);
     if (denied) return denied;
     return options.abortSignal?.aborted
       ? clientCancelledResponse()
@@ -989,7 +990,7 @@ export async function executeComboResponses(
     });
     // A completed decision belongs to the parent log even if no model can be dispatched.
     if (selectionUnavailable) {
-      return denial.response() ?? comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
+      return denial.response(comboMembers) ?? comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
         targetEligible(target) && target.provider !== JEV_PROVIDER_ID && jevChoiceEfforts(config, target, false) !== undefined));
     }
     // A reselection the decision made is a hop the pre-loop guard never saw: it ran against the
@@ -1154,7 +1155,7 @@ export async function executeComboResponses(
         // A member that was permitted and attempted owns the answer here: the policy refusal
         // belongs to a ladder with no permitted destination left, so lastFailure comes first.
         if (lastFailure) return exhaustedFailure();
-        return denial.response() ?? comboUnavailable(comboId);
+        return denial.response(comboMembers) ?? comboUnavailable(comboId);
       }
       jevDecision = undefined;
       toolLoopTurnEffort = undefined;

@@ -39,21 +39,17 @@ export function isDeniedModel(
   deniedModels: readonly string[] | undefined,
   route: DeniedModelRoute,
 ): boolean {
-  if (!Array.isArray(deniedModels) || deniedModels.length === 0) return false;
-  const modelId = route.modelId;
-  const providerName = route.providerName;
-  for (const entry of deniedModels) {
-    if (typeof entry !== "string") continue;
-    const value = entry.trim();
-    if (!value) continue;
-    if (value.includes("/")) {
-      if (slugEquals(value, providerName, modelId)) return true;
-      continue;
-    }
-    // Bare entry: only a bare destination, never the model half of a qualified one.
-    if (!modelId.includes("/") && value === modelId) return true;
-  }
-  return false;
+  return matchingDeniedModel(deniedModels, route) !== undefined;
+}
+
+/** One entry against one destination: the single home of the matching rule above. */
+function entryDenies(entry: unknown, route: DeniedModelRoute): boolean {
+  if (typeof entry !== "string") return false;
+  const value = entry.trim();
+  if (!value) return false;
+  if (value.includes("/")) return slugEquals(value, route.providerName, route.modelId);
+  // Bare entry: only a bare destination, never the model half of a qualified one.
+  return !route.modelId.includes("/") && value === route.modelId;
 }
 
 /** The first configured entry that denies this destination, for the refusal message. */
@@ -61,14 +57,8 @@ export function matchingDeniedModel(
   deniedModels: readonly string[] | undefined,
   route: DeniedModelRoute,
 ): string | undefined {
-  if (!Array.isArray(deniedModels)) return undefined;
-  return deniedModels.find(entry => {
-    if (typeof entry !== "string") return false;
-    const value = entry.trim();
-    if (!value) return false;
-    if (value.includes("/")) return slugEquals(value, route.providerName, route.modelId);
-    return !route.modelId.includes("/") && value === route.modelId;
-  });
+  if (!Array.isArray(deniedModels) || deniedModels.length === 0) return undefined;
+  return deniedModels.find(entry => entryDenies(entry, route));
 }
 
 /**

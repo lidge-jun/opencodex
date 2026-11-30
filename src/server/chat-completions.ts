@@ -764,6 +764,8 @@ async function handleChatCompletionsWithBudget(
     // this wrapper still holds, and the code a body kept through an intermediate formatter.
     // Not the status -- a refusal and a real rate limit are both 429, which is the whole
     // reason this surface used to report one as the other.
+    // A denial this proxy authored, as opposed to an upstream 403: it keeps its own identity.
+    const proxyModelDenied = upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED;
     const replayRefusal = isReplayRefusalResponse(upstream) || isReplayRefusalCode(upstreamCode);
     if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
@@ -776,7 +778,7 @@ async function handleChatCompletionsWithBudget(
     } else if (upstreamCode === "claude_subscription_cooldown") {
       classified.code = "claude_subscription_cooldown";
       classified.type = "rate_limit_error";
-    } else if (upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED) {
+    } else if (proxyModelDenied) {
       classified.code = MODEL_DENIED;
       classified.type = MODEL_DENIED;
     } else if (upstreamCode === "model_not_found") {
@@ -805,7 +807,6 @@ async function handleChatCompletionsWithBudget(
       });
     // A proxy-authored denial names the selector it refused; every other envelope keeps its
     // existing shape, and the ingress refusal carries the same `model` field.
-    const proxyModelDenied = upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED;
     const legacyEnvelope = JSON.stringify({
       error: {
         message: classified.message,
