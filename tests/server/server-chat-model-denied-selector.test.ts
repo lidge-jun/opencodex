@@ -9,6 +9,7 @@ import type { OcxConfig } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { chatStream, chatSuccess } from "../helpers/combo-failover-upstream";
 
 /**
  * A denial must echo the selector the caller wrote.
@@ -79,4 +80,62 @@ test("a fast-row denial echoes the client's synthetic selector, not the base id"
   const body = await response.json() as { error: { type: string; model: string } };
   expect(body.error.type).toBe("model_denied");
   expect(body.error.model).toBe("alpha-1--fast");
+});
+
+function comboConfig(deniedModels: string[]): OcxConfig {
+  const settings = config(deniedModels);
+  settings.providers.gateway!.models = ["alpha-1", "beta-1"];
+  settings.combos = { pair: { strategy: "failover", targets: [
+    { provider: "gateway", model: "alpha-1" },
+    { provider: "gateway", model: "beta-1" },
+  ] } };
+  return settings;
+}
+
+async function chatCombo(settings: OcxConfig): Promise<{ status: number; body: string; sends: string[] }> {
+  // A real local upstream, as the combo failover suites use: the Chat bridge reads the reply
+  // over the network, which a stubbed `fetch` does not reproduce faithfully.
+  const sends: string[] = [];
+  // A combo child always sends streamed, so the upstream answers in SSE whatever the client asked.
+  const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => {
+    const body = await request.json() as { model: string; stream?: boolean };
+    sends.push(body.model);
+    return body.stream ? chatStream("ok") : chatSuccess("ok", body.model);
+  } });
+  settings.providers.gateway!.baseUrl = `${upstream.url.toString().replace(/\/$/, "")}/v1`;
+  settings.providers.gateway!.allowPrivateNetwork = true;
+  globalThis.fetch = originalFetch;
+  try {
+  const response = await handleChatCompletions(
+    new Request("http://localhost/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/pair", messages: [{ role: "user", content: "hi" }] }),
+    }),
+    settings,
+    { model: "", provider: "" } as RequestLogContext,
+  );
+  return { status: response.status, body: await response.text(), sends };
+  } finally {
+    upstream.stop(true);
+  }
+}
+
+test("a combo whose first member is denied fails over on Chat, as it does on Responses", async () => {
+  // Ingress resolves the combo to its first pick to read the route. That pick is denied, but
+  // the denial means "never bill that member", not "refuse the combo": the ladder must still
+  // skip it and serve the permitted sibling. A 403 here would refuse a request the operator's
+  // policy permits, and only on this wire.
+  const result = await chatCombo(comboConfig(["gateway/alpha-1"]));
+  expect(result.sends).toEqual(["beta-1"]);
+  expect(result.status).toBe(200);
+  expect(result.body).not.toContain("model_denied");
+});
+
+test("a combo whose every member is denied still answers 403 on Chat", async () => {
+  const result = await chatCombo(comboConfig(["gateway/alpha-1", "gateway/beta-1"]));
+  expect(result.sends).toEqual([]);
+  expect(result.status).toBe(403);
+  const body = JSON.parse(result.body) as { error: { type: string; code: string; model: string } };
+  expect(body.error).toMatchObject({ type: "model_denied", code: "model_denied", model: "combo/pair" });
 });

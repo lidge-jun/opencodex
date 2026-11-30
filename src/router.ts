@@ -545,7 +545,13 @@ function routeModelInternal(
   }
 
   if (!bypassCombos && !preservesPhysicalComboProvider(config)) {
-    const combo = tryPickComboModel(config, modelId, preview, (target, now) => comboDestinationQuotaExhausted(config, target, now));
+    // A denied member is passed over here exactly as the Responses ladder passes it over, so every
+    // wire that resolves a combo through this router picks a permitted sibling first. When every
+    // member is denied the unfiltered pick stands and routes into the denial below.
+    const combo = tryPickComboModel(config, modelId, preview, (target, now) => comboDestinationQuotaExhausted(config, target, now),
+      Array.isArray(config.deniedModels) && config.deniedModels.length > 0
+        ? target => !comboMemberDenied(config, target)
+        : undefined);
     if (combo) {
       const concrete = `${combo.target.provider}/${combo.target.model}`;
       // The selected target is already a concrete provider/model reference. Resolve it without
@@ -781,6 +787,17 @@ export function routeCompactionModel(
 /** Resolve a combo-selected provider/model target without consulting public combo aliases again. */
 export function routeConcreteModel(config: OcxConfig, modelId: string): RouteResult {
   return routeModelInternal(config, modelId, true, undefined);
+}
+
+/** True when this combo member's RESOLVED destination is denied by the operator policy. */
+function comboMemberDenied(config: OcxConfig, target: { provider: string; model: string }): boolean {
+  try {
+    routeConcreteModel(config, `${target.provider}/${target.model}`);
+    return false;
+  } catch (error) {
+    // Any other routing failure keeps its existing surface at dispatch.
+    return error instanceof ModelDeniedError;
+  }
 }
 
 /**
