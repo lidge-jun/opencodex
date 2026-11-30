@@ -945,6 +945,16 @@ CPU contention, making the tray report Offline even while the process is alive. 
 run `ocx service repair` to migrate that registered priority and restart the service. This migration
 may request UAC approval; a priority already set to normal or high does not itself trigger replacement.
 
+On a Windows host nobody signs into, the proxy can only run from a Task Scheduler task that logs
+its account on with `S4U` ("Run whether user is logged on or not", no stored password) and starts
+at boot (`AtStartup`, optionally delayed); the default `InteractiveToken` task never launches there
+(Task Scheduler reports `0x41303`). OpenCodex recognizes such a headless `opencodex-proxy` task when
+it still runs the generated launcher (`wscript.exe` with `opencodex-service-launcher.vbs`) as the
+current account with `LeastPrivilege`, and `ocx service status`, `restart`, `repair` and `install`
+keep it headless instead of replacing it with the interactive task. Re-registering it (an install,
+or a repair migration) requires an elevated terminal. A headless task that runs elevated
+(`HighestAvailable`), as another account, or another program is preserved for manual review.
+
 The Windows wrapper supports locale dates containing parentheses, including Korean and Japanese
 date formats. After upgrading, run `ocx service repair` to replace an older generated wrapper
 that exits before launching Bun on those locales.
