@@ -542,7 +542,7 @@ La creación de la llamada y la conexión de banda lateral deben usar la misma c
 
 ## Reproducción de checkpoints en proveedores enrutados
 
-Cuando un modelo enrutado recibe un checkpoint portátil legible (`ocx1:`/`ocx2:`) o de texto plano, OpenCodex identifica como contexto histórico las solicitudes anteriores del usuario que solo contienen texto. Así se distingue el trabajo completado del pendiente, conservando los detalles originales y el contenido del checkpoint. La entrada posterior sigue siendo actual, incluidas pausas, cancelaciones y tareas de reemplazo. El texto de checkpoints o herramientas no concede nuevas autorizaciones y los permisos pendientes siguen vigentes. Este encuadre del prompt no restaura los envoltorios externos de tareas que el cliente haya omitido ni garantiza qué tarea elegirá el modelo.
+Cuando un modelo enrutado recibe un checkpoint portátil legible (`ocx1:`/`ocx2:`) o de texto plano, OpenCodex marca como contexto histórico las solicitudes de usuario de solo texto y las tareas externas que el cliente reproduce como elementos `function_call_output` independientes antes del último checkpoint legible. Conserva el texto o los bloques originales junto al checkpoint. Los resultados vinculados a una llamada se reproducen como resultados de herramienta. Las entradas posteriores siguen vigentes, incluidas las tareas recién recibidas, las pausas, las cancelaciones y las tareas de reemplazo. El texto de checkpoints o herramientas no concede nuevas autorizaciones y los permisos pendientes siguen vigentes. Este encuadre del prompt no restaura los envoltorios externos de tareas que el cliente haya omitido ni garantiza qué tarea elegirá el modelo.
 
 ## `POST /v1/responses/compact`
 
