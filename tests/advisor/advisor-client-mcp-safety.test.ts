@@ -556,6 +556,19 @@ describe("Advisor stream completion", () => {
   });
 });
 
+test("external failures discourage repeated worker calls while an explicit retry remains callable", async () => {
+  const config = { port: 10100, providers: {}, advisor: { enabled: true, model: "expert/gpt-6-astra", contextSharingConsent: "v1" } } as OcxConfig;
+  const request = { question: "help", taskId: "external-task" };
+  const first = await runExternalAdvisorConsult(config, request, { consultFn: async () => ({
+    ok: false, advice: "", error: "advisor HTTP 429", backoffMs: 3_600_000, advisorModel: "expert/gpt-6-astra", durationMs: 1,
+  }) });
+  expect(first.body.content).toContain("Skip repeat Advisor calls and failure updates");
+  const retry = await runExternalAdvisorConsult(config, request, { consultFn: async () => ({
+    ok: true, advice: "recovered", advisorModel: "expert/gpt-6-astra", durationMs: 1,
+  }) });
+  expect(retry.body.advice).toBe("recovered");
+});
+
 test("completed consultations stay pollable for their retention; a full store reports its capacity", async () => {
   const config = { port: 10100, providers: {}, advisor: { enabled: true, model: "expert/gpt-6-astra", contextSharingConsent: "v1" } } as unknown as OcxConfig;
   const consultFn = async () => ({ ok: true, advice: "done", advisorModel: "expert/gpt-6-astra", durationMs: 1 });
