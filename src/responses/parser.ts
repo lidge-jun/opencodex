@@ -569,13 +569,20 @@ export function parseRequest(
         continue;
       }
 
-      if (effectiveType === "local_shell_call") {
-        // codex-rs LocalShellCall replay: pair it as an assistant toolCall so the subsequent
-        // function_call_output (same call_id) doesn't become an orphaned tool result.
-        const call = item as { id?: string; call_id?: string; action?: { type?: string; command?: string[] } };
+      if (effectiveType === "local_shell_call" || effectiveType === "shell_call") {
+        // local_shell_call replays through function_call_output and action.command.
+        // Hosted shell_call replays through shell_call_output and action.commands.
+        // Dropping either call leaves the following result unpaired.
+        const call = item as {
+          id?: string;
+          call_id?: string;
+          action?: { type?: string; command?: string[]; commands?: string[] };
+        };
         const callId = call.call_id ?? call.id;
         if (callId) {
-          const command = Array.isArray(call.action?.command) ? call.action.command : [];
+          const commands = call.action?.commands;
+          const commandField = call.action?.command;
+          const command = Array.isArray(commands) ? commands : Array.isArray(commandField) ? commandField : [];
           const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
           assistantHolderWithReasoning().content.push({
             type: "toolCall", id: callId, name: "shell",
@@ -639,7 +646,7 @@ export function parseRequest(
         continue;
       }
 
-      if (effectiveType === "function_call_output") {
+      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output") {
         if (externalTaskInput !== undefined) {
           pendingReasoning.length = 0;
           messages.push({ role: "user", content: externalTaskInput, timestamp: now });
