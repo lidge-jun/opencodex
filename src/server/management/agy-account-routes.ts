@@ -63,3 +63,10 @@ export async function handleAgyAccounts(ctx: ManagementContext, openTerminal = o
   catch { return jsonResponse({ error: "terminal_unavailable" }, 503); }
   return jsonResponse({ pending: name }, 202);
 }
+
+export async function handleAgyAccountRoutes(ctx: ManagementContext): Promise<Response | null> {
+  if (ctx.url.pathname === "/api/antigravity-acp/accounts" && (ctx.req.method === "GET" || ctx.req.method === "POST")) {
+    return handleAgyAccounts(ctx);
+  }
+  return null;
+}
