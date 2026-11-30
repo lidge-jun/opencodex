@@ -1,4 +1,4 @@
-import { carryModelCapabilityProbes, changedModelCapabilityProbeAxes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, modelCapabilitiesConfigError, mergeModelCapabilities, pruneModelCapabilityProbes } from "../../config/provider-validation";
+import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, mergeModelPinnedEfforts, modelCapabilitiesConfigError, modelPinnedEffortsConfigError, pinnedReasoningEffortConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import { randomUUID } from "node:crypto";
@@ -42,7 +42,6 @@ import {
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
-import { canonicalAutoReviewModelKey, mergeModelPinnedEfforts, modelPinnedEffortsConfigError, pinnedReasoningEffortConfigError } from "../../config/provider-validation";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
 import { captureModelsOAuthTarget, mayResolveModelsOAuth, modelsOAuthTargetMatches } from "../../oauth/model-discovery-auth";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
@@ -55,7 +54,7 @@ import { parseAntigravityAvailableModels } from "../../providers/antigravity-mod
 import { enrichProviderFromCatalog, listKeyLoginProviders } from "../../oauth/key-providers";
 import {
   applyProviderCompatPatchFields,
-  carryProviderCompatFields,
+  carryProviderCompatFields, dropStaleEditorProbeProvenance,
   providerCompatFieldConfigError,
   providerOverwriteKeepsDestination,
   sampleProviderOverwrite,
@@ -226,21 +225,6 @@ type ProviderEditorCandidateResult =
   | { ok: false; status: 400 | 409; error: string; code: string };
 
 type ProviderEditorMutationValue = ProviderEditorCandidateResult;
-
-/**
- * The batch editor merges onto the persisted row, so stored probe provenance rides along. Hold it
- * to the same rule as PATCH and same-name POST: a new destination drops every flag, and a flag
- * whose declaration the edit changed is dropped while the others stay.
- */
-function dropStaleEditorProbeProvenance(merged: OcxProviderConfig, persisted: OcxProviderConfig | undefined): void {
-  const probes = persisted?.modelCapabilityProbes;
-  if (!merged.modelCapabilityProbes || !persisted || !probes) return;
-  if (!providerOverwriteKeepsDestination(merged, persisted, { submitted: new Set(), namesAuthMode: true })) {
-    delete merged.modelCapabilityProbes;
-    return;
-  }
-  pruneModelCapabilityProbes(merged, changedModelCapabilityProbeAxes(probes, persisted, merged));
-}
 
 /** Build and validate a complete candidate without mutating the caller's snapshot. */
 function providerEditorCandidate(

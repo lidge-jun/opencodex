@@ -1,4 +1,4 @@
-import { modelCapabilityProbesConfigError, nonBlankStringArrayConfigError, normalizeNonBlankStringArray } from "../../config/provider-validation";
+import { changedModelCapabilityProbeAxes, modelCapabilityProbesConfigError, nonBlankStringArrayConfigError, normalizeNonBlankStringArray, pruneModelCapabilityProbes } from "../../config/provider-validation";
 import {
   retryOn429PolicyConfigError,
   retryOnResetPolicyConfigError,
@@ -186,6 +186,21 @@ export function carryProviderCompatFields(
         ? structuredClone(stored)
         : stored;
   }
+}
+
+/**
+ * The batch editor merges onto the persisted row, so stored probe provenance rides along. Hold it
+ * to the same rule as PATCH and same-name POST: a new destination drops every flag, and a flag
+ * whose declaration the edit changed is dropped while the others stay.
+ */
+export function dropStaleEditorProbeProvenance(merged: OcxProviderConfig, persisted: OcxProviderConfig | undefined): void {
+  const probes = persisted?.modelCapabilityProbes;
+  if (!merged.modelCapabilityProbes || !persisted || !probes) return;
+  if (!providerOverwriteKeepsDestination(merged, persisted, { submitted: new Set(), namesAuthMode: true })) {
+    delete merged.modelCapabilityProbes;
+    return;
+  }
+  pruneModelCapabilityProbes(merged, changedModelCapabilityProbeAxes(probes, persisted, merged));
 }
 
 const REASONING_LIST_FIELDS = ["preserveReasoningContentModels", "requiresReasoningPlaceholderModels"] as const;
