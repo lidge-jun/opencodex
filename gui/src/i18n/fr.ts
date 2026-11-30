@@ -3198,6 +3198,18 @@ export const fr: Record<TKey, string> = {
   "codexAuth.creditGranted": "Accordé le {date}",
   "codexAuth.creditExpires": "Expire le {date} ({days} j restants)",
   "codexAuth.creditNoExpiry": "Sans expiration",
+  "codexAuth.resetCreditChoose": "Choisir un crédit à utiliser",
+  "codexAuth.resetCreditPickHint": "Le crédit qui expire en premier est sélectionné. Choisissez-en un autre pour l’utiliser à la place.",
+  "codexAuth.resetCreditServerPicks": "OpenAI choisit le crédit utilisé.",
+  "codexAuth.resetCreditGone": "Le crédit choisi n’est plus disponible. Choisissez un autre crédit.",
+  "codexAuth.resetCreditConfirmWhich": "Utilise le crédit n°{n}",
+  "codexAuth.resetCreditDetailsFailed": "Impossible de charger le détail des crédits.",
+  "codexAuth.resetCreditNoOperationId": "Ce navigateur ne peut pas générer d’identifiant de requête : impossible de choisir un crédit ici.",
+  "codexAuth.resetSelectedUnsupported": "Le proxy a répondu HTTP {status} : on ne sait pas si le crédit choisi a été utilisé. Une ancienne version d’OpenCodex ne prend peut-être pas en charge le choix d’un crédit ; mettez-la à jour, puis réessayez la même requête.",
+  "codexAuth.resetCreditUnknown": "OpenCodex n’a pas pu confirmer si le crédit choisi a été utilisé. Réessayer envoie la même requête pour le même crédit : elle ne peut pas en consommer un second.",
+  "codexAuth.resetCreditHeldWhich": "En attente du crédit choisi précédemment",
+  "codexAuth.resetCreditRetrySame": "Réessayer la même requête",
+  "codexAuth.resetCreditConflict": "Une autre requête de crédit de réinitialisation pour ce compte n’est pas encore résolue : rien n’a été consommé. Réessayez d’abord cette requête.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} coupon(s) de réinitialisation Grok",

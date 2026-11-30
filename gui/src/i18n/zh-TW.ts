@@ -2464,6 +2464,18 @@ export const zhTW: Record<TKey, string> = {
   "codexAuth.creditGranted": "獲得 {date}",
   "codexAuth.creditExpires": "過期 {date}（剩餘 {days} 天）",
   "codexAuth.creditNoExpiry": "無到期時間",
+  "codexAuth.resetCreditChoose": "選擇要使用的額度",
+  "codexAuth.resetCreditPickHint": "已選取最先到期的額度。選擇其他額度即可改用它。",
+  "codexAuth.resetCreditServerPicks": "由 OpenAI 決定使用哪一個額度。",
+  "codexAuth.resetCreditGone": "所選額度已無法使用，請選擇其他額度。",
+  "codexAuth.resetCreditConfirmWhich": "使用額度 #{n}",
+  "codexAuth.resetCreditDetailsFailed": "無法載入額度詳細資料。",
+  "codexAuth.resetCreditNoOperationId": "此瀏覽器無法產生請求 ID，因此無法在此選擇額度。",
+  "codexAuth.resetSelectedUnsupported": "代理回傳了 HTTP {status}，因此無法確定所選額度是否已被使用。較舊的 OpenCodex 可能不支援選擇額度；請更新後重試同一請求。",
+  "codexAuth.resetCreditUnknown": "OpenCodex 無法確認所選額度是否已被使用。重試會為同一額度送出同一請求，因此不會再用掉第二個額度。",
+  "codexAuth.resetCreditHeldWhich": "正在等待先前所選額度的結果",
+  "codexAuth.resetCreditRetrySame": "重試同一請求",
+  "codexAuth.resetCreditConflict": "此帳戶的另一個重設額度請求尚未確定，因此沒有使用任何額度。請先重試那個請求。",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} 張 Grok 重設券",

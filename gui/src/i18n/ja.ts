@@ -3097,6 +3097,18 @@ export const ja: Record<TKey, string> = {
   "codexAuth.creditGranted": "付与 {date}",
   "codexAuth.creditExpires": "失効 {date} (残り {days}日)",
   "codexAuth.creditNoExpiry": "期限なし",
+  "codexAuth.resetCreditChoose": "使用するクレジットを選択",
+  "codexAuth.resetCreditPickHint": "最も早く期限切れになるクレジットが選択されています。別のクレジットを選ぶとそちらを使用します。",
+  "codexAuth.resetCreditServerPicks": "どのクレジットを使用するかは OpenAI が決めます。",
+  "codexAuth.resetCreditGone": "選択したクレジットは利用できなくなりました。別のクレジットを選択してください。",
+  "codexAuth.resetCreditConfirmWhich": "クレジット #{n} を使用",
+  "codexAuth.resetCreditDetailsFailed": "クレジットの詳細を読み込めませんでした。",
+  "codexAuth.resetCreditNoOperationId": "このブラウザーはリクエスト ID を生成できないため、ここではクレジットを選択できません。",
+  "codexAuth.resetSelectedUnsupported": "プロキシが HTTP {status} を返したため、選択したクレジットが使用されたかどうかは不明です。古い OpenCodex はクレジットの選択に対応していない可能性があります。更新してから同じリクエストを再試行してください。",
+  "codexAuth.resetCreditUnknown": "選択したクレジットが使用されたかどうかを OpenCodex で確認できませんでした。再試行すると同じクレジットに同じリクエストを送るため、2 つ目が使われることはありません。",
+  "codexAuth.resetCreditHeldWhich": "先に選択したクレジットの結果を待っています",
+  "codexAuth.resetCreditRetrySame": "同じリクエストを再試行",
+  "codexAuth.resetCreditConflict": "このアカウントの別のリセットクレジットのリクエストが未確定のため、何も使用されていません。先にそのリクエストを再試行してください。",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} 個の Grok リセットクーポン",
