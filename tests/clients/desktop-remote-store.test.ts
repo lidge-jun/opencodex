@@ -425,4 +425,27 @@ describe("connection-owned Desktop projection store", () => {
     expect(inspectRemoteDesktopStore(owner)).toMatchObject({ kind: "legacy_current_connection" });
     expect(apply()).toMatchObject({ ok: true, status: "applied" });
   });
+
+  test("a sealed key rotates to the replacement, but a sealed profile with an edited managed field still conflicts", () => {
+    const sealed = "__sealed__:v1:ZmFrZS1zZWFsZWQta2V5";
+    initial(remote());
+    expect(apply().ok).toBe(true);
+    atomicWriteFile(join(library, "original.json"), JSON.stringify({ ...profile(), inferenceGatewayApiKey: sealed }));
+    writeTokenBackup(fingerprint);
+    const replacementKey = "ocx_data_store_fixture_replacement";
+    const pending = loadConfig();
+    pending.client!.pendingOperation = { kind: "rotate", rotationId: "fixture-rotation", newKeyIssuedAt: owner.connectedAt, oldKeyBackupPath: serviceApiTokenBackupPath() };
+    saveConfig(pending);
+    replaceServiceApiTokenFile(replacementKey);
+    expect(locked(held => replaceRemoteDesktopCredential(held, { owner, expectedTokenFingerprint: fingerprint, replacementKey })).ok).toBe(true);
+    expect(hash(String(profile().inferenceGatewayApiKey))).toBe(hash(replacementKey));
+
+    // Sealing hides only the key: any other managed edit is still a conflict, never an overwrite.
+    const edited = { ...profile(), inferenceGatewayApiKey: sealed, inferenceGatewayBaseUrl: "https://other.example.test" };
+    atomicWriteFile(join(library, "original.json"), JSON.stringify(edited));
+    const before = hash(readFileSync(join(library, "original.json"), "utf8"));
+    expect(inspectRemoteDesktopStore(owner)).toMatchObject({ kind: "conflict", reason: "profile_edited" });
+    expect(locked(held => restoreRemoteDesktopStore(held, { owner, knownTokenFingerprints: [fingerprint] }))).toMatchObject({ ok: false, reason: "conflict" });
+    expect(hash(readFileSync(join(library, "original.json"), "utf8"))).toBe(before);
+  });
 });
