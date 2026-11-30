@@ -310,6 +310,42 @@ describe("atomic provider editor batch", () => {
     expect(readFileSync(getConfigPath(), "utf8")).toBe(beforeBytes);
   });
 
+  test("every safeConfigDTO decoration branch emits only, and all of, the shared list", () => {
+    // One row per producing branch, so a decoration added to any of them, or a list entry that no
+    // longer has a producer, fails here rather than in an editor save.
+    const config: OcxConfig = {
+      ...seededConfig(),
+      providers: {
+        // hasApiKey, hasHeaders, and a stored first-selection record.
+        alpha: {
+          ...seededConfig().providers.alpha!,
+          initialModelSelection: { version: 1, registrationId: "1b4e28ba-2fa1-4d2c-8f7e-0d1c2b3a4f5e", status: "ready" },
+        },
+        openai: {
+          adapter: "openai-responses",
+          baseUrl: "https://chatgpt.com/backend-api/codex",
+          authMode: "forward",
+        },
+        anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" },
+        // A marker credential is always checked against the local ADC store, so the proof is reported.
+        vertex: {
+          adapter: "google",
+          baseUrl: "https://aiplatform.googleapis.com",
+          googleMode: "vertex",
+          apiKey: "gcp-sa:test-project/abc123",
+        },
+        xai: { adapter: "openai-responses", baseUrl: "https://api.x.ai/v1", apiKey: "xai-test-key" },
+      },
+    };
+    const dto = safeConfigDTO(config) as EditorConfig;
+    const editor = providerEditorConfigDTO(config);
+    const emitted = new Set<string>();
+    for (const [name, row] of Object.entries(dto.providers)) {
+      for (const field of Object.keys(row)) if (!Object.hasOwn(editor.providers[name]!, field)) emitted.add(field);
+    }
+    expect([...emitted].sort()).toEqual([...PROVIDER_CONFIG_DTO_DERIVED_FIELDS].sort());
+  });
+
   test("rejects runtime-derived provider metadata as editor write authority", async () => {
     const liveConfig = seededConfig();
     saveConfig(liveConfig);
