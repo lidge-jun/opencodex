@@ -2520,6 +2520,18 @@ export const de: Record<TKey, string> = {
   "codexAuth.creditGranted": "Erhalten {date}",
   "codexAuth.creditExpires": "Läuft ab {date} ({days} Tage übrig)",
   "codexAuth.creditNoExpiry": "Kein Ablaufdatum",
+  "codexAuth.resetCreditChoose": "Gutschrift zum Einlösen wählen",
+  "codexAuth.resetCreditPickHint": "Die zuerst ablaufende Gutschrift ist ausgewählt. Wähle eine andere, um stattdessen sie zu verwenden.",
+  "codexAuth.resetCreditServerPicks": "OpenAI entscheidet, welche Gutschrift verwendet wird.",
+  "codexAuth.resetCreditGone": "Die gewählte Gutschrift ist nicht mehr verfügbar. Wähle eine andere Gutschrift.",
+  "codexAuth.resetCreditConfirmWhich": "Verwendet Gutschrift #{n}",
+  "codexAuth.resetCreditDetailsFailed": "Details der Gutschriften konnten nicht geladen werden.",
+  "codexAuth.resetCreditNoOperationId": "Dieser Browser kann keine Anfrage-ID erzeugen, daher kann hier keine Gutschrift gewählt werden.",
+  "codexAuth.resetSelectedUnsupported": "Der Proxy antwortete mit HTTP {status}, daher ist unklar, ob die gewählte Gutschrift verwendet wurde. Eine ältere OpenCodex-Version unterstützt die Auswahl einer Gutschrift möglicherweise nicht; aktualisiere sie und wiederhole dann dieselbe Anfrage.",
+  "codexAuth.resetCreditUnknown": "OpenCodex konnte nicht bestätigen, ob die gewählte Gutschrift verwendet wurde. Ein erneuter Versuch sendet dieselbe Anfrage für dieselbe Gutschrift und kann daher keine zweite verbrauchen.",
+  "codexAuth.resetCreditHeldWhich": "Wartet auf die zuvor gewählte Gutschrift",
+  "codexAuth.resetCreditRetrySame": "Gleiche Anfrage wiederholen",
+  "codexAuth.resetCreditConflict": "Eine andere Reset-Gutschrift-Anfrage für dieses Konto ist noch offen, daher wurde nichts verbraucht. Wiederhole zuerst diese Anfrage.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} Grok-Reset-Coupon(s)",
