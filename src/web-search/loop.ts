@@ -46,6 +46,8 @@ import { newSidecarSearchCellId, rememberSidecarSearch, restoreSidecarSearchResu
 import {
   ADVISOR_TOOL_NAME,
   advisorToolAllowed,
+  createStaleAdvisorFilter,
+  withoutAdvisorChoice,
   createAdvisorCallResolver,
   MAX_ADVISOR_CONTINUATIONS_PER_REQUEST,
   parseAdvisorQuestionArgs,
@@ -61,7 +63,7 @@ const SSE_HEADERS = {
 
 interface WebSearchCall {
   id: string;
-  kind?: "advisor";
+  kind?: "advisor" | "staleAdvisor";
   question?: string;
   // One or more queries the model batched into a single web_search call. Always length >= 0; an
   // empty array means the model called the tool with neither `query` nor `queries` (handled as an
@@ -113,7 +115,7 @@ export function scanEventsForWebSearch(
   let hasRealToolCall = false;
   let hasMalformedToolCall = false;
   let refusal: Extract<AdapterEvent, { type: "error" }> | undefined;
-  let pending: { name: string; id: string; argsBuf: string; closed: boolean; advisor: boolean; events: AdapterEvent[]; providerMetadata?: OcxProviderOpaqueToolCallMetadata } | null = null;
+  let pending: { name: string; id: string; argsBuf: string; closed: boolean; advisor?: WebSearchCall["kind"]; events: AdapterEvent[]; providerMetadata?: OcxProviderOpaqueToolCallMetadata } | null = null;
   const isBlank = (value: string): boolean => value.trim().length === 0;
   const flushPending = (): void => {
     // A pending call that never saw tool_call_end is structurally malformed.
@@ -141,7 +143,9 @@ export function scanEventsForWebSearch(
       if (isBlank(e.id) || isBlank(e.name)) hasMalformedToolCall = true;
       const start = typeof disposition === "object" && disposition.clientWireName !== e.name
         ? { ...e, name: disposition.clientWireName } : e;
-      pending = { name: start.name, id: e.id, argsBuf: "", closed: false, advisor: disposition === "synthetic", events: [start], providerMetadata: e.providerMetadata };
+      pending = { name: start.name, id: e.id, argsBuf: "", closed: false,
+        advisor: disposition === "stale" ? "staleAdvisor" : disposition === "synthetic" ? "advisor" : undefined,
+        events: [start], providerMetadata: e.providerMetadata };
     } else if (e.type === "tool_call_delta") {
       // Orphan delta (no open call) is malformed.
       if (!pending) hasMalformedToolCall = true;
@@ -164,9 +168,9 @@ export function scanEventsForWebSearch(
         } else if (pending.advisor) {
           calls.push({
             id: pending.id,
-            kind: "advisor",
+            kind: pending.advisor,
             queries: [],
-            question: parseAdvisorQuestionArgs(pending.argsBuf).question,
+            question: pending.advisor === "advisor" ? parseAdvisorQuestionArgs(pending.argsBuf).question : undefined,
             providerMetadata: pending.providerMetadata,
           });
         } else {
@@ -553,7 +557,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   // Each authorized Chat recovery adds its own iteration. Ordinary iterations, including repeat
   // placeholders for a failed query, cannot use up either recovery's slot.
   const forcedAnswerRetries = 1;
-  const HARD_CAP = maxSearches + 2 + forcedAnswerRetries + (deps.advisor ? MAX_ADVISOR_CONTINUATIONS_PER_REQUEST : 0);
+  const HARD_CAP = maxSearches + 2 + forcedAnswerRetries
+    + (deps.advisor && !deps.advisor.coolingDown() ? MAX_ADVISOR_CONTINUATIONS_PER_REQUEST : 0);
   let emptyAnswerRetries = 0;
   let completionRetries = 0;
   let terminalContinuations = 0;
@@ -828,7 +833,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           && (!!declaredAdvisor || deps.advisor.exhausted())
           && advisorToolAllowed(iterParsed, declaredAdvisor);
         return { parsed: iterParsed, response, responseAdapter: requestAdapter,
-          resolveAdvisorCall: createAdvisorCallResolver(iterParsed, syntheticAdvisorAllowed, parsed.context.tools) };
+          resolveAdvisorCall: createAdvisorCallResolver(iterParsed, deps.advisor?.coolingDown() ? "cooldown" : syntheticAdvisorAllowed, parsed.context.tools) };
       };
 
       const recover = async (error: WebSearchAdapterEventError): Promise<IterationResponse | undefined> => {
@@ -994,12 +999,15 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     let streamedPassthroughCount = 0;
     let anthropicReplay: AnthropicReplaySnapshot | undefined;
     let releaseCapture = () => {};
+    const cooling = deps.advisor?.coolingDown() === true;
+    const replayStaleAdvisor = cooling && prepared.responseAdapter.name === "anthropic";
     try {
       const parse: ProviderAdapter["parseStream"] = (response, budget) => {
         if (prepared.responseAdapter.name === "anthropic") releaseCapture = enableAnthropicReplayCapture(response);
         return prepared.responseAdapter.parseStream(response, budget);
       };
-      for await (const event of parseStreamWithProgress(prepared.response, parse, {
+      const filter = cooling ? createStaleAdvisorFilter(replayStaleAdvisor ? undefined : translatorBudget, prepared.resolveAdvisorCall) : undefined;
+      for await (const raw of parseStreamWithProgress(prepared.response, parse, {
         signal,
         inactivityTimeoutMs: routedModelStallTimeoutMs,
         translatorBudget,
@@ -1010,6 +1018,14 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           takeUsage(usage);
         },
       })) {
+        const event = filter ? filter(raw) : raw;
+        if (!event) {
+          // A signed Anthropic leg that also requests a search needs its withdrawn tool_use and
+          // paired result in private history. The scanner keeps these calls out of client output.
+          if (replayStaleAdvisor) events.push(raw);
+          continue;
+        }
+        if (raw.type === "done" && event.type === "error") throw new LoopError(502, event.message, event);
         if (event.type === "done") {
           anthropicReplay = takeAnthropicReplay(event);
           if (anthropicReplay) replaySnapshots.add(anthropicReplay);
@@ -1108,9 +1124,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     messages.push(consulted.message);
     if (advisor.exhausted()) {
       allTools = allTools.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME);
-      if ((typeof activeToolChoice === "object" && activeToolChoice !== null
-        && "name" in activeToolChoice && activeToolChoice.name === ADVISOR_TOOL_NAME)
-        || (activeToolChoice === "required" && allTools.length === 0)) activeToolChoice = "auto";
+      activeToolChoice = withoutAdvisorChoice(activeToolChoice, allTools, advisor.coolingDown());
     }
   }
 
@@ -1317,7 +1331,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           // text).
           // A refused iteration ends the turn even when it carried a search call: running the
           // search would send the refused context back to the model (#7148).
-          const shouldLoop = split.calls.length > 0 && !split.hasRealToolCall && !split.hasMalformedToolCall
+          const shouldLoop = split.calls.some(call => call.kind !== "staleAdvisor") && !split.hasRealToolCall && !split.hasMalformedToolCall
             && !split.passthrough.some(event => event.type === "incomplete" || event.type === "error"
               || (event.type === "done" && isTruncatedStopReason(event.stopReason)));
           if (!shouldLoop) {
@@ -1442,7 +1456,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
               const original = originalCalls.find(block => block.id === call.id);
               if (!original) throw new LoopError(502, "Anthropic search replay tool identity changed");
               if (call.kind === "advisor") call.question = parseAdvisorQuestionArgs(JSON.stringify(original.input)).question;
-              else call.queries = parseQueries(JSON.stringify(original.input));
+              else if (!call.kind) call.queries = parseQueries(JSON.stringify(original.input));
             }
             bindAnthropicReplay(message, split.anthropicReplay);
             messages.push(message);
@@ -1450,7 +1464,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           const iterationThinking = preserveAnthropicHistory ? [] : extractIterationThinking(split.passthrough);
           for (const [callIndex, call] of split.calls.entries()) {
             accountRefusalOutputStarted = true;
-            if (call.kind === "advisor") yield* runAdvisorCall(call, callIndex === 0 ? iterationThinking : [], !preserveAnthropicHistory);
+            if (call.kind === "staleAdvisor") messages.push(deps.advisor!.unavailableCallResult(call.id));
+            else if (call.kind === "advisor") yield* runAdvisorCall(call, callIndex === 0 ? iterationThinking : [], !preserveAnthropicHistory);
             else yield* runSearchCall(call, callIndex === 0 ? iterationThinking : [], !preserveAnthropicHistory);
           }
           if (split.calls.some(call => call.kind === "advisor")) yield { type: "assistant_boundary" };

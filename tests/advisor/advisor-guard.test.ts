@@ -59,6 +59,61 @@ const baseParsed = (): OcxParsedRequest => parseRequest({
 });
 
 describe("caller-owned Advisor delivery policy", () => {
+  test.each([true, false])("a fresh cooling guard keeps the text and usage following a stale call (stream=%s)", async stream => {
+    const recorder = { consults: [] };
+    const { requests, continuation } = makeContinuation();
+    const parsed = { ...baseParsed(), stream };
+    const answer = { type: "text_delta", text: "Worker answer" } as const;
+    const done = { type: "done", usage: { inputTokens: 3, outputTokens: 4, totalTokens: 7 } } as const;
+    const firstEvents = (async function* () { yield* advisorCallEvents("private-stale"); yield answer; yield done; })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder), undefined, false)({ parsed, firstEvents, continuation }));
+    expect(events).toEqual([answer, expect.objectContaining(done)]);
+    expect(recorder.consults).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+  test("a pause still refuses a caller's disallowed Advisor even alongside a real answer", async () => {
+    const recorder = { consults: [] };
+    const { requests, continuation } = makeContinuation();
+    const parsed = parseRequest({ model: "worker", input: "task", stream: true, tool_choice: "none",
+      tools: [{ type: "function", name: "advisor", parameters: { type: "object" } }] });
+    const firstEvents = (async function* (): AsyncGenerator<AdapterEvent> {
+      yield* advisorCallEvents("denied-client");
+      yield { type: "text_delta", text: "real answer" };
+      yield { type: "done" };
+    })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder), undefined, false)({ parsed, firstEvents, continuation }));
+    expect(events).toEqual([expect.objectContaining({ type: "error", code: "undeclared_tool_call" })]);
+    expect(recorder.consults).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+  test("signed thinking alongside a stale Advisor call is not a primary answer", async () => {
+    const recorder = { consults: [] };
+    const { requests, continuation } = makeContinuation();
+    const firstEvents = (async function* (): AsyncGenerator<AdapterEvent> {
+      yield { type: "text_delta", text: "private thinking", anthropicThinkingSignature: "signature" };
+      yield* advisorCallEvents("stale");
+      yield { type: "done" };
+    })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder), undefined, false)({ parsed: baseParsed(), firstEvents, continuation }));
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "undeclared_tool_call" });
+    expect(recorder.consults).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+  test.each(["stale", "mixed"])("a withdrawn Advisor cannot restart the worker (%s)", async mode => {
+    const recorder = { consults: [], outcome: { ok: false, isError: true, blocked: "cooldown" as const, content: "Unavailable." } };
+    const next = makeContinuation();
+    const legitimate: AdapterEvent[] = mode === "mixed" ? [
+      { type: "text_delta", text: "Result" }, { type: "tool_call_start", id: "real", name: "shell" }, { type: "tool_call_end" },
+    ] : [];
+    next.queues.push([...advisorCallEvents("private-stale"), ...legitimate, { type: "done" }]);
+    const firstEvents = (async function* (): AsyncGenerator<AdapterEvent> { yield* advisorCallEvents("first"); yield { type: "done" }; })();
+    const events = await collect(createAdvisorGuard(planFrom(recorder))({ parsed: baseParsed(), firstEvents, continuation: next.continuation }));
+    expect(next.requests).toHaveLength(1);
+    expect(recorder.consults).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain("private-stale");
+    if (mode === "mixed") expect(events).toEqual(expect.arrayContaining(legitimate));
+    else expect(events.at(-1)).toMatchObject({ type: "error", code: "undeclared_tool_call" });
+  });
   const aliases = [
     { name: "advisor", namespace: undefined },
     { name: "work__advisor", namespace: "work" },
@@ -69,6 +124,18 @@ describe("caller-owned Advisor delivery policy", () => {
   ];
   const advisor = { type: "function", name: "advisor", parameters: { type: "object" } };
   const modes = ["streaming", "buffered", "empty-completion retry", "fetch search"] as const;
+
+  test("only an unowned default.advisor echo is stale during cooldown", () => {
+    const wrapped = "default.advisor";
+    expect(createAdvisorCallResolver(baseParsed(), "cooldown")(wrapped)).toBe("stale");
+    for (const active of [true, false]) expect(createAdvisorCallResolver(baseParsed(), active)(wrapped)).toBeUndefined();
+    for (const name of [wrapped, "default__advisor"]) {
+      const parsed = parseRequest({ model: "worker", input: "task", tools: [{ ...advisor, name }] });
+      expect(createAdvisorCallResolver(parsed, "cooldown")(wrapped)).toBeUndefined();
+    }
+    const parsed = parseRequest({ model: "worker", input: "task", tools: [{ type: "namespace", name: "default", tools: [advisor] }] });
+    expect(createAdvisorCallResolver(parsed, "cooldown")(wrapped)).toEqual({ clientWireName: "default__advisor" });
+  });
 
   test.each(modes.flatMap(mode => aliases.map(alias => ({ mode, ...alias }))))(
     "retains no denied call fields in %j",

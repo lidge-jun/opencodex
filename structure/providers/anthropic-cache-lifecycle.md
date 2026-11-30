@@ -10,6 +10,9 @@ On the opt-in route, `src/server/responses/adapter-dispatch.ts`,
 upstream size refusal with a single image-context recovery.
 `src/server/responses/anthropic-image-context.ts` finds an older image-bearing
 prefix on a complete user-turn boundary. Open tool calls stay with their results.
+The same pairing requirement applies when an [Advisor retry window](../advisor.md#state)
+is active during search: replay retains the original assistant blocks and supplies a result
+for each tool use, including a withdrawn Advisor call.
 The newest image remains in the retained context. A cut that covers developer
 or system messages is refused. The separate system prompt stays verbatim.
 

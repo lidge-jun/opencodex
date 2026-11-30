@@ -20,6 +20,7 @@
 import type { OcxConfig } from "../types";
 import { localInferenceDestination, selfFetchAdmissionToken, type LocalInferenceDestination } from "../lib/local-destinations";
 import { cancelBodyOnAbort } from "../lib/abort";
+import { advisorBackoffMs } from "./failure-backoff";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import {
   ADVISOR_INTERNAL_CAPABILITY_HEADER,
@@ -62,6 +63,8 @@ export interface AdvisorConsultationResult {
   advisorModel: string;
   /** True when the caller aborted the request — not a provider failure (no cooldown). */
   cancelled?: boolean;
+  /** Only actual rate-limit, admission, and missing-model/endpoint HTTP failures pause optional dispatch. */
+  backoffMs?: number;
   /** Redacted, bounded failure description when not ok. */
   error?: string;
   /** Loopback round-trip duration (ms), for logs. */
@@ -193,6 +196,17 @@ function extractStreamError(payload: unknown): boolean {
   return Boolean(payload && typeof payload === "object" && "error" in payload && (payload as { error?: unknown }).error);
 }
 
+/** Chat can encode a terminal provider failure inside a successful HTTP stream. */
+function hasAdvisorBackoffError(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || !("error" in payload)) return false;
+  const error = payload.error;
+  if (!error || typeof error !== "object") return false;
+  const { type, code } = error as { type?: unknown; code?: unknown };
+  return [type, code].some(value => value === "rate_limit_error" || value === "rate_limit_exceeded"
+    || value === "insufficient_quota" || value === "authentication_error" || value === "invalid_api_key"
+    || value === "permission_error" || value === "model_not_found");
+}
+
 function extractUsage(payload: unknown): AdvisorConsultationResult["usage"] {
   if (!payload || typeof payload !== "object") return undefined;
   const usage = (payload as { usage?: unknown }).usage;
@@ -295,6 +309,13 @@ export async function consultAdvisor(
     });
     const detachBodyGuard = cancelBodyOnAbort(res.body, linkedSignal.signal);
     try {
+      const retryDelay = () => advisorBackoffMs(res.headers.get("retry-after"), Date.now());
+      if ([401, 403, 404, 429].includes(res.status) && !linkedSignal.signal.aborted) {
+        // Headers suffice. A rejected optional call must not keep the worker waiting on its body.
+        void res.body?.cancel().catch(() => {});
+        return { ok: false, advice: "", advisorModel: input.advisorModel, error: `advisor HTTP ${res.status}`,
+          backoffMs: retryDelay(), durationMs: Date.now() - t0 };
+      }
       const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
       const explicitSse = contentType.includes("text/event-stream");
       let streamingSse = explicitSse;
@@ -308,6 +329,7 @@ export async function consultAdvisor(
       let fallbackMessageText: string | undefined;
       let streamUsage: AdvisorConsultationResult["usage"] | undefined;
       let streamError = false;
+      let backoffError = false;
       let sawMalformedSseJson = false;
       let sawAnySseData = false;
       let sawDone = false;
@@ -332,6 +354,7 @@ export async function consultAdvisor(
         }
         if (extractStreamError(chunk)) {
           streamError = true;
+          backoffError ||= hasAdvisorBackoffError(chunk);
           return;
         }
         if (isTerminalStreamChunk(chunk)) sawTerminal = true;
@@ -343,8 +366,8 @@ export async function consultAdvisor(
         if (chunkUsage) streamUsage = chunkUsage;
       };
       const processSseLine = (line: string) => {
-        // [DONE] ends the stream: anything after it is ignored however the transport chunked it.
-        if (sawDone) return;
+        // A completed rejection or [DONE] ends the stream, even mid-transport chunk.
+        if (sawDone || backoffError) return;
         if (line === "") { dispatchSseEvent(); return; }
         if (line.startsWith(":")) return;
         const colon = line.indexOf(":");
@@ -396,7 +419,11 @@ export async function consultAdvisor(
               const lines = sseBuffer.split(/\r?\n/);
               sseBuffer = lines.pop() ?? "";
               for (const line of lines) processSseLine(line);
-              if (sawDone) { void reader.cancel().catch(() => {}); break; }
+              if (sawDone || backoffError) {
+                cancelLockedReader();
+                linkedSignal.signal.throwIfAborted();
+                break;
+              }
             }
           }
           const flushed = decoder.decode();
@@ -421,17 +448,24 @@ export async function consultAdvisor(
       }
       const durationMs = Date.now() - t0;
       if (!res.ok) {
+        if (res.status === 400 && !streamingSse) {
+          try { backoffError = hasAdvisorBackoffError(JSON.parse(raw)); } catch { /* untyped rejection */ }
+        }
         // Status only. Upstream bodies can echo the consultation prompt; they are not logged
         // and not handed to the worker. display-safe body text is intentionally not copied here.
         return {
           ok: false, advice: "", advisorModel: input.advisorModel,
           error: `advisor HTTP ${res.status}`,
+          ...(backoffError ? { backoffMs: retryDelay() } : {}),
           durationMs,
         };
       }
       let content: string | undefined;
       let usage: AdvisorConsultationResult["usage"] | undefined;
       if (streamingSse) {
+        if (backoffError) {
+          return { ok: false, advice: "", advisorModel: input.advisorModel, error: "advisor stream rejected", backoffMs: retryDelay(), durationMs };
+        }
         if (streamError) {
           return { ok: false, advice: "", advisorModel: input.advisorModel, error: "advisor HTTP 502", durationMs };
         }
@@ -454,7 +488,8 @@ export async function consultAdvisor(
           return { ok: false, advice: "", advisorModel: input.advisorModel, error: "advisor returned non-JSON", durationMs };
         }
         if (extractStreamError(payload)) {
-          return { ok: false, advice: "", advisorModel: input.advisorModel, error: "advisor HTTP 502", durationMs };
+          return { ok: false, advice: "", advisorModel: input.advisorModel, error: "advisor HTTP 502", durationMs,
+            ...(hasAdvisorBackoffError(payload) ? { backoffMs: retryDelay() } : {}) };
         }
         content = extractContent(payload);
         usage = extractUsage(payload);

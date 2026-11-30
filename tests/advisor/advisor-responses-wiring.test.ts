@@ -98,7 +98,7 @@ function advisorConfig(advisor: OcxConfig["advisor"], workerFetch: typeof fetch)
   return config;
 }
 
-const advisorCallFramesWith = (args: object) => [
+const advisorCallFramesWith = (args: object, name = "advisor") => [
   { choices: [{ delta: { content: "Let me consult the expert." }, finish_reason: null }] },
   {
     choices: [{
@@ -107,7 +107,7 @@ const advisorCallFramesWith = (args: object) => [
           index: 0,
           id: "call_adv_1",
           type: "function",
-          function: { name: "advisor", arguments: JSON.stringify(args) },
+          function: { name, arguments: JSON.stringify(args) },
         }],
       },
       finish_reason: null,
@@ -180,6 +180,88 @@ function workerRequest(input: unknown, threadId?: string, stream = true, tools?:
 }
 
 describe("advisor responses wiring (end-to-end)", () => {
+  test("a rejected optional Advisor lets the worker finish this turn and the next HTTP request", async () => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const workerBodies: string[] = [], chatRequests: string[] = [];
+    const config = advisorConfig({ enabled: true, model: "expert/gpt-6-astra", policy: "manual", contextSharingConsent: "v1" },
+      workerProviderFetch([advisorCallFrames, plainFrames("Worker finished independently."), plainFrames("Worker finished independently."),
+        advisorCallFrames, advisorCallFrames, plainFrames("Finished after required tool result.")], workerBodies));
+    config.providers.expert!.fetch = (async () => Response.json({ error: { type: "rate_limit_error", message: "fixture limit" } },
+      { status: 429 })) as typeof fetch;
+    loopbackInterceptor(config, { chatRequests });
+    for (let i = 0; i < 2; i++) {
+      const response = await handleResponses(workerRequest("Run the worker", "optional-failure"), config, { model: "", provider: "" });
+      const events = await collectSse(response.body!);
+      expect(events.some(frame => frame.event === "response.completed")).toBe(true);
+      expect(JSON.stringify(events)).toContain("Worker finished independently.");
+      expect(JSON.stringify(events)).not.toContain("call_adv_1");
+    }
+    expect(chatRequests).toHaveLength(1);
+    expect(workerBodies).toHaveLength(3);
+    expect(JSON.parse(workerBodies[1]!).messages).toContainEqual(expect.objectContaining({ role: "tool", tool_call_id: "call_adv_1" }));
+    for (const body of workerBodies.slice(1)) {
+      expect(body).not.toContain("ocx-advisor-worker-notice");
+      expect(JSON.parse(body).tools ?? []).not.toContainEqual(expect.objectContaining({ function: expect.objectContaining({ name: "advisor" }) }));
+    }
+    const clientTool = { type: "function", name: "advisor", description: "caller-owned tool", parameters: { type: "object", properties: {} } };
+    const client = await handleResponses(workerRequest("Run the worker", "optional-failure", true, [clientTool]), config, logCtx);
+    expect(await client.text()).toContain("call_adv_1");
+    expect(workerBodies[3]).toContain("caller-owned tool");
+    const required = { type: "allowed_tools", mode: "required", tools: [{ type: "function", namespace: "functions", name: "advisor" }] };
+    const forced = await handleResponses(workerRequest("Run the worker", "optional-failure", true, undefined, required), config, logCtx);
+    expect(await forced.text()).toContain("Finished after required tool result.");
+    expect(chatRequests).toHaveLength(1);
+    expect(workerBodies[5]).toContain("Skip repeat Advisor calls");
+    expect(JSON.parse(workerBodies[5]!).tool_choice ?? "none").not.toBe("required");
+  });
+  const pausedTurns = ["normal", "web-search"].flatMap(path => ["advisor", "default.advisor"].map(name => ({ path, name })));
+  test.each(pausedTurns)("a fresh $path turn in the retry window preserves primary output and caller tools ($name)", async ({ path, name }) => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const workerBodies: string[] = [], chatRequests: string[] = [];
+    const stale = advisorCallFramesWith({ question: "stale call arguments" }, name).slice(1);
+    const mixed = [
+      { choices: [{ delta: { content: "Worker answer during the pause." }, finish_reason: null }] },
+      stale[0],
+      { choices: [{ delta: { tool_calls: [{ index: 1, id: "call_lookup", type: "function",
+        function: { name: "lookup", arguments: "{}" } }] }, finish_reason: null }] },
+      ...stale.slice(1),
+    ];
+    const config = advisorConfig({ enabled: true, model: "expert/gpt-6-astra", policy: "manual", contextSharingConsent: "v1" },
+      workerProviderFetch([advisorCallFrames, plainFrames("First request finished."), mixed, stale, advisorCallFrames], workerBodies));
+    config.providers.expert!.fetch = (async () => Response.json({ error: { type: "rate_limit_error" } }, { status: 429 })) as typeof fetch;
+    config.webSearchSidecar = { backend: "exa", exaApiKey: "fixture-search-key" };
+    loopbackInterceptor(config, { chatRequests });
+    const tools = path === "web-search" ? [{ type: "web_search" }] : [];
+    const lookup = { type: "function", name: "lookup", parameters: { type: "object" } };
+    const thread = `withdrawn-advisor-${path}-${name}`;
+    const run = async (catalog: unknown[], choice?: unknown) => {
+      const response = await handleResponses(workerRequest("Run the worker", thread, true, catalog, choice), config, { model: "", provider: "" });
+      return response.text();
+    };
+    expect(await run(tools)).toContain("First request finished.");
+    const result = await run([...tools, lookup]);
+    expect(result).toContain("response.completed");
+    expect(result).toContain("Worker answer during the pause.");
+    expect(result).toContain("call_lookup");
+    expect(result).not.toContain("call_adv_1");
+    expect(result).not.toContain("stale call arguments");
+    // Generic required can still be satisfied by the search sidecar alone.
+    const staleOnly = await run(tools, path === "web-search" ? "required" : undefined);
+    expect(staleOnly).toContain("undeclared_tool_call");
+    expect(staleOnly).not.toContain("call_adv_1");
+    for (const body of workerBodies.slice(2)) {
+      const names = (JSON.parse(body).tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
+      expect(names).not.toContain("advisor");
+      if (path === "web-search") expect(names).toContain("web_search");
+      expect(body).not.toContain("ocx-advisor-worker-notice");
+    }
+    const callerTool = { ...lookup, name: "advisor", description: "Caller-owned Advisor" };
+    const client = await run([...tools, callerTool]);
+    expect(client).toContain("call_adv_1");
+    expect(workerBodies.at(-1)).toContain("Caller-owned Advisor");
+    expect(workerBodies).toHaveLength(5);
+    expect(chatRequests).toHaveLength(1);
+  });
   for (const form of ["named", "allowed_tools"] as const) {
     test.each([{ stream: true }, { stream: false }])(`functions.advisor selects the synthetic Advisor (${form}, stream=$stream)`, async ({ stream }) => {
       releaseSpendHome = acquireOwnedSpendHome();
