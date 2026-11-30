@@ -146,6 +146,18 @@
       ]
     },
     {
+      "path": "routing-policy.md",
+      "tier": 1,
+      "title": "Routing Policy",
+      "scope": "Frozen ResolvedModelPolicy attached to each route, the virtual model identity transition, the hard denylist, blockedModelRedirects and alias resolution.",
+      "documents": [
+        "src/router.ts",
+        "src/cli/alias.ts",
+        "src/providers/default-aliases.ts",
+        "src/server/index/serve-options.ts"
+      ]
+    },
+    {
       "path": "codex-reserve-capability.md",
       "tier": 4,
       "title": "Luna Reserve Capability",
@@ -1799,7 +1811,7 @@
         "reason": "no test constrains routed slug shape; the ten files that mention provider/model consume slugs rather than enforcing the form"
       }
     ],
-    "oversizeDocs": ["runtime.md"],
+    "oversizeDocs": [],
     "staleRefs": []
   }
 }
