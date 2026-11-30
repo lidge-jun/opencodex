@@ -828,6 +828,16 @@ also preserves an omitted setting, including the latest stored `false`; an expli
 boolean wins. See [Context windows on custom providers](/reference/configuration/providers/#context-windows-on-custom-providers)
 for its default-off, custom-provider-only behavior.
 
+Provider PATCH also accepts `openRouterRouting` (an object, or `null` to clear it) and
+`modelOpenRouterRouting`, which merges per model: an entry replaces that model's rule, a `null`
+entry removes it, and `null` for the whole map removes every model rule. The merged row must still be
+a canonical OpenRouter provider on `openai-chat`, so a PATCH that adds routing to a row saved with
+`openai-responses` sends `"adapter": "openai-chat"` in the same body. Endpoint tags such as
+`sail-research/fp4` or `deepinfra/fp8/flex` select one endpoint of a provider;
+`GET /api/providers/openrouter-endpoints` lists them for one model with their per-million prices. See
+[OpenRouter provider routing](/reference/configuration/providers/#openrouter-provider-routing) for
+the preference shape.
+
 When Antigravity's quota-summary endpoint has no usable response, quota reports may also include
 per-model Cloud Code Assist usage windows when the model-discovery response provides them. These
 measurements are diagnostic; an absent model window does not establish that the model is unavailable.
