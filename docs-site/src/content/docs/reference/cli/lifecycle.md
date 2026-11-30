@@ -920,8 +920,9 @@ For a fresh Task Scheduler install, the CLI first tries to register the task wit
 permissions. If Windows denies access, run `ocx service install --scheduler` from an administrator
 PowerShell, or run `ocx service install --scheduler --allow-uac` to allow Windows to ask for elevation.
 The prompt still requires approval and installation can still fail. Without the flag, the CLI
-opens no UAC prompt for registration or for cleanup if the install fails. If the task may remain,
-the CLI reports that in the error. Check `ocx service status` before retrying.
+opens no UAC prompt for registration or for cleanup if the install fails. When rollback attempts to delete the task,
+the CLI reports whether it is still registered if it can verify the result. After any failed install,
+check `ocx service status` before retrying.
 The flag applies only to an explicit Task Scheduler install. WinSW (`--native`) and
 `ocx service repair` have their own elevation behavior.
 

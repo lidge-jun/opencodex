@@ -259,7 +259,7 @@ ocx service uninstall
 
 在 Windows 上，`ocx service status` 会单独报告 Task Scheduler 注册状态和已身份验证的 OpenCodex 代理可达性。它不会打印本地化的 `schtasks` 表格，因此在不同 Windows 代码页下摘要仍然可读。
 
-在 Windows 上使用任务计划程序全新安装时，CLI 会先尝试以当前权限注册任务。如果访问被拒绝，可在以管理员身份打开的 PowerShell 中运行 `ocx service install --scheduler`，或运行 `ocx service install --scheduler --allow-uac`，允许 Windows 请求提升权限。省略该选项时，注册任务和安装失败后的清理均不会触发 UAC 提示。如果任务可能仍然存在，CLI 会报告。该选项仅适用于显式执行的任务计划程序 `service install` 命令。提升权限仍需批准，安装也可能失败。
+在 Windows 上使用任务计划程序全新安装时，CLI 会先尝试以当前权限注册任务。如果访问被拒绝，可在以管理员身份打开的 PowerShell 中运行 `ocx service install --scheduler`，或运行 `ocx service install --scheduler --allow-uac`，允许 Windows 请求提升权限。省略该选项时，注册任务和安装失败后的清理均不会触发 UAC 提示。如果回滚时尝试删除任务，且能够验证删除结果，CLI 会报告任务是否仍已注册。每次安装失败后，请先运行 `ocx service status` 查看状态，再重试。该选项仅适用于显式执行的任务计划程序 `service install` 命令。提升权限仍需批准，安装也可能失败。
 
 如果 Windows 任务计划程序中没有 OpenCodex 的任务，OpenCodex 会在不加 `/f` 的情况下注册任务。`ocx service install` 识别到访问被拒绝时会报告错误，不会弹出 UAC 提示。在仪表盘中为任务计划程序选择**安装**会运行 `ocx service install --allow-uac`，允许 CLI 在 Windows 拒绝注册时请求提升权限。
 

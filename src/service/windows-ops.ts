@@ -360,23 +360,29 @@ export function describeElevatedRegistrationFailure(
  * told only that a temp directory could not be removed would have no idea the task was
  * never registered.
  */
-async function runStagedElevatedSchedulerRegistration(
+export async function runStagedElevatedSchedulerRegistration(
   taskName: string,
   xml: string,
   replace: boolean,
   expectedExistingXml: string | undefined,
   failureLabel: string,
+  deps: {
+    stage?: typeof stageElevatedSchedulerRegistration;
+    register?: typeof runWindowsElevatedScheduledTaskRegistration;
+  } = {},
 ): Promise<void> {
-  const staged = stageElevatedSchedulerRegistration(xml, expectedExistingXml);
+  const staged = (deps.stage ?? stageElevatedSchedulerRegistration)(xml, expectedExistingXml);
+  let registrationSucceeded = false;
   let failure: unknown;
   try {
-    const exitCode = await runWindowsElevatedScheduledTaskRegistration(
+    const exitCode = await (deps.register ?? runWindowsElevatedScheduledTaskRegistration)(
       taskName,
       staged.xml,
       replace,
       staged.expectedExisting,
     );
-    if (exitCode !== 0) {
+    registrationSucceeded = exitCode === 0;
+    if (!registrationSucceeded) {
       failure = new Error(describeElevatedRegistrationFailure(failureLabel, exitCode, dirname(staged.xml.path)));
     }
   } catch (error) {
@@ -385,15 +391,20 @@ async function runStagedElevatedSchedulerRegistration(
   try {
     staged.cleanup();
   } catch (cleanupError) {
-    if (failure) {
+    if (!registrationSucceeded) {
       throw new AggregateError(
         [failure, cleanupError],
         "Elevated Task Scheduler registration failed and its staging could not be cleaned up.",
       );
     }
-    throw cleanupError;
+    const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+    throw new Error(
+      `Elevated registration succeeded, but staging cleanup failed: ${detail}. `
+      + `Task Scheduler task ${taskName} may still be registered. Check 'ocx service status' before retrying.`,
+      { cause: cleanupError },
+    );
   }
-  if (failure) throw failure;
+  if (!registrationSucceeded) throw failure;
 }
 
 export function stageWindowsSchedulerRegistrationXml(

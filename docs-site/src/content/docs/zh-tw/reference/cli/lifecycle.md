@@ -266,7 +266,7 @@ ocx service uninstall
 
 在 Windows 上，`ocx service status` 將 Task Scheduler 註冊與身分驗證過的 OpenCodex 代理可達性分開回報。它不印出本地化的 `schtasks` 表格，使摘要在各 Windows code page 中保持可讀。
 
-在 Windows 上使用工作排程器全新安裝時，CLI 會先嘗試以目前的權限註冊工作。如果存取遭拒，可在以系統管理員身分開啟的 PowerShell 中執行 `ocx service install --scheduler`，或執行 `ocx service install --scheduler --allow-uac`，允許 Windows 詢問是否提升權限。省略這個選項時，註冊工作與安裝失敗後的清理都不會觸發 UAC 提示。如果工作可能仍然存在，CLI 會回報。這個選項僅適用於明確執行的工作排程器 `service install` 命令。提升權限仍須核准，安裝也可能失敗。
+在 Windows 上使用工作排程器全新安裝時，CLI 會先嘗試以目前的權限註冊工作。如果存取遭拒，可在以系統管理員身分開啟的 PowerShell 中執行 `ocx service install --scheduler`，或執行 `ocx service install --scheduler --allow-uac`，允許 Windows 詢問是否提升權限。省略這個選項時，註冊工作與安裝失敗後的清理都不會觸發 UAC 提示。如果復原時嘗試刪除工作，且可以驗證刪除結果，CLI 會回報工作是否仍在排程器中註冊。每次安裝失敗後，請先執行 `ocx service status` 查看狀態，再重試。這個選項僅適用於明確執行的工作排程器 `service install` 命令。提升權限仍須核准，安裝也可能失敗。
 
 如果 Windows 工作排程器中沒有 OpenCodex 的工作，OpenCodex 會在不加 `/f` 的情況下註冊工作。`ocx service install` 辨識出存取遭拒時會回報錯誤，不會顯示 UAC 提示。在儀表板中為工作排程器選取**安裝**會執行 `ocx service install --allow-uac`，讓 CLI 得以在 Windows 拒絕註冊時要求提升權限。
 

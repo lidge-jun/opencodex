@@ -274,7 +274,7 @@ Windows では、bare `ocx service` は、タスク スケジューラと WinSW 
 
 Windows では、`ocx service status` は、ID 検証済みの OpenCodex プロキシの到達可能性とは別に、タスク スケジューラの登録を報告します。ローカライズされた `schtasks` テーブルは出力されないため、概要は Windows コード ページ間で読み取れるままです。
 
-Windows のタスク スケジューラに新規インストールする場合、CLI はまず現在の権限でタスクの登録を試みます。アクセスを拒否された場合は、管理者として開いた PowerShell で `ocx service install --scheduler` を実行するか、`ocx service install --scheduler --allow-uac` で Windows に昇格の確認を許可してください。オプションを省略すると、登録時にもインストール失敗時の後処理にも UAC プロンプトは表示されません。タスクが残っている可能性があれば CLI が報告します。このオプションは、タスク スケジューラを使う `service install` を明示した場合のみ有効です。昇格には承認が必要で、インストールが失敗することもあります。
+Windows のタスク スケジューラに新規インストールする場合、CLI はまず現在の権限でタスクの登録を試みます。アクセスを拒否された場合は、管理者として開いた PowerShell で `ocx service install --scheduler` を実行するか、`ocx service install --scheduler --allow-uac` で Windows に昇格の確認を許可してください。オプションを省略すると、登録時にもインストール失敗時の後処理にも UAC プロンプトは表示されません。ロールバックでタスクの削除を試みた場合、CLI は結果を確認できればタスクがまだ登録されているかどうかを報告します。インストールが失敗した場合は、再試行する前に `ocx service status` で状態を確認してください。このオプションは、タスク スケジューラを使う `service install` を明示した場合のみ有効です。昇格には承認が必要で、インストールが失敗することもあります。
 
 Windows のタスク スケジューラに OpenCodex のタスクがない場合、`/f` を付けずに登録します。`ocx service install` はアクセス拒否を認識すると、UAC プロンプトを開かずにエラーを表示します。ダッシュボードでタスク スケジューラの**インストール**を選ぶと `ocx service install --allow-uac` が実行され、Windows が登録を拒否した場合に CLI が権限の昇格を要求できます。
 
