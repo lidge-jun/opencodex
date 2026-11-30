@@ -1484,7 +1484,7 @@
     "release-windows-signing.test.ts": "ci-workflows",
     "remove-tree-helper.test.ts": "lib",
     "fixture-teardown-helper.test.ts": "ci-workflows",
-    "replay-refusal-parity.test.ts": "server",
+    "replay-refusal-parity.test.ts": "server", "replay-refusal-retryable-config.test.ts": "server",
     "repo-hygiene.test.ts": "ci-workflows",
     "request-decompress.test.ts": "usage",
     "request-evidence.test.ts": "usage",
