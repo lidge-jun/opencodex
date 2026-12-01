@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { buildWindowsTaskXml, setQuerySchtasksForTests } from "../../src/service";
 import { parseServiceArgs, planServiceCommand, serviceCommand } from "../../src/service/cli";
 import { maybeAutoRestoreCodexShim, skipsCodexShimAutoRestore } from "../../src/cli/codex-shim-autorestore";
+import { setTrustedWindowsSystemDirectoryResolverForTests } from "../../src/lib/windows-elevation";
 import { repoPath } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import {
@@ -299,6 +300,8 @@ describe("service status --json is passive", () => {
 
   beforeEach(() => {
     process.env.OPENCODEX_HOME = mkdtempSync(join(tmpdir(), "ocx-service-status-json-"));
+    // The simulated Windows host has its own System32, including when CI runs on Linux.
+    setTrustedWindowsSystemDirectoryResolverForTests(() => join(process.env.OPENCODEX_HOME!, "System32"));
     windowsDoubles.schedulerRegistered = true;
     windowsDoubles.scmAbsent = false;
     const recorder = recordSubprocesses();
@@ -315,6 +318,7 @@ describe("service status --json is passive", () => {
 
   afterEach(() => {
     setQuerySchtasksForTests(null);
+    setTrustedWindowsSystemDirectoryResolverForTests(null);
     restore();
     const scratch = process.env.OPENCODEX_HOME!;
     for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
