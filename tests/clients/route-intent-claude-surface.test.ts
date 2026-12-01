@@ -36,7 +36,8 @@ test.each([true, false])("Home-local Claude off preserves shared Messages exposu
       env: { ...process.env, HOME: home.root, USERPROFILE: home.root, OPENCODEX_HOME: home.configDir, CODEX_HOME: home.codexHome,
         CLAUDE_CONFIG_DIR: home.path(".claude"), OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR: home.path("desktop"),
         XDG_CONFIG_HOME: home.path(".config"), GROK_HOME: home.path(".grok"), OCX_TEST_HOME_GUARD: "1" } });
-    expect({ status: result.status, stderr: result.stderr }).toMatchObject({ status: 0 });
+    expect({ status: result.status, stderr: result.stderr, error: result.error?.message })
+      .toMatchObject({ status: 0, error: undefined });
     expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toEqual({ local: false, messages: enabled, live: enabled, outcome: "current" });
   } finally { home.remove(); }
 }, CHILD_TIMEOUT_MS + 5_000);
