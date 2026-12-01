@@ -27,6 +27,7 @@ import { mapOllamaSearchResponse } from "../../src/web-search/ollama-executor";
 import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../src/server/responses-undeclared-tool-guard";
 import { handleResponses } from "../../src/server/responses";
 import { resolveContextPrincipal } from "../../src/server/auth-cors";
+import type { DataPlaneAdmission } from "../../src/server/auth-cors";
 import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import type { ResponsesTerminalRepairScheduler } from "../../src/server/responses-terminal-repair";
@@ -1381,7 +1382,7 @@ describe("the reported turn, end to end through handleResponses", () => {
   async function post(
     ocxConfig: OcxConfig,
     legs: string[],
-    hooks: { onSearch?: () => void; onProviderResponse?: (leg: number) => void } = {},
+    hooks: { onSearch?: () => void; onProviderResponse?: (leg: number) => void; requestBody?: string; admission?: DataPlaneAdmission; threadId?: string } = {},
   ): Promise<{
     body: string;
     outbound: string[];
@@ -1389,6 +1390,7 @@ describe("the reported turn, end to end through handleResponses", () => {
     searches: number;
     searchUrls: string[];
     searchHeaders: Array<{ url: string; authorization: string | null; xApiKey: string | null }>;
+    status: number;
   }> {
     const savedFetch = globalThis.fetch;
     const outbound: string[] = [];
@@ -1401,6 +1403,20 @@ describe("the reported turn, end to end through handleResponses", () => {
       const url = typeof input === "string"
         ? input
         : input instanceof URL ? input.href : (input as Request).url;
+      if (url.includes("azure.example/openai/v1/responses")) {
+        searches += 1;
+        searchUrls.push(url);
+        const headers = new Headers(init?.headers);
+        searchHeaders.push({ url, authorization: headers.get("authorization"), xApiKey: headers.get("x-api-key") });
+        return new Response(sseBody(frame("response.completed", { response: {
+          output: [
+            { type: "web_search_call", id: "ws_remote", status: "completed" },
+            { type: "message", content: [{ type: "output_text", text: "opencodex 2.50.0", annotations: [
+              { type: "url_citation", url: "https://example.test/rel", title: "Releases" },
+            ] }] },
+          ],
+        } })), { headers: { "content-type": "text/event-stream" } });
+      }
       if (url.includes("/api/web_search") || url.includes("api.exa.ai/search")) {
         searches += 1;
         searchUrls.push(url);
@@ -1432,10 +1448,10 @@ describe("the reported turn, end to end through handleResponses", () => {
     try {
       const response = await handleResponses(new Request("http://localhost/v1/responses", {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: "Bearer caller-inbound" },
-        body: clientRequest,
-      }), ocxConfig, { model: "", provider: "" });
-      return { body: await response.text(), outbound, destinations, searches, searchUrls, searchHeaders };
+        headers: { "content-type": "application/json", authorization: "Bearer caller-inbound", ...(hooks.threadId ? { "thread-id": hooks.threadId } : {}) },
+        body: hooks.requestBody ?? clientRequest,
+      }), ocxConfig, { model: "", provider: "" }, { admission: hooks.admission });
+      return { body: await response.text(), outbound, destinations, searches, searchUrls, searchHeaders, status: response.status };
     } finally {
       // Release before later teardown can replace or remove the preload sandbox home.
       releaseSpendHome();
@@ -1450,6 +1466,165 @@ describe("the reported turn, end to end through handleResponses", () => {
     expect(result.body).toContain("response.failed");
     expect(result.body).toContain(UNDECLARED_TOOL_CALL_ERROR_CODE);
     expect(result.body).not.toContain("web_search_call");
+  });
+
+  test("an explicitly selected routed search handles native Responses provider calls", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const result = await post(cfg, [searchLeg(), answerLeg()]);
+    expect(result.searches).toBe(1);
+    expect(result.searchUrls).toEqual(["https://azure.example/openai/v1/responses"]);
+    expect(result.searchHeaders[0]?.authorization).toBe("Bearer search-fixture-key");
+    expect(result.body).toContain('"type":"web_search_call"');
+    expect(result.body).toContain("The current release is 2.50.0.");
+    const first = JSON.parse(result.outbound[0]!);
+    expect(first.tools).toContainEqual(expect.objectContaining({ type: "function", name: "web_search" }));
+    expect(first.tools.some((t: { type: string }) => t.type === "web_search")).toBe(false);
+    const continuation = JSON.parse(result.outbound[1]!);
+    expect(continuation.input.some((item: { type: string }) => item.type === "function_call_output")).toBe(true);
+  });
+
+  test("Z.ai as the main model uses the selected Azure search provider", async () => {
+    const cfg = config();
+    cfg.providers.zai = { adapter: "openai-responses", baseUrl: "https://api.z.ai", authMode: "key", apiKey: "zai-fixture-key" };
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const body = JSON.stringify({ ...JSON.parse(clientRequest), model: "zai/glm-5.3" });
+    const result = await post(cfg, [searchLeg(), answerLeg()], { requestBody: body });
+    expect(result.destinations[0]?.url).toBe("https://api.z.ai/api/v1/responses");
+    expect(result.searchUrls).toEqual(["https://azure.example/openai/v1/responses"]);
+    expect(result.body).toContain('"type":"web_search_call"');
+  });
+
+  test("a later turn on the same conversation replays the search result to the main model", async () => {
+    clearBridgeSearchReplayCacheForTests();
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    cfg.apiKeys = [{ id: "scoped", name: "scoped", key: "fixture", createdAt: "2026-01-01", allowedProviders: ["fixture", "search"] }];
+    const admission: DataPlaneAdmission = { kind: "configured", keyId: "scoped", source: "bearer", contextPrincipalId: "test-principal" };
+    const first = await post(cfg, [searchLeg(), answerLeg()], { admission, threadId: "routed-search-thread" });
+    const hosted = clientEvents(first.body).find(event => event.type === "response.output_item.done"
+      && (event.item as { type?: string } | undefined)?.type === "web_search_call")?.item;
+    expect(hosted).toBeDefined();
+    const next = JSON.parse(clientRequest);
+    next.input.push(hosted, { role: "user", content: [{ type: "input_text", text: "What did that search find?" }] });
+    const second = await post(cfg, [answerLeg()], { admission, threadId: "routed-search-thread", requestBody: JSON.stringify(next) });
+    const outbound = JSON.parse(second.outbound[0]!);
+    expect(outbound.input.some((item: { type: string }) => item.type === "web_search_call")).toBe(false);
+    expect(outbound.input.some((item: { type: string; output?: string }) => item.type === "function_call_output"
+      && item.output?.includes("opencodex 2.50.0"))).toBe(true);
+    expect(second.searches).toBe(0);
+    clearBridgeSearchReplayCacheForTests();
+  });
+
+  test("a keyless conversation safely projects previous hosted search metadata", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const next = JSON.parse(clientRequest);
+    next.input.push({ type: "web_search_call", id: "ws_previous", status: "completed", action: { type: "search", query: "earlier query", queries: ["earlier query"] } });
+    const result = await post(cfg, [answerLeg()], { admission: { kind: "loopback", source: "loopback" }, requestBody: JSON.stringify(next) });
+    const outbound = JSON.parse(result.outbound[0]!);
+    expect(outbound.input.some((item: { type: string }) => item.type === "web_search_call")).toBe(false);
+    expect(JSON.stringify(outbound.input)).toContain("Historical hosted web search metadata");
+    expect(result.searches).toBe(0);
+  });
+
+  test("without an override the native model keeps its hosted search declaration", async () => {
+    const result = await post(config(), [answerLeg()]);
+    expect(result.searches).toBe(0);
+    expect(JSON.parse(result.outbound[0]!).tools).toContainEqual({ type: "web_search" });
+  });
+
+  test("provider-native mode bypasses both global and per-provider search overrides", async () => {
+    const cfg = config(armed);
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna", useProviderSearch: true };
+    const result = await post(cfg, [answerLeg()]);
+    expect(result.searches).toBe(0);
+    expect(JSON.parse(result.outbound[0]!).tools).toContainEqual({ type: "web_search" });
+  });
+
+  test("when the main model is also the search target, hosted search stays native", async () => {
+    const cfg = config();
+    cfg.webSearchSidecar = { backend: "routed", model: "fixture/glm-4.7" };
+    const result = await post(cfg, [answerLeg()]);
+    expect(result.searches).toBe(0);
+    expect(JSON.parse(result.outbound[0]!).tools).toContainEqual({ type: "web_search" });
+  });
+
+  test("an unavailable selected search provider is refused before the main provider is contacted", async () => {
+    const cfg = config();
+    cfg.webSearchSidecar = { backend: "routed", model: "missing/luna" };
+    const result = await post(cfg, [searchLeg()]);
+    expect(result.status).toBe(400);
+    expect(result.outbound).toHaveLength(0);
+    expect(result.searches).toBe(0);
+  });
+
+  test("an API key scoped away from the selected search provider cannot spend it", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    cfg.apiKeys = [{ id: "scoped", name: "scoped", key: "fixture", createdAt: "2026-01-01", allowedProviders: ["fixture"] }];
+    const result = await post(cfg, [searchLeg()], { admission: { kind: "configured", keyId: "scoped", source: "bearer" } });
+    expect(result.status).toBe(403);
+    expect(result.outbound).toHaveLength(0);
+    expect(result.searches).toBe(0);
+  });
+
+  test("a changed search credential cannot be spent after the main model has started", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const result = await post(cfg, [searchLeg(), answerLeg()], { onProviderResponse: leg => {
+      if (leg === 1) cfg.providers.search!.apiKey = "replacement-key";
+    } });
+    expect(result.searches).toBe(0);
+    expect(result.body).not.toContain("search-fixture-key");
+  });
+
+  test("an explicit tool choice forbidding search leaves the native request intact", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const result = await post(cfg, [answerLeg()], { requestBody: JSON.stringify({ ...JSON.parse(clientRequest), tool_choice: "none" }) });
+    expect(result.searches).toBe(0);
+    expect(JSON.parse(result.outbound[0]!).tools).toContainEqual({ type: "web_search" });
+  });
+
+  test("an allowed-tools search selector is rewritten to the synthetic function", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const choice = { type: "allowed_tools", mode: "required", tools: [{ type: "web_search" }] };
+    const result = await post(cfg, [searchLeg(), answerLeg()], { requestBody: JSON.stringify({ ...JSON.parse(clientRequest), tool_choice: choice }) });
+    expect(result.searches).toBe(1);
+    expect(JSON.parse(result.outbound[0]!).tool_choice).toEqual({ type: "allowed_tools", mode: "required", tools: [{ type: "function", name: "web_search" }] });
+  });
+
+  test("a client-owned search function name collision is refused before dispatch", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const input = JSON.parse(clientRequest);
+    input.tools.push({ type: "function", name: "web_search", parameters: { type: "object" } });
+    const result = await post(cfg, [answerLeg()], { requestBody: JSON.stringify(input) });
+    expect(result.status).toBe(400);
+    expect(result.outbound).toHaveLength(0);
+    expect(result.searches).toBe(0);
+  });
+
+  test("non-streaming native requests refuse the override instead of spending the main provider's search", async () => {
+    const cfg = config();
+    cfg.providers.search = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", authMode: "key", apiKey: "search-fixture-key" };
+    cfg.webSearchSidecar = { backend: "routed", model: "search/luna" };
+    const result = await post(cfg, [answerLeg()], { requestBody: JSON.stringify({ ...JSON.parse(clientRequest), stream: false }) });
+    expect(result.status).toBe(400);
+    expect(result.outbound).toHaveLength(0);
+    expect(result.searches).toBe(0);
   });
 
   test("an explicit stallTimeoutSec also bounds a silent continuation leg (#8206)", async () => {

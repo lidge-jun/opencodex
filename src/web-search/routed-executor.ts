@@ -14,6 +14,7 @@
  */
 import type { OcxProviderConfig } from "../types";
 import { resolveProviderApiKey } from "../providers/api-key-resolve";
+import { routedProviderConfig } from "../providers/routed-config";
 import { signalWithTimeout, cancelBodyOnAbort } from "../lib/abort";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import { applyUpstreamRecoveryInit, fetchWithResetRetry } from "../lib/upstream-retry";
@@ -32,7 +33,10 @@ export async function runRoutedWebSearch(
   hostedTool: Record<string, unknown>,
   abortSignal?: AbortSignal,
   dispatchSidecarSend?: AuxiliaryModelSend,
+  beforeDispatch?: () => void,
 ): Promise<SidecarOutcome> {
+  try { provider = routedProviderConfig(providerName, provider); }
+  catch { return { text: "", sources: [], error: "routed sidecar provider configuration unavailable" }; }
   // Fail closed at executor time too: the plan already required a resolvable key, but the
   // config can change between plan and dispatch.
   let apiKey: string | undefined;
@@ -70,7 +74,7 @@ export async function runRoutedWebSearch(
     poolId: providerName, identityId: "", targetKey: `routed-web-search:${crypto.randomUUID()}`,
     estimate: { inputTokens: Math.max(1, estimateTokens(serializedBody, settings.model)), outputCeilingTokens: 2048 },
   };
-  const send = providerFetch(provider, undefined, { providerName, modelId: settings.model, httpOnly: true });
+  const send = providerFetch(provider, undefined, { providerName, modelId: settings.model, httpOnly: true, beforeDispatch });
   const linkedSignal = signalWithTimeout(settings.timeoutMs, abortSignal);
   const sidecarExit = sidecarEnter("web-search");
   const t0 = Date.now();

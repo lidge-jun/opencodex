@@ -351,6 +351,24 @@ function pickOption(label: string): HappyHTMLButtonElement | undefined {
     .find(option => option.textContent === label) as HappyHTMLButtonElement | undefined;
 }
 
+test("the search picker can use the main model and restore a sidecar model", async () => {
+  const { d, patches } = harness();
+  await mount(d);
+  const card = [...host.querySelectorAll(".dash-sidecar-row-card")].find(item => item.textContent?.includes(en["dash.webSearchSidecar"]))!;
+  const trigger = () => card.querySelector('button[role="combobox"]') as HTMLButtonElement;
+  await act(async () => { trigger().click(); });
+  const native = pickOption(en["dash.webSearchUseProvider"]);
+  expect(native).toBeTruthy();
+  await act(async () => { native!.click(); });
+  expect(patches[0]).toEqual({ webSearch: { useProviderSearch: true, enabled: true } });
+  await mount(d);
+  await act(async () => { trigger().click(); });
+  const sidecar = pickOption("gpt-5.6-luna");
+  expect(sidecar).toBeTruthy();
+  await act(async () => { sidecar!.click(); });
+  expect(patches[1]).toEqual({ webSearch: { backend: "openai", model: "gpt-5.6-luna", useProviderSearch: false } });
+});
+
 function assertVisionControlFieldsOmitted(patch: SidecarPatch) {
   expect(patch.vision).toBeDefined();
   expect(patch.vision).not.toHaveProperty("enabled");

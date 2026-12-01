@@ -1742,6 +1742,8 @@ export interface OcxAdvisorConfig {
 }
 
 export interface OcxWebSearchSidecarConfig {
+  /** Use the conversation provider's native search instead of any search sidecar. */
+  useProviderSearch?: boolean;
   /** Explicit Anthropic account pool; unset inherits the request's instance. */
   anthropicInstance?: AnthropicInstanceId;
   /** Master switch. Default: enabled when a forward (ChatGPT) provider exists and the caller is logged in. */

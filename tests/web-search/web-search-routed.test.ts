@@ -3,7 +3,7 @@ import { parseRequest } from "../../src/responses/parser";
 import { handleSearch } from "../../src/server/search";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
-import { planWebSearch } from "../../src/web-search";
+import { planWebSearch, shouldResolveOpenAiWebSearchSidecar } from "../../src/web-search";
 import { runRoutedWebSearch } from "../../src/web-search/routed-executor";
 import { runTurnWebSearchLoop } from "../../src/web-search/run-turn-loop";
 import type { AdapterEvent, OcxParsedRequest } from "../../src/types";
@@ -87,6 +87,28 @@ describe("custom provider web search", () => {
     cfg.providers.lab = azure;
     cfg.apiKeys = [{ id: "scoped", name: "scoped", key: "fixture", createdAt: "2026-01-01", allowedProviders: ["worker"] }];
     expect(planWebSearch(cfg, parsed, false, worker, "model", undefined, { admission: { kind: "configured", keyId: "scoped", source: "bearer" } })).toBeUndefined();
+  });
+
+  test("provider-native mode disables the configured search override", () => {
+    const cfg = config();
+    cfg.webSearchSidecar!.useProviderSearch = true;
+    const parsed = parseRequest({ model: "worker/model", input: "search", tools: [{ type: "web_search" }] });
+    expect(planWebSearch(cfg, parsed, false, worker, "model")).toBeUndefined();
+    expect(shouldResolveOpenAiWebSearchSidecar(cfg, parsed, false)).toBe(false);
+  });
+
+  test("provider-native standalone search never silently spends another provider", async () => {
+    const cfg = config();
+    cfg.providers.openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
+    cfg.webSearchSidecar!.useProviderSearch = true;
+    let calls = 0;
+    globalThis.fetch = (async () => { calls++; return response(); }) as typeof fetch;
+    for (const body of [{ query: "example" }, { model: "worker/model", query: "example" }]) {
+      const req = new Request("http://localhost/v1/alpha/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const result = await handleSearch(req, cfg, { provider: "unknown", model: "" } as RequestLogContext);
+      expect(result.status).toBe(400);
+    }
+    expect(calls).toBe(0);
   });
 
   test("Codex alpha search uses the selected custom provider even when a forward provider is configured", async () => {

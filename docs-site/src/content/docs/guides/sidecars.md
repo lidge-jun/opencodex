@@ -44,17 +44,34 @@ In **Dashboard → Web search sidecar**, choose the provider-qualified model, su
 and have a usable API key. A listed model is eligible for selection; its provider must still
 support hosted `web_search`, and OpenCodex reports failure if the search was not executed.
 
+Choose **Use main model’s search** to leave search with the conversation model's provider instead.
+**Off** disables search. The native choice does not add search to a model that lacks it. The
+previous sidecar model is retained so it can be selected again.
+This is an explicit choice: an unset sidecar retains the existing OpenAI default for translated
+requests. Native Responses requests keep their provider's hosted search unless a bridge is set.
+Not every adapter can translate Codex's search tool to its provider's native search; choosing
+this option does not guarantee that a translated request will receive a search tool.
+
 The equivalent config is:
 
 ```json
 { "webSearchSidecar": { "enabled": true, "backend": "routed", "model": "azu-lab4/gpt-6-luna" } }
 ```
 
+For a key-auth Responses conversation model, a different selected search model is used through
+the search bridge: the conversation stays on the main provider while the selected provider runs
+the search. This native bridge currently requires a streaming request and does not support
+forwarded or OAuth main-provider authentication. Unsupported cases return an error rather than
+silently searching with a different provider.
+
 This selection also serves ordinary Codex `/v1/alpha/search` requests that reach OpenCodex,
 even when a ChatGPT forward provider is configured. Devin routes use Devin's own search;
 requests sent to a different search service do not use this setting. Azure web search may incur
 charges and requires the deployment and subscription to permit the tool; see the provider's
 documentation for its conditions.
+
+In provider-native mode, a standalone `/v1/alpha/search` request must identify a compatible
+forward model (or Devin); otherwise it is refused rather than sent to an unrelated provider.
 
 ## Web-search sidecar
 

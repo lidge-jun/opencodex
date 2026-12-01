@@ -101,7 +101,7 @@ export function resolveAlphaSearchSidecar(config: OcxConfig): AlphaSearchSidecar
   // The master switch is the operator saying this sidecar may not run. planWebSearch honors it the
   // same way, and ignoring it here would make `enabled: false` mean "off for the routed loop, on
   // for alpha/search" — the one reading under which a disabled backend still spends money.
-  if (sidecar?.enabled === false) return { status: "unconfigured" };
+  if (sidecar?.enabled === false || sidecar?.useProviderSearch === true) return { status: "unconfigured" };
   const backend = resolveSidecarBackend(sidecar?.backend);
   if (backend === "openai") return { status: "unconfigured" };
   switch (backend) {
