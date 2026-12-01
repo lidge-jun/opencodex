@@ -397,7 +397,7 @@ Windows에서는 `ocx service status`가 Task Scheduler 등록 상태를 ID가 �
 
 Windows 작업 스케줄러에 새로 설치할 때 CLI는 먼저 현재 권한으로 작업 등록을 시도합니다. 접근이 거부되면 관리자 권한으로 연 PowerShell에서 `ocx service install --scheduler`를 실행하거나, `ocx service install --scheduler --allow-uac`로 Windows가 권한 상승 승인을 요청하도록 허용하세요. 옵션을 생략하면 등록할 때와 설치 실패 후 작업을 정리할 때 모두 UAC 창이 뜨지 않습니다. 롤백 중에 작업 삭제를 시도한 경우, CLI는 결과를 확인할 수 있으면 작업이 여전히 등록되어 있는지 알려줍니다. 설치가 실패하면 재시도 전에 `ocx service status`로 상태를 확인하세요. 이 옵션은 작업 스케줄러를 사용해 `service install`을 명시적으로 실행할 때만 적용됩니다. 권한 상승에는 승인이 필요하며 설치는 여전히 실패할 수 있습니다.
 
-Windows 작업 스케줄러에 OpenCodex 작업이 없으면 `/f` 없이 등록합니다. `ocx service install`은 접근 거부를 확인하면 UAC 창을 띄우지 않고 오류를 알립니다. 대시보드에서 작업 스케줄러 **설치**를 선택하면 `ocx service install --allow-uac`가 실행되어, Windows가 등록을 거부했을 때 CLI가 권한 상승을 요청할 수 있습니다.
+Windows 작업 스케줄러에 OpenCodex 작업이 없으면 `/f` 없이 등록합니다. 작업 스케줄러가 `오류: 액세스가 거부되었습니다.`를 반환하면 CLI는 위의 두 가지 설치 방법을 안내합니다. `ocx service install`은 접근 거부를 확인하면 UAC 창을 띄우지 않고 오류를 알립니다. 대시보드에서 작업 스케줄러 **설치**를 선택하면 `ocx service install --allow-uac`가 실행되어, Windows가 등록을 거부했을 때 CLI가 권한 상승을 요청할 수 있습니다.
 
 OpenCodex가 `/f`로 자신의 기존 작업을 교체할 때는 실행 중인 프로세스에 관리자 권한이 없음을 확인한 경우 종료 코드 1도 접근 거부로 해석합니다. 대시보드가 별도로 권한 상승을 요청해 재시도하는 동작은 **설치**에만 적용됩니다. **복구**는 복구 절차 안에서 필요한 권한 상승을 요청합니다.
 
