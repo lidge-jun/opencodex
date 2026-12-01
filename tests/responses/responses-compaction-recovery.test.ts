@@ -14,6 +14,7 @@ import { jsonUtf8Bytes } from "../../src/lib/json-byte-size";
 import type { AdapterEvent, OcxConfig, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { installCompactionHttpMock } from "../helpers/compaction-routing-fixtures";
 
 const originalFetch = globalThis.fetch;
 const sourceError: AdapterEvent = { type: "error", status: 400, code: "invalid_argument", message: "Source rejected compact fixture" };
@@ -235,8 +236,8 @@ describe("routed compaction emergency integration", () => {
     expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
   });
 
-  test("a zero-output JSON compaction failure with retryable false never sends a fallback", async () => {
-    const error = { type: "server_error", code: "server_error", message: "fixture upstream diagnostic" };
+  test.each(["server_error", "compaction_invalid_summary"])("a zero-output JSON upstream failure (%s) with retryable false stays private and never sends a fallback", async code => {
+    const error = { type: "server_error", code, message: "fixture upstream diagnostic" };
     sourceEvents = [{ type: "error", status: 502, code: error.code, message: error.message, errorType: error.type }];
     const original = request();
     const translatorBudget = createTranslatorBudget();
@@ -256,8 +257,31 @@ describe("routed compaction emergency integration", () => {
       expect(response.status).toBe(502);
       expect(response.headers.get("x-should-retry")).toBe("false");
       expect(response.headers.get("retry-after")).toBeNull();
-      expect(await response.json()).toMatchObject({ error: { message: "The provider failed to complete the request." } });
+      expect(await response.json()).toMatchObject({ error: { code: "upstream_server_error", message: "The provider failed to complete the request." } });
     } finally { translatorBudget.dispose(); }
+  });
+
+  test("a buffered Vertex fallback preserves its local invalid-summary verdict and veto", async () => {
+    const config = settings();
+    config.compactionRecovery!.model = "emergency/gemini-3-pro";
+    let fallbackSends = 0;
+    config.providers.emergency = {
+      adapter: "google", googleMode: "vertex", project: "fixture-project", location: "global",
+      baseUrl: "https://aiplatform.googleapis.com", authMode: "key", apiKey: "fixture-only", models: ["gemini-3-pro"],
+    };
+    installCompactionHttpMock(config, (async () => {
+      fallbackSends++;
+      return Response.json({ candidates: [{ content: { parts: [] }, finishReason: "STOP" }] });
+    }) as typeof fetch);
+    const response = await handleResponses(request(), config, { model: "", provider: "" });
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    expect(fallbackSends).toBe(1);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect(response.headers.has("retry-after")).toBe(false);
+    const json = await response.json();
+    expect(json).toMatchObject({ status: "failed", retryable: false, output: [], error: { code: "compaction_invalid_summary" } });
+    expect(json.last_error).toEqual(json.error);
   });
 
   test.each([
@@ -456,7 +480,7 @@ describe("routed compaction emergency integration", () => {
     sourceEvents = [{ type: "error", status: 502, code: "server_error", message: "Source unavailable fixture" }];
     const original = request(body(false));
     const translatorBudget = createTranslatorBudget();
-    const error = { type: "server_error", code: buffered ? "private_fixture_code" : "server_error",
+    const error = { type: "server_error", code: buffered ? "compaction_invalid_summary" : "server_error",
       message: "Emergency private diagnostic", detail: "private error detail" };
     const headers = { "retry-after": "23", "x-provider-diagnostic": "private header" };
     try {

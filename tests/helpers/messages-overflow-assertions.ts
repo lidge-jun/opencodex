@@ -41,8 +41,7 @@ const DIRECT_OVERFLOW_BASELINE_RECOVERY = new Map<string, boolean>([
 const GENERIC_5XX_LANES = new Set(["converter", "direct-stream", "direct-fold", "translated-http", "translated-fold", "translated-json"]);
 const GENERIC_5XX_DIRECT_IDS = new Set(["shared-8128-12", "shared-8128-13"]);
 
-// Reviewed #8843 delta: upstream refusal codes select the fixed terminal response on HTTP
-// and JSON paths, including Responses SSE and direct adapter events folded into Messages JSON.
+// Reviewed #8843 delta: upstream refusal codes select a fixed HTTP error or SSE terminal.
 const REPLAY_REFUSAL_LANES = new Set<Row["lane"]>(["passthrough", "count_tokens", "native-http", "translated-http", "translated-json"]);
 const REPLAY_REFUSAL_IDS = new Set([
   "sweep-code-upstream_reset_replay_refused-phrase",
@@ -66,7 +65,8 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
   const passthrough = base.lane === "passthrough" || base.lane === "count_tokens";
   const correctedReplayRefusal = REPLAY_REFUSAL_LANES.has(base.lane) && REPLAY_REFUSAL_IDS.has(base.input.id);
   const foldedReplayRefusal = base.lane === "translated-fold" && REPLAY_REFUSAL_IDS.has(base.input.id);
-  const directReplayRefusal = (base.lane === "direct-stream" || base.lane === "direct-fold") && REPLAY_REFUSAL_IDS.has(base.input.id);
+  const streaming = base.lane === "converter" || base.lane === "direct-stream";
+  const encodedReplayRefusal = (streaming || base.lane === "direct-fold") && REPLAY_REFUSAL_IDS.has(base.input.id);
   if (correctedReplayRefusal) {
     expect(before.status).toBe(base.lane === "translated-http" ? 429 : base.lane === "translated-json" ? 502 : 400);
     expect(before.type).toBe(base.lane === "translated-http" ? "rate_limit_error" : base.lane === "translated-json" ? "api_error" : "invalid_request_error");
@@ -86,7 +86,7 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
     expect(before.clientRecognizes).toBe(base.input.id.endsWith("-phrase"));
     expect(before.internalDecisions).toEqual({ status: false, writer: false });
   }
-  if (directReplayRefusal) {
+  if (encodedReplayRefusal) {
     expect(before.status).toBe(base.lane === "direct-fold" ? 502 : 200);
     expect(before.type).toBe("invalid_request_error");
     expect(before.code).toBeUndefined();
@@ -112,7 +112,7 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
   } : foldedReplayRefusal ? {
     ...before, status: 429, type: "rate_limit_error", code: "upstream_reset_replay_refused", clientRecognizes: false,
     internalDecisions: { ...before.internalDecisions, "translated-refusal": false },
-  } : directReplayRefusal ? {
+  } : encodedReplayRefusal ? {
     ...before, status: base.lane === "direct-fold" ? 429 : 200,
     type: "rate_limit_error", code: "upstream_reset_replay_refused", clientRecognizes: false,
     internalDecisions: base.lane === "direct-fold"
@@ -139,8 +139,7 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
   }
   expect(current.input).toEqual(base.input);
   const after = current.head;
-  if (correctedReplayRefusal || foldedReplayRefusal || directReplayRefusal) {
-    const streaming = base.lane === "direct-stream";
+  if (correctedReplayRefusal || foldedReplayRefusal || encodedReplayRefusal) {
     expect(after.clientError).toBe(true);
     expect(after.mediaType).toBe(streaming ? null : "application/json");
     expect(after.replayPolicy).toEqual(streaming ? {
@@ -148,7 +147,8 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
       proxyOwned: false, nonReplayable: false, automaticReplayBlocked: false,
     } : {
       retryHeader: "false", retryAfter: null,
-      proxyOwned: false, nonReplayable: false, automaticReplayBlocked: true,
+      // The buffered Responses projection marks the result non-replayable while retaining wire ownership.
+      proxyOwned: false, nonReplayable: base.lane === "translated-http" || base.lane === "translated-json", automaticReplayBlocked: true,
     });
     expect(JSON.parse(streaming ? after.text.split("data: ").at(-1)! : after.text)).toEqual({
       type: "error",
@@ -170,7 +170,7 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
     if (!base.input.fault) expect(base.input.eventLanes).toContain(base.lane);
   }
   expect(before.clientRecognizes).toBe(base.input.recovery[base.lane]);
-  expect(after.clientRecognizes).toBe(correctedReplayRefusal || foldedReplayRefusal || directReplayRefusal ? false : correctedOverflow || correctedGeneric ? true : base.input.recovery[base.lane]);
+  expect(after.clientRecognizes).toBe(correctedReplayRefusal || foldedReplayRefusal || encodedReplayRefusal ? false : correctedOverflow || correctedGeneric ? true : base.input.recovery[base.lane]);
   expect(after.clientRecognizes).toBe(expected.clientRecognizes);
   expect(after.internalDecisions).toEqual(expected.internalDecisions);
   if (classification === "success" || base.input.fixedLocal) {

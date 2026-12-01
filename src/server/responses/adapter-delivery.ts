@@ -30,7 +30,7 @@ import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, hasExplicitClientReplayVeto, isAutomaticReplayBlocked, isReplayRefusalCode, withheldReplayStatus, isNonReplayableResponse, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent } from "../../lib/upstream-retry";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { currentTurnToolBridgeMaps, guardEmptyToolCatalogEvents, guardEmptyToolCatalogStream } from "../../lib/empty-tool-catalog";
-import { guardCompactionSummary } from "../../responses/compaction-summary";
+import { bindBufferedCompactionFailure, guardCompactionSummary } from "../../responses/compaction-summary";
 import { settleAnthropicPerMessageEffort } from "../../adapters/anthropic/per-message-effort";
 import { adapterResponseSpendObserver } from "./request-spend";
 
@@ -468,7 +468,8 @@ export async function deliverAdapterResponse(
       if (isReplayRefusalCode(lastError.code)) applyReplayRefusalClientHeaders(headers, lastError.code, lastError.retryable === false);
       else if (withheldReplayStatus(lastError.message, lastError.retryable) !== undefined) applyTerminalRefusalClientHeaders(headers);
     }
-    return new Response(JSON.stringify(json), { status, headers });
+    const response = new Response(JSON.stringify(json), { status, headers });
+    return bindBufferedCompactionFailure(response, lastError);
   }
 
   return formatErrorResponse(400, "invalid_request_error", "Non-streaming not supported by this adapter");

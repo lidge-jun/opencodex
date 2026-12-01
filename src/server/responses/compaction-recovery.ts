@@ -18,6 +18,7 @@ import { httpStatusFromTerminalError, isCyberPolicyCode, isTerminalRefusalCode }
 import { isCanonicalOpenAiForwardProvider, supportsNativeResponsesCompactEndpoint, supportsNativeResponsesCompactionTrigger } from "../../providers/openai-tiers";
 import { bridgeToResponsesSSE, formatErrorResponse } from "../../bridge";
 import { buildCompactV1Output, decodeCompactionSummary, encodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
+import { bufferedCompactionFailure } from "../../responses/compaction-summary";
 import { decodeRetainedCompaction, encodeRetainedCompaction } from "../../responses/retained-compaction";
 import { collectReasoningTexts } from "../../responses/reasoning-retention";
 import { finishRequestAttempt, usageFromResponsesPayload, type RequestLogContext } from "../request-log";
@@ -186,6 +187,9 @@ export async function runWithCompactionRecovery(
     let target: RouteResult;
     try { target = routeConcreteModel(config, recovery.model); } catch { return keep(response); }
     if (!routed(target, kind) || identity(sourceRoute) === identity(target)) return keep(response);
+    const budget = options.sendBudget;
+    const settleSourceSends = () => budget && isRequestExecutionBudget(budget)
+      ? settlePhysicalSends(logCtx, budget, sendsBefore, spentBefore, sourceReportedSends) : 0;
     const originalModel = firstOptions.clientModelLabel ? clientFacingModelText(firstOptions.clientModelLabel)
       : firstOptions.compactionRoutingOverride?.sourceModel ?? String(snapshot.model);
     // Use the established protocol commit boundary. For runTurn streams the direct event
@@ -201,6 +205,7 @@ export async function runWithCompactionRecovery(
         return keep(response);
       }
     } else if (response.ok) {
+      const summaryFailure = bufferedCompactionFailure(response);
       const buffered = await bufferedJson(response, signal);
       response = buffered.response;
       const json = buffered.json;
@@ -209,10 +214,15 @@ export async function runWithCompactionRecovery(
       const code = verdict.refusalCode ?? observedReplayRefusalCode(response);
       const failed = code
         ? projectReplayRefusal(code, verdict.explicitVeto || hasExplicitClientReplayVeto(response) || adapterError?.retryable === false)
-        : Response.json({ error: json.error, response: json }, { status: adapterError?.status ?? 502 });
+        : Response.json(summaryFailure ? { error: summaryFailure } : { error: json.error, response: json }, { status: adapterError?.status ?? 502 });
       if (!code && failedTerminalReplayVerdict(json)) applyTerminalRefusalClientHeaders(failed.headers);
       void response.body?.cancel().catch(() => undefined);
       response = carryResponseToolOwnership(response, carryReplayRefusal(response, failed));
+      if (!code && summaryFailure) {
+        requireClientReplayVeto(response);
+        settleSourceSends();
+        return keep(response);
+      }
     }
     if (response.ok || replayUnsafe || partialOutput || signal.aborted || req.signal.aborted) {
       if (replayUnsafe) markResponseNonReplayable(response);
@@ -223,11 +233,9 @@ export async function runWithCompactionRecovery(
     response = failure.response;
     const code = token(adapterError?.code) ?? token(failure.upstreamCode);
     const errorType = token(adapterError?.errorType) ?? token(failure.upstreamType);
-    const budget = options.sendBudget;
     // Reset-only fetch legs report their physical receipt but historically leave used alone.
     // Reconcile only a failed, eligible compaction; successful/disabled requests stay unchanged.
-    const sourceSends = budget && isRequestExecutionBudget(budget)
-      ? settlePhysicalSends(logCtx, budget, sendsBefore, spentBefore, sourceReportedSends) : 0;
+    const sourceSends = settleSourceSends();
     const decision = decideCompactionRecovery(recovery, {
       requestKind: options.compactionRecoveryKind ?? "compaction-v2", recoveryAttempts: 0,
       cancelled: signal.aborted || req.signal.aborted, nonReplayable: !!failure.nonReplayable || isNonReplayableUpstreamCode(code),
@@ -347,7 +355,7 @@ export async function runWithCompactionRecovery(
       if (refusalCode || isAutomaticReplayBlocked(completed.response) || failedTerminalReplayVerdict(json)) {
         void response.body?.cancel().catch(() => undefined);
         void completed.response.body?.cancel().catch(() => undefined);
-        const safe = refusalCode ? projectReplayRefusal(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(completed.response)) : projectBufferedFallbackFailure(completed.response.status, errors);
+        const safe = refusalCode ? projectReplayRefusal(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(completed.response)) : projectBufferedFallbackFailure(completed.response.status, errors, bufferedCompactionFailure(fallback));
         return carryResponseToolOwnership(completed.response, carryReplayRefusal(completed.response, safe));
       }
     }
@@ -398,7 +406,7 @@ export async function runWithCompactionRecovery(
   }
 }
 
-function projectBufferedFallbackFailure(httpStatus: number, errors: Record<string, unknown>[]): Response {
+function projectBufferedFallbackFailure(httpStatus: number, errors: Record<string, unknown>[], summaryFailure?: ReturnType<typeof bufferedCompactionFailure>): Response {
   const upstream = errors.find(error => isNonReplayableUpstreamCode(error.code)) ?? errors[0];
   const type = typeof upstream?.type === "string" ? upstream.type : undefined;
   const code = typeof upstream?.code === "string" ? upstream.code : undefined;
@@ -406,7 +414,7 @@ function projectBufferedFallbackFailure(httpStatus: number, errors: Record<strin
   const { error: { type: safeType, code: safeCode, message } } = ownedChatErrorPayload({
     status, type, code, evidence: { status, type, code },
   });
-  const error = { type: safeType, code: safeCode === code ? safeCode : null, message };
+  const error = summaryFailure ?? { type: safeType, code: safeCode === code ? safeCode : null, message };
   const safe = Response.json({ status: "failed", retryable: false, output: [], error, last_error: error }, {
     status: httpStatus, headers: { [REPLAY_REFUSAL_NO_RETRY_HEADER]: REPLAY_REFUSAL_NO_RETRY_VALUE },
   });
