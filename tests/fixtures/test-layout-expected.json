@@ -1512,7 +1512,7 @@
   "settings-reasoning-retention.test.ts": "config",
   "settings-oauth-open-browser.test.ts": "config", "settings-startup-health-seam.test.ts": "config",
   "settings-stream-mode.test.ts": "config", "setup-hooks.test.ts": "ci-workflows",
-  "shadow-intercept-target-lifecycle.test.ts": "responses", "shutdown-drain.test.ts": "service",
+  "shadow-follow-conversation.test.ts": "responses", "shadow-intercept-target-lifecycle.test.ts": "responses", "shutdown-drain.test.ts": "service",
   "shutdown-launcher.test.ts": "service", "sidebar-routes.test.ts": "server",
   "sidebar-star-state.test.ts": "server", "sidecar-abort.test.ts": "vision",
   "sidecar-auth.test.ts": "vision", "sidecar-candidates.test.ts": "vision",
