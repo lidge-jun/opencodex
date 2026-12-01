@@ -1557,7 +1557,8 @@ review it alongside the current files before choosing a manual recovery action.
 Run `ocx doctor` on the affected host. Its **Codex recovery journal** section compares each file
 with the original and reports whether the journal recorded its injected state. For example,
 `config.toml` may differ while the profile was absent in both states. The comparison works
-with the proxy stopped and prints no configuration values. Keep the current files and the journal.
+with the proxy stopped and prints no configuration values. If either file cannot be read safely,
+the report names it. Keep the current files and the journal.
 A local routing URL alone cannot establish which settings OpenCodex wrote.
 
 Files already equal to their saved originals are accepted without rewriting them. A missing file

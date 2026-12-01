@@ -193,14 +193,20 @@ export function describeUnverifiedJournal(home: string): string[] {
   }
   try {
     assertCodexHomeOwner(home);
-    const inspect = (name: string) => {
+    const unreadable: string[] = [];
+    const inspect = (name: "config.toml" | "opencodex.config.toml") => {
       const path = join(home, name);
-      const content = readBoundedCodexConfig(path);
-      if (content === null && !codexHomeIsAbsent(path)) throw new Error("uncertain absence");
-      return content;
+      try {
+        const content = readBoundedCodexConfig(path);
+        if (content !== null || codexHomeIsAbsent(path)) return content;
+      } catch {
+        // Report only the fixed filename, including when the filesystem error contains a path.
+      }
+      unreadable.push(`${name} could not be read safely.`);
     };
     const config = inspect("config.toml");
     const profile = inspect("opencodex.config.toml");
+    if (config === undefined || profile === undefined) return unreadable;
     const comparison = compareJournalState(journal, config, profile);
     if (!comparison.unverified) return [];
     const describe = (file: string, current: string | null, original: string | null, recorded: boolean) => {
@@ -216,7 +222,7 @@ export function describeUnverifiedJournal(home: string): string[] {
     ];
   } catch (error) {
     if (error instanceof CodexHomeOwnerRefusal) return [error.message];
-    return ["Codex journal comparison unavailable. A configuration file could not be read safely."];
+    return ["Codex journal comparison unavailable."];
   }
 }
 

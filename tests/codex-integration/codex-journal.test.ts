@@ -58,6 +58,20 @@ describe("codex-journal", () => {
     expect(describeUnverifiedJournal(testDir)).toEqual(["Codex journal contains an unreadable original snapshot."]);
   });
 
+  test("journal diagnosis names each unreadable current file", () => {
+    writeFileSync(join(testDir, "opencodex-journal.json"), JSON.stringify({
+      version: 1, originalConfig: "", originalProfile: null,
+    }));
+    mkdirSync(join(testDir, "opencodex.config.toml"));
+    expect(describeUnverifiedJournal(testDir)).toEqual(["opencodex.config.toml could not be read safely."]);
+
+    writeFileSync(join(testDir, "config.toml"), Buffer.alloc(1024 * 1024 + 1));
+    expect(describeUnverifiedJournal(testDir)).toEqual([
+      "config.toml could not be read safely.",
+      "opencodex.config.toml could not be read safely.",
+    ]);
+  });
+
   test("writeJournal creates journal file", () => {
     const r = runScript(testDir, `
       const { writeJournal } = require("./src/codex/journal");
