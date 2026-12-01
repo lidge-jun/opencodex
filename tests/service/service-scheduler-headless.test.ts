@@ -133,6 +133,15 @@ describe("headless (S4U, at-startup) registration recognition", () => {
     expect(windowsTaskLaunchMode(xml)).toEqual({ kind: "headless", bootDelay });
   });
 
+  test("accepts the self-closing <BootTrigger /> Windows exports for an undelayed AtStartup trigger", () => {
+    // `Set-ScheduledTask -Trigger (New-ScheduledTaskTrigger -AtStartup)` exports exactly this.
+    const xml = exportedHeadlessXml().replace(/<BootTrigger>[\s\S]*?<\/BootTrigger>/, "<BootTrigger />");
+    expect(healthy(xml)).toBe(true);
+    expect(windowsTaskLaunchMode(xml)).toEqual({ kind: "headless", bootDelay: null });
+    expect(windowsTaskPreservedLaunchMode(xml, IDS, wscript, launcher)).toEqual({ kind: "headless", bootDelay: null });
+    expect(windowsTaskRegistrationMatchesForStop(xml, launcher, IDS)).toBe(true);
+  });
+
   test("accepts the account-name form of the run-as principal and an omitted RunLevel", () => {
     expect(healthy(exportedHeadlessXml({ principal: `<UserId>${NAME}</UserId><LogonType>S4U</LogonType>` }))).toBe(true);
   });

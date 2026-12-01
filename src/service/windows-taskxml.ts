@@ -734,10 +734,12 @@ function windowsTaskHeadlessLaunchMode(xml: string): WindowsTaskHeadlessLaunchMo
   if (taskXmlHasPrefixedTag(scrubbed, "Triggers") || taskXmlElementCount(scrubbed, "Triggers") !== 1) return null;
   const triggers = taskXmlSection(scrubbed, "Triggers");
   if (taskXmlHasPrefixedTag(triggers, "BootTrigger") || taskXmlElementCount(triggers, "BootTrigger") !== 1) return null;
-  // A self-closing <BootTrigger/> has no body to match; it is not what Windows exports.
-  const boot = /<BootTrigger(?:\s[^>]*)?>([\s\S]*?)<\/BootTrigger>/i.exec(triggers)?.[1];
-  if (boot === undefined
-    || !taskXmlOptionalValueEquals(boot, "Enabled", "true")
+  // Windows exports an undelayed, default-enabled AtStartup trigger as a self-closing
+  // <BootTrigger />: an empty body, so enabled with no delay.
+  const bootMatch = /<BootTrigger(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/BootTrigger>)/i.exec(triggers);
+  if (!bootMatch) return null;
+  const boot = bootMatch[1] ?? "";
+  if (!taskXmlOptionalValueEquals(boot, "Enabled", "true")
     || !taskXmlOnlyChildren(boot, ["Enabled", "Delay"])) return null;
   if (taskXmlElementCount(boot, "Delay") === 0) return { kind: "headless", bootDelay: null };
   const delay = /<Delay(?:\s[^>]*?)?>([^<]*)<\/Delay>/i.exec(boot)?.[1];
