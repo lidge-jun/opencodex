@@ -121,12 +121,12 @@ Cuando el servicio en segundo plano no se puede actualizar después de una actua
 
 Las actualizaciones iniciadas desde el panel siguen el mismo orden. Si solo el inicio directo devuelve el proxy, el panel de control informa que la actualización falló con el mismo mensaje UNSUPERVISED aunque la nueva versión esté instalada y respondiendo; ejecute la misma reparación para borrarla.
 
-<a id="if-the-proxy-answers-503-after-a-manual-install"></a>
-
 En Windows, si el actualizador de npm indica que no inició un segundo proxy, consulta
 `ocx service status --json`. El mensaje indica si en el puerto original responde OpenCodex
 u otro servicio HTTP, o si no se pudo comprobar. Sigue sin confirmarse si el servicio
 supervisa el proxy.
+
+<a id="if-the-proxy-answers-503-after-a-manual-install"></a>
 
 ## Si el proxy responde 503 después de una instalación manual
 
