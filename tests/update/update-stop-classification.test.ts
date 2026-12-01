@@ -32,6 +32,7 @@ describe("Windows dashboard pre-update stop reporting", () => {
       expect(marker).not.toContain("private");
       expect(readDashboardStopReason(token, { ...failure, stdout: "launcher preamble\n" + marker + "\r\n" })).toBe(reason);
       expect(dashboardStopFailureMessage(reason)).toContain("before package replacement");
+      expect(dashboardStopFailureMessage(reason)?.includes("--deadline-ms")).toBe(reason === "unverified-budget");
     }
     expect(dashboardStopFailureMessage("private-message")).toBeNull();
     for (const extra of [{ schema: "other" }, { ok: true }, { outcome: "stopped" }, { exitCode: 0 },

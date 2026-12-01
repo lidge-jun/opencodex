@@ -118,5 +118,9 @@ export function readDashboardStopReason(token, result) {
 
 export function dashboardStopFailureMessage(reason) {
   const message = stopMessages.get(reason);
-  return message ? `Update stopped before package replacement. ${message} Run 'ocx stop' in the same Windows account. Once the stop is verified, run 'ocx update'.` : null;
+  if (!message) return null;
+  const stop = reason === "unverified-budget"
+    ? "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline"
+    : "Run 'ocx stop'";
+  return `Update stopped before package replacement. ${message} ${stop} in the same Windows account. Once the stop is verified, run 'ocx update'.`;
 }
