@@ -201,11 +201,15 @@ function desktopMappingUnavailableResponse(error: DesktopModelMappingUnavailable
 
 /** Resolve Claude-only sidecar overrides without mutating the shared server config. */
 export function buildClaudeReplayConfig(config: OcxConfig): OcxConfig {
+  const claudeSearch = config.claudeCode?.webSearchSidecar;
+  const explicitClaudeSearch = !!claudeSearch && (typeof claudeSearch.backend === "string"
+    || (typeof claudeSearch.model === "string" && claudeSearch.model.length > 0));
   return {
     ...config,
     webSearchSidecar: {
       ...config.webSearchSidecar,
-      ...config.claudeCode?.webSearchSidecar,
+      ...(config.webSearchSidecar?.useProviderSearch === true && explicitClaudeSearch ? { useProviderSearch: false } : {}),
+      ...claudeSearch,
     },
     visionSidecar: {
       ...config.visionSidecar,

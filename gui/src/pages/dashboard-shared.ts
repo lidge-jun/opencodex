@@ -84,6 +84,7 @@ export type VisionBackend = SidecarBackend | "routed";
  * legacy backend.
  */
 export type WebSearchBackend = SidecarBackend | "xai" | "gemini" | "exa" | "routed";
+export const WEB_SEARCH_PROVIDER_VALUE = "__opencodex_provider_search__";
 export type VisionReasoning = "low" | "medium" | "high" | "xhigh" | "max";
 export interface SidecarSetting<B extends WebSearchBackend = VisionBackend> {
   backend?: B;
@@ -92,6 +93,7 @@ export interface SidecarSetting<B extends WebSearchBackend = VisionBackend> {
   model: string;
   reasoning?: VisionReasoning;
   streamRoutedModelOutput?: boolean;
+  useProviderSearch?: boolean;
   enabled?: boolean;
   maxDescriptionsPerTurn?: number;
   timeoutMs?: number;
@@ -134,7 +136,7 @@ export interface SidecarCodexApply {
   detail?: string;
 }
 export interface SidecarPatch {
-  webSearch?: { backend?: WebSearchBackend | null; anthropicInstance?: AnthropicInstanceId | null; model?: string; streamRoutedModelOutput?: boolean; enabled?: boolean };
+  webSearch?: { backend?: WebSearchBackend | null; anthropicInstance?: AnthropicInstanceId | null; model?: string; streamRoutedModelOutput?: boolean; useProviderSearch?: boolean; enabled?: boolean };
   vision?: {
     backend?: VisionBackend | null;
     anthropicInstance?: AnthropicInstanceId | null;
@@ -242,6 +244,7 @@ export function mergeSidecarSetting<B extends WebSearchBackend>(
     model?: string;
     reasoning?: VisionReasoning;
     streamRoutedModelOutput?: boolean;
+    useProviderSearch?: boolean;
     enabled?: boolean;
     maxDescriptionsPerTurn?: number;
     timeoutMs?: number;
@@ -256,6 +259,7 @@ export function mergeSidecarSetting<B extends WebSearchBackend>(
   if (update?.backend !== undefined && update.backend !== "anthropic") delete merged.anthropicInstance;
   if (update?.reasoning !== undefined) merged.reasoning = update.reasoning;
   if (update?.streamRoutedModelOutput !== undefined) merged.streamRoutedModelOutput = update.streamRoutedModelOutput;
+  if (update?.useProviderSearch !== undefined) merged.useProviderSearch = update.useProviderSearch;
   if (update?.enabled !== undefined) merged.enabled = update.enabled;
   if (update?.maxDescriptionsPerTurn !== undefined) merged.maxDescriptionsPerTurn = update.maxDescriptionsPerTurn;
   if (update?.timeoutMs !== undefined) merged.timeoutMs = update.timeoutMs;

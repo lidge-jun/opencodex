@@ -30,6 +30,18 @@ Además de ChatGPT y Claude, hay cuatro backends de búsqueda adicionales. Todos
 | `exa` | Exa Search API (resumen de resultados no LLM) | `webSearchSidecar.exaApiKey` | La clave es solo escritura a través de la administración API (nunca se hizo eco, se redactó desde los registros). No se aplica ningún modelo de sidecar. |
 | `routed` | Búsqueda alojada `web_search` en un proveedor compatible con Responses | La clave API del proveedor seleccionado | El modelo se indica como `proveedor/modelo`; el proveedor debe admitir la herramienta alojada. |
 
+En el selector de búsqueda, **Usar la búsqueda del modelo principal** deja la búsqueda en el
+proveedor del modelo de la conversación. **Desactivado** desactiva la búsqueda. La opción nativa
+no añade búsqueda a un modelo que no la admita. Si eliges otro modelo de búsqueda, opencodex usa
+ese proveedor para buscar mientras la conversación permanece en el modelo principal. Para modelos
+Responses con clave, esta sustitución requiere solicitudes en streaming; los proveedores principales
+con autenticación reenviada u OAuth aún no admiten esta ruta y devuelven un error explícito.
+Esta opción se elige explícitamente: sin configuración, las solicitudes traducidas conservan el
+valor predeterminado de OpenAI, y las solicitudes Responses nativas usan la búsqueda del proveedor
+salvo que se configure un puente. No todos los adaptadores traducen la herramienta de búsqueda de
+Codex a la búsqueda nativa del proveedor; esta opción no garantiza que una solicitud traducida
+reciba una herramienta de búsqueda.
+
 <a id="web-search-sidecar"></a>
 
 ## Sidecar de búsqueda web

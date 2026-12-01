@@ -144,7 +144,7 @@ export function shouldResolveOpenAiWebSearchSidecar(
   if (!parsed._webSearch || isPassthrough) return false;
   if (!toolChoiceToolPredicate(parsed.options.toolChoice)(buildWebSearchTool())) return false;
   const cfg = config.webSearchSidecar ?? {};
-  return cfg.enabled !== false && resolveSidecarBackend(cfg.backend) === "openai";
+  return cfg.enabled !== false && cfg.useProviderSearch !== true && resolveSidecarBackend(cfg.backend) === "openai";
 }
 
 /**
@@ -170,7 +170,7 @@ export function planWebSearch(
   if (!parsed._webSearch || isPassthrough) return undefined;
   if (!toolChoiceToolPredicate(parsed.options.toolChoice)(buildWebSearchTool())) return undefined;
   const cfg = config.webSearchSidecar ?? {};
-  if (cfg.enabled === false) return undefined;
+  if (cfg.enabled === false || cfg.useProviderSearch === true) return undefined;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const routedModelStallTimeoutMs = resolveRoutedModelStallTimeoutMs(cfg.routedModelStallTimeoutMs);
   // Only the HTTP loop waits for response headers under this deadline.

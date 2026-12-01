@@ -714,6 +714,7 @@ export const es = {
   "dash.webSearchSidecar": "Búsqueda en la web",
   "dash.webSearchSidecarHint": "Elige el backend y el modelo utilizado para la búsqueda web en los modelos enrutados.",
   "dash.webSearchOff": "Desactivado",
+  "dash.webSearchUseProvider": "Usar la búsqueda del modelo principal",
   "dash.webSearchCodexSync": "Guardado. La configuración de Codex no se reescribió; pulsa Sincronizar modelos para aplicar el cambio.",
   "dash.webSearchStream": "Transmitir respuestas en vivo",
   "dash.webSearchStreamHint": "Muestra en vivo el texto y el razonamiento del modelo principal hasta que decide llamar una herramienta. El resto del turno se almacena para interceptar la búsqueda. Parte del texto anterior a una búsqueda puede repetirse.",

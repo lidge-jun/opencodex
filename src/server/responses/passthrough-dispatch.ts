@@ -1,6 +1,7 @@
 import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
+import { applyRoutedPassthroughSearch, RoutedPassthroughSearchRefusal, type RoutedPassthroughSearch } from "../../web-search/passthrough-routed";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { markProxyError } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -294,6 +295,22 @@ export async function preparePassthroughExchange(
     applyFailoverSnapshot,
   } = transportState;
   const { refreshRequestToolAliases, notifyResponseComplete } = responseEffects;
+  // Only an explicit routed sidecar enables replay of its previously executed search cells.
+  if (config.webSearchSidecar?.enabled !== false && config.webSearchSidecar?.backend === "routed") {
+    parsed._restoreRoutedSearchHistory = true;
+  } else {
+    delete parsed._restoreRoutedSearchHistory;
+  }
+  const routedSearchPlans = new WeakMap<AdapterRequest, RoutedPassthroughSearch>();
+  const prepareRoutedSearch = (built: AdapterRequest): void => {
+    try {
+      const plan = applyRoutedPassthroughSearch(built, config, parsed, route, options.admission, options.nativeControl);
+      if (plan) routedSearchPlans.set(built, plan);
+    } catch (error) {
+      built.releaseBodyObservation?.();
+      throw error;
+    }
+  };
   const {
     remainingTransientSendBudget,
     noteTransientSends,
@@ -393,8 +410,10 @@ export async function preparePassthroughExchange(
         providerName: route.providerName,
         translatorBudget,
       });
+      prepareRoutedSearch(request);
     } catch (error) {
       releaseCodexAuthContextProbeLease(admissionState.authCtx);
+      if (error instanceof RoutedPassthroughSearchRefusal) return error.response;
       const refusal = passthroughBuildErrorResponse(error, route.codexAccountNamespace);
       if (refusal) return refusal;
       throw error;
@@ -1146,10 +1165,12 @@ export async function preparePassthroughExchange(
           providerName: route.providerName,
             translatorBudget,
           });
+          prepareRoutedSearch(request);
         }
         refreshRequestToolAliases(request);
         if (!replay) { recordAdapterReasoning(logCtx, request); recordAdapterTier(logCtx, request); }
       } catch (err) {
+        if (err instanceof RoutedPassthroughSearchRefusal) { upstream.abort(); return { failed: err.response }; }
         if (err instanceof CodexInstallationIdUnavailableError || err instanceof ContinuationReplayRequiredError) return { failed: transportFailureResponse(err) };
         upstream.abort();
         if (options.abortSignal?.aborted) return { failed: clientCancelledResponse() };
@@ -1320,6 +1341,7 @@ export async function preparePassthroughExchange(
           providerName: route.providerName,
           translatorBudget,
         });
+        prepareRoutedSearch(request);
         refreshRequestToolAliases(request);
         refreshUndeclaredToolGuard(request);
         const replayBodyRefusal = refuseOversizedOutboundBody(request);
@@ -1332,6 +1354,7 @@ export async function preparePassthroughExchange(
           }
         }, retryFrom);
       } catch (err) {
+        if (err instanceof RoutedPassthroughSearchRefusal) { upstream.abort(); return err.response; }
         return transportFailureResponse(err);
       } finally {
         request.releaseBodyObservation?.();
@@ -1421,8 +1444,10 @@ export async function preparePassthroughExchange(
           providerName: route.providerName,
           translatorBudget,
         });
+        prepareRoutedSearch(request);
         refreshRequestToolAliases(request);
       } catch (err) {
+        if (err instanceof RoutedPassthroughSearchRefusal) { upstream.abort(); return err.response; }
         if (err instanceof CodexInstallationIdUnavailableError || err instanceof ContinuationReplayRequiredError) return transportFailureResponse(err);
         upstream.abort();
         if (options.abortSignal?.aborted) return clientCancelledResponse();
@@ -1932,6 +1957,9 @@ export async function preparePassthroughExchange(
     providerExecutedCallTypes,
     get request(): Awaited<ReturnType<typeof transportState.adapter.buildRequest>> {
       return request;
+    },
+    get routedSearchPlan(): RoutedPassthroughSearch | undefined {
+      return routedSearchPlans.get(request);
     },
     set request(value: Awaited<ReturnType<typeof transportState.adapter.buildRequest>>) {
       request = value;
