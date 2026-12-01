@@ -600,13 +600,17 @@ async function runPackageManagerSelfUpdate(manager, child) {
     });
     child.unref();
     const deadline = Date.now() + UPDATE_RECOVERY_READY_MS;
+    let differentRecordedHost = false;
     while (Date.now() < deadline) {
       const current = readCurrentRuntimeTarget();
-      if (current.kind === "target" && current.target.port === bakePort
-        && probeProxyLiveness(bakePort, bakeHostname) === "live") return homePolicy.authorizeMutation("publish") ? true : "refused";
+      const target = current.kind === "target" && current.target.port === bakePort ? current.target : null;
+      differentRecordedHost = Boolean(target?.hostname && target.hostname.toLowerCase() !== bakeHostname.toLowerCase());
+      if (target && probeProxyLiveness(bakePort, bakeHostname) === "live") return homePolicy.authorizeMutation("publish") ? true : "refused";
       Atomics.wait(UPDATE_RECOVERY_SLEEP, 0, 0, UPDATE_RECOVERY_POLL_MS);
     }
-    console.error("opencodex: the recovery proxy did not publish a healthy runtime before the recovery deadline.");
+    console.error(differentRecordedHost
+      ? "opencodex: the runtime record names a different hostname for the requested port. The original endpoint did not confirm recovery. Check 'ocx status --json' before retrying."
+      : "opencodex: the recovery proxy did not publish a healthy runtime before the recovery deadline.");
     return false;
   }
 

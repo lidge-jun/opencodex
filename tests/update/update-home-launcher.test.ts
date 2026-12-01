@@ -148,29 +148,34 @@ test("Node normal and failure recovery share a home-guarded direct helper with o
 
 describe("Node detached recovery readiness", () => {
   const captured = { port: 12345, hostname: "127.0.0.23" };
-  const wrongPort = { ...captured, port: 12346 };
   const wrongHost = { ...captured, hostname: "127.0.0.24" };
+  const wrongPort = { ...wrongHost, port: 12346 };
   test.each([
-    { name: "different recorded port", record: wrongPort, live: wrongPort, probes: [], ready: false },
-    { name: "different recorded hostname", record: wrongHost, live: wrongHost, probes: [captured], ready: false },
-    { name: "captured target", record: captured, live: captured, probes: [captured], ready: true },
-    { name: "legacy record without hostname", record: { port: captured.port }, live: captured, probes: [captured], ready: true },
-  ])("checks the captured endpoint: $name", ({ record, live, probes, ready }) => {
+    { name: "different recorded port", records: [wrongPort], live: wrongPort, probes: [], warning: "timeout" },
+    { name: "different recorded hostname", records: [wrongHost], live: wrongHost, probes: [captured], warning: "hostname" },
+    { name: "captured endpoint still answers", records: [wrongHost], live: captured, probes: [captured], warning: null },
+    { name: "hostname changed back before timeout", records: [wrongHost, captured], live: wrongHost, probes: [captured, captured], warning: "timeout" },
+    { name: "captured target", records: [captured], live: captured, probes: [captured], warning: null },
+    { name: "legacy record without hostname", records: [{ port: captured.port }], live: captured, probes: [captured], warning: null },
+    { name: "legacy record at timeout", records: [{ port: captured.port, hostname: null }], live: wrongHost, probes: [captured], warning: "timeout" },
+  ])("checks the captured endpoint: $name", ({ records, live, probes, warning }) => {
     const run = extract("  function startProxyDirectly()", "  // #7043:", "startProxyDirectly()");
     const observed: typeof captured[] = [];
     const starts: string[][] = [];
+    const diagnostics: string[] = [];
     let now = 0;
     const result = run({
       homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), () => {}),
       reacquireUpdateLease() {}, readOwnership: () => ({ ownership: null }), ownershipIdentity: () => "same", initialOwnership: {},
       planUpdateRuntimeHandling, observeSupervision: () => false, postUpdateLauncherUsable: true,
       postUpdateLauncher: "/fixture/launcher", existsSync: () => true, mutationChildEnvironment: () => ({}),
-      console: { log() {}, warn() {}, error() {} }, process: { execPath: "/fixture/node" },
+      console: { log() {}, warn: (line: string) => diagnostics.push(line), error: (line: string) => diagnostics.push(line) },
+      process: { execPath: "/fixture/node" },
       bakePort: captured.port, bakeHostname: captured.hostname,
       spawn: (_bin: string, args: string[]) => { starts.push(args); return { on() {}, unref() {} }; },
       Date: { now: () => now }, Atomics: { wait: () => { now++; } },
-      UPDATE_RECOVERY_SLEEP: null, UPDATE_RECOVERY_POLL_MS: 1, UPDATE_RECOVERY_READY_MS: 1,
-      readCurrentRuntimeTarget: () => ({ kind: "target", target: { pid: 100, ...record } }),
+      UPDATE_RECOVERY_SLEEP: null, UPDATE_RECOVERY_POLL_MS: 1, UPDATE_RECOVERY_READY_MS: records.length,
+      readCurrentRuntimeTarget: () => ({ kind: "target", target: { pid: 100, ...records[now] } }),
       probeProxyLiveness: (port: number, hostname: string) => {
         observed.push({ port, hostname });
         return port === live.port && hostname === live.hostname ? "live" : "dead";
@@ -178,7 +183,19 @@ describe("Node detached recovery readiness", () => {
     });
     expect(starts).toEqual([["/fixture/launcher", "start", "--port", String(captured.port)]]);
     expect(observed).toEqual(probes);
-    expect(result).toBe(ready);
+    expect(result).toBe(warning === null);
+    const output = diagnostics.join("\n");
+    const hostChange = /different host(?:name)?|host(?:name)? (?:has )?(?:changed|differs)/i;
+    if (warning === "hostname") {
+      expect(output).toMatch(hostChange);
+      expect(output).toContain("ocx status --json");
+      expect(output).not.toContain("did not publish a healthy runtime");
+    } else if (warning === "timeout") {
+      expect(output).not.toMatch(hostChange);
+      expect(output).toContain("recovery deadline");
+    } else {
+      expect(diagnostics).toEqual([]);
+    }
   });
 });
 
