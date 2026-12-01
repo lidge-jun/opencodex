@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -15,6 +15,7 @@ let root: string | undefined
 let vite: ViteDevServer | undefined
 
 afterEach(async () => {
+  jest.useRealTimers()
   try {
     await vite?.close()
   } finally {
@@ -113,15 +114,19 @@ describe('Vite imported CSS atomic saves', () => {
     server.watcher.unwatch(imported)
 
     await atomicReplace(imported, 'blue')
+    // Filesystem work between the renames must not use up the first settle window.
+    jest.useFakeTimers()
     replayDirectoryEvent(server, imported)
-    await delay(SETTLE_MS * 0.6)
+    jest.advanceTimersByTime(SETTLE_MS * 0.6)
     await atomicReplace(imported, 'green')
     replayDirectoryEvent(server, imported)
-    await delay(SETTLE_MS * 0.6)
+    jest.advanceTimersByTime(SETTLE_MS * 0.6)
+    expect(changes).toEqual([])
     server.watcher.emit('change', imported)
-    await waitForCss(get, 'green')
-    await delay(SETTLED_MS)
+    jest.advanceTimersByTime(SETTLE_MS)
     expect(changes).toEqual([imported])
+    jest.useRealTimers()
+    await waitForCss(get, 'green')
   })
 
   test.each([
