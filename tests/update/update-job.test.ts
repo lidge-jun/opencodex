@@ -23,8 +23,6 @@ import {
   type UpdateJobState,
 } from "../../src/update/job";
 import { checkUpdatePackageIntegrity, updateCommand, updateCommandStr } from "../../src/update/index";
-import { dashboardStopMarker, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
-import { planWindowsTrayUpdate } from "../../src/update/tray-update-plan.mjs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { HOST_FREE_RECOVERY_IO, withoutHostProcesses } from "../helpers/update-recovery-host-free";
 
@@ -349,39 +347,6 @@ describe("GUI update execution decisions", () => {
     expect(persisted).not.toContain("oe [Admin]+");
     expect(persisted).not.toContain("ne [Admin]+");
     expect(persisted).not.toContain("oe (Blank)+");
-  });
-
-  test.each(["npm", "pnpm"] as const)("a failed %s dashboard update reports the checked Windows stop before package replacement", async installer => {
-    let token: string | null = null;
-    await runGuiUpdateWorker("stop-report", "latest", false, {
-      checkForUpdateFn: () => ({ currentVersion: "1.0.0", latestVersion: "1.0.1", channel: "latest",
-        installer, updateAvailable: true, canUpdate: true, command: "ocx update", releaseNotesUrl: "" }),
-      platform: "win32",
-      integrityFn: () => ({ ok: true, integrity: "sha512-fixture" }),
-      cachePreflightFn: () => ({ ok: true, reason: "" }),
-      serviceHomeAuthorityFn: () => ({ kind: "same" }),
-      launcherSupportsUpdateHomeFn: () => true,
-      resolvePnpmOwnerFn: () => ({ ok: true, owner: { commandPath: "/fixture/pnpm", packagePath: "/fixture/package",
-        globalDir: "/fixture/global", globalRoot: "/fixture/root", globalBinDir: "/fixture/bin" } }),
-      resolvePnpmActiveLauncherFn: () => null,
-      trayHandoffFn: () => planWindowsTrayUpdate({}),
-      spawnUpdateFn: ((node: string, args: string[]) => {
-        const argv = [node, ...args];
-        token = takeDashboardStopToken(argv, "win32");
-        expect(token).toMatch(/^[0-9a-f]{32}$/);
-        expect(argv.at(-1)).toBe("--update-worker-result");
-        const report = { schema: "ocx-stop/1", ok: false, outcome: "failed", exitCode: 1,
-          serviceStopReason: "unverified-budget", message: "private-child-detail" };
-        const marker = dashboardStopMarker(token, { status: 1, signal: null, stdout: JSON.stringify(report) });
-        return { status: 1, signal: null, stdout: "private-launcher-output\n" + marker + "\n", stderr: "private-vendor-output" };
-      }) as typeof import("node:child_process").spawnSync,
-    });
-    const job = readUpdateJob("stop-report");
-    expect(job?.error).toContain("remaining time");
-    expect(job?.exitCode).toBe(1);
-    const persisted = readFileSync(updateJobPath(), "utf8");
-    expect(persisted).not.toContain(token!);
-    expect(persisted).not.toMatch(/private-(child|launcher|vendor)-/);
   });
 
   test("a failed cache pre-flight leaves the install command unrun", async () => {

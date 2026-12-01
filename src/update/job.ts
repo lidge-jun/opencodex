@@ -41,9 +41,9 @@ import {
   resolveCurrentPnpmGlobalOwner,
   resolvePnpmActiveLauncher,
 } from "./index";
-import type { UpdateCheckDeps } from "./check-types";
+import type { UpdateCheckDeps, UpdateCheckResult } from "./check-types";
 import { managedReleaseDirectory } from "./managed-release";
-export type { UpdateCheckDeps } from "./check-types";
+export type { UpdateCheckDeps, UpdateCheckResult } from "./check-types";
 import type { PnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { isNewer } from "./notify";
 import { isRealBunBinary } from "../lib/bun-binary-validator.mjs";
@@ -81,18 +81,6 @@ export const UPDATE_JOB_LEGACY_STALE_MS = 10 * 60_000;
 export const RESTART_PORT_RECLAIM_MS = 30_000;
 
 export type UpdateJobStatus = "running" | "restarting" | "succeeded" | "failed";
-
-export interface UpdateCheckResult {
-  currentVersion: string;
-  latestVersion: string | null;
-  channel: Channel;
-  installer: Installer;
-  updateAvailable: boolean;
-  canUpdate: boolean;
-  command: string;
-  releaseNotesUrl: string;
-  reason?: string;
-}
 
 export interface UpdateJobState {
   id: string;
