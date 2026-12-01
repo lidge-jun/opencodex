@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { AdapterEvent, OcxParsedRequest } from "../../src/types";
 import { createAnthropicThinkingRecovery, isAnthropicThinkingSignatureBindingRejectionMessage } from "../../src/server/responses/anthropic-thinking-recovery";
 import { clearReasoningReplayCacheForTests, reasoningReplayOpaqueBlobRejectionMemoized } from "../../src/responses/reasoning-replay-cache";
-import { hasUpstreamReplayRefusal, markResponseNonReplayable } from "../../src/lib/upstream-retry";
+import { hasUpstreamReplayRefusal, markResponseNonReplayable, REPLAY_REFUSAL_MESSAGE } from "../../src/lib/upstream-retry";
 
 const MESSAGE = "Invalid `signature` in `thinking` block. The block is bound to a different conversation.";
 const rejection: AdapterEvent = { type: "error", status: 400, message: MESSAGE };
@@ -50,7 +50,12 @@ test.each(["directive", "code"] as const)("replay veto: thinking recovery honors
   const { recovery, guard } = fixture();
   const event: AdapterEvent = { ...rejection, ...(kind === "directive" ? { retryable: false } : { code: "upstream_response_refused" }) };
   let retries = 0;
-  expect(await collect(recovery.wrap(stream([event]), () => { retries++; return stream(success); }, () => "anthropic"))).toEqual([event]);
+  const output = await collect(recovery.wrap(stream([event]), () => { retries++; return stream(success); }, () => "anthropic"));
+  const expected = kind === "directive" ? event : {
+    type: "error", status: 429, code: "upstream_response_refused",
+    errorType: "upstream_error", message: REPLAY_REFUSAL_MESSAGE, retryable: false,
+  };
+  expect(output).toEqual([expected]);
   expect(retries).toBe(0);
   expect(guard.attempted).toBe(false);
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { REPLAY_REFUSAL_MESSAGE } from "../../src/lib/upstream-retry";
 import {
   EMPTY_COMPLETION_MAX_BUFFERED_BYTES,
   EMPTY_COMPLETION_MAX_BUFFERED_EVENTS,
@@ -319,7 +320,10 @@ describe("empty-completion guard hardening", () => {
       },
     }));
     expect(continuations).toBe(0);
-    expect(events).toEqual([error]);
+    const expected = "code" in veto ? {
+      ...error, status: 429, errorType: "upstream_error", message: REPLAY_REFUSAL_MESSAGE, retryable: false,
+    } : error;
+    expect(events).toEqual([expected]);
   });
 
   test("a replay-safe error that repeats surfaces its own message after one retry", async () => {
