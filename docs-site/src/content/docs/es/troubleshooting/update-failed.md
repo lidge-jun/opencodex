@@ -121,8 +121,9 @@ Las actualizaciones iniciadas desde el panel siguen el mismo orden. Si solo el i
 <a id="if-the-proxy-answers-503-after-a-manual-install"></a>
 
 En Windows, si el actualizador de npm indica que no inició un segundo proxy, consulta
-`ocx service status --json`. Ya respondía un proxy en el puerto original o no se pudo
-comprobar ese puerto. Sigue sin confirmarse si el servicio supervisa el proxy.
+`ocx service status --json`. El mensaje indica si en el puerto original responde OpenCodex
+u otro servicio HTTP, o si no se pudo comprobar. Sigue sin confirmarse si el servicio
+supervisa el proxy.
 
 ## Si el proxy responde 503 después de una instalación manual
 

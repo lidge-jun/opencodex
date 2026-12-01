@@ -128,9 +128,9 @@ başarılıysa yeni sürüm yanıtlıyor olsa bile pano aynı uyarıyla başarı
 gösterir. Aynı onarım komutu bunu giderir.
 
 Windows'ta npm güncelleyicisi ikinci bir proxy başlatılmadığını bildirirse
-`ocx service status --json` komutuyla durumu kontrol edin. İlk bağlantı noktasında bir
-proxy zaten yanıt veriyordur veya bağlantı noktası kontrol edilememiştir. Hizmetin
-proxy'yi denetleyip denetlemediği henüz doğrulanmamıştır.
+`ocx service status --json` komutuyla durumu kontrol edin. İleti, ilk bağlantı noktasında
+OpenCodex'in mi yoksa başka bir HTTP hizmetinin mi yanıt verdiğini veya bağlantı noktasının
+kontrol edilemediğini belirtir. Hizmetin proxy'yi denetleyip denetlemediği henüz doğrulanmamıştır.
 
 ## Elle kurulumdan sonra proxy 503 döndürüyorsa
 

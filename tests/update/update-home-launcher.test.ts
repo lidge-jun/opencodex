@@ -1,5 +1,5 @@
 import { updateSourceFunction } from "../helpers/update-source-body";
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createTempHome } from "../helpers/temp-home";
 import { dirname, join } from "node:path";
@@ -144,6 +144,42 @@ test("Node normal and failure recovery share a home-guarded direct helper with o
       expect(events.includes("spawn")).toBe(!changed);
     }
   }
+});
+
+describe("Node detached recovery readiness", () => {
+  const captured = { port: 12345, hostname: "127.0.0.23" };
+  const wrongPort = { ...captured, port: 12346 };
+  const wrongHost = { ...captured, hostname: "127.0.0.24" };
+  test.each([
+    { name: "different recorded port", record: wrongPort, live: wrongPort, probes: [], ready: false },
+    { name: "different recorded hostname", record: wrongHost, live: wrongHost, probes: [captured], ready: false },
+    { name: "captured target", record: captured, live: captured, probes: [captured], ready: true },
+    { name: "legacy record without hostname", record: { port: captured.port }, live: captured, probes: [captured], ready: true },
+  ])("checks the captured endpoint: $name", ({ record, live, probes, ready }) => {
+    const run = extract("  function startProxyDirectly()", "  // #7043:", "startProxyDirectly()");
+    const observed: typeof captured[] = [];
+    const starts: string[][] = [];
+    let now = 0;
+    const result = run({
+      homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), () => {}),
+      reacquireUpdateLease() {}, readOwnership: () => ({ ownership: null }), ownershipIdentity: () => "same", initialOwnership: {},
+      planUpdateRuntimeHandling, observeSupervision: () => false, postUpdateLauncherUsable: true,
+      postUpdateLauncher: "/fixture/launcher", existsSync: () => true, mutationChildEnvironment: () => ({}),
+      console: { log() {}, warn() {}, error() {} }, process: { execPath: "/fixture/node" },
+      bakePort: captured.port, bakeHostname: captured.hostname,
+      spawn: (_bin: string, args: string[]) => { starts.push(args); return { on() {}, unref() {} }; },
+      Date: { now: () => now }, Atomics: { wait: () => { now++; } },
+      UPDATE_RECOVERY_SLEEP: null, UPDATE_RECOVERY_POLL_MS: 1, UPDATE_RECOVERY_READY_MS: 1,
+      readCurrentRuntimeTarget: () => ({ kind: "target", target: { pid: 100, ...record } }),
+      probeProxyLiveness: (port: number, hostname: string) => {
+        observed.push({ port, hostname });
+        return port === live.port && hostname === live.hostname ? "live" : "dead";
+      },
+    });
+    expect(starts).toEqual([["/fixture/launcher", "start", "--port", String(captured.port)]]);
+    expect(observed).toEqual(probes);
+    expect(result).toBe(ready);
+  });
 });
 
 test("Node shared refresh skips every global service action for stable foreign/absence and refuses change", () => {
