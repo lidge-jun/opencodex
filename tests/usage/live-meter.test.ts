@@ -51,6 +51,10 @@ describe("live meter speed", () => {
     const attempt = { ordinal: 1, provider: "p", model: "fixture", adapter: "a", status: 200, durationMs: 1, sendCount: 1, recoveryKinds: [], usageStatus: "reported" };
     expect(liveMeterFromEntry(row({ attempts: [attempt, { ...attempt, ordinal: 2 }] } as Partial<RequestLogEntry>), null).speed)
       .toEqual({ value: null, reason: "multiple_attempts" });
+    expect(liveMeterFromEntry(row({ attempts: [{ ...attempt, sendCount: 2 }] } as Partial<RequestLogEntry>), null).speed)
+      .toEqual({ value: null, reason: "multiple_attempts" });
+    expect(liveMeterFromEntry(row({ attemptNormalizationDropped: true, attempts: [attempt] } as Partial<RequestLogEntry>), null).speed)
+      .toEqual({ value: null, reason: "multiple_attempts" });
     expect(liveMeterFromEntry(row({ attempts: [attempt] } as Partial<RequestLogEntry>), null).speed).toEqual({ value: 100, reason: null });
   });
 });
@@ -91,6 +95,10 @@ describe("live meter cache and context", () => {
     }), 64_000);
     expect(m.context).toEqual({ usedTokens: null, limitTokens: 64_000, percent: null, reason: "multiple_attempts" });
     expect(m.outputTokens).toBe(100);
+    expect(liveMeterFromEntry(row({ attempts: [{ ...attempt, status: 200, sendCount: 2, recoveryKinds: [] }] }), 64_000).context)
+      .toEqual({ usedTokens: null, limitTokens: 64_000, percent: null, reason: "multiple_attempts" });
+    expect(liveMeterFromEntry(row({ attemptNormalizationDropped: true, attempts: [{ ...attempt, status: 200, recoveryKinds: [] }] }), 64_000).context)
+      .toEqual({ usedTokens: null, limitTokens: 64_000, percent: null, reason: "multiple_attempts" });
   });
   test("a failed or subsecond request can still report measured cache and context", () => {
     const usage = { inputTokens: 1000, outputTokens: 600, cacheReadInputTokens: 500 };

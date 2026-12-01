@@ -62,11 +62,13 @@ describe("route rows and groups", () => {
 
   test("parseRouteRows drops malformed rows, sorts newest first, keeps valid attempts", () => {
     const rows = parseRouteRows({ logs: [
-      { ...base, timestamp: 1, requestId: "a" }, { nope: true }, null,
-      { ...base, timestamp: 5, requestId: "b", attempts: [{ provider: "p", model: "m", status: 200 }, "x"] },
+      { ...base, timestamp: 1, requestId: "a", requestedModel: {} }, { nope: true }, null,
+      { ...base, timestamp: 5, requestId: "b", requestedModel: "custom/model", attempts: [{ provider: "p", model: "m", status: 200 }, "x"] },
     ] });
     expect(rows.map(r => r.requestId)).toEqual(["b", "a"]);
     expect(rows[0]!.attempts).toHaveLength(1);
+    expect(requestedOf(rows[0]!)).toBe("custom/model");
+    expect(requestedOf(rows[1]!)).toBe("m");
   });
 
   test("incomplete or invalid cost metrics are unavailable, but a measured zero is retained", () => {

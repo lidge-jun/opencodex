@@ -8,6 +8,8 @@
  * filter narrows the rows but is never echoed, and neither is any stored conversation digest.
  */
 import { readCatalog, readCodexCatalogPath } from "../codex/catalog";
+import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
+import { routedSlug } from "../providers/slug-codec";
 import { liveMeterFromEntry, selectLiveMeterEntries, type LiveMeter, type MeterClientFamily } from "../usage/live-meter";
 import {
   corsHeaders, isAllowedRequestOrigin, isApiAuthRequired, isLoopbackRequestHost, resolveApiAuth, withCors,
@@ -57,6 +59,54 @@ export function catalogContextLimit(model: string, catalogPath: string = readCod
 
 export function resetLiveMeterCatalogCacheForTests(): void { catalogCache = null; }
 
+const isNativeCatalogProvider = (provider?: string): boolean =>
+  !provider || provider === "native" || provider === OPENAI_CODEX_PROVIDER_ID;
+
+function candidatesForRoute(provider: string | undefined, model: string | undefined, alias?: string): string[] {
+  const out: string[] = [];
+  if (isNativeCatalogProvider(provider)) {
+    if (alias) out.push(alias);
+    if (model) out.push(model);
+    return out;
+  }
+  if (alias) {
+    out.push(alias);
+    if (provider && alias.startsWith(`${provider}/`)) {
+      out.push(routedSlug(provider, alias.slice(provider.length + 1)));
+    }
+  }
+  if (model && provider) {
+    if (model.startsWith(`${provider}/`)) {
+      out.push(routedSlug(provider, model.slice(provider.length + 1)), model);
+    } else {
+      out.push(routedSlug(provider, model));
+      if (model.includes("/")) out.push(`${provider}/${model}`);
+    }
+  }
+  return out;
+}
+
+/** Ordered catalog slug candidates for a request row without matching routed models against bare native ids. */
+export function catalogLimitCandidates(
+  entry: Pick<RequestLogEntry, "provider" | "model" | "requestedAlias" | "attempts">,
+): string[] {
+  const raw = entry.provider === "combo"
+    ? [
+      ...(entry.model ? [entry.model] : []),
+      ...(entry.attempts?.at(-1) ? candidatesForRoute(entry.attempts.at(-1)!.provider, entry.attempts.at(-1)!.model) : []),
+    ]
+    : candidatesForRoute(entry.provider, entry.model, entry.requestedAlias);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of raw) {
+    if (candidate && !seen.has(candidate)) {
+      seen.add(candidate);
+      out.push(candidate);
+    }
+  }
+  return out;
+}
+
 export type LiveMeterResult = { status: 200; body: LiveMeterBody } | { status: 400; code: string; message: string };
 
 /**
@@ -85,7 +135,16 @@ export function buildLiveMeter(params: URLSearchParams, deps: LiveMeterDeps = {}
     (deps.entries ?? getRequestLogEntries)(),
     conversation === null ? visible : entry => visible(entry) && matchesLogConversationId(entry.conversationId, conversation),
   );
-  const project = (entry: RequestLogEntry): LiveMeter => liveMeterFromEntry(entry, entry.model ? limitOf(entry.model) : null);
+  const limitForEntry = (entry: RequestLogEntry): number | null => {
+    for (const slug of catalogLimitCandidates(entry)) {
+      const limit = limitOf(slug);
+      if (limit !== null && Number.isFinite(limit) && limit > 0) return limit;
+    }
+    return typeof entry.contextWindow === "number" && Number.isFinite(entry.contextWindow) && entry.contextWindow > 0
+      ? entry.contextWindow
+      : null;
+  };
+  const project = (entry: RequestLogEntry): LiveMeter => liveMeterFromEntry(entry, limitForEntry(entry));
   const byClient: LiveMeterBody["byClient"] = {};
   for (const family of FAMILIES) {
     const entry = selection.byFamily[family];

@@ -80,6 +80,12 @@ export function routeLiveTimingField(logCtx: RouteLiveTimingContext, start: numb
 /** The client body's context-window breakdown, set once at the inbound entry (context-breakdown.ts). */
 export interface ContextBreakdownContext {
   contextBreakdown?: ContextBreakdownV1;
+  /** Effective context window from the resolved route, overriding adapter/vendor fallback when present. */
+  contextWindow?: number;
+}
+
+export function positiveContextWindow(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 export interface ContextBreakdownEntryField {
@@ -99,10 +105,11 @@ export function contextBreakdownField(
 ): ContextBreakdownEntryField {
   const contextBreakdown = logCtx.contextBreakdown;
   if (!contextBreakdown) return {};
-  // The adapter-specific window wins; otherwise the bundled vendor table names most hosted models.
-  const contextWindow = served
-    ? windowOf(served.adapter, served.model) ?? (served.model ? vendorContextWindow(served.model) : undefined)
-    : undefined;
+  // An explicit route/model context window wins; otherwise adapter-specific then bundled vendor table.
+  const contextWindow = positiveContextWindow(logCtx.contextWindow)
+    ?? (served
+      ? windowOf(served.adapter, served.model) ?? (served.model ? vendorContextWindow(served.model) : undefined)
+      : undefined);
   return {
     contextBreakdown,
     ...(contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),

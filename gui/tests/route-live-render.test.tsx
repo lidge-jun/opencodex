@@ -187,6 +187,60 @@ test("a failed refresh remains visible after a successful empty response", async
   }
 });
 
+test("estimated usage keeps the Estimated badge even when inputTokens is positive", () => {
+  const est = withContext({
+    usageStatus: "estimated",
+    usage: { inputTokens: 10_000, outputTokens: 0 },
+    attempts: [failover.attempts![0], { ...failover.attempts![1], usage: { inputTokens: 10_000 } }],
+  } as Partial<RouteRow>);
+  const doc = render(<ContextCard row={est} />);
+  expect(doc.querySelector(".rl-ctx-badge")?.textContent).toBe("估算");
+  expect(doc.querySelector("h4")?.textContent).toContain("1000");
+});
+
+test("RouteLive fetches account display names for attempt-only providers without an accountRoster", async () => {
+  const win = new Window();
+  const apiBase = "http://route-live-attempts.test";
+  const fetched: string[] = [];
+  const rowNoRoster = {
+    ...failover,
+    provider: "combo",
+    accountRoster: undefined,
+    attempts: [{ provider: "xai", model: "grok-4", status: 200, accountLogLabel: "oxai111" }],
+  };
+  const globals = {
+    window: win, document: win.document, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.includes("/api/logs")) return Response.json({ logs: [rowNoRoster] });
+      if (url.includes("/api/oauth/accounts?provider=xai")) {
+        return Response.json({ accounts: [{ logLabel: "oxai111", accountLabel: "Grok Work" }] });
+      }
+      return Response.json({ accounts: [] });
+    },
+  };
+  const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.body);
+  try {
+    await act(async () => root.render(
+      <I18nContext.Provider value={{ locale: "en", setLocale() {}, t: translator("en") }}><RouteLive apiBase={apiBase} active /></I18nContext.Provider>,
+    ));
+    expect(fetched.some(u => u.includes("/api/oauth/accounts?provider=xai"))).toBe(true);
+    expect(document.body.textContent).toContain("Grok Work");
+  } finally {
+    await act(async () => root.unmount());
+    clearClientResourceStoresForTests();
+    win.close();
+    for (const [key, descriptor] of Object.entries(previous)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
 test.each(LOCALES)("every reason key the registry points at has copy in $code", ({ code }) => {
   for (const group of Object.values(ROUTE_REASONS)) {
     for (const key of Object.values(group)) expect(DICTS[code][key]?.length).toBeGreaterThan(0);

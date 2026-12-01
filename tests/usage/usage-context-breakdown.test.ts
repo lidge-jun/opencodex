@@ -7,6 +7,7 @@ import {
   observeContextBreakdown,
   resetLiveRoutingObservedForTests,
 } from "../../src/server/context-breakdown";
+import { userSays } from "../../src/server/context-breakdown-classify";
 
 /** ASCII only, so a string of n characters is exactly ceil(n / 4) tokens. */
 const tok = (s: string): number => Math.ceil(s.length / 4);
@@ -144,6 +145,27 @@ describe("OpenAI Responses (Codex-style)", () => {
     const b = measureContextBreakdown({ instructions: `${lead}\n${file}`, input: "hi" }, "responses")!;
     expect(b.parts.memory).toBe(tok(file));
     expect(b.parts.system).toBe(tok(`${lead}\n`));
+  });
+
+  test("agent_message items count file-backed images as files and keep text as chat", () => {
+    const b = measureContextBreakdown({
+      input: [
+        { type: "agent_message", author: "sub", content: [{ type: "input_image", file_id: "file_1" }, { type: "input_text", text: "report text" }] },
+        { type: "message", role: "user", content: [{ type: "input_text", text: "ordinary user message" }] },
+      ],
+    }, "responses")!;
+    expect(b.parts.files).toBe(1600);
+    expect(b.turns).toEqual([tok("report text"), tok("ordinary user message")]);
+    expect(b.parts.chat).toBe(tok("report text") + tok("ordinary user message"));
+  });
+
+  test("unclosed system-reminder tags scan linearly without backtracking stalls", () => {
+    const started = performance.now();
+    expect(userSays(`${"<system-reminder>".repeat(5000)} hello`)).toBe(false);
+    expect(userSays(`${"<system-reminder attr ".repeat(5000)}`)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(userSays('<system-reminder id="1">ignored</system-reminder> real prompt')).toBe(true);
+    expect(userSays("prefix <system-reminder-extra> not a reminder")).toBe(true);
   });
 });
 

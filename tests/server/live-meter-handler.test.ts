@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildLiveMeter, catalogContextLimit, handleLiveMeterData, liveMeterPreflight, resetLiveMeterCatalogCacheForTests } from "../../src/server/live-meter-handler";
+import { buildLiveMeter, catalogContextLimit, catalogLimitCandidates, handleLiveMeterData, liveMeterPreflight, resetLiveMeterCatalogCacheForTests } from "../../src/server/live-meter-handler";
 import { isLiveRoutingRecentlyObserved, resetLiveRoutingObservedForTests } from "../../src/server/context-breakdown";
 import { isAllowedRequestOrigin } from "../../src/server/auth-cors";
 import { normalizeLogConversationId } from "../../src/server/request-log-conversation";
@@ -87,6 +87,7 @@ describe("catalog context limit", () => {
     const catalog = (window: number) => JSON.stringify({ models: [
       { slug: "gpt-6-astra", context_window: window, max_context_window: 872000 },
       { slug: "google-vertex/gemini-4-argon", context_window: 1000000 },
+      { slug: "openrouter/anthropic-claude-opus-4", context_window: 200000 },
       { slug: "no-window" },
     ] });
     writeFileSync(path, catalog(872000));
@@ -94,6 +95,36 @@ describe("catalog context limit", () => {
     expect(catalogContextLimit("google-vertex/gemini-4-argon", path)).toBe(1000000);
     expect(catalogContextLimit("no-window", path)).toBeNull();
     expect(catalogContextLimit("missing", path)).toBeNull();
+
+    const limits = (m: string) => catalogContextLimit(m, path);
+    const routed = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({ provider: "google-vertex", model: "gemini-4-argon", usage: { inputTokens: 100_000, outputTokens: 100 } })],
+      contextLimit: limits,
+    });
+    expect(routed.status === 200 && routed.body.latest?.context).toEqual({
+      usedTokens: 100_100, limitTokens: 1_000_000, percent: 10.01, reason: null,
+    });
+    const namespaced = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({ provider: "openrouter", model: "anthropic/claude-opus-4", usage: { inputTokens: 50_000, outputTokens: 0 } })],
+      contextLimit: limits,
+    });
+    expect(namespaced.status === 200 && namespaced.body.latest?.context.limitTokens).toBe(200_000);
+    // Routed bare id must not borrow an unrelated native model's window.
+    const uncataloguedRouted = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({ provider: "relay", model: "gpt-6-astra" })],
+      contextLimit: limits,
+    });
+    expect(uncataloguedRouted.status === 200 && uncataloguedRouted.body.latest?.context).toMatchObject({
+      limitTokens: null, reason: "limit_unknown",
+    });
+    expect(catalogLimitCandidates({ provider: "openai", model: "gpt-6-astra" })).toEqual(["gpt-6-astra"]);
+    expect(catalogLimitCandidates({ provider: "native", model: "gpt-6-astra" })).toEqual(["gpt-6-astra"]);
+    expect(catalogLimitCandidates({
+      provider: "combo",
+      model: "combo/fast",
+      attempts: [{ ordinal: 1, provider: "google-vertex", model: "gemini-4-argon", adapter: "google", status: 200, durationMs: 1, sendCount: 1, recoveryKinds: [], usageStatus: "reported" }],
+    })).toEqual(["combo/fast", "google-vertex/gemini-4-argon"]);
+
     writeFileSync(path, catalog(400000));
     const later = new Date(Date.now() + 5000);
     utimesSync(path, later, later);

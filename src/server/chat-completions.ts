@@ -328,6 +328,11 @@ async function handleChatCompletionsWithBudget(
     }
     logCtx.model = route.modelId;
     logCtx.providerAdapter = route.provider.adapter;
+    if (typeof route.staticPolicy.model.contextWindow === "number"
+      && Number.isFinite(route.staticPolicy.model.contextWindow)
+      && route.staticPolicy.model.contextWindow > 0) {
+      logCtx.contextWindow = route.staticPolicy.model.contextWindow;
+    }
     logCtx.requestedModel = requestedModel;
     if (route.routeReason === "model-alias" || route.modelId !== requestedModel && requestedModel.includes("/")) logCtx.requestedAlias = requestedModel;
     logCtx.provider = route.providerName;

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   calibrateContext, contextHealth, type ContextBreakdown,
 } from "../src/pages/route-live/context-tiles";
-import { cacheHitPercent, cacheMeterOf, contextInputTokens, parseRouteRows, type RouteRow } from "../src/pages/route-live/route-rows";
+import { cacheHitPercent, cacheMeterOf, contextInputTokens, countedInputTokens, parseRouteRows, type RouteRow } from "../src/pages/route-live/route-rows";
 
 const breakdown = (over: Partial<ContextBreakdown> = {}): ContextBreakdown => ({
   v: 1,
@@ -44,15 +44,34 @@ describe("context calibration", () => {
 });
 
 describe("cache meter and parsing", () => {
-  const row = (usage: RouteRow["usage"]) => ({ timestamp: 1, model: "m", provider: "anthropic", status: 200, durationMs: 5, usage }) as RouteRow;
+  const row = (usage: RouteRow["usage"], extra: Partial<RouteRow> = {}) => ({
+    timestamp: 1, model: "m", provider: "anthropic", status: 200, durationMs: 5, usage, ...extra,
+  }) as RouteRow;
 
   test("an unreported cache is unknown, a reported zero is a real 0%", () => {
     expect(cacheMeterOf(row({ inputTokens: 1000, outputTokens: 10 }))).toBeUndefined();
     expect(cacheHitPercent(row({ inputTokens: 1000, outputTokens: 10 }))).toBeUndefined();
     expect(cacheMeterOf(row(undefined))).toBeUndefined();
-    expect(cacheMeterOf(row({ inputTokens: 1000, outputTokens: 10, cacheReadInputTokens: 0 }))).toEqual({ read: 0, total: 1000 });
-    expect(cacheMeterOf(row({ inputTokens: 1000, outputTokens: 10, cacheReadInputTokens: 250 }))).toEqual({ read: 250, total: 1000 });
+    expect(cacheMeterOf(row({ inputTokens: 1000, outputTokens: 10, cacheReadInputTokens: 0 }, { cacheProvenance: "observed" }))).toEqual({ read: 0, total: 1000 });
+    expect(cacheMeterOf(row({ inputTokens: 1000, outputTokens: 10, cacheReadInputTokens: 0 }, { cacheProvenance: "synthesized" }))).toBeUndefined();
+    expect(cacheHitPercent(row({ inputTokens: 1000, outputTokens: 10, cachedInputTokens: 0 }, { cacheProvenance: "unknown" }))).toBeUndefined();
+    expect(cacheMeterOf(row({ inputTokens: 1000, outputTokens: 10, cacheReadInputTokens: 250 }, { cacheProvenance: "observed" }))).toEqual({ read: 250, total: 1000 });
     expect(cacheHitPercent(row({ inputTokens: 1000, outputTokens: 10, cacheReadInputTokens: 250 }))).toBe(25);
+  });
+
+  test("estimated or unsupported usage never enters calibration or cache hit", () => {
+    const u = { inputTokens: 10_000, outputTokens: 10, cacheReadInputTokens: 0 };
+    expect(countedInputTokens(row(u, { usageStatus: "estimated" }))).toBeUndefined();
+    expect(countedInputTokens(row({ ...u, estimated: true }))).toBeUndefined();
+    expect(countedInputTokens(row(u, { usageStatus: "unsupported" }))).toBeUndefined();
+    expect(cacheMeterOf(row(u, { usageStatus: "estimated", cacheProvenance: "observed" }))).toBeUndefined();
+    expect(contextInputTokens({
+      ...row(u),
+      attempts: [
+        { provider: "p", model: "m", status: 429, usage: { inputTokens: 40_000 } },
+        { provider: "p", model: "m", status: 200, usageStatus: "estimated", usage: { inputTokens: 10_000, estimated: true } },
+      ],
+    })).toBeUndefined();
   });
 
   test("a retried row sizes its context from the serving attempt, not the summed usage", () => {

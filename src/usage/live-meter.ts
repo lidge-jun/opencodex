@@ -41,6 +41,12 @@ export function isConversationMeterRow(entry: Pick<RequestLogEntry, "model">): b
 const count = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 
+function hasMultiplePhysicalSends(entry: RequestLogEntry): boolean {
+  return (entry.attempts?.length ?? 0) > 1
+    || entry.attemptNormalizationDropped === true
+    || (entry.attempts?.some(attempt => attempt.sendCount > 1) ?? false);
+}
+
 function speed(entry: RequestLogEntry): LiveMeter["speed"] {
   const none = (reason: MeterSpeedReason) => ({ value: null, reason });
   if (entry.closeReason === "client_cancel" || entry.status === 499) return none("request_aborted");
@@ -53,7 +59,7 @@ function speed(entry: RequestLogEntry): LiveMeter["speed"] {
   if (!(Number.isFinite(tokens) && tokens > 0)) return none("output_missing");
   // A retried row sums output over every attempt, but its generation window is one span from the
   // first attempt's first event to the last attempt's last delta, gaps between attempts included.
-  if ((entry.attempts?.length ?? 0) > 1) return none("multiple_attempts");
+  if (hasMultiplePhysicalSends(entry)) return none("multiple_attempts");
   const start = entry.genStartMs;
   const end = entry.lastOutputMs;
   if (!(typeof start === "number" && Number.isFinite(start) && start >= 0 && typeof end === "number" && Number.isFinite(end))) {
@@ -85,7 +91,7 @@ export function liveMeterFromEntry(entry: RequestLogEntry, contextLimitTokens: n
   const cacheKnown = readTokens !== null && inputTokens !== null && inputTokens > 0
     && cacheObserved && readTokens <= inputTokens;
   // Aggregate usage across attempts describes spend, not a single model window.
-  const multipleAttempts = (entry.attempts?.length ?? 0) > 1;
+  const multipleAttempts = hasMultiplePhysicalSends(entry);
   const used = multipleAttempts ? null : count(usage?.contextTotalTokens)
     ?? (inputTokens !== null && outputTokens !== null ? inputTokens + outputTokens : null);
   const limit = contextLimitTokens !== null && Number.isFinite(contextLimitTokens) && contextLimitTokens > 0

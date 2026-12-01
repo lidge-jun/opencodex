@@ -116,7 +116,10 @@ export default function RouteLive({ apiBase, active }: { apiBase: string; active
   const [mode, setMode] = useState<GroupMode>("request");
   const resource = useRouteRows(apiBase, active);
   const rows = useMemo(() => resource.data ?? [], [resource.data]);
-  const providers = useMemo(() => [...new Set(rows.flatMap(r => (r.accountRoster ? [r.accountRoster.provider] : [])))], [rows]);
+  const providers = useMemo(() => [...new Set(rows.flatMap(r => [
+    ...(r.accountRoster ? [r.accountRoster.provider] : []),
+    ...(r.attempts ?? []).map(a => a.provider),
+  ]))], [rows]);
   const names = useAccountNames(apiBase, active, providers);
   const pinnedRow = pinnedKey === null ? undefined : rows.find(r => rowKey(r) === pinnedKey);
   const selected = pinnedRow ?? rows[0];

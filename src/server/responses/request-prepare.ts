@@ -294,7 +294,7 @@ export async function prepareResponsesRequest(
       : options.promptCacheKeyIsSharedCohort === false ? "metadata-derived" : "caller",
     contextPrincipalIdOf(options.admission),
   );
-  if (isLiveRoutingRecentlyObserved()) observeContextBreakdown(logCtx, body, "responses");
+  if (!options.comboAttempt && isLiveRoutingRecentlyObserved()) observeContextBreakdown(logCtx, body, "responses");
   // After the diagnostic above: a body prompt_cache_key stands in for a missing session header (#9137).
   if (inboundWire === "responses" && options.promptCacheKeyIsSharedCohort !== true) {
     promotePromptCacheKeySession(req.headers, body, options.admission);

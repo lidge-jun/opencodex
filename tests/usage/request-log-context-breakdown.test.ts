@@ -35,6 +35,13 @@ describe("context breakdown on the final request row", () => {
     expect("contextWindow" in row).toBe(false);
   });
 
+  test("an explicit route contextWindow overrides adapter and bundled vendor limits", () => {
+    const custom = finalRow({ contextBreakdown: breakdown, model: "ocx-custom-model", contextWindow: 64_000 });
+    expect(custom.contextWindow).toBe(64_000);
+    const overridden = finalRow({ contextBreakdown: breakdown, provider: "devin", providerAdapter: "devin", model: "swe-2", contextWindow: 128_000 });
+    expect(overridden.contextWindow).toBe(128_000);
+  });
+
   test("a row without a breakdown carries neither field", () => {
     const row = finalRow({ provider: "devin", providerAdapter: "devin", model: "swe-2" });
     expect("contextBreakdown" in row).toBe(false);

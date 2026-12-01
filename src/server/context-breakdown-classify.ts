@@ -122,9 +122,37 @@ const INSTRUCTIONS_FROM = /^Instructions from: (\S.*?)[ \t]*$/gm;
 /** Codex: "# AGENTS.md instructions for /path" */
 const AGENTS_FOR = /^# (\S+\.md) instructions for (\S.*?)[ \t]*\n/;
 const SKILLS_LIST = "The following skills are available for use with the Skill tool:";
+const REMINDER_PREFIX = "<system-reminder";
 const REMINDER_OPEN = "<system-reminder>";
 const REMINDER_CLOSE = "</system-reminder>";
-const REMINDERS = /<system-reminder(?:\s[^>]*)?>[\s\S]*?<\/system-reminder>/g;
+
+/** Linear-time removal of closed `<system-reminder ...>...</system-reminder>` spans. */
+function stripReminders(text: string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < text.length) {
+    const open = text.indexOf(REMINDER_PREFIX, cursor);
+    if (open < 0) break;
+    const after = open + REMINDER_PREFIX.length;
+    const nextChar = text[after];
+    let tagEnd = -1;
+    if (nextChar === ">") {
+      tagEnd = after;
+    } else if (nextChar !== undefined && /\s/.test(nextChar)) {
+      tagEnd = text.indexOf(">", after + 1);
+      if (tagEnd < 0) break;
+    } else {
+      out += text.slice(cursor, after);
+      cursor = after;
+      continue;
+    }
+    const close = text.indexOf(REMINDER_CLOSE, tagEnd + 1);
+    if (close < 0) break;
+    out += text.slice(cursor, open);
+    cursor = close + REMINDER_CLOSE.length;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
 /** What the user typed in the Codex app, after the context it puts first. */
 const MY_REQUEST = /^## My request(?: for Codex)?:[ \t]*\n?/gm;
 const NOTIFICATION_LEADS = ["<subagent_notification>", "<task-notification>", "<subagent-notification>"];
@@ -156,7 +184,7 @@ function trimLeftNewlines(s: string): string {
 /** True when the text is the user speaking, not something the agent injected for the model. */
 export function userSays(text: string): boolean {
   let t = text;
-  if (t.includes("<system-reminder")) t = t.replace(REMINDERS, "");
+  if (t.includes(REMINDER_PREFIX)) t = stripReminders(t);
   t = t.trim();
   if (t.includes("## My request")) {
     let end = -1;

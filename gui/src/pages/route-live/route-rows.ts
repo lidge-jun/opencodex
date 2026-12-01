@@ -33,8 +33,9 @@ export interface RouteAttempt {
   accountLogLabel?: string;
   accountTag?: string;
   errorCode?: string;
+  usageStatus?: string;
   /** This attempt's own usage; the row's `usage` sums every attempt of a retried request. */
-  usage?: { inputTokens?: number };
+  usage?: { inputTokens?: number; estimated?: boolean };
 }
 
 export interface RouteRoster {
@@ -55,6 +56,8 @@ export interface RouteRow extends LogEntryBase {
   upstreamSendMs?: number;
   requestedEffort?: string;
   effectiveEffort?: string;
+  usageStatus?: string;
+  cacheProvenance?: string;
   usage?: {
     inputTokens?: number;
     outputTokens?: number;
@@ -62,6 +65,7 @@ export interface RouteRow extends LogEntryBase {
     cachedInputTokens?: number;
     cacheReadInputTokens?: number;
     cacheCreationInputTokens?: number;
+    estimated?: boolean;
   };
   totalTokens?: number;
   attempts?: RouteAttempt[];
@@ -123,11 +127,19 @@ export function parseContextBreakdown(value: unknown): ContextBreakdown | undefi
   };
 }
 
+const OPTIONAL_STRING_FIELDS = [
+  "requestId", "requestedModel", "requestedAlias", "resolvedModel", "servedModel",
+  "requestedEffort", "effectiveEffort", "accountLogLabel", "accountTag",
+  "conversationId", "apiKeyId", "admissionKind", "surface", "errorCode",
+  "usageStatus", "cacheProvenance",
+] as const;
+
 function parseRow(raw: unknown): RouteRow | null {
   if (!isRecord(raw) || !finite(raw.timestamp) || typeof raw.model !== "string"
     || typeof raw.provider !== "string" || !finite(raw.status) || !finite(raw.durationMs)) return null;
   const { attempts, accountRoster, contextBreakdown, contextWindow, ...rest } = raw;
   const row = { ...rest } as unknown as RouteRow;
+  for (const key of OPTIONAL_STRING_FIELDS) if (typeof row[key] !== "string") delete row[key];
   const breakdown = parseContextBreakdown(contextBreakdown);
   if (breakdown) row.contextBreakdown = breakdown;
   if (finite(contextWindow) && contextWindow > 0) row.contextWindow = contextWindow;
@@ -197,27 +209,41 @@ export function tokenTotal(row: RouteRow): number | undefined {
   return finite(explicit) ? Math.max(explicit, base) : base;
 }
 
-/** Input tokens the provider counted, cached ones included. Undefined when the row has no usable usage. */
-export function countedInputTokens(row: Pick<RouteRow, "usage">): number | undefined {
+function isMeasuredUsage(
+  usageStatus: string | undefined,
+  usage: { estimated?: boolean } | undefined,
+): boolean {
+  return usage !== undefined
+    && usageStatus !== "estimated"
+    && usageStatus !== "unsupported"
+    && usage.estimated !== true;
+}
+
+/** Input tokens the provider counted, cached ones included. Undefined when missing or proxy-estimated. */
+export function countedInputTokens(row: Pick<RouteRow, "usage" | "usageStatus">): number | undefined {
+  if (!isMeasuredUsage(row.usageStatus, row.usage)) return undefined;
   const input = row.usage?.inputTokens;
   return finite(input) && input > 0 ? input : undefined;
 }
 
 /**
  * Input the serving model held, for sizing its context. A retried row's `usage` sums every
- * attempt, so it reads the final attempt's own; without that, undefined (the estimate stands).
+ * attempt, so it reads the final attempt's own; without a measured count, undefined (estimate stands).
  */
-export function contextInputTokens(row: Pick<RouteRow, "usage" | "attempts">): number | undefined {
+export function contextInputTokens(row: Pick<RouteRow, "usage" | "usageStatus" | "attempts">): number | undefined {
   if ((row.attempts?.length ?? 0) <= 1) return countedInputTokens(row);
-  const input = row.attempts!.at(-1)?.usage?.inputTokens;
+  const last = row.attempts!.at(-1);
+  if (!isMeasuredUsage(last?.usageStatus ?? row.usageStatus, last?.usage)) return undefined;
+  const input = last?.usage?.inputTokens;
   return finite(input) && input > 0 ? input : undefined;
 }
 
-/** Cached vs total input tokens. Unknown cache detail stays undefined, never a zero read. */
+/** Cached vs total input tokens. Synthesized/unknown provenance and unmeasured rows stay undefined. */
 export function cacheMeterOf(row: RouteRow): { read: number; total: number } | undefined {
   const usage = row.usage;
   const total = countedInputTokens(row);
   if (!usage || total === undefined) return undefined;
+  if (row.cacheProvenance !== undefined && row.cacheProvenance !== "observed") return undefined;
   const { read } = cacheSplit({ provider: row.provider, usage: { inputTokens: total, outputTokens: usage.outputTokens ?? 0, ...usage } });
   return finite(read) ? { read: Math.min(total, Math.max(0, read)), total } : undefined;
 }

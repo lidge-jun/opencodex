@@ -228,6 +228,9 @@ function responsesItem(acc: BreakdownAccumulator, raw: unknown): void {
     case "message":
       responsesMessage(acc, str(raw.role), contentParts(raw.content));
       return;
+    case "agent_message":
+      responsesMessage(acc, str(raw.role) || "user", contentParts(raw.content));
+      return;
     case "reasoning": {
       let n = 0;
       if (Array.isArray(raw.summary)) for (const s of raw.summary) if (isRec(s)) n += tokensOfText(str(s.text));
@@ -278,7 +281,10 @@ function responsesMessage(acc: BreakdownAccumulator, role: string, parts: Conten
     }
     return;
   }
-  for (const p of parts) acc.chat(tokensOfText(p.text));
+  for (const p of parts) {
+    if (p.image) acc.file(IMAGE_TOKENS);
+    else acc.chat(tokensOfText(p.text));
+  }
 }
 
 /** A tool output's tokens: a string, a list of parts (images count as files), or an object. */
