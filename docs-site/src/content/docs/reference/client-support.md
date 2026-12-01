@@ -63,6 +63,8 @@ The proxy accepts these protocols. A tool that is not listed above can still con
 - `POST /v1/responses`: Responses
 - `POST /v1/chat/completions`: Chat Completions
 - `POST /v1/messages`: Anthropic Messages
+- `POST /v1beta/models/{model}:generateContent`: Gemini-compatible (GenAI)
+- `POST /v1beta/models/{model}:streamGenerateContent`: Gemini-compatible (GenAI)
 
 ## Keeping this page current
 

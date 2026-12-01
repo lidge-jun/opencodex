@@ -63,6 +63,8 @@ opencodex 是一個本機閘道，連接你的 AI 程式開發工具與模型。
 - `POST /v1/responses`: Responses
 - `POST /v1/chat/completions`: Chat Completions
 - `POST /v1/messages`: Anthropic Messages
+- `POST /v1beta/models/{model}:generateContent`: Gemini-compatible (GenAI)
+- `POST /v1beta/models/{model}:streamGenerateContent`: Gemini-compatible (GenAI)
 
 ## 保持本頁最新
 

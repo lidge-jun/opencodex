@@ -63,6 +63,8 @@ Proxy bu protokolleri kabul eder. Yukarıda listelenmeyen bir araç, bunlardan b
 - `POST /v1/responses`: Responses
 - `POST /v1/chat/completions`: Chat Completions
 - `POST /v1/messages`: Anthropic Messages
+- `POST /v1beta/models/{model}:generateContent`: Gemini-compatible (GenAI)
+- `POST /v1beta/models/{model}:streamGenerateContent`: Gemini-compatible (GenAI)
 
 ## Bu sayfayı güncel tutmak
 

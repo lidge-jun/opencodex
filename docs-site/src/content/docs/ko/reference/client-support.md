@@ -63,6 +63,8 @@ opencodex는 AI 코딩 도구와 모델을 잇는 하나의 로컬 게이트웨�
 - `POST /v1/responses`: Responses
 - `POST /v1/chat/completions`: Chat Completions
 - `POST /v1/messages`: Anthropic Messages
+- `POST /v1beta/models/{model}:generateContent`: Gemini-compatible (GenAI)
+- `POST /v1beta/models/{model}:streamGenerateContent`: Gemini-compatible (GenAI)
 
 ## 이 페이지 최신 상태 유지
 

@@ -18,6 +18,7 @@ import { EXPORT_CLIENT_IDS } from "../src/clients/client-ids";
 import { EXPORT_CLIENTS, buildClientConfigText, type ExportContext, type ExportModel } from "../src/clients/config-export";
 import { GATEWAY_CLIENT_IDS } from "../src/integrations/gateway-clients";
 import { INTEGRATION_CLIENTS } from "../src/integrations/registry";
+import { isGeminiGenerationPath } from "../src/server/gemini-native-paths";
 import { CONFIGURABLE_JSON_BODY_ROUTES } from "../src/server/inbound-body-admission";
 import type { OcxConfig } from "../src/types";
 import {
@@ -46,11 +47,13 @@ const PROTOCOL_NAMES: Record<Exclude<MatrixProtocol, "openai-compatible">, strin
   "anthropic-messages": "Anthropic Messages",
   "gemini-compatible": "Gemini-compatible (GenAI)",
 };
-/** Inbound endpoint per protocol; each must be a route the proxy admits. */
-const ENDPOINTS: ReadonlyArray<{ protocol: Exclude<MatrixProtocol, "openai-compatible" | "gemini-compatible">; route: string }> = [
+/** Inbound endpoints by protocol; each must be a route the proxy admits. */
+const ENDPOINTS: ReadonlyArray<{ protocol: Exclude<MatrixProtocol, "openai-compatible">; route: string }> = [
   { protocol: "responses", route: "/v1/responses" },
   { protocol: "chat-completions", route: "/v1/chat/completions" },
   { protocol: "anthropic-messages", route: "/v1/messages" },
+  { protocol: "gemini-compatible", route: "/v1beta/models/{model}:generateContent" },
+  { protocol: "gemini-compatible", route: "/v1beta/models/{model}:streamGenerateContent" },
 ];
 
 // Fixture catalog for protocol checks: one routed model, one native OpenAI model and one model on a
@@ -309,7 +312,7 @@ export function collectRows(inputs: MatrixInputs = defaultInputs()): MatrixRow[]
   }
 
   for (const { route } of ENDPOINTS) {
-    if (!inputs.inboundRoutes.has(route)) problems.push(`inbound route ${route} is no longer admitted; update ENDPOINTS`);
+    if (!inputs.inboundRoutes.has(route) && !isGeminiGenerationPath(route)) problems.push(`inbound route ${route} is no longer admitted; update ENDPOINTS`);
   }
 
   const rows: MatrixRow[] = [];
