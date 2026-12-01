@@ -60,7 +60,7 @@ from the trusted system directory.
 
 `src/service/windows-stop-binding.ts` decides, as a pure function over a snapshot, which processes
 may be terminated. A process is bound only when its image is `wscript.exe`, `cscript.exe` or
-`cmd.exe`; its command line carries this home's launcher VBS or service script path as a complete
+`cmd.exe`; its command line carries this home's VBS launcher, JScript launcher, or service script path as a complete
 token; it is an ancestor of the identity-checked child, a descendant of a bound wrapper, a child
 of the Schedule host (SCM PID), or, only while this home's task is registered, an orphan (a parent
 that is missing or was created after it); its creation time was read; and its owner SID
