@@ -196,6 +196,22 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         outBody,
         forward || parsed._previousResponseInputExpanded === true,
       );
+      // xAI refuses a request that carries both `instructions` and `previous_response_id`
+      // ("Argument not supported: instructions and previous_response_id together"). The id only
+      // survives the strip on an unexpanded replay miss for an API-key destination, and the
+      // stored server-side chain already carries the instructions of its first turn, so the
+      // field is dropped rather than the conversation truncated by dropping the id.
+      if (
+        !forward
+        && parsed.previousResponseId
+        && parsed._previousResponseInputExpanded !== true
+        && isXaiResponsesDestination(provider)
+        && isPlainObject(outBody)
+        && outBody.instructions !== undefined
+      ) {
+        const { instructions: _conflictingInstructions, ...withoutInstructions } = outBody;
+        outBody = withoutInstructions;
+      }
       if (isMetaAiResponsesDestination(url)) {
         outBody = normalizeMuseToolCatalog(outBody, parsed._replayPrefixLen, provider.supportsResponsesCustomTools);
       }

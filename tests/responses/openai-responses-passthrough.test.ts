@@ -2878,6 +2878,34 @@ describe("OpenAI Responses passthrough sanitization", () => {
     expect(rawDeltaBody.input).toHaveLength(1);
   });
 
+  test("xAI on an unexpanded miss keeps the id but drops instructions (xAI rejects the pair)", () => {
+    const adapter = createResponsesPassthroughAdapter({
+      adapter: "openai-responses",
+      baseUrl: "https://api.x.ai/v1",
+      authMode: "key" as const,
+      apiKey: "sk-t",
+    });
+
+    // The 400 observed in production: Codex resends `instructions` every turn and xAI answers
+    // {"code":"400","error":"Argument not supported: instructions and previous_response_id
+    // together"}. The stored chain already carries the first turn's instructions.
+    const deltaBody = JSON.parse(adapter.buildRequest({
+      ...parsedBase,
+      _rawBody: { ...deltaRawBody, instructions: "You are Codex." },
+    }, meta).body) as { previous_response_id?: string; instructions?: string };
+    expect(deltaBody.previous_response_id).toBe("resp_1");
+    expect(deltaBody.instructions).toBeUndefined();
+
+    // An expanded replay strips the id, so instructions stay intact there.
+    const expandedBody = JSON.parse(adapter.buildRequest({
+      ...parsedBase,
+      _previousResponseInputExpanded: true,
+      _rawBody: { ...expandedRawBody, instructions: "You are Codex." },
+    }, meta).body) as { previous_response_id?: string; instructions?: string };
+    expect(expandedBody.previous_response_id).toBeUndefined();
+    expect(expandedBody.instructions).toBe("You are Codex.");
+  });
+
   test("api-key mode preserves delegated tool output text when call_id is missing", () => {
     const adapter = createResponsesPassthroughAdapter({
       adapter: "openai-responses",
