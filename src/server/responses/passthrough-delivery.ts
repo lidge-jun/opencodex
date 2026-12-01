@@ -35,7 +35,7 @@ import {
   relayWithAbort,
 } from "../relay";
 import { isUsageDebugEnabled } from "../../usage/debug";
-import { carryReplayRefusal, replayRefusalVerdict, isNonReplayableResponse, isReplayRefusalResponse, isTerminalResetReplacement, markResponseNonReplayable, projectReplayRefusal, replayRefusalBodyCode } from "../../lib/upstream-retry";
+import { carryReplayRefusal, replayRefusalVerdict, isNonReplayableResponse, isReplayRefusalResponse, isTerminalResetReplacement, markResponseNonReplayable, projectReplayRefusal, replayRefusalBodyVerdict, hasExplicitClientReplayVeto } from "../../lib/upstream-retry";
 import { type NativeTerminalReplayHttpEdits, projectNativeTerminalReplayVeto } from "./native-terminal-replay";
 import { markProjectedNativeTerminalResponse, projectResponsesUpstreamRefusal, rewriteNonRetryableFailurePayload, sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { sliceChunks, teeWithBoundedInspection } from "../inspection-tee";
@@ -120,7 +120,7 @@ import {
 } from "../grok-responses-control-frame";
 import { createGrokResponsesSparseTerminalBlockRewrite } from "../grok-responses-snapshot-repair";
 import { isXaiGrokOAuth } from "../../providers/xai-privacy-mode";
-import { isXaiResponsesDestination } from "../../providers/xai-transport";
+import { isXaiGrokCliResponsesDestination, isXaiResponsesDestination } from "../../providers/xai-transport";
 import {
   createGrokUpstreamEnvelopeEchoBlockRewrite,
   responsesRequestMayReplayToolOutput,
@@ -1028,6 +1028,7 @@ export async function deliverPassthroughResponse(
               if (requiredStreamGuard) requiredStreamGuard.rememberCompleted(response, rememberPassthroughResponseChecked);
               else rememberPassthroughResponseChecked(response);
             } : undefined,
+            { collapseCumulativeDeltas: isXaiGrokCliResponsesDestination(route.provider) },
           )
           : undefined,
         requiredStreamGuard?.blockRewrite,
@@ -1094,8 +1095,10 @@ export async function deliverPassthroughResponse(
           reportNativeTerminal?.("failed", status);
           const defaults = bufferedErrorDefaults(status);
           const frame = payload as { incomplete_details?: unknown; response?: { incomplete_details?: unknown } };
-          const projection = bare?.replayProjection ?? projectNativeTerminalReplayVeto(
-            replayRefusalVerdict(payload), "buffered", error,
+          const sourceVeto = hasExplicitClientReplayVeto(upstreamResponse);
+          const verdict = replayRefusalVerdict(bare?.replayProjection?.fields ?? payload);
+          const projection = (!sourceVeto ? bare?.replayProjection : undefined) ?? projectNativeTerminalReplayVeto(
+            { ...verdict, explicitVeto: verdict.explicitVeto || sourceVeto }, "buffered", error,
             { root: frame.incomplete_details, response: frame.response?.incomplete_details },
             status, synthesizedCopyMask,
           );
@@ -1514,8 +1517,8 @@ export async function deliverPassthroughResponse(
       }
       const text = bounded.text;
       inspectResponseLogJson(logCtx, text);
-      const refusalCode = replayRefusalBodyCode(text);
-      if (refusalCode) return carryReplayRefusal(upstreamResponse, projectReplayRefusal(refusalCode));
+      const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(text);
+      if (refusalCode) return carryReplayRefusal(upstreamResponse, projectReplayRefusal(refusalCode, explicitVeto || hasExplicitClientReplayVeto(upstreamResponse)));
       let plaintextV2RestoreFailed = false;
       let clientJson = (() => {
         const restoredNamespace = restoreRoutedNamespaceCallsInJson(

@@ -29,7 +29,7 @@ import { pacingHeaderDeadline } from "./header-deadline";
 import { redactSecretString } from "../lib/redact";
 import { recordLocalFailureDetail, type FailureDetail } from "../server/request-log-failure-detail";
 import { readBoundedResponseBody } from "../lib/bounded-body";
-import { applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasUpstreamReplayRefusal, observedReplayRefusalCode, replayRefusalBodyCode, isSameTargetRetryHold, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
+import { applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
 import { rateLimitRetryDelayMs } from "../providers/key-failover";
@@ -46,6 +46,8 @@ import { newSidecarSearchCellId, rememberSidecarSearch, restoreSidecarSearchResu
 import {
   ADVISOR_TOOL_NAME,
   advisorToolAllowed,
+  createStaleAdvisorFilter,
+  withoutAdvisorChoice,
   createAdvisorCallResolver,
   MAX_ADVISOR_CONTINUATIONS_PER_REQUEST,
   parseAdvisorQuestionArgs,
@@ -61,7 +63,7 @@ const SSE_HEADERS = {
 
 interface WebSearchCall {
   id: string;
-  kind?: "advisor";
+  kind?: "advisor" | "staleAdvisor";
   question?: string;
   // One or more queries the model batched into a single web_search call. Always length >= 0; an
   // empty array means the model called the tool with neither `query` nor `queries` (handled as an
@@ -113,7 +115,7 @@ export function scanEventsForWebSearch(
   let hasRealToolCall = false;
   let hasMalformedToolCall = false;
   let refusal: Extract<AdapterEvent, { type: "error" }> | undefined;
-  let pending: { name: string; id: string; argsBuf: string; closed: boolean; advisor: boolean; events: AdapterEvent[]; providerMetadata?: OcxProviderOpaqueToolCallMetadata } | null = null;
+  let pending: { name: string; id: string; argsBuf: string; closed: boolean; advisor?: WebSearchCall["kind"]; events: AdapterEvent[]; providerMetadata?: OcxProviderOpaqueToolCallMetadata } | null = null;
   const isBlank = (value: string): boolean => value.trim().length === 0;
   const flushPending = (): void => {
     // A pending call that never saw tool_call_end is structurally malformed.
@@ -141,7 +143,9 @@ export function scanEventsForWebSearch(
       if (isBlank(e.id) || isBlank(e.name)) hasMalformedToolCall = true;
       const start = typeof disposition === "object" && disposition.clientWireName !== e.name
         ? { ...e, name: disposition.clientWireName } : e;
-      pending = { name: start.name, id: e.id, argsBuf: "", closed: false, advisor: disposition === "synthetic", events: [start], providerMetadata: e.providerMetadata };
+      pending = { name: start.name, id: e.id, argsBuf: "", closed: false,
+        advisor: disposition === "stale" ? "staleAdvisor" : disposition === "synthetic" ? "advisor" : undefined,
+        events: [start], providerMetadata: e.providerMetadata };
     } else if (e.type === "tool_call_delta") {
       // Orphan delta (no open call) is malformed.
       if (!pending) hasMalformedToolCall = true;
@@ -164,9 +168,9 @@ export function scanEventsForWebSearch(
         } else if (pending.advisor) {
           calls.push({
             id: pending.id,
-            kind: "advisor",
+            kind: pending.advisor,
             queries: [],
-            question: parseAdvisorQuestionArgs(pending.argsBuf).question,
+            question: pending.advisor === "advisor" ? parseAdvisorQuestionArgs(pending.argsBuf).question : undefined,
             providerMetadata: pending.providerMetadata,
           });
         } else {
@@ -332,10 +336,13 @@ function forcedAnswerRetryNudge(): OcxMessage {
 }
 
 function jsonError(status: number, message: string, event?: Extract<AdapterEvent, { type: "error" }>): Response {
-  return new Response(JSON.stringify({ error: { message, type: event?.errorType ?? "upstream_error", code: event?.code ?? null, ...(event?.retryable === false ? { retryable: false } : {}) } }), {
+  const retryable = event?.retryable === false || isReplayRefusalCode(event?.code) ? event?.retryable : undefined;
+  const response = new Response(JSON.stringify({ error: { message, type: event?.errorType ?? "upstream_error", code: event?.code ?? null, ...(retryable !== undefined ? { retryable } : {}) } }), {
     status,
-    headers: { "Content-Type": "application/json", ...(event?.retryable === false ? { "x-should-retry": "false" } : {}) },
+    headers: { "Content-Type": "application/json", ...(retryable !== undefined ? { "x-should-retry": String(retryable) } : {}) },
   });
+  if (isReplayRefusalCode(event?.code)) markResponseNonReplayable(response);
+  return response;
 }
 
 /** Hard provider/parse failure inside an iteration. The eager first iteration converts it to a
@@ -553,7 +560,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   // Each authorized Chat recovery adds its own iteration. Ordinary iterations, including repeat
   // placeholders for a failed query, cannot use up either recovery's slot.
   const forcedAnswerRetries = 1;
-  const HARD_CAP = maxSearches + 2 + forcedAnswerRetries + (deps.advisor ? MAX_ADVISOR_CONTINUATIONS_PER_REQUEST : 0);
+  const HARD_CAP = maxSearches + 2 + forcedAnswerRetries
+    + (deps.advisor && !deps.advisor.coolingDown() ? MAX_ADVISOR_CONTINUATIONS_PER_REQUEST : 0);
   let emptyAnswerRetries = 0;
   let completionRetries = 0;
   let terminalContinuations = 0;
@@ -647,13 +655,12 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
       }
       let formatted = "";
       const safeText = body?.displaySafe && !body.truncated ? body.text : "";
-      const upstreamCode = replayRefusalBodyCode(safeText) ?? observedReplayRefusalCode(prepared.response)
+      const verdict = replayRefusalBodyVerdict(safeText);
+      const upstreamCode = verdict.refusalCode ?? observedReplayRefusalCode(prepared.response)
         ?? upstreamErrorCode(safeText);
       if (isReplayRefusalCode(upstreamCode)) {
-        throw new LoopError(REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, {
-          type: "error", status: REPLAY_REFUSED_STATUS, errorType: "upstream_error", code: upstreamCode,
-          message: REPLAY_REFUSAL_MESSAGE, retryable: false,
-        });
+        const refusal = replayRefusalEvent(upstreamCode, verdict.explicitVeto || hasExplicitClientReplayVeto(prepared.response));
+        throw new LoopError(refusal.status, refusal.message, refusal);
       }
       if (safeText.trim() && prepared.responseAdapter.formatErrorBody) {
         try {
@@ -670,11 +677,11 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
       if (planMessage !== undefined) {
         throw new LoopError(400, `Provider error 400: ${planMessage}`,
           { type: "error", status: 400, message: planMessage, errorType: "invalid_request_error", code: MODEL_NOT_IN_PLAN_CODE },
-          { upstreamCode: MODEL_NOT_IN_PLAN_CODE, nonReplayable: isAutomaticReplayBlocked(prepared.response), verifiedPlanRefusal: true });
+          { upstreamCode: MODEL_NOT_IN_PLAN_CODE, nonReplayable: verdict.explicitVeto || isAutomaticReplayBlocked(prepared.response), verifiedPlanRefusal: true });
       }
       const suffix = formatted ? `: ${formatted.slice(0, 400)}` : "";
       throw new LoopError(prepared.response.status, `Provider error ${prepared.response.status}${suffix}`, undefined,
-        { upstreamCode, nonReplayable: isAutomaticReplayBlocked(prepared.response) });
+        { upstreamCode, nonReplayable: verdict.explicitVeto || isAutomaticReplayBlocked(prepared.response) });
     }
   };
 
@@ -836,7 +843,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           && (!!declaredAdvisor || deps.advisor.exhausted())
           && advisorToolAllowed(iterParsed, declaredAdvisor);
         return { parsed: iterParsed, response, responseAdapter: requestAdapter,
-          resolveAdvisorCall: createAdvisorCallResolver(iterParsed, syntheticAdvisorAllowed, parsed.context.tools) };
+          resolveAdvisorCall: createAdvisorCallResolver(iterParsed, deps.advisor?.coolingDown() ? "cooldown" : syntheticAdvisorAllowed, parsed.context.tools) };
       };
 
       const recover = async (error: WebSearchAdapterEventError): Promise<IterationResponse | undefined> => {
@@ -1002,12 +1009,15 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     let streamedPassthroughCount = 0;
     let anthropicReplay: AnthropicReplaySnapshot | undefined;
     let releaseCapture = () => {};
+    const cooling = deps.advisor?.coolingDown() === true;
+    const replayStaleAdvisor = cooling && prepared.responseAdapter.name === "anthropic";
     try {
       const parse: ProviderAdapter["parseStream"] = (response, budget) => {
         if (prepared.responseAdapter.name === "anthropic") releaseCapture = enableAnthropicReplayCapture(response);
         return prepared.responseAdapter.parseStream(response, budget);
       };
-      for await (const event of parseStreamWithProgress(prepared.response, parse, {
+      const filter = cooling ? createStaleAdvisorFilter(replayStaleAdvisor ? undefined : translatorBudget, prepared.resolveAdvisorCall) : undefined;
+      for await (const raw of parseStreamWithProgress(prepared.response, parse, {
         signal,
         inactivityTimeoutMs: routedModelStallTimeoutMs,
         translatorBudget,
@@ -1018,6 +1028,14 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           takeUsage(usage);
         },
       })) {
+        const event = filter ? filter(raw) : raw;
+        if (!event) {
+          // A signed Anthropic leg that also requests a search needs its withdrawn tool_use and
+          // paired result in private history. The scanner keeps these calls out of client output.
+          if (replayStaleAdvisor) events.push(raw);
+          continue;
+        }
+        if (raw.type === "done" && event.type === "error") throw new LoopError(502, event.message, event);
         if (event.type === "done") {
           anthropicReplay = takeAnthropicReplay(event);
           if (anthropicReplay) replaySnapshots.add(anthropicReplay);
@@ -1048,7 +1066,9 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
       if (error instanceof WebSearchAdapterEventError) {
         const replacement = await prepared.recover?.(error);
         if (replacement) return yield* consumeIterationEvents(replacement);
-        const event = isAutomaticReplayBlocked(prepared.response)
+        const event = isReplayRefusalCode(error.event.code)
+          ? { ...error.event, ...replayRefusalEvent(error.event.code, error.event.retryable === false || hasExplicitClientReplayVeto(prepared.response)) }
+          : isAutomaticReplayBlocked(prepared.response)
           ? { ...error.event, message: "Provider stream error: upstream diagnostic withheld for a non-replayable failure", retryable: false as const }
           : error.event;
         throw new LoopError(event.status ?? 502, event.message, event);
@@ -1071,6 +1091,10 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     if (terminal.type === "error") {
       if (terminal.code === "translation_buffer_limit") {
         throw new TranslatorBudgetExceededError("retained_collectors", TRANSLATOR_MAX_TURN_BYTES);
+      }
+      if (isReplayRefusalCode(terminal.code)) {
+        const refusal = replayRefusalEvent(terminal.code, terminal.retryable === false || hasExplicitClientReplayVeto(prepared.response));
+        throw new LoopError(refusal.status, refusal.message, { ...terminal, ...refusal });
       }
       // Keep an adapter's own overflow verdict; every other terminal stays a generic 502.
       throw new LoopError(502, terminal.message, terminal.code === "context_length_exceeded" ? terminal : undefined);
@@ -1116,9 +1140,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     messages.push(consulted.message);
     if (advisor.exhausted()) {
       allTools = allTools.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME);
-      if ((typeof activeToolChoice === "object" && activeToolChoice !== null
-        && "name" in activeToolChoice && activeToolChoice.name === ADVISOR_TOOL_NAME)
-        || (activeToolChoice === "required" && allTools.length === 0)) activeToolChoice = "auto";
+      activeToolChoice = withoutAdvisorChoice(activeToolChoice, allTools, advisor.coolingDown());
     }
   }
 
@@ -1326,7 +1348,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           // text).
           // A refused iteration ends the turn even when it carried a search call: running the
           // search would send the refused context back to the model (#7148).
-          const shouldLoop = split.calls.length > 0 && !split.hasRealToolCall && !split.hasMalformedToolCall
+          const shouldLoop = split.calls.some(call => call.kind !== "staleAdvisor") && !split.hasRealToolCall && !split.hasMalformedToolCall
             && !split.passthrough.some(event => event.type === "incomplete" || event.type === "error"
               || (event.type === "done" && isTruncatedStopReason(event.stopReason)));
           if (!shouldLoop) {
@@ -1459,7 +1481,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
               const original = originalCalls.find(block => block.id === call.id);
               if (!original) throw new LoopError(502, "Anthropic search replay tool identity changed");
               if (call.kind === "advisor") call.question = parseAdvisorQuestionArgs(JSON.stringify(original.input)).question;
-              else call.queries = parseQueries(JSON.stringify(original.input));
+              else if (!call.kind) call.queries = parseQueries(JSON.stringify(original.input));
             }
             bindAnthropicReplay(message, split.anthropicReplay);
             messages.push(message);
@@ -1467,7 +1489,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           const iterationThinking = preserveAnthropicHistory ? [] : extractIterationThinking(split.passthrough);
           for (const [callIndex, call] of split.calls.entries()) {
             accountRefusalOutputStarted = true;
-            if (call.kind === "advisor") yield* runAdvisorCall(call, callIndex === 0 ? iterationThinking : [], !preserveAnthropicHistory);
+            if (call.kind === "staleAdvisor") messages.push(deps.advisor!.unavailableCallResult(call.id));
+            else if (call.kind === "advisor") yield* runAdvisorCall(call, callIndex === 0 ? iterationThinking : [], !preserveAnthropicHistory);
             else yield* runSearchCall(call, callIndex === 0 ? iterationThinking : [], !preserveAnthropicHistory);
           }
           if (split.calls.some(call => call.kind === "advisor")) yield { type: "assistant_boundary" };

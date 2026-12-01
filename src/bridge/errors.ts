@@ -1,5 +1,6 @@
 import {
-  applyReplayRefusalClientHeaders,
+  applyTerminalRefusalClientHeaders,
+  hasExplicitClientReplayVeto,
   isNonReplayableUpstreamCode,
   isReplayRefusalCode,
   markResponseNonReplayable,
@@ -45,7 +46,7 @@ export function formatErrorResponse(
   status: number,
   type: string,
   message: string,
-  options?: { code?: string | null; retryAfter?: string | null; classified?: boolean; upstreamCode?: string | null; fixedMessage?: boolean },
+  options?: { code?: string | null; retryAfter?: string | null; classified?: boolean; upstreamCode?: string | null; fixedMessage?: boolean; explicitVeto?: boolean },
 ): Response {
   const validationStatus = status === 400 || status === 422;
   const error = classifyError(status, type, message);
@@ -93,9 +94,7 @@ export function formatErrorResponse(
     && isNonReplayableUpstreamCode(options?.code);
   if (replayBlocked) error.code = options!.code!;
   if (replayBlocked && isReplayRefusalCode(error.code)) {
-    const refusal = projectReplayRefusal(error.code);
-    markResponseNonReplayable(refusal);
-    return refusal;
+    return projectReplayRefusal(error.code, options?.explicitVeto);
   }
   const finalStatus = error.code === CYBER_POLICY_ERROR_CODE
     ? 400
@@ -116,7 +115,9 @@ export function formatErrorResponse(
     && retryAfter.length <= 128) {
     headers.set("Retry-After", retryAfter);
   }
-  if (error.code === REQUIRED_TOOL_CONTRACT_CODE && finalStatus === 400) applyReplayRefusalClientHeaders(headers);
+  if (options?.explicitVeto || (error.code === REQUIRED_TOOL_CONTRACT_CODE && finalStatus === 400)) {
+    applyTerminalRefusalClientHeaders(headers);
+  }
   const response = new Response(JSON.stringify({ error }), {
     status: finalStatus,
     headers,
@@ -140,8 +141,9 @@ export function formatUpstreamFailureResponse(
   sourceCode: string | undefined,
   ...[status, type, message, options]: Parameters<typeof formatErrorResponse>
 ): Response {
-  if (!isModelNotInPlanRefusal(source, sourceCode)) return formatErrorResponse(status, type, message, options);
-  const failure = formatErrorResponse(status, type, message, { ...options, code: MODEL_NOT_IN_PLAN_CODE });
+  const errorOptions = hasExplicitClientReplayVeto(source) ? { ...options, explicitVeto: true } : options;
+  if (!isModelNotInPlanRefusal(source, sourceCode)) return formatErrorResponse(status, type, message, errorOptions);
+  const failure = formatErrorResponse(status, type, message, { ...errorOptions, code: MODEL_NOT_IN_PLAN_CODE });
   markVerifiedModelNotInPlanResponse(failure);
   return failure;
 }

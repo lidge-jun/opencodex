@@ -27,7 +27,7 @@ import { noteKiroServedSuccess } from "../../providers/kiro-usage";
 import { persistKiroAccountState } from "../../providers/kiro-account-state-disk";
 import { readDisplaySafeErrorText, normalizeUpstreamErrorText } from "./core-errors";
 import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
-import { applyReplayRefusalClientHeaders, isAutomaticReplayBlocked, isReplayRefusalCode, withheldReplayStatus, isNonReplayableResponse, observedReplayRefusalCode, replayRefusalBodyCode, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE } from "../../lib/upstream-retry";
+import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, hasExplicitClientReplayVeto, isAutomaticReplayBlocked, isReplayRefusalCode, withheldReplayStatus, isNonReplayableResponse, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent } from "../../lib/upstream-retry";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { currentTurnToolBridgeMaps, guardEmptyToolCatalogEvents, guardEmptyToolCatalogStream } from "../../lib/empty-tool-catalog";
 import { guardCompactionSummary } from "../../responses/compaction-summary";
@@ -89,6 +89,9 @@ export async function deliverAdapterResponse(
     notifyResponseComplete,
   } = responseEffects;
   const { routedCompaction } = sidecarState;
+  const adapterName = transportState.activeAdapter.name;
+  const vertexCompaction = routedCompaction && adapterName === "google" && route.provider.googleMode === "vertex";
+  const summaryPolicy = vertexCompaction ? "vertex" : routedCompaction && adapterName === "anthropic" ? "anthropic" : undefined;
   const stallTimeoutSec = () => providerStallTimeoutSec(config, responsesTimeoutProvider(options, route.provider));
   const bodyInactivityMs = resolveStallTimeoutMs(stallTimeoutSec(), { localUpstream });
   const upstreamRequestsStream = parsed.stream || isCanonicalOpenAiForwardProvider(route.provider);
@@ -105,17 +108,17 @@ export async function deliverAdapterResponse(
         const nonReplayable = isNonReplayableResponse(response);
         if (nonReplayable) response = await sanitizeNonReplayableUpstreamError(response, errorSignal);
         const body = await readDisplaySafeErrorText(response, errorSignal, "Upstream recovery failed");
-        const refusalCode = replayRefusalBodyCode(body) ?? observedReplayRefusalCode(response);
+        const verdict = replayRefusalBodyVerdict(body);
+        const refusalCode = verdict.refusalCode ?? observedReplayRefusalCode(response);
         if (refusalCode) {
-          yield { type: "error", status: REPLAY_REFUSED_STATUS, errorType: "upstream_error", code: refusalCode,
-            message: REPLAY_REFUSAL_MESSAGE, retryable: false };
+          yield replayRefusalEvent(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(response));
           return;
         }
         const error = normalizeUpstreamErrorText(body, "Upstream recovery failed");
         if (isProxyError(response)) rememberProxyErrorMessage(logCtx, error.message ?? error.safeText, { status: response.status, type: error.type ?? "upstream_error", code: error.code, presentation: proxyErrorPresentation(response) });
         yield { type: "error", status: response.status, message: error.message ?? error.safeText,
           errorType: error.type ?? "upstream_error", ...(error.code ? { code: error.code } : {}),
-          ...(isAutomaticReplayBlocked(response) ? { retryable: false } : {}) };
+          ...(verdict.explicitVeto || isAutomaticReplayBlocked(response) ? { retryable: false } : {}) };
         return;
       }
       try {
@@ -131,7 +134,11 @@ export async function deliverAdapterResponse(
         for await (const event of retryEvents) {
           observeRetrySpend?.(event);
           options.onCompactionRecoveryAdapterEvent?.(event);
-          yield event;
+          if (event.type === "error" && isReplayRefusalCode(event.code) && hasExplicitClientReplayVeto(response)) {
+            yield { ...event, ...replayRefusalEvent(event.code, true) };
+          } else {
+            yield event;
+          }
         }
       } catch (error) {
         if (!(error instanceof ResponseBodyInactivityError)) throw error;
@@ -230,11 +237,14 @@ export async function deliverAdapterResponse(
           continuation: () => fetchGuardedEmptyCompletionRetry(onHiddenUsage),
           preserveRetryError: preserveEmptyCompletionRetryError,
           replayAllowed,
+          clientReplayVeto: hasExplicitClientReplayVeto(upstreamResponse),
         })
       : advisorStream;
-    const catalogGuardedEventStream = guardEmptyToolCatalogStream(completionGuardedEventStream, clientToolCatalog, translatorBudget);
-    const guardedEventStream = routedCompaction && transportState.activeAdapter.name === "anthropic"
-      ? guardCompactionSummary(catalogGuardedEventStream, translatorBudget) : catalogGuardedEventStream;
+    // Vertex summary validation discards all tool events before they can reach client delivery.
+    const catalogGuardedEventStream = vertexCompaction ? completionGuardedEventStream
+      : guardEmptyToolCatalogStream(completionGuardedEventStream, clientToolCatalog, translatorBudget);
+    const guardedEventStream = summaryPolicy
+      ? guardCompactionSummary(catalogGuardedEventStream, translatorBudget, summaryPolicy) : catalogGuardedEventStream;
     const { toolNsMap, declaredToolNames, toolParameterSchemas, freeformToolNames, bareCustomToolNames, toolSearchToolNames } = deliveryToolBridgeMaps;
     // One completion owner for both deliveries: the bridge calls it from its terminal, the
     // direct client encoder from the fold of the same events.
@@ -387,13 +397,14 @@ export async function deliverAdapterResponse(
           continuation: () => fetchGuardedEmptyCompletionRetry(onHiddenUsage),
           preserveRetryError: preserveEmptyCompletionRetryError,
           replayAllowed,
+          clientReplayVeto: hasExplicitClientReplayVeto(upstreamResponse),
         })) events.push(event);
       } else {
         events = guardedEvents;
       }
-      if (routedCompaction && transportState.activeAdapter.name === "anthropic") {
+      if (summaryPolicy) {
         const summaryEvents: AdapterEvent[] = [];
-        for await (const event of guardCompactionSummary((async function* () { yield* events; })(), translatorBudget)) {
+        for await (const event of guardCompactionSummary((async function* () { yield* events; })(), translatorBudget, summaryPolicy)) {
           summaryEvents.push(event);
         }
         events = summaryEvents;
@@ -453,8 +464,9 @@ export async function deliverAdapterResponse(
     const lastError = events.findLast(event => event.type === "error");
     const status = json.status === "failed" && lastError && isContinuationBodyStall(lastError) ? 504 : 200;
     const headers = new Headers({ "Content-Type": "application/json" });
-    if (json.status === "failed" && lastError && (isReplayRefusalCode(lastError.code) || withheldReplayStatus(lastError.message, lastError.retryable) !== undefined)) {
-      applyReplayRefusalClientHeaders(headers);
+    if (json.status === "failed" && lastError) {
+      if (isReplayRefusalCode(lastError.code)) applyReplayRefusalClientHeaders(headers, lastError.code, lastError.retryable === false);
+      else if (withheldReplayStatus(lastError.message, lastError.retryable) !== undefined) applyTerminalRefusalClientHeaders(headers);
     }
     return new Response(JSON.stringify(json), { status, headers });
   }

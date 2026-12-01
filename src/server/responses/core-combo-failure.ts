@@ -45,7 +45,7 @@ import { resolveClientRetryAfter } from "../../lib/retry-after";
 import { formatErrorResponse } from "../../bridge";
 import { upstreamCodeForComboFailure } from "../../bridge/errors";
 import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "../../adapters/ollama-native";
-import { carryReplayRefusal, carryReplayRefusalToClient, hasClientReplayVeto, hasNoRetryDirective, isAutomaticReplayBlocked, isReplayRefusalCode, isReplayRefusalResponse, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal, replayRefusalBodyCode, requireClientReplayVeto, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
+import { carryReplayRefusal, carryReplayRefusalToClient, hasClientReplayVeto, hasExplicitClientReplayVeto, hasNoRetryDirective, isAutomaticReplayBlocked, isReplayRefusalCode, isReplayRefusalResponse, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal, replayRefusalBodyVerdict, requireClientReplayVeto, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 import { MODEL_NOT_ALLOWED_FOR_KEY } from "../admission-model-scope";
 import { usageFromResponsesPayload } from "../request-log";
 import type { ResponsesTerminalStatus } from "../../bridge";
@@ -361,6 +361,7 @@ export async function consumeComboFailure(
   const syntheticRefusal = isReplayRefusalResponse(response);
   let replayRefusal = syntheticRefusal;
   let wireRefusalCode = observedReplayRefusalCode(response);
+  let bodyVeto = false;
   const fallback = `Provider error ${response.status}`;
   let classificationText = fallback;
   let codexModelRefusal: CodexAccountModelRefusal | undefined;
@@ -403,7 +404,9 @@ export async function consumeComboFailure(
         && isRateLimitOrQuotaFailureMessage(quotaMessage);
     }
     if (body.displaySafe && !body.truncated) {
-      wireRefusalCode ??= replayRefusalBodyCode(body.text);
+      const verdict = replayRefusalBodyVerdict(body.text);
+      wireRefusalCode ??= verdict.refusalCode;
+      bodyVeto = verdict.explicitVeto;
       if (!syntheticRefusal && !wireRefusalCode
         && (isXaiPrivacyModeRefusal(response) || (grokOAuth && isXaiLegacyPrivacyError(response.status, body.text)))) {
         const refusal = carryReplayRefusal(response, xaiPrivacyModeRefusal(logCtx));
@@ -513,7 +516,8 @@ export async function consumeComboFailure(
     includeDefault: false,
   });
   const failureResponse = projectedTerminal ? response : replayRefusal
-    ? projectReplayRefusal(isReplayRefusalCode(upstreamCode) ? upstreamCode : UPSTREAM_RESET_REPLAY_REFUSED_CODE)
+    ? projectReplayRefusal(isReplayRefusalCode(upstreamCode) ? upstreamCode : UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+      bodyVeto || hasExplicitClientReplayVeto(response))
     : scopeRefusalBody !== undefined
     ? new Response(scopeRefusalBody, { status: 403, headers: { "Content-Type": "application/json" } })
     : formatErrorResponse(

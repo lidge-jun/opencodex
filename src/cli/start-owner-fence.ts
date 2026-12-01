@@ -1,6 +1,6 @@
 import type { ServiceChildOwnershipDecision } from "../service/service-child-ownership";
 import { removePidIfValueIs } from "../config/process-state";
-import { observeProxyLiveness, START_OWNERSHIP_LIVENESS, type LiveProxy } from "../server/proxy-liveness";
+import { observeProxyLiveness, START_OWNERSHIP_LIVENESS, type LiveProxy, type ProxyLivenessUnknownReason } from "../server/proxy-liveness";
 import { hasLiveStartupJournalOwner, markCrossHomeSibling, reconcileStartupJournal } from "./cross-home-owner";
 
 /** Called only under the ownership lease; a negative early probe grants no mutation authority. */
@@ -8,11 +8,12 @@ export async function recoverStartJournalAfterOwnerRecheck(
   owner: { live: LiveProxy | null; pidSnapshot: number | null },
   sibling = false,
 ): Promise<boolean> {
-  const observation = await observeProxyLiveness(START_OWNERSHIP_LIVENESS);
+  let reason: ProxyLivenessUnknownReason | undefined;
+  const observation = await observeProxyLiveness(START_OWNERSHIP_LIVENESS, value => { reason = value; });
   owner.live = observation.live;
   if (owner.live) return sibling;
   if (observation.kind !== "absent") {
-    throw new Error("Proxy ownership is unverified; startup refused. PID record and recovery journal were preserved. Retry when the owner can be verified.");
+    throw new Error("Proxy ownership is unverified; startup refused. PID record and recovery journal were preserved. Retry when the owner can be verified." + (reason ? ` (Check: ${reason})` : ""));
   }
   if (!sibling) sibling = await markCrossHomeSibling();
   if (!sibling && observation.loopbackBindProven && hasLiveStartupJournalOwner()) {

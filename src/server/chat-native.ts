@@ -42,13 +42,16 @@ import {
   fetchWithTransientRetry,
   carryReplayRefusal, carryReplayRefusalToClient, hasUpstreamReplayRefusal, isAutomaticReplayBlocked, isSameTargetRetryHold,
   isReplayRefusalResponse,
+  hasExplicitClientReplayVeto,
   observedReplayRefusalCode,
-  replayRefusalBodyCode,
+  replayRefusalBodyVerdict,
+  replayRefusalProviderErrorVerdict,
+  requireClientReplayVeto,
   projectReplayRefusal,
   prepareSameTarget429Wait,
-  REPLAY_REFUSAL_CLIENT_HEADERS,
   REPLAY_REFUSAL_MESSAGE,
-  REPLAY_REFUSED_STATUS,
+  replayRefusalClientHeaders,
+  replayRefusedStatus,
   SendBudgetExhaustedError, errorDestinationLabel,
   TRANSIENT_RETRY_MAX_ATTEMPTS,
   UpstreamRetryEvidenceError,
@@ -766,8 +769,11 @@ export async function runNativeChatAttempt(
       return failLocal(499, "Client cancelled request", "client_cancelled");
     }
     // A replay code or retained transport verdict determines the fixed client envelope.
-    const refusalCode = observedReplayRefusalCode(response) ?? replayRefusalBodyCode(bodyText);
-    const replayRefusal = isReplayRefusalResponse(response) || refusalCode !== undefined;
+    const verdict = replayRefusalBodyVerdict(bodyText);
+    const refusalCode = observedReplayRefusalCode(response) ?? verdict.refusalCode
+      ?? (isReplayRefusalResponse(response) ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined);
+    const replayRefusal = refusalCode !== undefined;
+    const explicitVeto = hasExplicitClientReplayVeto(response) || verdict.explicitVeto;
     if (!replayRefusal && isXaiGrokOAuth(route.providerName, route.provider) && isXaiLegacyPrivacyError(response.status, bodyText)) {
       const refusal = xaiPrivacyModeRefusal(logCtx);
       finishLog(refusal.status);
@@ -803,7 +809,7 @@ export async function runNativeChatAttempt(
       message,
     );
     if (replayRefusal) {
-      classified.code = refusalCode ?? UPSTREAM_RESET_REPLAY_REFUSED_CODE;
+      classified.code = refusalCode;
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);
@@ -814,12 +820,12 @@ export async function runNativeChatAttempt(
       classified.code = upstreamCode;
     }
     const status = isCyberPolicyCode(classified.code) ? 400
-      : replayRefusal ? REPLAY_REFUSED_STATUS
+      : replayRefusal ? replayRefusedStatus(refusalCode, explicitVeto)
       : response.status;
     // A refusal this proxy made has no wait to report. Synthesizing one here would hand the
     // client the default two-second retry for a rate limit that never happened, which is the
     // duplicate send the refusal exists to prevent.
-    const retryAfter = isCyberPolicyCode(classified.code) || replayRefusal
+    const retryAfter = isCyberPolicyCode(classified.code) || replayRefusal || explicitVeto
       ? undefined
       : resolveClientRetryAfter({
         status: response.status,
@@ -835,7 +841,7 @@ export async function runNativeChatAttempt(
       headers: {
         "Content-Type": "application/json",
         ...(formatClientRetryAfter(retryAfter) ? { "Retry-After": formatClientRetryAfter(retryAfter)! } : {}),
-        ...(replayRefusal ? REPLAY_REFUSAL_CLIENT_HEADERS : {}),
+        ...(replayRefusal || explicitVeto ? replayRefusalClientHeaders(refusalCode, explicitVeto) : {}),
       },
     });
     attachComboFailureEvidence(rewritten, JSON.stringify(chatCompletionsErrorBody(status, classified.message, classified.type, classified.code)));
@@ -989,14 +995,18 @@ export async function runNativeChatAttempt(
       attempt.usage = usage;
     }
   }
-  const refusalCode = replayRefusalBodyCode(body.text);
-  if (refusalCode) {
-    finishLog(REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE);
-    return carryReplayRefusal(response, projectReplayRefusal(refusalCode));
+  const verdict = replayRefusalProviderErrorVerdict(parsedJson);
+  if (verdict.refusalCode) {
+    const refusal = projectReplayRefusal(verdict.refusalCode, hasExplicitClientReplayVeto(response) || verdict.explicitVeto);
+    finishLog(refusal.status, REPLAY_REFUSAL_MESSAGE);
+    return carryReplayRefusal(response, refusal);
   }
   if (isRec(parsedJson)) parsedJson = normalizeNativeChatContent(parsedJson, activeProvider);
   const error = structuredError(parsedJson);
-  if (error) return failUpstream(error.status ?? 502, error.message, error.type, error.code);
+  if (error) {
+    if (verdict.explicitVeto) requireClientReplayVeto(response);
+    return carryReplayRefusalToClient(response, failUpstream(error.status ?? 502, error.message, error.type, error.code));
+  }
   const originalCompletion = chatCompletionJson(parsedJson);
   const completion = originalCompletion ? normalizeChatChoiceErrors(originalCompletion) : null;
   if (!completion) return failUpstream(502, "upstream response contained no choices", "upstream_error");

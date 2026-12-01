@@ -279,7 +279,7 @@ external client's handling of the terminal SSE frame remains a separate boundary
 the `response.failed` parser does not read `retryable` and treats an unrecognized refusal code
 as retryable. Fixed no-replay codes and `response.retryable: false` therefore do not guarantee
 that this client will refrain from a new request after a committed head. Before the head is
-sent, the fixed HTTP 429 projection and no-retry header remain available; the proxy does not
+sent, the [HTTP refusal status and retry directive](../data-planes/replay-refusals.md#client-projection) remain available; the proxy does not
 mislabel a post-head failure as quota exhaustion, a prompt error or a policy violation.
 
 The Codex WebSocket metadata channel writes `codex.rate_limits` and `codex.response.metadata` into

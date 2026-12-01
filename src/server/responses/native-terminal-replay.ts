@@ -1,7 +1,7 @@
 import { ownedChatErrorPayload } from "../../lib/client-error-body";
 import { httpStatusFromTerminalError } from "../../lib/errors";
 import {
-  applyReplayRefusalClientHeaders, isReplayRefusalCode, REPLAY_REFUSAL_MESSAGE, REPLAY_REFUSED_STATUS,
+  applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, replayRefusalEvent,
   type replayRefusalVerdict,
 } from "../../lib/upstream-retry";
 import { truncationReasonFor } from "../../responses/truncated-stop-reason";
@@ -30,14 +30,17 @@ export function projectNativeTerminalReplayVeto(
   const code = typeof upstream?.code === "string" ? upstream.code : undefined;
   const errorStatus = httpStatusFromTerminalError({ type, code });
   const safe = ownedChatErrorPayload({ status: errorStatus, type, code, evidence: { status: errorStatus, type, code } }).error;
-  const error = refusalCode
-    ? { type: "upstream_error", code: refusalCode, message: REPLAY_REFUSAL_MESSAGE }
+  const refusal = refusalCode ? replayRefusalEvent(refusalCode, explicitVeto) : undefined;
+  const error = refusal
+    ? { type: refusal.errorType, code: refusal.code, message: refusal.message }
     : { type: safe.type, code: code === undefined ? safe.code : maskCode(code), message: NON_REPLAYABLE_COMPLETION_MESSAGE };
   return {
     rootIncompleteDetails: safeIncompleteDetails(reasons.root),
-    fields: { incomplete_details: safeIncompleteDetails(reasons.response ?? reasons.root), retryable: false as const, error, last_error: error },
+    fields: { incomplete_details: safeIncompleteDetails(reasons.response ?? reasons.root), retryable: refusal?.retryable ?? false, error, last_error: error },
     http: mode === "buffered"
-      ? { status: refusalCode ? REPLAY_REFUSED_STATUS : status, coded: refusalCode !== undefined, applyHeaders: applyReplayRefusalClientHeaders }
+      ? { status: refusal?.status ?? status, coded: refusalCode !== undefined, applyHeaders: refusalCode
+          ? (headers: Headers) => applyReplayRefusalClientHeaders(headers, refusalCode, explicitVeto)
+          : applyTerminalRefusalClientHeaders }
       : undefined,
   };
 }

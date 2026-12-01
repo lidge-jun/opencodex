@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createStepCliAdapter } from "../../src/adapters/step-cli/adapter";
 import { handleReverseRequest, handleRuntimeEvent } from "../../src/adapters/step-cli/events";
 import { beginTurn, endTurn, rememberQuery } from "../../src/adapters/step-cli/registry";
@@ -38,6 +38,26 @@ describe("StepCode caller ownership", () => {
         await adapter.runTurn!(parsed("principal-A"), { ...incoming, providerName }, () => {});
       }
       expect(pool.entries.size).toBe(2);
+    } finally { await pool.closeAll(); }
+  });
+
+  test("a threadless turn charges the admitted principal across provider rows", async () => {
+    const pool = host();
+    const open = spyOn(pool, "open");
+    const adapter = createStepCliAdapter(provider, { openSession: pool });
+    const input = parsed("");
+    delete input._reasoningReplayScope;
+    input._admissionPrincipalId = "admitted";
+    const headers = new Headers({ "x-client-principal-id": "header-value" });
+    try {
+      for (const providerName of ["step-A", "step-B"]) {
+        await adapter.runTurn!(input, { ...incoming, headers, providerName }, () => {});
+      }
+      delete input._admissionPrincipalId;
+      await adapter.runTurn!(input, { ...incoming, headers }, () => {});
+      expect(open.mock.calls.map(([, options]) => options?.principalId)).toEqual(["admitted", "admitted", undefined]);
+      expect(pool.entries.size).toBe(3);
+      expect([...pool.entries.values()].every(session => session.closed)).toBe(true);
     } finally { await pool.closeAll(); }
   });
 

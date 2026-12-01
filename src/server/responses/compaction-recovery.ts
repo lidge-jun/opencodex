@@ -10,9 +10,9 @@ import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { isRequestExecutionBudget, type RequestExecutionBudget, type SingleUseDispatchPermit } from "../../lib/request-execution-budget";
 import {
-  applyReplayRefusalClientHeaders, carryReplayRefusal, isAutomaticReplayBlocked, isNonReplayableUpstreamCode,
-  isReplayRefusalCode, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal,
-  REPLAY_REFUSAL_CLIENT_HEADERS, requireClientReplayVeto, TRANSIENT_RETRY_MAX_ATTEMPTS,
+  applyTerminalRefusalClientHeaders, carryReplayRefusal, hasExplicitClientReplayVeto, isAutomaticReplayBlocked,
+  isNonReplayableUpstreamCode, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal,
+  REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE, replayRefusalVerdict, requireClientReplayVeto, TRANSIENT_RETRY_MAX_ATTEMPTS,
 } from "../../lib/upstream-retry";
 import { httpStatusFromTerminalError, isCyberPolicyCode, isTerminalRefusalCode } from "../../lib/errors";
 import { isCanonicalOpenAiForwardProvider, supportsNativeResponsesCompactEndpoint, supportsNativeResponsesCompactionTrigger } from "../../providers/openai-tiers";
@@ -36,6 +36,17 @@ type Options = HandleResponsesOptions & { translatorBudget: TranslatorBudget };
 type Dispatch = (req: Request, config: OcxConfig, log: RequestLogContext, options: Options) => Promise<Response>;
 const MAX_BYTES = 32 * 1024 * 1024;
 const RETAINED_USER_CHARS = 80_000;
+/**
+ * Same-origin reset replay admits client-owned shell, computer and patch pairs, but cross-provider
+ * compaction recovery parses the input through `parseRequest`, which cannot preserve these items
+ * (and translated routes refuse `computer_call_output`). Keep them out of `portableBody`.
+ */
+const NON_PORTABLE_CLIENT_TOOL_HISTORY_TYPES: ReadonlySet<string> = new Set([
+  "local_shell_call", "local_shell_call_output",
+  "shell_call", "shell_call_output",
+  "computer_call", "computer_call_output",
+  "apply_patch_call", "apply_patch_call_output",
+]);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const token = (value: unknown): string | undefined => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
 
@@ -65,9 +76,14 @@ function settlePhysicalSends(log: RequestLogContext, budget: RequestExecutionBud
 
 function portableBody(body: Record<string, unknown>): boolean {
   if (!Array.isArray(body.input) || body.store === true || conversationCarriesUploadedFiles(body)) return false;
+  if (body.input.some(item => record(item) && typeof item.type === "string" && NON_PORTABLE_CLIENT_TOOL_HISTORY_TYPES.has(item.type))) return false;
   // Native ciphertext cannot be summarized by another provider. Never silently replace it with a note.
   if (body.input.some(item => record(item) && ["compaction", "compaction_summary", "context_compaction"].includes(String(item.type))
     && typeof item.encrypted_content === "string" && !item.encrypted_content.startsWith("ocx1:") && !decodeRetainedCompaction(item.encrypted_content))) return false;
+  // The replay check accepts these because a second send to the same origin only repeats the
+  // inference. Another provider is a different question: agent_message content can be backend
+  // ciphertext it cannot read (#9185).
+  if (body.input.some(item => record(item) && (item.type === "agent_message" || item.type === "configuration_update"))) return false;
   const input = body.input.filter(item => !record(item) || item.type !== "compaction_trigger");
   return selfContainedResponsesBody({ ...body, store: false, input });
 }
@@ -164,7 +180,9 @@ export async function runWithCompactionRecovery(
   try {
     let response = await dispatch(req, config, logCtx, firstOptions);
     const keep = (value: Response) => { gate.commit(); return value; };
-    if (!snapshot || !sourceRoute || signal.aborted || req.signal.aborted || isAutomaticReplayBlocked(response)) return keep(response);
+    if (!snapshot || !sourceRoute || signal.aborted || req.signal.aborted) return keep(response);
+    // A veto already stops recovery. A buffered HTTP success can still need a client-facing failure status.
+    if (isAutomaticReplayBlocked(response) && (!response.ok || !hasResponseMediaType(response.headers, "application/json"))) return keep(response);
     let target: RouteResult;
     try { target = routeConcreteModel(config, recovery.model); } catch { return keep(response); }
     if (!routed(target, kind) || identity(sourceRoute) === identity(target)) return keep(response);
@@ -187,9 +205,14 @@ export async function runWithCompactionRecovery(
       response = buffered.response;
       const json = buffered.json;
       if (!json || json.status !== "failed" || (Array.isArray(json.output) && json.output.length > 0)) return keep(response);
-      // HTTP 200 can carry a failed terminal. The original structured error remains intact.
-      response = Response.json({ error: json.error, response: json }, { status: adapterError?.status ?? 502 });
-      if (failedTerminalReplayVerdict(json)) applyReplayRefusalClientHeaders(response.headers);
+      const verdict = replayRefusalVerdict(json);
+      const code = verdict.refusalCode ?? observedReplayRefusalCode(response);
+      const failed = code
+        ? projectReplayRefusal(code, verdict.explicitVeto || hasExplicitClientReplayVeto(response) || adapterError?.retryable === false)
+        : Response.json({ error: json.error, response: json }, { status: adapterError?.status ?? 502 });
+      if (!code && failedTerminalReplayVerdict(json)) applyTerminalRefusalClientHeaders(failed.headers);
+      void response.body?.cancel().catch(() => undefined);
+      response = carryResponseToolOwnership(response, carryReplayRefusal(response, failed));
     }
     if (response.ok || replayUnsafe || partialOutput || signal.aborted || req.signal.aborted) {
       if (replayUnsafe) markResponseNonReplayable(response);
@@ -319,12 +342,12 @@ export async function runWithCompactionRecovery(
     const json = completed.json;
     if (json?.status === "failed") {
       const errors = [json.error, json.last_error, json].filter(record);
-      const refusalCode = errors.map(error => error.code).find(isReplayRefusalCode)
-        ?? observedReplayRefusalCode(completed.response);
+      const verdict = replayRefusalVerdict(json);
+      const refusalCode = verdict.refusalCode ?? observedReplayRefusalCode(completed.response);
       if (refusalCode || isAutomaticReplayBlocked(completed.response) || failedTerminalReplayVerdict(json)) {
         void response.body?.cancel().catch(() => undefined);
         void completed.response.body?.cancel().catch(() => undefined);
-        const safe = refusalCode ? projectReplayRefusal(refusalCode) : projectBufferedFallbackFailure(completed.response.status, errors);
+        const safe = refusalCode ? projectReplayRefusal(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(completed.response)) : projectBufferedFallbackFailure(completed.response.status, errors);
         return carryResponseToolOwnership(completed.response, carryReplayRefusal(completed.response, safe));
       }
     }
@@ -385,7 +408,7 @@ function projectBufferedFallbackFailure(httpStatus: number, errors: Record<strin
   });
   const error = { type: safeType, code: safeCode === code ? safeCode : null, message };
   const safe = Response.json({ status: "failed", retryable: false, output: [], error, last_error: error }, {
-    status: httpStatus, headers: REPLAY_REFUSAL_CLIENT_HEADERS,
+    status: httpStatus, headers: { [REPLAY_REFUSAL_NO_RETRY_HEADER]: REPLAY_REFUSAL_NO_RETRY_VALUE },
   });
   markResponseNonReplayable(safe);
   return safe;

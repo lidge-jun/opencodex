@@ -1,8 +1,8 @@
 import { formatErrorResponse } from "../../bridge";
 import { isCyberPolicyCode, isCyberPolicyMessage } from "../../lib/errors";
 import {
-  applyReplayRefusalClientHeaders,
-  replayRefusalBodyCode,
+  applyTerminalRefusalClientHeaders,
+  replayRefusalBodyVerdict,
   projectReplayRefusal,
   hasNoRetryDirective,
   retainReplayRefusal,
@@ -71,9 +71,10 @@ export function formatPassthroughUpstreamError(
   },
 ): Response {
   const trimmed = bodyText.trim();
-  const refusalCode = replayRefusalBodyCode(trimmed);
+  const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(trimmed);
+  const headerVeto = options?.headers !== undefined && hasNoRetryDirective({ headers: options.headers });
   if (refusalCode || options?.replayRefusal) {
-    const refusal = projectReplayRefusal(refusalCode ?? UPSTREAM_RESET_REPLAY_REFUSED_CODE);
+    const refusal = projectReplayRefusal(refusalCode ?? UPSTREAM_RESET_REPLAY_REFUSED_CODE, explicitVeto || headerVeto);
     return options?.replayRefusal ? retainReplayRefusal(refusal) : refusal;
   }
   const now = options?.now ?? Date.now();
@@ -100,7 +101,7 @@ export function formatPassthroughUpstreamError(
   }
   const upstreamRetryAfter = options?.headers?.get("retry-after")?.trim() || undefined;
   const cyberPolicyFailure = isCyberPolicyBody(trimmed);
-  const noRetry = options?.headers !== undefined && hasNoRetryDirective({ headers: options.headers });
+  const noRetry = explicitVeto || headerVeto;
   // Two different reasons to answer with no wait at all, handled the same way: a hard policy
   // block will not become servable, and a refusal we made was never a rate limit.
   const suppressRetryAfter = options?.suppressRetryAfter === true || cyberPolicyFailure || noRetry;
@@ -120,7 +121,7 @@ export function formatPassthroughUpstreamError(
     const needsSet = formatted !== undefined && upstreamRetryAfter !== formatted;
     const needsDelete = formatted === undefined && upstreamRetryAfter !== undefined;
 
-    if (!needsSet && !needsDelete) {
+    if (!needsSet && !needsDelete && (!noRetry || headerVeto)) {
       return new Response(bodyText, {
         status,
         ...(options?.statusText ? { statusText: options.statusText } : {}),
@@ -133,7 +134,7 @@ export function formatPassthroughUpstreamError(
       : new Headers({ "Content-Type": "application/json" });
     if (needsSet) headers.set("Retry-After", formatted!);
     else headers.delete("Retry-After");
-    if (noRetry) applyReplayRefusalClientHeaders(headers);
+    if (noRetry) applyTerminalRefusalClientHeaders(headers);
     const rewritten = new Response(bodyText, {
       status,
       ...(options?.statusText ? { statusText: options.statusText } : {}),
@@ -152,6 +153,6 @@ export function formatPassthroughUpstreamError(
   headers.set("Content-Type", "application/json");
   if (formatted !== undefined) headers.set("Retry-After", formatted);
   else headers.delete("Retry-After");
-  if (noRetry) applyReplayRefusalClientHeaders(headers);
+  if (noRetry) applyTerminalRefusalClientHeaders(headers);
   return new Response(response.body, { status: response.status, headers });
 }

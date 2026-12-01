@@ -634,10 +634,16 @@ function currentOwnProcess(): OwnProcess {
   return { pid: process.pid, publishedOwnership: hasPublishedOwnershipRecords(), scope: runtimeOwnerScope() };
 }
 
+export type ProxyLivenessUnknownReason = "endpoint-unverified" | "pid-probe-failed" | "pid-identity-unverified" | "probe-budget-exhausted";
+
 /** Recovery additionally covers both available loopback families and fresh PID identity. */
-export async function observeProxyLiveness(io: LivenessIo = {}): Promise<ProxyLivenessObservation> {
+export async function observeProxyLiveness(
+  io: LivenessIo = {},
+  onUnknown?: (reason: ProxyLivenessUnknownReason) => void,
+): Promise<ProxyLivenessObservation> {
   let alivePid: number | null = null, runtimePid: number | undefined, runtimeScope: unknown, unknown = false;
   let loopbackBindProven = false;
+  let reason: ProxyLivenessUnknownReason = "endpoint-unverified";
   const live = await discoverLiveProxy(io, {
     pid: pid => { alivePid = pid; },
     runtimePid: (pid, ownerScope) => { runtimePid = pid; runtimeScope = ownerScope; },
@@ -662,12 +668,17 @@ export async function observeProxyLiveness(io: LivenessIo = {}): Promise<ProxyLi
   if (runtimePid !== undefined && Number.isSafeInteger(runtimePid) && runtimePid > 0) candidates.add(runtimePid);
   for (const pid of candidates) {
     if (unknown) break;
-    if (io.deadlineAt !== undefined && (io.nowFn ?? Date.now)() >= io.deadlineAt) { unknown = true; break; }
+    if (io.deadlineAt !== undefined && (io.nowFn ?? Date.now)() >= io.deadlineAt) {
+      unknown = true;
+      reason = "probe-budget-exhausted";
+      break;
+    }
     if (ownEarlierLifetime && pid === own.pid) continue;
     if (pid !== alivePid) {
       try { process.kill(pid, 0); } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ESRCH") continue;
         // Permission or an indeterminate probe is not proof that the process is dead.
+        reason = "pid-probe-failed";
         unknown = true;
         break;
       }
@@ -676,10 +687,20 @@ export async function observeProxyLiveness(io: LivenessIo = {}): Promise<ProxyLi
     // evidence of a foreign command line releases a reused PID; never signal it.
     const commandLine = (io.readCommandLineFn ?? readProcessCommandLine)(pid);
     unknown = !commandLine?.trim() || isOcxCommandLine(commandLine);
-    if (io.deadlineAt !== undefined && (io.nowFn ?? Date.now)() >= io.deadlineAt) unknown = true;
+    if (unknown) reason = "pid-identity-unverified";
+    if (io.deadlineAt !== undefined && (io.nowFn ?? Date.now)() >= io.deadlineAt) {
+      unknown = true;
+      reason = "probe-budget-exhausted";
+    }
   }
-  if (io.signal?.aborted || (io.deadlineAt !== undefined && (io.nowFn ?? Date.now)() >= io.deadlineAt)) unknown = true;
-  if (unknown) return { kind: "unknown", live: null };
+  if (io.signal?.aborted || (io.deadlineAt !== undefined && (io.nowFn ?? Date.now)() >= io.deadlineAt)) {
+    unknown = true;
+    reason = "probe-budget-exhausted";
+  }
+  if (unknown) {
+    onUnknown?.(reason);
+    return { kind: "unknown", live: null };
+  }
   return { kind: "absent", live: null, ...(loopbackBindProven ? { loopbackBindProven: true } : {}) };
 }
 

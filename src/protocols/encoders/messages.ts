@@ -19,7 +19,7 @@ import {
   isTranslatorBudgetExceededError,
   type TranslatorBudget,
 } from "../../lib/translator-budget";
-import { applyReplayRefusalClientHeaders, isReplayRefusalCode, isTransientUpstreamStatus, withheldReplayStatus, REPLAY_REFUSED_STATUS } from "../../lib/upstream-retry";
+import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, isTransientUpstreamStatus, replayRefusedStatus, withheldReplayStatus } from "../../lib/upstream-retry";
 import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../lib/errors";
 import { encodeReasoningEnvelope } from "../../responses/reasoning-envelope";
 import { responsesUsage, webSearchAction } from "../../bridge/internal";
@@ -202,7 +202,7 @@ function createAnthropicMessageWriter(
       : upstreamDerived && isTransientUpstreamStatus(status) ? "overloaded_error" : anthropicErrorType(status);
     const legacy = anthropicErrorBody(status, message, type, code);
     const replayRefusalCode = isReplayRefusalCode(code) ? code : undefined;
-    const payload = replayVetoStatus !== undefined ? { ...legacy, retryable: false } : ownedAnthropicErrorPayload({ status, type, code, evidence: evidence ?? { status, message }, contract,
+    const payload = !replayRefusalCode && replayVetoStatus !== undefined ? { ...legacy, retryable: false } : ownedAnthropicErrorPayload({ status, type, code, evidence: evidence ?? { status, message }, contract,
       overflow: !replayRefusalCode && messagesOverflowPresentation((legacy.error as Rec).message),
       condition: code === "context_length_exceeded" && isThroughputLimitText(message) ? "rate_limited" : undefined,
       ...(local && !replayRefusalCode ? { localError: markProxyError({ message }, proxyMessagePresentation(options.proxyErrorContext, message, { type: evidence?.type, code: evidence?.code ?? code })) } : {}),
@@ -416,8 +416,10 @@ function createAnthropicMessageWriter(
       const overflow = isContextOverflowError(classified, message);
       const original = encoderOriginalErrorEvidence(terminal);
       const status = anthropicFailedStatus(classified, message);
-      const replayVetoStatus = withheldReplayStatus(message, terminal.retryable);
-      fail(replayRefusalCode ? REPLAY_REFUSED_STATUS : replayVetoStatus ?? status, message, !deterministic && replayVetoStatus === undefined,
+      const explicitVeto = terminal.retryable === false;
+      const refusalStatus = replayRefusalCode ? replayRefusedStatus(replayRefusalCode, explicitVeto) : undefined;
+      const replayVetoStatus = replayRefusalCode && explicitVeto ? refusalStatus : withheldReplayStatus(message, terminal.retryable);
+      fail(refusalStatus ?? replayVetoStatus ?? status, message, !replayRefusalCode && !deterministic && replayVetoStatus === undefined,
         replayRefusalCode ?? (deterministic ? error.code as string : overflow ? "context_length_exceeded" : undefined),
         hasProxyErrorMessage(options.proxyErrorContext, message, { type: typeof error.type === "string" ? error.type : undefined, code: typeof error.code === "string" ? error.code : undefined }), replayRefusalCode ? "replay_refused" : transportFailure ? "transport_failed" : undefined,
         { ...(original ?? { message, type: typeof error.type === "string" ? error.type : undefined, code: typeof error.code === "string" ? error.code : undefined }), status: original?.status ?? status }, replayVetoStatus);
@@ -447,7 +449,7 @@ export function encodeAnthropicMessageSse(
 /**
  * Fold an encoded Messages stream into the non-streaming client response, with the status
  * mapping the Messages ingress applied to its collected message: a translator overflow is 413,
- * a classified context rejection is 400; an admitted replay refusal is 429 with a retry veto;
+ * a classified context rejection is 400; an admitted replay refusal uses its client retry policy;
  * other error frames/unexpected failures stay 502.
  */
 export async function collectAnthropicMessageResponse(
@@ -472,18 +474,19 @@ export async function collectAnthropicMessageResponse(
       contract: "transport_failed", overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
   }
   const code = collectorVerdictSink.collectedReplayRefusalCode;
+  const vetoStatus = collectorVerdictSink.collectedReplayVetoStatus;
   if (code) {
+    const status = replayRefusedStatus(code, vetoStatus !== undefined);
     const response = ownedAnthropicErrorResponse({
-      status: REPLAY_REFUSED_STATUS, code, contract: "replay_refused", overflow: false,
-      evidence: { status: REPLAY_REFUSED_STATUS, code },
+      status, code, contract: "replay_refused", overflow: false,
+      evidence: { status, code },
     });
-    applyReplayRefusalClientHeaders(response.headers);
+    applyReplayRefusalClientHeaders(response.headers, code, vetoStatus !== undefined);
     return response;
   }
-  const vetoStatus = collectorVerdictSink.collectedReplayVetoStatus;
   if (vetoStatus !== undefined) {
     const response = Response.json(message, { status: vetoStatus });
-    applyReplayRefusalClientHeaders(response.headers);
+    applyTerminalRefusalClientHeaders(response.headers);
     return response;
   }
   const legacy = collectorVerdictSink.collected ?? message;

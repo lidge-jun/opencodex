@@ -8,7 +8,7 @@ import { upstreamErrorMessageFromPayload } from "../../lib/errors";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import {
   isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalCode, hasUpstreamReplayRefusal, observedReplayRefusalCode,
-  replayRefusalBodyCode, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE,
+  replayRefusalBodyVerdict, replayRefusalEvent, hasExplicitClientReplayVeto,
 } from "../../lib/upstream-retry";
 import { rememberReasoningReplayOpaqueBlobRejection } from "../../responses/reasoning-replay-cache";
 import { prepareOpaqueBlobRecovery, type OpaqueBlobRecoveryGuard } from "./core-opaque-recovery";
@@ -122,7 +122,12 @@ export function createAnthropicThinkingRecovery(
           // carrying a side-effect latch is never evidence that a turn is safe to repeat.
           replaySafe &&= event.type === "heartbeat" && event.replayUnsafe !== true;
           observe(event);
-          yield event;
+          if (event.type === "error" && isReplayRefusalCode(event.code)) {
+            const explicitVeto = event.retryable === false || (source === events && response !== undefined && hasExplicitClientReplayVeto(response));
+            yield { ...event, ...replayRefusalEvent(event.code, explicitVeto) };
+          } else {
+            yield event;
+          }
         }
       } finally {
         if (!recovered) await iterator.return?.();
@@ -154,17 +159,14 @@ export function createAnthropicThinkingRecovery(
     const nonReplayable = isNonReplayableResponse(response);
     if (nonReplayable) response = await sanitizeNonReplayableUpstreamError(response, abortSignal);
     const text = await readDisplaySafeErrorText(response, abortSignal, `Provider error ${response.status}`);
-    const refusalCode = observedCode ?? replayRefusalBodyCode(text);
+    const verdict = replayRefusalBodyVerdict(text);
+    const refusalCode = observedCode ?? verdict.refusalCode;
+    if (refusalCode) return replayRefusalEvent(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(response));
     const error = normalizeUpstreamErrorText(text, `Provider error ${response.status}`);
-    const code = refusalCode ?? error.code;
-    if (isReplayRefusalCode(code)) return {
-      type: "error", status: REPLAY_REFUSED_STATUS, errorType: "upstream_error", code,
-      message: REPLAY_REFUSAL_MESSAGE, retryable: false,
-    };
     if (proxyErrorContext && isProxyError(response)) rememberProxyErrorMessage(proxyErrorContext, error.message ?? error.safeText, { status: response.status, type: error.type ?? "upstream_error", code: error.code, presentation: proxyErrorPresentation(response) });
     return { type: "error", status: response.status, message: error.message ?? error.safeText,
       errorType: error.type ?? "upstream_error", ...(error.code ? { code: error.code } : {}),
-      ...(isAutomaticReplayBlocked(response) ? { retryable: false } : {}) };
+      ...(verdict.explicitVeto || isAutomaticReplayBlocked(response) ? { retryable: false } : {}) };
   };
   return { prepareHttp, prepareEvent: prepare, observeIteration, projectHttpFailure, wrap, rememberSuccess };
 }

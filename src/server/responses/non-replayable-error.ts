@@ -1,8 +1,8 @@
 import { carryProxyError } from "../../lib/client-error-body";
 import { responsesCompletionError } from "../../lib/errors";
 import {
-  applyReplayRefusalClientHeaders, withheldReplayDiagnostic, carryReplayRefusal, carryReplayRefusalToClient, hasClientReplayVeto, hasNoRetryDirective, hasUpstreamReplayRefusal, invitesResendAfterReplacement, isNonReplayableResponse,
-  isNonReplayableUpstreamCode, replayRefusalVerdict, isReplayRefusalProjection, isReplayRefusalResponse, replayRefusalBodyCode,
+  applyTerminalRefusalClientHeaders, withheldReplayDiagnostic, carryReplayRefusal, carryReplayRefusalToClient, hasExplicitClientReplayVeto, hasNoRetryDirective, hasUpstreamReplayRefusal, invitesResendAfterReplacement, isNonReplayableResponse,
+  isNonReplayableUpstreamCode, replayRefusalVerdict, isReplayRefusalProjection, isReplayRefusalResponse, replayRefusalBodyVerdict,
   isTerminalResetReplacement, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal, retainReplayRefusal, UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../../lib/upstream-retry";
 import { isXaiLegacyPrivacyError, isXaiPrivacyModeRefusal, xaiPrivacyModeRefusal } from "../../providers/xai-privacy-mode";
@@ -32,9 +32,10 @@ export async function observeResponsesRecoveryResponse(response: Response, signa
 export function projectResponsesUpstreamRefusal(
   response: Response, text: string, grokOAuthLogCtx?: { causeHint?: RequestFailureCause },
 ): Response | undefined {
-  const refusalCode = replayRefusalBodyCode(text) ?? observedReplayRefusalCode(response);
+  const verdict = replayRefusalBodyVerdict(text);
+  const refusalCode = verdict.refusalCode ?? observedReplayRefusalCode(response);
   if (refusalCode || isReplayRefusalResponse(response)) {
-    return carryReplayRefusal(response, projectReplayRefusal(refusalCode ?? UPSTREAM_RESET_REPLAY_REFUSED_CODE));
+    return carryReplayRefusal(response, projectReplayRefusal(refusalCode ?? UPSTREAM_RESET_REPLAY_REFUSED_CODE, verdict.explicitVeto || hasExplicitClientReplayVeto(response)));
   }
   if (grokOAuthLogCtx && isXaiLegacyPrivacyError(response.status, text)) {
     return carryReplayRefusal(response, xaiPrivacyModeRefusal(grokOAuthLogCtx));
@@ -59,12 +60,12 @@ export async function sanitizeNonReplayableUpstreamError(
   const terminalReplacement = options?.terminalReplacement || isTerminalResetReplacement(response);
   if (response.ok || (!terminalReplacement && !isNonReplayableResponse(response))) return response;
   if (isReplayRefusalProjection(response) && !signal.aborted && !response.bodyUsed && !response.body?.locked) {
-    applyReplayRefusalClientHeaders(response.headers);
+    response.headers.delete("retry-after");
     return response;
   }
   if (isXaiPrivacyModeRefusal(response) && !signal.aborted && !response.bodyUsed && !response.body?.locked) {
     markResponseNonReplayable(response);
-    if (hasClientReplayVeto(response)) applyReplayRefusalClientHeaders(response.headers);
+    if (hasExplicitClientReplayVeto(response)) applyTerminalRefusalClientHeaders(response.headers);
     return response;
   }
   const text = await readDisplaySafeErrorText(response, signal, "");
@@ -80,7 +81,7 @@ export async function sanitizeNonReplayableUpstreamError(
   }
   const genuineNoRetry429 = response.status === 429 && hasNoRetryDirective(response);
   if (terminalReplacement && !genuineNoRetry429 && invitesResendAfterReplacement(response.status)) {
-    return carryReplayRefusal(response, projectReplayRefusal(UPSTREAM_RESET_REPLAY_REFUSED_CODE));
+    return carryReplayRefusal(response, projectReplayRefusal(UPSTREAM_RESET_REPLAY_REFUSED_CODE, hasExplicitClientReplayVeto(response)));
   }
   let type = "upstream_error";
   let code: string | undefined;
@@ -98,7 +99,7 @@ export async function sanitizeNonReplayableUpstreamError(
     message: withheldReplayDiagnostic(response.status),
   } });
   const headers = new Headers({ "content-type": "application/json" });
-  if (hasClientReplayVeto(response) || hasNoRetryDirective(response)) applyReplayRefusalClientHeaders(headers);
+  if (hasExplicitClientReplayVeto(response)) applyTerminalRefusalClientHeaders(headers);
   const safe = new Response(response.status === 304 ? null : body, {
     status: response.status, headers,
   });
@@ -148,7 +149,8 @@ export function rewriteNonRetryableFailurePayload(
       incomplete_details: incompleteDetails, ...response } = event.response ?? {};
     const projection = projectNativeTerminalReplayVeto({
       ...verdict,
-      explicitVeto: verdict.explicitVeto || (failed && comboAttempt && isNonReplayableUpstreamCode(upstream?.code)),
+      explicitVeto: verdict.explicitVeto || (source !== undefined && hasExplicitClientReplayVeto(source))
+        || (!verdict.refusalCode && failed && comboAttempt && isNonReplayableUpstreamCode(upstream?.code)),
     }, buffered ? "buffered" : "streamed", upstream,
     { root: rootIncompleteDetails, response: incompleteDetails },
     buffered?.status ?? 200, maskCode);

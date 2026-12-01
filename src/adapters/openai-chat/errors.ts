@@ -1,4 +1,4 @@
-import { replayRefusalProviderErrorVerdict } from "../../lib/upstream-retry";
+import { replayRefusalProviderErrorVerdict, UPSTREAM_RESPONSE_REFUSED_CODE } from "../../lib/upstream-retry";
 import { isCyberPolicyCode } from "../../lib/errors";
 import { redactSecretString } from "../../lib/redact";
 import type { AdapterEvent, OcxUsage } from "../../types";
@@ -116,6 +116,6 @@ export function upstreamErrorEvent(
     ...(errorType !== undefined ? { errorType } : {}),
     ...(status !== undefined ? { status } : {}),
     ...(refusalCode === undefined ? {} : { code: refusalCode }),
-    ...(explicitVeto || refusalCode !== undefined ? { retryable: false } : {}),
+    ...(explicitVeto || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE ? { retryable: false } : {}),
   };
 }

@@ -1,7 +1,7 @@
 import { markProxyError } from "../../lib/client-error-body";
 import type { AdapterEvent, OcxConfig, OcxUsage } from "../../types";
 import { sanitizeLogMetadataString } from "../../lib/redact";
-import { isNonReplayableUpstreamCode } from "../../lib/upstream-retry";
+import { isNonReplayableUpstreamCode, isReplayRefusalCode, replayRefusalEvent } from "../../lib/upstream-retry";
 import { sumCreditReadings } from "../../usage/credit-billing";
 
 /**
@@ -215,6 +215,8 @@ export interface EmptyCompletionGuardOptions {
   preserveRetryError?: (event: AdapterEvent) => boolean;
   /** An upstream transport veto overrides the configured retry allowance. */
   replayAllowed?: boolean;
+  /** An explicit client veto is separate from the proxy declining another send. */
+  clientReplayVeto?: boolean;
   /** How many times an empty completion is retried; default 1 (the router's single retry). */
   maxRetries?: number;
 }
@@ -348,7 +350,12 @@ export async function* guardEmptyCompletionEventStream(
           return;
         }
         yield* releaseHeld();
-        yield withUsage(replayAllowed ? event : { ...event, retryable: false });
+        if (isReplayRefusalCode(event.code)) {
+          const explicitVeto = event.retryable === false || (options.clientReplayVeto ?? !replayAllowed);
+          yield withUsage({ ...event, ...replayRefusalEvent(event.code, explicitVeto) });
+        } else {
+          yield withUsage(replayAllowed ? event : { ...event, retryable: false });
+        }
         return;
       }
       if (event.type === "incomplete") {

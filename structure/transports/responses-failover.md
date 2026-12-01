@@ -15,8 +15,8 @@ fetch sends without double charging external reservations; one prepaid emergency
 with adapter dispatch, and only additional retries draw from the remainder. The emergency target's configured initial allowance is intersected with that shared remainder plus its prepaid send; source-provider sends are not deducted from the emergency target's allowance a second time. Adapter observers retain partial-output and structured denial evidence
 before response projection. Native encrypted compaction, uploaded files, stored continuations,
 and policy/combo routes are excluded; native capability is checked independently for v1 endpoints and v2 triggers, including explicitly opted-in custom gateways. Emergency output must contain one readable portable
-compaction item; recent original user messages are retained verbatim. An ordinary recovery failure keeps
-the original failure, while a terminal replay refusal from the emergency attempt keeps that attempt's fixed 429, no-retry verdict and attribution so the source failure cannot invite another send. A source Kiro account lease is returned before the emergency child is
+compaction item; recent original user messages are retained verbatim. A recognized refusal in a buffered source failure uses the shared HTTP status and retry directive, including a veto from the adapter, response headers or body. An ordinary recovery failure keeps
+the original failure, while a terminal replay refusal from the emergency attempt keeps that attempt's projected status, client retry directive and attribution so the source failure cannot invite another send. A source Kiro account lease is returned before the emergency child is
 admitted: the child shares its holder and may select the same account, so replacing that holder
 without returning the source lease would block cap-one fallback and leak capacity at higher caps.
 `tests/responses/responses-compaction-recovery-policy.test.ts`,
@@ -77,13 +77,13 @@ one thing the table names but does not implement — the narrowly scoped operato
 The override is bounded on three axes at once. The provider opts in with
 `providers.<name>.retryOnReset`; the request must be one
 `src/server/responses/reset-replay.ts` can judge self-contained, meaning nothing stored, no
-server-side continuation state, complete input and only client-executed tools; and the whole
+server-side continuation state, complete input (including client-owned shell, computer and patch call/output pairs for same-origin reset replay; cross-provider compaction recovery still refuses those pairs) and only client-executed tools; and the whole
 logical request holds one replacement grant, whichever stage asks for it. The grant lives on the
 request's execution budget, so a combo child that derives its own scope draws on the same
 counter rather than holding a second. A replacement never widens a send budget: it still has to
 fit inside the allowance the leg already had, and it is charged to the same counter every other
 send goes through; initial Combo bookings follow the [prepaid-send contract](responses-spend.md#prepaid-initial-sends).
-Native passthrough judges the inbound body minus a `previous_response_id` this proxy already expanded from its own replay state, because the native adapter strips that id from every send; an unexpanded id still refuses. Every ambiguous refusal on that lane is logged with its stage and reason (`ambiguous-no-policy`, `ambiguous-request-not-replayable`, `ambiguous-allowance-spent`) and nothing from the body. Coverage: `tests/responses/responses-reset-replay-chained.test.ts` (#8453). It ALSO judges the physical attempt: `createPhysicalReplayGuard` fences a replacement whose outbound body or provider-executed substitution metadata is no longer self-contained, rechecked at physical dispatch after credential rebuilding; a replacement that fails that recheck is refused before the send, preserving the original stream or refusal. For native Responses SSE, a clean prelude-only EOF after uncommitted lifecycle events uses the same grant and send budget, and behind an already committed head it must agree with that head on the normalized identity subset -- status, status text, content-type media type, `openai-model` and `x-codex-turn-state` -- while a read error keeps the reset lane's existing replacement behaviour; the [combo stream boundary](responses-combo-boundaries.md) owns the rule and its reasons.
+Native passthrough judges the inbound body minus a `previous_response_id` this proxy already expanded from its own replay state, because the native adapter strips that id from every send; an unexpanded id still refuses. Every ambiguous refusal on that lane is logged with its stage and reason (`ambiguous-no-policy`, `ambiguous-request-not-replayable`, `ambiguous-allowance-spent`) and nothing from the body. Coverage: `tests/responses/responses-reset-replay-chained.test.ts` (#8453). Codex's `agent_message` and `configuration_update` history records count as client input like `message`, since neither runs anything on the origin; compaction recovery still refuses them, because the provider it sends to may not read `agent_message` ciphertext (#9185). It ALSO judges the physical attempt: `createPhysicalReplayGuard` fences a replacement whose outbound body or provider-executed substitution metadata is no longer self-contained, rechecked at physical dispatch after credential rebuilding; a replacement that fails that recheck is refused before the send, preserving the original stream or refusal. For native Responses SSE, a clean prelude-only EOF after uncommitted lifecycle events uses the same grant and send budget, and behind an already committed head it must agree with that head on the normalized identity subset -- status, status text, content-type media type, `openai-model` and `x-codex-turn-state` -- while a read error keeps the reset lane's existing replacement behaviour; the [combo stream boundary](responses-combo-boundaries.md) owns the rule and its reasons.
 
 A native post-header replacement's terminal HTTP refusal ends the turn. The [combo stream boundary](responses-combo-boundaries.md) defines its HTTP and SSE delivery.
 
@@ -289,7 +289,7 @@ changing tool choice invalidates message cache only. Client-only summaries keep 
 empty summaries and abnormal completions before delivery;
 only successful prose reaches the single synthetic compaction item. Truncated completions retain the existing incomplete outcome.
 Signed progress is not summary prose.
-`tests/responses/responses-anthropic-compaction-prefix.test.ts` covers the prefix and both delivery modes; image handling follows the [image-context recovery contract](../providers/anthropic-cache-lifecycle.md).
+`tests/responses/responses-anthropic-compaction-prefix.test.ts` covers the prefix and both delivery modes; image handling follows the [image-context recovery contract](../providers/anthropic-cache-lifecycle.md). Routed Vertex summaries use the same guard before streaming and buffered delivery: non-whitespace assistant text is required, tool calls and thought events are discarded (including alongside valid prose), and a completed turn without prose fails with `compaction_invalid_summary` without publishing replacement history or sending another generation (`tests/responses/responses-vertex-compaction.test.ts` covers both delivery modes and V1 HTTP handoff).
 
 `src/server/responses/compaction-routing.ts` applies `compactionRouting` before model routing in
 both `request-prepare.ts` and `compact.ts`. It requires explicit `request_kind: "compaction"` in
@@ -346,15 +346,14 @@ with `DEFAULT_REQUEST_MAX_RETRIES = 4`. A 5xx is therefore an invitation to send
 turn up to four more times, and a 429 is where the client stops.
 
 **A pre-header fetch rejection this proxy refuses to replay is a refusal this proxy made.**
-`src/lib/upstream-retry.ts` returns a marked **429** carrying its own code,
+`src/lib/upstream-retry.ts` returns a marked refusal (HTTP 429 by default) carrying its own code,
 `upstream_reset_replay_refused` (the historical name also covers a POST's own header deadline). No response headers is not evidence that the model POST
 was never processed, so the decision not to replay is ours, made before any response
 existed — the same shape as `request_send_budget_exhausted`, and it takes the same status
 for the same reason. An explicitly replay-safe operation retries instead, and a provider that
 opted into `retryOnReset` may spend the request's single replacement grant; once that grant is
 gone, or the leg has no send left, or a later attempt fails any other way, the leg settles as
-this same refusal. Nothing on that path hands the client a status that invites the whole turn
-to be sent again. The exact own-deadline cause is terminal even under replay-safe reset policy; caller cancellation wins and GET/HEAD still throw. Coverage: `tests/server/fetch-header-timeout.test.ts` and the credential-free TCP proof `tests/server/native-remote-local-fallback.test.ts`. See [ambiguous-resend gate](#ambiguous-resend-gate).
+this same refusal. The default client policy suppresses another attempt. The exact own-deadline cause is terminal even under replay-safe reset policy; caller cancellation wins and GET/HEAD still throw. Coverage: `tests/server/fetch-header-timeout.test.ts` and the credential-free TCP proof `tests/server/native-remote-local-fallback.test.ts`. See [ambiguous-resend gate](#ambiguous-resend-gate).
 
 That includes what the replacement send itself answers. Once the grant is spent, the first send
 may already have run the turn, so `settleOperatorReplacement` sorts the replacement's answer, for
@@ -410,7 +409,7 @@ borrowed `upstream_closed_before_response` and its 502, which multiplied the dup
 the refusal exists to prevent. The distinct code is what keeps the two separable afterwards —
 both are non-replayable, but only one is ours to restate.
 
-Because the refusal now carries 429, a 429 is no longer sufficient evidence of a provider
+Because a refusal can carry 429, that status alone cannot establish a provider
 rate limit. Every same-target replay, key rotation, account rotation and pool-quota recorder
 that keys on 429 first asks `isNonReplayableResponse`:
 `src/server/responses/adapter-dispatch.ts`, `src/server/responses/adapter-continuation.ts`,
@@ -458,31 +457,28 @@ instruction to send the turn again. It now reads the same two things the native 
 `isReplayRefusalResponse` on the response it still holds, and `isReplayRefusalCode` on a body
 that came through an intermediate formatter — and never the status, which a refusal and a real
 rate limit share. The failed-envelope path in the same function restates it too, so a refusal
-arriving as `status: "failed"` is not reported as the 502 a Codex client retries four times.
+arriving as `status: "failed"` keeps its configured retry policy.
 The synthesizing transport assigns the in-process marker. Response wrappers use
 `carryReplayRefusal` in `src/lib/upstream-retry.ts` to preserve it. A received HTTP
 directive stops automatic resends at the header boundary. The response still carries its
 ordinary provider and quota evidence.
 
-**Dropping `Retry-After` is necessary and not sufficient.** The status stays 429 because Codex
-stops there and a 5xx invites four more sends, but the Stainless-generated clients — `openai`
-and `anthropic`, Python and Node — decide from a status table that includes 429 and compute
-their own backoff when no wait is named, so a bare 429 is still resent by most callers of this
-proxy. Every surface therefore also emits `x-should-retry: false`, the one signal those clients
-read before that table. WebSocket post-send verdicts retain their existing 502/504 contract
-and the operator's explicit ambiguous-replacement policy. The
-acceptance evidence is a count, not a shape — `tests/server/replay-refusal-parity.test.ts` runs
-the proxy over a socket, drives all four surfaces with a client that implements the published
-SDK rule, and asserts one physical upstream send per logical request, with a rate-limit control
-that shows the same client resending.
+Codex stops at the default 429. The Stainless-generated OpenAI and Anthropic SDKs for Python and
+Node retry a bare 429 using their own backoff, even when `Retry-After` is absent. The default refusal
+therefore carries `x-should-retry: false`, which those SDKs read before the status table.
+WebSocket post-send verdicts retain their 502/504 contract and the operator's ambiguous-replacement policy.
+`tests/server/replay-refusal-parity.test.ts` exercises all four surfaces over a socket with the published
+SDK retry rule. Each refusal produces one physical upstream send, and the same client retries a genuine rate limit.
+
+The top-level `replayRefusalRetryable` opt-in (default off) is the one operator exception: `replayRefusedStatus()` and `replayRefusalClientHeaders()` answer an ambiguous `upstream_reset_replay_refused` without an explicit veto with 502 and `x-should-retry: true`, accepting that the client resends a turn that may already have run. `setLiveStateStoreConfig` copies the flag when the server installs its config, so a change applies on restart. The proxy's own recovery still reads the in-process marker rather than the status, and `upstream_response_refused` and explicit vetoes remain terminal. The deterministic required-tool contract failure also keeps `x-should-retry: false` through `applyTerminalRefusalClientHeaders`. Coverage: `tests/server/replay-refusal-retryable-config.test.ts`.
 
 The existing provider HTTP-status policy and the shared physical-send budget remain
 independent: zero refuses dispatch, invalid counts fail, and a stopped send is counted once.
 A denied first combo target returns a local typed 429 `request_send_budget_exhausted` without dispatch; a denied later hop, like a ladder with no target left, retains the first confirmed HTTP 400 context refusal and its child diagnostics as `context_length_exceeded`, otherwise the last real upstream failure, without contacting that target. Every attempt keeps its usage; later fatal errors stop immediately. See [context-window refusals](responses-combo-boundaries.md#context-window-refusals).
 When no context refusal is retained and the last failure is a zero-output `max_output_tokens` limit (`zero_output_token_limit`), `exhaustedFailure` synthesizes an HTTP 200 `incomplete` terminal using the selected child's recorded usage when available. The request log retains usage from the child's original response and skips usage fields on the synthesized terminal. That mapping belongs to inspected children only: an SSE child or a run-turn child. Non-streaming native JSON is never inspected, so its own `incomplete` body is returned unchanged and this exhaustion branch never sees it. A `response.incomplete` that carries `end_turn: false` or `incomplete_details.retryable: false`, and an Anthropic `pause_turn` normalized to the same reason, stay on their target and never become this failure. Without a retained context refusal, the exception at both exits (`exhaustedFailure` in `core-combo.ts`): when that last failure is a 400/401/403 (a fallback refusing its own credential or plan), the first 429/402 eligible for quota attribution is returned, and the logical log adopts that child's diagnostics while retaining every physical attempt and its spend history. The proxy replay-refusal marker excludes a 429 from quota attribution. The non-replayable marker alone preserves quota attribution eligibility. When no target answered with quota evidence, a 503 `combo_unavailable` is considered only from target/expiry pairs snapshotted before dispatch for unexpired 429/402 cooldowns passing the picker's provider availability and cached quota checks, without evaluating request eligibility. Only this exhaustion branch evaluates snapshot targets' request eligibility, treating throws as ineligible, and its `Retry-After` uses the earliest still-active eligible snapshot expiry; non-quota cooldowns, disabled/ineligible targets and cooldowns created during this request cannot replace the fallback refusal or shorten the delay. Coverage: `tests/responses/responses-combo-exhausted-error.test.ts`.
 `src/bridge/errors.ts` retains only the allowlisted non-replayable transport codes,
-attaches no `Retry-After`, and projects the refusal codes as 429 with a fixed message and
-`x-should-retry: false`. Process-local provenance comes from the source Response when one
+attaches no `Retry-After`, and projects each code with its fixed message and
+[client retry policy](../data-planes/replay-refusals.md#client-projection). Process-local provenance comes from the source Response when one
 exists. Other upstream codes keep the existing classification;
 cyber-policy hard blocks retain precedence. The helper, formatter and public Responses count
 regressions live in `tests/lib/upstream-retry.test.ts`,

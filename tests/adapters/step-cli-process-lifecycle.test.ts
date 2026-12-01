@@ -126,9 +126,9 @@ test.skipIf(process.platform === "win32").each([450, 180, 0])("an exhausted turn
   const lease = tryAdmitTurn();
   try {
     for (const [i, group] of [...groups.values()].entries()) {
-      const session = await pool.open({ handle: String(i), sessionId: "" });
-      session.onExit(() => { group.confirmed = true; });
-      if (i < 5) void session.close(); // Four active, one already queued.
+      const session = await pool.open(pool.nextRef(), { existingOnly: false, principalId: `caller-${i}` });
+      session!.onExit(() => { group.confirmed = true; });
+      if (i < 5) void session!.close(); // Four active, one already queued.
     }
     expect([...groups.values()].map(group => group.signals)).toEqual([
       ["SIGTERM"], ["SIGTERM"], ["SIGTERM"], ["SIGTERM"], [], [], [],
@@ -191,7 +191,9 @@ test("an expired shutdown starts every queued Windows tree kill without waiting 
     },
   }, { onEvent: () => {} });
   try {
-    for (const pid of pids) await pool.open({ handle: String(pid), sessionId: "" });
+    for (const pid of pids) {
+      await pool.open(pool.nextRef(), { existingOnly: false, principalId: `caller-${pid}` });
+    }
     expect(await runOptionalShutdownHooks({ deadlineMs: Date.now() - 1 })).toBe(false);
     expect(killed).toEqual(pids);
     expect(pool.size).toBe(pids.length);

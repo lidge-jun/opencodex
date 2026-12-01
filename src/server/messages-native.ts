@@ -66,12 +66,13 @@ import {
   isNonReplayableResponse,
   carryReplayRefusalToClient, isAutomaticReplayBlocked,
   isReplayRefusalResponse,
+  hasExplicitClientReplayVeto,
   observedReplayRefusalCode,
   isTransientUpstreamStatus,
   markResponseNonReplayable,
   prepareSameTarget429Wait,
-  replayRefusalBodyCode,
-  REPLAY_REFUSED_STATUS,
+  replayRefusalBodyVerdict,
+  replayRefusedStatus,
   UpstreamRetryEvidenceError,
   TRANSIENT_RETRY_MAX_ATTEMPTS,
   type UpstreamSendRecovery,
@@ -1392,22 +1393,24 @@ function nativeMessagesErrorResponse(response: Response, bodyText: string, finis
     message,
   );
   const safeMessage = redactSecretString(classified.message);
-  const replayCode = observedReplayRefusalCode(response) ?? replayRefusalBodyCode(bodyText)
+  const verdict = replayRefusalBodyVerdict(bodyText);
+  const replayCode = observedReplayRefusalCode(response) ?? verdict.refusalCode
     ?? (isReplayRefusalResponse(response) ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined);
   const replayRefusal = replayCode !== undefined;
+  const explicitVeto = hasExplicitClientReplayVeto(response) || verdict.explicitVeto;
   const transient = !replayRefusal && isTransientUpstreamStatus(response.status);
-  const status = replayRefusal ? REPLAY_REFUSED_STATUS : transient ? 529 : response.status;
+  const status = replayRefusal ? replayRefusedStatus(replayCode, explicitVeto) : transient ? 529 : response.status;
   const upstreamRetryAfter = response.headers.get("retry-after");
-  const retryAfter = replayRefusal
+  const retryAfter = replayRefusal || explicitVeto
     ? undefined
     : resolveClientRetryAfter({ status: response.status, message: safeMessage, upstreamRetryAfter })
       ?? (upstreamRetryAfter?.trim() === "0" ? "0" : undefined);
-  finishLog(response.status, safeMessage);
+  finishLog(replayRefusal ? status : response.status, safeMessage);
   const headers = new Headers({ "Content-Type": "application/json" });
   const clientRetryAfter = formatClientRetryAfter(retryAfter);
   if (clientRetryAfter) headers.set("Retry-After", clientRetryAfter);
   else if (transient) headers.set("Retry-After", "2");
-  if (replayRefusal) applyReplayRefusalClientHeaders(headers);
+  if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(headers, replayCode, explicitVeto);
   // The native envelope keeps its shape (no added code); only an overflow's wording changes, so
   // Claude Code recognizes it and compacts (010).
   // Only a 400/413 refusal: the shared classifier also files a 429 "too many tokens per minute"

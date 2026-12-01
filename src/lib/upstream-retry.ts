@@ -15,6 +15,7 @@
  * MUST stay a leaf module: imports nothing from server.ts or adapters (kiro-retry imports
  * the shared abort helpers from here).
  */
+import type { AdapterEvent } from "../types";
 import { clearableDeadline, withPausedResponseHeaderDeadline } from "./abort";
 import { isDefiniteContextOverflow } from "./context-overflow-verdict";
 import { errorDestinationLabel, errorDestinationText, type ErrorDestinationLabel } from "./error-destination";
@@ -71,6 +72,10 @@ export function hasClientReplayVeto(response: Response): boolean {
 /** A wire retry directive is independent of who produced the error or its quota provenance. */
 export function hasNoRetryDirective(response: Pick<Response, "headers">): boolean {
   return response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER) === REPLAY_REFUSAL_NO_RETRY_VALUE;
+}
+
+export function hasExplicitClientReplayVeto(response: Response): boolean {
+  return hasClientReplayVeto(response) || hasNoRetryDirective(response);
 }
 
 // Terminal replacement answers keep their upstream identity until client presentation.
@@ -195,11 +200,10 @@ export function replayRefusalVerdict(payload: unknown): { refusalCode?: ReplayRe
 /** HTTP and translated adapters accept the legacy error.last_error envelope. */
 export function replayRefusalProviderErrorVerdict(payload: unknown): ReturnType<typeof replayRefusalVerdict> {
   const verdict = replayRefusalVerdict(payload);
-  if (verdict.refusalCode !== undefined) return verdict;
   const legacy = (payload as { error?: { last_error?: unknown } } | null)?.error?.last_error;
   if (legacy === undefined) return verdict;
   const nested = replayRefusalVerdict({ last_error: legacy });
-  return { ...nested, explicitVeto: verdict.explicitVeto || nested.explicitVeto };
+  return { ...nested, ...verdict, explicitVeto: verdict.explicitVeto || nested.explicitVeto };
 }
 
 export function replayRefusalBodyVerdict(body: string, requiredStatus?: "failed"): ReturnType<typeof replayRefusalVerdict> {
@@ -218,9 +222,29 @@ export function replayRefusalBodyCode(body: string, requiredStatus?: "failed") {
 
 /** Client-facing status for {@link UPSTREAM_RESET_REPLAY_REFUSED_CODE}. */
 export const REPLAY_REFUSED_STATUS = 429;
+/** Retryable client-facing status for the same refusal, used by the opt-in below. */
+export const REPLAY_REFUSED_STATUS_RETRYABLE = 502;
+
+let replayRefusalRetryable = false;
 
 /**
- * The header every surface attaches to a replay refusal, and its only accepted value.
+ * Opt in to answering an ambiguous reset refusal with a retryable 502 instead of 429.
+ *
+ * Codex's client retries 5xx but never 429. The default stays 429 because the request
+ * may already have run upstream; an operator who accepts that duplicate-inference risk
+ * can make the refusal retryable. The proxy's own send/replay guards are unchanged.
+ */
+export function setReplayRefusalRetryable(value: boolean): void {
+  replayRefusalRetryable = value === true;
+}
+
+export function replayRefusedStatus(code: ReplayRefusalCode = UPSTREAM_RESET_REPLAY_REFUSED_CODE, explicitVeto = false): number {
+  return replayRefusalRetryable && code === UPSTREAM_RESET_REPLAY_REFUSED_CODE && !explicitVeto
+    ? REPLAY_REFUSED_STATUS_RETRYABLE : REPLAY_REFUSED_STATUS;
+}
+
+/**
+ * The retry directive every surface attaches to a replay refusal.
  *
  * Dropping `Retry-After` is necessary and not sufficient. The Stainless-generated clients --
  * `openai` and `anthropic` for both Python and Node, which is what most callers of this proxy
@@ -232,18 +256,15 @@ export const REPLAY_REFUSED_STATUS = 429;
 export const REPLAY_REFUSAL_NO_RETRY_HEADER = "x-should-retry";
 export const REPLAY_REFUSAL_NO_RETRY_VALUE = "false";
 
-/** Spreadable form for the surfaces that build their headers as an object literal. */
-export const REPLAY_REFUSAL_CLIENT_HEADERS: Readonly<Record<string, string>> = Object.freeze({
-  [REPLAY_REFUSAL_NO_RETRY_HEADER]: REPLAY_REFUSAL_NO_RETRY_VALUE,
-});
+export function replayRefusalNoRetryValue(code?: ReplayRefusalCode, explicitVeto = false): string {
+  return replayRefusedStatus(code, explicitVeto) === REPLAY_REFUSED_STATUS_RETRYABLE ? "true" : REPLAY_REFUSAL_NO_RETRY_VALUE;
+}
 
-/**
- * Apply the one client-facing retry policy a refusal carries: no wait, and no automatic resend.
- *
- * Kept as a single function rather than two rules each surface repeats, because the two halves
- * are only correct together -- a surface that removed the wait but not the suppression still
- * hands a retrying client a turn it may already have run.
- */
+/** Spreadable form for the surfaces that build their headers as an object literal. */
+export function replayRefusalClientHeaders(code?: ReplayRefusalCode, explicitVeto = false): Readonly<Record<string, string>> {
+  return { [REPLAY_REFUSAL_NO_RETRY_HEADER]: replayRefusalNoRetryValue(code, explicitVeto) };
+}
+
 export function withheldReplayDiagnostic(status: number): string {
   return `Provider error ${status}: upstream diagnostic withheld for a non-replayable failure`;
 }
@@ -254,7 +275,20 @@ export function withheldReplayStatus(message: string, retryable: unknown): numbe
   return Number.isFinite(status) && message === withheldReplayDiagnostic(status) ? status : undefined;
 }
 
-export function applyReplayRefusalClientHeaders(headers: Headers): void {
+/** The refusal owns both the wait and the explicit client retry directive. */
+export function applyReplayRefusalClientHeaders(headers: Headers, code?: ReplayRefusalCode, explicitVeto = false): void {
+  headers.delete("retry-after");
+  headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, replayRefusalNoRetryValue(code, explicitVeto));
+}
+
+/**
+ * Headers for a deterministic contract error that must never be retried.
+ *
+ * Unlike a replay refusal, this is not an ambiguous transport outcome: another send
+ * cannot change the answer, and must not repeat a hosted effect. It therefore keeps
+ * the terminal x-should-retry value even when replayRefusalRetryable is enabled.
+ */
+export function applyTerminalRefusalClientHeaders(headers: Headers): void {
   headers.delete("retry-after");
   headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE);
 }
@@ -285,7 +319,7 @@ export function carryReplayRefusal<T extends Response>(source: Response, rewrapp
   if (sameTargetRetryHolds.has(source)) sameTargetRetryHolds.add(rewrapped);
   if (hasClientReplayVeto(source)) clientReplayVetoes.add(rewrapped);
   carryObservedReplayRefusal(source, rewrapped);
-  if (source !== rewrapped && hasNoRetryDirective(source)) applyReplayRefusalClientHeaders(rewrapped.headers);
+  if (source !== rewrapped && hasNoRetryDirective(source)) applyTerminalRefusalClientHeaders(rewrapped.headers);
   if (isReplayRefusalResponse(source)) return retainReplayRefusal(rewrapped);
   if (isNonReplayableResponse(source)) markResponseNonReplayable(rewrapped);
   return rewrapped;
@@ -293,7 +327,7 @@ export function carryReplayRefusal<T extends Response>(source: Response, rewrapp
 
 /** Project a local veto only when formatting the client response. */
 export function carryReplayRefusalToClient<T extends Response>(source: Response, client: T): T {
-  if (hasClientReplayVeto(source)) applyReplayRefusalClientHeaders(client.headers);
+  if (hasClientReplayVeto(source)) applyTerminalRefusalClientHeaders(client.headers);
   return carryReplayRefusal(source, client);
 }
 
@@ -538,8 +572,11 @@ export function isConnectionResetError(err: unknown): boolean {
   const code = (err as { code?: unknown }).code;
   if (code === "ECONNRESET" || code === "EPIPE") return true;
   const msg = err.message.toLowerCase();
+  // Bun reports a retired pooled socket as "The connection was closed."
+  // Callers still decide whether that reset may be replayed.
   return msg.includes("socket connection was closed unexpectedly")
-    || msg.includes("connection reset by peer");
+    || msg.includes("connection reset by peer")
+    || msg.includes("the connection was closed.");
 }
 
 export function retryAfterDelayMs(headers: Headers): number | undefined {
@@ -835,6 +872,15 @@ export function replayRefusalResponse(): Response {
 
 export const REPLAY_REFUSAL_MESSAGE = "The upstream exchange did not complete reliably. The request may already have been processed; automatic replay was stopped.";
 
+/** The adapter event carries the same client policy as the HTTP projection. */
+export function replayRefusalEvent(code: ReplayRefusalCode, explicitVeto = false) {
+  const status = replayRefusedStatus(code, explicitVeto);
+  return {
+    type: "error", errorType: "upstream_error", code, message: REPLAY_REFUSAL_MESSAGE,
+    status, retryable: status === REPLAY_REFUSED_STATUS_RETRYABLE,
+  } satisfies Extract<AdapterEvent, { type: "error" }>;
+}
+
 // Only the constructor below attests to the exact body. Carrying a replay marker does not.
 const replayRefusalProjections = new WeakSet<Response>();
 
@@ -843,11 +889,12 @@ export function isReplayRefusalProjection(response: Response): boolean {
 }
 
 /** Fixed client envelope. A wire code can select this projection without granting provenance. */
-export function projectReplayRefusal(code: ReplayRefusalCode): Response {
+export function projectReplayRefusal(code: ReplayRefusalCode, explicitVeto = false): Response {
   const response = Response.json({ error: { type: "upstream_error", code, message: REPLAY_REFUSAL_MESSAGE } }, {
-    status: REPLAY_REFUSED_STATUS,
-    headers: REPLAY_REFUSAL_CLIENT_HEADERS,
+    status: replayRefusedStatus(code, explicitVeto),
+    headers: replayRefusalClientHeaders(code, explicitVeto),
   });
+  markResponseNonReplayable(response);
   replayRefusalProjections.add(response);
   return response;
 }
@@ -1027,14 +1074,9 @@ async function observeRetryBody(res: Response, signal?: AbortSignal, checkOverfl
     const { text, complete } = await withPausedResponseHeaderDeadline(signal,
       () => peekBodyText(res, CONTEXT_OVERFLOW_PEEK_BYTES, CONTEXT_OVERFLOW_PEEK_MS, signal));
     const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(text);
-    if (refusalCode !== undefined) {
-      wireReplayRefusals.set(res, refusalCode);
-      return "refusal";
-    }
-    if (explicitVeto) {
-      requireClientReplayVeto(res);
-      return "refusal";
-    }
+    if (refusalCode !== undefined) wireReplayRefusals.set(res, refusalCode);
+    if (explicitVeto) requireClientReplayVeto(res);
+    if (refusalCode !== undefined || explicitVeto) return "refusal";
     if (!complete) return "inconclusive";
     // A gateway may mislabel an SSE error. Match the decoder's CR, LF and CRLF line endings
     // and look for a data field even after comments, blank lines or ignored fields.

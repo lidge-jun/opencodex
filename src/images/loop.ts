@@ -31,7 +31,7 @@ import { bridgeToResponsesSSE } from "../bridge";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
 import { readBoundedResponseBody } from "../lib/bounded-body";
-import { applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasUpstreamReplayRefusal, observedReplayRefusalCode, replayRefusalBodyCode, isSameTargetRetryHold, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, UPSTREAM_RESET_REPLAY_REFUSED_CODE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
+import { applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, UPSTREAM_RESET_REPLAY_REFUSED_CODE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
 import { rateLimitRetryDelayMs } from "../providers/key-failover";
@@ -286,11 +286,14 @@ function extractIterationThinking(events: AdapterEvent[]): OcxThinkingContent[] 
 }
 
 function jsonError(status: number, message: string, event?: Extract<AdapterEvent, { type: "error" }>): Response {
-  return new Response(JSON.stringify({ error: { message, type: event?.errorType ?? "upstream_error", code: event?.code ?? null,
-    ...(event?.retryable === false ? { retryable: false } : {}) } }), {
+  const retryable = event?.retryable === false || isReplayRefusalCode(event?.code) ? event?.retryable : undefined;
+  const response = new Response(JSON.stringify({ error: { message, type: event?.errorType ?? "upstream_error", code: event?.code ?? null,
+    ...(retryable !== undefined ? { retryable } : {}) } }), {
     status,
-    headers: { "Content-Type": "application/json", ...(event?.retryable === false ? { "x-should-retry": "false" } : {}) },
+    headers: { "Content-Type": "application/json", ...(retryable !== undefined ? { "x-should-retry": String(retryable) } : {}) },
   });
+  if (isReplayRefusalCode(event?.code)) markResponseNonReplayable(response);
+  return response;
 }
 
 /** Hard provider/parse failure inside an iteration. The eager first iteration converts it to a
@@ -640,6 +643,10 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
         if (errorEvent.code === "translation_buffer_limit") {
           throw new TranslatorBudgetExceededError("retained_collectors", TRANSLATOR_MAX_TURN_BYTES);
         }
+        if (isReplayRefusalCode(errorEvent.code)) {
+          const refusal = replayRefusalEvent(errorEvent.code, errorEvent.retryable === false);
+          throw new LoopError(refusal.status, refusal.message, refusal);
+        }
         // Keep a runTurn adapter's own overflow verdict; every other error stays a generic 502.
         throw new LoopError(502, errorEvent.message, errorEvent.code === "context_length_exceeded" ? errorEvent : undefined);
       }
@@ -650,12 +657,11 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
 
     let headerDeadline = clearableDeadline(connectTimeoutMs, signal);
     let postDispatched = false;
-    const headerTimeout = () => postDispatched
-      ? new LoopError(REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, {
-        type: "error", status: REPLAY_REFUSED_STATUS, errorType: "upstream_error",
-        code: UPSTREAM_RESET_REPLAY_REFUSED_CODE, message: REPLAY_REFUSAL_MESSAGE, retryable: false,
-      })
-      : new LoopError(504, `Provider response-header timeout after ${connectTimeoutMs}ms during image-bridge`);
+    const headerTimeout = () => {
+      if (!postDispatched) return new LoopError(504, `Provider response-header timeout after ${connectTimeoutMs}ms during image-bridge`);
+      const refusal = replayRefusalEvent(UPSTREAM_RESET_REPLAY_REFUSED_CODE);
+      return new LoopError(refusal.status, refusal.message, refusal);
+    };
     const paceThenResetHeaderDeadline = async (): Promise<ProviderRequestSlot | undefined> => {
       headerDeadline.clear();
       const slot = (await deps.waitForRequestSlot?.(signal)) || undefined;
@@ -850,13 +856,12 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
         }
         let formatted = "";
         const safeText = body?.displaySafe && !body.truncated ? body.text : "";
-        const upstreamCode = replayRefusalBodyCode(safeText) ?? observedReplayRefusalCode(prepared.response)
+        const verdict = replayRefusalBodyVerdict(safeText);
+        const upstreamCode = verdict.refusalCode ?? observedReplayRefusalCode(prepared.response)
           ?? upstreamErrorCode(safeText);
         if (isReplayRefusalCode(upstreamCode)) {
-          throw new LoopError(REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, {
-            type: "error", status: REPLAY_REFUSED_STATUS, errorType: "upstream_error", code: upstreamCode,
-            message: REPLAY_REFUSAL_MESSAGE, retryable: false,
-          });
+          const refusal = replayRefusalEvent(upstreamCode, verdict.explicitVeto || hasExplicitClientReplayVeto(prepared.response));
+          throw new LoopError(refusal.status, refusal.message, refusal);
         }
         if (safeText.trim() && prepared.responseAdapter.formatErrorBody) {
           try {
@@ -873,11 +878,11 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
         if (planMessage !== undefined) {
           throw new LoopError(400, `Provider error 400: ${planMessage}`,
             { type: "error", status: 400, message: planMessage, errorType: "invalid_request_error", code: MODEL_NOT_IN_PLAN_CODE },
-            { upstreamCode: MODEL_NOT_IN_PLAN_CODE, nonReplayable: isAutomaticReplayBlocked(prepared.response), verifiedPlanRefusal: true });
+            { upstreamCode: MODEL_NOT_IN_PLAN_CODE, nonReplayable: verdict.explicitVeto || isAutomaticReplayBlocked(prepared.response), verifiedPlanRefusal: true });
         }
         const suffix = formatted ? `: ${formatted.slice(0, 400)}` : "";
         throw new LoopError(prepared.response.status, `Provider error ${prepared.response.status}${suffix}`, undefined,
-          { upstreamCode, nonReplayable: isAutomaticReplayBlocked(prepared.response) });
+          { upstreamCode, nonReplayable: verdict.explicitVeto || isAutomaticReplayBlocked(prepared.response) });
       }
       return { ...prepared, retryThinking: async () => {
         cachedRequest = undefined;
@@ -933,7 +938,9 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           } catch (error) {
             if (!(error instanceof WebSearchAdapterEventError)) throw error;
             if (!error.replaySafe) yield { type: "heartbeat", replayUnsafe: true };
-            yield isAutomaticReplayBlocked(current.response)
+            yield isReplayRefusalCode(error.event.code)
+              ? { ...error.event, ...replayRefusalEvent(error.event.code, error.event.retryable === false || hasExplicitClientReplayVeto(current.response)) }
+              : isAutomaticReplayBlocked(current.response)
               ? { ...error.event, message: "Provider stream error: upstream diagnostic withheld for a non-replayable failure", retryable: false }
               : error.event;
           }

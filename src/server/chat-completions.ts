@@ -44,13 +44,15 @@ import { classifyError, cyberPolicyErrorType, CYBER_POLICY_ERROR_CODE, isCyberPo
 import { redactSecretString } from "../lib/redact";
 import { formatClientRetryAfter, resolveClientRetryAfter } from "../lib/retry-after";
 import {
-  applyReplayRefusalClientHeaders,
-  isReplayRefusalCode,
   carryReplayRefusal,
   carryReplayRefusalToClient,
+  hasExplicitClientReplayVeto,
   isReplayRefusalResponse,
-  REPLAY_REFUSAL_CLIENT_HEADERS,
-  REPLAY_REFUSED_STATUS,
+  replayRefusalClientHeaders,
+  replayRefusalProviderErrorVerdict,
+  replayRefusedStatus,
+  requireClientReplayVeto,
+  type ReplayRefusalCode,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../lib/upstream-retry";
 import { estimateTokens } from "../lib/token-estimate";
@@ -717,6 +719,8 @@ async function handleChatCompletionsWithBudget(
     let message = `upstream error (${upstream.status})`;
     let upstreamCode: string | null | undefined;
     let upstreamType: string | undefined;
+    let refusalCode: ReplayRefusalCode | undefined = isReplayRefusalResponse(upstream) ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined;
+    let explicitVeto = hasExplicitClientReplayVeto(upstream);
     try {
       const text = await upstream.text();
       try {
@@ -726,6 +730,9 @@ async function handleChatCompletionsWithBudget(
           type?: string;
           code?: string | null;
         };
+        const verdict = replayRefusalProviderErrorVerdict(parsed);
+        refusalCode = verdict.refusalCode ?? refusalCode;
+        explicitVeto ||= verdict.explicitVeto;
         const nested = typeof parsed?.error === "object" && parsed.error ? parsed.error : undefined;
         const flat = typeof parsed?.error === "string" ? parsed.error : parsed?.message;
         const rawFallback = text
@@ -756,9 +763,9 @@ async function handleChatCompletionsWithBudget(
     // this wrapper still holds, and the code a body kept through an intermediate formatter.
     // Not the status -- a refusal and a real rate limit are both 429, which is the whole
     // reason this surface used to report one as the other.
-    const replayRefusal = isReplayRefusalResponse(upstream) || isReplayRefusalCode(upstreamCode);
-    if (replayRefusal) {
-      classified.code = isReplayRefusalCode(upstreamCode) ? upstreamCode : UPSTREAM_RESET_REPLAY_REFUSED_CODE;
+    const replayRefusal = refusalCode !== undefined;
+    if (refusalCode !== undefined) {
+      classified.code = refusalCode;
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);
@@ -780,9 +787,9 @@ async function handleChatCompletionsWithBudget(
       classified.code = upstreamCode;
     }
     const status = isCyberPolicyCode(classified.code) ? 400
-      : replayRefusal ? REPLAY_REFUSED_STATUS
+      : replayRefusal ? replayRefusedStatus(refusalCode, explicitVeto)
       : upstream.status;
-    const retryAfter = isCyberPolicyCode(classified.code) || replayRefusal
+    const retryAfter = isCyberPolicyCode(classified.code) || replayRefusal || explicitVeto
       ? undefined
       : resolveClientRetryAfter({
         status: upstream.status,
@@ -801,13 +808,14 @@ async function handleChatCompletionsWithBudget(
     const proxyAuthored = isProxyError(upstream) || LOCAL_CHAT_ERROR_MESSAGES.has(logCtx.errorCode ?? "");
     const rewritten = new Response(proxyAuthored && !replayRefusal ? legacyEnvelope : JSON.stringify(ownedChatErrorPayload({ status, type: classified.type, code: classified.code,
       evidence: { status: upstream.status, type: upstreamType, code: upstreamCode ?? undefined, message },
+      contract: replayRefusal ? "replay_refused" : undefined,
       localReason,
     })), {
       status,
       headers: {
         "Content-Type": "application/json",
         ...(formatClientRetryAfter(retryAfter) ? { "Retry-After": formatClientRetryAfter(retryAfter)! } : {}),
-        ...(replayRefusal ? REPLAY_REFUSAL_CLIENT_HEADERS : {}),
+        ...(replayRefusal || explicitVeto ? replayRefusalClientHeaders(refusalCode, explicitVeto) : {}),
       },
     });
     carryReplayRefusalToClient(upstream, rewritten);
@@ -875,39 +883,33 @@ async function handleChatCompletionsWithBudget(
     const error = (json as { error?: { message?: string; type?: string; code?: string | null } }).error;
     const message = redactSecretString(error?.message ?? "upstream request failed");
     const classified = classifyError(502, error?.type ?? "server_error", message);
+    const verdict = replayRefusalProviderErrorVerdict(json);
+    if (verdict.explicitVeto) requireClientReplayVeto(upstream);
+    if (verdict.refusalCode) {
+      const explicitVeto = hasExplicitClientReplayVeto(upstream);
+      const refusal = ownedChatErrorResponse(replayRefusedStatus(verdict.refusalCode, explicitVeto),
+        message, classified.type, verdict.refusalCode, "replay_refused", false, explicitVeto);
+      return finishJson(carryReplayRefusal(upstream, refusal));
+    }
     if (error?.code === "translation_buffer_limit") {
       classified.code = "translation_buffer_limit";
       classified.type = "upstream_error";
     } else if (isCyberPolicyCode(error?.code) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(error?.type);
-    } else if (isReplayRefusalCode(error?.code)) {
-      // The refusal can also arrive as a failed Responses envelope rather than a non-2xx.
-      // Reporting that as the 502 below would invite the four resends the refusal prevents.
-      classified.code = error!.code;
     } else if (error?.code === "model_not_found") {
       // Same deliberate preserve as the non-OK path: structured code beats generic classify.
       classified.code = "model_not_found";
       classified.type = "invalid_request_error";
     }
-    if (isReplayRefusalCode(classified.code)) {
-      const refusal = ownedChatErrorResponse(
-        REPLAY_REFUSED_STATUS, message, classified.type, classified.code,
-      );
-      const headers = new Headers(refusal.headers);
-      applyReplayRefusalClientHeaders(headers);
-      return finishJson(carryReplayRefusal(upstream,
-        new Response(refusal.body, { status: refusal.status, headers }),
-      ));
-    }
-    return finishJson(ownedChatErrorResponse(
+    return finishJson(carryReplayRefusalToClient(upstream, ownedChatErrorResponse(
       classified.code === "translation_buffer_limit"
         ? 502
         : isCyberPolicyCode(classified.code) ? 400 : 502,
       message,
       classified.type,
       classified.code,
-    ));
+    )));
   }
   const completion = responsesJsonToChatCompletion(json, requestedModel, translatorBudget);
   const body = stream

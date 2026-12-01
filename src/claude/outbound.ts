@@ -18,7 +18,7 @@ import { ADVISOR_SERVER_TOOL_NAME, isAdvisorCallInput, isAdvisorResultContent } 
  */
 import { createHash } from "node:crypto";
 import { httpStatusFromTerminalError, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
-import { isReplayRefusalCode, isTransientUpstreamStatus, REPLAY_REFUSED_STATUS, withheldReplayStatus, type ReplayRefusalCode } from "../lib/upstream-retry";
+import { isReplayRefusalCode, isTransientUpstreamStatus, replayRefusedStatus, withheldReplayStatus, type ReplayRefusalCode } from "../lib/upstream-retry";
 import {
   isTranslatorBudgetExceededError,
   TRANSLATOR_MAX_TURN_BYTES,
@@ -615,8 +615,8 @@ export function responsesSseToAnthropicSse(
           : upstreamDerived && isTransientUpstreamStatus(status) ? "overloaded_error" : anthropicErrorType(status);
         const legacy = anthropicErrorBody(status, message, type, code);
         const payload = replayRefusalCode ? ownedAnthropicErrorPayload({
-          status: REPLAY_REFUSED_STATUS, code: replayRefusalCode, contract: "replay_refused",
-          evidence: { status: REPLAY_REFUSED_STATUS, code: replayRefusalCode },
+          status, code: replayRefusalCode, contract: "replay_refused",
+          evidence: { status, code: replayRefusalCode },
         }) : replayVetoStatus !== undefined ? { ...legacy, retryable: false } : ownedAnthropicErrorPayload({ status, type, code, evidence: evidence ?? { status, message },
           overflow: messagesOverflowPresentation((legacy.error as Rec).message),
           condition: code === "context_length_exceeded" && isThroughputLimitText(message) ? "rate_limited" : undefined, contract,
@@ -923,10 +923,12 @@ export function responsesSseToAnthropicSse(
             // The undeclared-tool refusal is deterministic and proxy-owned, not an upstream
             // condition: keep its api_error type and code instead of a retryable overload.
             const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE;
-            const replayRefusalCode = response.retryable === false && isReplayRefusalCode(code) ? code : undefined;
-            const replayVetoStatus = withheldReplayStatus(message, response.retryable);
+            const replayRefusalCode = isReplayRefusalCode(code) ? code : undefined;
+            const explicitVeto = response.retryable === false || error.retryable === false;
+            const refusalStatus = replayRefusalCode ? replayRefusedStatus(replayRefusalCode, explicitVeto) : undefined;
+            const replayVetoStatus = replayRefusalCode && explicitVeto ? refusalStatus : withheldReplayStatus(message, response.retryable);
             fail(
-              replayVetoStatus ?? status,
+              refusalStatus ?? replayVetoStatus ?? status,
               message,
               !deterministic && replayVetoStatus === undefined,
               deterministic ? code : isContextOverflowError(error, message) ? "context_length_exceeded" : undefined,

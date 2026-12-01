@@ -2,31 +2,37 @@
 
 ## Client projection
 
-`src/lib/upstream-retry.ts` defines two proxy-owned terminal codes. The historical
+`src/lib/upstream-retry.ts` defines two codes that stop automatic resends by the proxy. The historical
 `upstream_reset_replay_refused` also covers a dispatched POST whose response-header deadline
 caused fetch to fail. `src/client/link-relay.ts` uses `upstream_response_refused` when a limit
 or caller abort rejects a resolved Home response. Both describe an exchange the upstream
 may already have processed. The [error-detail contract](error-detail.md#client-error-bodies-chat)
 defines the surrounding client envelope.
 
+When a refusal is delivered as an HTTP error, both codes default to 429 with `x-should-retry: false`. With `replayRefusalRetryable`
+enabled, `upstream_reset_replay_refused` uses HTTP 502 and `x-should-retry: true` when the
+response carries no explicit veto. The client can then retry a turn that may already have run.
+`upstream_response_refused` and an explicit veto on either code always use 429/false.
+An uncoded veto retains its error status. Refusal responses omit `Retry-After`.
+
 `src/server/responses/fetch-helpers.ts`, the Google and Kiro attempt wrappers, image-model
 physical sends and native Anthropic Messages passthrough give caller cancellation precedence.
 Kiro and Google classify POST header deadlines using the attempt’s physical-send receipt. The shared classifier accepts the owned deadline reason either as the executor rejection or as the direct cause of its Error. Caller cancellation takes precedence and propagates the caller reason. Before the receipt, Kiro returns HTTP 504 and Google retains its ordinary timeout handling.
 
 Image dispatch distinguishes a deadline before a physical send from one after that POST left;
-only the latter becomes a replay refusal. A Messages inference refusal uses HTTP 429 and the
+only the latter becomes a replay refusal. A Messages inference refusal uses the same status policy in an
 Anthropic envelope. The `count_tokens` deadline returns 504. Safe GET/HEAD and unrelated
 TimeoutErrors retain their existing status.
 
-Native and translated HTTP delivery preserve the fixed 429 envelope, exact code and
-`x-should-retry: false` across JSON rewraps, including combo and Messages conversion.
+Native and translated HTTP delivery preserve the fixed error text, exact code and
+resulting client retry directive across JSON rewraps, including combo and Messages conversion.
 The envelope omits `Retry-After`. The translated Messages SSE writer and collector preserve
 the fixed payload when a Responses SSE terminal pairs a recognized refusal code with
 `response.retryable: false`. The collector also applies the HTTP retry veto.
 The direct Messages writer also retains recognized refusal codes, independently of a conflicting
-adapter status, `retryable` flag or overflow-like diagnostic. Only successful frame admission
-publishes this verdict to its collector. A matching collected terminal returns the same fixed
-429 envelope and retry veto; an unmatched raw record cannot borrow that verdict. Streaming
+adapter status or overflow-like diagnostic, and honors an explicit retry veto. Only successful frame admission
+publishes this verdict to its collector. A matching collected terminal returns the same code,
+fixed message and client retry directive. An unmatched raw record cannot borrow that verdict. Streaming
 delivery preserves the fixed error code and wording without changing committed HTTP headers.
 `src/server/responses/native-terminal-replay.ts` supplies the shared error projection for native
 Responses. A recognized code on an HTTP 200 JSON response takes precedence over tool validation
@@ -34,16 +40,14 @@ and continuation storage, including when the upstream reports completion. For di
 streams, a bare error carrying a replay veto ends the turn in one fixed failure frame.
 `src/server/responses/non-replayable-error.ts` projects failed terminals, error-bearing completions,
 and explicit vetoes in incomplete details on either the event or snapshot. It replaces both error
-carriers, withholds diagnostic detail, and preserves canonical incomplete reasons. Buffered delivery applies
-`x-should-retry: false`, removes `Retry-After`, and uses HTTP 429 for recognized codes
-or the existing status for an uncoded veto. Combo preserves the projected body when
+carriers, withholds diagnostic detail, and preserves canonical incomplete reasons. Buffered delivery applies the status and retry directive above and removes `Retry-After`. Combo preserves the projected body when
 it consumes a failed member, and accounting reads the upstream evidence.
 The upstream-owned `upstream_no_response` and `upstream_closed_before_response` retain
 their status and retry policy. After a link relay has committed response headers, a later stream
 failure cannot replace the original HTTP status; the body can end abruptly instead. See
 [Remote Link](../remote-link.md) for the pre-header and post-header distinction.
 
-An explicit proxy-owned refusal keeps its terminal status and fixed message even when the
+A proxy-owned refusal keeps its projected status and fixed message even when the
 diagnostic resembles context overflow. A header-only directive blocks resends and leaves
 definite overflow normalization and response ownership intact. Combo HTTP errors with the
 directive use fixed text. The original local scope envelope requires the process-local
@@ -124,22 +128,22 @@ refusal outranks a generic sibling error. Bare error frames and wrapped failed t
 Usage ownership remains with the native tap or bridge when present.
 
 When an emergency compaction attempt carries a replay veto, compaction recovery publishes a
-fixed HTTP or buffered failed-terminal envelope with the client veto. Only exact public error
+fixed HTTP or buffered failed-terminal envelope with the applicable client retry directive. Only exact public error
 codes can survive projection.
 
 ## Terminal continuation delivery
 
 `src/server/responses/adapter-continuation.ts` applies the same replay verdict to HTTP
-errors and parsed error events. A recognized code in an error envelope selects HTTP 429
+errors and parsed error events. A recognized code in an error envelope selects the [client projection](#client-projection)
 where the client uses an HTTP error status. An explicit header or body veto or an
 inconclusive bounded probe selects fixed text with the original error status. A parsed
 error without a status uses 502 for the uncoded veto. Choice-level Chat failures inherit
 the enclosing retry verdict, and buffered Anthropic errors retain a valid error status.
 A continuation body read or parse failure retains an explicit header or already observed
 verdict. Responses keeps its failed terminal
-envelope, and buffered Responses adds the client veto header. Both Chat encoders and the
-translated Messages paths preserve the verdict in the terminal, and their buffered folds
-return the error status with `x-should-retry: false` and no Retry-After. Quota observation
+envelope, and buffered Responses adds the corresponding client retry directive. Both Chat encoders and the
+translated Messages paths preserve the verdict in the terminal. Their buffered folds return the error
+status and retry directive without `Retry-After`. Quota observation
 uses the physical send's response, and parsed usage is observed before fixed error projection.
 
 ## Anthropic image recovery
@@ -170,7 +174,7 @@ The retained body carries read failures for the receiver's usual error policy, a
 
 Buffered Responses delivery treats an error-bearing `response.completed` as a failed turn.
 A recognized refusal code on the event, snapshot, or one of their error carriers establishes failure on completion.
-Buffered coded completions and incomplete snapshots use HTTP 429 with the client veto header and omit Retry-After.
+Buffered coded completions and incomplete snapshots use the projected status and client retry directive and omit `Retry-After`.
 Streamed `response.completed` and `response.incomplete` use the buffered completion's error
 classifier on both carriers. A nonblank string or a record with a nonblank type, code, or message
 is meaningful. A veto alone leaves an otherwise clean completion unchanged.

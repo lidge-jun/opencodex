@@ -339,9 +339,9 @@ remains a paired tool result whose `toolName` is the synthetic advisor tool and 
 The preflight ledger is an atomic CLAIM table, not a has-then-mark pair: `claim` returns
 `claimed` / `inflight` / `complete` / `cooldown` with an ownership token, and a settlement whose
 token no longer matches is a no-op.
-Success suppresses for the task lifetime; a failure suppresses only for a one-minute cooldown
-(the minute scale the repository already uses for polling), so a transient outage pauses the
-policy instead of silencing it; a client cancellation releases the claim with no cooldown. Keys
+Success suppresses for the task lifetime. A transient failure such as a timeout puts the claim
+on a one-minute cooldown. A provider rejection covered by [the task retry window](#state) releases
+the claim and lets that window govern the next attempt. A client cancellation releases the claim. Keys
 are conversation identity + task boundary + worker model, reusing the existing `thread-id` /
 Cursor / replay-scope identities. A client with NO stable identity stays out of the ledger
 entirely: it is limited to request-scoped dedup and genuine in-history provenance (fail-open),
@@ -371,7 +371,7 @@ Trust boundaries:
 | Duplicate consultation | Atomic claim ledger with an ownership token. |
 | Accidental backend-secret injection | The context builder reads parsed task state, not env, config secrets, or auth headers. |
 | Logging of prompt or error bodies | Consultation logs carry model ids, timing, and a bounded status. HTTP failures omit the upstream body. |
-| Saturated ledger or provider failure | Saturated ledger fails open for the worker. Provider failure uses a short cooldown and does not fail the coding request. |
+| Saturated ledger or provider failure | The worker continues. The claim ledger and the task retry window govern subsequent automatic attempts. |
 
 ## State
 
@@ -381,6 +381,22 @@ per-request plan closure. Task-scoped preflight state is a bounded, process-loca
 worker model; a client with no stable identity is excluded from it on purpose. After a proxy
 restart the table is empty, so a task in progress may receive one more preflight attempt —
 fail-open for correctness and only one extra expert call.
+
+Rate limits, access denials and missing models or endpoints start a separate process-local retry window.
+The consultation executor opens the window on HTTP 401, 403, 404 or 429, or on a typed rate-limit,
+credential, permission or missing-model error in JSON or streamed responses. The window lasts one
+hour or the provider's longer `Retry-After`.
+The live config owns up to 512 entries keyed by task digest, caller principal and admission policy,
+and Advisor model, effort, context mode and policy. At capacity it prunes expired entries, then
+evicts the oldest remaining entry if needed. Changing Advisor settings resets the table.
+Without a stable task identity the window applies only to the current request plan. During the window the runtime
+skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
+Normal and web-search turns withhold the optional synthetic tool. Even when the window was already
+active at the start of the request, a stale synthetic call, including an unowned `default.advisor`
+echo, must not discard the worker's text or caller-owned tools. When a legitimate search continues
+an Anthropic turn, the original assistant blocks are replayed intact; a stale synthetic call gets a
+paired unavailable result without contacting the Advisor. Explicit external CLI and MCP consultations
+remain available under their existing consent and budget checks.
 
 Adaptive spending state is separate: `src/advisor/budget.ts` reserves attempts in private
 `advisor-budget.sqlite` under the resolved config home, with a SQLite immediate transaction.
@@ -405,7 +421,7 @@ Activity and worker results distinguish a request consultation `limit` from a du
   first worker reasoning turn that arrives with orientation evidence — an assistant tool call OR
   a tool result — since the latest user message.
 
-  Preflight has two independent suppression checks:
+  After checking the task retry window, preflight checks two other sources of suppression:
 
   1. A genuine manual Advisor tool result since the latest user message
      (`historyHasManualAdvisorResult`: `toolName` is the synthetic `advisor` tool and the content
@@ -419,10 +435,9 @@ Activity and worker results distinguish a request consultation `limit` from a du
   Developer-message Advisor text and markers are informational transport and are not used as
   suppression authority.
 
-  A failed attempt is recorded under its own ledger key (no retry storm within the TTL)
-  and injected with the `<opencodex_advisor_unavailable>` wrapper, which
-  historyHasManualAdvisorResult deliberately does not match: a failure is not advice and does not permanently suppress the
-  policy. No semantic stagnation detection exists. Both policies require current
+  An automatic attempt that starts the task retry window adds no message to worker history.
+  Other dispatched failures such as timeouts produce an `<opencodex_advisor_unavailable>`
+  notice and settle the failure in the claim ledger. No semantic stagnation detection exists. Both policies require current
   `contextSharingConsent` before any task context is sent. Without it, preflight does not run
   and a manual call returns a consent-required result. Consent is re-read from the live config
   immediately before dispatch; a revocation after plan creation (or after a preflight claim)
@@ -441,7 +456,7 @@ Activity and worker results distinguish a request consultation `limit` from a du
 
   The preflight ledger key and each failed-repair event key are independent, so initial advice
   or a successful manual consultation cannot suppress a later repair event. A claim still
-  serializes concurrent consultations of the same event and failure uses the existing cooldown.
+  serializes concurrent consultations of the same event, subject to the task retry window.
   Event identity uses the paired tool-call IDs; shifting history positions changes source
   references without granting the same failed repair a second consultation.
   Automatic adaptive calls require stable conversation identity; clients without it retain only
@@ -501,16 +516,19 @@ so `policy: adaptive` retains task identity without altering upstream wire heade
 During intercepted tool calls, `src/server/responses/advisor-slot.ts` (`withAdvisorHeartbeats`)
 yields `{ type: "heartbeat" }` events so the worker SSE stall timer stays alive during long
 expert turns. `src/advisor/consult.ts` sends `stream: true`, detects headerless SSE incrementally
-while streaming; it assembles multiline SSE data fields per event and stops at `[DONE]`. Data fields reset `createInactivitySignal` before EOF (ignoring `: ` heartbeat
+while streaming. It assembles multiline SSE data fields per event. A complete rejection event
+that starts a retry window ends the read immediately, without waiting for `[DONE]` or EOF.
+Caller cancellation during cleanup takes precedence over the rejection. Ordinary streams end at
+`[DONE]` or EOF. Data fields reset `createInactivitySignal` before EOF (ignoring `: ` heartbeat
 comments; default `timeoutMs` is `600_000` ms / 10 min, max `1_800_000` ms / 30 min).
 `src/server/advisor-destination.ts` compares the Advisor selector's resolved provider and model with the actual route for native Chat and Messages self-route exemptions; unresolved, combo and policy selectors stay on the bridge.
 
 For harnesses whose built-in models bypass the OpenCodex proxy,
 `src/server/management/advisor-routes.ts` exposes `POST /api/advisor/consult`, backed by `src/advisor/external-consult.ts` with uniform consent checks
 (matching routed paths, including `question-only`), fail-closed adaptive task-budget enforcement
-(deriving `external:<taskId|sessionId>` or canonical `external:transcript:<path>` and rejecting
+(deriving `external:<budgetId|taskId|sessionId>` or canonical `external:transcript:<path>` and rejecting
 adaptive requests without a stable identity with `400 advisor_budget_identity_required`),
-content-hashed request dedup (including `taskId` and transcript digest), explicit-ID/path local
+content-hashed request dedup (including the budget identity, task ID and transcript digest), explicit-ID/path local
 `.jsonl` session transcript attachment in `contextMode: "full"` across `~/.workbuddy`,
 `~/.workbuddy-ai`, `~/.qoder`, `~/.qoder-cn`, `~/.commandcode`, and `~/.claude/projects`,
 preferring exact session IDs over task-ID fallbacks and excluding prior Advisor calls and results
@@ -522,6 +540,8 @@ API, CLI (`ocx advisor consult`), and stdio MCP (`src/advisor/mcp-server.ts`, `o
 annotated `readOnlyHint: false, openWorldHint: true`)
 to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consultationId, afterElapsedMs }`)
 accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
+The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
+those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
 The MCP client bounds the local HTTP request and body read to `waitMs` plus one second, combines caller cancellation, and advises polling the same ID after a transport deadline.
 Advisor CLI settings output reports MCP reconciliation errors separately from mounted-client trust status; JSON retains the management response.
 The dashboard keeps a failed MCP reconciliation retry available across edits and failed saves, until a response confirms successful reconciliation.

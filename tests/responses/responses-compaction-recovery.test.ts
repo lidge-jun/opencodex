@@ -9,7 +9,7 @@ import { COMPACTION_IMAGE_NOTE } from "../../src/responses/compaction-images";
 import * as visionModule from "../../src/vision";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { isNonReplayableResponse, projectReplayRefusal, REPLAY_REFUSAL_MESSAGE } from "../../src/lib/upstream-retry";
+import { isNonReplayableResponse, projectReplayRefusal, REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable } from "../../src/lib/upstream-retry";
 import { jsonUtf8Bytes } from "../../src/lib/json-byte-size";
 import type { AdapterEvent, OcxConfig, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
@@ -260,6 +260,42 @@ describe("routed compaction emergency integration", () => {
     } finally { translatorBudget.dispose(); }
   });
 
+  test.each([
+    { code: "upstream_reset_replay_refused", veto: "none", status: 502 },
+    { code: "upstream_reset_replay_refused", veto: "body", status: 429 },
+    { code: "upstream_reset_replay_refused", veto: "header", status: 429 },
+    { code: "upstream_reset_replay_refused", veto: "adapter", status: 429 },
+    { code: "upstream_response_refused", veto: "none", status: 429 },
+  ])("buffered compaction refusal projects $code with $veto veto", async ({ code, veto, status }) => {
+    const translatorBudget = createTranslatorBudget();
+    const budget = createRequestExecutionBudget();
+    const error = { type: "upstream_error", code, message: "Private compaction diagnostic" };
+    sourceEvents = [{ type: "error", code, status: 503, message: error.message, ...(veto === "adapter" ? { retryable: false } : {}) }];
+    setReplayRefusalRetryable(true);
+    try {
+      const original = request();
+      const response = await runWithCompactionRecovery(original, settings(), { model: "", provider: "" },
+        { translatorBudget, sendBudget: budget }, async (sent, config, log, options) => {
+          const result = await handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+          if (sent !== original) return result;
+          await result.body?.cancel();
+          return Response.json({ status: "failed", output: [], error, ...(veto === "body" ? { retryable: false } : {}) }, {
+            headers: { "retry-after": "12", ...(veto === "header" ? { "x-should-retry": "false" } : {}) },
+          });
+        });
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+      expect(budget.used).toBe(1);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("x-should-retry")).toBe(String(status === 502));
+      expect(response.headers.has("retry-after")).toBe(false);
+      expect(isNonReplayableResponse(response)).toBe(true);
+      expect((await response.json()).error).toEqual({ type: "upstream_error", code, message: REPLAY_REFUSAL_MESSAGE });
+    } finally {
+      setReplayRefusalRetryable(false);
+      translatorBudget.dispose();
+    }
+  });
+
   test("an adapter stream veto still stops compaction fallback after HTTP projection", async () => {
     const error = { type: "server_error", code: "server_error", message: "fixture upstream diagnostic" };
     sourceEvents = [{ type: "error", status: 502, code: error.code, message: error.message,
@@ -333,6 +369,19 @@ describe("routed compaction emergency integration", () => {
     },
   );
 
+  test("a history with Codex agent or effort records is not sent to another provider to summarize (#9185)", async () => {
+    for (const record of [
+      { type: "agent_message", author: "/root", recipient: "/root/reader", content: [{ type: "input_text", text: "read it" }] },
+      { type: "configuration_update", reasoning: { effort: "low" } },
+    ]) {
+      calls = [];
+      const payload = body(false);
+      (payload.input as unknown[]).splice(2, 0, record);
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    }
+  });
+
   test("a failed fallback returns and logs the original failure", async () => {
     fallbackEvents = [{ type: "error", status: 503, code: "server_is_overloaded", message: "Emergency overloaded fixture" }];
     const log: RequestLogContext = { model: "", provider: "" };
@@ -377,6 +426,31 @@ describe("routed compaction emergency integration", () => {
       expect(log.model).toBe(blocked ? "rescue" : "swe-2");
     });
   }
+
+  test("a buffered fallback retains a nested refusal and its explicit veto", async () => {
+    const original = request();
+    const translatorBudget = createTranslatorBudget();
+    setReplayRefusalRetryable(true);
+    try {
+      const response = await runWithCompactionRecovery(original, settings(), { model: "", provider: "" },
+        { translatorBudget, sendBudget: createRequestExecutionBudget() }, async (sent, config, log, options) => {
+          const result = await handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+          if (sent === original) return result;
+          await result.body?.cancel();
+          return Response.json({ status: "failed", output: [], error: {
+            details: { code: "upstream_reset_replay_refused", retryable: false },
+          } }, { headers: { "retry-after": "12" } });
+        });
+      expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+      expect(response.status).toBe(429);
+      expect(response.headers.get("x-should-retry")).toBe("false");
+      expect(response.headers.has("retry-after")).toBe(false);
+      expect((await response.json()).error).toEqual({ type: "upstream_error", code: "upstream_reset_replay_refused", message: REPLAY_REFUSAL_MESSAGE });
+    } finally {
+      setReplayRefusalRetryable(false);
+      translatorBudget.dispose();
+    }
+  });
 
   test.each([false, true])("projects a generic fallback replay veto (buffered=%s)", async buffered => {
     sourceEvents = [{ type: "error", status: 502, code: "server_error", message: "Source unavailable fixture" }];
@@ -634,6 +708,23 @@ describe("routed compaction emergency integration", () => {
     await response.text();
     expect(urls).toEqual(["https://api.openai.com/v1/responses/compact"]);
     expect(calls).toHaveLength(0);
+  });
+
+  test("client-owned shell, computer and patch history is not forwarded to another compaction provider", async () => {
+    for (const type of [
+      "local_shell_call", "local_shell_call_output",
+      "shell_call", "shell_call_output",
+      "computer_call", "computer_call_output",
+      "apply_patch_call", "apply_patch_call_output",
+    ]) {
+      calls = [];
+      const payload = body(false);
+      (payload.input as unknown[]).splice(2, 0, { type, call_id: "call_client" });
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      // Translated routes reject computer_call_output before dispatch; the other pairs reach the
+      // source model and must still not be forwarded to the cross-provider compaction fallback.
+      expect(calls.map(call => call.model)).toEqual(type === "computer_call_output" ? [] : ["swe-2"]);
+    }
   });
 });
 

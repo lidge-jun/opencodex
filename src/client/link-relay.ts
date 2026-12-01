@@ -22,9 +22,10 @@ import {
 import type { InboundBodyBudget } from "../server/inbound-body-budget";
 import { linkChildRelayWaitObserver } from "./link-websocket-limits";
 import {
-  REPLAY_REFUSAL_CLIENT_HEADERS,
-  REPLAY_REFUSED_STATUS,
+  replayRefusalClientHeaders,
+  replayRefusedStatus,
   retainReplayRefusal,
+  type ReplayRefusalCode,
   UPSTREAM_RESPONSE_REFUSED_CODE,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../lib/upstream-retry";
@@ -185,19 +186,19 @@ function relayAuthenticationFailed(error: string): Response {
  * `home_unreachable` verdict there is a false "nothing was sent": GOAT's device-local
  * fallback and a combo hop both key on that code, and either would dispatch the same turn
  * to a second target while the first may still be running. The answer restates the
- * send-budget refusal contract instead — a status the published clients do not
- * auto-retry, the header they read before the status table, a non-replayable code that
+ * replay refusal contract instead — the client status and corresponding retry directive,
+ * a non-replayable code that
  * survives JSON re-wrapping, and the in-process markers for relay-internal re-wraps.
  */
-function linkReplayRefusal(code: string): Response {
+function linkReplayRefusal(code: ReplayRefusalCode): Response {
   const response = new Response(JSON.stringify({ error: {
     type: "upstream_error",
     code,
     message: "The link exchange did not complete reliably. "
       + "The request may already have been processed; automatic replay was stopped.",
   } }), {
-    status: REPLAY_REFUSED_STATUS,
-    headers: { "content-type": "application/json", ...REPLAY_REFUSAL_CLIENT_HEADERS },
+    status: replayRefusedStatus(code),
+    headers: { "content-type": "application/json", ...replayRefusalClientHeaders(code) },
   });
   return retainReplayRefusal(response);
 }

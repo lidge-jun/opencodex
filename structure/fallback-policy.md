@@ -186,8 +186,8 @@ management relay (`src/client/hub-relay.ts`) a 502; both bodies keep their legac
 `code: "home_unreachable"` and the message from `src/client/home-unreachable.ts`. That code means the
 connection is unavailable. A connection-bound authentication failure before data dispatch answers
 `code: "link_relay_auth_failed"`. A transport failure after dispatch, including an unexpected
-protocol upgrade in the data exchange, uses the shared non-replayable refusal: 429 with `x-should-retry: false`
-and `code: "upstream_reset_replay_refused"` for a transport failure after dispatch, or
+protocol upgrade in the data exchange, uses the [shared client projection](data-planes/replay-refusals.md#client-projection)
+with `code: "upstream_reset_replay_refused"` for a transport failure after dispatch, or
 `"upstream_response_refused"` when delivery is refused after the upstream call resolved (a caller abort or a relay response limit).
 Only a failure that provably sent nothing (the tunnel gate, the credential-free challenge or a
 refused connection) keeps `home_unreachable`; inside the hold window the relay may also send a

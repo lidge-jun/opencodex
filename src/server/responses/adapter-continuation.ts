@@ -33,8 +33,8 @@ import {
   fetchWithTransientRetry,
   fetchWithResetRetry,
   applyUpstreamRecoveryInit,
-  isAutomaticReplayBlocked, isReplayRefusalCode, hasUpstreamReplayRefusal, observedReplayRefusalCode, replayRefusalBodyVerdict, isSameTargetRetryHold, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE,
-  prepareSameTarget429Wait, withheldReplayDiagnostic, hasClientReplayVeto, hasNoRetryDirective,
+  isAutomaticReplayBlocked, isReplayRefusalCode, hasUpstreamReplayRefusal, observedReplayRefusalCode, replayRefusalBodyVerdict, isSameTargetRetryHold, replayRefusalEvent,
+  prepareSameTarget429Wait, withheldReplayDiagnostic, hasExplicitClientReplayVeto,
   SendBudgetExhaustedError, errorDestinationLabel,
 } from "../../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
@@ -781,11 +781,10 @@ export function createAdapterContinuations(
       const verdict = replayRefusalBodyVerdict(errorText);
       const refusalCode = verdict.refusalCode ?? observedReplayRefusalCode(response);
       if (refusalCode) {
-        yield { type: "error", status: REPLAY_REFUSED_STATUS, errorType: "upstream_error", code: refusalCode,
-          message: REPLAY_REFUSAL_MESSAGE, retryable: false };
+        yield replayRefusalEvent(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(response));
         return;
       }
-      if (verdict.explicitVeto || hasClientReplayVeto(response) || hasNoRetryDirective(response)) {
+      if (verdict.explicitVeto || hasExplicitClientReplayVeto(response)) {
         yield { type: "error", status: response.status, message: withheldReplayDiagnostic(response.status), retryable: false };
         return;
       }
@@ -813,10 +812,9 @@ export function createAdapterContinuations(
     const projectFailure = (event: AdapterEvent, current: Response): AdapterEvent => {
       if (event.type !== "error") return event;
       if (isReplayRefusalCode(event.code)) return {
-        ...event, status: REPLAY_REFUSED_STATUS, errorType: "upstream_error",
-        message: REPLAY_REFUSAL_MESSAGE, retryable: false,
+        ...event, ...replayRefusalEvent(event.code, event.retryable === false || hasExplicitClientReplayVeto(current)),
       };
-      if (hasClientReplayVeto(current) || hasNoRetryDirective(current) ||
+      if (hasExplicitClientReplayVeto(current) ||
         (event.retryable === false && !isCyberPolicyCode(event.code))) {
         const status = event.status !== undefined && Number.isInteger(event.status) && event.status >= 400 && event.status <= 599 ? event.status : 502;
         return { type: "error", status, message: withheldReplayDiagnostic(status), retryable: false, usage: event.usage };
@@ -862,7 +860,7 @@ export function createAdapterContinuations(
       // source can synchronously abort the shared signal, which would otherwise report
       // this timeout as a client cancellation.
       const code = observedReplayRefusalCode(parsingResponse);
-      if (code || hasClientReplayVeto(parsingResponse) || hasNoRetryDirective(parsingResponse)) {
+      if (code || hasExplicitClientReplayVeto(parsingResponse)) {
         yield projectFailure({
           type: "error", message: "", code,
           status: error instanceof ResponseBodyInactivityError ? 504 : undefined,

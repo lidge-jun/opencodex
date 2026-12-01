@@ -1,4 +1,4 @@
-import { hasNoRetryDirective, replayRefusalProviderErrorVerdict } from "../lib/upstream-retry";
+import { hasNoRetryDirective, replayRefusalProviderErrorVerdict, UPSTREAM_RESPONSE_REFUSED_CODE } from "../lib/upstream-retry";
 import { captureAnthropicRejectionPayloads, keepAnthropicReplayBlock } from "./anthropic-rejection-memo";
 import { anthropicDeclaredTools } from "./anthropic-tool-catalog";
 import { anthropicReplayContent, createAnthropicReplayCapture } from "./anthropic-replay";
@@ -1620,7 +1620,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
               case "error": {
                 const err = (data.error ?? data.last_error) as { message?: unknown; type?: unknown; code?: unknown; status?: unknown } | undefined;
                 const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(data);
-                const veto = explicitVeto || refusalCode !== undefined;
+                const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
                 yield { type: "error", message: typeof err?.message === "string" ? err.message : "Anthropic error",
                   ...(typeof err?.type === "string" ? { errorType: err.type } : {}),
                   ...(typeof err?.code === "string" ? { code: err.code } : {}),
@@ -1628,7 +1628,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                     ? { status: err.status } : {}),
                   ...(refusalCode === undefined ? {} : { code: refusalCode }),
                   ...(veto ? { retryable: false } : {}),
-                  ...(veto || hasNoRetryDirective(response)
+                  ...(veto || refusalCode !== undefined
                     ? { usage: usageFromAnthropic(data.usage ?? pendingUsage) } : {}),
                 };
                 return;
@@ -1741,13 +1741,14 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       };
       if (json.type === "error" || json.error != null || json.last_error != null) {
         const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(json);
-        if (explicitVeto || refusalCode !== undefined || hasNoRetryDirective(response)) {
+        const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
+        if (veto || refusalCode !== undefined) {
           const error = json.error ?? json.last_error;
           const status = isAnthropicRecord(error) ? error.status : undefined;
           return finishWithEvents([{
             type: "error", message: "Anthropic error", usage: usageFromAnthropic(json.usage),
             ...(refusalCode === undefined ? {} : { code: refusalCode }),
-            ...(explicitVeto || refusalCode !== undefined ? { retryable: false } : {}),
+            ...(veto ? { retryable: false } : {}),
             ...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}),
           }]);
         }

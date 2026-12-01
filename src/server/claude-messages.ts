@@ -55,14 +55,17 @@ import { analyzeClaudeCompatibility, isClaudeCompatibilityMode } from "../claude
 import { carriesMessageThread, messageThreadUnsupportedResponse } from "../claude/message-threads";
 import {
   applyReplayRefusalClientHeaders,
+  applyTerminalRefusalClientHeaders,
   carryReplayRefusal,
   carryReplayRefusalToClient,
+  hasExplicitClientReplayVeto,
   isReplayRefusalResponse,
-  isReplayRefusalCode,
   isTransientUpstreamStatus,
-  REPLAY_REFUSED_STATUS,
+  replayRefusalProviderErrorVerdict,
   replayRefusalResponse,
+  requireClientReplayVeto,
   type ReplayRefusalCode,
+  replayRefusedStatus,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../lib/upstream-retry";
 import { isClientClosedMessage, recognizedUpstreamError, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
@@ -413,10 +416,7 @@ async function anthropicNativePassthrough(
       const refusal = replayRefusalResponse();
       recordLocalFailureDetail(logCtx, "anthropic passthrough timed out waiting for response headers", { code: "header_timeout" });
       finalize(refusal.status, { closeReason: "non_stream" });
-      return carryReplayRefusal(refusal, ownedAnthropicErrorResponse({
-        status: refusal.status, code: UPSTREAM_RESET_REPLAY_REFUSED_CODE, contract: "replay_refused",
-        evidence: { status: refusal.status },
-      }));
+      return translatedMessagesReplayRefusal(refusal, UPSTREAM_RESET_REPLAY_REFUSED_CODE);
     }
     return fail(504, "non_stream", "anthropic passthrough timed out waiting for response headers", "timeout_error", { code: "header_timeout" });
   }
@@ -487,18 +487,24 @@ async function anthropicNativePassthrough(
       } catch { /* Malformed errors keep the fixed status-only diagnostic. */ }
     }
   }
-  finalize(upstream.status, { closeReason: "non_stream" });
   const retryAfter = formatClientRetryAfter(upstream.headers.get("retry-after"));
-  if (upstream.ok) return new Response(text, {
-    status: upstream.status,
-    headers: { ...rateLimitHeaders, "Content-Type": messagesSuccessContentType(upstream.headers), ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
-  });
+  if (upstream.ok) {
+    finalize(upstream.status, { closeReason: "non_stream" });
+    return new Response(text, {
+      status: upstream.status,
+      headers: { ...rateLimitHeaders, "Content-Type": messagesSuccessContentType(upstream.headers), ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
+    });
+  }
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { /* non-JSON errors keep original recognition evidence */ }
   const error = isRec(parsed) && isRec(parsed.error) ? parsed.error : isRec(parsed) ? parsed : {};
-  const code = typeof error.code === "string" ? error.code : undefined;
-  const replayRefusal = isReplayRefusalCode(code);
-  const status = replayRefusal ? REPLAY_REFUSED_STATUS : upstream.status;
+  const verdict = replayRefusalProviderErrorVerdict(parsed);
+  const refusalCode = verdict.refusalCode ?? (isReplayRefusalResponse(upstream) ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined);
+  const code = refusalCode ?? (typeof error.code === "string" ? error.code : undefined);
+  const replayRefusal = refusalCode !== undefined;
+  const explicitVeto = hasExplicitClientReplayVeto(upstream) || verdict.explicitVeto;
+  const status = replayRefusal ? replayRefusedStatus(refusalCode, explicitVeto) : upstream.status;
+  finalize(status, { closeReason: "non_stream" });
   const originalMessage = typeof error.message === "string" ? error.message : "";
   const throughput = isThroughputLimitText(originalMessage);
   const overflow = messagesRelayedOverflowPresentation(text, parsed);
@@ -512,7 +518,7 @@ async function anthropicNativePassthrough(
     status,
     headers: { ...rateLimitHeaders, "Content-Type": "application/json", ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
   });
-  if (replayRefusal) applyReplayRefusalClientHeaders(out.headers);
+  if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(out.headers, refusalCode, explicitVeto);
   return attachComboFailureEvidence(carryReplayRefusal(upstream, out), text);
 }
 
@@ -664,13 +670,15 @@ function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { r
     localError: markProxyError({ message: clientMessage }), overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
 }
 
-function translatedMessagesReplayRefusal(response: Response, code: ReplayRefusalCode): Response {
+function translatedMessagesReplayRefusal(response: Response, code: ReplayRefusalCode, bodyVeto = false): Response {
+  const explicitVeto = bodyVeto || hasExplicitClientReplayVeto(response);
+  const status = replayRefusedStatus(code, explicitVeto);
   const headers = new Headers({ "Content-Type": "application/json" });
-  applyReplayRefusalClientHeaders(headers);
+  applyReplayRefusalClientHeaders(headers, code, explicitVeto);
   return carryReplayRefusal(response, Response.json(ownedAnthropicErrorPayload({
-    status: REPLAY_REFUSED_STATUS, code, contract: "replay_refused", overflow: false,
-    evidence: { status: REPLAY_REFUSED_STATUS, code },
-  }), { status: REPLAY_REFUSED_STATUS, headers }));
+    status, code, contract: "replay_refused", overflow: false,
+    evidence: { status, code },
+  }), { status, headers }));
 }
 
 /**
@@ -1423,7 +1431,8 @@ async function handleClaudeMessagesWithBudget(
   if (!response.ok) {
     // Read the shared provenance verdict before consuming and re-wrapping the body. A refusal
     // and an ordinary provider rate limit are both 429, so the status cannot distinguish them.
-    let replayRefusal = isReplayRefusalResponse(response);
+    let refusalCode: ReplayRefusalCode | undefined = isReplayRefusalResponse(response) ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined;
+    let explicitVeto = hasExplicitClientReplayVeto(response);
     // Re-shape the OpenAI-style error envelope into the Anthropic one, preserving status.
     let message = `upstream error (${response.status})`;
     let contextError = false;
@@ -1434,6 +1443,9 @@ async function handleClaudeMessagesWithBudget(
       const text = await response.text();
       try {
         const parsed = JSON.parse(text) as { error?: { message?: string; type?: string; code?: unknown } | string; message?: string };
+        const verdict = replayRefusalProviderErrorVerdict(parsed);
+        refusalCode = verdict.refusalCode ?? refusalCode;
+        explicitVeto ||= verdict.explicitVeto;
         catalogRefusal = typeof parsed?.error === "object" && parsed.error?.code === UNDECLARED_TOOL_CALL_ERROR_CODE;
         const nested = typeof parsed?.error === "object" && parsed.error ? parsed.error.message : undefined;
         const flat = typeof parsed?.error === "string" ? parsed.error : parsed?.message;
@@ -1454,9 +1466,9 @@ async function handleClaudeMessagesWithBudget(
         if (text) message = contextError ? plain : `upstream error (${response.status}): ${text.slice(0, 400)}`;
       }
     } catch { /* keep fallback message */ }
-    replayRefusal ||= isReplayRefusalCode(originalCode);
+    const replayRefusal = refusalCode !== undefined;
     const upstreamRetryAfter = response.headers.get("retry-after");
-    const retryAfter = replayRefusal || contextError
+    const retryAfter = replayRefusal || explicitVeto || contextError
       ? undefined
       : resolveClientRetryAfter({
           status: response.status,
@@ -1482,14 +1494,14 @@ async function handleClaudeMessagesWithBudget(
     const transient = !localComboUnavailable && !replayRefusal && !nativeMainFence && !contextError && !catalogRefusal
       && isTransientUpstreamStatus(response.status);
     const outStatus = replayRefusal
-      ? REPLAY_REFUSED_STATUS
+      ? replayRefusedStatus(refusalCode, explicitVeto)
       : nativeMainFence ? 503 : contextError ? 400 : transient ? 529 : response.status;
     const outHeaders = new Headers({ "Content-Type": "application/json" });
     const clientRetryAfter = formatClientRetryAfter(retryAfter);
     if (clientRetryAfter) outHeaders.set("Retry-After", clientRetryAfter);
     else if (transient) outHeaders.set("Retry-After", "2");
-    if (replayRefusal) applyReplayRefusalClientHeaders(outHeaders);
-    const decidedCode = replayRefusal ? isReplayRefusalCode(originalCode) ? originalCode : UPSTREAM_RESET_REPLAY_REFUSED_CODE : contextError ? "context_length_exceeded" : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE : localComboUnavailable ? originalCode : undefined;
+    if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(outHeaders, refusalCode, explicitVeto);
+    const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded" : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE : localComboUnavailable ? originalCode : undefined);
     const legacy = anthropicErrorBody(outStatus, message, undefined, decidedCode);
     const legacyBody = JSON.stringify(legacy);
     const out = new Response(JSON.stringify(ownedAnthropicErrorPayload({
@@ -1544,11 +1556,11 @@ async function handleClaudeMessagesWithBudget(
         contract: "transport_failed", overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
     }
     const replayRefusalCode = failureVerdictSink.collectedReplayRefusalCode;
-    if (replayRefusalCode) return translatedMessagesReplayRefusal(response, replayRefusalCode);
     const vetoStatus = failureVerdictSink.collectedReplayVetoStatus;
+    if (replayRefusalCode) return translatedMessagesReplayRefusal(response, replayRefusalCode, vetoStatus !== undefined);
     if (vetoStatus !== undefined) {
       const refusal = Response.json(message, { status: vetoStatus });
-      applyReplayRefusalClientHeaders(refusal.headers);
+      applyTerminalRefusalClientHeaders(refusal.headers);
       return refusal;
     }
     const legacy = failureVerdictSink.collected ?? message;
@@ -1587,28 +1599,30 @@ async function handleClaudeMessagesWithBudget(
   const status = (json as Rec)?.status;
   if (status === "failed") {
     const error = (json as { error?: { message?: string; type?: string; code?: string } }).error;
-    if (isReplayRefusalCode(error?.code)) {
-      return translatedMessagesReplayRefusal(response, error.code);
+    const verdict = replayRefusalProviderErrorVerdict(json);
+    if (verdict.explicitVeto) requireClientReplayVeto(response);
+    if (verdict.refusalCode) {
+      return translatedMessagesReplayRefusal(response, verdict.refusalCode);
     }
     if (error?.code === "translation_buffer_limit") {
       const originalMessage = error.message ?? "upstream translation buffer exceeded the safe limit";
       const legacy = anthropicErrorBody(413, originalMessage, "request_too_large", "translation_buffer_limit");
-      return ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
-        evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
+      return carryReplayRefusalToClient(response, ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
+        evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy));
     }
     const originalMessage = typeof error?.message === "string" ? error.message : "";
     if (error && isContextOverflowError(error, originalMessage)) {
       const throughput = isThroughputLimitText(originalMessage);
       const legacy = anthropicErrorBody(400, originalMessage, "invalid_request_error", "context_length_exceeded");
-      return Response.json(ownedAnthropicErrorPayload({
+      return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({
         status: 400, type: "invalid_request_error", code: "context_length_exceeded", overflow: messagesOverflowPresentation((legacy.error as Rec).message),
         ...(throughput ? { condition: "rate_limited" as const } : {}), evidence: { status: 400, message: originalMessage },
-      }), { status: 400 });
+      }), { status: 400 }));
     }
     const legacy = anthropicErrorBody(502, originalMessage, "api_error");
-    return Response.json(ownedAnthropicErrorPayload({ status: 502, type: "api_error",
+    return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({ status: 502, type: "api_error",
       overflow: messagesOverflowPresentation((legacy.error as Rec).message),
-      evidence: { status: 502, message: error?.message, type: error?.type, code: error?.code } }), { status: 502 });
+      evidence: { status: 502, message: error?.message, type: error?.type, code: error?.code } }), { status: 502 }));
   }
   let message: Rec;
   try {
