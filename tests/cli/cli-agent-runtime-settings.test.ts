@@ -117,6 +117,26 @@ describe("injection defaults and sidecar parity fields", () => {
     expect(f.calls.map(call => call.method)).toEqual(["GET", "PUT"]); expect(f.resolutions()).toBe(1);
     expect(f.calls[1]?.body).toEqual({ webSearch: { model: "wire-model", backend: "anthropic", reasoning: "high", streamRoutedModelOutput: true } });
   });
+  test("custom search model selection preserves its routed backend", async () => {
+    const model = "lab/luna";
+    const f = fixture(call => call.method === "GET" ? { webSearchModels: [{ value: model, model, backend: "routed" }] }
+      : { ok: true, webSearch: { ...web, model, backend: "routed", streamRoutedModelOutput: false }, codexWebSearch: apply });
+    expect(await handleAgentCommand(["sidecar", "web", "--model", model, "--stream-routed-output", "off", "--json"], f.deps)).toBe(0);
+    expect(f.calls[1]?.body).toEqual({ webSearch: { model, backend: "routed", streamRoutedModelOutput: false } });
+    expect(json().webSearch.backend).toBe("routed");
+  });
+  test("ordinary web model selection preserves routed backend", async () => {
+    const model = "lab/luna";
+    const calls: Call[] = [];
+    const deps: RuntimeApiDeps = { baseUrl: "http://127.0.0.1:15600", fetchImpl: async (input, init) => {
+      const call = { path: new URL(String(input)).pathname, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
+      calls.push(call);
+      return Response.json(call.method === "GET" ? { webSearchModels: [{ value: model, model, backend: "routed" }] }
+        : { ok: true, webSearch: { ...web, model, backend: "routed" }, codexWebSearch: apply });
+    } };
+    expect(await handleAgentCommand(["sidecar", "web", "--model", model, "--json"], deps)).toBe(0);
+    expect(calls[1]?.body).toEqual({ webSearch: { model, backend: "routed" } });
+  });
   test("actual sidecar handler persists web reasoning even though the reply omits it", async () => {
     const config: OcxConfig = { port: 15600, defaultProvider: "", providers: {},
       webSearchSidecar: { model: "gpt-5.6-luna", reasoning: "low" } };

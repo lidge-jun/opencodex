@@ -73,6 +73,22 @@ describe("web-search membership gate", () => {
 });
 
 describe("option list", () => {
+  test("custom Responses models retain provider identity and save as routed", async () => {
+    managementRows = [
+      { provider: "lab", id: "gpt-luna", disabled: false },
+      { provider: "lab2", id: "gpt-luna", disabled: false },
+      { provider: "chat", id: "unsupported", disabled: false },
+    ];
+    const custom: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://azure.example/openai/v1", apiKey: "fixture-key", authMode: "key" };
+    const cfg = config({ providers: { lab: custom, lab2: custom, chat: { ...custom, adapter: "openai-chat" } } });
+    const candidates = await webSearchCandidateRows(cfg);
+    const options = webSearchModelOptionsFrom(cfg, candidates);
+    expect(options.map(option => option.value)).toEqual(["lab/gpt-luna", "lab2/gpt-luna"]);
+    const response = await sidecarSettings(cfg, { method: "PUT", body: { webSearch: { backend: "routed", model: "lab/gpt-luna" } } });
+    expect(response.status).toBe(200);
+    expect(cfg.webSearchSidecar).toMatchObject({ backend: "routed", model: "lab/gpt-luna" });
+    expect((await sidecarSettings(cfg, { method: "PUT", body: { webSearch: { backend: "routed", model: "gpt-luna" } } })).status).toBe(400);
+  });
   test("persisted now-illegal model is display-grandfathered; new writes still rejected", async () => {
     usableCodexAccounts.add(MAIN_CODEX_ACCOUNT_ID);
     managementRows = [{ provider: "openai", id: "gpt-5.6-terra", disabled: false, native: true }];

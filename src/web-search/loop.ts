@@ -26,6 +26,7 @@ import type { AuxiliaryModelSend } from "../lib/request-execution-budget";
 import { runXaiWebSearch, type XaiSearchOptions } from "./xai-executor";
 import { runGeminiWebSearch } from "./gemini-executor";
 import { runExaWebSearch } from "./exa-executor";
+import { runRoutedWebSearch } from "./routed-executor";
 import type { WebSearchBackendId } from "./index";
 import { pacingHeaderDeadline } from "./header-deadline";
 import { redactSecretString } from "../lib/redact";
@@ -404,6 +405,8 @@ export interface WebSearchLoopDeps {
   xaiSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Required for the gemini backend: the stored Antigravity CCA provider (L8). */
   geminiSidecar?: { providerName: string; provider: OcxProviderConfig };
+  /** Required for the routed backend: the operator-named keyed openai-responses provider (L10). */
+  routedSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Required for the exa backend: the operator key, read from config at plan unpack (L9). */
   exaApiKey?: string;
   /** Opt-in x_search options for the xai backend. */
@@ -1214,6 +1217,13 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
             outcome = deps.exaApiKey
               ? await runExaWebSearch(query, deps.exaApiKey, settings, signal)
               : { text: "", sources: [], error: "exa backend selected without an exaApiKey" };
+          } else if (backend === "routed") {
+            // L10: the operator-named keyed provider executes the hosted web_search on its
+            // own Responses endpoint; same fail-closed invariant stance as xai/gemini/exa —
+            // never fall through to the forward-header OpenAI executor.
+            outcome = deps.routedSidecar
+              ? await runRoutedWebSearch(query, deps.routedSidecar.providerName, deps.routedSidecar.provider, settings, hostedTool, signal, deps.dispatchSidecarSend)
+              : { text: "", sources: [], error: "routed backend selected without a resolved keyed provider" };
           } else {
             outcome = await runWebSearch(query, hostedTool, forwardProvider!, selectedForwardHeaders, settings, signal, recordSidecarOutcome, deps.beforeSidecarDispatch);
           }
