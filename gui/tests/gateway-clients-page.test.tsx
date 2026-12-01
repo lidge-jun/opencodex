@@ -232,7 +232,12 @@ test("Clients lists both gateway clients without writes, and setup opens the exi
   expect(section.textContent).not.toContain("/home/u");
   expect(section.textContent).not.toContain("settings.json");
   expect(section.querySelectorAll("button")).toHaveLength(0);
+  expect(section.querySelector(".integration-meta")?.textContent).toContain("agy also follows this setting");
   const links = [...section.querySelectorAll("a")];
+  expect(links.map(link => [link.textContent, link.getAttribute("aria-label")])).toEqual([
+    ["Settings", "Settings: Antigravity (desktop)"],
+    ["Settings", "Settings: agy (CLI)"],
+  ]);
   expect(links.map(link => link.getAttribute("href"))).toEqual(["#integrations/antigravity", "#integrations/antigravity"]);
   expect(requests.filter(request => request.url.endsWith("/api/gateway-clients"))).toHaveLength(1);
   expect((container.querySelector(".connect-disable-all") as HTMLButtonElement).disabled).toBe(true);

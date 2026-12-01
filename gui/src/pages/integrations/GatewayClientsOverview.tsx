@@ -42,9 +42,16 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
                 <ClientMark src={INTEGRATION_MARKS.antigravity ?? null} label={t(label)} size={20} />
                 <h4>{t(label)}</h4>
               </div>
+              {id === "antigravity" && <p className="integration-meta">{t("gatewayClients.noteAgyFollowsApp")}</p>}
               <div className="integration-card-actions">
                 <span className="badge" data-integration-state={badge.visual}>{t(badge.key)}</span>
-                <a className="btn btn-ghost btn-sm" href="#integrations/antigravity">{t("gatewayClients.overviewOpen", { client: t(label) })}</a>
+                <a
+                  className="btn btn-ghost btn-sm"
+                  href="#integrations/antigravity"
+                  aria-label={`${t("integrations.action.settings")}: ${t(label)}`}
+                >
+                  {t("integrations.action.settings")}
+                </a>
               </div>
             </li>
           );
