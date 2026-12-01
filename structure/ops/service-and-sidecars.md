@@ -161,8 +161,8 @@ Its executable lines and control-flow order must match the standalone script emi
 the preceding backup-log variant and the forms before the Bun-placeholder size gate, with either
 old or fixed backup logging. The generator never emits those legacy variants. Added jumps, exits, calls,
 labels, altered logging commands, or partially combined variants make the probe unknown.
-When Task Scheduler reports a registered task, the probe also requires its action to contain exactly
-one Exec with the generated `wscript.exe` command and exact `/b /nologo` launcher arguments.
+For a registered task the probe requires exactly one Exec action with the generated `wscript.exe` command and exact `/b /nologo` launcher arguments.
+A fresh install selects the JScript launcher when `vbscript.dll` is missing from the trusted Windows system directory. A failed permission check stops the selection. Both launcher formats start the quoted batch wrapper hidden and wait for it to exit.
 A foreign command or additional action makes ownership unknown even if the wrapper and homes agree.
 Its executable must be absolute, end in `.exe`, and agree with `bunPath` in every readable service
 state record for the scheduler backend with `cliPath: null`. Missing, malformed, or contradictory

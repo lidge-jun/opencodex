@@ -5,7 +5,7 @@ import { sh } from "./guards";
 import { installedServiceListenPort, confirmServiceServing } from "./health";
 import { expectedLaunchdCommand, launchdJobMatchesPlist, probeLaunchdLoadState } from "./launchd";
 import type { LaunchdLoadProbe } from "./launchd";
-import { plistPath, windowsServiceScriptPath, windowsLauncherVbsPath, windowsTaskXmlPath, readServiceInstallState, serviceLauncherPathDiagnostic } from "./state";
+import { plistPath, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsTaskXmlPath, readServiceInstallState, serviceLauncherPathDiagnostic } from "./state";
 import type { ServiceBackend } from "./state";
 import { unitPath, isSystemd } from "./systemd";
 import { statusWindowsXml } from "./windows-ops";
@@ -261,7 +261,7 @@ export function diagnoseService(): ServiceDiagnostic {
   }
   if (process.platform === "win32") {
     const schedulerXml = statusWindowsXml();
-    const schedulerAssetsPresent = [windowsServiceScriptPath(), windowsLauncherVbsPath(), windowsTaskXmlPath()]
+    const schedulerAssetsPresent = [windowsServiceScriptPath(), preferredWindowsLauncherPath(), windowsTaskXmlPath()]
       .every(existsSync);
     const nativeStatus = statusWinswRaw();
     const installState = readServiceInstallState();

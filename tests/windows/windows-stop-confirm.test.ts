@@ -36,6 +36,19 @@ function confirmDeps(options: {
 }
 
 describe("checked Windows stop, part B", () => {
+  test.each([
+    [false, 30_000, 5_000],
+    [true, 30_000, 10_000],
+    [true, 16_800, 7_800],
+    [true, 9_000, 0],
+  ] as const)("install=%s respects the time left after the hold and reserve (%i ms)", async (install, remainingMs, expected) => {
+    const { deps } = confirmDeps({ remainingMs });
+    let given = 0;
+    deps.enumerate = cap => { given = cap; return quiet(); };
+    const result = await confirmWindowsStopFreed({ ...deps, schedulerInstall: install });
+    expect(given).toBe(expected);
+    expect(result.outcome).toBe(expected ? "freed" : "unknown");
+  });
   test("a port that stays free for the hold with no wrapper left is freed", async () => {
     const { deps, clock, calls } = confirmDeps();
     const result = await confirmWindowsStopFreed(deps);
@@ -49,6 +62,15 @@ describe("checked Windows stop, part B", () => {
     const { deps } = confirmDeps({ processes: [...quiet(), launcher(90, 4, 12_000)] });
     const result = await confirmWindowsStopFreed(deps);
     expect(result).toMatchObject({ outcome: "survived", lateWrappers: [90] });
+  });
+
+  test("a remaining listener shares the final install deadline with the process table", async () => {
+    const { deps } = confirmDeps({ remainingMs: 11_500, sample: () => ({ state: "listening", ownerPid: 70 }) });
+    const caps: number[] = [];
+    deps.enumerate = cap => { caps.push(cap); return quiet(); };
+    deps.identifyListener = (_port, _pid, cap) => { caps.push(cap); return "foreign"; };
+    await confirmWindowsStopFreed({ ...deps, schedulerInstall: true });
+    expect(caps).toEqual([2_500, 2_500]);
   });
 
   test("a foreign path match cannot veto final confirmation, but unknown ownership still can", async () => {

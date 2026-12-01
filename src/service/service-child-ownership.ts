@@ -2,7 +2,7 @@ import { foreignServiceOwnerRefusal, unknownServiceOwnerRefusal } from "./repair
 import {
   resolveServiceOwnership,
   SERVICE_MANAGED_ENV,
-  windowsLauncherVbsPath,
+  windowsLauncherPaths,
   windowsServiceScriptPath,
 } from "./state";
 import { readProcessCommandLine } from "../config/process-state";
@@ -110,7 +110,7 @@ export function isSupervisedServiceChild(env: NodeJS.ProcessEnv, deps: ServiceCh
     processCommandLine: deps.processCommandLine ?? readProcessCommandLine,
     serviceHostPaths:
       deps.serviceHostPaths ??
-      (() => [windowsServiceScriptPath(), windowsLauncherVbsPath(), winswExePath()]),
+      (() => [windowsServiceScriptPath(), ...windowsLauncherPaths(), winswExePath()]),
   };
   return isUnmarkedSupervisedServiceChild(env, resolved);
 }

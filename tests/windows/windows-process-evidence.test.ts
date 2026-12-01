@@ -28,6 +28,7 @@ import {
   terminateWindowsProcessBound,
   windowsProcessSnapshot,
   type WindowsEvidenceCommand,
+  type WindowsEvidenceRunner,
 } from "../../src/service/windows-process-evidence";
 
 afterEach(() => {
@@ -306,6 +307,17 @@ describe("Windows process evidence: facades", () => {
       .toBeGreaterThan(script.indexOf("-MethodName GetOwnerSid"));
     expect(snapshot?.map(row => [row.pid, row.startTime])).toEqual([[20, cim], [4, null]]);
     expect(await windowsProcessSnapshot({ timeoutMs: 5_000, run: async () => { throw new Error("timeout"); } })).toBeNull();
+  });
+
+  test("checked reads distinguish an explicit Windows denial from timed-out or unreadable output", async () => {
+    const read = (run: WindowsEvidenceRunner) => windowsProcessSnapshot({ timeoutMs: 5000, run, reportFailure: true });
+    await expect(read(async () => "OCX_PROCESS_ACCESS_DENIED\r\n")).rejects.toMatchObject({ reason: "denied" });
+    await expect(read(async () => { throw Object.assign(new Error(), { code: "ETIMEDOUT" }); })).rejects.toMatchObject({ reason: "timeout" });
+    for (const incomplete of ["", "{}", "OCX_PROCESS_SNAPSHOT []", 'OCX_PROCESS_SNAPSHOT [{"ProcessId":']) {
+      expect(await read(async () => incomplete)).toBeNull();
+    }
+    expect(await read(async () => 'OCX_PROCESS_SNAPSHOT [{"ProcessId":42}]\r\nOCX_PROCESS_SNAPSHOT [')).toHaveLength(1);
+    expect(await windowsProcessSnapshot({ timeoutMs: 5000, run: async () => "OCX_PROCESS_ACCESS_DENIED" })).toBeNull();
   });
 
   test("the Schedule PID prefers the SCM read and falls back to sc.exe queryex", async () => {

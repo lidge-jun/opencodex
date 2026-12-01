@@ -36,6 +36,7 @@ export interface WindowsStopConfirmDeps {
   port: number;
   /** Time left in the caller's deadline when Part B starts. */
   remainingMs: number;
+  schedulerInstall?: boolean;
   reserveMs?: number;
   canonicalPaths: readonly string[];
   selfPid?: number;
@@ -64,7 +65,9 @@ const SAMPLE_INTERVAL_MS = 250;
 export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Promise<WindowsStopConfirmResult> {
   const clock = deps.clock ?? windowsStopClock;
   const windowMs = windowsPartBWindowMs(deps.remainingMs, deps.reserveMs ?? C.reserve);
-  const windowEnd = clock.now() + windowMs;
+  const started = clock.now();
+  const windowEnd = started + windowMs;
+  const installDeadline = deps.schedulerInstall ? started + deps.remainingMs - (deps.reserveMs ?? C.reserve) : Infinity;
   const result: WindowsStopConfirmResult = {
     outcome: "unknown", portHeldByForeign: false, reason: null, detail: "",
     port: deps.port, windowMs, listener: null, lateWrappers: [],
@@ -77,12 +80,14 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
     return result;
   };
 
+  if (installDeadline - started <= C.partBHoldFloor) return finish("unknown", "the install deadline cannot hold the required quiet interval and final process query");
+
   let freeSince: number | null = null;
   let held = false;
   let last: WindowsPortSample = { state: "unknown" };
   for (;;) {
     const startedAt = clock.now();
-    const sample = await runCapped(clock, C.partBClosingSample, timeoutMs => deps.samplePort(deps.port, timeoutMs));
+    const sample = await runCapped(clock, Math.min(C.partBClosingSample, installDeadline - startedAt), timeoutMs => deps.samplePort(deps.port, timeoutMs));
     last = sample.ok ? sample.value : { state: "unknown" };
     if (last.state === "free") {
       freeSince ??= startedAt;
@@ -99,10 +104,13 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
   }
 
   const listening = last.state === "listening" ? last : null;
+  const enumerationMs = deps.schedulerInstall
+    ? Math.max(0, Math.min(C.installEvidenceCeiling, Math.floor(installDeadline - clock.now())))
+    : C.partBFinalEnumeration;
   const [snapshot, identity] = await Promise.all([
-    runCapped(clock, C.partBFinalEnumeration, deps.enumerate),
+    runCapped(clock, enumerationMs, deps.enumerate),
     listening
-      ? runCapped(clock, C.partBFinalEnumeration,
+      ? runCapped(clock, Math.min(C.partBFinalEnumeration, enumerationMs),
         timeoutMs => deps.identifyListener(deps.port, listening.ownerPid, timeoutMs))
       : Promise.resolve(null),
   ]);
@@ -119,7 +127,11 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
   }
   if (result.lateWrappers.length > 0) return finish("survived", "a wrapper of this home is running after the stop");
   if (result.listener?.identity === "ours") return finish("survived", "this installation answers on the port again");
-  if (processes === null) return finish("unknown", "the final process list could not be read");
+  if (processes === null) {
+    if (!snapshot.ok && snapshot.denied) return finish("unknown", "Windows denied access to the final process list");
+    if (!snapshot.ok && snapshot.timedOut) return finish("unknown", `the final process list query timed out (${enumerationMs} ms budget)`);
+    return finish("unknown", "the final process list could not be read");
+  }
   const unnamed = processes.some(entry => entry.name === null && entry.foreignOwner !== true && entry.pid !== (deps.selfPid ?? process.pid)
     && deps.canonicalPaths.some(path => commandLineHasPathToken(entry.commandLine, path)));
   if (unnamed) return finish("unknown", "a process carrying this home's paths has an unreadable image name");
