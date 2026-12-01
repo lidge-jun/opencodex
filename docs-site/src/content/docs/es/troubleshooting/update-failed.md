@@ -123,6 +123,10 @@ Las actualizaciones iniciadas desde el panel siguen el mismo orden. Si solo el i
 
 <a id="if-the-proxy-answers-503-after-a-manual-install"></a>
 
+En Windows, si el actualizador de npm indica que no inició un segundo proxy, consulta
+`ocx service status --json`. Ya respondía un proxy en el puerto original o no se pudo
+comprobar ese puerto. Sigue sin confirmarse si el servicio supervisa el proxy.
+
 ## Si el proxy responde 503 después de una instalación manual
 
 La instalación sobre un proxy en ejecución hace que responda `503` con `package_tree_changed` hasta que se reinicie. Las versiones después de 2.64.0 pueden reiniciarse después de unos segundos una vez que el árbol de paquetes y su entorno de ejecución Bun se hayan completado. Una instalación posterior incompleta o fallida de Bun impide esa recuperación. `ocx restart` o `ocx service restart` pueden encontrar un proxy en ese estado, pero reiniciar aún requiere un entorno de ejecución completo y un árbol de paquetes. Con 2.64.0 y anteriores, el proxy permanece en ese estado, y `ocx restart` puede informar que no se está ejecutando ningún proxy mientras el antiguo aún mantiene el puerto; use `ocx service restart` o finalice el proceso cuya respuesta `pid` muestra la respuesta `/healthz` y luego ejecute `ocx start`.

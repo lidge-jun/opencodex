@@ -158,6 +158,10 @@ Updates started from the dashboard follow the same order. If only the direct sta
 back, the dashboard reports the update as failed with the same UNSUPERVISED message even though the
 new version is installed and answering; run the same repair to clear it.
 
+On Windows, if the npm updater reports that no second proxy was started, check
+`ocx service status --json`. The updater saw a proxy already answering on the original
+port or could not check that port. The message leaves service supervision unconfirmed.
+
 ## If the proxy answers 503 after a manual install
 
 Installing over a running proxy makes it answer `503` with `package_tree_changed` until it

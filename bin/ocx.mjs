@@ -718,10 +718,11 @@ async function runPackageManagerSelfUpdate(manager, child) {
         });
         if (!homePolicy.authorizeMutation("runtime")) return "refused";
       }
-      let needDirectStart = svc.status !== 0;
-      if (!needDirectStart) {
+      let fallbackReason = "service refresh failed";
+      if (svc.status === 0) {
         // Exit 0 can still leave stale/missing assets that never bring the proxy
         // back — match the GUI/CLI fallthrough so /healthz is not left dead.
+        fallbackReason = "status after service refresh could not be verified";
         try {
           const st = probeSpawnSync(process.execPath, [postUpdateLauncher, "status", "--json"], {
             encoding: "utf8",
@@ -732,16 +733,15 @@ async function runPackageManagerSelfUpdate(manager, child) {
             const parsed = JSON.parse(st.stdout);
             const proxyUp = parsed?.proxy?.running === true || parsed?.proxy?.health?.ok === true;
             const viable = parsed?.startup?.serviceViable === true;
-            if (!proxyUp && !viable) needDirectStart = true;
-          } else {
-            // status failed or empty — fail closed to direct start (match CLI).
-            needDirectStart = true;
+            if (proxyUp || viable) fallbackReason = null;
+            else if (parsed?.proxy?.running === false && parsed?.proxy?.health?.ok === false
+              && parsed?.startup?.serviceViable === false) {
+              fallbackReason = "service refresh left a non-viable manager";
+            }
           }
-        } catch {
-          needDirectStart = true;
-        }
+        } catch { /* Continue recovery with an unverified status. */ }
       }
-      if (needDirectStart) {
+      if (fallbackReason) {
         // Re-read rather than reuse the plan from before the package install: the app can
         // claim the runtime during an update that takes minutes, and the refusal that repair
         // just returned is indistinguishable from any other failure at this layer.
@@ -760,15 +760,23 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (managed === "supervised" || managed === "vetoed") return;
         if (managed === "unsettled") return "unsettled";
         if (managed === "refused") return "refused";
+        if (process.platform === "win32") {
+          // A repaired Windows service can already be serving while the broader status read fails.
+          const liveness = probeProxyLiveness(bakePort, bakeHostname);
+          if (!homePolicy.authorizeMutation("runtime")) return "refused";
+          if (liveness !== "dead") {
+            console.warn(liveness === "live"
+              ? `opencodex: a proxy already answers on port ${bakePort}; service supervision is unverified. No second proxy was started.`
+              : `opencodex: proxy liveness on port ${bakePort} could not be verified. No second proxy was started.`);
+            console.warn("  Check 'ocx service status --json' for the current registration and serving state.");
+            return "unsettled";
+          }
+        }
         // Repair normally avoids elevation for a healthy registration, but a stale Windows
         // scheduler definition can require it. It can also fail — or exit 0 while leaving
         // a non-viable manager. Fall back to a direct detached proxy start so the
         // update never leaves the user without a running proxy.
-        console.warn(
-          svc.status === 0
-            ? "opencodex: service refresh left a non-viable manager — starting the proxy directly instead."
-            : "opencodex: service refresh failed — starting the proxy directly instead.",
-        );
+        console.warn(`opencodex: ${fallbackReason} — starting the proxy directly instead.`);
         console.warn("  Run 'ocx service repair' to see why the background service could not restart.");
         const started = startProxyDirectly();
         // An ownership veto is the correct outcome, not a degraded one.
