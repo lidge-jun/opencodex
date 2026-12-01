@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildInitProviders } from "../../src/cli/init";
 import { deriveProviderPresets } from "../../src/providers/derive";
-import { PROVIDER_REGISTRY } from "../../src/providers/registry";
+import { PROVIDER_REGISTRY, registryEntryForProviderDestination } from "../../src/providers/registry";
 import { pinSponsorRows, pinSponsorsWithinKind } from "../../src/providers/sponsor-order";
 
 /**
@@ -15,11 +15,20 @@ describe("sponsor presets", () => {
       label: "RunAPI",
       adapter: "openai-chat",
       auth: "key",
-      baseUrl: "https://runapi.co/v1",
+      baseUrl: "https://runapi.host/v1",
+      dashboardUrl: "https://runapi.host/register?aff=5RJC",
       sponsor: "standard",
-      sponsorUrl: "https://runapi.co",
+      sponsorUrl: "https://runapi.host/register?aff=5RJC",
     });
-    expect(PROVIDER_REGISTRY.find(entry => entry.id === "runapi")?.defaultModel).toBeUndefined();
+    const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === "runapi");
+    // Live /v1/models discovery is the catalog; no pinned list and no default model.
+    expect(entry?.liveModels).toBe(true);
+    expect(entry?.defaultModel).toBeUndefined();
+    expect(entry?.models).toBeUndefined();
+    expect(entry?.note).toContain("OpenAI Chat Completions, OpenAI Responses and Anthropic Messages");
+    // A provider saved against the first base URL still resolves to this row.
+    expect(registryEntryForProviderDestination({ baseUrl: "https://runapi.co/v1", adapter: "openai-chat" })?.id)
+      .toBe("runapi");
   });
 
   test("registry sponsor entries surface tier and URL on the derived preset", () => {

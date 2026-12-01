@@ -74,6 +74,10 @@ const CLIENT_INPUT_ITEM_TYPES: ReadonlySet<string> = new Set([
   "message", "reasoning", "compaction",
   "function_call", "function_call_output",
   "custom_tool_call", "custom_tool_call_output",
+  "local_shell_call", "local_shell_call_output",
+  "shell_call", "shell_call_output",
+  "computer_call", "computer_call_output",
+  "apply_patch_call", "apply_patch_call_output",
   "tool_search_call",
   // Codex history records: messages between agents in a multi-agent thread, and the effort a
   // session switched to. Neither runs anything on the origin (#9185).

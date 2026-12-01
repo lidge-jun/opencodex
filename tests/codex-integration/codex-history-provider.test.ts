@@ -746,6 +746,48 @@ describe("Codex history provider sync", () => {
     expect(readFileSync(rollout, "utf8").includes("live turn keep me")).toBe(true);
   });
 
+  test("a multibyte character split across the 64KiB first-line read survives the patch", () => {
+    const dir = join(tmpdir(), "ocx-splithead-" + process.pid + "-" + Date.now() + "-" + Math.random().toString(16).slice(2));
+    mkdirSync(dir, { recursive: true });
+    const rollout = join(dir, "rollout.jsonl");
+    const marker = "测";
+    const key = '"base_instructions":"';
+    const skeleton = JSON.stringify({
+      type: "session_meta",
+      payload: { id: "split-1", model_provider: "opencodex", source: "cli", cwd: dir, base_instructions: "" },
+    });
+    const insertAt = skeleton.indexOf(key) + key.length;
+    const boundary = 1 << 16;
+    const line = JSON.stringify({
+      type: "session_meta",
+      payload: {
+        id: "split-1",
+        model_provider: "opencodex",
+        source: "cli",
+        cwd: dir,
+        base_instructions: "x".repeat(boundary - insertAt) + marker,
+      },
+    });
+    const encoded = Buffer.from(line);
+    expect(encoded.subarray(boundary, boundary + Buffer.byteLength(marker)).toString()).toBe(marker);
+    writeFileSync(rollout, line + "\n" + JSON.stringify({
+      type: "event_msg", timestamp: "2026-01-01T00:00:00.000Z", payload: { message: "after the split" },
+    }) + "\n");
+    const dbPath = join(dir, "state_5.sqlite");
+    const db = new Database(dbPath);
+    db.run("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, model_provider TEXT NOT NULL, source TEXT NOT NULL, first_user_message TEXT NOT NULL, has_user_event INTEGER NOT NULL DEFAULT 0)");
+    db.run("INSERT INTO threads VALUES ('split-1', ?, 'opencodex', 'cli', 'hi', 1)", rollout);
+    db.close();
+    restoreLegacyOpenaiHistory(dbPath);
+    const restored = readFileSync(rollout, "utf8");
+    const firstLine = restored.split("\n")[0];
+    expect(firstLine.includes(marker)).toBe(true);
+    expect(JSON.parse(firstLine).payload.model_provider).toBe("openai");
+    expect(Buffer.byteLength(firstLine)).toBe(Buffer.byteLength(line));
+    expect(restored.includes("after the split")).toBe(true);
+  });
+
+
   test("maps resumable Codex threads back to openai", () => {
     const { dbPath, backupPath, rollout } = makeFixture();
     syncCodexHistoryProvider("opencodex", dbPath, backupPath);

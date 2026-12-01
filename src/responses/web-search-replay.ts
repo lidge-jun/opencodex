@@ -23,9 +23,16 @@ const MAX_LIST_ENTRIES = 20;
 const CELL_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /** Call items of a batch; a call after the batch's first output starts the next assistant turn. */
-const CALL_TYPES = new Set(["function_call", "custom_tool_call", "local_shell_call", "tool_search_call"]);
+const CALL_TYPES = new Set([
+  "function_call", "custom_tool_call", "local_shell_call", "tool_search_call",
+  // Codex client tools that share a parallel batch with a hosted search cell.
+  "shell_call", "computer_call", "apply_patch_call",
+]);
 /** Output items of a batch. Anything that is neither a call nor an output ends the batch. */
-const OUTPUT_TYPES = new Set(["function_call_output", "custom_tool_call_output", "local_shell_call_output", "tool_search_output"]);
+const OUTPUT_TYPES = new Set([
+  "function_call_output", "custom_tool_call_output", "local_shell_call_output", "tool_search_output",
+  "shell_call_output", "computer_call_output", "apply_patch_call_output",
+]);
 
 function capped(value: string): string {
   return value.length <= MAX_FIELD_CHARS ? value : `${value.slice(0, MAX_FIELD_CHARS)}…`;
