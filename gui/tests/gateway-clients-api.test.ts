@@ -35,6 +35,18 @@ test("a gateway summary keeps a valid state, rejects duplicates and does not ret
   expect(await loadGatewayClientOverview("")).toEqual({ agy: { state: "drifted", overridden: true } });
 });
 
+test.each([
+  ["agy", "connected", ["env-gateway"], false],
+  ["agy", "connected", ["admin-gateway", "env-gateway"], true],
+  ["agy", "connected", ["admin-unreadable"], true],
+  ["agy", "disconnected", ["env-gateway"], true],
+  ["agy", "drifted", ["env-gateway"], true],
+  ["antigravity", "connected", ["env-gateway"], true],
+] as const)("%s %s with %j reports overridden=%p", async (id, state, codes, overridden) => {
+  answer(Response.json({ clients: [{ id, state, overrides: codes.map(code => ({ code })) }] }));
+  expect(await loadGatewayClientOverview("")).toEqual({ [id]: { state, overridden } });
+});
+
 test("a malformed or absent gateway row never defaults to connected or disconnected", async () => {
   answer(Response.json({ clients: [{ id: "agy", state: "connected", overrides: {} }] }));
   expect(await loadGatewayClientOverview("")).toEqual({});

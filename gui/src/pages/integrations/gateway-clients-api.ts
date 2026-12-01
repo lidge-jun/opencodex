@@ -68,7 +68,14 @@ export async function loadGatewayClientOverview(apiBase: string, signal?: AbortS
     if (
       (client.state === "connected" || client.state === "disconnected" || client.state === "drifted")
       && Array.isArray(client.overrides)
-    ) result[client.id] = { state: client.state, overridden: client.overrides.length > 0 };
+    ) {
+      // The connected agy function sets these variables itself, so an exported URL does not win.
+      const wrapped = client.id === "agy" && client.state === "connected";
+      result[client.id] = {
+        state: client.state,
+        overridden: client.overrides.some(override => !(wrapped && override?.code === "env-gateway")),
+      };
+    }
   }
   return result;
 }
