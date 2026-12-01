@@ -6,14 +6,14 @@
  * 1. Sample the port until it has been free for the 6 s hold, measured between sample
  *    starts, within the window from windowsPartBWindowMs (6-12 s, starting now). A loop that
  *    relaunches the proxy late breaks the streak.
- * 2. Then, under one 5 s cap, run the final enumeration and, if the port is still held,
- *    identify its listener. The enumeration must show no wrapper-image process carrying
+ * 2. Enumerate processes, then sample the port again under the same deadline. Identify
+ *    the owner from that new sample. The enumeration must show no wrapper-image process carrying
  *    this home's path token; an unreadable table is non-success, and a wrapper started
  *    after bind makes the stop survived even with the port free.
  * 3. A remaining listener is ours (survived), foreign (portHeldByForeign) or left by an
  *    owner that has exited, which is not foreign: the caller's reclaim clears that one.
  *
- * Every effect is injected; nothing calls this yet.
+ * All machine observations use injected dependencies.
  */
 import type { WindowsStopProcessEntry } from "./windows-process-evidence";
 import { windowsHomeWrapperPids } from "./windows-stop-binding";
@@ -67,7 +67,8 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
   const windowMs = windowsPartBWindowMs(deps.remainingMs, deps.reserveMs ?? C.reserve);
   const started = clock.now();
   const windowEnd = started + windowMs;
-  const installDeadline = deps.schedulerInstall ? started + deps.remainingMs - (deps.reserveMs ?? C.reserve) : Infinity;
+  const deadline = started + deps.remainingMs - (deps.reserveMs ?? C.reserve);
+  const installDeadline = deps.schedulerInstall ? deadline : Infinity;
   const result: WindowsStopConfirmResult = {
     outcome: "unknown", portHeldByForeign: false, reason: null, detail: "",
     port: deps.port, windowMs, listener: null, lateWrappers: [],
@@ -84,12 +85,10 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
 
   let freeSince: number | null = null;
   let held = false;
-  let last: WindowsPortSample = { state: "unknown" };
   for (;;) {
     const startedAt = clock.now();
     const sample = await runCapped(clock, Math.min(C.partBClosingSample, installDeadline - startedAt), timeoutMs => deps.samplePort(deps.port, timeoutMs));
-    last = sample.ok ? sample.value : { state: "unknown" };
-    if (last.state === "free") {
+    if (sample.ok && sample.value.state === "free") {
       freeSince ??= startedAt;
       if (startedAt - freeSince >= C.partBHoldFloor) {
         held = true;
@@ -103,29 +102,28 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
     await clock.sleep(Math.min(SAMPLE_INTERVAL_MS, left));
   }
 
-  const listening = last.state === "listening" ? last : null;
+  // Ordinary stops keep one 5 s tail. Installation may borrow extra time before the reserve.
+  const finalDeadline = deps.schedulerInstall ? deadline : Math.min(deadline, clock.now() + C.partBFinalEnumeration);
+  const remaining = () => Math.max(0, Math.floor(finalDeadline - clock.now()));
+  // Preserve the ordinary enumeration cap; exhausting it leaves the port unconfirmed.
+  // A cold install reader leaves room for a full port sample even if it uses all of its cap.
   const enumerationMs = deps.schedulerInstall
-    ? Math.max(0, Math.min(C.installEvidenceCeiling, Math.floor(installDeadline - clock.now())))
-    : C.partBFinalEnumeration;
-  const [snapshot, identity] = await Promise.all([
-    runCapped(clock, enumerationMs, deps.enumerate),
-    listening
-      ? runCapped(clock, Math.min(C.partBFinalEnumeration, enumerationMs),
-        timeoutMs => deps.identifyListener(deps.port, listening.ownerPid, timeoutMs))
-      : Promise.resolve(null),
-  ]);
-  if (listening) {
-    result.listener = {
-      ownerPid: listening.ownerPid,
-      identity: identity && identity.ok ? identity.value : "unknown",
-    };
-  }
+    ? Math.max(0, Math.min(C.installEvidenceCeiling, remaining() - C.partBClosingSample)) : remaining();
+  const snapshot = await runCapped(clock, enumerationMs, deps.enumerate);
 
   const processes = snapshot.ok ? snapshot.value : null;
   if (processes) {
     result.lateWrappers = windowsHomeWrapperPids(processes, deps.canonicalPaths, deps.selfPid ?? process.pid);
   }
   if (result.lateWrappers.length > 0) return finish("survived", "a wrapper of this home is running after the stop");
+  const finalSample = await runCapped(clock, Math.min(C.partBClosingSample, remaining()),
+    timeoutMs => deps.samplePort(deps.port, timeoutMs));
+  const port = finalSample.ok ? finalSample.value : { state: "unknown" as const };
+  if (port.state === "listening") {
+    const identity = await runCapped(clock, Math.min(C.partBFinalEnumeration, remaining()),
+      timeoutMs => deps.identifyListener(deps.port, port.ownerPid, timeoutMs));
+    result.listener = { ownerPid: port.ownerPid, identity: identity.ok ? identity.value : "unknown" };
+  }
   if (result.listener?.identity === "ours") return finish("survived", "this installation answers on the port again");
   if (processes === null) {
     if (!snapshot.ok && snapshot.denied) return finish("unknown", "Windows denied access to the final process list");
@@ -135,12 +133,12 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
   const unnamed = processes.some(entry => entry.name === null && entry.foreignOwner !== true && entry.pid !== (deps.selfPid ?? process.pid)
     && deps.canonicalPaths.some(path => commandLineHasPathToken(entry.commandLine, path)));
   if (unnamed) return finish("unknown", "a process carrying this home's paths has an unreadable image name");
-  if (held) return finish("freed", "the port stayed free for the hold and no wrapper of this home is running");
+  if (held && port.state === "free") return finish("freed", "the port stayed free for the hold and no wrapper of this home is running");
   if (result.listener?.identity === "foreign") return finish("port-held-by-foreign", "another program holds the port");
   if (result.listener?.identity === "exited") {
     return finish("unconfirmed", "the port is held by a listener whose owner has exited");
   }
-  if (last.state === "free") return finish("unconfirmed", "the port was not free for the whole hold within the window");
+  if (port.state === "free") return finish("unconfirmed", "the port was not free for the whole hold within the window");
   return finish("unknown", "the port state could not be read");
 }
 

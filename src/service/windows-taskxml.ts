@@ -672,7 +672,7 @@ export interface WindowsSchedulerXmlState {
 export function readWindowsSchedulerXmlState(
   xml: string,
   wscript?: string,
-  launcher?: string,
+  launcher?: string | null,
   expectedUserId: ExpectedWindowsTaskUserId | null = cachedWindowsTaskUserIds(),
 ): WindowsSchedulerXmlState {
   const installed = xml.length > 0;
@@ -683,7 +683,7 @@ export function readWindowsSchedulerXmlState(
   return {
     installed: true,
     enabled: !hasData && taskXmlOptionalValueEquals(settings, "Enabled", "true"),
-    registrationHealthy: windowsTaskRegistrationHealthy(xml, wscript, launcher, expectedUserId),
+    registrationHealthy: launcher !== null && windowsTaskRegistrationHealthy(xml, wscript, launcher, expectedUserId),
   };
 }
 
