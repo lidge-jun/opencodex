@@ -36,8 +36,8 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
       "if (globalThis.__messagesReadFailure) throw globalThis.__messagesReadFailure.value;\n    body = await readAnthropicBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));") + "\nexport { desktopMappingUnavailableResponse as __messagesSweepDesktop, translationFailure as __messagesSweepTranslation, claudeInboundDisabled as __messagesSweepDisabled };\n";
     // The fixed translated refusal bypasses the legacy writer at the HTTP boundary.
     if (path === "src/server/claude-messages.ts" && !base) source = replaceOnce(source,
-      'status: REPLAY_REFUSED_STATUS, code, contract: "replay_refused", overflow: false,',
-      'status: REPLAY_REFUSED_STATUS, code, contract: "replay_refused", overflow: globalThis.__messagesOverflowRecord("translated-refusal", false),');
+      'contract: "replay_refused", overflow: false,',
+      'contract: "replay_refused", overflow: globalThis.__messagesOverflowRecord("translated-refusal", false),');
     if (path === "src/claude/outbound.ts") {
       source = replaceOnce(source, "  const text = overflow ? claudePromptTooLongMessage(message) : message;",
         '  globalThis.__messagesOverflowRecord("writer", overflow);\n  const text = overflow ? claudePromptTooLongMessage(message) : message;');
@@ -64,8 +64,8 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
         '  const status = isError ? (baselineOverflow ? 400 : 502) : 200;',
         '  const status = isError ? (baselineOverflow ? 400 : 502) : 200;\n  globalThis.__messagesOverflowRecord("direct-collector", baselineOverflow);');
       source = replaceOnce(source,
-        'status: REPLAY_REFUSED_STATUS, code, contract: "replay_refused", overflow: false,',
-        'status: REPLAY_REFUSED_STATUS, code, contract: "replay_refused", overflow: globalThis.__messagesOverflowRecord("direct-refusal", false),');
+        'contract: "replay_refused", overflow: false,',
+        'contract: "replay_refused", overflow: globalThis.__messagesOverflowRecord("direct-refusal", false),');
     }
     const target = join(scratch, base ? "baseline" : "head", path); mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, source); overlays.set(repoPath(path), target);
   }
