@@ -18,6 +18,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsSystemDirectory } from "../lib/windows-elevation";
 import { windowsLauncherPaths, windowsServiceScriptPath } from "./state";
@@ -43,7 +44,7 @@ export interface WindowsEvidenceCommand {
   allowPartialOutput?: boolean;
 }
 
-/** Runs a command; only framed snapshots may retain stdout after a later command failure. */
+/** Runs a command. An execFile failure can carry the stdout captured before it failed. */
 export type WindowsEvidenceRunner = (command: WindowsEvidenceCommand) => Promise<string>;
 
 export interface WindowsEvidenceOptions {
@@ -80,24 +81,16 @@ function trustedProgram(program: WindowsEvidenceCommand["program"]): string {
   return sc;
 }
 
-const defaultRunner: WindowsEvidenceRunner = command => new Promise((resolve, reject) => {
-  let file: string;
-  try {
-    file = trustedProgram(command.program);
-  } catch (error) {
-    reject(error);
-    return;
-  }
-  execFile(file, command.args, {
+const execFileAsync = promisify(execFile);
+const defaultRunner: WindowsEvidenceRunner = async command => {
+  const { stdout } = await execFileAsync(trustedProgram(command.program), command.args, {
     encoding: "utf8",
     timeout: command.timeoutMs,
     maxBuffer: command.maxBufferBytes,
     windowsHide: true,
-  }, (error, stdout) => {
-    if (error && (!command.allowPartialOutput || !stdout.startsWith("OCX_PROCESS_SNAPSHOT "))) reject(error);
-    else resolve(stdout);
   });
-});
+  return stdout;
+};
 
 function runnerFor(options: WindowsEvidenceOptions): WindowsEvidenceRunner | null {
   if (options.run) return options.run;
@@ -303,12 +296,18 @@ export async function windowsProcessSnapshot(options: WindowsEvidenceOptions): P
   if (!run) return null;
   const deadline = Number.isFinite(options.timeoutMs) ? performance.now() + options.timeoutMs : 0;
   try {
+    let helperError: unknown;
     const output = await run({
       program: "powershell",
       args: powershellArgs(windowsProcessSnapshotScript(options.timeoutMs)),
       timeoutMs: options.timeoutMs,
       maxBufferBytes: SNAPSHOT_MAX_BUFFER,
       allowPartialOutput: true,
+    }).catch((error: unknown) => {
+      const stdout = (error as { stdout?: unknown } | null)?.stdout;
+      if (typeof stdout !== "string" || !stdout.startsWith("OCX_PROCESS_SNAPSHOT ")) throw error;
+      helperError = error;
+      return stdout;
     });
     if (output.trim() === "OCX_PROCESS_ACCESS_DENIED") throw new WindowsSnapshotReadError("denied");
     // The real reader emits a framed table containing at least its own process. Missing
@@ -316,12 +315,14 @@ export async function windowsProcessSnapshot(options: WindowsEvidenceOptions): P
     if (options.reportFailure && !output.startsWith("OCX_PROCESS_SNAPSHOT ")) return null;
     const native = windowsProcessNative();
     const table = decodeSnapshot(output, native ? observeNativeSnapshot(native, deadline) : undefined);
+    if (helperError && !table?.length) throw helperError;
     return options.reportFailure && !table?.length ? null : table;
   } catch (error) {
     if (options.reportFailure) {
       if (error instanceof WindowsSnapshotReadError) throw error;
       const failure = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
       if (failure?.code === "EACCES" || failure?.code === "EPERM") throw new WindowsSnapshotReadError("denied");
+      if (failure?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return null;
       if (failure?.code === "ETIMEDOUT" || (failure?.killed && performance.now() >= deadline)) throw new WindowsSnapshotReadError("timeout");
     }
     return null;
