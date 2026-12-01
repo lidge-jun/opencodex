@@ -3,6 +3,8 @@ import {
   INTERACTION_TTL_MS,
   KEYLESS_INTERACTION_OWNER,
   MAX_INTERACTION_BYTES,
+  MAX_INTERACTION_STORE_BYTES,
+  MAX_OWNER_INTERACTION_BYTES,
   MAX_OWNER_INTERACTIONS,
   clearInteractionsForTests,
   evictOldestInteractionForBudget,
@@ -73,6 +75,60 @@ describe("stored Gemini interactions", () => {
     expect(interactionsRetainedStoreSnapshot().count).toBe(MAX_OWNER_INTERACTIONS);
   });
 
+  test.each(["new", "current"])("a refused write to %s preserves every retained turn and its accounting", id => {
+    const owner = KEYLESS_INTERACTION_OWNER;
+    // Three records of this size cannot share the owner budget, even after retiring all eligible turns.
+    const section = "x".repeat(Math.floor(MAX_OWNER_INTERACTION_BYTES / 3) + 1);
+    expect(rememberInteraction(entry("report-a", owner, section), 1)).toBe(true);
+    expect(rememberInteraction(entry("report-b", owner, section), 2)).toBe(true);
+    expect(rememberInteraction(entry("root", owner, "first"), 3)).toBe(true);
+    expect(rememberInteraction({ ...entry("current", owner, "second"), previous: "root" }, 4)).toBe(true);
+    const before = interactionsRetainedStoreSnapshot();
+    const previous = id === "new" ? "current" : "root";
+
+    expect(rememberInteraction({ ...entry(id, owner, section), previous }, 5)).toBe(false);
+    expect(interactionsRetainedStoreSnapshot()).toEqual(before);
+    expect(recallInteraction("root", owner, 6)?.history).toEqual(entry("root", owner, "first").history);
+    expect(recallInteraction("current", owner, 6)?.history).toEqual(entry("current", owner, "second").history);
+    expect(recallInteraction("report-a", owner, 6)?.resource.id).toBe("report-a");
+    expect(recallInteraction("report-b", owner, 6)?.resource.id).toBe("report-b");
+    expect(recallInteraction("new", owner, 6)).toBeUndefined();
+  });
+
+  test("a keyless branch can progress at capacity while a sibling tip remains available", () => {
+    const owner = KEYLESS_INTERACTION_OWNER;
+    expect(rememberInteraction(entry("root", owner), 0)).toBe(true);
+    expect(rememberInteraction({ ...entry("left", owner, "plan A"), previous: "root" }, 1)).toBe(true);
+    expect(rememberInteraction({ ...entry("right", owner, "plan B"), previous: "root" }, 2)).toBe(true);
+    for (let i = 3; i < MAX_OWNER_INTERACTIONS; i++) {
+      expect(rememberInteraction(entry(`separate-${i}`, owner), i)).toBe(true);
+    }
+    const now = MAX_OWNER_INTERACTIONS;
+    expect(rememberInteraction({ ...entry("right-2", owner), previous: "right" }, now)).toBe(true);
+    expect(rememberInteraction({ ...entry("right-3", owner), previous: "right-2" }, now + 1)).toBe(true);
+    expect(recallInteraction("left", owner, now + 2)?.history).toEqual(entry("left", owner, "plan A").history);
+    expect(recallInteraction("right-3", owner, now + 2)).toBeDefined();
+    expect(interactionsRetainedStoreSnapshot().count).toBe(MAX_OWNER_INTERACTIONS);
+  });
+
+  test("deleting an intermediate turn keeps its older predecessor eligible and frees the id for a new conversation", () => {
+    const owner = KEYLESS_INTERACTION_OWNER;
+    expect(rememberInteraction(entry("root", owner), 1)).toBe(true);
+    expect(rememberInteraction({ ...entry("middle", owner), previous: "root" }, 2)).toBe(true);
+    expect(rememberInteraction({ ...entry("tip", owner), previous: "middle" }, 3)).toBe(true);
+    expect(forgetInteraction("middle", owner, 4)).toBe(true);
+    expect(rememberInteraction(entry("middle", owner, "unrelated"), 5)).toBe(true);
+    for (let i = 3; i < MAX_OWNER_INTERACTIONS; i++) {
+      expect(rememberInteraction(entry(`other-${i}`, owner), 6)).toBe(true);
+    }
+    expect(rememberInteraction({ ...entry("next", owner), previous: "tip" }, 7)).toBe(true);
+    expect(recallInteraction("root", owner, 7)).toBeUndefined();
+    expect(recallInteraction("tip", owner, 7)).toBeDefined();
+    expect(rememberInteraction({ ...entry("later", owner), previous: "next" }, 8)).toBe(true);
+    expect(rememberInteraction({ ...entry("latest", owner), previous: "later" }, 9)).toBe(true);
+    expect(recallInteraction("middle", owner, 9)?.history).toEqual(entry("middle", owner, "unrelated").history);
+  });
+
   test("a long keyless conversation keeps its newest turn past 16 MiB without touching another conversation", () => {
     const turn = { role: "user", content: "x".repeat(20_000) };
     expect(rememberInteraction(entry("other", KEYLESS_INTERACTION_OWNER), 0)).toBe(true);
@@ -109,6 +165,26 @@ describe("stored Gemini interactions", () => {
 });
 
 describe("stored Gemini interactions at the global limit", () => {
+  test("refusing a keyed turn at the global byte limit removes only expired entries", () => {
+    expect(rememberInteraction(entry("expired", "old-owner"), 0)).toBe(true);
+    const expiredBytes = recallInteraction("expired", "old-owner", 0)!.bytes;
+    const section = "x".repeat(MAX_INTERACTION_BYTES - 1024);
+    const reports = MAX_INTERACTION_STORE_BYTES / MAX_INTERACTION_BYTES;
+    for (let i = 0; i < reports; i++) {
+      expect(rememberInteraction(entry(`report-${i}`, `owner-${i}`, section), 1)).toBe(true);
+    }
+    expect(rememberInteraction(entry("original", "writer"), 2)).toBe(true);
+    const before = interactionsRetainedStoreSnapshot();
+
+    expect(rememberInteraction(entry("next", "writer", "x".repeat(reports * 1024)), INTERACTION_TTL_MS)).toBe(false);
+    expect(interactionsRetainedStoreSnapshot()).toEqual({
+      ...before, count: before.count - 1, bytes: before.bytes - expiredBytes, evictableBytes: before.evictableBytes - expiredBytes, oldestAt: 1,
+    });
+    expect(recallInteraction("expired", "old-owner", INTERACTION_TTL_MS)).toBeUndefined();
+    expect(recallInteraction("original", "writer", INTERACTION_TTL_MS)).toBeDefined();
+    expect(recallInteraction("next", "writer", INTERACTION_TTL_MS)).toBeUndefined();
+  });
+
   test("a full store never evicts another owner's entry; the writer evicts its own oldest or keeps nothing", () => {
     for (let owner = 0; owner < 5; owner++) {
       for (let n = 0; n < MAX_OWNER_INTERACTIONS; n++) {
