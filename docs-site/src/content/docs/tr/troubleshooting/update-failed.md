@@ -127,6 +127,11 @@ Panodan başlayan güncelleme de aynı sırayı izler. Yalnızca doğrudan başl
 başarılıysa yeni sürüm yanıtlıyor olsa bile pano aynı uyarıyla başarısızlık
 gösterir. Aynı onarım komutu bunu giderir.
 
+Windows'ta npm güncelleyicisi ikinci bir proxy başlatılmadığını bildirirse
+`ocx service status --json` komutuyla durumu kontrol edin. İlk bağlantı noktasında bir
+proxy zaten yanıt veriyordur veya bağlantı noktası kontrol edilememiştir. Hizmetin
+proxy'yi denetleyip denetlemediği henüz doğrulanmamıştır.
+
 ## Elle kurulumdan sonra proxy 503 döndürüyorsa
 
 Çalışan proxy'nin üzerine kurulum yapmak, yeniden başlayana kadar
