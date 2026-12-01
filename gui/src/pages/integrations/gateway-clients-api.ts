@@ -71,10 +71,11 @@ export async function loadGatewayClientOverview(apiBase: string, signal?: AbortS
     ) {
       // The connected agy function sets these variables itself, so an exported URL does not win.
       const wrapped = client.id === "agy" && client.state === "connected";
-      result[client.id] = {
-        state: client.state,
-        overridden: client.overrides.some(override => !(wrapped && override?.code === "env-gateway")),
-      };
+      const overridden = client.overrides.some(override => !(wrapped && override?.code === "env-gateway"));
+      // The server reports settings it can't parse as disconnected, but the app may still read them.
+      const unparsed = client.state === "disconnected" && Array.isArray(client.notes)
+        && client.notes.some(note => note?.code === "settings-not-json" || note?.code === "settings-not-object");
+      if (overridden || !unparsed) result[client.id] = { state: client.state, overridden };
     }
   }
   return result;

@@ -54,6 +54,14 @@ test("a malformed or absent gateway row never defaults to connected or disconnec
   await expect(loadGatewayClientOverview("")).rejects.toThrow("gateway client status unavailable");
 });
 
+test.each(["settings-not-json", "settings-not-object"])("%s is unknown unless an override is known", async code => {
+  const row = { id: "antigravity", state: "disconnected", notes: [{ code }] };
+  answer(Response.json({ clients: [{ ...row, overrides: [] }] }));
+  expect(await loadGatewayClientOverview("")).toEqual({});
+  answer(Response.json({ clients: [{ ...row, overrides: [{ code: "admin-gateway" }] }] }));
+  expect(await loadGatewayClientOverview("")).toEqual({ antigravity: { state: "disconnected", overridden: true } });
+});
+
 test("aborted overview requests reject with the abort error instead of unavailable", async () => {
   const preAborted = new AbortController();
   const reason = new DOMException("cancelled", "AbortError");
