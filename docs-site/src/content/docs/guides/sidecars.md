@@ -26,7 +26,7 @@ for absent sidecar sections are unchanged.
 
 ## Additional web-search backends (explicit-only)
 
-Three more web-search backends exist beyond the ChatGPT and Claude paths. Each is
+Four more web-search backends exist beyond the ChatGPT and Claude paths. Each is
 **explicit-only** — it never activates from credential presence — and **fails closed**:
 a missing credential produces no sidecar plan and the request takes the normal routed path.
 
@@ -35,6 +35,26 @@ a missing credential produces no sidecar plan and the request takes the normal r
 | `xai` | Grok hosted `web_search` (+ opt-in `x_search`) on `api.x.ai` Responses | Stored Grok OAuth (`ocx login xai`) | `webSearchSidecar.xSearch` enables X search with `allowedXHandles`/`excludedXHandles` (max 20, mutually exclusive) and ISO `fromDate`/`toDate`. Default model `grok-4.6`. |
 | `gemini` | `google_search` grounding on the Antigravity transport | Stored Antigravity OAuth with a discovered project (`ocx login google-antigravity`) | Default model `gemini-3.8-flash`; reasoning selects the matching tier. |
 | `exa` | Exa Search API (non-LLM result digest) | `webSearchSidecar.exaApiKey` | The key is write-only through the management API (never echoed, redacted from logs). No sidecar model applies. |
+| `routed` | Hosted `web_search` on a custom Responses API provider | The selected provider's API key | The model is `provider/model`. The selected deployment must support the hosted tool. |
+
+### Custom search provider
+
+In **Dashboard → Web search sidecar**, choose the provider-qualified model, such as
+`azu-lab4/gpt-6-luna`. The provider must be enabled, use the `openai-responses` adapter,
+and have a usable API key. A listed model is eligible for selection; its provider must still
+support hosted `web_search`, and OpenCodex reports failure if the search was not executed.
+
+The equivalent config is:
+
+```json
+{ "webSearchSidecar": { "enabled": true, "backend": "routed", "model": "azu-lab4/gpt-6-luna" } }
+```
+
+This selection also serves ordinary Codex `/v1/alpha/search` requests that reach OpenCodex,
+even when a ChatGPT forward provider is configured. Devin routes use Devin's own search;
+requests sent to a different search service do not use this setting. Azure web search may incur
+charges and requires the deployment and subscription to permit the tool; see the provider's
+documentation for its conditions.
 
 ## Web-search sidecar
 

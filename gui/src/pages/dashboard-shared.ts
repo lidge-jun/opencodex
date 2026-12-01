@@ -76,10 +76,16 @@ export type SidecarBackend = "openai" | "anthropic";
  * being collapsed to a legacy backend.
  */
 export type VisionBackend = SidecarBackend | "routed";
+/**
+ * The web-search picker's backend union: the server's executor set. Server provenance is
+ * authoritative; this type exists so a routed option row — whose value is a
+ * provider-namespaced "provider/model" — round-trips without being collapsed to a
+ * legacy backend.
+ */
+export type WebSearchBackend = SidecarBackend | "xai" | "gemini" | "exa" | "routed";
 export type VisionReasoning = "low" | "medium" | "high" | "xhigh" | "max";
-export interface SidecarSetting {
-  // Shared by the web-search and vision cards; vision may carry "routed".
-  backend?: VisionBackend;
+export interface SidecarSetting<B extends WebSearchBackend = VisionBackend> {
+  backend?: B;
   anthropicInstance?: AnthropicInstanceId;
   anthropicPool?: AnthropicPoolOptions;
   model: string;
@@ -93,18 +99,18 @@ export interface VisionModelOption { value: string; label: string; backend: Visi
 export interface WebSearchModelOption {
   value: string;
   label: string;
-  backend: SidecarBackend;
+  backend: WebSearchBackend;
   model: string;
   authSlot?: boolean;
 }
 export interface WebSearchPickerOption {
   value: string;
   label: string;
-  backend?: SidecarBackend;
+  backend?: WebSearchBackend;
   model?: string;
 }
 export interface SidecarData {
-  webSearch: SidecarSetting;
+  webSearch: SidecarSetting<WebSearchBackend>;
   vision: SidecarSetting;
   /** The Codex-side write a sidecar PUT attempted, when the switch actually moved.
    *  Absent on an older server; the client then shows nothing rather than guessing. */
@@ -127,7 +133,7 @@ export interface SidecarCodexApply {
   detail?: string;
 }
 export interface SidecarPatch {
-  webSearch?: { backend?: SidecarBackend | null; anthropicInstance?: AnthropicInstanceId | null; model?: string; streamRoutedModelOutput?: boolean; enabled?: boolean };
+  webSearch?: { backend?: WebSearchBackend | null; anthropicInstance?: AnthropicInstanceId | null; model?: string; streamRoutedModelOutput?: boolean; enabled?: boolean };
   vision?: {
     backend?: VisionBackend | null;
     anthropicInstance?: AnthropicInstanceId | null;
@@ -227,10 +233,10 @@ export function updateJobLabel(status: UpdateJobStatus, t: (key: TKey) => string
   }
 }
 
-export function mergeSidecarSetting(
-  current: SidecarSetting,
+export function mergeSidecarSetting<B extends WebSearchBackend>(
+  current: SidecarSetting<B>,
   update?: {
-    backend?: VisionBackend | null;
+    backend?: B | null;
     anthropicInstance?: AnthropicInstanceId | null;
     model?: string;
     reasoning?: VisionReasoning;
@@ -239,7 +245,7 @@ export function mergeSidecarSetting(
     maxDescriptionsPerTurn?: number;
     timeoutMs?: number;
   },
-): SidecarSetting {
+): SidecarSetting<B> {
   const merged = { ...current };
   if (update?.model !== undefined) merged.model = update.model;
   if (update?.backend === null) delete merged.backend;
@@ -387,7 +393,7 @@ export function webSearchModelOptionsForPicker(
   serverOptions: WebSearchModelOption[] | undefined,
   models: ModelInfo[],
   current: string | undefined,
-  currentBackend?: SidecarBackend,
+  currentBackend?: WebSearchBackend,
 ): WebSearchPickerOption[] {
   if (serverOptions === undefined) {
     const legacy: WebSearchPickerOption[] = sidecarModelOptions(models);
@@ -482,7 +488,7 @@ export function sidecarBackendForModel(models: ModelInfo[], modelId: string): Si
 /** Backend transitions must remove an old explicit pool in the same PATCH. */
 export function sidecarPatchForSave(current: SidecarData, patch: SidecarPatch): SidecarPatch {
   function clearPool<T extends { backend?: string | null; anthropicInstance?: AnthropicInstanceId | null }>(
-    setting: SidecarSetting, update: T,
+    setting: SidecarSetting<WebSearchBackend>, update: T,
   ): T {
     return update.backend !== undefined && update.backend !== "anthropic" && setting.anthropicInstance !== undefined
       ? { ...update, anthropicInstance: null } : update;
@@ -498,7 +504,7 @@ export function webSearchSidecarSelectionForModel(
   models: ModelInfo[],
   options: WebSearchPickerOption[],
   modelId: string,
-): { backend: SidecarBackend; model: string } {
+): { backend: WebSearchBackend; model: string } {
   const option = options.find(entry => entry.value === modelId);
   return {
     backend: option?.backend ?? sidecarBackendForModel(models, modelId),

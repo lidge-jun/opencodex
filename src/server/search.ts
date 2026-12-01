@@ -142,7 +142,7 @@ export async function handleSearch(
       "Luna Reserve compatibility is only available as a conversation model, not the standalone search relay. Choose another search model.");
   }
   const candidates = listOpenAiForwardSidecarCandidates(config);
-  if (candidates.length === 0) {
+  if (candidates.length === 0 || (config.webSearchSidecar?.enabled !== false && config.webSearchSidecar?.backend === "routed")) {
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }
 

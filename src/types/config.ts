@@ -232,7 +232,7 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
   /** Optional roster-style model forced on subagents at the next routed Claude Code launch. */
   subagentModelForce?: string;
   /** Claude-originated web-search override. Unset fields inherit the global sidecar settings. */
-  webSearchSidecar?: { enabled?: boolean; backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa"; model?: string; anthropicInstance?: AnthropicInstanceId };
+  webSearchSidecar?: { enabled?: boolean; backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa" | "routed"; model?: string; anthropicInstance?: AnthropicInstanceId };
   /** Claude-originated vision override. Unset fields inherit the global sidecar settings. */
   visionSidecar?: { enabled?: boolean; backend?: "openai" | "anthropic" | "routed"; model?: string; anthropicInstance?: AnthropicInstanceId };
   /** Persisted Claude Desktop four-family routing profile. */
@@ -1751,13 +1751,16 @@ export interface OcxWebSearchSidecarConfig {
    * the ChatGPT forward provider (gpt-mini sidecar); "anthropic" runs web_search_20250305 on a Claude
    * model authenticated by the STORED anthropic OAuth credential. "xai" runs Grok hosted web_search
    * and optional x_search through stored Grok OAuth. "gemini" (google_search grounding via the
-   * Antigravity CCA transport) and "exa" (non-LLM search JSON via an operator key) are explicit-only
-   * and stay inactive until their executors ship. Unset ALWAYS resolves to "openai"; no backend is ever
+   * Antigravity CCA transport) and "exa" (non-LLM search JSON via an operator key) are
+   * explicit-only. "routed" dispatches the hosted web_search tool to the operator-NAMED keyed
+   * openai-responses provider — webSearchSidecar.model is provider-namespaced ("provider/model"),
+   * and the named deployment must implement the hosted tool (Azure OpenAI /openai/v1 is the
+   * reference target). Unset ALWAYS resolves to "openai"; no backend is ever
    * auto-selected from credential availability (that once sent incompatible models to the
    * Anthropic API — see resolveSidecarBackend).
    */
-  backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa";
-  /** Sidecar model that runs the real server-side web_search (must be a native ChatGPT model). */
+  backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa" | "routed";
+  /** Sidecar model that runs the real server-side web_search; for the "routed" backend it is provider-namespaced ("provider/model"). */
   model?: string;
   /**
    * Operator-supplied Exa API key for the "exa" backend. Management GET responses never echo it,
