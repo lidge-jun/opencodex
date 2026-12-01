@@ -159,8 +159,9 @@ back, the dashboard reports the update as failed with the same UNSUPERVISED mess
 new version is installed and answering; run the same repair to clear it.
 
 On Windows, if the npm updater reports that no second proxy was started, check
-`ocx service status --json`. The updater saw a proxy already answering on the original
-port or could not check that port. The message leaves service supervision unconfirmed.
+`ocx service status --json`. The original port may already be serving OpenCodex or another
+HTTP service, or the updater may have been unable to check it. The message distinguishes
+these cases. Service supervision remains unconfirmed.
 
 ## If the proxy answers 503 after a manual install
 

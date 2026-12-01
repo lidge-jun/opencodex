@@ -16,7 +16,7 @@ import { forwardLauncherSignals } from "../src/lib/launcher-signal-forwarding.mj
 import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";
 import { desktopCliRecordPath } from "../src/lib/desktop-cli-record.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../src/update/stop-contract.mjs";
-import { probeProxyLiveness } from "../src/update/proxy-liveness-probe.mjs";
+import { probeProxyEndpoint, probeProxyLiveness } from "../src/update/proxy-liveness-probe.mjs";
 import { decidePostStopUpdate } from "../src/update/stop-decision.mjs";
 import { createUpdateServiceHomePolicy, isUpdateHomeProbe, parseUpdateWorkerHome, UPDATE_HOME_LAUNCHER_PROTOCOL, UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from "../src/update/service-home-policy.mjs";
 import { probeUpdateServiceHome, supportsUpdateHomeProbe, updateHomeProbeEnvironment } from "../src/update/service-home-probe.mjs";
@@ -605,8 +605,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
     const deadline = Date.now() + UPDATE_RECOVERY_READY_MS;
     while (Date.now() < deadline) {
       const current = readCurrentRuntimeTarget();
-      if (current.kind === "target"
-        && probeProxyLiveness(current.target.port, current.target.hostname ?? bakeHostname) === "live") return homePolicy.authorizeMutation("publish") ? true : "refused";
+      if (current.kind === "target" && current.target.port === bakePort
+        && probeProxyLiveness(bakePort, bakeHostname) === "live") return homePolicy.authorizeMutation("publish") ? true : "refused";
       Atomics.wait(UPDATE_RECOVERY_SLEEP, 0, 0, UPDATE_RECOVERY_POLL_MS);
     }
     console.error("opencodex: the recovery proxy did not publish a healthy runtime before the recovery deadline.");
@@ -762,12 +762,15 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (managed === "refused") return "refused";
         if (process.platform === "win32") {
           // A repaired Windows service can already be serving while the broader status read fails.
-          const liveness = probeProxyLiveness(bakePort, bakeHostname);
+          const liveness = probeProxyEndpoint(bakePort, bakeHostname);
           if (!homePolicy.authorizeMutation("runtime")) return "refused";
           if (liveness !== "dead") {
-            console.warn(liveness === "live"
-              ? `opencodex: a proxy already answers on port ${bakePort}; service supervision is unverified. No second proxy was started.`
-              : `opencodex: proxy liveness on port ${bakePort} could not be verified. No second proxy was started.`);
+            const detail = {
+              foreign: `another HTTP service is using port ${bakePort}`,
+              live: `a proxy already answers on port ${bakePort}; service supervision is unverified`,
+              unknown: `proxy liveness on port ${bakePort} could not be verified`,
+            }[liveness];
+            console.warn(`opencodex: ${detail}. No second proxy was started.`);
             console.warn("  Check 'ocx service status --json' for the current registration and serving state.");
             return "unsettled";
           }

@@ -4,7 +4,7 @@ import * as childProcess from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../../src/update/stop-contract.mjs";
-import { probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
+import { probeProxyEndpoint, probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
 import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
 import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardStopMarker, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
@@ -172,6 +172,7 @@ describe("stop failure classification (#3008)", () => {
       });
       try {
         expect(probeProxyLiveness(port)).toBe(expected);
+        expect(probeProxyEndpoint(port)).toBe(expected === "dead" ? "foreign" : expected);
       } finally {
         listener.kill();
         await new Promise<void>(resolve => listener.once("exit", () => resolve()));

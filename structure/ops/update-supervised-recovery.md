@@ -31,8 +31,9 @@ manager's job only when that plan still names the service.
 ## The unsupervised fallback
 
 Before the Windows npm/pnpm launcher starts a detached fallback for a failed or unconfirmed service
-refresh, it probes the captured host and port. A live proxy or an indeterminate probe leaves
-supervision unverified: the launcher returns `unsettled` without starting another proxy.
+refresh, it probes the captured host and port. A live proxy, a foreign HTTP service or an
+indeterminate answer returns `unsettled` without a detached start. After a direct start, the
+port in the runtime record must match the captured port and the captured endpoint must answer.
 
 When a detached fallback proceeds, the updater starts the proxy directly to restore connectivity.
 That outcome is never reported as full recovery:

@@ -210,7 +210,7 @@ for (const caller of callers) for (const outcome of ["vetoed", "refused", true] 
       observeSupervision: () => false, planUpdateRuntimeHandling,
       postInstallPlan: { mayStopRuntime: true, mayRestoreService: true }, stopAttempted: true,
       authorityLauncher: "old", postUpdateLauncher: "new", postUpdateLauncherUsable: true,
-      existsSync: () => true, launcherStartHint: () => "fixture start", bakePort: 19001,
+      existsSync: () => true, launcherStartHint: () => "fixture start", bakePort: 19001, bakeHostname: "127.0.0.1",
       mutation: { reacquire: acquire, release() {}, controlEnvironment: () => ({}) },
       reacquireUpdateLease: acquire, releaseUpdateLease() {}, mutationChildEnvironment: () => ({}),
       process: { env: {}, execPath: "fixture-runtime", exit: (code: number) => { throw code; } },

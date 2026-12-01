@@ -404,7 +404,7 @@ describe("Node service refresh mutation boundaries", () => {
     return refreshBackgroundServiceOrStartDirect();
   }`);
   type ManagerOutcome = "supervised" | "failed" | "unsettled" | "vetoed" | "refused";
-  type WindowsRefresh = { liveness: "live" | "unknown" | "dead"; status: { status: number; stdout: string } };
+  type WindowsRefresh = { liveness: "live" | "foreign" | "unknown" | "dead"; status: { status: number; stdout: string } };
   function refresh(evidence: SupervisionEvidence[], prior?: SupervisionEvidence, manager: ManagerOutcome = "failed"): number[] {
     return refreshWithResult(evidence, prior, manager).mutations;
   }
@@ -433,7 +433,7 @@ describe("Node service refresh mutation boundaries", () => {
         throw new Error("unexpected spawn");
       },
       restartThroughServiceManager: () => { mutations[3]++; fallback.push("manager"); return manager; },
-      probeProxyLiveness: (port: number, hostname: string) => {
+      probeProxyEndpoint: (port: number, hostname: string) => {
         fallback.push(`probe ${hostname}:${port}`);
         return windows?.liveness ?? "dead";
       },
@@ -443,12 +443,14 @@ describe("Node service refresh mutation boundaries", () => {
     return { mutations: mutations.slice(0, 3), managerRestarts: mutations[3], result, warnings, fallback };
   }
   const unhealthyStatus = { status: 0, stdout: JSON.stringify({ proxy: { running: false, health: { ok: false } }, startup: { serviceViable: false } }) };
-  test.each(["live", "unknown"] as const)("Windows refresh avoids a detached start when the captured endpoint is %s", liveness => {
+  test.each([
+    ["live", "already answers"], ["foreign", "another HTTP service"], ["unknown", "could not be verified"],
+  ] as const)("Windows refresh avoids a detached start when the captured endpoint is %s", (liveness, message) => {
     const outcome = refreshWithResult([{ kind: "none" }], undefined, "failed", true, { liveness, status: unhealthyStatus });
     expect(outcome.fallback).toEqual(["manager", "probe 127.0.0.23:12345"]);
     expect(outcome.result).toBe("unsettled");
     const warning = outcome.warnings.join("\n");
-    expect(warning).toContain(liveness === "live" ? "already answers" : "could not be verified");
+    expect(warning).toContain(message);
     expect(warning).not.toContain("UNSUPERVISED");
   });
   test.each([
