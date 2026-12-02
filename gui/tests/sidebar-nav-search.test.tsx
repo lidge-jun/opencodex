@@ -144,3 +144,16 @@ test("Escape during drawer reveal closes search before the drawer", async () => 
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   expect(host.querySelector("[data-drawer]")?.getAttribute("data-drawer")).toBe("open");
 });
+
+test("clicking outside the search dialog closes search and clears inert", async () => {
+  await open();
+  const outside = host.querySelector<HTMLInputElement>('[aria-label="outside"]')!;
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(outside.hasAttribute("inert")).toBe(true);
+  await act(async () => {
+    host.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true, cancelable: true }) as unknown as Event);
+  });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(outside.hasAttribute("inert")).toBe(false);
+  expect(host.querySelector('[data-group="home"]')?.closest("[inert]")).toBeNull();
+});
