@@ -66,6 +66,7 @@ export const RESPONSES_CORE_MODULES = [
   "turn-membership.ts",
   "policy-request-scope.ts",
   "skills-snapshot.ts",
+  "shadow-follow-conversation.ts",
   "shadow-target-availability.ts",
   "compaction-routing.ts",
   "main-hard-lock-routing.ts",
