@@ -170,6 +170,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       const { url, headers } = buildResponsesTransport(provider, incoming);
 
       const forward = provider.authMode === "forward";
+      const stateless = provider.statelessResponses === true;
       let convertedRoutedCustomToolNames: Set<string> | undefined;
       let routedCustomToolRepairNames: Set<string> | undefined;
       let convertedRoutedToolSearchNames: Set<string> | undefined;
@@ -198,11 +199,12 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       );
       // xAI refuses a request that carries both `instructions` and `previous_response_id`
       // ("Argument not supported: instructions and previous_response_id together"). The id only
-      // survives the strip on an unexpanded replay miss for an API-key destination, and the
+      // can survive an unexpanded replay miss only on a stateful API-key destination. The
       // stored server-side chain already carries the instructions of its first turn, so the
       // field is dropped rather than the conversation truncated by dropping the id.
       if (
         !forward
+        && !stateless
         && parsed.previousResponseId
         && parsed._previousResponseInputExpanded !== true
         && isXaiResponsesDestination(provider)
@@ -233,7 +235,6 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // stripPreviousResponseId() intentionally returns its input on a no-op. Detach before the
       // tier write so a force-fast/default decision can never mutate parsed._rawBody.
       outBody = applyTierDecisionToResponsesBody(outBody, parsed.options?.tierDecision);
-      const stateless = provider.statelessResponses === true;
       const adjacentToolResults = provider.requiresAdjacentResponsesToolResults === true;
       // Adjacency reorders items the upstream would accept in some order. Pairing synthesizes an
       // item the client never sent, which is a larger claim about the conversation, so it is its

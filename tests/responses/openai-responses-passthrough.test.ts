@@ -2906,6 +2906,27 @@ describe("OpenAI Responses passthrough sanitization", () => {
     expect(expandedBody.instructions).toBe("You are Codex.");
   });
 
+  test("stateless xAI keeps instructions when it strips the continuation id", () => {
+    const adapter = createResponsesPassthroughAdapter({
+      adapter: "openai-responses",
+      baseUrl: "https://api.x.ai/v1",
+      authMode: "key" as const,
+      apiKey: "sk-test",
+      statelessResponses: true,
+    });
+
+    const body = JSON.parse(adapter.buildRequest({
+      ...parsedBase,
+      _rawBody: {
+        ...deltaRawBody,
+        input: [{ role: "user", content: "continue" }],
+        instructions: "You are Codex.",
+      },
+    }, meta).body);
+    expect(body.previous_response_id).toBeUndefined();
+    expect(body.instructions).toBe("You are Codex.");
+  });
+
   test("api-key mode preserves delegated tool output text when call_id is missing", () => {
     const adapter = createResponsesPassthroughAdapter({
       adapter: "openai-responses",
