@@ -630,7 +630,8 @@ async function shadow(argv: string[], deps: RuntimeApiDeps): Promise<void> {
 /** `anthropic=anthropic/claude-haiku-5-5,openai=gpt-6-luna`, or `off` to clear the map (#9096). */
 function parseFollowConversation(raw: string): Record<string, string> | null {
   if (raw.trim().toLowerCase() === "off") return null;
-  const targets: Record<string, string> = {};
+  // A null prototype keeps a key such as `__proto__` as data, so the server validates it.
+  const targets: Record<string, string> = Object.create(null);
   for (const pair of raw.split(",")) {
     const separator = pair.indexOf("=");
     const providerName = pair.slice(0, separator).trim();

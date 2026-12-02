@@ -15,6 +15,7 @@ import { dropProviderShadowFollowTargets, rewriteProviderReferences } from "../.
 import { prepareResponsesRequest } from "../../src/server/responses/request-prepare";
 import {
   followedShadowCallTarget,
+  refreshConversationProvider,
   rememberConversationProvider,
   resetShadowFollowConversationForTests,
   SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES,
@@ -133,6 +134,18 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
   });
 
   test("the record evicts the least recently used conversation past its bound", () => {
+    const config0 = followConfig({ alt: "alt/alt-helper", other: "other/other-helper" });
+    const resolve0 = (model: string) => routeModel(config0, model);
+    const recorded = new Headers({ "thread-id": "r", "session-id": "session-r" });
+    rememberConversationProvider(config0, recorded, "alt");
+    refreshConversationProvider(config0, recorded, "other");
+    expect(followedShadowCallTarget(config0, recorded, resolve0)).toBe("other/other-helper");
+    // A request that was never recorded as an ordinary turn does not write through a refresh.
+    const helper = new Headers({ "thread-id": "h", "session-id": "session-h" });
+    refreshConversationProvider(config0, helper, "other");
+    expect(followedShadowCallTarget(config0, helper, resolve0)).toBeUndefined();
+    resetShadowFollowConversationForTests();
+
     const config = followConfig({ alt: "alt/alt-helper" });
     const headers = (thread: string) => new Headers({ "thread-id": thread, "session-id": `session-${thread}` });
     const resolve = (model: string) => routeModel(config, model);

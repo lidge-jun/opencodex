@@ -27,7 +27,8 @@ export function ShadowCallFollowConversation({
   const current = followConversation ?? {};
   const offered = new Set(modelOptions.map(option => option.value));
   const providers = [...new Set([
-    ...models.filter(model => offered.has(model.namespaced)).map(model => model.provider),
+    // Combo rows use the synthetic provider "combo"; they stay selectable as values, not as keys.
+    ...models.filter(model => offered.has(model.namespaced) && model.provider !== "combo").map(model => model.provider),
     ...Object.keys(current),
   ])].sort((a, b) => a.localeCompare(b));
   if (providers.length === 0) return null;

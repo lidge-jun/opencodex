@@ -22,6 +22,8 @@ export const SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES = 2048;
 export const SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON = "shadow-follow-conversation";
 
 const providerByConversation = new Map<string, string>();
+/** Requests whose ordinary turn was recorded, so a later reroute of the same turn can update it. */
+const recordedRequests = new WeakSet<Headers>();
 
 function followTargets(config: OcxConfig): Record<string, string> | undefined {
   const targets = config.shadowCallIntercept?.followConversation;
@@ -33,6 +35,7 @@ export function rememberConversationProvider(config: OcxConfig, headers: Headers
   if (!followTargets(config)) return;
   const conversationKey = codexConversationIdentity(headers)?.conversationKey;
   if (!conversationKey) return;
+  recordedRequests.add(headers);
   // Re-inserting moves the key to the end, so eviction drops the least recently used conversation.
   providerByConversation.delete(conversationKey);
   providerByConversation.set(conversationKey, providerName);
@@ -40,6 +43,14 @@ export function rememberConversationProvider(config: OcxConfig, headers: Headers
     const oldest = providerByConversation.keys().next().value;
     if (oldest !== undefined) providerByConversation.delete(oldest);
   }
+}
+
+/**
+ * Update the record after a subagent fallback rerouted an already recorded ordinary turn, so later
+ * helper calls follow the provider that actually served it. Unrecorded requests stay untouched.
+ */
+export function refreshConversationProvider(config: OcxConfig, headers: Headers, providerName: string): void {
+  if (recordedRequests.has(headers)) rememberConversationProvider(config, headers, providerName);
 }
 
 /**

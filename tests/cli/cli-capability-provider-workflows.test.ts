@@ -144,6 +144,7 @@ describe("provider/model discovery follows existing handlers", () => {
     { key: "models shadow set", args: ["shadow", "set", "-", "--enabled", "off", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { model: "", enabled: false } } },
     { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "anthropic=anthropic/claude-haiku-5-5,openai=gpt-6-luna", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: { anthropic: "anthropic/claude-haiku-5-5", openai: "gpt-6-luna" } } } },
     { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "off", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: null } } },
+    { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "__proto__=alt/x", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: JSON.parse('{"__proto__":"alt/x"}') } } },
     { key: "models selected", args: ["selected", "fixture", "--clear", "--json"], expected: { method: "PUT", path: "/api/selected-models", body: { provider: "fixture", models: [] } } },
     { key: "models preset show", args: ["preset", "show", "--json"], expected: { method: "GET", path: "/api/model-presets" } },
     { key: "models preset apply", args: ["preset", "apply", "fixture", "--all", "--json"], expected: { method: "PUT", path: "/api/model-presets", body: { provider: "fixture", mode: "all" } } },
