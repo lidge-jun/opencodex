@@ -5,7 +5,9 @@ import {
 } from "../../src/codex/auth-context";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/native-models";
 import { DAYBREAK_BLUE_ALIAS, CodexDaybreakSelectionError, daybreakBluePrograms, daybreakEligibleAccounts, sortCodexDaybreakModels } from "../../src/codex/daybreak-model-choice";
-import { modelGrantRefusalMessage, cachedCodexDaybreakModelOptions, resolveCredentialDaybreakModel, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
+import { modelGrantRefusalMessage, cachedCodexDaybreakModelOptions, daybreakGrantStillCurrent, resolveCodexEntitlementClientVersion, resolveCredentialDaybreakModel, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
+import { bindCodexDaybreakWire, codexRequestDispatchGuard } from "../../src/server/responses/codex-daybreak-wire";
+import type { ProviderAdapter } from "../../src/adapters/base";
 import {
   codexModelAvailabilityErrorResponse,
   mapCodexAuthContextErrorToResponse,
@@ -48,12 +50,27 @@ describe("Codex model availability HTTP errors", () => {
           slug.startsWith("gpt-6.2") && !first ? ["standard"] : ["daybreak_blue"] },
       })) });
     }) as typeof fetch;
-    const options = { fetcher, clientVersion: "0.160.0" };
+    const options = { fetcher, clientVersion: resolveCodexEntitlementClientVersion() };
     expect(await resolveCredentialDaybreakModel(forwarded("fixture-daybreak-one"), undefined, options)).toBe("gpt-6.2-sol");
     expect(await resolveCredentialDaybreakModel(forwarded("fixture-daybreak-one"), "gpt-6-sol", options)).toBe("gpt-6-sol");
+    expect(daybreakGrantStillCurrent(forwarded("fixture-daybreak-one"), "gpt-6-sol", undefined, Date.now(), options.clientVersion)).toBeTrue();
+    expect(daybreakGrantStillCurrent(forwarded("fixture-daybreak-one"), "gpt-6-sol", undefined, Date.now() + 86_400_000, options.clientVersion)).toBeFalse();
     expect(await resolveCredentialDaybreakModel(forwarded("fixture-daybreak-two"), undefined, options)).toBe("gpt-6.1-sol");
     await expect(resolveCredentialDaybreakModel(forwarded("fixture-daybreak-two"), "gpt-6.2-sol", options)).rejects.toThrow(CodexDaybreakSelectionError);
     expect(tokens).toEqual(["one", "two"]);
+    const provider = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" } as const;
+    const adapter = { name: "openai-responses", buildRequest: (parsed, incoming) => ({
+      headers: Object.fromEntries(incoming.headers!), method: "POST", body: "{}", url: provider.baseUrl,
+      outboundModelId: parsed.modelId, outboundDaybreakBlue: true,
+    }) } as ProviderAdapter;
+    const ctx = { kind: "main", accountId: null } as const;
+    bindCodexDaybreakWire(adapter, provider, DAYBREAK_BLUE_ALIAS, ctx, false);
+    const first = forwarded("fixture-daybreak-one");
+    const built = await adapter.buildRequest({ modelId: "gpt-6-sol", _rawBody: { model: "gpt-6-sol" } } as never, { headers: first } as never);
+    const guard = codexRequestDispatchGuard(built, ctx, {}, DAYBREAK_BLUE_ALIAS);
+    expect(() => guard?.finalCredentials?.(first)).not.toThrow();
+    expect(() => guard?.finalCredentials?.(forwarded("fixture-daybreak-two"))).toThrow(CodexDaybreakSelectionError);
+    expect(() => codexRequestDispatchGuard({ ...built }, ctx, {}, DAYBREAK_BLUE_ALIAS)?.(first)).toThrow(CodexDaybreakSelectionError);
     // Neither credential's private Direct roster becomes a management dropdown.
     expect(cachedCodexDaybreakModelOptions({ providers: { openai: { disabled: true } } } as never)).toEqual([]);
   });

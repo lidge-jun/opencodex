@@ -51,8 +51,8 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   On Codex login the confirmed account roster must grant the selector and list the concrete model
   with `daybreak_blue`. The optional `providers.openai.codexDaybreakModel` pins that exact model.
   Otherwise use the newest eligible numeric GPT version. Sol wins a same-version tie over Astra,
-  Terra and Luna. Keep the selected concrete model fixed within the request and recheck the grant
-  on a credential change. An incompatible pin or explicit program stops dispatch.
+  Terra and Luna. The API key must allow both selector and concrete model. Before each physical
+  send, including retries, current credential and roster evidence must still authorize the prepared Blue model.
 - Account-gated native rows use each account's authenticated Codex `/models` roster as the
   availability authority. Pool selection excludes accounts whose confirmed roster omits the model;
   selector rows are generated only for the mapped entitled account. The bare row uses any eligible

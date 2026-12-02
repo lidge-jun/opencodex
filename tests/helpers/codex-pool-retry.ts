@@ -71,6 +71,7 @@ export function createPoolRetryHarness(context: {
       streamMode?: "legacy-tee" | "eager-relay";
       accountMode?: "direct" | "pool";
       codexDaybreakModel?: string;
+      apiKeys?: OcxConfig["apiKeys"];
       activeAccountId?: string;
       accountNamespaces?: Record<string, string>;
       noVisionModels?: string[];
@@ -128,6 +129,7 @@ export function createPoolRetryHarness(context: {
       port: 0,
       defaultProvider: "openai",
       openaiProviderTierVersion: 2,
+      ...(options.apiKeys && { apiKeys: options.apiKeys }),
       providers: {
         openai: {
           ...canonicalDirect,

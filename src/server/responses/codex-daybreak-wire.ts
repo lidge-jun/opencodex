@@ -1,13 +1,28 @@
-import type { ProviderAdapter } from "../../adapters/base";
+import type { AdapterRequest, ProviderAdapter } from "../../adapters/base";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS, daybreakBluePrograms } from "../../codex/daybreak-model-choice";
-import type { CodexAuthContext } from "../../codex/auth-context";
+import { createCodexAuthDispatchGuard, type CodexAuthContext } from "../../codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
-import { resolveCredentialDaybreakModel } from "../../codex/model-entitlements";
+import { daybreakGrantStillCurrent, resolveCredentialDaybreakModel } from "../../codex/model-entitlements";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
 import { slugsEquivalent } from "../../providers/slug-codec";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { RequestLogContext } from "../request-log";
+import type { PhysicalHeaderGuard } from "./fetch-helpers";
+
+// A receipt belongs to one serialized adapter request. No credential material is logged or persisted.
+const daybreakReceipts = new WeakMap<AdapterRequest, (actual: Headers, current: CodexAuthContext) => boolean>();
+
+export function codexRequestDispatchGuard(request: AdapterRequest, ...args: Parameters<typeof createCodexAuthDispatchGuard>): PhysicalHeaderGuard | undefined {
+  const regular = createCodexAuthDispatchGuard(...args);
+  if (!isCodexDaybreakAlias(args[2])) return regular;
+  const finalCredentials = (actual: Headers): void => {
+    if (!daybreakReceipts.get(request)?.(actual, args[0])) {
+      throw new CodexDaybreakSelectionError("The current Codex credential and model no longer confirm this prepared Daybreak Blue request.");
+    }
+  };
+  return Object.assign((actual: Headers) => { regular?.(actual); finalCredentials(actual); }, { finalCredentials });
+}
 
 export function isCodexDaybreakAlias(model: string): boolean {
   return slugsEquivalent(model, DAYBREAK_BLUE_ALIAS);
@@ -59,7 +74,8 @@ export function bindCodexDaybreakWire(
     if (adapter.name !== "openai-responses") throw new CodexDaybreakSelectionError("Daybreak Blue requires the Codex Responses transport.");
     const programs = daybreakBluePrograms(daybreakBody(parsed).access_programs);
     const expected = new Headers(buildResponsesTransport(provider, incoming).headers);
-    const model = await resolveCredentialDaybreakModel(expected, parsed.modelId, { stored: storedRosterBinding(ctx, substituteMain, expected) });
+    const stored = storedRosterBinding(ctx, substituteMain, expected);
+    const model = await resolveCredentialDaybreakModel(expected, parsed.modelId, { stored });
     const built = await build({ ...parsed, _rawBody: { ...daybreakBody(parsed), model, access_programs: programs } }, incoming);
     const actual = new Headers(built.headers);
     if (built.outboundModelId !== model || !built.outboundDaybreakBlue || actual.get("authorization") !== expected.get("authorization")
@@ -67,6 +83,11 @@ export function bindCodexDaybreakWire(
       built.releaseBodyObservation?.();
       throw new CodexDaybreakSelectionError("The prepared Codex model or credential changed after the Daybreak Blue check.");
     }
+    daybreakReceipts.set(built, (outbound, current) => {
+      if (current.kind !== ctx.kind || current.accountId !== ctx.accountId || outbound.get("authorization") !== expected.get("authorization")
+        || outbound.get("chatgpt-account-id") !== expected.get("chatgpt-account-id")) return false;
+      return daybreakGrantStillCurrent(outbound, model, stored);
+    });
     if (logCtx) logCtx.daybreakProgramOutcome = "unconfirmed";
     return built;
   };

@@ -82,7 +82,7 @@ import {
   codexAccountSelectionForTurn,
   tryAdmitTurn,
 } from "../../src/server/lifecycle";
-import { cachedCodexDaybreakModelOptions, resolveCodexModelEntitlements, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
+import { cachedCodexDaybreakModelOptions, daybreakGrantStillCurrent, resolveCodexModelEntitlements, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
 import { recordContextSessionOwner, clearContextSessionOwnersForTests } from "../../src/codex/context-owner";
 import { handleContextHistory } from "../../src/server/context-history";
 import { resetContextRelayActivationForTests } from "../../src/codex/context-compat";
@@ -189,7 +189,11 @@ describe("Codex account thresholds preserve auth fences", () => {
     expect(cachedCodexDaybreakModelOptions({ ...cfg, pausedCodexAccountIds: ["pool-b"] })).toEqual(["gpt-5.6-sol"]);
     expect(cachedCodexDaybreakModelOptions({ ...cfg, providers: { openai: { ...cfg.providers.openai!, disabled: true } } })).toEqual([]);
     expect(cachedCodexDaybreakModelOptions({ ...cfg, providers: { openai: { ...cfg.providers.openai!, codexAccountMode: "direct" } } })).toEqual([]);
+    const headers = new Headers({ authorization: "Bearer pool-b", "chatgpt-account-id": "pool-b" });
+    const stored = { accountId: "pool-b", credentialIdentity: credentials[1]!.credentialIdentity };
+    expect(daybreakGrantStillCurrent(headers, model, stored)).toBeTrue();
     saveCodexAccountCredential("pool-b", { accessToken: "replacement", refreshToken: "fixture", expiresAt: Date.now() + 300_000, chatgptAccountId: "changed" });
+    expect(daybreakGrantStillCurrent(headers, model, stored)).toBeFalse();
     expect(cachedCodexDaybreakModelOptions(cfg)).toEqual(["gpt-5.6-sol"]);
     expect(fetches).toBe(2);
   });
