@@ -1474,6 +1474,24 @@ export function codexModelEntitlementStateForAccount(
   );
 }
 
+/** Roster discovery can omit credentials, so a pool refusal speaks only for the accounts it checked. */
+export function modelGrantRefusalMessage(
+  snapshot: CodexModelEntitlementSnapshot | undefined,
+  modelId: string | undefined,
+  accountId?: string,
+): string {
+  if (accountId !== undefined) {
+    return snapshot && modelId && codexModelEntitlementStateForAccount(snapshot, accountId, modelId) === "denied"
+      ? "Selected Codex account does not support this model"
+      : "OpenCodex could not confirm access to this model for the selected Codex account. Check its model list.";
+  }
+  if (snapshot && modelId && snapshot.modelsByAccount.size > 0
+    && [...snapshot.modelsByAccount.keys()].every(id => codexModelEntitlementStateForAccount(snapshot, id, modelId) === "denied")) {
+    return "None of the checked Codex account model lists include this model.";
+  }
+  return "OpenCodex could not confirm access to this model for an eligible Codex account. Check the account model lists.";
+}
+
 /** Fail-closed entitlement check for a Direct request's own forwarded ChatGPT credential. */
 export async function isDirectCallerEntitledToCodexModel(
   headers: Headers,

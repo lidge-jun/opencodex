@@ -56,8 +56,8 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   selector rows are generated only for the mapped entitled account. The bare row uses any eligible
   account in Pool mode but only main-account evidence in Direct mode; a Direct turn independently
   checks the forwarded caller credential, or stored main when an admission bearer is substituted.
-  Discovery failures fail closed. If an
-  entitled account still receives the exact pre-stream unsupported-model 400, opencodex invalidates
+  Pool refusals cover only checked rosters; inconclusive omissions fail closed without establishing denial.
+  If an entitled account receives the exact pre-stream unsupported-model 400, opencodex invalidates
   that account's roster and permits at most seven additional same-account sends, re-confirming the
   exact rejection and fresh grant before each later send; otherwise ordinary eligible-account
   failover applies.

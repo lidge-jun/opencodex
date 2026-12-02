@@ -4,16 +4,34 @@ import {
   CodexPoolAuthenticationError,
 } from "../../src/codex/auth-context";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/native-models";
+import { modelGrantRefusalMessage, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
 import {
   codexModelAvailabilityErrorResponse,
   mapCodexAuthContextErrorToResponse,
 } from "../../src/server/responses/codex-auth-error";
 
 describe("Codex model availability HTTP errors", () => {
+  test("a pool denial is scoped to observed lists and requires conclusive evidence from each", () => {
+    const snapshot: CodexModelEntitlementSnapshot = {
+      modelsByAccount: new Map([["observed", new Set(["gpt-5.5"])]]),
+      clientVersionByAccount: new Map([["observed", "0.1.0"]]),
+      confirmedAccountIds: new Set(["observed"]),
+      credentialIdentities: new Map(),
+    };
+    const model = "gpt-daybreak-blue-latest";
+    expect(modelGrantRefusalMessage(snapshot, model)).toBe("None of the checked Codex account model lists include this model.");
+    expect(modelGrantRefusalMessage(snapshot, model, "unobserved")).toContain("could not confirm");
+    expect(modelGrantRefusalMessage({
+      ...snapshot, modelsByAccount: new Map([...snapshot.modelsByAccount, ["pending", new Set<string>()]]),
+    }, model)).toContain("could not confirm");
+    // This roster predates the measured discovery floor for Sol. An omission is inconclusive.
+    expect(modelGrantRefusalMessage(snapshot, "gpt-5.6-sol")).toContain("could not confirm");
+  });
+
   test("unsupported model is a request error, not invalid_api_key", async () => {
     const error = new CodexModelAvailabilityError(
       "unsupported",
-      "No eligible Codex account supports this model",
+      "None of the checked Codex account model lists include this model.",
     );
     expect(error).toBeInstanceOf(CodexPoolAuthenticationError);
 
@@ -23,7 +41,7 @@ describe("Codex model availability HTTP errors", () => {
       error: {
         type: "invalid_request_error",
         code: "invalid_request_error",
-        message: "No eligible Codex account supports this model",
+        message: "None of the checked Codex account model lists include this model.",
       },
     });
   });
