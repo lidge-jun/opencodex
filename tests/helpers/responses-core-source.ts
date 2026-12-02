@@ -58,6 +58,8 @@ export const RESPONSES_CORE_MODULES = [
   // Reached from core-combo.ts: JEV effort choices and resolved native quota identity.
   "jev-combo-choice.ts",
   "request-prepare.ts",
+  "input-admission-response.ts",
+  "codex-daybreak-wire.ts",
   "replay-owner.ts",
   // Reached from request-prepare.ts and compact.ts: the eager Codex MCP catalog diagnostic (#8133).
   "codex-tool-catalog.ts",
