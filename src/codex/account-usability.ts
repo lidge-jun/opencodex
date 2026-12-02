@@ -28,6 +28,8 @@ export interface CodexAccountUsabilityOptions {
    * flagships were deliberately taken out of.
    */
   deniedModelAccountIds?: ReadonlySet<string>;
+  /** Request-local order among already eligible accounts for automatic Daybreak selection. Lower is newer. */
+  daybreakAccountRanks?: ReadonlyMap<string, number>;
   /**
    * This request's conversation carries live uploaded-file references (#4778).
    *

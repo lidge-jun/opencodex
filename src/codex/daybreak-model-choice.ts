@@ -16,7 +16,7 @@ export function sortCodexDaybreakModels(models: Iterable<string>): string[] {
     const [, leftVersion, leftFamily] = left.split("-");
     const [, rightVersion, rightFamily] = right.split("-");
     return versionOrder.compare(rightVersion!, leftVersion!) || familyRank(leftFamily) - familyRank(rightFamily)
-      || versionOrder.compare(left, right);
+      || versionOrder.compare(right, left);
   });
 }
 
@@ -33,16 +33,22 @@ export function rosterDaybreakModels(roster: {
 export class CodexDaybreakSelectionError extends Error {}
 
 /** Limit ordinary Pool selection before affinity, quotas and preference order select the serving account. */
-export function daybreakEligibleAccounts(snapshot: CodexModelEntitlementSnapshot, preferred?: string): ReadonlySet<string> {
-  const accounts = new Set<string>();
+export function daybreakAccountRanks(snapshot: CodexModelEntitlementSnapshot, preferred?: string): ReadonlyMap<string, number> {
+  const bestByAccount = new Map<string, string>();
   for (const [accountId, models] of snapshot.modelsByAccount) {
     const choices = rosterDaybreakModels({
       confirmed: snapshot.confirmedAccountIds.has(accountId), models,
       accessProgramsByModel: snapshot.accessProgramsByAccount?.get(accountId),
     });
-    if (preferred === undefined ? choices.length > 0 : choices.includes(preferred)) accounts.add(accountId);
+    const best = preferred === undefined ? sortCodexDaybreakModels(choices)[0] : choices.includes(preferred) ? preferred : undefined;
+    if (best) bestByAccount.set(accountId, best);
   }
-  return accounts;
+  const ranks = new Map(sortCodexDaybreakModels(bestByAccount.values()).map((model, i) => [model, i]));
+  return new Map([...bestByAccount].map(([id, model]) => [id, ranks.get(model)!]));
+}
+
+export function daybreakEligibleAccounts(snapshot: CodexModelEntitlementSnapshot, preferred?: string): ReadonlySet<string> {
+  return new Set(daybreakAccountRanks(snapshot, preferred).keys());
 }
 
 export function selectCodexDaybreakModel(models: readonly string[], requested?: string): string {

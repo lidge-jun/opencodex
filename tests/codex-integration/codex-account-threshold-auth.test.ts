@@ -163,8 +163,8 @@ describe("Codex account thresholds preserve auth fences", () => {
     const fetcher = (async (_url: unknown, init?: RequestInit) => {
       fetches++;
       const account = new Headers(init?.headers).get("chatgpt-account-id");
-      return Response.json({ models: [alias, model].map(slug => ({ slug, supported_in_api: true, visibility: "list",
-        available_access_programs: { cyber: account === "pool-b" ? ["daybreak_blue"] : ["standard"] } })) });
+      return Response.json({ models: [alias, model, "gpt-5.6-sol"].map(slug => ({ slug, supported_in_api: true, visibility: "list",
+        available_access_programs: { cyber: account === "pool-b" || slug === "gpt-5.6-sol" ? ["daybreak_blue"] : ["standard"] } })) });
     }) as typeof fetch;
     const credentials = ["pool-a", "pool-b"].map(id => ({ accountId: id, accessToken: id, chatgptAccountId: id,
       credentialIdentity: `pool:${readCodexAccountRecord(id)!.generation}:${id}` }));
@@ -174,14 +174,23 @@ describe("Codex account thresholds preserve auth fences", () => {
     const options = { modelId: alias, daybreakSelection: { model }, resolveCodexModelEntitlements: async () => roster, primeCodexPoolQuotas: async () => {} };
     const selected = await resolveCodexAuthContext(new Headers(), cfg, "pool", options);
     expect(selected).toMatchObject({ kind: "pool", accountId: "pool-b" });
+    const auto = { ...options, daybreakSelection: {} };
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", auto)).resolves.toMatchObject({ accountId: "pool-b" });
+    await expect(resolveCodexAuthContext(new Headers(), { ...cfg, pausedCodexAccountIds: ["pool-b"] }, "pool", auto))
+      .resolves.toMatchObject({ accountId: "pool-a" });
+    await expect(resolveCodexAuthContext(new Headers(), { ...cfg, activeCodexAccountPinned: "pool-a" }, "pool", auto))
+      .resolves.toMatchObject({ accountId: "pool-a" });
+    recordCodexUpstreamOutcome(cfg, "pool-b", 429, { retryAfter: "120", fixedAccount: true, now: Date.now() });
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", auto)).resolves.toMatchObject({ accountId: "pool-a" });
+    clearCodexUpstreamHealth();
     await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", { ...options, accountId: "pool-a" })).rejects.toMatchObject({ reason: "unsupported" });
     cfg.disabledModels = [model]; // Codex picker visibility is distinct from account capabilities.
-    expect(cachedCodexDaybreakModelOptions(cfg)).toEqual([model]);
-    expect(cachedCodexDaybreakModelOptions({ ...cfg, pausedCodexAccountIds: ["pool-b"] })).toEqual([]);
+    expect(cachedCodexDaybreakModelOptions(cfg)).toEqual([model, "gpt-5.6-sol"]);
+    expect(cachedCodexDaybreakModelOptions({ ...cfg, pausedCodexAccountIds: ["pool-b"] })).toEqual(["gpt-5.6-sol"]);
     expect(cachedCodexDaybreakModelOptions({ ...cfg, providers: { openai: { ...cfg.providers.openai!, disabled: true } } })).toEqual([]);
     expect(cachedCodexDaybreakModelOptions({ ...cfg, providers: { openai: { ...cfg.providers.openai!, codexAccountMode: "direct" } } })).toEqual([]);
     saveCodexAccountCredential("pool-b", { accessToken: "replacement", refreshToken: "fixture", expiresAt: Date.now() + 300_000, chatgptAccountId: "changed" });
-    expect(cachedCodexDaybreakModelOptions(cfg)).toEqual([]);
+    expect(cachedCodexDaybreakModelOptions(cfg)).toEqual(["gpt-5.6-sol"]);
     expect(fetches).toBe(2);
   });
 
