@@ -1,4 +1,4 @@
-import { codexRequestDispatchGuard } from "./codex-daybreak-wire";
+import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { markProxyError } from "../../lib/client-error-body";
@@ -799,8 +799,9 @@ export async function preparePassthroughExchange(
      * row replaces an HTTP stream, which a WS create frame is not, and the WebSocket row replaces
      * the transport that just failed.
      */
-    const copilotSendAccounting = (permit?: Parameters<typeof transientSendReporter>[0]) => physicalSendAccounting(
-      transientSendReporter(permit), route.providerName === "github-copilot" && route.provider.authMode !== "forward"
+    const sendAccounting = (permit?: Parameters<typeof transientSendReporter>[0]) => physicalSendAccounting(
+      transientSendReporter(permit), (route.providerName === "github-copilot" && route.provider.authMode !== "forward")
+        || (isCodexDaybreakAlias(route.modelId) && isCanonicalOpenAiForwardProvider(route.provider))
         ? { permit, destination: () => errorDestinationLabel(request.url) } : undefined);
     const sendAmbiguousReplacement = (
       signal: AbortSignal = upstream.signal,
@@ -808,7 +809,7 @@ export async function preparePassthroughExchange(
       if (admissionState.authCtx.kind === "main" && admissionState.authCtx.mainQuotaDispatch) {
         admissionState.authCtx.mainQuotaDispatch = renewMainQuotaDispatchForAttempt(admissionState.authCtx.mainQuotaDispatch);
       }
-      const accounting = copilotSendAccounting(), report = accounting.report;
+      const accounting = sendAccounting(), report = accounting.report;
       const credentialGuard = isCanonicalOpenAiForwardProvider(route.provider)
         ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config,
           route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
@@ -830,8 +831,8 @@ export async function preparePassthroughExchange(
         dispatchOverride: oauthDispatch(request, parsed, "passthrough"),
         onPhysicalDispatch: recordPhysicalSend(() => {
           transportState.noteRoutedAttemptSend(passthroughEstimate, "connection-reset");
-          if (accounting.onPhysicalDispatch) accounting.onPhysicalDispatch();
-          else if (report.beforeSend?.(reserveRetrySpend()) === false) throw new SendBudgetExhaustedError(errorDestinationLabel(request.url));
+          if (report.beforeSend?.(reserveRetrySpend()) === false) throw new SendBudgetExhaustedError(errorDestinationLabel(request.url));
+          accounting.onPhysicalDispatch?.();
           started = true;
         }),
         beforeDispatch: Object.assign((headers: Headers) => {
@@ -986,7 +987,7 @@ export async function preparePassthroughExchange(
     if (initialBodyRefusal) return initialBodyRefusal;
     const initialAccounting = codexWsReceiptMode(sendBudgetState.adapterSendBudget, Boolean(options.comboInitialSend))
       ? { report: transientSendReporter(undefined, true), onPhysicalDispatch: sendBudgetState.noteInitialDispatch }
-      : copilotSendAccounting();
+      : sendAccounting();
     // #6969: Subscription sends hold empty lifecycle frames so a pre-output refusal reaches the ladder below.
     const preOutputRefusals = new PoolPreOutputRefusals();
     const preOutputRefusalHold = () => subscriptionPreOutputRefusalHold(admissionState.authCtx, route.provider, connectMs, options.comboAttempt);
@@ -1085,7 +1086,7 @@ export async function preparePassthroughExchange(
     const rateLimitPolicy = rateLimitRetryPolicyFor(route.provider);
     let rateLimitRetries = 0;
     const fetchCredentialReplay = (commit: CredentialReplay, adapter: string, notify?: () => void, retryFrom?: Response) => {
-      const accounting = copilotSendAccounting();
+      const accounting = sendAccounting();
       return fetchWithTransientRetry(
         recovery => fetchWithHeaderTimeout(request.url, applyUpstreamRecoveryInit({
           method: request.method, headers: request.headers, body: request.body,
@@ -1171,7 +1172,7 @@ export async function preparePassthroughExchange(
       if (recovery === "empty-completion") allowance.attempts = Math.min(1, allowance.attempts);
       // An unfunded combo rung keeps the upstream refusal for combo failover instead of a budget 429.
       if (preserveFailureResponse && allowance.attempts < 1) { request.releaseBodyObservation?.(); return { failed: preserveFailureResponse }; }
-      const recoveryAccounting = copilotSendAccounting(allowance.permit);
+      const recoveryAccounting = sendAccounting(allowance.permit);
       try {
         return await fetchWithTransientRetry(
           innerRecovery => {
@@ -1542,7 +1543,7 @@ export async function preparePassthroughExchange(
         upstream.abort();
         return clientCancelledResponse();
       }
-      const failoverAccounting = copilotSendAccounting();
+      const failoverAccounting = sendAccounting();
       try {
         upstreamResponse = await fetchWithTransientRetry(
           recovery => {
