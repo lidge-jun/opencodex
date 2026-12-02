@@ -77,7 +77,7 @@ import {
   codexCliInspectionLookupSeeds,
   carriesCodexCliUpdateInspectionContext,
   isCodexCliUpdateInspectionArgv,
-  NODE_LAUNCH_CONTEXT_MAX_CHARS,
+  launchContextCarriesEnvNames,
 } from "../src/update/codex-cli-update-launch-policy.mjs";
 import {
   freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob,
@@ -1616,10 +1616,11 @@ function createNodeLaunchContext() {
   if (lookupSeeds.home !== preBunHome || lookupSeeds.nodePath !== preBunNodePath) {
     launchContext = serializeContext(lookupSeeds);
   }
-  // The name list is optional too. An environment too large to list keeps today's
-  // behaviour (project dotenv reaches Claude Code) rather than losing the whole context.
+  // The name list is optional too. An environment too large to list (the reader's ceiling,
+  // or on Windows the 32,767-character block the context shares with every inherited entry)
+  // keeps today's behaviour, project dotenv reaching Claude Code, rather than failing the launch.
   const withEnvNames = serializeContext(lookupSeeds, preBunEnvNames);
-  if (withEnvNames.length <= NODE_LAUNCH_CONTEXT_MAX_CHARS) launchContext = withEnvNames;
+  if (launchContextCarriesEnvNames(process.platform, process.env, withEnvNames.length)) launchContext = withEnvNames;
   // The inspection snapshot above already carries PATH, PATHEXT, manager roots and proxy/CA settings as
   // proof-bound values, and `inspectCodexCliInstall` reads them from that snapshot rather than
   // from the live environment. Inheriting them again would spend the 32,767-character Windows

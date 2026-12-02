@@ -87,6 +87,13 @@ kimlik doğrulama modunda her zaman geçerlidir. Bir API anahtarını kasıtlı 
 kullanmak için, onu bir proje dosyasında bırakmak yerine dışa aktarın (`export
 ANTHROPIC_API_KEY=...`).
 
+Aynı kural, bir proje dotenv dosyasının getirdiği diğer tüm değişkenler için de
+geçerlidir; örneğin projenin kendi araçları için tutulan bir `PORT` veya veritabanı
+URL'si. Doğrudan başlatılan Claude Code hiçbir zaman proje dotenv dosyası yüklemez;
+bu yüzden `ocx claude` bu değerleri hem yönlendirilen hem de yerel oturumun dışında
+tutar. OpenCodex kendi yapılandırma enterpolasyonu için bunları okumaya devam
+edebilir. Ajan oturumunun görmesi gereken bir değişkeni kabuğunuzda dışa aktarın.
+
 ### Claude yönlendirmesi kapalıyken yerel geri dönüş
 
 `ocx claude` eskiden Claude yönlendirmesi kapalıyken hata vererek çıkardı.

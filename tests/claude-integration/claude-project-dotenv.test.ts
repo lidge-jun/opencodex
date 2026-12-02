@@ -50,3 +50,12 @@ test("without a launcher name list the environment passes through unchanged", ()
   const env = buildNativeClaudeEnv(config, bunEnv, { preBunAnthropicSlots: [], projectDotenvEnv: null });
   expect(env.DATABASE_URL).toBe("postgres://dev");
 });
+
+test("a project dotenv compact window does not come back through auto-context", () => {
+  const dotenv = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "500000" };
+  const env = buildClaudeEnv(config, 10100, { ...parent, ...dotenv }, {}, {
+    authDetect: subscriber, preBunAnthropicSlots: [], projectDotenvEnv: dotenv,
+  });
+  const clean = buildClaudeEnv(config, 10100, parent, {}, { authDetect: subscriber, preBunAnthropicSlots: [], projectDotenvEnv: {} });
+  expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(clean.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+});

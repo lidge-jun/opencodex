@@ -51,6 +51,27 @@ export function carriesCodexCliUpdateInspectionContext(argv) {
 /** Serialized OCX_NODE_LAUNCH_CONTEXT ceiling; src/cli/launcher-context.ts refuses above it. */
 export const NODE_LAUNCH_CONTEXT_MAX_CHARS = 64 * 1024;
 
+/** Windows caps a process environment block at 32,767 characters, terminators included. */
+export const WINDOWS_ENV_BLOCK_MAX_CHARS = 32_767;
+/** Room left for the launcher's own additions (Bun runtime source/path, handoff capabilities). */
+const WINDOWS_LAUNCHER_ENV_RESERVE_CHARS = 4 * 1024;
+
+/**
+ * Whether the optional parent-name list may ride in a launch context of `contextChars`.
+ * The reader's ceiling applies everywhere. On Windows the context also sits beside every
+ * inherited entry in one block, so a large-but-valid environment that the names would push
+ * past the cap keeps the list out rather than stopping the Bun child from spawning.
+ */
+export function launchContextCarriesEnvNames(platform, env, contextChars) {
+  if (contextChars > NODE_LAUNCH_CONTEXT_MAX_CHARS) return false;
+  if (platform !== "win32") return true;
+  let block = "OCX_NODE_LAUNCH_CONTEXT".length + 2 + contextChars + WINDOWS_LAUNCHER_ENV_RESERVE_CHARS + 1;
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value === "string") block += name.length + value.length + 2;
+  }
+  return block <= WINDOWS_ENV_BLOCK_MAX_CHARS;
+}
+
 /**
  * The HOME/NODE_PATH seeds the update inspection's modeled Node lookup needs,
  * bounded against the launch-context budget. They are POSIX-only: a Windows
