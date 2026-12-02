@@ -31,7 +31,7 @@ import { salvageConfigCandidate } from "./salvage";
 import { projectRemovedOpenCodeFreeSnapshot } from "./removed-opencode-free-backup";
 import { sanitizeOpenCodeOverridesForLoad } from "./opencode-wire-upgrade";
 import {
-  sanitizeReasoningPinsForLoad,
+  sanitizeModelPinsForLoad,
   sanitizeAgyAcpForLoad,
   sanitizeRetryOn429ForLoad,
   sanitizeCapabilityDeclarationsForLoad,
@@ -868,7 +868,10 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
     projectRemovedOpenCodeFreeSnapshot(parsed, file);
     sanitizeOpenCodeOverridesForLoad(parsed);
-    sanitizeReasoningPinsForLoad(parsed, warn);
+    sanitizeModelPinsForLoad(parsed, message => {
+      repairs.push(message);
+      (warn ?? console.warn)(message);
+    });
     // Same degradation as loadConfig: a hand-edited invalid retryOn429 must not trip the
     // schema and send the caller a default-config fallback (the config command could then
     // persist that fallback over the user's providers/keys).
