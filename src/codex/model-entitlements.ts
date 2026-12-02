@@ -7,15 +7,17 @@ import {
   beginCodexAccountGenerationLiveCheck,
   getValidCodexToken,
   loadCodexAccountRecordSnapshot,
+  readCodexAccountRecord,
 } from "./account-store";
 import {
+  currentMainBearerMatches,
   getMainAccountToken,
   getValidMainAccountToken,
   MAIN_CODEX_ACCOUNT_ID,
   type NativeMainRefreshDependencies,
 } from "./main-account";
 import { tryAcquireNativeMainProfileClaim, withNativeMainCredentialAdmission } from "./native-main-admission";
-import { rosterDaybreakModels, selectCodexDaybreakModel, sortCodexDaybreakModels } from "./daybreak-model-choice";
+import { DAYBREAK_BLUE_ALIAS, rosterDaybreakModels, selectCodexDaybreakModel, sortCodexDaybreakModels } from "./daybreak-model-choice";
 import {
   ACCOUNT_GATED_NATIVE_OPENAI_MODELS,
   BUILT_IN_NATIVE_OPENAI_MODELS,
@@ -981,8 +983,9 @@ export function resetCodexNativeRosterDiscoveryForTests(): void {
   discoveryEtags.clear();
 }
 
-function credentialFingerprint(credential: Pick<CodexModelEntitlementCredentialSnapshot, "accessToken" | "chatgptAccountId">): string {
-  return createHash("sha256").update(credential.accessToken).update("\0").update(credential.chatgptAccountId).digest("hex");
+function credentialFingerprint(credential: { accessToken: string; chatgptAccountId?: string }): string {
+  // Token-only roster requests omit the account header, just as the Direct transport does.
+  return createHash("sha256").update(credential.accessToken).update("\0").update(credential.chatgptAccountId ?? "").digest("hex");
 }
 
 function directCallerCredential(headers: Headers): CodexModelEntitlementCredentialSnapshot | null {
@@ -1500,12 +1503,39 @@ export function modelGrantRefusalMessage(
   return "OpenCodex could not confirm access to this model for an eligible Codex account. Check the account model lists.";
 }
 
+type StoredDaybreakIdentity = Pick<CodexModelEntitlementCredentialSnapshot, "accountId" | "credentialIdentity">;
+
+/** Recheck the current roster and credential after pacing/backoff, without fetching or refreshing a token. */
+export function daybreakGrantStillCurrent(
+  headers: Headers, model: string, stored?: StoredDaybreakIdentity,
+  now = Date.now(), version = resolveCodexEntitlementClientVersion(),
+): boolean {
+  const credential = directCallerCredential(headers);
+  if (!credential) return false;
+  const source = stored ?? credential;
+  const roster = accountModelsCache.get(cacheKeyFor(source.accountId, version));
+  if (!roster?.confirmed || roster.expiresAt <= now || roster.credentialIdentity !== source.credentialIdentity
+    || roster.credentialFingerprint !== credentialFingerprint(credential) || !roster.models.has(DAYBREAK_BLUE_ALIAS)
+    || !roster.models.has(model) || !roster.accessProgramsByModel?.get(model)?.cyber?.includes("daybreak_blue")) return false;
+  if (!stored) return true;
+  if (stored.accountId === MAIN_CODEX_ACCOUNT_ID) {
+    const lease = tryAcquireNativeMainProfileClaim();
+    if (!lease) return false;
+    try { return currentMainBearerMatches(credential.accessToken, credential.chatgptAccountId, now); }
+    finally { lease.release(); }
+  }
+  const record = readCodexAccountRecord(stored.accountId);
+  return !!record?.credential && record.deletedAt == null && record.credential.expiresAt > now
+    && record.credential.accessToken === credential.accessToken && record.credential.chatgptAccountId === credential.chatgptAccountId
+    && `pool:${record.generation}:${credential.chatgptAccountId}` === stored.credentialIdentity;
+}
+
 /** Check the exact token/account pair that will be sent, including a caller-owned Direct credential. */
 export async function resolveCredentialDaybreakModel(
   headers: Headers,
   preferred?: string,
   options: Pick<CodexModelEntitlementResolveOptions, "fetcher" | "now" | "clientVersion"> & {
-    stored?: Pick<CodexModelEntitlementCredentialSnapshot, "accountId" | "credentialIdentity">;
+    stored?: StoredDaybreakIdentity;
   } = {},
 ): Promise<string> {
   const credential = directCallerCredential(headers);

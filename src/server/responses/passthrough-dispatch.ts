@@ -1,3 +1,4 @@
+import { codexRequestDispatchGuard } from "./codex-daybreak-wire";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { markProxyError } from "../../lib/client-error-body";
@@ -52,7 +53,6 @@ import {
   codexProbeLeaseId,
   codexProbeQuotaScope,
   codexTransientProbeGrant,
-  createCodexAuthDispatchGuard,
 } from "../../codex/auth-context";
 import {
   restoreRoutedNamespaceCalls,
@@ -809,6 +809,9 @@ export async function preparePassthroughExchange(
         admissionState.authCtx.mainQuotaDispatch = renewMainQuotaDispatchForAttempt(admissionState.authCtx.mainQuotaDispatch);
       }
       const accounting = copilotSendAccounting(), report = accounting.report;
+      const credentialGuard = isCanonicalOpenAiForwardProvider(route.provider)
+        ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config,
+          route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
       let started = false;
       const run = () => fetchWithHeaderTimeout(
       request.url,
@@ -831,21 +834,13 @@ export async function preparePassthroughExchange(
           else if (report.beforeSend?.(reserveRetrySpend()) === false) throw new SendBudgetExhaustedError(errorDestinationLabel(request.url));
           started = true;
         }),
-        beforeDispatch: headers => {
+        beforeDispatch: Object.assign((headers: Headers) => {
           if (signal.aborted) throw signal.reason;
           if (!transportState.selectionIsCurrent(transportState.requestBindings.get(request))) {
             throw new Error("Credential selection changed before pre-output stream recovery");
           }
-          if (isCanonicalOpenAiForwardProvider(route.provider)) {
-            createCodexAuthDispatchGuard(
-              admissionState.authCtx,
-              options.codexAuthPolicy ?? config,
-              route.modelId,
-              options.admission,
-              options.visionDescribeTerminal === true,
-            )?.(headers);
-          }
-        },
+          credentialGuard?.(headers);
+        }, { finalCredentials: credentialGuard?.finalCredentials }),
       }),
       route.provider.authMode === "forward",
     );
@@ -1027,7 +1022,7 @@ export async function preparePassthroughExchange(
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
               onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
               beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
               preOutputRefusalHold: preOutputRefusalHold(),
             }),
             route.provider.authMode === "forward")
@@ -1113,7 +1108,7 @@ export async function preparePassthroughExchange(
             accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
             onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
             beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-              ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+              ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
           }), route.provider.authMode === "forward").then(adoptObservedResponse),
         { abortSignal: upstream.signal, label: safeHostLabel(request.url), destination: errorDestinationLabel(request.url),
           attempts: remainingTransientSendBudget(transientSendAttempts()),
@@ -1205,7 +1200,7 @@ export async function preparePassthroughExchange(
                 accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
                 onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
                 beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                  ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                  ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
               }),
               route.provider.authMode === "forward")
               .then(adoptObservedResponse);
@@ -1572,7 +1567,7 @@ export async function preparePassthroughExchange(
                 accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
                 onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
                 beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                  ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                  ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
               }),
               route.provider.authMode === "forward")
               .then(adoptObservedResponse);

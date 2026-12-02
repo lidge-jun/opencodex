@@ -1715,6 +1715,7 @@ export async function prepareResponsesRequest(
   const scopedDestination = parsed._wireModelOverride === undefined
     ? route
     : { providerName: route.providerName, modelId: parsed._wireModelOverride };
+  let daybreakDestination: { providerName: string; modelId: string } | undefined;
   // Synthetic turns keep the original client envelope label across provider normalization.
   if (options.compactionRoutingOverride || options.mainHardLockFallbackOverride || options.clientResponseModelLabel
     || options.internalDecisionCall || options.memoryModelPhase || options.visionDescribeTerminal
@@ -1825,6 +1826,11 @@ export async function prepareResponsesRequest(
   if (isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(route.modelId)) {
     try {
       await prepareCodexDaybreakWire(parsed, route.provider, selectedForwardHeaders, logCtx, admissionState.authCtx, substituteMainCredential);
+      daybreakDestination = { providerName: route.providerName, modelId: parsed.modelId };
+      if (!routeAllowedByScope(admissionScope, daybreakDestination)) {
+        releaseCodexAuthContextProbeLease(admissionState.authCtx);
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
+      }
       const concreteLimit = inputRefusal();
       if (concreteLimit) {
         releaseCodexAuthContextProbeLease(admissionState.authCtx);
@@ -1894,7 +1900,7 @@ export async function prepareResponsesRequest(
   const collapsedPick = route.combo;
   const admittedPick = comboRouteAdmissions.get(route);
   const admittedQuotaOnly = admittedPick?.quotaOnly ?? collapsedCombo?.quotaOnlyFallback === true;
-  if (options.comboAttempt || collapsedPick) {
+  if (options.comboAttempt || collapsedPick || daybreakDestination) {
     const admission = options.admission;
     const sendRefusal = (): Response | undefined => {
       const liveConfig = advisorPlanRootConfig(config);
@@ -1902,6 +1908,9 @@ export async function prepareResponsesRequest(
       // A key listed at admission and removed since has no live scope left to intersect.
       if ((keyListedAtAdmission && !admittedKeyListed(liveConfig)) || !routeAllowedByScope(liveScope, scopedDestination)) {
         return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination), logCtx));
+      }
+      if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
       }
       if (!collapsedPick) return undefined;
       // A pinned continuation must reach the target that issued its calls. Its selector is re-resolved from
