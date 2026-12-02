@@ -120,10 +120,20 @@ async function chooseMode(select: HTMLButtonElement, value: string, answer: "acc
 
 test("the ChatGPT settings picker saves the selected number of extra retries", async () => {
   const { root, container, patches } = await mountSettings(openAiItem("direct"));
-  const select = container.querySelector<HTMLButtonElement>('[aria-label="Same-model retries before output"]')!;
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Same-model retries on server errors"]')!;
+  const wait = () => container.querySelector<HTMLButtonElement>('[aria-label="Wait between retries on overload"]');
   expect(select.getAttribute("role")).toBe("combobox");
   expect(select.textContent).toContain("Default (main retries off)");
+  expect(wait()).toBeNull();
+  await chooseOption(select, "0");
+  expect(wait()).toBeNull();
   await chooseOption(select, "5");
+  expect(selectValue(wait()!)).toBe("standard");
+  await chooseOption(wait()!, "extended");
+  await chooseOption(select, "");
+  expect(wait()).toBeNull();
+  await chooseOption(select, "5");
+  expect(selectValue(wait()!)).toBe("standard");
   const hold = container.querySelector<HTMLInputElement>('input[placeholder="10000"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(hold, "90000");
@@ -137,6 +147,18 @@ test("the ChatGPT settings picker saves the selected number of extra retries", a
   await act(async () => {
     root.unmount();
   });
+});
+
+test("opting into extended overload waits preserves the configured number of sends", async () => {
+  const { root, container, patches } = await mountSettings({ ...openAiItem("pool"), transientRetryOn5xx: { attempts: 3 } });
+  const wait = container.querySelector<HTMLButtonElement>('[aria-label="Wait between retries on overload"]')!;
+  expect(selectValue(wait)).toBe("standard");
+  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(wait, "extended");
+  const save = container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!;
+  await act(async () => { save.click(); });
+  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 3, overloadBackoff: "extended" } }]);
+  await act(async () => { root.unmount(); });
 });
 
 test("a confirmed mode change sends the exact standalone codexAccountMode patch", async () => {

@@ -85,6 +85,8 @@ export interface ResponsesItemIdRepairConfig {
 export interface TransientRetryPolicy {
   /** Master switch for a qualifying policy (default true). */
   enabled?: boolean;
+  /** Longer waits for explicit pre-output capacity refusals on the canonical ChatGPT route. */
+  overloadBackoff?: "extended";
   /**
    * Total upstream sends allowed for one request, including the first (1..10, key-auth default 3).
    *

@@ -79,6 +79,16 @@ describe("transientRetryPolicyFor", () => {
     expect(transientRetryPolicyFor({ adapter: "openai-chat", transientRetryOn5xx: {} } as unknown as OcxProviderConfig))
       .toEqual({ enabled: true, attempts: 3, holdMaxMs: 10_000 });
   });
+
+  test("extended overload waits require an enabled, explicitly budgeted canonical subscription", () => {
+    const canonical = { ...base, adapter: "openai-responses", authMode: "forward",
+      baseUrl: "https://chatgpt.com/backend-api/codex" } as const;
+    const policy = { attempts: 3, overloadBackoff: "extended" } as const;
+    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: policy })).toEqual({ ...policy, enabled: true });
+    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: { overloadBackoff: "extended" } })).toBeNull();
+    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: { ...policy, enabled: false } })).toBeNull();
+    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: policy })).toEqual({ enabled: true, attempts: 3 });
+  });
 });
 
 describe("fetchWithTransientRetry", () => {

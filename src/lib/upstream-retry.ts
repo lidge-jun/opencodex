@@ -18,6 +18,7 @@
 import { clearableDeadline } from "./abort";
 import { isDefiniteContextOverflow } from "./context-overflow-verdict";
 import { errorDestinationLabel, errorDestinationText, type ErrorDestinationLabel } from "./error-destination";
+import { recognizedUpstreamError } from "./errors";
 export { errorDestinationLabel, providerErrorDestinationLabel, errorDestinationText } from "./error-destination";
 import { redactSecretString } from "./redact";
 
@@ -620,6 +621,8 @@ export interface ResetRetryOptions {
 }
 
 export interface TransientRetryOptions extends ResetRetryOptions {
+  /** Longer waits only for structured pre-output capacity refusals on an opted-in provider. */
+  overloadBackoff?: "extended";
   /** Require a fresh spend reservation for replacement sends when this ladder is enforcing spend. */
   reserveRetrySpend?: () => boolean;
   /** Read the preceding paced response under the receiving path's body policy. */
@@ -913,21 +916,29 @@ async function peekBodyText(res: Response, maxBytes: number, deadlineMs: number,
 }
 
 /**
- * True when a transient-status response's body is a definite context-overflow verdict. Peeks a
+ * Classify a transient-status response before resending. Peek a
  * clone within a byte and time bound, so the caller still receives the untouched body. A slow
  * or endless body keeps the normal retry unless its observed prefix already proves overflow.
  * "Too many tokens" alone is not enough here: a 5xx
  * "Too many tokens, please wait" is a throttle that the retry exists for.
  */
-async function isContextOverflowResponse(res: Response, signal?: AbortSignal): Promise<boolean> {
-  if ((res.headers.get("content-type") ?? "").includes("text/event-stream")) return false;
+async function transientRetryBodyKind(res: Response, opts: TransientRetryOptions): Promise<"overflow" | "overload" | undefined> {
+  if ((res.headers.get("content-type") ?? "").includes("text/event-stream")) return;
   try {
-    const text = await peekBodyText(res, CONTEXT_OVERFLOW_PEEK_BYTES, CONTEXT_OVERFLOW_PEEK_MS, signal);
-    return text.length > 0 && isDefiniteContextOverflow(res.status, text, retryContextOverflowMessage);
+    const text = await peekBodyText(res, CONTEXT_OVERFLOW_PEEK_BYTES, CONTEXT_OVERFLOW_PEEK_MS, opts.abortSignal);
+    if (text && isDefiniteContextOverflow(res.status, text, retryContextOverflowMessage)) return "overflow";
+    if (opts.overloadBackoff === "extended" && text) {
+      const error = JSON.parse(text)?.error;
+      if (error?.code === "policy_capacity_unavailable" || (error && recognizedUpstreamError(error)?.httpStatus === 503)) {
+        return "overload";
+      }
+    }
   } catch {
-    return false;
+    // A truncated, slow or unstructured body cannot establish a capacity refusal.
   }
 }
+
+const OVERLOAD_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 40_000] as const;
 
 /**
  * fetchWithResetRetry plus the caller-selected transient-5xx policy, PRE-STREAM only.
@@ -1006,6 +1017,7 @@ export async function fetchWithTransientRetry(
       return resumed;
     } } : {}),
   }));
+  let consecutiveOverloads = 0;
   for (let attempt = 0; remaining() > 0; attempt++) {
     // A non-replayable gateway status was settled after the request body had already left
     // for the origin; retrying it here is the automatic resend the marker exists to forbid.
@@ -1017,7 +1029,8 @@ export async function fetchWithTransientRetry(
       || (Date.now() - attemptStart > slowAttemptMs && !isAuthoritativePreOutputRefusal(res))) return res;
     // A 5xx that says the input does not fit is deterministic: resending the same body is
     // refused the same way, so it goes back for the caller to classify (#8127).
-    if (await isContextOverflowResponse(res, opts.abortSignal)) return res;
+    const kind = await transientRetryBodyKind(res, opts);
+    if (kind === "overflow") return res;
     // Checked before cancelResponseBodyBestEffort so an already-aborted caller never receives
     // a response whose body we just cancelled.
     if (opts.abortSignal?.aborted) return res;
@@ -1034,15 +1047,19 @@ export async function fetchWithTransientRetry(
       // Retry-After intact and applies its own policy, exactly as on the direct path.
       return res;
     }
+    const overloadBase = kind === "overload"
+      ? OVERLOAD_BACKOFF_MS[Math.min(consecutiveOverloads, OVERLOAD_BACKOFF_MS.length - 1)] : undefined;
+    consecutiveOverloads = kind === "overload" ? consecutiveOverloads + 1 : 0;
+    const delay = retryBackoffDelayMs(overloadBase === undefined ? attempt : 0, {
+      baseDelayMs: overloadBase ?? TRANSIENT_RETRY_BASE_DELAY_MS,
+      maxDelayMs: overloadBase ?? TRANSIENT_RETRY_MAX_DELAY_MS,
+      retryAfterMs: instructedDelay,
+      retryAfterIsLowerBound: true,
+    });
+    if (overloadBase !== undefined && delay > waitDeadlineMs) return res;
     console.warn(
       `[upstream-retry] transient ${res.status}${opts.label ? ` (${opts.label})` : ""} — retrying (${sent + recovered + 1}/${budget})`,
     );
-    const delay = retryBackoffDelayMs(attempt, {
-      baseDelayMs: TRANSIENT_RETRY_BASE_DELAY_MS,
-      maxDelayMs: TRANSIENT_RETRY_MAX_DELAY_MS,
-      headers: res.headers,
-      retryAfterIsLowerBound: true,
-    });
     // Funded retries can lose spend admission during backoff. Keep the upstream refusal
     // readable until the replacement is admitted.
     if (opts.reserveRetrySpend?.()) {
