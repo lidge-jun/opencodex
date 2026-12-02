@@ -22,6 +22,8 @@ import {
   SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON,
 } from "../../src/server/responses/shadow-follow-conversation";
 import { routeModel } from "../../src/router";
+import { readFileSync } from "node:fs";
+import { repoPath } from "../helpers/repo-root";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
@@ -161,6 +163,17 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
 });
 
 describe("followConversation across provider lifecycle (#9096)", () => {
+  test("every subagent fallback reroute, including after encrypted-task recovery, refreshes the record", () => {
+    // Both reroute sites (the first selection and the one after encrypted-task recovery) assign
+    // `route` from the fallback target; each must record the provider that now serves the turn.
+    const prepare = readFileSync(repoPath("src/server/responses/request-prepare.ts"), "utf8");
+    const reroutes = prepare.split("route = captureInboundRoutePolicy(routeSelector(fallback.to));").slice(1);
+    expect(reroutes).toHaveLength(2);
+    for (const after of reroutes) {
+      expect(after.trimStart().startsWith("refreshConversationProvider(config, req.headers, route.providerName);")).toBe(true);
+    }
+  });
+
   test("a provider rename moves both the key and routed values", () => {
     const config = followConfig({ alt: "alt/alt-helper", other: "alt/other-helper" });
     const result = rewriteProviderReferences(config, "alt", "renamed");

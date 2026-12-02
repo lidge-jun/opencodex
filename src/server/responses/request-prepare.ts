@@ -1522,9 +1522,8 @@ export async function prepareResponsesRequest(
 
           if (fallback?.to && (fallback.pinned || !slugsEquivalent(fallback.to, route.modelId))) {
             try {
-              route = captureInboundRoutePolicy(
-                routeSelector(fallback.to),
-              );
+              route = captureInboundRoutePolicy(routeSelector(fallback.to));
+              refreshConversationProvider(config, req.headers, route.providerName);
               leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
               credentialDomainWasRewritten = true;
               logCtx.routeDecision = route.routeDecision;
