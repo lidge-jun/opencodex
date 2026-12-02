@@ -1679,6 +1679,7 @@ export async function preparePassthroughExchange(
             );
           },
         });
+        if (retry.kind === "no-alternate" && retry.upstreamResponse) upstreamResponse = retry.upstreamResponse;
         if (retry.kind === "transport") {
           admissionState.authCtx = retry.authCtx;
           return transportFailureResponse(retry.error);
