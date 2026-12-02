@@ -48,9 +48,9 @@ Native Spark membership and its model-specific request/tool exceptions are remov
 - `openai-apikey` exposes namespaced API rows. Its trusted catalog contains `gpt-5.5`, `gpt-5.6`,
   Sol/Terra/Luna, and the three corresponding Pro variants. No generic `gpt-5.6-pro` alias exists.
 - The selector-qualified account-native `*/gpt-daybreak-blue-latest` and API-key
-  `daybreak-blue-latest` are distinct wire surfaces. An observed native row follows the pinned Sol
-  capability metadata, but routing strips only the account selector and keeps
-  `gpt-daybreak-blue-latest` byte-for-byte; it never expands the bare list or substitutes Sol.
+  `daybreak-blue-latest` use separate credential routes. The native row inherits pinned Sol
+  capabilities and checks the selected account for `gpt-daybreak-blue-latest`. Only after that
+  check does the canonical ChatGPT transport send `gpt-5.6-sol` as the wire model.
 - Account-gated native rows use each account's authenticated Codex `/models` roster as the
   availability authority. Pool selection excludes accounts whose confirmed roster omits the model;
   selector rows are generated only for the mapped entitled account. The bare row uses any eligible

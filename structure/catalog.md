@@ -59,8 +59,8 @@ provider-wide fallback. Exact model output limits precede the provider default o
   account-selector projections, including retained sync and native restore;
 - upgrades either an observed selector-qualified `*/gpt-daybreak-blue-latest` account row or an
   explicitly configured canonical `openai/gpt-daybreak-blue-latest` Codex-forward row from the
-  pinned Sol capability metadata while preserving its selector and Daybreak wire identity;
-  this never expands the bare/API-key model lists or rewrites the wire model to `gpt-5.6-sol`;
+  pinned Sol capability metadata while preserving its Daybreak selection ID. After entitlement
+  selection the canonical Codex-login transport sends `gpt-5.6-sol`; the API-key catalog is separate;
 - clones a native template for routed `provider/model` entries without its `comp_hash`, and clears
   copied or synthetic hashes on opencodex rows kept during degraded discovery (#5796). Unknown
   compatibility is `null`: Codex's hash-change trigger requires two non-null, unequal hashes, so
