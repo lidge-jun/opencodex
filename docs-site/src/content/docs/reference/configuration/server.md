@@ -1134,7 +1134,11 @@ mapping, or whose mapped model does not resolve uses `model` exactly as before, 
 `openai` → `gpt-6-luna` leaves that conversation's helper calls native. The record of each
 conversation's provider lives in memory only, holds at most 2048 conversations and starts empty
 after a restart. Set it with `PUT /api/shadow-call-settings` (`followConversation` object, or
-`null` to clear) or `ocx models shadow set --follow-conversation <provider=model,...|off>`.
+`null` to clear), `ocx models shadow set --follow-conversation <provider=model,...|off>`, or the
+**Follow the chat's provider** pickers under Shadow Call Intercept on the Models page. A helper call
+that went to a followed model shows the route reason `shadow-follow-conversation` in the request
+log. Renaming a provider moves its entry and the routes that name it; deleting a provider removes
+both.
 
 ```json
 {

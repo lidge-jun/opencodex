@@ -11,8 +11,16 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleManagementAPI } from "../../src/server/management-api";
+import { dropProviderShadowFollowTargets, rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
 import { prepareResponsesRequest } from "../../src/server/responses/request-prepare";
-import { resetShadowFollowConversationForTests } from "../../src/server/responses/shadow-follow-conversation";
+import {
+  followedShadowCallTarget,
+  rememberConversationProvider,
+  resetShadowFollowConversationForTests,
+  SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES,
+  SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON,
+} from "../../src/server/responses/shadow-follow-conversation";
+import { routeModel } from "../../src/router";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
@@ -68,7 +76,12 @@ async function route(config: OcxConfig, model: string, thread: string) {
       handleComboResponses: () => Promise.reject(new Error("unexpected combo dispatch")),
     });
     if (prepared instanceof Response) throw new Error(`expected a prepared request, got HTTP ${prepared.status}`);
-    return { provider: prepared.route.providerName, model: prepared.route.modelId, rewrittenFrom: logCtx.shadowCallRewrittenFrom };
+    return {
+      provider: prepared.route.providerName,
+      model: prepared.route.modelId,
+      reason: prepared.route.routeReason,
+      rewrittenFrom: logCtx.shadowCallRewrittenFrom,
+    };
   });
 }
 
@@ -77,7 +90,7 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
     const config = followConfig({ alt: "alt/alt-helper" });
     expect(await route(config, "alt/alt-main", "t1")).toMatchObject({ provider: "alt", model: "alt-main" });
     expect(await route(config, "gpt-6-luna", "t1"))
-      .toEqual({ provider: "alt", model: "alt-helper", rewrittenFrom: "gpt-6-luna" });
+      .toEqual({ provider: "alt", model: "alt-helper", reason: SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON, rewrittenFrom: "gpt-6-luna" });
   });
 
   test("the latest ordinary turn wins and helper calls do not move the record", async () => {
@@ -91,7 +104,9 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
   test("a conversation without a recorded turn keeps the fixed target", async () => {
     const config = followConfig({ alt: "alt/alt-helper" });
     await route(config, "alt/alt-main", "t1");
-    expect(await route(config, "gpt-6-luna", "t2")).toMatchObject({ provider: "xai", model: "grok-4.5" });
+    const fixed = await route(config, "gpt-6-luna", "t2");
+    expect(fixed).toMatchObject({ provider: "xai", model: "grok-4.5", rewrittenFrom: "gpt-6-luna" });
+    expect(fixed.reason).not.toBe(SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON);
   });
 
   test("an unmapped provider keeps the fixed target", async () => {
@@ -114,7 +129,45 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
     const config = followConfig();
     await route(config, "alt/alt-main", "t1");
     expect(await route(config, "gpt-6-luna", "t1"))
-      .toEqual({ provider: "xai", model: "grok-4.5", rewrittenFrom: "gpt-6-luna" });
+      .toMatchObject({ provider: "xai", model: "grok-4.5", rewrittenFrom: "gpt-6-luna" });
+  });
+
+  test("the record evicts the least recently used conversation past its bound", () => {
+    const config = followConfig({ alt: "alt/alt-helper" });
+    const headers = (thread: string) => new Headers({ "thread-id": thread, "session-id": `session-${thread}` });
+    const resolve = (model: string) => routeModel(config, model);
+    rememberConversationProvider(config, headers("first"), "alt");
+    rememberConversationProvider(config, headers("kept"), "alt");
+    for (let index = 0; index < SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES - 1; index += 1) {
+      rememberConversationProvider(config, headers(`fill-${index}`), "alt");
+      if (index === 0) rememberConversationProvider(config, headers("kept"), "alt");
+    }
+    expect(followedShadowCallTarget(config, headers("first"), resolve)).toBeUndefined();
+    expect(followedShadowCallTarget(config, headers("kept"), resolve)).toBe("alt/alt-helper");
+  });
+});
+
+describe("followConversation across provider lifecycle (#9096)", () => {
+  test("a provider rename moves both the key and routed values", () => {
+    const config = followConfig({ alt: "alt/alt-helper", other: "alt/other-helper" });
+    const result = rewriteProviderReferences(config, "alt", "renamed");
+    expect(result.collisions).toEqual([]);
+    expect(config.shadowCallIntercept?.followConversation)
+      .toEqual({ renamed: "renamed/alt-helper", other: "renamed/other-helper" });
+  });
+
+  test("a rename onto an existing key reports a collision", () => {
+    const config = followConfig({ alt: "alt/alt-helper", renamed: "other/other-helper" });
+    expect(rewriteProviderReferences(config, "alt", "renamed").collisions)
+      .toContain("shadowCallIntercept.followConversation.renamed");
+  });
+
+  test("removing a provider drops entries that key on or route to it", () => {
+    const config = followConfig({ alt: "other/x", other: "alt/alt-helper", xai: "xai/grok-4.5" });
+    dropProviderShadowFollowTargets(config, "alt");
+    expect(config.shadowCallIntercept?.followConversation).toEqual({ xai: "xai/grok-4.5" });
+    dropProviderShadowFollowTargets(config, "xai");
+    expect(config.shadowCallIntercept?.followConversation).toBeUndefined();
   });
 });
 
@@ -150,5 +203,17 @@ describe("followConversation management settings (#9096)", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: "shadow_call_follow_invalid" });
     expect(config.shadowCallIntercept?.followConversation).toBeUndefined();
+  });
+
+  test("rejects a key that names no configured provider", async () => {
+    const config = followConfig();
+    for (const key of ["missing", "__proto__"]) {
+      const res = await put(config, JSON.parse(`{"followConversation":{"${key}":"alt/alt-helper"}}`));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "shadow_call_follow_invalid" });
+    }
+    expect(config.shadowCallIntercept?.followConversation).toBeUndefined();
+    // The native OpenAI provider id is accepted as a key even when it has no config row.
+    expect((await put(config, { followConversation: { openai: "xai/grok-4.5" } })).status).toBe(200);
   });
 });

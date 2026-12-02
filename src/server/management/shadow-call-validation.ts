@@ -86,7 +86,8 @@ export function shadowCallFollowConversationError(config: OcxConfig, value: unkn
     return `followConversation must contain at most ${SHADOW_SOURCE_MODEL_LIMIT} providers`;
   }
   for (const [providerName, model] of entries) {
-    if (providerName.trim() === "" || /\s/.test(providerName)) return "followConversation keys must be provider ids";
+    const configured = providerName === OPENAI_CODEX_PROVIDER_ID || Object.hasOwn(config.providers, providerName);
+    if (!configured) return `followConversation.${providerName} must name a configured provider`;
     if (typeof model !== "string" || model.trim() === "" || /\s/.test(model)) {
       return `followConversation.${providerName} must be a model id`;
     }

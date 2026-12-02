@@ -57,7 +57,7 @@ La configuración del servidor controla la forma en que el proxy local escucha, 
 | `resetCreditAutoRedeem?` | `{ enabled?: boolean; leadTimeMinutes?: number }` | desactivado | Activación explícita: canjear el crédito de restablecimiento más pronto de la cuenta principal Codex `leadTimeMinutes` (1–60, por defecto 10) antes de que expire. Cada intento vuelve a leer la lista de crédito ascendente primero y se salta cuando el crédito se ha ido (por ejemplo, canjeado a mano); `redeem_request_id` Es journalizado en `$OPENCODEX_HOME/reset-credit-auto-redeem.json` antes de la llamada, por lo que un bloqueo reproduce la misma solicitud idempotente en lugar de gastar un segundo crédito. Los servidores que comparten este directorio de configuración coordinan las reservas y liquidaciones para que un proceso no reemplace el registro de solicitud de otro. Los registros solo llevan una clave de cuenta hash. |
 | `syncResumeHistory?` | `boolean` | `true` | Compatibilidad reversible con el historial de Codex App. Los metadatos originales se respaldan y se restauran mediante `ocx stop` / `ocx restore`. |
 | `spendPoolAliases?` | `Record<string, string>` | Sin configurar | Mapa explícito de alias históricos de grupos, calculados con sal, a proveedores canónicos. Mantenga esta clave en el nivel superior, fuera de `spend`. Véase [Continuidad histórica de los grupos](#historical-pool-continuity). |
-| `shadowCallIntercept?` | `{ enabled?: boolean; model?: string; sourceModels?: string[] }` | desactivado | Redirige llamadas auxiliares reconocidas de Codex al modelo elegido, conservando su esfuerzo de razonamiento. Los prefijos predeterminados son `gpt-6-luna` y `gpt-5.6-luna`. El panel ofrece un interruptor por origen; las generaciones Terra (`gpt-6.1-terra` y `gpt-5.6-terra`) y el antiguo `gpt-5.4-mini` permanecen desactivados hasta seleccionarlos. Debe quedar al menos un origen activo; desactiva el interruptor principal para detener todas las llamadas de sombra. |
+| `shadowCallIntercept?` | `{ enabled?: boolean; model?: string; sourceModels?: string[]; followConversation?: Record<string, string> }` | desactivado | Redirige llamadas auxiliares reconocidas de Codex al modelo elegido, conservando su esfuerzo de razonamiento. Los prefijos predeterminados son `gpt-6-luna` y `gpt-5.6-luna`. El panel ofrece un interruptor por origen; las generaciones Terra (`gpt-6.1-terra` y `gpt-5.6-terra`) y el antiguo `gpt-5.4-mini` permanecen desactivados hasta seleccionarlos. Debe quedar al menos un origen activo; desactiva el interruptor principal para detener todas las llamadas de sombra. |
 | `memoryModels?` | `{ extract?: { model: string; reasoningEffort?: string }; consolidation?: { model: string; reasoningEffort?: string } }` | desactivado | Enruta las dos fases de memoria de Codex a un modelo elegido, con un esfuerzo de razonamiento opcional por fase. Véase [Enrutamiento de memoria](#memory-routing). |
 | `webSearchSidecar?` | `OcxWebSearchSidecarConfig` | activado si está disponible | Opciones del asistente de búsqueda web. |
 | `visionSidecar?` | `OcxVisionSidecarConfig` | activado si está disponible | Opciones del asistente de descripción de imágenes. |
@@ -725,6 +725,30 @@ Los ids de modelo sin proveedor que coincidan son elegibles para interceptación
     "enabled": true,
     "model": "gpt-5.5",
     "sourceModels": ["gpt-6-luna", "gpt-5.6-luna"]
+  }
+}
+```
+
+### Seguir al proveedor de la conversación
+
+`followConversation` asigna un modelo auxiliar a cada id de proveedor. Con este mapa, una llamada
+auxiliar interceptada va al modelo asignado al proveedor que atendió el último turno ordinario de la
+misma conversación de Codex, identificada por las cabeceras `thread-id` y `session-id`. Una
+conversación desconocida, un proveedor sin asignación o un modelo asignado que no se resuelve usan
+`model` como antes, incluido el rechazo `intercept_target_unavailable`. El registro vive solo en
+memoria, guarda como máximo 2048 conversaciones y empieza vacío tras un reinicio. La ruta registra el
+motivo `shadow-follow-conversation`. Configúralo con `PUT /api/shadow-call-settings`,
+`ocx models shadow set --follow-conversation <provider=model,...|off>` o en la página Modelos. Asignar `openai` a `gpt-6-luna` deja nativas las llamadas auxiliares de esa conversación.
+
+```json
+{
+  "shadowCallIntercept": {
+    "enabled": true,
+    "model": "gpt-5.5",
+    "followConversation": {
+      "anthropic": "anthropic/claude-haiku-5-5",
+      "openai": "gpt-6-luna"
+    }
   }
 }
 ```

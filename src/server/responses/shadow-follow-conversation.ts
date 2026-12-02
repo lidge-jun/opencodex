@@ -18,6 +18,9 @@ import { resolveChosenTarget } from "./shadow-target-availability";
  */
 export const SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES = 2048;
 
+/** Route reason recorded when a helper call went to its conversation's provider. */
+export const SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON = "shadow-follow-conversation";
+
 const providerByConversation = new Map<string, string>();
 
 function followTargets(config: OcxConfig): Record<string, string> | undefined {
@@ -58,6 +61,37 @@ export function followedShadowCallTarget(
     return "unavailable" in resolveChosenTarget(model, resolve) ? undefined : model;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The model both intercept sites rewrite a helper call to: the followed target when one applies,
+ * otherwise the fixed `shadowCallIntercept.model`. Undefined when no fixed target is configured.
+ */
+export function shadowCallTargetModel(
+  config: OcxConfig,
+  headers: Headers,
+  resolve: (model: string) => RouteResult,
+): string | undefined {
+  const fixed = config.shadowCallIntercept?.model;
+  if (!fixed) return undefined;
+  return followedShadowCallTarget(config, headers, resolve) ?? fixed;
+}
+
+/**
+ * Name a followed target in the persisted route decision, so the request log shows that this
+ * helper call went to its conversation's provider rather than to the fixed target. Only ordinary
+ * turns are recorded by `rememberConversationProvider`; the caller excludes helper, memory,
+ * compaction and decision calls so they never move the provider a later helper call follows.
+ */
+export function markFollowedShadowRoute(route: RouteResult, targetModel: string, fixedModel: string | undefined): void {
+  if (targetModel === fixedModel) return;
+  route.routeReason = SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON;
+  if (route.routeDecision) {
+    route.routeDecision = {
+      ...route.routeDecision,
+      selected: { ...route.routeDecision.selected, reason: SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON },
+    };
   }
 }
 

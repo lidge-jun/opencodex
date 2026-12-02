@@ -65,7 +65,7 @@ import {
   shouldInterceptShadowCall,
 } from "../../lib/shadow-call";
 import { sanitizeLogMetadataString } from "../../lib/redact";
-import { followedShadowCallTarget, rememberConversationProvider } from "./shadow-follow-conversation";
+import { markFollowedShadowRoute, rememberConversationProvider, shadowCallTargetModel } from "./shadow-follow-conversation";
 import {
   hasUnreadableEncryptedAgentTask,
   sanitizeEncryptedContentInPlace,
@@ -392,11 +392,7 @@ export async function prepareResponsesRequest(
   // per-turn provenance; WS frames must not inherit the handshake's classification.
   const threadSpawn = isThreadSpawnRequest(req.headers);
   const preserveShadowModel = shadowCallPreservesSelectedModel(body, req.headers, options.inboundTransport);
-  // A helper call may follow its conversation's last ordinary-turn provider (#9096); otherwise,
-  // and whenever that mapped model does not resolve, both intercept sites keep the fixed target.
-  const shadowTargetModel = config.shadowCallIntercept?.model
-    ? followedShadowCallTarget(config, req.headers, modelId => routeModel(config, modelId)) ?? config.shadowCallIntercept.model
-    : undefined;
+  const shadowTargetModel = shadowCallTargetModel(config, req.headers, modelId => routeModel(config, modelId));
   if (!concreteSelection && !options.compactionRoutingOverride && !options.internalDecisionCall && !preserveShadowModel && !memoryModelApplies && body && typeof body === "object" && !Array.isArray(body)) {
     const shadowIntercept = config.shadowCallIntercept;
     const rawShadowModel = (body as { model?: unknown }).model;
@@ -996,18 +992,13 @@ export async function prepareResponsesRequest(
         // Helpers must not resume/append into the parent thread's Cursor conversation.
         parsed._cursorIsolateConversation = true;
         shadowRoute = capturePolicyRequestRoute(policyScope, targetRoute);
+        markFollowedShadowRoute(shadowRoute, shadowTargetModel, _sci.model);
       }
     }
     if (parsed._compactionRequest === true || options.compactionRoutingOverride) parsed._cursorIsolateConversation = true;
     route = memoryRoute ?? shadowRoute ?? resolveRoute(options.policyFallbackCandidate
       ? `${options.policyFallbackCandidate.provider}/${options.policyFallbackCandidate.model}` : parsed.modelId);
-    // Only an ordinary turn names the conversation's provider; helper, memory, compaction and
-    // decision calls must not move the provider a later helper call follows (#9096).
-    if (!shadowRoute && !memoryRoute && !options.shadowCallIntercepted && !options.memoryModelPhase
-      && !options.compactionRoutingOverride && !options.internalDecisionCall
-      && (preserveShadowModel || !isShadowSourceModel(parsed.modelId, _sci?.sourceModels))) {
-      rememberConversationProvider(config, req.headers, route.providerName);
-    }
+    if (!shadowRoute && !memoryRoute && !options.shadowCallIntercepted && !options.memoryModelPhase && !options.compactionRoutingOverride && !options.internalDecisionCall && (preserveShadowModel || !isShadowSourceModel(parsed.modelId, _sci?.sourceModels))) rememberConversationProvider(config, req.headers, route.providerName);
     // A copy, since final normalization rewrites the route in place.
     if (options.comboChildRoute) Object.assign(options.comboChildRoute, { route: { ...route }, identity: comboToolLoopRouteIdentity(route) });
     // Selection-free hard-lock preflight grants no hop. Enforce the actual ranked destination
