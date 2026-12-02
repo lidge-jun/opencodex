@@ -76,8 +76,8 @@ import { maskAccountId } from "../lib/privacy";
 import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
 import { getAccountQuota, isValidWhamHistoryObservation, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
-import { getPoolAccountPlan } from "./routing/selection";
-import { codexAccountUsesCreditsAfterLimit, isCodexUsageLimitReached } from "./account-credit-use";
+import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
+import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
@@ -1379,24 +1379,14 @@ async function resolveCodexAuthContextUnannotated(
         nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
       })
       : undefined;
-    const entitledAccountIds = entitlementSnapshot
-      ? entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
-      : undefined;
-    let modelEligibleAccountIds = entitledAccountIds
-      ? new Set([...entitledAccountIds].filter(candidate => !excludeAccountIds?.has(candidate)))
-      : undefined;
-    if (ultraFastPool) {
-      const eligible = new Set<string>();
-      for (const [id, models] of entitlementSnapshot?.ultraFastModelsByAccount ?? []) {
-        if (excludeAccountIds?.has(id) || !models.has(options.modelId!)
-          || (modelEligibleAccountIds && !modelEligibleAccountIds.has(id))
-          || (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(id))
-          || isCodexUsageLimitReached(getAccountQuota(id), getPoolAccountPlan(config, id), Date.now())) continue;
-        eligible.add(id);
-      }
-      if (!eligible.size) throw unavailableUltraFast();
-      modelEligibleAccountIds = eligible;
-    }
+    const entitledAccountIds = entitlementSnapshot && entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId);
+    const modelEligibleAccountIds = eligibleCodexPoolAccountIdsForModel(config, {
+      entitledAccountIds,
+      ultraFastModelId: ultraFastPool ? options.modelId : undefined,
+      ultraFastModelsByAccount: entitlementSnapshot?.ultraFastModelsByAccount,
+      excludeAccountIds,
+    });
+    if (ultraFastPool && !modelEligibleAccountIds?.size) throw unavailableUltraFast();
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
     // #4768: the flagships stay visible and never fail closed, so this is evidence routing may
     // ORDER by, not evidence it may refuse on. Read synchronously from rosters discovery has

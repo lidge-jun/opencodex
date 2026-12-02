@@ -195,7 +195,7 @@ import { codexAccountSelectionForTurn, registerTurn, trackStreamLifetime, unregi
 import type { AdmissionLease } from "../../lib/admission";
 import { redactSecretString } from "../../lib/redact";
 import { resolveConnectTimeoutMs } from "../../stall-timeout";
-import { CompactResponseTooLargeError, readCompactResponseBytes } from "./compact-response-body";
+import { compactResponseTooLargeError, CompactResponseTooLargeError, readCompactResponseBytes } from "./compact-response-body";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { isRateLimitOrQuotaFailureMessage } from "../../lib/errors";
 import { isProxyError } from "../../lib/client-error-body";
@@ -245,7 +245,7 @@ import { recallComboForLane } from "./combo-session-recall";
 import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 
-export { COMPACT_RESPONSE_MAX_BYTES } from "./compact-response-body";
+export { COMPACT_RESPONSE_MAX_BYTES, compactResponseTooLargeError } from "./compact-response-body";
 
 const COMPACT_HANDOFF_ROUTE_TTL_MS = 24 * 60 * 60_000;
 const COMPACT_HANDOFF_ROUTE_MAX_ENTRIES = 2_048;
@@ -348,16 +348,6 @@ export interface HandleResponsesCompactOptions {
    * child then started over, so one compact could reach ten.
    */
   sendBudget?: RequestExecutionBudget;
-}
-
-export function compactResponseTooLargeError(): Response {
-  return new Response(JSON.stringify({
-    error: {
-      message: "Compact response exceeded 32 MiB",
-      type: "compact_response_too_large",
-      code: "compact_response_too_large",
-    },
-  }), { status: 502, headers: { "Content-Type": "application/json" } });
 }
 
 async function refreshNativeMainCompactContext(args: {

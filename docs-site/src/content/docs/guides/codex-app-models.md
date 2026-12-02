@@ -401,8 +401,10 @@ For native Codex Pool requests, Ultra Fast uses the existing account selection s
 among accounts whose authenticated model list offers Ultra Fast for the requested model.
 Accounts with a known exhausted usage window are excluded. Set `ultraFastAccountIds`
 in the Home configuration to restrict this pool further (for example, `["work-account"]`).
-An empty list disables Ultra Fast Pool dispatch. When no eligible account is available,
-the request fails before generation. Normal and Fast use the ordinary pool.
+Omit the list to allow any eligible account. An empty list disables Ultra Fast Pool dispatch.
+If a hand-edited list is malformed, OpenCodex treats it as empty and loads the other settings.
+If the stored main account cannot refresh its token, another eligible account can serve the turn.
+When no eligible account is available, the request fails before generation. Normal and Fast use the ordinary pool.
 
 For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers from the
 same exact persisted row; generated routed tiers are not treated as operator-supplied.

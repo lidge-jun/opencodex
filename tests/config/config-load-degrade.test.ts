@@ -129,6 +129,44 @@ test("config validation accepts the optional codex pool idle-window setting", ()
   if (!invalid.ok) expect(invalid.error).toContain("codexPool.startIdleWindows");
 });
 
+test("a malformed Ultra Fast account list disables only Ultra Fast Pool dispatch on load", () => {
+  const config = {
+    ...candidate(undefined),
+    port: 12345,
+    ultraFastTier: true,
+    apiKeys: [{ id: "preserved", name: "preserved", key: "fixture-key", createdAt: "2026-01-01" }],
+  };
+  for (const ultraFastAccountIds of ["pool-b", ["pool-b", ""], null]) {
+    const raw = { ...config, ultraFastAccountIds };
+    writeFileSync(getConfigPath(), JSON.stringify(raw));
+    expect(loadConfig()).toMatchObject({
+      port: config.port,
+      providers: { xai: { note: "keep me" } },
+      apiKeys: config.apiKeys,
+      ultraFastTier: true,
+      ultraFastAccountIds: [],
+    });
+    expect(validateConfigCandidate(raw)).toMatchObject({ ok: false, error: expect.stringContaining("ultraFastAccountIds") });
+  }
+  for (const ultraFastAccountIds of [undefined, [], ["pool-b"]]) {
+    const raw = { ...config, ultraFastAccountIds };
+    writeFileSync(getConfigPath(), JSON.stringify(raw));
+    expect(loadConfig().ultraFastAccountIds).toEqual(ultraFastAccountIds);
+    expect(validateConfigCandidate(raw).ok).toBe(true);
+  }
+});
+
+test("config set refuses a malformed Ultra Fast account list before saving", () => {
+  const bytes = JSON.stringify({ ...candidate(undefined), ultraFastAccountIds: ["pool-b"] });
+  writeFileSync(getConfigPath(), bytes);
+  const result = Bun.spawnSync([
+    process.execPath, "run", "src/cli/index.ts", "config", "set", "ultraFastAccountIds", '["pool-b",""]',
+  ], { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain("ultraFastAccountIds");
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(bytes);
+});
+
 test("load keeps a provider and valid labels when one hand edited label is invalid", () => {
   writeCandidate({
     "grok-4.6": "  Grok 4.6  ",
