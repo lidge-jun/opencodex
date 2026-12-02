@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 54.
+Declared capabilities: 55.
 
 ### `ocx models price`
 
@@ -302,6 +302,22 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the quota report. |
 
 - Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation.
+
+### `ocx provider daybreak-models`
+
+Usage: `ocx provider daybreak-models [--json]`
+
+List concrete models confirmed for Daybreak Blue by eligible Codex login accounts.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/providers/daybreak-models` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the confirmed model IDs as JSON. |
 
 ### `ocx provider presets`
 
