@@ -318,8 +318,8 @@ export function normalizeCodexUnsupportedModelDetail(value: string): string {
  * refusal.
  *
  * Extracted rather than string-compared so the caller can learn WHICH model was refused. The
- * route and the wire can legitimately disagree: `applyCodexAccountGatedWireNormalization`
- * rewrites `gpt-daybreak-blue-latest` to `gpt-5.6-sol` before dispatch, so upstream names the
+ * route and the wire can legitimately disagree: Daybreak Blue selects a concrete model from
+ * the authenticated account's roster before dispatch, so upstream can name the
  * model it was actually sent. Building the expected sentence from `route.modelId` alone made
  * that comparison fail for the one model that is still account-gated, which silently disabled
  * both the alternate-account retry and the same-account ladder built for exactly that case.

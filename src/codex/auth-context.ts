@@ -72,7 +72,7 @@ import {
   resolveCodexModelEntitlements,
 } from "./model-entitlements";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./catalog/native-models";
-import { daybreakEligibleAccounts } from "./daybreak-model-choice";
+import { daybreakAccountRanks } from "./daybreak-model-choice";
 import type { CodexCooldownSource, CodexQuotaScope } from "./routing";
 import { maskAccountId } from "../lib/privacy";
 import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
@@ -1373,9 +1373,10 @@ async function resolveCodexAuthContextUnannotated(
         nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
       })
       : undefined;
+    const daybreakRanks = entitlementSnapshot && options.daybreakSelection
+      ? daybreakAccountRanks(entitlementSnapshot, options.daybreakSelection.model) : undefined;
     const entitledAccountIds = entitlementSnapshot
-      ? options.daybreakSelection ? daybreakEligibleAccounts(entitlementSnapshot, options.daybreakSelection.model)
-        : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
+      ? daybreakRanks ? new Set(daybreakRanks.keys()) : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
       : undefined;
     const modelEligibleAccountIds = entitledAccountIds
       ? new Set([...entitledAccountIds].filter(candidate => !excludeAccountIds?.has(candidate)))
@@ -1414,6 +1415,7 @@ async function resolveCodexAuthContextUnannotated(
         : options.isMainAccountTokenLive,
       modelEligibleAccountIds,
       deniedModelAccountIds,
+      daybreakAccountRanks: options.daybreakSelection?.model === undefined ? daybreakRanks : undefined,
       requestOwnedMainCredential: requestScopedMainCredential,
       // Request-scoped and deliberately absent from `sharedStateSelectionOptions`: one
       // conversation's attachments say nothing about where unrelated threads should be served.

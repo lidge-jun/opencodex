@@ -4,7 +4,7 @@ import {
   CodexPoolAuthenticationError,
 } from "../../src/codex/auth-context";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/native-models";
-import { DAYBREAK_BLUE_ALIAS, CodexDaybreakSelectionError, daybreakBluePrograms, daybreakEligibleAccounts } from "../../src/codex/daybreak-model-choice";
+import { DAYBREAK_BLUE_ALIAS, CodexDaybreakSelectionError, daybreakBluePrograms, daybreakEligibleAccounts, sortCodexDaybreakModels } from "../../src/codex/daybreak-model-choice";
 import { modelGrantRefusalMessage, cachedCodexDaybreakModelOptions, resolveCredentialDaybreakModel, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
 import {
   codexModelAvailabilityErrorResponse,
@@ -29,6 +29,7 @@ describe("Codex model availability HTTP errors", () => {
     expect(modelGrantRefusalMessage(snapshot, "gpt-5.6-sol")).toContain("could not confirm");
   });
   test("a model pin and its Blue grant must belong to the same account", () => {
+    expect(sortCodexDaybreakModels(["gpt-6.2-sol-2026-05-02", "gpt-6.2-sol-2026-10-25"])[0]).toBe("gpt-6.2-sol-2026-10-25");
     const snapshot: CodexModelEntitlementSnapshot = {
       modelsByAccount: new Map(["a", "b", "no-alias"].map(id => [id,
         new Set([...(id === "no-alias" ? [] : [DAYBREAK_BLUE_ALIAS]), "gpt-6-sol", "gpt-6.2-sol"])])),
