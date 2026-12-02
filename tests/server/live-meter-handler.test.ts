@@ -174,6 +174,35 @@ describe("catalog context limit", () => {
     });
     expect(redirectKnownDest.status === 200 && redirectKnownDest.body.latest?.context.limitTokens).toBe(64_000);
 
+    // Missing routeDecision or mismatched selected model fails closed on requestedAlias.
+    expect(catalogLimitCandidates({ provider: "relay", model: "small", requestedAlias: "relay/large" })).toEqual(["relay/small"]);
+    const missingDecision = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({ provider: "relay", model: "small", requestedAlias: "relay/large" })],
+      contextLimit: limits,
+    });
+    expect(missingDecision.status === 200 && missingDecision.body.latest?.context.reason).toBe("limit_unknown");
+
+    const mismatchedModelDecision = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "relay", model: "small", requestedAlias: "relay/large",
+        routeDecision: { routeKind: "explicit-provider", requestedModel: "relay/large",
+          selected: { provider: "relay", model: "other-model", reason: "explicit-provider-namespace" }, candidates: [] },
+      })],
+      contextLimit: limits,
+    });
+    expect(mismatchedModelDecision.status === 200 && mismatchedModelDecision.body.latest?.context.reason).toBe("limit_unknown");
+
+    // Genuine model-alias matching the resolved destination still uses its catalog alias window.
+    const legitimateAlias = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "relay", model: "claude-sonnet-4-6", requestedAlias: "relay/large",
+        routeDecision: { routeKind: "explicit-provider", requestedModel: "relay/large",
+          selected: { provider: "relay", model: "claude-sonnet-4-6", reason: "model-alias" }, candidates: [] },
+      })],
+      contextLimit: limits,
+    });
+    expect(legitimateAlias.status === 200 && legitimateAlias.body.latest?.context.limitTokens).toBe(200_000);
+
     // Secondary Codex account uses canonical provider "openai", while a custom routed provider named "openai-work" stays distinct.
     const secondaryAccount = buildLiveMeter(new URLSearchParams(), {
       entries: () => [row({ provider: "openai-work", canonicalProvider: "openai", model: "gpt-5.5" })],

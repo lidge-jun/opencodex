@@ -65,19 +65,21 @@ const isNativeCatalogProvider = (provider?: string): boolean =>
 const ALIAS_COMPATIBLE_REASONS = new Set([
   "model-alias",
   "explicit-provider-namespace",
-  "default-provider",
-  "native-family",
-  "account-namespace",
 ]);
 
 function aliasCandidatesForRoute(
   provider: string | undefined,
+  model: string | undefined,
   alias: string | undefined,
-  routeReason: string | undefined,
+  routeDecision: RequestLogEntry["routeDecision"],
 ): string[] {
   if (!alias) return [];
-  if (routeReason && !ALIAS_COMPATIBLE_REASONS.has(routeReason)) return [];
+  const selected = routeDecision?.selected;
+  if (!selected || !ALIAS_COMPATIBLE_REASONS.has(selected.reason)) return [];
+  if (selected.provider && provider && selected.provider !== provider) return [];
+  if (selected.model && model && selected.model !== model) return [];
   if (isNativeCatalogProvider(provider)) {
+    if (selected.reason !== "model-alias") return [];
     return alias.includes("/") && !alias.startsWith(`${provider}/`) ? [] : [alias];
   }
   if (alias.includes("/") && (!provider || !alias.startsWith(`${provider}/`))) return [];
@@ -92,12 +94,12 @@ function candidatesForRoute(
   provider: string | undefined,
   model: string | undefined,
   alias?: string,
-  routeReason?: string,
+  routeDecision?: RequestLogEntry["routeDecision"],
 ): string[] {
   const out: string[] = [];
   if (isNativeCatalogProvider(provider)) {
     if (model) out.push(model);
-    out.push(...aliasCandidatesForRoute(provider, alias, routeReason));
+    out.push(...aliasCandidatesForRoute(provider, model, alias, routeDecision));
     return out;
   }
   if (model && provider) {
@@ -108,7 +110,7 @@ function candidatesForRoute(
       if (model.includes("/")) out.push(`${provider}/${model}`);
     }
   }
-  out.push(...aliasCandidatesForRoute(provider, alias, routeReason));
+  out.push(...aliasCandidatesForRoute(provider, model, alias, routeDecision));
   return out;
 }
 
@@ -147,7 +149,7 @@ export function catalogLimitCandidates(
         )
         : []),
     ]
-    : candidatesForRoute(canonicalProviderOf(entry), entry.model, entry.requestedAlias, entry.routeDecision?.selected.reason);
+    : candidatesForRoute(canonicalProviderOf(entry), entry.model, entry.requestedAlias, entry.routeDecision);
   return dedupeCandidates(raw);
 }
 
