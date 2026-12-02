@@ -3358,6 +3358,7 @@ export const ko: Record<TKey, string> = {
   "pws.daybreakModel": "Daybreak Blue 모델",
   "pws.daybreakModelAuto": "자동 (최신 호환 모델)",
   "pws.daybreakModelNoOptions": "수동으로 선택할 수 있는 모델이 확인되지 않았습니다. 자동 선택은 사용할 수 있습니다.",
+  "pws.daybreakModelLookupFailed": "Daybreak Blue 지원 모델을 조회하지 못했습니다. 자동 선택은 계속 사용할 수 있습니다.",
   "pws.daybreakModelUnavailable": "{model} (사용 불가)",
   "pws.daybreakModelHint": "Daybreak Blue 권한이 확인된 모델만 표시합니다. 자동으로 설정하면 요청을 처리하는 계정에서 사용 가능한 최신 호환 모델을 선택합니다.",
   "pws.discardSettings": "되돌리기",

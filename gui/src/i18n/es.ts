@@ -2121,6 +2121,7 @@ export const es = {
   "pws.daybreakModel": "Modelo de Daybreak Blue",
   "pws.daybreakModelAuto": "Automático (último modelo compatible)",
   "pws.daybreakModelNoOptions": "No hay modelos confirmados para la selección manual. La selección automática sigue disponible.",
+  "pws.daybreakModelLookupFailed": "No se pudo comprobar qué modelos admiten Daybreak Blue. Puedes seguir eligiendo la opción automática.",
   "pws.daybreakModelUnavailable": "{model} (no disponible)",
   "pws.daybreakModelHint": "La lista muestra los modelos con acceso confirmado a Daybreak Blue. El modo automático elige el modelo compatible más reciente para la cuenta que procesa cada solicitud.",
   "pws.discardSettings": "Descartar cambios",

@@ -337,7 +337,8 @@ function ProviderSettingsForm({
   const openAiState = item.name === "openai" ? openAiAccountProviderState(item) : "invalid";
   const isCanonicalOpenAi = openAiState === "ready" || openAiState === "disabled";
   const showDaybreak = isCanonicalOpenAi && item.supportsCodexDaybreakModelSelection === true;
-  const daybreakOptions = useDaybreakModelOptions(apiBase ?? "", accountMode, showDaybreak);
+  const { models: daybreakOptions, failed: daybreakLookupFailed, retry: retryDaybreakLookup } =
+    useDaybreakModelOptions(apiBase ?? "", accountMode, showDaybreak);
   // Lock plain baseUrl for presets while loading or when there is no picker.
   // On fetch error, keep it editable so allowBaseUrlOverride providers are not trapped.
   const plainBaseUrlLocked = isPreset && choicesStatus !== "error";
@@ -348,7 +349,9 @@ function ProviderSettingsForm({
     if (conflict) { setMsg({ ok: false, text: t("pws.draftConflictResolveFirst") }); return false; }
     if (isCanonicalOpenAi && codexDaybreakModel && codexDaybreakModel !== baseline.codexDaybreakModel
         && !daybreakOptions?.includes(codexDaybreakModel)) {
-      setMsg({ ok: false, text: t("pws.daybreakModelUnavailable", { model: codexDaybreakModel }) });
+      const message = daybreakOptions ? t("pws.daybreakModelUnavailable", { model: codexDaybreakModel })
+        : t(daybreakLookupFailed ? "pws.daybreakModelLookupFailed" : "common.loading");
+      setMsg({ ok: false, text: message });
       return false;
     }
     const saveTarget = targetKey;
@@ -644,8 +647,15 @@ function ProviderSettingsForm({
                   ? t("pws.daybreakModelUnavailable", { model: codexDaybreakModel }) : codexDaybreakModel, disabled: true }]
                 : []),
             ]} />
-          <span className="pwi-settings-hint">{!daybreakOptions ? t("common.loading")
-            : t(daybreakOptions.length ? "pws.daybreakModelHint" : "pws.daybreakModelNoOptions")}</span>
+          {daybreakLookupFailed ? (
+            <div className="pwi-settings-hint">
+              <span role="status">{t("pws.daybreakModelLookupFailed")}</span>{" "}
+              <button type="button" className="btn btn-sm" onClick={retryDaybreakLookup}>{t("common.retry")}</button>
+            </div>
+          ) : (
+            <span className="pwi-settings-hint">{!daybreakOptions ? t("common.loading")
+              : t(daybreakOptions.length ? "pws.daybreakModelHint" : "pws.daybreakModelNoOptions")}</span>
+          )}
         </div>
       )}
       {isCanonicalOpenAi && (

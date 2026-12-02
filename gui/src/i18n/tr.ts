@@ -2123,6 +2123,7 @@ export const tr: Record<TKey, string> = {
   "pws.daybreakModel": "Daybreak Blue modeli",
   "pws.daybreakModelAuto": "Otomatik (en yeni uyumlu model)",
   "pws.daybreakModelNoOptions": "El ile seçim için doğrulanmış model yok. Otomatik seçim kullanılabilir.",
+  "pws.daybreakModelLookupFailed": "Daybreak Blue destekleyen modeller doğrulanamadı. Otomatik seçim hâlâ kullanılabilir.",
   "pws.daybreakModelUnavailable": "{model} (kullanılamıyor)",
   "pws.daybreakModelHint": "Listede Daybreak Blue erişimi doğrulanmış modeller yer alır. Otomatik seçim, isteği işleyen hesapla uyumlu en yeni modeli kullanır.",
   "pws.discardSettings": "Vazgeç",

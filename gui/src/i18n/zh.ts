@@ -3331,6 +3331,7 @@ export const zh: Record<TKey, string> = {
   "pws.daybreakModel": "Daybreak Blue 模型",
   "pws.daybreakModelAuto": "自动（最新兼容模型）",
   "pws.daybreakModelNoOptions": "尚未确认可手动选择的模型。仍可使用自动选择。",
+  "pws.daybreakModelLookupFailed": "无法查询哪些模型支持 Daybreak Blue。仍可使用自动选择。",
   "pws.daybreakModelUnavailable": "{model}（不可用）",
   "pws.daybreakModelHint": "列表显示已确认具有 Daybreak Blue 权限的模型。自动模式会为处理本次请求的账号选择最新的兼容模型。",
   "pws.discardSettings": "放弃",
