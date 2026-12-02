@@ -79,6 +79,7 @@ import {
   codexCliInspectionLookupSeeds,
   carriesCodexCliUpdateInspectionContext,
   isCodexCliUpdateInspectionArgv,
+  NODE_LAUNCH_CONTEXT_MAX_CHARS,
 } from "../src/update/codex-cli-update-launch-policy.mjs";
 import {
   freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob,
@@ -1594,10 +1595,16 @@ function createNodeLaunchContext() {
   // against the context budget below before any optional lookup seed does.
   const preBunTransportEnv = captureCodexCliTransportEnv(process.env);
   const launchProof = randomBytes(32).toString("base64url");
-  const serializeContext = lookupSeeds => JSON.stringify({
+  // Every variable name the Bun child inherits from a real parent. Bun then adds the
+  // project's dotenv values; `src/cli/claude.ts` drops names missing from this list
+  // before starting Claude Code, so a repo's `.env` reaches opencodex config
+  // interpolation but never the agent. Names only: values stay out of the context.
+  const preBunEnvNames = Object.keys(process.env);
+  const serializeContext = (lookupSeeds, envNames) => JSON.stringify({
     version: 1,
     proof: launchProof,
     anthropicEnvSlots: preBunAnthropicSlots,
+    envNames,
     // Running this shim under Bun can already have loaded project dotenv.
     managedRelease: process.versions.bun === undefined && process.env.OCX_MANAGED_RELEASE === "1",
     codexCliInspectionEnv: codexCliUpdateInspectionContext ? {
@@ -1627,6 +1634,10 @@ function createNodeLaunchContext() {
   if (lookupSeeds.home !== preBunHome || lookupSeeds.nodePath !== preBunNodePath) {
     launchContext = serializeContext(lookupSeeds);
   }
+  // The name list is optional too. An environment too large to list keeps today's
+  // behaviour (project dotenv reaches Claude Code) rather than losing the whole context.
+  const withEnvNames = serializeContext(lookupSeeds, preBunEnvNames);
+  if (withEnvNames.length <= NODE_LAUNCH_CONTEXT_MAX_CHARS) launchContext = withEnvNames;
   // The inspection snapshot above already carries PATH, PATHEXT, manager roots and proxy/CA settings as
   // proof-bound values, and `inspectCodexCliInstall` reads them from that snapshot rather than
   // from the live environment. Inheriting them again would spend the 32,767-character Windows
