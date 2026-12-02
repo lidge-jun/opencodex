@@ -47,7 +47,16 @@ async function setup(watch?: ViteDevServer['config']['server']['watch']) {
   })
   const get = async () => (await server.transformRequest('/src/styles.css'))?.code ?? ''
   expect(await get()).toContain('--refresh-probe: red')
-  return { server, get, imported, src }
+  return { server, get, imported, src, raw: isolateRaw(server.watcher) }
+}
+
+// The real replacement also fires native raw events, which would let a broken replay path pass.
+function isolateRaw(watcher: ViteDevServer['watcher']) {
+  const emit = watcher.emit
+  watcher.emit = function (event, ...args) {
+    return event === 'raw' ? false : emit.call(this, event, ...args)
+  }
+  return (...args: unknown[]) => emit.call(watcher, 'raw', ...args)
 }
 
 async function atomicReplace(file: string, color: string) {
@@ -56,8 +65,8 @@ async function atomicReplace(file: string, color: string) {
   await rename(temp, file)
 }
 
-function replayDirectoryEvent(server: ViteDevServer, path: string) {
-  server.watcher.emit('raw', 'rename', basename(path), { watchedPath: dirname(path) })
+function replayDirectoryEvent(raw: ReturnType<typeof isolateRaw>, path: string) {
+  raw('rename', basename(path), { watchedPath: dirname(path) })
 }
 
 async function waitForCss(get: () => Promise<string>, color: string) {
@@ -73,42 +82,42 @@ async function waitForCss(get: () => Promise<string>, color: string) {
 
 describe('Vite imported CSS atomic saves', () => {
   test.each(['fs.watch', 'FSEvents'])('refreshes a loaded importer after a dropped %s notification', async backend => {
-    const { server, get, imported } = await setup()
+    const { server, get, imported, raw } = await setup()
     // Deterministic loss of the high-level watcher event. Still drive the real Vite config,
     // CSS plugin, transform cache, and a real replacement on disk.
     server.watcher.unwatch(imported)
     await atomicReplace(imported, 'blue')
     expect(await get()).toContain('--refresh-probe: red')
-    if (backend === 'fs.watch') replayDirectoryEvent(server, imported)
-    else server.watcher.emit('raw', 'moved', imported, { event: 'moved', type: 'file' })
+    if (backend === 'fs.watch') replayDirectoryEvent(raw, imported)
+    else raw('moved', imported, { event: 'moved', type: 'file' })
     await waitForCss(get, 'blue')
   })
 
   test('does not double-send native updates or replay paths outside the loaded dashboard CSS', async () => {
-    const { server, get, imported, src } = await setup()
+    const { server, get, imported, src, raw } = await setup()
     const changes: string[] = []
     server.watcher.on('change', (path: string) => changes.push(path))
     server.watcher.unwatch(imported)
 
     await atomicReplace(imported, 'blue')
     server.watcher.emit('change', imported)
-    replayDirectoryEvent(server, imported)
+    replayDirectoryEvent(raw, imported)
     await waitForCss(get, 'blue')
 
-    replayDirectoryEvent(server, join(src, 'unloaded.css'))
-    replayDirectoryEvent(server, join(dirname(src), 'outside.css'))
-    server.watcher.emit('raw', 'rename', imported, { watchedPath: src })
+    replayDirectoryEvent(raw, join(src, 'unloaded.css'))
+    replayDirectoryEvent(raw, join(dirname(src), 'outside.css'))
+    raw('rename', imported, { watchedPath: src })
     await delay(SETTLED_MS)
     expect(changes).toEqual([imported])
 
     await rm(imported)
-    replayDirectoryEvent(server, imported)
+    replayDirectoryEvent(raw, imported)
     await delay(SETTLED_MS)
     expect(changes).toEqual([imported])
   })
 
   test('gives the latest rename its own settle window before a normal change', async () => {
-    const { server, get, imported } = await setup()
+    const { server, get, imported, raw } = await setup()
     const changes: string[] = []
     server.watcher.on('change', (path: string) => changes.push(path))
     server.watcher.unwatch(imported)
@@ -116,10 +125,10 @@ describe('Vite imported CSS atomic saves', () => {
     await atomicReplace(imported, 'blue')
     // Filesystem work between the renames must not use up the first settle window.
     jest.useFakeTimers()
-    replayDirectoryEvent(server, imported)
+    replayDirectoryEvent(raw, imported)
     jest.advanceTimersByTime(SETTLE_MS * 0.6)
     await atomicReplace(imported, 'green')
-    replayDirectoryEvent(server, imported)
+    replayDirectoryEvent(raw, imported)
     jest.advanceTimersByTime(SETTLE_MS * 0.6)
     expect(changes).toEqual([])
     server.watcher.emit('change', imported)
@@ -135,12 +144,12 @@ describe('Vite imported CSS atomic saves', () => {
     ['custom atomic window', { atomic: 500 }],
     ['custom write stabilization', { awaitWriteFinish: { stabilityThreshold: 500 } }],
   ] satisfies [string, ViteDevServer['config']['server']['watch']][])('does not replay with %s', async (_name, watch) => {
-    const { server, imported } = await setup(watch)
+    const { server, imported, raw } = await setup(watch)
     const changes: string[] = []
     server.watcher.on('change', (path: string) => changes.push(path))
     if (watch !== null) server.watcher.unwatch(imported)
     await atomicReplace(imported, 'blue')
-    replayDirectoryEvent(server, imported)
+    replayDirectoryEvent(raw, imported)
     await delay(SETTLED_MS)
     expect(changes).toEqual([])
   })
@@ -160,16 +169,17 @@ describe('Vite imported CSS atomic saves', () => {
     expect(oldWatcher.listenerCount('raw')).toBe(0)
     expect(await get()).toContain('--refresh-probe: red')
 
+    const rawAfterRestart = isolateRaw(server.watcher)
     server.watcher.unwatch(imported)
     await atomicReplace(imported, 'blue')
     expect(await get()).toContain('--refresh-probe: red')
-    replayDirectoryEvent(server, imported)
+    replayDirectoryEvent(rawAfterRestart, imported)
     await waitForCss(get, 'blue')
     expect(oldChanges).toEqual([])
   })
 
   test('refreshes a nested imported CSS file from a recursive fs.watch relative path', async () => {
-    const { server, get, src } = await setup()
+    const { server, get, src, raw } = await setup()
     const nestedDir = join(src, 'nested')
     await mkdir(nestedDir)
     const nested = normalizePath(join(nestedDir, 'theme.css'))
@@ -181,12 +191,12 @@ describe('Vite imported CSS atomic saves', () => {
     server.watcher.unwatch(nested)
     await atomicReplace(nested, 'blue')
     expect(await get()).toContain('--refresh-probe: green')
-    server.watcher.emit('raw', 'rename', 'nested/theme.css', { watchedPath: src })
+    raw('rename', 'nested/theme.css', { watchedPath: src })
     await waitForCss(get, 'blue')
   })
 
   test('clears pending fallback and raw-event listeners when Vite closes', async () => {
-    const { server, imported } = await setup()
+    const { server, imported, raw } = await setup()
     const changes: string[] = []
     // Instrument emission rather than a listener, since Chokidar itself detaches every listener.
     const emit = server.watcher.emit
@@ -196,7 +206,7 @@ describe('Vite imported CSS atomic saves', () => {
     }
     server.watcher.unwatch(imported)
     await atomicReplace(imported, 'blue')
-    replayDirectoryEvent(server, imported)
+    replayDirectoryEvent(raw, imported)
     await server.close()
     vite = undefined
     await delay(SETTLED_MS)
