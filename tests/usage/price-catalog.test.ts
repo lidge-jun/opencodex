@@ -1,16 +1,18 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { settleBackgroundWork } from "../../src/lib/background-work";
 import {
   lookupCatalogPrice,
   PRICE_CATALOG_TTL_MS,
   priceCatalogKey,
   refreshPriceCatalogs,
   resetPriceCatalogForTests,
+  resolveCatalogPrice,
   setPriceCatalogFetchForTests,
 } from "../../src/usage/price-catalog";
 import { priceCatalogVersion } from "../../src/usage/price-catalog-version";
-import { feedFetch, installCatalogSandbox, MODELS_DEV_URL, modelsDevFeed, OPENROUTER_URL } from "../helpers/price-catalog-fixtures";
+import { feedFetch, installCatalogSandbox, MODELS_DEV_URL, modelsDevFeed, nextTick, OPENROUTER_URL } from "../helpers/price-catalog-fixtures";
 
 const sandbox = installCatalogSandbox();
 const cacheFile = () => join(sandbox.dir, "price-catalog-cache.json");
@@ -243,5 +245,48 @@ describe("price catalog cache", () => {
     const hit = lookupCatalogPrice("good");
     expect(hit?.fetchedAt).toBe(fetchedAt);
     expect(() => new Date(hit!.fetchedAt).toISOString()).not.toThrow();
+  });
+
+  test("miss-driven merge on a full MAX_ROWS snapshot evicts an old row and survives reload", async () => {
+    const models: Record<string, { cost: { input: number; output: number } }> = {};
+    for (let i = 0; i < 20_000; i++) models[`seed-${i}`] = { cost: { input: 1, output: 2 } };
+    sandbox.feeds.serve(MODELS_DEV_URL, { deepseek: { models } });
+    await refreshPriceCatalogs();
+    expect(lookupCatalogPrice("seed-0")?.cost4.input).toBe(1);
+
+    sandbox.feeds.serve(MODELS_DEV_URL, {
+      deepseek: { models: { "late-overflow-1": { cost: { input: 7, output: 9 } } } },
+    });
+    expect(resolveCatalogPrice("late-overflow-1")).toBeNull();
+    await nextTick();
+    await settleBackgroundWork();
+
+    expect(lookupCatalogPrice("late-overflow-1")?.cost4).toMatchObject({ input: 7, output: 9 });
+    expect(lookupCatalogPrice("seed-0")).toBeNull();
+    resetPriceCatalogForTests();
+    setPriceCatalogFetchForTests(sandbox.feeds.fetch);
+    expect(lookupCatalogPrice("late-overflow-1")?.cost4).toMatchObject({ input: 7, output: 9 });
+  });
+
+  test("concurrent forced refreshes waiting on a partial flight coalesce into one replacement full fetch", async () => {
+    await refreshPriceCatalogs();
+    const partialCallsBefore = sandbox.feeds.callsTo(MODELS_DEV_URL);
+    sandbox.feeds.serve(MODELS_DEV_URL, {
+      deepseek: { models: { "late-flight-1": { cost: { input: 3, output: 4 } } } },
+    });
+    const releasePartial = sandbox.feeds.hold();
+    expect(resolveCatalogPrice("late-flight-1")).toBeNull();
+    await nextTick();
+
+    const forced1 = refreshPriceCatalogs({ force: true });
+    const forced2 = refreshPriceCatalogs({ force: true });
+    await Promise.resolve();
+    releasePartial();
+    const [r1, r2] = await Promise.all([forced1, forced2]);
+    await settleBackgroundWork();
+
+    expect(r1["models-dev"].ok).toBe(true);
+    expect(r2["models-dev"].ok).toBe(true);
+    expect(sandbox.feeds.callsTo(MODELS_DEV_URL) - partialCallsBefore).toBe(2);
   });
 });

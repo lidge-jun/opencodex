@@ -326,16 +326,29 @@ type Mode = { full: true; force?: boolean } | { full: false; keys: ReadonlySet<s
 function mergeKeys(s: State, def: SourceDef, parsed: ReadonlyMap<string, Row>, keys: ReadonlySet<string>, at: number): boolean {
   const before = s.snapshots.get(def.id);
   const next = new Map(before?.prices ?? []);
-  let added = 0;
+  const additions = new Map<string, Row>();
   for (const key of keys) {
     const { vendor: claimedVendor, bare } = splitVendorKey(key);
     const row = parsed.get(bare);
-    if (row && (!claimedVendor || normalizeVendor(row.vendor) === normalizeVendor(claimedVendor)) && !next.has(bare)) {
-      next.set(bare, { ...row, fetchedAt: at });
-      added++;
+    if (row && (!claimedVendor || normalizeVendor(row.vendor) === normalizeVendor(claimedVendor)) && !next.has(bare) && !additions.has(bare)) {
+      additions.set(bare, { ...row, fetchedAt: at });
     }
   }
-  if (!added) return false;
+  if (!additions.size) return false;
+  // Evict oldest unrequested entries so merged rows stay within MAX_ROWS and survive loadFile().
+  const overflow = Math.max(0, next.size + additions.size - MAX_ROWS);
+  if (overflow > 0) {
+    let evicted = 0;
+    for (const existingKey of next.keys()) {
+      if (evicted >= overflow) break;
+      next.delete(existingKey);
+      evicted++;
+    }
+  }
+  for (const [bare, row] of additions) {
+    if (next.size >= MAX_ROWS) break;
+    next.set(bare, row);
+  }
   // No snapshot yet: fetchedAt 0 keeps the source due for its full daily refresh.
   s.snapshots.set(def.id, { fetchedAt: before?.fetchedAt ?? 0, prices: next });
   bumpPriceCatalogVersion();
@@ -343,8 +356,9 @@ function mergeKeys(s: State, def: SourceDef, parsed: ReadonlyMap<string, Row>, k
 }
 
 async function refreshSource(dir: string, s: State, def: SourceDef, mode: Mode): Promise<CatalogSourceStatus> {
-  const flight = s.inFlight.get(def.id);
-  if (flight) {
+  while (true) {
+    const flight = s.inFlight.get(def.id);
+    if (!flight) break;
     const joined = await flight.promise;
     if (flight.full) return joined;
     if (!mode.full) {

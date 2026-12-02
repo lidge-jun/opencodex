@@ -265,6 +265,19 @@ function targetReasoningMatchesStaleSeed(row: Record<string, unknown>, rename: M
   return !!reasoning && !!efforts && sameStringArray(efforts[rename.to], reasoning.fromEfforts);
 }
 
+function clearReasoningProbeFlag(row: Record<string, unknown>, modelId: string): void {
+  const probes = row.modelCapabilityProbes;
+  if (!probes || typeof probes !== "object" || Array.isArray(probes)) return;
+  const record = probes as Record<string, unknown>;
+  const entry = record[modelId];
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+  const kept: Record<string, unknown> = { ...entry as Record<string, unknown> };
+  delete kept.reasoningEfforts;
+  if (kept.inputModalities === true) record[modelId] = kept;
+  else delete record[modelId];
+  if (Object.keys(record).length === 0) delete row.modelCapabilityProbes;
+}
+
 /** Refresh only exact defaults emitted by the previous registry; preserve user overrides. */
 function refreshTargetSeed(
   row: Record<string, unknown>, rename: ModelRename, savedBefore: { window: boolean; efforts: boolean },
@@ -285,6 +298,7 @@ function refreshTargetSeed(
   const efforts = row.modelReasoningEfforts as Record<string, unknown> | undefined;
   if (!reasoning || !efforts || !sameStringArray(efforts[rename.to], reasoning.fromEfforts)) return changed;
   efforts[rename.to] = [...reasoning.toEfforts];
+  clearReasoningProbeFlag(row, rename.to);
 
   const defaults = (row.modelDefaultReasoningEfforts ??= {}) as Record<string, unknown>;
   if (!(rename.to in defaults)) defaults[rename.to] = reasoning.defaultEffort;

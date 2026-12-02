@@ -902,7 +902,7 @@ Request body:
 - OAuth, forward-auth, disabled, and unsupported-adapter providers answer
   `{ "applicable": false, "reason": ..., "sent": false }` without sending.
 
-When sent, the response is `{ applicable: true, sent: true, metered, provider, model, baseline, image?, reasoning?, applied? }`:
+When the probe runs, the response is `{ applicable: true, sent: true, metered, provider, model, baseline, image?, reasoning?, applied? }` (`sent: true` means the probe handler proceeded past the applicability and confirmation gates, not that an outbound request necessarily reached the provider — missing or changed credentials or a refused destination stop dispatch before send):
 
 - `baseline.status` reports the plain prompt. Unless it is `accepted`, no variant is sent and every
   check is `inconclusive`, so an unrelated 400 (an unknown model, say) is never read as "this model

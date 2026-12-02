@@ -183,6 +183,37 @@ describe("registry model rename migration (#1610)", () => {
     expect(migrated.modelCapabilityProbes).toBeUndefined();
   });
 
+  test("seed refresh clears only the reasoning probe flag when replacing the ladder", () => {
+    const AT = "2026-11-01T00:00:00.000Z";
+    const transferred = { defaultProvider: "moonshot", providers: { moonshot: {
+      adapter: "openai-chat", baseUrl: "https://api.moonshot.ai/v1", defaultModel: "kimi-k2.5",
+      models: ["kimi-k2.5"], modelReasoningEfforts: { "kimi-k2.5": [] },
+      modelCapabilityProbes: { "kimi-k2.5": { probedAt: AT, inputModalities: true, reasoningEfforts: true } },
+    } } } as unknown as OcxConfig;
+    const transferredRow = projectModelRenames(transferred).config.providers.moonshot!;
+    expect(transferredRow.modelReasoningEfforts?.["kimi-k3.1-pro"]).toEqual(["low", "high", "max"]);
+    expect(transferredRow.modelCapabilityProbes).toEqual({ "kimi-k3.1-pro": { probedAt: AT, inputModalities: true } });
+
+    const targetOwned = { providers: { kimi: {
+      adapter: "openai-chat", baseUrl: "https://api.kimi.com/coding/v1", authMode: "oauth",
+      defaultModel: "kimi-k2.7-code", models: ["kimi-k2.7-code", "kimi-for-coding"],
+      modelReasoningEfforts: { "kimi-for-coding": [] },
+      modelCapabilityProbes: { "kimi-for-coding": { probedAt: AT, reasoningEfforts: true } },
+    } } } as unknown as OcxConfig;
+    const targetRow = projectModelRenames(targetOwned, MODEL_RENAMES).config.providers.kimi!;
+    expect(targetRow.modelReasoningEfforts?.["kimi-for-coding"]).toEqual(["low", "high", "max"]);
+    expect(targetRow.modelCapabilityProbes).toBeUndefined();
+
+    const preserved = { defaultProvider: "moonshot", providers: { moonshot: {
+      adapter: "openai-chat", baseUrl: "https://api.moonshot.ai/v1", defaultModel: "kimi-k2.5",
+      models: ["kimi-k2.5"], modelReasoningEfforts: { "kimi-k2.5": ["low"] },
+      modelCapabilityProbes: { "kimi-k2.5": { probedAt: AT, reasoningEfforts: true } },
+    } } } as unknown as OcxConfig;
+    const preservedRow = projectModelRenames(preserved).config.providers.moonshot!;
+    expect(preservedRow.modelReasoningEfforts?.["kimi-k3.1-pro"]).toEqual(["low"]);
+    expect(preservedRow.modelCapabilityProbes).toEqual({ "kimi-k3.1-pro": { probedAt: AT, reasoningEfforts: true } });
+  });
+
   test("does nothing when the provider is not configured", () => {
     const empty = { providers: {} } as unknown as OcxConfig;
     expect(projectModelRenames(empty, [RENAME]).changed).toBe(false);

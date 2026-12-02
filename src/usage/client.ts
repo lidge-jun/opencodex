@@ -51,15 +51,20 @@ export function classifyUsageClient(headers: Headers): UsageClient {
 const CLIENT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 /** An unbroken letters-and-digits run this long, with at least one of each, reads as a key, not a word. */
 const KEY_LIKE_RUN_RE = /(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}/;
+/** Google API keys (`AIza` + 35 chars) can carry `-`/`_` separators that split alphanumeric runs below 16 chars. */
+const GOOGLE_API_KEY_RE = /aiza[a-z0-9_-]{35}/i;
 
 /**
  * A product name is a short word chain such as `curl`, `python-requests` or `multica-agent-sdk`.
- * A token the shared secret redactor would mask (`sk-…`, `ghp_…`), or one carrying a long mixed
- * letters-and-digits run, is credential-shaped: a caller can put a key in `originator`, and the
- * name is persisted in request logs and usage rows, so such a token is never a name.
+ * A token the shared secret redactor would mask (`sk-…`, `ghp_…`), a Google API-key shape, or one
+ * carrying a long mixed letters-and-digits run, is credential-shaped: a caller can put a key in
+ * `originator`, and the name is persisted in request logs and usage rows, so such a token is never a name.
  */
 function isProductName(token: string): boolean {
-  return CLIENT_NAME_RE.test(token) && !KEY_LIKE_RUN_RE.test(token) && redactSecretString(token) === token;
+  return CLIENT_NAME_RE.test(token)
+    && !KEY_LIKE_RUN_RE.test(token)
+    && !GOOGLE_API_KEY_RE.test(token)
+    && redactSecretString(token) === token;
 }
 
 /**

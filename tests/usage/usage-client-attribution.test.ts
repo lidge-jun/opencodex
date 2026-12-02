@@ -50,10 +50,15 @@ describe("usage client attribution", () => {
 
   test("a credential-shaped header token is never kept as a client name", () => {
     const named = (headers: Record<string, string>) => usageClientName(new Headers(headers));
+    const separatorGoogleKey = "AIza" + "SyB-12345_abcd-12345_abcd-12345_abc";
     expect(named({ originator: "sk-proj-example-secret", "user-agent": "mystery/1" })).toBeUndefined();
     expect(named({ originator: "ghp_" + "abcdefghijklmnopqrstuvwxyz012345" })).toBeUndefined();
+    expect(named({ originator: separatorGoogleKey, "user-agent": "curl/8" })).toBeUndefined();
+    expect(named({ originator: separatorGoogleKey.toLowerCase() })).toBeUndefined();
     expect(named({ "user-agent": "a1b2c3d4e5f6a7b8c9d0/1.0" })).toBeUndefined();
     expect(usageClientLogContext(new Headers({ originator: "sk-proj-example-secret" }))).toEqual({ client: "unknown" });
+    expect(usageClientLogContext(new Headers({ originator: separatorGoogleKey }))).toEqual({ client: "unknown" });
+    expect(named({ "user-agent": "curl/8.7.1" })).toBe("curl");
     expect(named({ "user-agent": "python-requests/2.32" })).toBe("python-requests");
     expect(named({ "user-agent": "node-fetch-v3/3.3.2" })).toBe("node-fetch-v3");
   });

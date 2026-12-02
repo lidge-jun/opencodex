@@ -521,6 +521,14 @@ export async function listManagementModelRows(
       ? effectiveModelDefaultReasoningEffort(config, m.provider, m.id, m.defaultReasoningEffort, reasoningEfforts)
       : undefined;
     const inputModalitiesDeclared = routed ? declaredModelInputModalities(config, m.provider, m.id) : undefined;
+    const savedProvider = routed ? config.providers[m.provider] : undefined;
+    const savedInputModalities = savedProvider
+      ? (savedProvider.modelCapabilities?.[m.id]?.inputModalities
+        ?? modelRecordValue(savedProvider.modelInputModalities, m.id))
+      : undefined;
+    const inputModalitiesManual = Array.isArray(savedInputModalities) && savedInputModalities.length > 0
+      ? savedInputModalities
+      : undefined;
     const contextWindowDeclared = routed ? config.providers[m.provider]?.modelContextWindows?.[m.id] : undefined;
     const reasoningOverridden = routed ? reasoningOverrideFor(config, m.provider, m.id, catalogLadders) : undefined;
     return {
@@ -537,7 +545,7 @@ export async function listManagementModelRows(
       ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
       ...(defaultReasoningEffort !== undefined ? { defaultReasoningEffort } : {}),
       ...(routed ? { reasoningOverridden } : {}),
-      ...(routed ? capabilitySources(m, { contextWindowDeclared, inputModalitiesDeclared, reasoningOverridden, reasoningEfforts }) : {}),
+      ...(routed ? capabilitySources(m, { contextWindowDeclared, inputModalitiesDeclared: inputModalitiesManual, reasoningOverridden, reasoningEfforts }) : {}),
       ...(inputModalitiesDeclared !== undefined ? { inputModalitiesDeclared } : {}),
       ...(contextWindowDeclared !== undefined ? { contextWindowDeclared } : {}),
       // The authoritative export default is the GATHERED row's own declared default — never

@@ -566,7 +566,7 @@ Cuerpo de la solicitud:
 - Un proveedor que se autentica con una clave de API y apunta a un destino no local es **medido**. Sin `confirmMetered: true` no se envía nada y la respuesta es `{ "applicable": true, "sent": false, "requiresConfirmation": true, "metered": true, "plannedRequests": n }`.
 - Los proveedores OAuth, con autenticación reenviada, deshabilitados o con adaptador no compatible responden `{ "applicable": false, "reason": ..., "sent": false }` sin enviar nada.
 
-Cuando se envía, la respuesta es `{ applicable: true, sent: true, metered, provider, model, baseline, image?, reasoning?, applied? }`:
+Cuando se ejecuta la sonda, la respuesta es `{ applicable: true, sent: true, metered, provider, model, baseline, image?, reasoning?, applied? }` (`sent: true` indica que el controlador de la sonda superó las comprobaciones de aplicabilidad y confirmación, no que una solicitud saliente haya llegado necesariamente al proveedor: la falta o el cambio de credenciales, o un destino rechazado, detienen el envío antes de despacharlo):
 
 - `baseline.status` informa del prompt simple. Si no es `accepted`, no se envía ninguna variante y todas las comprobaciones son `inconclusive`, de modo que un 400 ajeno (un modelo desconocido, por ejemplo) nunca se interpreta como «este modelo rechaza imágenes». Una referencia que termina sin texto sigue contando como aceptada. `plannedRequests` cuenta la referencia.
 
