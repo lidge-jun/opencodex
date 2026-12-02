@@ -19,6 +19,18 @@ const ADVANCED_OPEN_KEY = "ocx-nav-advanced-open";
 /** The tier that folds. Everything in it stays reachable through search and the active row. */
 const FOLDING_TIER: NavTier = "advanced";
 
+const TABBABLE_SELECTOR =
+  'button:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
+function focusNextAfter(anchor: HTMLElement | null) {
+  if (!anchor) return;
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR))
+    .filter(el => !el.closest('[role="menu"]') && !el.closest("[inert]") && !el.hasAttribute("hidden"));
+  const idx = candidates.indexOf(anchor);
+  const next = idx >= 0 ? candidates[idx + 1] : null;
+  (next ?? anchor).focus();
+}
+
 function readAdvancedOpen(): boolean {
   try {
     return localStorage.getItem(ADVANCED_OPEN_KEY) === "1";
@@ -102,11 +114,15 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
     setSearching(true);
   }, [onReveal, searching]);
 
-  const closeSearch = useCallback((restoreFocus: boolean) => {
+  const closeSearch = useCallback((restoreFocus: boolean | "if-lost") => {
     setQuery("");
     setHighlight(0);
     setSearching(false);
     if (restoreFocus) requestAnimationFrame(() => {
+      if (restoreFocus === "if-lost") {
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement) return;
+      }
       const target = openedFromButton.current ? searchButtonRef.current : returnFocusRef.current;
       if (target?.isConnected) target.focus();
       else searchButtonRef.current?.focus();
@@ -143,7 +159,7 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
     const onOutsidePointerDown = (event: MouseEvent) => {
       const target = event.target as Partial<Node> | null;
       if (target && typeof target.nodeType === "number" && dialog.contains(target as Node)) return;
-      closeSearch(false);
+      closeSearch("if-lost");
     };
     document.addEventListener("focusin", containFocus);
     document.addEventListener("mousedown", onOutsidePointerDown, true);
@@ -304,6 +320,14 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
   }, [collapsed, flyoutOpen]);
 
   const onFlyoutKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      setFlyoutOpen(false);
+      const trigger = ftTriggerRef.current;
+      if (event.shiftKey) trigger?.focus();
+      else focusNextAfter(trigger);
+      return;
+    }
     const items = Array.from(flyoutRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
     if (!items.length) return;
     const idx = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -463,6 +487,7 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
                         key={group.id}
                         type="button"
                         role="menuitem"
+                        tabIndex={-1}
                         className={`sidebar-rail-flyout-item${active ? " active" : ""}`}
                         data-group={group.id}
                         aria-current={active ? "page" : undefined}

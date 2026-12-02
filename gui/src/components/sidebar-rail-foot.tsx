@@ -9,6 +9,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from "react-dom";
 import { IconMoreHorizontal, IconPanelLeftOpen, IconServer } from "../icons";
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
 export interface RailTooltipState {
   label: string;
   shortcut?: string | null;
@@ -99,6 +102,12 @@ export function SidebarRailFoot({
 
   useEffect(() => {
     if (openPanel === null) return;
+    const frame = requestAnimationFrame(() => {
+      const panel = popoverRef.current;
+      if (!panel) return;
+      const firstControl = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      (firstControl ?? panel).focus();
+    });
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (
@@ -111,7 +120,7 @@ export function SidebarRailFoot({
       setOpenPanel(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
       const targetBtn = openPanel === "proxy" ? proxyBtnRef.current : moreBtnRef.current;
@@ -119,10 +128,11 @@ export function SidebarRailFoot({
       requestAnimationFrame(() => targetBtn?.focus());
     };
     document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, [openPanel]);
 
@@ -203,6 +213,7 @@ export function SidebarRailFoot({
       {openPanel !== null && typeof document !== "undefined" && createPortal(
         <div
           ref={popoverRef}
+          tabIndex={-1}
           role="dialog"
           aria-label={openPanel === "proxy" ? proxyLabel : moreLabel}
           className={`sidebar-rail-popover${openPanel === "proxy" ? " sidebar-rail-popover--proxy" : " sidebar-rail-popover--more"}`}
