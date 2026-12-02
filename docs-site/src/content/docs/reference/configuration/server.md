@@ -1135,9 +1135,10 @@ ocx models shadow set combo/title-helpers --enabled on
 ```
 
 In this example, the combo tries the next eligible target only after confirmed quota or billing
-exhaustion before output begins. Temporary throttling returns a rate-limit error to the caller. Set
-`--quota-only-fallback off` on the combo to allow fallback for other retryable failures before output
-begins.
+exhaustion before output begins. If the provider temporarily throttles a request, the caller receives
+the rate-limit error. If the first target is already cooling down from a temporary throttle, the combo
+returns `503 Service Unavailable` without contacting any target. Set `--quota-only-fallback off` on
+the combo to allow fallback for other retryable failures before output begins.
 
 See [Combos](/guides/combos/) for target eligibility and [metered fallback consent](/guides/combos/#metered-fallback-consent).
 

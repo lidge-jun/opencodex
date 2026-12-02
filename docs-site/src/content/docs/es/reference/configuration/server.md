@@ -744,9 +744,11 @@ ocx models shadow set combo/title-helpers --enabled on
 ```
 
 En este ejemplo, el combo solo prueba el siguiente objetivo elegible si se confirma el agotamiento
-de cuota o facturación antes de que empiece la salida. Si el límite de frecuencia es temporal, se
-devuelve el error al cliente. Configura `--quota-only-fallback off` en el combo para permitir la
-conmutación ante otros fallos reintentables antes de que empiece la salida.
+de cuota o facturación antes de que empiece la salida. Si el proveedor aplica un límite de frecuencia
+temporal a una solicitud, el cliente recibe ese error. Si el primer objetivo sigue en enfriamiento por
+un límite temporal, el combo devuelve `503 Service Unavailable` sin contactar con ningún objetivo.
+Configura `--quota-only-fallback off` en el combo para permitir la conmutación ante otros fallos
+reintentables antes de que empiece la salida.
 
 Consulta [Combos](/es/guides/combos/) para la elegibilidad de los objetivos y el
 [consentimiento de fallback medido](/es/guides/combos/#metered-fallback-consent).
