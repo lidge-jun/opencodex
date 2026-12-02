@@ -1560,10 +1560,7 @@ describe("Codex account retries share the workflow send ceiling", () => {
           request("/v1/responses", { model: gatedModel, headers: { "x-codex-parent-thread-id": rootId } }),
           config(),
           { model: "", provider: "" } as RequestLogContext,
-          {
-            ...(budget ? { sendBudget: budget } : {}),
-            resolveCodexModelEntitlements: async () => daybreakEntitlements([ACCOUNT_ID]),
-          },
+          budget ? { sendBudget: budget } : {},
         );
         expect(response.status).toBe(400);
         expect(await response.json()).toEqual(responseBody(limit));
@@ -1640,10 +1637,7 @@ describe("Codex account retries share the workflow send ceiling", () => {
       try {
         const response = await handleResponses(
           request("/v1/responses", { model: gatedModel, headers: { "x-codex-parent-thread-id": rootId } }),
-          cfg, logCtx, {
-            sendBudget: budget,
-            resolveCodexModelEntitlements: async () => daybreakEntitlements([ACCOUNT_ID]),
-          },
+          cfg, logCtx, { sendBudget: budget },
         );
         expect({ sends: harness.sends.length, reserved: ledger.snapshot("root", rootId)?.reserved })
           .toEqual({ sends: expectedSends, reserved: expectedSends * 500 });
