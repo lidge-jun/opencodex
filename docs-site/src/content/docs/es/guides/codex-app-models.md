@@ -25,7 +25,7 @@ Una entrada separada y explícita `customModels` puede mostrar la misma selecci�
 }
 ```
 
-Solo ese proveedor exacto, el punto final y la identificación del modelo reciben la instantánea de capacidad de Sol fijada: 922.000 contexto, 829.800 compactación automática, la escalera de razonamiento nativa y los metadatos de la herramienta nativa Codex. OpenCodex comprueba si la cuenta tiene acceso a `gpt-daybreak-blue-latest` y luego envía `gpt-5.6-sol` a ChatGPT. En el registro, `wireModel` identifica el modelo enviado y `servedModel` recoge el modelo que indica la respuesta cuando puede registrarse. El nombre en el selector no acredita el acceso a Daybreak. La fila `openai-apikey/daybreak-blue-latest` API facturada por separado es una ruta diferente y sus límites de 1.050.000 / 922.000 nunca se copian en la fila de inicio de sesión Codex.
+Solo ese proveedor exacto, el punto final y la identificación del modelo reciben la instantánea de capacidad de Sol fijada: una ventana predeterminada de 272.000 tokens con compactación automática a los 244.800 (829.800 si la ventana se amplía a 922.000), los niveles de razonamiento nativos y los metadatos de la herramienta nativa Codex. OpenCodex comprueba si la cuenta tiene acceso a `gpt-daybreak-blue-latest` y luego envía `gpt-5.6-sol` a ChatGPT. En el registro, `wireModel` identifica el modelo enviado y `servedModel` recoge el modelo que indica la respuesta cuando puede registrarse. El nombre en el selector no acredita el acceso a Daybreak. La fila `openai-apikey/daybreak-blue-latest` API facturada por separado es una ruta diferente y sus límites de 1.050.000 / 922.000 nunca se copian en la fila de inicio de sesión Codex.
 
 En la API pública de Responses, OpenAI documenta `gpt-6-sol` con `access_programs.cyber` en `daybreak_blue`. Se requiere una organización autorizada y una clave de un proyecto distinto del predeterminado en el que un propietario de la organización haya habilitado ese acceso. [Guía de Daybreak de OpenAI](https://developers.openai.com/api/docs/guides/daybreak)
 
@@ -43,7 +43,7 @@ Seleccione la ruta de credenciales representada por el identificador de selector
 gpt-5.6-sol                         # bare Codex-login route via Pool or Direct
 <selector>/gpt-5.6-sol              # stored Codex account mapped by that selector
 openai-apikey/gpt-5.6-sol           # API key
-openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (922,000)
+openai/gpt-daybreak-blue-latest     # fila personalizada de Codex (272.000 por defecto, hasta 922.000)
 <selector>/gpt-daybreak-blue-latest # account-qualified native id, only when that account reports it
 openai-apikey/daybreak-blue-latest  # separate API-key route (1,050,000 / 922,000)
 ```
@@ -127,16 +127,16 @@ El conjunto de reserva nativo incluye `gpt-5.5` y GPT-5.6 Sol / Terra / Luna. Pa
 
 | Ruta | Identificadores de selección y metadatos de catálogo |
 | --- | --- |
-| Inicio de sesión de Codex (filas por cuenta desactivadas) | Identificadores nativos sin prefijo como `gpt-5.6-sol`, `gpt-5.6-terra` y `gpt-5.6-luna`; `codexAccountMode` selecciona Pool o Direct. Las filas GPT-5.6 tienen una ventana de catálogo de 922.000 tokens. `gpt-6.1-terra` tiene 500,000 de forma predeterminada y 872,000 en contexto largo. |
+| Inicio de sesión de Codex (filas por cuenta desactivadas) | Identificadores nativos sin prefijo como `gpt-5.6-sol`, `gpt-5.6-terra` y `gpt-5.6-luna`; `codexAccountMode` selecciona Pool o Direct. Las filas GPT-5.6 tienen una ventana predeterminada de 272.000 tokens, ampliable a 922.000. `gpt-6.1-terra` tiene 500,000 de forma predeterminada y 872,000 en contexto largo. |
 | Codex inicio de sesión (filas calificadas por cuenta habilitadas con selectores elegibles) | Una fila `<selector>/<native-openai-model>` por selector elegible y modelo nativo compatible; cada fila usa solo su cuenta asignada, y las filas nativas desnudas están ocultas para el selector. Se conservan los metadatos nativos y las ventanas de contexto. |
-| Codex inicio de sesión (explícita fila de Daybreak forward) | `openai/gpt-daybreak-blue-latest` solo cuando la fila exacta `customModels` está configurada en el proveedor canónico `openai`. Comprueba el acceso a Daybreak, envía `gpt-5.6-sol` y utiliza la instantánea de capacidad Sol fijada (922.000 contexto; 829.800 compactación automática). |
+| Codex inicio de sesión (explícita fila de Daybreak forward) | `openai/gpt-daybreak-blue-latest` solo cuando la fila exacta `customModels` está configurada en el proveedor canónico `openai`. Comprueba el acceso a Daybreak, envía `gpt-5.6-sol` y utiliza la instantánea de capacidad Sol fijada (ventana predeterminada de 272.000 con compactación a los 244.800, o ventana ampliada a 922.000 con compactación a los 829.800). |
 | OpenAI (clave API) | Los modelos con espacio de nombres incluyen `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, los identificadores virtuales `*-pro` y los alias Daybreak (1.050.000 de contexto y 922.000 de entrada máxima). `openai-apikey/gpt-6.1-terra` añade 1,050,000 de contexto y 128,000 de salida máxima. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (922.000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |
 | Cursor | La reserva estática incluye `cursor/gpt-5.6-sol`, `cursor/gpt-5.6-terra` y `cursor/gpt-5.6-luna` (1.000.000), más filas regulares/rápidas para Grok 4.5, 4.6 y 4.7 (500.000); 4.6 y 4.7 agregan `xhigh`, y el descubrimiento de cuenta real decide qué filas permanecen visibles. |
 | xAI | El descubrimiento en vivo es autoritario. El catálogo alternativo incluye `xai/grok-4.6` y `xai/grok-4.7` y por defecto a `xai/grok-4.5`; los tres tienen ventanas de 500.000 tokens. Grok 4.6 y 4.7 exponen `low` / `medium` / `high` / `xhigh` (por defecto aguas arriba: `high` ), mientras que Grok 4.5 se detiene en `high`. |
 
-Las entradas GPT-5.6 fijadas preservan la escalera aguas arriba exacta. Sol y Terra exponen `low` a través de `ultra`; Luna se detiene en `max`. Sol tiene el valor predeterminado de `low`, mientras que Terra y Luna tienen el valor predeterminado de `medium`. La explícita fila Codex Daybreak Blue hereda la escalera y el valor predeterminado de Sol. `ultra` es una opción orientada al cliente para un razonamiento máximo más delegación proactiva y llega al backend como `max`. Una entrada de selector solo significa que el catálogo está listo: la cuenta conectada o la clave API aún deben tener derecho a usar ese modelo.
+Las entradas GPT-5.6 fijadas preservan la escalera aguas arriba exacta. Sol y Terra exponen `low` a través de `ultra`; Luna se detiene en `max`. Sol tiene el valor predeterminado de `low`, mientras que Terra y Luna tienen el valor predeterminado de `medium`. La fila explícita de Daybreak Blue en Codex hereda los niveles de razonamiento y el valor predeterminado de Sol salvo que se configuren otros. Con `reasoningEfforts: []`, no se anuncia ningún nivel ni valor predeterminado. `ultra` es una opción orientada al cliente para un razonamiento máximo más delegación proactiva y llega al backend como `max`. Una entrada de selector solo significa que el catálogo está listo: la cuenta conectada o la clave API aún deben tener derecho a usar ese modelo.
 
 <a id="native-and-routed-model-toggles"></a>
 
