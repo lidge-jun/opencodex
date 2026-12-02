@@ -123,8 +123,16 @@ const INSTRUCTIONS_FROM = /^Instructions from: (\S.*?)[ \t]*$/gm;
 const AGENTS_FOR = /^# (\S+\.md) instructions for (\S.*?)[ \t]*\n/;
 const SKILLS_LIST = "The following skills are available for use with the Skill tool:";
 const REMINDER_PREFIX = "<system-reminder";
-const REMINDER_OPEN = "<system-reminder>";
 const REMINDER_CLOSE = "</system-reminder>";
+
+/** End index of `<system-reminder>` or `<system-reminder ...>` at `open`, or -1 when not a reminder tag. */
+function reminderTagEnd(text: string, open: number): number {
+  const after = open + REMINDER_PREFIX.length;
+  const nextChar = text[after];
+  if (nextChar === ">") return after;
+  if (nextChar !== undefined && /\s/.test(nextChar)) return text.indexOf(">", after + 1);
+  return -1;
+}
 
 /** Linear-time removal of closed `<system-reminder ...>...</system-reminder>` spans. */
 function stripReminders(text: string): string {
@@ -133,17 +141,11 @@ function stripReminders(text: string): string {
   while (cursor < text.length) {
     const open = text.indexOf(REMINDER_PREFIX, cursor);
     if (open < 0) break;
-    const after = open + REMINDER_PREFIX.length;
-    const nextChar = text[after];
-    let tagEnd = -1;
-    if (nextChar === ">") {
-      tagEnd = after;
-    } else if (nextChar !== undefined && /\s/.test(nextChar)) {
-      tagEnd = text.indexOf(">", after + 1);
-      if (tagEnd < 0) break;
-    } else {
-      out += text.slice(cursor, after);
-      cursor = after;
+    const tagEnd = reminderTagEnd(text, open);
+    if (tagEnd < 0) {
+      if (open + REMINDER_PREFIX.length >= text.length) break;
+      out += text.slice(cursor, open + REMINDER_PREFIX.length);
+      cursor = open + REMINDER_PREFIX.length;
       continue;
     }
     const close = text.indexOf(REMINDER_CLOSE, tagEnd + 1);
@@ -155,6 +157,14 @@ function stripReminders(text: string): string {
 }
 /** What the user typed in the Codex app, after the context it puts first. */
 const MY_REQUEST = /^## My request(?: for Codex)?:[ \t]*\n?/gm;
+
+function splitMyRequest(text: string): { preamble: string; request: string } | null {
+  if (!text.includes("## My request")) return null;
+  let end = -1;
+  for (const m of text.matchAll(MY_REQUEST)) end = m.index + m[0].length;
+  if (end < 0) return null;
+  return { preamble: text.slice(0, end).trim(), request: text.slice(end).trim() };
+}
 const NOTIFICATION_LEADS = ["<subagent_notification>", "<task-notification>", "<subagent-notification>"];
 /** How a text the agent put in as the user begins; none of these is the user speaking. */
 const INJECTED_LEADS = [
@@ -186,11 +196,8 @@ export function userSays(text: string): boolean {
   let t = text;
   if (t.includes(REMINDER_PREFIX)) t = stripReminders(t);
   t = t.trim();
-  if (t.includes("## My request")) {
-    let end = -1;
-    for (const m of t.matchAll(MY_REQUEST)) end = m.index + m[0].length;
-    if (end >= 0) t = t.slice(end).trim();
-  }
+  const split = splitMyRequest(t);
+  if (split) t = split.request;
   return t !== "" && userTextCategory(t) === "chat";
 }
 
@@ -301,9 +308,11 @@ export class BreakdownAccumulator {
   private turn = 0;
   private readonly turns: number[] = [];
   private readonly readCalls = new Set<string>();
+  private readonly legacyReadCalls = new Map<string, number>();
 
   newTurn(): void {
     this.turn++;
+    while (this.turns.length < this.turn) this.turns.push(0);
   }
 
   /** What the user and the model said, and the model's calls, on the current turn. */
@@ -327,13 +336,26 @@ export class BreakdownAccumulator {
   }
 
   noteCall(id: string, name: string, input: unknown): void {
-    if (id !== "" && callReadsFiles(name, input)) this.readCalls.add(id);
+    if (!callReadsFiles(name, input)) return;
+    if (id !== "") this.readCalls.add(id);
+    else if (name !== "") this.legacyReadCalls.set(name, (this.legacyReadCalls.get(name) ?? 0) + 1);
   }
 
   /** What a tool answered: a file it read, or its other output. */
-  result(callId: string, tokens: number): void {
+  result(callId: string, tokens: number, legacyName?: string): void {
+    let isFile = false;
+    if (callId !== "") {
+      isFile = this.readCalls.has(callId);
+    } else if (legacyName) {
+      const pending = this.legacyReadCalls.get(legacyName) ?? 0;
+      if (pending > 0) {
+        if (pending === 1) this.legacyReadCalls.delete(legacyName);
+        else this.legacyReadCalls.set(legacyName, pending - 1);
+        isFile = true;
+      }
+    }
     if (tokens <= 0) return;
-    if (this.readCalls.has(callId)) this.files += tokens;
+    if (isFile) this.files += tokens;
     else this.results += tokens;
   }
 
@@ -355,23 +377,40 @@ export class BreakdownAccumulator {
   /** A user's text: an instruction file or reminder the agent put in as the user, or what the user said. */
   userText(text: string): void {
     let t = text.trim();
-    const leading = t.startsWith(REMINDER_OPEN);
+    let leading = false;
     // each leading reminder is memory; whatever the user wrote after them is still the user's
-    while (t.startsWith(REMINDER_OPEN)) {
-      const close = t.indexOf(REMINDER_CLOSE);
+    while (t.startsWith(REMINDER_PREFIX)) {
+      const tagEnd = reminderTagEnd(t, 0);
+      if (tagEnd < 0) break;
+      leading = true;
+      const close = t.indexOf(REMINDER_CLOSE, tagEnd + 1);
       const end = close < 0 ? t.length : close + REMINDER_CLOSE.length;
       this.reminder(t.slice(0, end));
       t = t.slice(end).trim();
     }
     if (t === "") return;
+    const split = splitMyRequest(t);
+    if (split) {
+      this.countUserSegment(split.preamble);
+      if (split.request !== "") this.countUserSegment(split.request);
+      return;
+    }
     const category = userTextCategory(t);
     if (category === "chat") this.chat(tokensOfText(leading ? t : text));
     else this[category] += tokensOfText(t);
   }
 
+  private countUserSegment(segment: string): void {
+    if (segment === "") return;
+    const category = userTextCategory(segment);
+    if (category === "chat") this.chat(tokensOfText(segment));
+    else this[category] += tokensOfText(segment);
+  }
+
   private reminder(span: string): void {
     let rest = this.splitSkills(this.splitMemory(span)).trim();
-    if (rest.startsWith(REMINDER_OPEN)) rest = rest.slice(REMINDER_OPEN.length);
+    const openEnd = rest.startsWith(REMINDER_PREFIX) ? reminderTagEnd(rest, 0) : -1;
+    if (openEnd >= 0) rest = rest.slice(openEnd + 1);
     if (rest.endsWith(REMINDER_CLOSE)) rest = rest.slice(0, rest.length - REMINDER_CLOSE.length);
     rest = rest.trim();
     if (rest !== "") this.memory += tokensOfText(rest);

@@ -348,7 +348,76 @@ describe("estimator", () => {
   test("a very deep tool schema does not overflow the stack", () => {
     let deep: unknown = "leaf";
     for (let i = 0; i < 20000; i++) deep = { n: deep };
-    expect(() => measureContextBreakdown({ tools: [deep], messages: [] }, "messages")).not.toThrow();
+    const b = measureContextBreakdown({ tools: [deep], messages: [] }, "messages");
+    expect(b).toBeDefined();
+    expect(b!.parts.tools).toBeGreaterThan(0);
+  });
+
+  test("a final media-only user turn keeps its turn-history slot in Responses and Messages", () => {
+    const resp = measureContextBreakdown({
+      input: [
+        { role: "user", content: fill(40) },
+        { role: "assistant", content: fill(20) },
+        { role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64,AAAA" }] },
+      ],
+    }, "responses")!;
+    expect(resp.turns).toEqual([15, 0]);
+    expect(resp.parts.files).toBe(1600);
+
+    const msg = measureContextBreakdown({
+      messages: [
+        { role: "user", content: fill(40) },
+        { role: "assistant", content: fill(20) },
+        { role: "user", content: [{ type: "image", source: { type: "base64", data: "AAAA" } }] },
+      ],
+    }, "messages")!;
+    expect(msg.turns).toEqual([15, 0]);
+    expect(msg.parts.files).toBe(1600);
+  });
+
+  test("attributed reminders and Codex request preambles share turn-detection and token-accounting splits", () => {
+    const attr = measureContextBreakdown({
+      messages: [{ role: "user", content: [{ type: "text", text: '<system-reminder id="1">Rules</system-reminder>Explain this' }] }],
+    }, "messages")!;
+    expect(attr.parts.memory).toBe(tok("Rules"));
+    expect(attr.turns).toEqual([tok("Explain this")]);
+    expect(attr.parts.chat).toBe(tok("Explain this"));
+
+    const plainReminder = measureContextBreakdown({
+      messages: [{ role: "user", content: [{ type: "text", text: '<system-reminder id="1">Only rules</system-reminder>' }] }],
+    }, "messages")!;
+    expect(plainReminder.parts.memory).toBe(tok("Only rules"));
+    expect(plainReminder.turns).toEqual([]);
+
+    const preamble = "<environment_context>\n<cwd>/work/proj</cwd>\n</environment_context>\n\n## My request for Codex:";
+    const codexMsg = measureContextBreakdown({
+      input: [{ role: "user", content: [{ type: "input_text", text: `${preamble}\nFix it` }] }],
+    }, "responses")!;
+    expect(codexMsg.parts.system).toBe(tok(preamble));
+    expect(codexMsg.turns).toEqual([tok("Fix it")]);
+    expect(codexMsg.parts.chat).toBe(tok("Fix it"));
+  });
+
+  test("replayed Responses refusal parts and legacy Chat read_file calls are accounted in chat and files", () => {
+    const refusal = measureContextBreakdown({
+      input: [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: [{ type: "refusal", refusal: "Cannot comply with request" }] },
+      ],
+    }, "responses")!;
+    expect(refusal.parts.chat).toBe(tok("hi") + tok("Cannot comply with request"));
+
+    const legacy = measureContextBreakdown({
+      messages: [
+        { role: "user", content: "open notes" },
+        { role: "assistant", content: null, function_call: { name: "read_file", arguments: JSON.stringify({ path: "notes.md" }) } },
+        { role: "function", name: "read_file", content: fill(80, "f") },
+        { role: "assistant", content: null, function_call: { name: "lookup", arguments: JSON.stringify({ q: "x" }) } },
+        { role: "function", name: "lookup", content: fill(40, "r") },
+      ],
+    }, "chat")!;
+    expect(legacy.parts.files).toBe(20);
+    expect(legacy.parts.results).toBe(10);
   });
 });
 

@@ -112,7 +112,7 @@ function Selected({ row, flow, pinned, onBack }: { row: RouteRow; flow: RouteFlo
 
 export default function RouteLive({ apiBase, active }: { apiBase: string; active: boolean }) {
   const { t } = useI18n();
-  const [pinnedKey, setPinnedKey] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<{ key: string; row: RouteRow } | null>(null);
   const [mode, setMode] = useState<GroupMode>("request");
   const resource = useRouteRows(apiBase, active);
   const rows = useMemo(() => resource.data ?? [], [resource.data]);
@@ -121,8 +121,17 @@ export default function RouteLive({ apiBase, active }: { apiBase: string; active
     ...(r.attempts ?? []).map(a => a.provider),
   ]))], [rows]);
   const names = useAccountNames(apiBase, active, providers);
-  const pinnedRow = pinnedKey === null ? undefined : rows.find(r => rowKey(r) === pinnedKey);
+  const livePinned = pinned ? rows.find(r => rowKey(r) === pinned.key) : undefined;
+  const pinnedRow = livePinned ?? pinned?.row;
   const selected = pinnedRow ?? rows[0];
+  const handlePin = (key: string | null) => {
+    if (key === null) {
+      setPinned(null);
+      return;
+    }
+    const found = rows.find(r => rowKey(r) === key);
+    setPinned(found ? { key, row: found } : null);
+  };
   const flow = useMemo(() => (selected ? buildRouteFlow(selected, names) : undefined), [selected, names]);
 
   if (resource.data === undefined) {
@@ -135,8 +144,8 @@ export default function RouteLive({ apiBase, active }: { apiBase: string; active
       {resource.error != null && !resource.lastAttemptOk && <Notice tone="err">{t("routeLive.loadFailed")}</Notice>}
       {selected && flow ? (
         <>
-          <Selected row={selected} flow={flow} pinned={pinnedRow !== undefined} onBack={() => setPinnedKey(null)} />
-          <RequestList rows={rows} pinnedKey={pinnedRow ? pinnedKey : null} onPin={setPinnedKey} mode={mode} onMode={setMode} names={names} />
+          <Selected row={selected} flow={flow} pinned={pinnedRow !== undefined} onBack={() => setPinned(null)} />
+          <RequestList rows={rows} pinnedKey={pinned?.key ?? null} onPin={handlePin} mode={mode} onMode={setMode} names={names} />
         </>
       ) : <EmptyState title={t("routeLive.empty")} />}
     </div>

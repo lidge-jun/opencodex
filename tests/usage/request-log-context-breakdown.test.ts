@@ -42,10 +42,19 @@ describe("context breakdown on the final request row", () => {
     expect(overridden.contextWindow).toBe(128_000);
   });
 
-  test("a row without a breakdown carries neither field", () => {
+  test("a row without a breakdown carries neither field unless an explicit route limit was configured", () => {
     const row = finalRow({ provider: "devin", providerAdapter: "devin", model: "swe-2" });
     expect("contextBreakdown" in row).toBe(false);
     expect("contextWindow" in row).toBe(false);
+
+    const configured = finalRow({ provider: "relay", providerAdapter: "openai-chat", model: "custom-model", contextWindow: 64_000 });
+    expect("contextBreakdown" in configured).toBe(false);
+    expect(configured.contextWindow).toBe(64_000);
+    expect(configured.contextWindowSource).toBe("configured");
+
+    const estimated = finalRow({ contextBreakdown: breakdown, provider: "relay", model: "gpt-5" });
+    expect(estimated.contextWindow).toBe(400_000);
+    expect(estimated.contextWindowSource).toBe("estimated");
   });
 
   test("a combo row takes the window of the final attempt, not the combo's own provider", () => {

@@ -345,6 +345,8 @@ export interface RequestLogEntry extends UpstreamErrorDiagnostics, LinkRequestLo
   timestamp: number;
   model: string;
   provider: string;
+  /** In-memory canonical provider when `provider` carries a secondary-account suffix. */
+  canonicalProvider?: string;
   /** TTFT: ms from request start to the first non-empty model output delta; unset for non-streaming/tool-only. */
   firstOutputMs?: number;
   /** Request-relative generation window (#6309): first output item of any kind, then the last output delta. */
@@ -1638,6 +1640,7 @@ function writeFinalRequestLog(
     timestamp: start,
     model: isCombo ? logCtx.requestedModel! : logCtx.model,
     provider: isCombo ? "combo" : logCtx.provider,
+    ...(!isCombo && logCtx.spendPoolId && logCtx.spendPoolId !== logCtx.provider ? { canonicalProvider: logCtx.spendPoolId } : {}),
     client: normalizeRecordedClient(logCtx.client) ?? "unknown",
     ...(logCtx.surface ? { surface: logCtx.surface } : {}),
     ...(logCtx.apiKeyId ? { apiKeyId: logCtx.apiKeyId } : {}),

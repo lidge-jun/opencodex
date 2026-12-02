@@ -132,6 +132,79 @@ describe("catalog context limit", () => {
     rmSync(path);
     expect(catalogContextLimit("gpt-6-astra", path)).toBeNull();
   });
+
+  test("redirected requests, secondary Codex accounts, estimated limits, and combo targets resolve limits accurately", () => {
+    const catalog: Record<string, number> = {
+      "relay/large": 200_000,
+      "backup/small": 64_000,
+      "gpt-5.5": 1_050_000,
+      "combo/fast": 128_000,
+      "google-vertex/gemini-4-argon": 1_000_000,
+    };
+    const limits = (m: string) => catalog[m] ?? null;
+
+    // Cross-provider redirect never borrows source limit; within-provider redirect never borrows source limit either.
+    const crossRedirect = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "backup", model: "unlisted", requestedAlias: "relay/large",
+        routeDecision: { routeKind: "explicit-provider", requestedModel: "relay/large",
+          selected: { provider: "backup", model: "unlisted", reason: "blocked-model-redirect" }, candidates: [] },
+      })],
+      contextLimit: limits,
+    });
+    expect(crossRedirect.status === 200 && crossRedirect.body.latest?.context.reason).toBe("limit_unknown");
+
+    const sameProviderRedirect = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "relay", model: "small", requestedAlias: "relay/large",
+        routeDecision: { routeKind: "explicit-provider", requestedModel: "relay/large",
+          selected: { provider: "relay", model: "small", reason: "blocked-model-redirect" }, candidates: [] },
+      })],
+      contextLimit: limits,
+    });
+    expect(sameProviderRedirect.status === 200 && sameProviderRedirect.body.latest?.context.reason).toBe("limit_unknown");
+
+    const redirectKnownDest = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "backup", model: "small", requestedAlias: "relay/large",
+        routeDecision: { routeKind: "explicit-provider", requestedModel: "relay/large",
+          selected: { provider: "backup", model: "small", reason: "blocked-model-redirect" }, candidates: [] },
+      })],
+      contextLimit: limits,
+    });
+    expect(redirectKnownDest.status === 200 && redirectKnownDest.body.latest?.context.limitTokens).toBe(64_000);
+
+    // Secondary Codex account uses canonical provider "openai", while a custom routed provider named "openai-work" stays distinct.
+    const secondaryAccount = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({ provider: "openai-work", canonicalProvider: "openai", model: "gpt-5.5" })],
+      contextLimit: limits,
+    });
+    expect(secondaryAccount.status === 200 && secondaryAccount.body.latest?.context.limitTokens).toBe(1_050_000);
+
+    const customSameName = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({ provider: "openai-work", model: "gpt-5.5" })],
+      contextLimit: limits,
+    });
+    expect(customSameName.status === 200 && customSameName.body.latest?.context.reason).toBe("limit_unknown");
+
+    // Estimated vendor contextWindow from contextBreakdown is rejected by the live meter; configured limits still work.
+    const estimatedOnly = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({ provider: "custom-relay", model: "gpt-5.5", contextWindow: 1_050_000, contextWindowSource: "estimated" })],
+      contextLimit: limits,
+    });
+    expect(estimatedOnly.status === 200 && estimatedOnly.body.latest?.context.reason).toBe("limit_unknown");
+
+    // Combo uses serving target's logged/catalog window ahead of combo/fast's minimum admission bound.
+    const comboLogged = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "combo", model: "combo/fast", contextWindow: 1_000_000, contextWindowSource: "configured",
+        usage: { inputTokens: 100_000, outputTokens: 0 },
+        attempts: [{ ordinal: 1, provider: "custom-big", model: "big-model", adapter: "openai-chat", status: 200, durationMs: 1, sendCount: 1, recoveryKinds: [], usageStatus: "reported" }],
+      })],
+      contextLimit: limits,
+    });
+    expect(comboLogged.status === 200 && comboLogged.body.latest?.context).toMatchObject({ limitTokens: 1_000_000, percent: 10 });
+  });
 });
 
 describe("data-plane admission and CORS", () => {

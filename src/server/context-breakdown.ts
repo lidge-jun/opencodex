@@ -177,7 +177,10 @@ function contentParts(c: unknown): ContentPart[] {
   if (!Array.isArray(c)) return [];
   const out: ContentPart[] = [];
   for (const p of c) {
-    if (isRec(p)) out.push({ text: str(p.text), image: typeof p.type === "string" && IMAGE_PART_TYPES.has(p.type) });
+    if (isRec(p)) {
+      const text = p.type === "refusal" ? str(p.refusal) : str(p.text);
+      out.push({ text, image: typeof p.type === "string" && IMAGE_PART_TYPES.has(p.type) });
+    }
   }
   return out;
 }
@@ -318,7 +321,7 @@ function readChat(acc: BreakdownAccumulator, body: Rec): void {
         if (p.image) acc.file(IMAGE_TOKENS);
         else n += tokensOfText(p.text);
       }
-      acc.result(str(m.tool_call_id), n);
+      acc.result(str(m.tool_call_id), n, role === "function" ? str(m.name) : undefined);
       continue;
     }
     if (role === "system" || role === "developer" || role === "user") {

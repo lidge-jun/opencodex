@@ -88,15 +88,20 @@ export function positiveContextWindow(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+export type ContextWindowSource = "configured" | "adapter" | "estimated";
+
 export interface ContextBreakdownEntryField {
   contextBreakdown?: ContextBreakdownV1;
-  /** The serving model's context window in tokens, when the route's adapter knows it. */
+  /** The serving model's context window in tokens, when known or estimated for display. */
   contextWindow?: number;
+  /** Provenance of `contextWindow` so live-meter sizing rejects vendor estimates. */
+  contextWindowSource?: ContextWindowSource;
 }
 
 /**
- * Carries the breakdown to the final row, with the window of the model that served it. The window
- * lookup is the caller's own (request-log.ts owns it) and runs only when a breakdown exists.
+ * Carries the breakdown to the final row, with the window of the model that served it. Explicit
+ * configured route limits ride to the row even when breakdown scanning was idle, while bundled
+ * vendor estimates are tagged `"estimated"` so meters never report them as known limits.
  */
 export function contextBreakdownField(
   logCtx: ContextBreakdownContext,
@@ -104,14 +109,26 @@ export function contextBreakdownField(
   windowOf: (adapter: string, model: string | undefined) => number | undefined,
 ): ContextBreakdownEntryField {
   const contextBreakdown = logCtx.contextBreakdown;
-  if (!contextBreakdown) return {};
-  // An explicit route/model context window wins; otherwise adapter-specific then bundled vendor table.
-  const contextWindow = positiveContextWindow(logCtx.contextWindow)
-    ?? (served
-      ? windowOf(served.adapter, served.model) ?? (served.model ? vendorContextWindow(served.model) : undefined)
-      : undefined);
+  const configuredWindow = positiveContextWindow(logCtx.contextWindow);
+  if (!contextBreakdown) {
+    return configuredWindow !== undefined
+      ? { contextWindow: configuredWindow, contextWindowSource: "configured" }
+      : {};
+  }
+  const adapterWindow = served ? positiveContextWindow(windowOf(served.adapter, served.model)) : undefined;
+  const estimatedWindow = configuredWindow === undefined && adapterWindow === undefined && served?.model
+    ? positiveContextWindow(vendorContextWindow(served.model))
+    : undefined;
+  const contextWindow = configuredWindow ?? adapterWindow ?? estimatedWindow;
+  const contextWindowSource: ContextWindowSource | undefined = configuredWindow !== undefined
+    ? "configured"
+    : adapterWindow !== undefined
+      ? "adapter"
+      : estimatedWindow !== undefined
+        ? "estimated"
+        : undefined;
   return {
     contextBreakdown,
-    ...(contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
+    ...(contextWindow !== undefined && contextWindowSource !== undefined ? { contextWindow, contextWindowSource } : {}),
   };
 }

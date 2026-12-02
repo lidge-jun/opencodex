@@ -103,4 +103,27 @@ describe("cache meter and parsing", () => {
       expect(byId[id]!.contextWindow).toBeUndefined();
     }
   });
+
+  test("null usage on rows and final attempts is rejected cleanly without throwing", () => {
+    const base = { timestamp: 1, model: "m", provider: "anthropic", status: 200, durationMs: 5, cacheProvenance: "observed" };
+    const rows = parseRouteRows([
+      { ...base, requestId: "null-row", timestamp: 3, usage: null },
+      {
+        ...base, requestId: "null-attempt", timestamp: 2,
+        usage: { inputTokens: 100, outputTokens: 10 },
+        attempts: [
+          { provider: "anthropic", model: "m", status: 429, usage: { inputTokens: 40 } },
+          { provider: "anthropic", model: "m", status: 200, usage: null },
+        ],
+      },
+      { ...base, requestId: "valid", timestamp: 1, usage: { inputTokens: 1000, outputTokens: 50, cacheReadInputTokens: 200 } },
+    ]);
+    const byId = Object.fromEntries(rows.map(r => [r.requestId, r]));
+    expect(countedInputTokens(byId["null-row"]!)).toBeUndefined();
+    expect(cacheMeterOf(byId["null-row"]!)).toBeUndefined();
+    expect(cacheHitPercent(byId["null-row"]!)).toBeUndefined();
+    expect(contextInputTokens(byId["null-attempt"]!)).toBeUndefined();
+    expect(countedInputTokens(byId.valid!)).toBe(1000);
+    expect(cacheHitPercent(byId.valid!)).toBe(20);
+  });
 });

@@ -62,18 +62,43 @@ export function resetLiveMeterCatalogCacheForTests(): void { catalogCache = null
 const isNativeCatalogProvider = (provider?: string): boolean =>
   !provider || provider === "native" || provider === OPENAI_CODEX_PROVIDER_ID;
 
-function candidatesForRoute(provider: string | undefined, model: string | undefined, alias?: string): string[] {
+const ALIAS_COMPATIBLE_REASONS = new Set([
+  "model-alias",
+  "explicit-provider-namespace",
+  "default-provider",
+  "native-family",
+  "account-namespace",
+]);
+
+function aliasCandidatesForRoute(
+  provider: string | undefined,
+  alias: string | undefined,
+  routeReason: string | undefined,
+): string[] {
+  if (!alias) return [];
+  if (routeReason && !ALIAS_COMPATIBLE_REASONS.has(routeReason)) return [];
+  if (isNativeCatalogProvider(provider)) {
+    return alias.includes("/") && !alias.startsWith(`${provider}/`) ? [] : [alias];
+  }
+  if (alias.includes("/") && (!provider || !alias.startsWith(`${provider}/`))) return [];
+  const out = [alias];
+  if (provider && alias.startsWith(`${provider}/`)) {
+    out.push(routedSlug(provider, alias.slice(provider.length + 1)));
+  }
+  return out;
+}
+
+function candidatesForRoute(
+  provider: string | undefined,
+  model: string | undefined,
+  alias?: string,
+  routeReason?: string,
+): string[] {
   const out: string[] = [];
   if (isNativeCatalogProvider(provider)) {
-    if (alias) out.push(alias);
     if (model) out.push(model);
+    out.push(...aliasCandidatesForRoute(provider, alias, routeReason));
     return out;
-  }
-  if (alias) {
-    out.push(alias);
-    if (provider && alias.startsWith(`${provider}/`)) {
-      out.push(routedSlug(provider, alias.slice(provider.length + 1)));
-    }
   }
   if (model && provider) {
     if (model.startsWith(`${provider}/`)) {
@@ -83,19 +108,19 @@ function candidatesForRoute(provider: string | undefined, model: string | undefi
       if (model.includes("/")) out.push(`${provider}/${model}`);
     }
   }
+  out.push(...aliasCandidatesForRoute(provider, alias, routeReason));
   return out;
 }
 
-/** Ordered catalog slug candidates for a request row without matching routed models against bare native ids. */
-export function catalogLimitCandidates(
-  entry: Pick<RequestLogEntry, "provider" | "model" | "requestedAlias" | "attempts">,
-): string[] {
-  const raw = entry.provider === "combo"
-    ? [
-      ...(entry.model ? [entry.model] : []),
-      ...(entry.attempts?.at(-1) ? candidatesForRoute(entry.attempts.at(-1)!.provider, entry.attempts.at(-1)!.model) : []),
-    ]
-    : candidatesForRoute(entry.provider, entry.model, entry.requestedAlias);
+function canonicalProviderOf(
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "routeDecision">,
+): string | undefined {
+  return entry.canonicalProvider
+    ?? (entry.routeDecision?.routeKind !== "combo" ? entry.routeDecision?.selected.provider : undefined)
+    ?? entry.provider;
+}
+
+function dedupeCandidates(raw: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const candidate of raw) {
@@ -105,6 +130,25 @@ export function catalogLimitCandidates(
     }
   }
   return out;
+}
+
+/** Ordered catalog slug candidates for a request row without matching routed models against bare native ids. */
+export function catalogLimitCandidates(
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "model" | "requestedAlias" | "routeDecision" | "attempts">,
+): string[] {
+  const lastAttempt = entry.attempts?.at(-1);
+  const raw = entry.provider === "combo"
+    ? [
+      ...(entry.model ? [entry.model] : []),
+      ...(lastAttempt
+        ? candidatesForRoute(
+          entry.attempts?.length === 1 ? entry.routeDecision?.selected.provider ?? lastAttempt.provider : lastAttempt.provider,
+          lastAttempt.model,
+        )
+        : []),
+    ]
+    : candidatesForRoute(canonicalProviderOf(entry), entry.model, entry.requestedAlias, entry.routeDecision?.selected.reason);
+  return dedupeCandidates(raw);
 }
 
 export type LiveMeterResult = { status: 200; body: LiveMeterBody } | { status: 400; code: string; message: string };
@@ -135,14 +179,33 @@ export function buildLiveMeter(params: URLSearchParams, deps: LiveMeterDeps = {}
     (deps.entries ?? getRequestLogEntries)(),
     conversation === null ? visible : entry => visible(entry) && matchesLogConversationId(entry.conversationId, conversation),
   );
-  const limitForEntry = (entry: RequestLogEntry): number | null => {
-    for (const slug of catalogLimitCandidates(entry)) {
+  const trustedLoggedWindow = (entry: RequestLogEntry): number | null => (
+    entry.contextWindowSource !== "estimated"
+    && typeof entry.contextWindow === "number"
+    && Number.isFinite(entry.contextWindow)
+    && entry.contextWindow > 0
+      ? entry.contextWindow
+      : null
+  );
+  const firstCatalogLimit = (slugs: readonly string[]): number | null => {
+    for (const slug of slugs) {
       const limit = limitOf(slug);
       if (limit !== null && Number.isFinite(limit) && limit > 0) return limit;
     }
-    return typeof entry.contextWindow === "number" && Number.isFinite(entry.contextWindow) && entry.contextWindow > 0
-      ? entry.contextWindow
-      : null;
+    return null;
+  };
+  const limitForEntry = (entry: RequestLogEntry): number | null => {
+    if (entry.provider === "combo") {
+      const lastAttempt = entry.attempts?.at(-1);
+      const targetProvider = entry.attempts?.length === 1
+        ? entry.routeDecision?.selected.provider ?? lastAttempt?.provider
+        : lastAttempt?.provider;
+      const targetLimit = lastAttempt
+        ? firstCatalogLimit(dedupeCandidates(candidatesForRoute(targetProvider, lastAttempt.model)))
+        : null;
+      return targetLimit ?? trustedLoggedWindow(entry) ?? (entry.model ? firstCatalogLimit([entry.model]) : null);
+    }
+    return firstCatalogLimit(catalogLimitCandidates(entry)) ?? trustedLoggedWindow(entry);
   };
   const project = (entry: RequestLogEntry): LiveMeter => liveMeterFromEntry(entry, limitForEntry(entry));
   const byClient: LiveMeterBody["byClient"] = {};

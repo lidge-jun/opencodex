@@ -246,3 +246,48 @@ test.each(LOCALES)("every reason key the registry points at has copy in $code", 
     for (const key of Object.values(group)) expect(DICTS[code][key]?.length).toBeGreaterThan(0);
   }
 });
+
+test("RouteLive keeps a pinned row selected when it drops out of the capped polling window", async () => {
+  const win = new Window();
+  const apiBase = "http://route-live-pin.test";
+  const older = { ...failover, requestId: "r-old", model: "pinned-model", timestamp: 1_700_000_000_000 };
+  const newer = { ...failover, requestId: "r-new", model: "newest-model", timestamp: 1_700_000_050_000 };
+  const replacement = { ...failover, requestId: "r-repl", model: "replacement-model", timestamp: 1_700_000_100_000 };
+  let phase = 0;
+  const globals = {
+    window: win, document: win.document, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async () => Response.json({ logs: phase === 0 ? [newer, older] : [replacement] }),
+  };
+  const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.body);
+  const t = translator("en");
+  try {
+    await act(async () => root.render(
+      <I18nContext.Provider value={{ locale: "en", setLocale() {}, t }}><RouteLive apiBase={apiBase} active /></I18nContext.Provider>,
+    ));
+    const pinBtn = [...document.querySelectorAll("li button[aria-pressed]")].find(b => b.textContent?.includes("pinned-model")) as HTMLButtonElement | undefined;
+    expect(pinBtn).toBeDefined();
+    await act(async () => pinBtn!.click());
+    expect(document.querySelector(".rl-selected")?.textContent).toContain("pinned-model");
+    expect(document.querySelector(".rl-selected")?.textContent).toContain(t("routeLive.backToLatest"));
+
+    phase = 1;
+    await act(async () => invalidateClientResource(`route-live:rows:${apiBase}`));
+    expect(document.querySelector(".rl-selected")?.textContent).toContain("pinned-model");
+    expect(document.querySelector(".rl-selected")?.textContent).toContain(t("routeLive.backToLatest"));
+
+    const backBtn = [...document.querySelectorAll(".rl-selected button")].find(b => b.textContent?.includes(t("routeLive.backToLatest"))) as HTMLButtonElement | undefined;
+    await act(async () => backBtn!.click());
+    expect(document.querySelector(".rl-selected")?.textContent).toContain("replacement-model");
+  } finally {
+    await act(async () => root.unmount());
+    clearClientResourceStoresForTests();
+    win.close();
+    for (const [key, descriptor] of Object.entries(previous)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

@@ -236,10 +236,11 @@ export async function applyFinalRouteRequestNormalization(args: {
     logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
   }
   logCtx.providerAdapter = route.provider.adapter;
-  if (typeof route.staticPolicy.model.contextWindow === "number"
-    && Number.isFinite(route.staticPolicy.model.contextWindow)
-    && route.staticPolicy.model.contextWindow > 0) {
-    logCtx.contextWindow = route.staticPolicy.model.contextWindow;
+  const contextWindow = route.staticPolicy.model.contextWindow;
+  if (typeof contextWindow === "number" && Number.isFinite(contextWindow) && contextWindow > 0) {
+    logCtx.contextWindow = contextWindow;
+  } else {
+    delete logCtx.contextWindow;
   }
   logCtx.routeDecision = route.routeDecision;
   logCtx.policyEligibility = route.policyEligibility;

@@ -96,8 +96,14 @@ const finite = (value: unknown): value is number => typeof value === "number" &&
 
 function parseAttempts(value: unknown): RouteAttempt[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is RouteAttempt => isRecord(item)
-    && typeof item.provider === "string" && typeof item.model === "string" && finite(item.status));
+  return value.flatMap((item): RouteAttempt[] => {
+    if (!isRecord(item) || typeof item.provider !== "string" || typeof item.model !== "string" || !finite(item.status)) {
+      return [];
+    }
+    if (item.usage === undefined || isRecord(item.usage)) return [item as unknown as RouteAttempt];
+    const { usage: _dropped, ...rest } = item;
+    return [rest as unknown as RouteAttempt];
+  });
 }
 
 function parseRoster(value: unknown): RouteRoster | undefined {
@@ -137,8 +143,8 @@ const OPTIONAL_STRING_FIELDS = [
 function parseRow(raw: unknown): RouteRow | null {
   if (!isRecord(raw) || !finite(raw.timestamp) || typeof raw.model !== "string"
     || typeof raw.provider !== "string" || !finite(raw.status) || !finite(raw.durationMs)) return null;
-  const { attempts, accountRoster, contextBreakdown, contextWindow, ...rest } = raw;
-  const row = { ...rest } as unknown as RouteRow;
+  const { attempts, accountRoster, contextBreakdown, contextWindow, usage, ...rest } = raw;
+  const row = { ...rest, ...(isRecord(usage) ? { usage } : {}) } as unknown as RouteRow;
   for (const key of OPTIONAL_STRING_FIELDS) if (typeof row[key] !== "string") delete row[key];
   const breakdown = parseContextBreakdown(contextBreakdown);
   if (breakdown) row.contextBreakdown = breakdown;
@@ -213,7 +219,7 @@ function isMeasuredUsage(
   usageStatus: string | undefined,
   usage: { estimated?: boolean } | undefined,
 ): boolean {
-  return usage !== undefined
+  return isRecord(usage)
     && usageStatus !== "estimated"
     && usageStatus !== "unsupported"
     && usage.estimated !== true;
