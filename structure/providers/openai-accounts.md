@@ -53,6 +53,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   Otherwise use the newest eligible numeric GPT version. Sol wins a same-version tie over Astra,
   Terra and Luna. The API key must allow both selector and concrete model. Before each physical
   send, including retries, current credential and roster evidence must still authorize the prepared Blue model.
+  Native-main roster reads are bearer-specific; a late result for a replaced token cannot publish over the current roster.
 - Account-gated native rows use each account's authenticated Codex `/models` roster as the
   availability authority. Pool selection excludes accounts whose confirmed roster omits the model;
   selector rows are generated only for the mapped entitled account. The bare row uses any eligible
