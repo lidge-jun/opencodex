@@ -24,6 +24,21 @@ import {
 import { routeModel } from "../../src/router";
 import { readFileSync } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
+import {
+  noteSubagentModelFailure,
+  resetSubagentModelFallbackStateForTests,
+} from "../../src/codex/subagent-model-fallback";
+import { resetAgentTaskRecoveryState } from "../../src/server/responses/agent-task-recovery";
+import {
+  codexHeaders,
+  encryptedInput,
+  originalFetch,
+  post,
+  providerResponse,
+  recoverySse,
+  routedConfig,
+} from "../helpers/agent-task-recovery";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
@@ -163,6 +178,53 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
 });
 
 describe("followConversation across provider lifecycle (#9096)", () => {
+  test("a helper call after encrypted-task recovery follows the cross-provider fallback", async () => {
+    const releaseSpendHome = acquireOwnedSpendHome();
+    resetAgentTaskRecoveryState();
+    resetSubagentModelFallbackStateForTests();
+    try {
+      const config = routedConfig();
+      config.providers.alt = { adapter: "openai-chat", baseUrl: "https://alt.example/v1", authMode: "key", apiKey: "test-alt-key" };
+      config.subagentModelFallback = ["alt/alt-main"];
+      config.shadowCallIntercept = {
+        enabled: true,
+        model: "xai/grok-4.5",
+        followConversation: { xai: "xai/xai-helper", alt: "alt/alt-helper" },
+      };
+      // The spawned child selected xai, which is cooling, so recovery reroutes it to alt.
+      noteSubagentModelFailure("xai/grok-4.5", "429", config);
+      const sends: string[] = [];
+      globalThis.fetch = (async (input, init) => {
+        const url = String(input);
+        if (url.includes("chatgpt.com")) {
+          sends.push("recovery");
+          return new Response(recoverySse("Dispatch this recovered task through the fallback."), {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { model?: string };
+        sends.push(`${new URL(url).host}:${body.model ?? ""}`);
+        return providerResponse();
+      }) as typeof fetch;
+      const conversation = { "thread-id": "recovered", "session-id": "session-recovered" };
+
+      const turn = await post(config, "xai/grok-4.5", encryptedInput(), codexHeaders("acct-caller", conversation));
+      expect(turn.status).toBe(200);
+      // Decryption ran before the reroute, so this is the recovery site, not the first selection.
+      expect(sends).toEqual(["recovery", "alt.example:alt-main"]);
+
+      const helper = await post(config, "gpt-6-luna", [{ role: "user", content: "title" }], conversation);
+      expect(helper.status).toBe(200);
+      expect(sends.at(-1)).toBe("alt.example:alt-helper");
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetAgentTaskRecoveryState();
+      resetSubagentModelFallbackStateForTests();
+      releaseSpendHome();
+    }
+  });
+
   test("every subagent fallback reroute, including after encrypted-task recovery, refreshes the record", () => {
     // Both reroute sites (the first selection and the one after encrypted-task recovery) assign
     // `route` from the fallback target; each must record the provider that now serves the turn.
