@@ -14,6 +14,7 @@ import { anthropicSidecarConfigError } from "./schema/anthropic-account-pool";
 import { agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues } from "./schema/agy-acp-references";
 import {
   modelPinnedEffortsConfigError,
+  isCanonicalCodexLoginConfig,
   pinnedReasoningEffortConfigError,
   autoReviewOverrideConfigError,
   autoReviewModelOverridesConfigError,
@@ -30,7 +31,7 @@ import { redactSecretString } from "../lib/redact";
 import { isValidProviderName } from "./provider-name";
 import { MODEL_ALIAS_PATTERN } from "../providers/default-aliases";
 import { aliasTemplateError } from "../providers/alias-template";
-import { MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
+import { isConcreteCodexDaybreakModelId, MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, registryModelServiceTierCapabilityApplies } from "../providers/registry";
 import { providerFastSwitchOff } from "../providers/fast-opt-in";
 import { isCodexReasoningEffort } from "../reasoning-effort";
@@ -74,7 +75,7 @@ export function hardenExistingSecret(path: string): void {
   }
 }
 /** Load only: discard invalid optional pins without rewriting the file or losing providers. */
-export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
+export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const root = parsed as Record<string, unknown>;
   let degraded = false;
@@ -102,9 +103,18 @@ export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: st
   };
   sanitizeMap(root, "modelPinnedEfforts");
   if (root.providers && typeof root.providers === "object" && !Array.isArray(root.providers)) {
-    for (const value of Object.values(root.providers)) {
+    for (const [name, value] of Object.entries(root.providers)) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const provider = value as Record<string, unknown>;
+      if (Object.hasOwn(provider, "codexDaybreakModel")) {
+        if (!isCanonicalCodexLoginConfig(name, provider)) {
+          delete provider.codexDaybreakModel;
+          warn("Ignoring codexDaybreakModel outside the canonical Codex login provider in config.json");
+        } else if (!isConcreteCodexDaybreakModelId(provider.codexDaybreakModel)) {
+          delete provider.codexDaybreakModel;
+          warn("Invalid codexDaybreakModel in config.json. Daybreak will use Automatic until a valid model ID is set.");
+        }
+      }
       if (pinnedReasoningEffortConfigError(provider.pinnedReasoningEffort)) {
         delete provider.pinnedReasoningEffort;
         degraded = true;

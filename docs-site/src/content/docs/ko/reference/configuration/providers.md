@@ -148,7 +148,7 @@ managed map을 활성화하면 privacy-safe selector를 만들고, 이후 계정
 | `vercelGatewayRouting?` | `VercelGatewayRouting` | 기본 Vercel AI Gateway `order`, `only`, `sort`(`"cost"` \| `"ttft"` \| `"tps"`) 선호도입니다. 정식 Vercel AI Gateway와 `openai-chat`에서만 유효합니다. |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` | 인증 모드입니다. 기본값은 `key`입니다. OAuth/구독 자격 증명은 `config.json` 밖에 저장되며, `local`은 레지스트리 항목이 허용하는 공급자에서만 사용할 수 있습니다. |
 | `codexAccountMode?` | `"pool" \| "direct"` | 정식 `openai` 전용입니다. 기본값은 Pool입니다. Direct는 풀 상태를 우회합니다. |
-| `codexDaybreakModel?` | `string` | Codex 로그인에서 Daybreak Blue로 보낼 모델입니다. 생략하면 선택된 계정에서 Blue 지원이 확인된 최신 모델을 선택합니다. 고정한 모델을 사용할 수 없으면 생성 전에 요청을 중단합니다. 프록시는 `access_programs.cyber=daybreak_blue`를 요청합니다. 응답에 표시된 프로그램과 모델명은 각각 확인하세요. |
+| `codexDaybreakModel?` | `string` | Codex 로그인에서 Daybreak Blue로 보낼 모델입니다. 생략하면 선택된 계정에서 Blue 지원이 확인된 최신 모델을 선택합니다. 고정한 모델을 사용할 수 없으면 생성 전에 요청을 중단합니다. 프록시는 `access_programs.cyber=daybreak_blue`를 요청합니다. 응답에 표시된 프로그램과 모델명은 각각 확인하세요. 파일에서 잘못된 형식으로 직접 입력한 값은 경고와 함께 무시하고 자동 선택을 사용합니다. 설정 화면이나 API에서는 잘못된 값의 저장을 거부합니다. |
 | `refreshPolicy?` | `"proactive" \| "lazy-only" \| "disabled"` | 이 OAuth 공급자의 Token Guardian 정책을 덮어씁니다. |
 | `reasoningEfforts?` | `string[]` | 광고하고 전송할 공급자 전반의 Codex reasoning 레이블입니다. |
 | `modelReasoningEfforts?` | `Record<string, string[]>` | 모델별 레이블입니다. 빈 목록이면 effort 제어를 숨깁니다. |

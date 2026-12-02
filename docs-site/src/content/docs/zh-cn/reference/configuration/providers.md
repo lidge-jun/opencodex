@@ -146,7 +146,7 @@ selector，而不是分配一个新名称。
 | `vercelGatewayRouting?` | `VercelGatewayRouting` | 默认的 Vercel AI Gateway `order`、`only` 和 `sort`（`"cost"` \| `"ttft"` \| `"tps"`）偏好；仅对使用 `openai-chat` 的规范 Vercel AI Gateway 有效。 |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` | 身份验证模式（默认 `key`）。OAuth/订阅凭据存放在 `config.json` 之外；`local` 仅限注册表条目允许它的提供者。 |
 | `codexAccountMode?` | `"pool" \| "direct"` | 仅适用于规范的 `openai`；默认是 Pool。Direct 会绕过池状态。 |
-| `codexDaybreakModel?` | `string` | Codex 登录时用于 Daybreak Blue 的具体模型。省略时，选择当前账户确认支持 Blue 的最新模型。指定的模型不可用时，请求会在生成前停止。 |
+| `codexDaybreakModel?` | `string` | Codex 登录时用于 Daybreak Blue 的具体模型。省略时，选择当前账户确认支持 Blue 的最新模型。指定的模型不可用时，请求会在生成前停止。 手动编辑文件时，格式错误的模型 ID 会触发警告并改用自动选择。界面和 API 会拒绝保存无效值。 代理会请求 `access_programs.cyber=daybreak_blue`。 |
 | `refreshPolicy?` | `"proactive" \| "lazy-only" \| "disabled"` | 覆盖该 OAuth 提供者的 Token Guardian 策略。 |
 | `reasoningEfforts?` | `string[]` | 要向外暴露并发送的、提供者级 Codex 推理标签。 |
 | `modelReasoningEfforts?` | `Record<string, string[]>` | 按模型设置的标签。空列表会隐藏 effort 控件。 |

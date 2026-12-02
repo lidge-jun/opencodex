@@ -142,7 +142,7 @@ account を削除しても mapping は保持され、同じ id を再追加す�
 | `vercelGatewayRouting?` | `VercelGatewayRouting` |デフォルトの Vercel AI Gateway `order`、`only`、および `sort` (`"cost"` \| `"ttft"` \| `"tps"`) 設定。`openai-chat` を使用する正規の Vercel AI Gateway に対してのみ有効です。 |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` |認証モード (デフォルトは `key`)。 OAuth/サブスクリプション認証情報は `config.json` の外部に保存されます。 `local` は、レジストリ エントリで許可されているプロバイダーに限定されます。 |
 | `codexAccountMode?` | `"pool" \| "direct"` |正規の `openai` のみ。デフォルトはプールです。直接はプール状態をバイパスします。 |
-| `codexDaybreakModel?` | `string` | Codex ログインで Daybreak Blue に使用するモデル。省略時は、選択されたアカウントで Blue の利用が確認できた最新モデルを使用します。指定したモデルが利用できない場合は生成前に停止します。 |
+| `codexDaybreakModel?` | `string` | Codex ログインで Daybreak Blue に使用するモデル。省略時は、選択されたアカウントで Blue の利用が確認できた最新モデルを使用します。指定したモデルが利用できない場合は生成前に停止します。 ファイルを直接編集した際にモデル ID の形式が不正な場合は警告を表示して自動選択を使用します。設定画面や API から不正な値は保存できません。 プロキシは `access_programs.cyber=daybreak_blue` を指定します。 |
 | `refreshPolicy?` | `"proactive" \| "lazy-only" \| "disabled"` |この OAuth プロバイダーの Token Guardian ポリシーをオーバーライドします。 |
 | `reasoningEfforts?` | `string[]` |プロバイダー全体の Codex 推論ラベルをアドバタイズして送信します。 |
 | `modelReasoningEfforts?` | `Record<string, string[]>` |モデルごとのラベル。空のリストは努力制御を非表示にします。 |
