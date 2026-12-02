@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, StrictMode } from "react";
+import { flushSync } from "react-dom";
 import type { Root } from "react-dom/client";
 import { type ComboItem, draftEquals, providerQuotaStatesFromReports, toPutBody } from "../src/combo-workspace-data";
 import ComboWorkspace from "../src/components/ComboWorkspace";
@@ -225,7 +226,7 @@ test("dirty Save disables for exhausted targets and re-enables on quota recovery
   container.remove();
 });
 
-test("a save before the editor's reset never restores cleared paid-call settings", async () => {
+test.each(["before reset", "after reset"] as const)("cleared paid-call settings stay cleared when Save is clicked %s", async order => {
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
@@ -261,13 +262,24 @@ test("a save before the editor's reset never restores cleared paid-call settings
   await flushTimers();
   await act(async () => { railButton(container, "combo/window").click(); });
   await flushTimers();
-  // The poll lands and the save follows before the editor's reset timer runs.
-  await act(async () => { render([cleared]); });
-  await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
-
-  expect(bodies).toHaveLength(1);
-  expect(bodies[0]!.combo).not.toHaveProperty("allowMeteredTargets");
-  expect(bodies[0]!.combo.targets).toEqual([{ provider: "openai", model: "gpt-5" }]);
+  const save = container.querySelector<HTMLButtonElement>("#cwi-edit-save")!;
+  if (order === "before reset") {
+    await act(async () => {
+      // Commit the poll and click in the same JS task: the scheduled reset cannot run between them.
+      flushSync(() => render([cleared]));
+      expect(save.disabled).toBe(false);
+      save.click();
+    });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.combo).not.toHaveProperty("allowMeteredTargets");
+    expect(bodies[0]!.combo.targets).toEqual([{ provider: "openai", model: "gpt-5" }]);
+  } else {
+    await act(async () => { render([cleared]); });
+    await flushTimers();
+    expect(save.disabled).toBe(true);
+    await act(async () => { save.click(); });
+    expect(bodies).toEqual([]);
+  }
 
   await act(async () => { root.unmount(); });
   container.remove();
