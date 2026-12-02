@@ -61,7 +61,7 @@ import {
   codexHeaders,
   encryptedInput,
 } from "../helpers/agent-task-recovery";
-import { installHarness, restorePool401Fetch } from "../helpers/pool-401-fetch";
+import { installDaybreakHarness, installHarness, restorePool401Fetch } from "../helpers/pool-401-fetch";
 import { daybreakAlias, daybreakBlueRow, daybreakEntitlements } from "../helpers/codex-daybreak-roster";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -79,17 +79,6 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const ACCOUNT_ID = "work";
 const OTHER_ACCOUNT_ID = "other";
 
-function installDaybreakHarness(options: Parameters<typeof installHarness>[0]) {
-  return installHarness({
-    ...options,
-    rosterForCredential: (account, bearer) => {
-      const known = (account === "acc-work" && ["Bearer rejected-access", "Bearer refreshed-access"].includes(bearer))
-        || (account === "acc-other" && bearer === "Bearer other-access");
-      return Response.json({ models: known ? [{ slug: daybreakAlias }, daybreakBlueRow]
-        .map(row => ({ ...row, supported_in_api: true, visibility: "list" })) : [] });
-    },
-  });
-}
 let home = "";
 let previousOcxHome: string | undefined;
 let previousCodexHome: string | undefined;
