@@ -136,6 +136,15 @@ The current dashboard opens on **Home**. Its sidebar groups pages into **Everyda
 The sidebar rows described under [Dashboard layout](#dashboard-layout) are the classic
 dashboard's.
 
+### Collapsible sidebar rail
+
+On viewports wider than `760px`, collapsing the sidebar (via the top strip toggle or `Cmd+B` on macOS / `Ctrl+B` on Windows and Linux in the desktop app) shrinks the navigation column from `232px` to a persistent `56px` left icon rail rather than hiding navigation:
+
+- **Top mark and toggle**: Windows, Linux, and browser sessions center the brand mark in the `56px` top strip and place the expand toggle at the bottom of the rail. macOS desktop keeps traffic lights and the collapse toggle in the top strip.
+- **Navigation and Search**: The rail centers the menu search button (`Cmd+K` / `Ctrl+K`, closed with `Escape`, the close button, or clicking outside) above centered **Everyday** route icons with tooltips and a left active indicator bar.
+- **Fine-tuning flyout**: Selecting the collapsed **Fine-tuning** button opens a portaled menu listing **Proxy details**, **Advisor**, and **All settings** with arrow-key navigation, `Tab` exit, and `Escape` dismissal.
+- **Footer popovers**: Condensed **Proxy** and **Preferences & links** (`...`) buttons open portaled popovers containing proxy status/controls (including stopping and reloading labels), the language picker, Classic dashboard toggle, theme switch, GitHub/version row, and update indicator. Narrow screens (`760px` and below) keep the slide-out mobile drawer.
+
 ## Dashboard layout
 
 The sidebar has eight rows, in order: **Dashboard**, **Connect**, **Codex**, **Providers**, **Models**, **Subagents**, **Usage & Logs**, and **Remote Link**. **Connect** opens the page headed **Connect**, with its tab strip ordered **Codex**, **Claude**, **Claude Desktop**, **Grok Build**, then the remaining integrations. Claude has no sub-tabs; it shows the Claude Code settings directly. Claude Desktop is a separate Connect tab at `#claude/desktop`. Connect has no section switcher. **Subagents** opens Subagents and groups Subagents and Advisor (`#advisor`) with a pill-shaped section switcher. **Usage & Logs** opens Usage and groups Usage, Logs & Debug, and Storage with a pill-shaped section switcher. The last row, **Remote Link**, groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available) with the same switcher. **Codex** is the renamed **Codex Set** row; the preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code. The former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`. Startup (`#startup`) stays outside the sidebar.

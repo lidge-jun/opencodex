@@ -201,3 +201,143 @@ test("SidebarRailFoot renders popovers, update dot, and conditional expand toggl
   expect(macButtons[0]!.querySelector(".bg-fg-subtle")).not.toBeNull();
   expect(macButtons[1]!.querySelector(".sidebar-orb-dot")).toBeNull();
 });
+
+test("Fine-tuning flyout items use tabIndex=-1 and support Tab and Shift+Tab exit", async () => {
+  const t: TFn = ((key: string) => key) as TFn;
+
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
+      <LanguageProvider>
+        <div>
+          <SidebarNav
+            activeGroupId="proxy"
+            pageLabel={p => p}
+            pageAvailable={() => true}
+            onNavigate={() => {}}
+            onReveal={() => {}}
+            desktopShell={false}
+            collapsed
+            t={t}
+          />
+          <button type="button" data-testid="after-nav">After</button>
+        </div>
+      </LanguageProvider>,
+    );
+  });
+
+  const ftBtn = host.querySelector<HTMLButtonElement>(".nav-tier-toggle--rail")!;
+  const afterBtn = host.querySelector<HTMLButtonElement>('[data-testid="after-nav"]')!;
+
+  // Open via keyboard/Enter equivalent (detail === 0 -> focuses active item)
+  await act(async () => {
+    ftBtn.click();
+    await frame();
+  });
+  const menu = document.body.querySelector<HTMLElement>('[role="menu"]')!;
+  const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+  expect(items.every(item => item.tabIndex === -1)).toBe(true);
+  expect(document.activeElement).toBe(items[0]);
+
+  await act(async () => {
+    items[0]!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }) as unknown as Event);
+    await frame();
+  });
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(afterBtn);
+
+  await act(async () => {
+    ftBtn.click();
+    await frame();
+  });
+  const itemAgain = document.body.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+  await act(async () => {
+    itemAgain.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }) as unknown as Event);
+    await frame();
+  });
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(ftBtn);
+});
+
+test("SidebarRailFoot focuses panel contents on open and yields Escape to child controls", async () => {
+  let preventChildEscape = true;
+
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
+      <SidebarRailFoot
+        proxyControls={<div data-testid="proxy-empty">No focusable children</div>}
+        footerControls={(
+          <div>
+            <button type="button" disabled data-testid="disabled-btn">Disabled</button>
+            <button
+              type="button"
+              data-testid="child-escape-btn"
+              onKeyDown={event => {
+                if (event.key === "Escape" && preventChildEscape) {
+                  event.preventDefault();
+                  preventChildEscape = false;
+                }
+              }}
+            >
+              Language
+            </button>
+          </div>
+        )}
+        proxyOnline
+        stopping={false}
+        restarting={false}
+        proxyLabel="Proxy actions"
+        proxyTitle="Online"
+        moreLabel="Preferences & links"
+        updateAvailable={false}
+        showExpandButton={false}
+        expandLabel="Expand sidebar"
+        onExpand={() => {}}
+      />,
+    );
+  });
+
+  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>(".sidebar-rail-foot-btn"));
+
+  // Panel with no enabled controls falls back to focusing the dialog container
+  await act(async () => {
+    buttons[0]!.click();
+    await frame();
+  });
+  const proxyDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(proxyDialog.tabIndex).toBe(-1);
+  expect(document.activeElement).toBe(proxyDialog);
+
+  // Opening More focuses the first enabled control (skipping disabled button)
+  await act(async () => {
+    buttons[1]!.click();
+    await frame();
+  });
+  const childBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="child-escape-btn"]')!;
+  expect(document.activeElement).toBe(childBtn);
+
+  // First Escape is defaultPrevented by the child control, so the panel stays open
+  await act(async () => {
+    childBtn.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+    await frame();
+  });
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+  // Second Escape is unhandled by child, so footer panel closes and restores trigger focus
+  await act(async () => {
+    childBtn.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+    await frame();
+  });
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(buttons[1]);
+});
+
+test("App derives rail proxy status label and title from stopping and restarting precedence", () => {
+  const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  expect(appSource).toContain("const railProxyStatusText = stopping");
+  expect(appSource).toContain('t("dash.stopping")');
+  expect(appSource).toContain('t("dash.codexRestarting")');
+  expect(appSource).toContain("proxyLabel={`${t(\"dash.actions\")} (${railProxyStatusText})`}");
+  expect(appSource).toContain("proxyTitle={railProxyTitle}");
+});

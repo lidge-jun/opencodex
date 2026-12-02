@@ -300,7 +300,8 @@
     0 2px 6px -1px light-dark(rgb(15 23 42 / 0.06), rgb(0 0 0 / 0.32));
 }
 
-.sidebar-rail-flyout:focus {
+.sidebar-rail-flyout:focus,
+.sidebar-rail-popover:focus {
   outline: none;
 }
 

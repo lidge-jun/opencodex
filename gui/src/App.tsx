@@ -485,6 +485,14 @@ export default function App() {
   );
 
   const proxyStatusText = t(proxyOnline ? "dash.online" : "dash.offline");
+  const railProxyStatusText = stopping
+    ? t("dash.stopping")
+    : codexRestarting
+      ? t("dash.codexRestarting")
+      : proxyStatusText;
+  const railProxyTitle = !stopping && !codexRestarting && uptimeLabel
+    ? `${railProxyStatusText} · ${uptimeLabel}`
+    : railProxyStatusText;
   const proxyControls = (
     <ProxyControls
       label={t("dash.actions")}
@@ -650,8 +658,8 @@ export default function App() {
             proxyOnline={proxyOnline}
             stopping={stopping}
             restarting={codexRestarting}
-            proxyLabel={`${t("dash.actions")} (${proxyStatusText})`}
-            proxyTitle={uptimeLabel ? `${proxyStatusText} · ${uptimeLabel}` : proxyStatusText}
+            proxyLabel={`${t("dash.actions")} (${railProxyStatusText})`}
+            proxyTitle={railProxyTitle}
             moreLabel={t("shellV2.sidebarMore")}
             updateAvailable={updateBadge.updateAvailable}
             updateLabel={updateBadgeLabel}
