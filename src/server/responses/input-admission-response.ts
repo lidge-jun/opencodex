@@ -13,7 +13,7 @@ import { checkComboTargetInputAdmission, checkInputAdmission, inputAdmissionRefu
 
 /** Check each selected target before dispatch. The compaction turn must be able to shrink a full context. */
 export function preparedInputRefusal(
-  parsed: OcxParsedRequest, route: RouteResult, config: OcxConfig, options: HandleResponsesOptions,
+  parsed: OcxParsedRequest, route: Pick<RouteResult, "provider" | "providerName">, config: OcxConfig, options: HandleResponsesOptions,
   selector: ClientFacingModelLabel, stream: boolean, budget: TranslatorBudget, log: RequestLogContext,
 ): Response | undefined {
   if (parsed._compactionRequest === true) return;
