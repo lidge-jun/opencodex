@@ -1,5 +1,6 @@
 import type { FailureDetail } from "../lib/failure-detail";
 import { boundedModelIdentity, knownModelIdentity } from "../lib/model-identity";
+import { daybreakProgramFields, type DaybreakProgramFields } from "./daybreak-program";
 import { boundedServiceTier } from "../lib/response-service-tier";
 import { createHash, type Hash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, appendFileSync } from "node:fs";
@@ -282,7 +283,7 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
   };
 }
 
-export interface PersistedUsageEntry extends LinkRequestLogCarrier {
+export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields {
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
@@ -1072,6 +1073,7 @@ function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
     ...(resolvedModel ? { resolvedModel } : {}),
     ...(servedModel ? { servedModel } : {}),
     ...(entry.wireModel ? { wireModel: entry.wireModel } : {}),
+    ...daybreakProgramFields(entry),
     ...(typeof entry.requestedModel === "string" && entry.requestedModel
       ? { requestedModel: encodePersistedRequestedModel(entry.requestedModel) }
       : {}),
