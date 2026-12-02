@@ -14,7 +14,8 @@ import {
   MAIN_CODEX_ACCOUNT_ID,
   type NativeMainRefreshDependencies,
 } from "./main-account";
-import { withNativeMainCredentialAdmission } from "./native-main-admission";
+import { tryAcquireNativeMainProfileClaim, withNativeMainCredentialAdmission } from "./native-main-admission";
+import { rosterDaybreakModels, selectCodexDaybreakModel, sortCodexDaybreakModels } from "./daybreak-model-choice";
 import {
   ACCOUNT_GATED_NATIVE_OPENAI_MODELS,
   BUILT_IN_NATIVE_OPENAI_MODELS,
@@ -403,6 +404,8 @@ export type CodexModelEntitlementStatus =
 
 interface CachedAccountModels {
   readonly credentialIdentity: string;
+  /** Process-local evidence for operations that require the exact outbound token. */
+  readonly credentialFingerprint?: string;
   /**
    * Client version this roster was fetched under. Upstream filters by it, so a roster is
    * only an answer for that version — an entry fetched under one must never satisfy a read
@@ -499,6 +502,8 @@ export interface CodexEntitlementFreshnessOptions extends Pick<
   | "signal"
 > {
   readonly waitMs?: number;
+  /** Omit accounts outside the caller's scope before observing credential identity or scheduling work. */
+  readonly excludeAccountIds?: ReadonlySet<string>;
   /** Test seam for the native-main admission fence around the refresh workset. */
   readonly nativeMainCredentialAdmission?: typeof withNativeMainCredentialAdmission;
 }
@@ -847,6 +852,7 @@ async function fetchAccountModels(
       availabilityNuxByModel,
       capabilitiesByModel: parsed.capabilitiesByModel,
       confirmed: true,
+      credentialFingerprint: credentialFingerprint(credential),
     };
   } catch (error) {
     const provenance = isTimeoutError(error) || isTimeoutError(controller.signal.reason)
@@ -975,16 +981,16 @@ export function resetCodexNativeRosterDiscoveryForTests(): void {
   discoveryEtags.clear();
 }
 
+function credentialFingerprint(credential: Pick<CodexModelEntitlementCredentialSnapshot, "accessToken" | "chatgptAccountId">): string {
+  return createHash("sha256").update(credential.accessToken).update("\0").update(credential.chatgptAccountId).digest("hex");
+}
+
 function directCallerCredential(headers: Headers): CodexModelEntitlementCredentialSnapshot | null {
   const match = /^Bearer\s+(\S+)$/i.exec(headers.get("authorization")?.trim() ?? "");
   if (!match) return null;
   const accessToken = match[1]!;
   const chatgptAccountId = headers.get("chatgpt-account-id")?.trim() ?? "";
-  const fingerprint = createHash("sha256")
-    .update(accessToken)
-    .update("\0")
-    .update(chatgptAccountId)
-    .digest("hex");
+  const fingerprint = credentialFingerprint({ accessToken, chatgptAccountId });
   return {
     accountId: `${DIRECT_CALLER_ACCOUNT_PREFIX}${fingerprint}`,
     accessToken,
@@ -1000,11 +1006,13 @@ async function modelsForCredential(
   clientVersion: string,
   trustedClientVersion: string,
   credentialMutationEpoch?: number,
+  exactFingerprint?: string,
 ): Promise<CachedAccountModels> {
   const cached = accountModelsCache.get(cacheKeyFor(credential.accountId, clientVersion));
   if (
     cached
     && cached.credentialIdentity === credential.credentialIdentity
+    && (!exactFingerprint || cached.credentialFingerprint === exactFingerprint)
     && cached.expiresAt > now
   ) return cached;
 
@@ -1013,7 +1021,7 @@ async function modelsForCredential(
   const invalidationGeneration = fence.invalidationGeneration;
   const flightKey = `${credential.accountId}\u0000${credential.credentialIdentity}\u0000${clientVersion}`
     + (credentialMutationEpoch === undefined ? "" : `\u0000${credentialMutationEpoch}`)
-    + `\u0000${invalidationGeneration}`;
+    + `\u0000${invalidationGeneration}` + (exactFingerprint ? `\u0000${exactFingerprint}` : "");
   const existing = accountModelsFlights.get(flightKey);
   if (existing) return existing;
 
@@ -1262,7 +1270,7 @@ export async function ensureCodexEntitlementFreshness(
       options.clientVersion,
       options.loadPersistedRuntime ?? loadPersistedCodexRuntime,
     );
-    const candidates = normalizedCandidateAccountIds(config);
+    const candidates = normalizedCandidateAccountIds(config).filter(id => !options.excludeAccountIds?.has(id));
     const mutationEpoch = codexCredentialMutationEpoch();
     // Same hoist as the denial pass: this prologue is synchronous and reads once per candidate.
     const identityOf = credentialIdentityResolver();
@@ -1472,6 +1480,53 @@ export function codexModelEntitlementStateForAccount(
     snapshot.clientVersionByAccount?.get(accountId),
     modelId,
   );
+}
+
+/** Check the exact token/account pair that will be sent, including a caller-owned Direct credential. */
+export async function resolveCredentialDaybreakModel(
+  headers: Headers,
+  preferred?: string,
+  options: Pick<CodexModelEntitlementResolveOptions, "fetcher" | "now" | "clientVersion"> & {
+    stored?: Pick<CodexModelEntitlementCredentialSnapshot, "accountId" | "credentialIdentity">;
+  } = {},
+): Promise<string> {
+  const credential = directCallerCredential(headers);
+  if (!credential) return selectCodexDaybreakModel([], preferred);
+  const version = resolveCodexEntitlementClientVersion(options.clientVersion);
+  const exact = options.stored ? { ...credential, ...options.stored } : credential;
+  const fingerprint = credentialFingerprint(credential);
+  const roster = await modelsForCredential(exact, options.fetcher ?? fetch, options.now ?? Date.now(),
+    version, version, undefined, fingerprint);
+  if (roster.credentialFingerprint !== fingerprint || retiredAccountModels.has(roster)) return selectCodexDaybreakModel([], preferred);
+  return selectCodexDaybreakModel(rosterDaybreakModels(roster), preferred);
+}
+
+/** Settings-only projection. Do not fetch, refresh tokens or expose a past caller's Direct roster. */
+export function cachedCodexDaybreakModelOptions(config: OcxConfig): string[] {
+  const provider = config.providers.openai;
+  if (!provider || provider.disabled) return [];
+  const accounts = new Set(candidateAccountIds(config));
+  const pool = provider.codexAccountMode !== "direct";
+  const currentIdentity = credentialIdentityResolver();
+  const result = new Set<string>();
+  const now = Date.now();
+  const version = resolveCodexEntitlementClientVersion();
+  for (const [key, entry] of accountModelsCache) {
+    const accountId = accountIdOfCacheKey(key);
+    if (!accounts.has(accountId) || !entry.confirmed || entry.expiresAt <= now || entry.clientVersion !== version
+      || config.pausedCodexAccountIds?.includes(accountId)) continue;
+    const main = accountId === MAIN_CODEX_ACCOUNT_ID;
+    if ((main && pool && config.codexPool?.poolOnly) || (!main && !pool)) continue;
+    const lease = main ? tryAcquireNativeMainProfileClaim() : undefined;
+    if (main && !lease) continue;
+    try {
+      if (currentIdentity(accountId) !== entry.credentialIdentity) continue;
+      for (const model of rosterDaybreakModels(entry)) result.add(model);
+    } finally {
+      lease?.release();
+    }
+  }
+  return sortCodexDaybreakModels(result);
 }
 
 /** Fail-closed entitlement check for a Direct request's own forwarded ChatGPT credential. */

@@ -9,6 +9,7 @@ import { resetDebugSettingsForTests } from "../../src/lib/debug-settings";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { createPoolRetryHarness } from "../helpers/codex-pool-retry";
+import { daybreakBlueRow } from "../helpers/codex-daybreak-roster";
 import {
   POOL_RETRY_TEST_DIR,
   canonicalDirect,
@@ -69,7 +70,7 @@ describe("server local API auth", () => {
         { status: rejection, headers: { "content-type": "application/json", "retry-after": "60" } },
       ), {
         secondAccount: false,
-        modelRosterByAccount: { "acct-pool-a": [model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
       });
       try {
         const response = await harness.request({
@@ -97,7 +98,7 @@ describe("server local API auth", () => {
       { status: 429, headers: { "content-type": "application/json", "retry-after": "60" } },
     ), {
       secondAccount: false,
-      modelRosterByAccount: { "acct-pool-a": [model] },
+      modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
     });
     try {
       const response = await harness.request({

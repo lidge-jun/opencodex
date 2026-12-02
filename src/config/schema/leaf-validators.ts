@@ -1,4 +1,5 @@
 import * as z from "zod/v4";
+import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
 import { EXPORT_CLIENT_IDS } from "../../clients/client-ids";
 import { accountAutoPausePolicySchema, accountPauseDetailsSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
@@ -475,6 +476,7 @@ export const providerConfigSchema = z.object({
   // management write boundary still rejects it loudly (`retryOnResetPolicyConfigError`).
   retryOnReset: retryOnResetPolicySchema.optional().catch(undefined),
   codexAccountMode: z.enum(["pool", "direct"]).optional(),
+  codexDaybreakModel: z.string().refine(isConcreteCodexDaybreakModelId, "Expected a concrete GPT model ID").optional(),
   // Validated rather than passed through: this schema ends in `.passthrough()`, so an
   // undeclared key survives verbatim. A misspelled `codexToolMode` therefore used to be
   // accepted, persisted, and then silently resolved to the `code_mode_only` default — the

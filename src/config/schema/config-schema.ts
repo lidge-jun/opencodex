@@ -918,7 +918,7 @@ export const configSchema = z.object({
         message: toolReasoningOptOutError,
       });
     }
-    if (Object.hasOwn(provider, "codexAccountMode") && provider.codexAccountMode !== undefined) {
+    if (provider.codexAccountMode !== undefined || provider.codexDaybreakModel !== undefined) {
       // Persisted account mode is valid ONLY on the canonical built-in `openai` forward provider.
       // Old openai-multi rows stay parseable (they never carry a mode) so startup can migrate them.
       const canonicalOpenAiShape = name === "openai"
@@ -927,11 +927,12 @@ export const configSchema = z.object({
         && typeof provider.baseUrl === "string"
         && provider.baseUrl.replace(/\/+$/, "") === "https://chatgpt.com/backend-api/codex";
       if (!canonicalOpenAiShape) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["providers", redactSecretString(name), "codexAccountMode"],
-          message: "codexAccountMode is valid only on the canonical built-in openai provider",
-        });
+        for (const field of ["codexAccountMode", "codexDaybreakModel"] as const) {
+          if (provider[field] !== undefined) ctx.addIssue({
+            code: "custom", path: ["providers", redactSecretString(name), field],
+            message: `${field} is valid only on the canonical built-in openai provider`,
+          });
+        }
       }
     }
   }

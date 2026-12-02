@@ -47,6 +47,7 @@ import {
   type ProviderSettingsDraft,
 } from "../../provider-workspace/target-drafts";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
+import { useDaybreakModelOptions } from "./use-daybreak-model-options";
 
 const ADAPTERS = ["openai-responses", "openai-chat", "anthropic", "google", "azure-openai", "cursor"] as const;
 const EMPTY_MODELS: string[] = [];
@@ -128,6 +129,7 @@ function ProviderSettingsForm({
   const [project, setProject] = useState(initial.draft.project);
   const [location, setLocation] = useState(initial.draft.location);
   const [defaultModel, setDefaultModel] = useState(initial.draft.defaultModel);
+  const [codexDaybreakModel, setCodexDaybreakModel] = useState(initial.draft.codexDaybreakModel);
   const [authMode, setAuthMode] = useState(initial.draft.authMode);
   const [apiKeyTransport, setApiKeyTransport] = useState(initial.draft.apiKeyTransport);
   const [note, setNote] = useState(initial.draft.note);
@@ -179,10 +181,10 @@ function ProviderSettingsForm({
   const [pacingStatus, setPacingStatus] = useState<PacingStatus | null>(null);
 
   const draft = useMemo<ProviderSettingsDraft>(() => ({
-    adapter, baseUrl, project, location, defaultModel, authMode, apiKeyTransport, note,
+    adapter, baseUrl, project, location, defaultModel, codexDaybreakModel, authMode, apiKeyTransport, note,
     allowPrivateNetwork, preserveReasoningReplay, liveModels, cursorHttpVersion, subscriptionRetries,
     pacingEnabled, keyPacing, pacingRpm, pacingDelay, pacingConcurrency, pacingModels,
-  }), [adapter, allowPrivateNetwork, apiKeyTransport, authMode, baseUrl, cursorHttpVersion, defaultModel,
+  }), [adapter, allowPrivateNetwork, apiKeyTransport, authMode, baseUrl, codexDaybreakModel, cursorHttpVersion, defaultModel,
     keyPacing, liveModels, location, note, pacingConcurrency, pacingDelay, pacingEnabled, pacingModels, pacingRpm,
     preserveReasoningReplay, project, subscriptionRetries]);
 
@@ -192,6 +194,7 @@ function ProviderSettingsForm({
     setProject(next.project);
     setLocation(next.location);
     setDefaultModel(next.defaultModel);
+    setCodexDaybreakModel(next.codexDaybreakModel);
     setAuthMode(next.authMode);
     setApiKeyTransport(next.apiKeyTransport);
     setNote(next.note);
@@ -333,6 +336,8 @@ function ProviderSettingsForm({
   const supportsApiKeyTransport = adapter.trim() === "anthropic" && authMode === "key";
   const openAiState = item.name === "openai" ? openAiAccountProviderState(item) : "invalid";
   const isCanonicalOpenAi = openAiState === "ready" || openAiState === "disabled";
+  const showDaybreak = isCanonicalOpenAi && item.supportsCodexDaybreakModelSelection === true;
+  const daybreakOptions = useDaybreakModelOptions(apiBase ?? "", accountMode, showDaybreak);
   // Lock plain baseUrl for presets while loading or when there is no picker.
   // On fetch error, keep it editable so allowBaseUrlOverride providers are not trapped.
   const plainBaseUrlLocked = isPreset && choicesStatus !== "error";
@@ -341,6 +346,11 @@ function ProviderSettingsForm({
     if (!onUpdateProvider) { setMsg({ ok: false, text: t("pws.updatesUnavailable") }); return false; }
     if (modeSaving) return false;
     if (conflict) { setMsg({ ok: false, text: t("pws.draftConflictResolveFirst") }); return false; }
+    if (isCanonicalOpenAi && codexDaybreakModel && codexDaybreakModel !== baseline.codexDaybreakModel
+        && !daybreakOptions?.includes(codexDaybreakModel)) {
+      setMsg({ ok: false, text: t("pws.daybreakModelUnavailable", { model: codexDaybreakModel }) });
+      return false;
+    }
     const saveTarget = targetKey;
     const saveProvider = item.name;
     const saveAuthority = authorityRef.current;
@@ -622,6 +632,22 @@ function ProviderSettingsForm({
           ]} />
         )}
       </label>
+      {showDaybreak && (
+        <div className="pwi-settings-field">
+          <span className="pwi-settings-label">{t("pws.daybreakModel")}</span>
+          <Select fullWidth label={t("pws.daybreakModel")} value={codexDaybreakModel} onChange={setCodexDaybreakModel}
+            options={[
+              { value: "", label: t("pws.daybreakModelAuto") },
+              ...(daybreakOptions ?? []).map(value => ({ value, label: value })),
+              ...(codexDaybreakModel && !daybreakOptions?.includes(codexDaybreakModel)
+                ? [{ value: codexDaybreakModel, label: daybreakOptions
+                  ? t("pws.daybreakModelUnavailable", { model: codexDaybreakModel }) : codexDaybreakModel, disabled: true }]
+                : []),
+            ]} />
+          <span className="pwi-settings-hint">{!daybreakOptions ? t("common.loading")
+            : t(daybreakOptions.length ? "pws.daybreakModelHint" : "pws.daybreakModelNoOptions")}</span>
+        </div>
+      )}
       {isCanonicalOpenAi && (
         <label className="pwi-settings-field" ref={accountModeFieldRef} tabIndex={-1}>
           <span className="pwi-settings-label">{t("codexAuth.accountModeTitle")}</span>

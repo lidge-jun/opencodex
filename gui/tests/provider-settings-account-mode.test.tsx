@@ -7,10 +7,20 @@ import type { ProviderUpdatePatch } from "../src/components/provider-workspace/t
 import { LanguageProvider } from "../src/i18n/provider";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { acceptActionDialog, actionDialogOpen, dismissActionDialog } from "./helpers/action-dialog";
-import { chooseOption, selectValue } from "./helpers/custom-select";
+import { chooseOption, selectOptions, selectValue } from "./helpers/custom-select";
+
+function mockDaybreakRoster(reply: (signal?: AbortSignal | null) => Response | Promise<Response>) {
+  const requests: string[] = [];
+  globalThis.fetch = (async (url, options) => {
+    requests.push(String(url));
+    if (!String(url).endsWith("/api/providers/daybreak-models")) return Response.json({});
+    return reply(options?.signal);
+  }) as typeof fetch;
+  return requests;
+}
 
 const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT",
-  "confirm", "alert", "prompt"] as const;
+  "confirm", "alert", "prompt", "fetch"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
 let testWindow: Window;
 /** Platform dialogs reached, which must stay empty: the app's webview draws none of them. */
@@ -132,6 +142,79 @@ test("the ChatGPT settings picker saves the selected number of extra retries", a
   await act(async () => {
     root.unmount();
   });
+});
+
+test("Daybreak uses authenticated options even when the general model picker hides them", async () => {
+  const requests = mockDaybreakRoster(() => Response.json({ models: ["blue-eligible"] }));
+  const item = { ...openAiItem(), models: ["general-only"], supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect(selectValue(select)).toBe("");
+  expect((await selectOptions(select)).map(option => option.value)).toEqual(["", "blue-eligible"]);
+  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(select, "blue-eligible");
+  await act(async () => { container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
+  expect(patches).toEqual([{ codexDaybreakModel: "blue-eligible" }]);
+  expect(requests).toEqual(["/api/providers/daybreak-models"]);
+  await act(async () => { root.unmount(); });
+});
+
+test("a saved Daybreak pin stays visible when unavailable and can be cleared to automatic", async () => {
+  mockDaybreakRoster(() => new Response(null, { status: 503 }));
+  const item = { ...openAiItem("direct"), codexDaybreakModel: "previous-blue", supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect(selectValue(select)).toBe("previous-blue");
+  expect((await selectOptions(select)).at(-1)).toMatchObject({ label: "previous-blue (unavailable)", disabled: true });
+  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(select, "");
+  await act(async () => { container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
+  expect(patches).toEqual([{ codexDaybreakModel: null }]);
+  await act(async () => { root.unmount(); });
+});
+
+test("a new Daybreak selection that disappears before saving is not submitted", async () => {
+  let models = ["blue-eligible"];
+  mockDaybreakRoster(() => Response.json({ models }));
+  const item = { ...openAiItem("direct"), supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches, rerender } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  await chooseOption(select, "blue-eligible");
+  models = [];
+  await rerender({ ...item, codexAccountMode: "pool" });
+  await act(async () => { container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
+  expect(patches).toEqual([]);
+  expect(container.textContent).toContain("blue-eligible (unavailable)");
+  await act(async () => { root.unmount(); });
+});
+
+test("the API-key provider and older dashboards without a Daybreak roster omit the control", async () => {
+  const requests = mockDaybreakRoster(() => Response.json({ models: ["unrelated"] }));
+  const { root, container, rerender } = await mountSettings(openAiItem());
+  const selector = '[aria-label="Daybreak Blue model"]';
+  expect(container.querySelector(selector)).toBeNull();
+  await rerender({ ...openAiItem(), name: "openai-apikey", authMode: "key", supportsCodexDaybreakModelSelection: true });
+  expect(container.querySelector(selector)).toBeNull();
+  await act(async () => { root.unmount(); });
+  expect(requests).toEqual([]);
+});
+
+test("switching account mode aborts an older Daybreak roster without accepting a late response", async () => {
+  let release!: (response: Response) => void;
+  const signals: (AbortSignal | null | undefined)[] = [];
+  mockDaybreakRoster(signal => {
+    signals.push(signal);
+    return signals.length === 1 ? new Promise<Response>(resolve => { release = resolve; }) : Response.json({ models: ["current"] });
+  });
+  const item = { ...openAiItem("direct"), supportsCodexDaybreakModelSelection: true };
+  const { root, container, rerender } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect((await selectOptions(select)).map(o => o.value)).toEqual([""]);
+  await rerender({ ...item, codexAccountMode: "pool" });
+  expect(signals[0]?.aborted).toBe(true);
+  await act(async () => { release(Response.json({ models: ["late"] })); });
+  expect((await selectOptions(select)).map(o => o.value)).toEqual(["", "current"]);
+  await act(async () => { root.unmount(); });
 });
 
 test("a confirmed mode change sends the exact standalone codexAccountMode patch", async () => {
