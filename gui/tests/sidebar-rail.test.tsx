@@ -126,9 +126,11 @@ test("SidebarNav collapsed mode opens Fine-tuning flyout, navigates, and restore
   const advisorItem = document.body.querySelector<HTMLButtonElement>('[role="menuitem"][data-group="advisor"]')!;
   await act(async () => {
     advisorItem.click();
+    await frame();
   });
   expect(navigated).toEqual(["advisor"]);
   expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(ftBtn);
 });
 
 test("SidebarRailFoot renders popovers, update dot, and conditional expand toggle", async () => {
@@ -331,6 +333,61 @@ test("SidebarRailFoot focuses panel contents on open and yields Escape to child 
   });
   expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   expect(document.activeElement).toBe(buttons[1]);
+});
+
+test("Fine-tuning flyout re-selection and pointer click restore trigger focus without lingering tooltip", async () => {
+  const navigated: Page[] = [];
+  const t: TFn = ((key: string) => key) as TFn;
+
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
+      <LanguageProvider>
+        <SidebarNav
+          activeGroupId="proxy"
+          pageLabel={p => p}
+          pageAvailable={() => true}
+          onNavigate={p => navigated.push(p)}
+          onReveal={() => {}}
+          desktopShell={false}
+          collapsed
+          t={t}
+        />
+      </LanguageProvider>,
+    );
+  });
+
+  const ftBtn = host.querySelector<HTMLButtonElement>(".nav-tier-toggle--rail")!;
+
+  // Re-selecting the already-active Fine-tuning item restores trigger focus
+  await act(async () => {
+    ftBtn.click();
+    await frame();
+  });
+  const activeProxyItem = document.body.querySelector<HTMLButtonElement>('[role="menuitem"][data-group="proxy"]')!;
+  expect(activeProxyItem.getAttribute("aria-current")).toBe("page");
+  await act(async () => {
+    activeProxyItem.click();
+    await frame();
+  });
+  expect(navigated).toEqual(["dashboard"]);
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(ftBtn);
+
+  // Pointer activation restores trigger focus without leaving a focus-triggered tooltip open
+  await act(async () => {
+    ftBtn.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }) as unknown as Event);
+    await frame();
+  });
+  const advisorItem = document.body.querySelector<HTMLButtonElement>('[role="menuitem"][data-group="advisor"]')!;
+  await act(async () => {
+    advisorItem.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }) as unknown as Event);
+    await frame();
+  });
+  expect(navigated).toEqual(["dashboard", "advisor"]);
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(ftBtn);
+  expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
 });
 
 test("App derives rail proxy status label and title from stopping and restarting precedence", () => {
