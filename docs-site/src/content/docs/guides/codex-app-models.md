@@ -32,6 +32,12 @@ the stored main credential when an OpenCodex admission bearer is substituted). A
 Pool routing excludes unentitled accounts. If no roster can be confirmed, the gated row fails closed
 instead of spending a prompt on an upstream 400.
 
+If a request says OpenCodex could not confirm access, check the model list for the account
+selected for that request. A missing or inconclusive list leaves access unknown. An omission
+is evidence of denial only for an account whose confirmed list was obtained with a client
+version that can discover the model. Pool messages describe the accounts OpenCodex checked.
+A local HTTP 400 for these checks occurs before the generation request reaches OpenAI.
+
 `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-6-astra` are deliberately **not** gated that
 way: they are listed on every install, whatever the entitlement roster says. opencodex asks upstream
 under a client version new enough to return them, but it cannot make an answer appear — an

@@ -2669,7 +2669,7 @@ describe("server local API auth", () => {
       // credential problem: 400 invalid_request_error, not the 401 invalid_api_key this used to
       // report. What the case actually pins is the empty dispatch list below.
       expect(response.status).toBe(400);
-      expect(await response.text()).toContain("No eligible Codex account supports this model");
+      expect(await response.text()).toContain("None of the checked Codex account model lists include this model.");
       expect(harness.dispatches).toEqual([]);
     } finally {
       await stopPoolRetryHarness(harness);

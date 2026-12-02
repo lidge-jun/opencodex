@@ -261,7 +261,7 @@ describe("Codex account thresholds preserve auth fences", () => {
         confirmedAccountIds: new Set(["pool-a"]),
         credentialIdentities: new Map(),
       }),
-    })).rejects.toThrow("No eligible Codex account supports this model");
+    })).rejects.toThrow("None of the checked Codex account model lists include this model.");
   });
 
   async function resolveRequestOwnedMainPinCase(options: {

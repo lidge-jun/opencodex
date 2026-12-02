@@ -66,6 +66,7 @@ import {
 } from "./lineage";
 import {
   cachedDeniedCodexAccountIdsForModel,
+  modelGrantRefusalMessage,
   entitledCodexAccountIdsForModel,
   isDirectCallerEntitledToCodexModel,
   resolveCodexModelEntitlements,
@@ -1206,7 +1207,7 @@ async function resolveCodexAuthContextUnannotated(
         if (!entitled) {
           throw new CodexModelAvailabilityError(
             "unsupported",
-            "The selected ChatGPT account does not support this model",
+            modelGrantRefusalMessage(undefined, options.modelId, MAIN_CODEX_ACCOUNT_ID),
           );
         }
       }
@@ -1242,17 +1243,15 @@ async function resolveCodexAuthContextUnannotated(
       }
       assertMainAccountPolicy(policy);
       if (options.modelId && ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)) {
-        const entitled = entitledCodexAccountIdsForModel(
-          await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
-            signal: options.signal,
-            nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
-          }),
-          options.modelId,
-        )?.has(MAIN_CODEX_ACCOUNT_ID) === true;
+        const snapshot = await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
+          signal: options.signal,
+          nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
+        });
+        const entitled = entitledCodexAccountIdsForModel(snapshot, options.modelId)?.has(MAIN_CODEX_ACCOUNT_ID) === true;
         if (!entitled) {
           throw new CodexModelAvailabilityError(
             "unsupported",
-            "The selected ChatGPT account does not support this model",
+            modelGrantRefusalMessage(snapshot, options.modelId, MAIN_CODEX_ACCOUNT_ID),
           );
         }
       }
@@ -1509,7 +1508,7 @@ async function resolveCodexAuthContextUnannotated(
         if (modelEligibleAccountIds && !modelEligibleAccountIds.has(fixedAccountId)) {
           throw new CodexModelAvailabilityError(
             "unsupported",
-            "Selected Codex account does not support this model",
+            modelGrantRefusalMessage(entitlementSnapshot, options.modelId, fixedAccountId),
           );
         }
         const mainReason = fixedAccountId === MAIN_CODEX_ACCOUNT_ID && !nativeMainReadsForbidden
@@ -1535,11 +1534,12 @@ async function resolveCodexAuthContextUnannotated(
       }
       if (modelEligibleAccountIds !== undefined) {
         const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
+        const unavailableMessage = entitledAccountIds?.size
+          ? "Codex accounts that support this model are currently unavailable"
+          : "No confirmed model grant is available under the current Codex account selection.";
         throw new CodexModelAvailabilityError(
           unsupported ? "unsupported" : "temporarily_unavailable",
-          unsupported
-            ? "No eligible Codex account supports this model"
-            : "Codex accounts that support this model are currently unavailable",
+          unsupported ? modelGrantRefusalMessage(entitlementSnapshot, options.modelId) : unavailableMessage,
         );
       }
       throw new CodexPoolAuthenticationError(undefined, {
@@ -1568,9 +1568,8 @@ async function resolveCodexAuthContextUnannotated(
     if (modelEligibleAccountIds && !modelEligibleAccountIds.has(accountId)) {
       throw new CodexModelAvailabilityError(
         "unsupported",
-        fixedAccountId !== undefined
-          ? "Selected Codex account does not support this model"
-          : "No eligible Codex account supports this model",
+        modelGrantRefusalMessage(entitlementSnapshot, options.modelId,
+          fixedAccountId ?? (modelEligibleAccountIds.size > 0 ? accountId : undefined)),
       );
     }
     if (fixedAccountId !== undefined) {
