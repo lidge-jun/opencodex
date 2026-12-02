@@ -57,7 +57,8 @@ import { resolveAdapter, resolveWireProtocolOverride } from "../adapter-resolve"
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
-import { slugsEquivalent } from "../../providers/slug-codec";
+import { bindCodexDaybreakWire, isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { CodexDaybreakSelectionError, daybreakEligibleAccounts } from "../../codex/daybreak-model-choice";
 import {
   callerCodexWorkspaceAccountId,
   codexProbeLeaseId,
@@ -606,47 +607,6 @@ export async function resolveCodexRetryModelEntitlements(
 }
 
 
-export const CODEX_ACCOUNT_GATED_CANONICAL_WIRE_MODELS: ReadonlyMap<string, string> = new Map([
-  // The authenticated catalog currently advertises Daybreak Blue, while successful responses
-  // identify the serving model as gpt-5.6-sol. Sending the selector itself is shard-dependent:
-  // live traffic can receive the exact unsupported-model 400 repeatedly from the same entitled
-  // account. Keep Daybreak as the admission/catalog identity, but use the stable serving id on
-  // the credential-bearing wire after entitlement selection has completed.
-  ["gpt-daybreak-blue-latest", "gpt-5.6-sol"],
-]);
-
-
-export function codexAccountGatedCanonicalWireModel(modelId: string): string | undefined {
-  const exact = CODEX_ACCOUNT_GATED_CANONICAL_WIRE_MODELS.get(modelId);
-  if (exact) return exact;
-  for (const [selector, wireModel] of CODEX_ACCOUNT_GATED_CANONICAL_WIRE_MODELS) {
-    if (slugsEquivalent(modelId, selector)) return wireModel;
-  }
-  return undefined;
-}
-
-
-export function applyCodexAccountGatedWireNormalization(parsed: OcxParsedRequest, route: RouteResult, logCtx?: RequestLogContext): void {
-  if (!isCanonicalOpenAiForwardProvider(route.provider)) return;
-  const wireModel = codexAccountGatedCanonicalWireModel(route.modelId);
-  if (!wireModel) return;
-
-  if (logCtx) {
-    logCtx.preserveResolvedModelFromRoute = true;
-    delete logCtx.resolvedModel;
-    logCtx.wireModel = wireModel;
-  }
-  parsed.modelId = wireModel;
-  if (!parsed._rawBody || typeof parsed._rawBody !== "object") return;
-  const raw = parsed._rawBody as Record<string, unknown>;
-  raw.model = wireModel;
-  // Daybreak's authenticated catalog does not advertise retention support, and the upstream
-  // rejects this optional Codex hint before model execution. Removing it preserves request
-  // semantics while avoiding an otherwise terminal pre-stream 400.
-  delete raw.prompt_cache_retention;
-}
-
-
 /**
  * Workspace-denial evidence for a 403, read from the upstream body.
  *
@@ -760,7 +720,9 @@ export async function retryCodexPoolOnAlternateAccount(
       releaseCodexAuthContextProbeLease(firstAuthCtx);
       throw error;
     }
-    if (entitledCodexAccountIdsForModel(refreshed, route.modelId)?.has(firstAuthCtx.accountId)) {
+    const refreshedGrants = isCodexDaybreakAlias(route.modelId) ? daybreakEligibleAccounts(refreshed, parsed.modelId)
+      : entitledCodexAccountIdsForModel(refreshed, route.modelId);
+    if (refreshedGrants?.has(firstAuthCtx.accountId)) {
       // The authenticated roster still grants this exact model. Retry on the same account:
       // upstream shards can briefly disagree during a gated-model rollout, but a pre-stream 400
       // proves no output was committed and keeps this replay bounded.
@@ -819,6 +781,7 @@ export async function retryCodexPoolOnAlternateAccount(
           admission: options.admission,
           codexAuthPolicy: options.codexAuthPolicy,
           modelId: route.modelId,
+          ...(isCodexDaybreakAlias(route.modelId) ? { daybreakSelection: { model: parsed.modelId } } : {}),
           requestScopedMainCredential: codexRouteCredentialOwnership(callerAuthHeaders, config, {
             provider: route.provider, codexAccountMode: "pool",
           }, options).requestScopedMainCredential,
@@ -990,12 +953,18 @@ export async function retryCodexPoolOnAlternateAccount(
   }
   let request;
   try {
+    bindCodexDaybreakWire(retryAdapter, retryProvider, route.modelId, retryAuthCtx, options.admission?.source === "bearer", logCtx);
     request = await retryAdapter.buildRequest(parsed, {
       headers: retryHeaders,
       providerName: route.providerName,
       translatorBudget: options.translatorBudget,
     });
   } catch (error) {
+    if (error instanceof CodexDaybreakSelectionError) {
+      accountMovePermit?.release();
+      releaseCodexAuthContextProbeLease(retryAuthCtx);
+      return { kind: "no-alternate" };
+    }
     if (!(error instanceof CodexInstallationIdUnavailableError)) throw error;
     accountMovePermit?.release();
     releaseCodexAuthContextProbeLease(firstAuthCtx);
@@ -1201,7 +1170,9 @@ export async function retryCodexPoolOnAlternateAccount(
         releaseCodexAuthContextProbeLease(retryAuthCtx);
         throw error;
       }
-      if (!entitledCodexAccountIdsForModel(refreshed, route.modelId)?.has(retryAuthCtx.accountId)) break;
+      const grants = isCodexDaybreakAlias(route.modelId) ? daybreakEligibleAccounts(refreshed, parsed.modelId)
+        : entitledCodexAccountIdsForModel(refreshed, route.modelId);
+      if (!grants?.has(retryAuthCtx.accountId)) break;
     }
   } finally {
     request.releaseBodyObservation?.();
