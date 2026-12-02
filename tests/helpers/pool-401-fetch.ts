@@ -20,6 +20,7 @@ type Harness = {
  */
 export function installHarness(options: {
   refresh?: () => Response;
+  rosterForCredential?: (account: string | null, authorization: string) => Response;
   responseForSend?: (authorization: string, sendNumber: number, url: URL) => Response | undefined;
   recovery?: (authorization: string, init?: RequestInit) => Response | Promise<Response>;
 } = {}): Harness {
@@ -33,6 +34,9 @@ export function installHarness(options: {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const body = typeof init?.body === "string" ? init.body : "";
     const authorization = new Headers(init?.headers).get("authorization") ?? "";
+    if (url.hostname === "chatgpt.com" && url.pathname.endsWith("/models") && options.rosterForCredential) {
+      return options.rosterForCredential(new Headers(init?.headers).get("chatgpt-account-id"), authorization);
+    }
     if (url.hostname === "auth.openai.com") {
       refreshes.push((JSON.parse(String(init?.body)) as { refresh_token?: string }).refresh_token ?? "");
       if (options.refresh) return options.refresh();

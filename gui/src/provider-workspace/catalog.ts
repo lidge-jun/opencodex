@@ -38,6 +38,9 @@ export interface WorkspaceProvider {
   hasApiKey?: boolean;
   hasHeaders?: boolean;
   defaultModel?: string;
+  codexDaybreakModel?: string;
+  /** Feature marker. The Settings tab loads the entitlement-backed roster on demand. */
+  supportsCodexDaybreakModelSelection?: boolean;
   apiKeyTransport?: "x-api-key" | "bearer";
   /** Static/configured model ids from provider config (offline fallback). */
   models?: string[];

@@ -7,6 +7,8 @@ export interface ProvidersConfig {
     hasApiKey?: boolean;
     hasHeaders?: boolean;
     defaultModel?: string;
+    codexDaybreakModel?: string;
+    supportsCodexDaybreakModelSelection?: boolean;
     models?: string[];
     liveModels?: boolean;
     transientRetryOn5xx?: { enabled?: boolean; attempts?: number };

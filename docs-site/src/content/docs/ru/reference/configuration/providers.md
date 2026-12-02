@@ -155,6 +155,7 @@ cross-route credential fallback не существует. Строки API GPT-
 | `vercelGatewayRouting?` | `VercelGatewayRouting` | Предпочтения по умолчанию для Vercel AI Gateway: `order`, `only` и `sort` (`"cost"` \| `"ttft"` \| `"tps"`); допустимо только для канонического Vercel AI Gateway с `openai-chat`. |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` | Режим аутентификации (по умолчанию `key`). OAuth/subscription credential'ы хранятся вне `config.json`; `local` разрешён только для тех провайдеров, где это допускает registry-entry. |
 | `codexAccountMode?` | `"pool" \| "direct"` | Только для канонического `openai`; по умолчанию Pool. Direct обходит состояние пула. |
+| `codexDaybreakModel?` | `string` | Модель для Daybreak Blue при входе через Codex. По умолчанию выбирается новейшая модель, для которой выбранная учётная запись подтверждает Blue. Если закреплённая модель недоступна, запрос завершается до генерации. |
 | `refreshPolicy?` | `"proactive" \| "lazy-only" \| "disabled"` | Переопределение политики Token Guardian для этого OAuth-провайдера. |
 | `reasoningEfforts?` | `string[]` | Provider-wide reasoning-label'ы Codex, которые нужно рекламировать и отправлять. |
 | `modelReasoningEfforts?` | `Record<string, string[]>` | Label'ы по отдельным моделям. Пустой список скрывает управление effort. |

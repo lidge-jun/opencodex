@@ -634,6 +634,8 @@ export interface OcxProviderConfig {
    * failover engine; "direct" pins the caller's main Codex login and never touches pool state.
    */
   codexAccountMode?: CodexAccountMode;
+  /** Preferred concrete Daybreak Blue model on Codex login. Omit to select the newest eligible model. */
+  codexDaybreakModel?: string;
   apiKey?: string;
   /**
    * Key-auth header style for Anthropic-compatible providers.
