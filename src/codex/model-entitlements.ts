@@ -1011,11 +1011,15 @@ async function modelsForCredential(
   credentialMutationEpoch?: number,
   exactFingerprint?: string,
 ): Promise<CachedAccountModels> {
+  // A native-main token may rotate without changing its workspace ID. Distinguish
+  // those bearers for cache hits and in-flight lookups, including ordinary catalog reads.
+  const nativeMain = credential.accountId === MAIN_CODEX_ACCOUNT_ID;
+  const requiredFingerprint = exactFingerprint ?? (nativeMain ? credentialFingerprint(credential) : undefined);
   const cached = accountModelsCache.get(cacheKeyFor(credential.accountId, clientVersion));
   if (
     cached
     && cached.credentialIdentity === credential.credentialIdentity
-    && (!exactFingerprint || cached.credentialFingerprint === exactFingerprint)
+    && (!requiredFingerprint || cached.credentialFingerprint === requiredFingerprint)
     && cached.expiresAt > now
   ) return cached;
 
@@ -1024,7 +1028,7 @@ async function modelsForCredential(
   const invalidationGeneration = fence.invalidationGeneration;
   const flightKey = `${credential.accountId}\u0000${credential.credentialIdentity}\u0000${clientVersion}`
     + (credentialMutationEpoch === undefined ? "" : `\u0000${credentialMutationEpoch}`)
-    + `\u0000${invalidationGeneration}` + (exactFingerprint ? `\u0000${exactFingerprint}` : "");
+    + `\u0000${invalidationGeneration}` + (requiredFingerprint ? `\u0000${requiredFingerprint}` : "");
   const existing = accountModelsFlights.get(flightKey);
   if (existing) return existing;
 
@@ -1065,11 +1069,20 @@ async function modelsForCredential(
         || fence.invalidationGeneration !== invalidationGeneration) {
         return retiredAccountModelsResult(result);
       }
-      if (
-        currentCredentialIdentity(credential.accountId) === credential.credentialIdentity
-        && (credentialMutationEpoch === undefined
-          || codexCredentialMutationEpoch() === credentialMutationEpoch)
-      ) {
+      if (credentialMutationEpoch !== undefined && codexCredentialMutationEpoch() !== credentialMutationEpoch) {
+        return nativeMain ? retiredAccountModelsResult(result) : result;
+      }
+      if (nativeMain) {
+        // A separate Codex process can replace auth.json without advancing this process's epoch.
+        // Reacquire the short read fence at publication; never hold it across the roster request.
+        const lease = tryAcquireNativeMainProfileClaim();
+        try {
+          const current = lease && credential.credentialIdentity === `main:${credential.chatgptAccountId}`
+            && currentMainBearerMatches(credential.accessToken, credential.chatgptAccountId, Date.now());
+          if (current) boundedCacheSet(credential.accountId, result);
+          else return retiredAccountModelsResult(result);
+        } finally { lease?.release(); }
+      } else if (currentCredentialIdentity(credential.accountId) === credential.credentialIdentity) {
         boundedCacheSet(credential.accountId, result);
       }
       return result;
@@ -1395,6 +1408,7 @@ export async function resolveCodexModelEntitlements(
   config: Pick<OcxConfig, "codexAccounts">,
   options: CodexModelEntitlementResolveOptions = {},
 ): Promise<CodexModelEntitlementSnapshot> {
+  const mainReadEpoch = options.credentialMutationEpoch ?? codexCredentialMutationEpoch();
   const now = options.now ?? Date.now();
   const fetcher = options.fetcher ?? fetch;
   const clientVersion = resolveCodexEntitlementClientVersion(
@@ -1423,7 +1437,7 @@ export async function resolveCodexModelEntitlements(
         null,
         options.loadPersistedRuntime ?? loadPersistedCodexRuntime,
       ),
-      options.credentialMutationEpoch,
+      credential.accountId === MAIN_CODEX_ACCOUNT_ID ? mainReadEpoch : options.credentialMutationEpoch,
     ),
   })));
   // A sibling fetch may have kept this snapshot pending after another account was invalidated.
@@ -1538,13 +1552,14 @@ export async function resolveCredentialDaybreakModel(
     stored?: StoredDaybreakIdentity;
   } = {},
 ): Promise<string> {
+  const mainReadEpoch = options.stored?.accountId === MAIN_CODEX_ACCOUNT_ID ? codexCredentialMutationEpoch() : undefined;
   const credential = directCallerCredential(headers);
   if (!credential) return selectCodexDaybreakModel([], preferred);
   const version = resolveCodexEntitlementClientVersion(options.clientVersion);
   const exact = options.stored ? { ...credential, ...options.stored } : credential;
   const fingerprint = credentialFingerprint(credential);
   const roster = await modelsForCredential(exact, options.fetcher ?? fetch, options.now ?? Date.now(),
-    version, version, undefined, fingerprint);
+    version, version, mainReadEpoch, fingerprint);
   if (roster.credentialFingerprint !== fingerprint || retiredAccountModels.has(roster)) return selectCodexDaybreakModel([], preferred);
   return selectCodexDaybreakModel(rosterDaybreakModels(roster), preferred);
 }
