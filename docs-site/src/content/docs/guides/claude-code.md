@@ -249,6 +249,10 @@ project dotenv, so `ocx claude` keeps those values out of both the routed and th
 session; OpenCodex can still read them for its own config interpolation. Export a variable in
 your shell when the agent session should see it. For per-project Claude Code settings, use the `env` block in the project's
 `.claude/settings.json`, which Claude Code applies itself.
+The filtering relies on the variable-name list the published `ocx` launcher hands to the
+Bun runtime. A direct `bun src/cli/index.ts` launch, or an environment too large to list (on
+Windows, close to the 32,767-character environment block limit), leaves project dotenv values
+in place, and `OCX_*` names are never filtered.
 
 ### Native fallback when Claude routing is off
 

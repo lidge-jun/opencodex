@@ -84,6 +84,11 @@ l'écart de la session routée comme de la session native, tandis qu'OpenCodex p
 les lire pour sa propre interpolation de configuration. Exportez la variable dans votre shell
 si la session de l'agent doit la voir. Pour des réglages Claude Code propres à un projet, utilisez le bloc
 `env` du fichier `.claude/settings.json` du projet, que Claude Code applique lui-même.
+Ce filtrage repose sur la liste des noms de variables que le lanceur `ocx` publié transmet à
+l'environnement d'exécution Bun. Un lancement direct via `bun src/cli/index.ts`, ou un
+environnement trop volumineux pour être listé (sous Windows, proche de la limite de 32 767
+caractères du bloc d'environnement), laisse en place les valeurs du dotenv de projet, et les
+noms `OCX_*` ne sont jamais filtrés.
 
 ### Lancement natif de repli quand le routage Claude est désactivé
 

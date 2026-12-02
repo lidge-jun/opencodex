@@ -95,6 +95,10 @@ tutar. OpenCodex kendi yapılandırma enterpolasyonu için bunları okumaya deva
 edebilir. Ajan oturumunun görmesi gereken bir değişkeni kabuğunuzda dışa aktarın. Projeye özel Claude Code ayarları için
 projenin `.claude/settings.json` dosyasındaki `env` bloğunu kullanın; Claude Code
 bunu kendisi uygular.
+Bu filtreleme, yayımlanan `ocx` başlatıcısının Bun çalışma zamanına verdiği değişken
+adı listesine dayanır. Doğrudan `bun src/cli/index.ts` ile başlatma veya listelenemeyecek
+kadar büyük bir ortam (Windows'ta 32.767 karakterlik ortam bloğu sınırına yakın) proje
+dotenv değerlerini yerinde bırakır; `OCX_*` adları hiçbir zaman filtrelenmez.
 
 ### Claude yönlendirmesi kapalıyken yerel geri dönüş
 
