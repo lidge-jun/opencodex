@@ -92,7 +92,9 @@ geçerlidir; örneğin projenin kendi araçları için tutulan bir `PORT` veya v
 URL'si. Doğrudan başlatılan Claude Code hiçbir zaman proje dotenv dosyası yüklemez;
 bu yüzden `ocx claude` bu değerleri hem yönlendirilen hem de yerel oturumun dışında
 tutar. OpenCodex kendi yapılandırma enterpolasyonu için bunları okumaya devam
-edebilir. Ajan oturumunun görmesi gereken bir değişkeni kabuğunuzda dışa aktarın.
+edebilir. Ajan oturumunun görmesi gereken bir değişkeni kabuğunuzda dışa aktarın. Projeye özel Claude Code ayarları için
+projenin `.claude/settings.json` dosyasındaki `env` bloğunu kullanın; Claude Code
+bunu kendisi uygular.
 
 ### Claude yönlendirmesi kapalıyken yerel geri dönüş
 

@@ -82,7 +82,8 @@ ou une URL de base de données destinés aux outils du projet lui-même. Claude 
 directement ne charge jamais de dotenv de projet : `ocx claude` tient donc ces valeurs à
 l'écart de la session routée comme de la session native, tandis qu'OpenCodex peut toujours
 les lire pour sa propre interpolation de configuration. Exportez la variable dans votre shell
-si la session de l'agent doit la voir.
+si la session de l'agent doit la voir. Pour des réglages Claude Code propres à un projet, utilisez le bloc
+`env` du fichier `.claude/settings.json` du projet, que Claude Code applique lui-même.
 
 ### Lancement natif de repli quand le routage Claude est désactivé
 
