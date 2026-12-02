@@ -768,6 +768,7 @@ function unconfirmedAccountModels(
 ): CachedAccountModels {
   return {
     credentialIdentity: credential.credentialIdentity,
+    credentialFingerprint: credentialFingerprint(credential),
     clientVersion,
     expiresAt: now + MODEL_ROSTER_FAILURE_TTL_MS,
     models: new Set(),
