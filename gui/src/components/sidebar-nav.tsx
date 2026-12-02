@@ -491,9 +491,15 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
                         className={`sidebar-rail-flyout-item${active ? " active" : ""}`}
                         data-group={group.id}
                         aria-current={active ? "page" : undefined}
-                        onClick={() => {
+                        onClick={event => {
+                          const fromPointer = event.detail > 0;
                           setFlyoutOpen(false);
                           onNavigate(group.pages[0]);
+                          requestAnimationFrame(() => {
+                            if (flyoutRef.current) return;
+                            ftTriggerRef.current?.focus();
+                            if (fromPointer) hideTip();
+                          });
                         }}
                       >
                         <group.Icon aria-hidden="true" />
