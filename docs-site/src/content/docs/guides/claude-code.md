@@ -247,7 +247,8 @@ The same holds for every other variable a project dotenv introduces, such as a `
 database URL kept for the project's own tooling. Claude Code launched directly never loads a
 project dotenv, so `ocx claude` keeps those values out of both the routed and the native
 session; OpenCodex can still read them for its own config interpolation. Export a variable in
-your shell when the agent session should see it.
+your shell when the agent session should see it. For per-project Claude Code settings, use the `env` block in the project's
+`.claude/settings.json`, which Claude Code applies itself.
 
 ### Native fallback when Claude routing is off
 
