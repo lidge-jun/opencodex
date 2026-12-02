@@ -43,6 +43,32 @@ test("ChatGPT drafts display the default until an enabled send total is configur
   }
 });
 
+test("timing can be reset independently and is discarded when retries are disabled", () => {
+  const policy = { enabled: true, attempts: 3, overloadBackoff: "extended" } as const;
+  const saved = provider({ name: "openai", transientRetryOn5xx: policy });
+  const baseline = providerSettingsDraftFromItem(saved);
+  expect(baseline.extendedOverloadWait).toBe(true);
+  expect(providerSettingsDirty(baseline, saved)).toBe(false);
+  const patchFor = (changes: Partial<typeof baseline>) =>
+    providerSettingsDeltaPatch({ ...baseline, ...changes }, baseline, saved, saved.baseUrl).patch;
+  expect(patchFor({})).toEqual({});
+  expect(patchFor({ extendedOverloadWait: false })).toEqual({ transientRetryOn5xx: { enabled: true, attempts: 3 } });
+  expect(patchFor({ subscriptionRetries: "1" })).toEqual({ transientRetryOn5xx: { ...policy, attempts: 2 } });
+  expect(patchFor({ subscriptionRetries: "0" })).toEqual({ transientRetryOn5xx: { enabled: true, attempts: 1 } });
+  expect(patchFor({ subscriptionRetries: "" })).toEqual({ transientRetryOn5xx: null });
+});
+
+test("a timing-only edit uses the current retry count and cannot restore disabled retries", () => {
+  const saved = provider({ name: "openai", transientRetryOn5xx: { attempts: 3 } });
+  const baseline = providerSettingsDraftFromItem(saved);
+  const draft = { ...baseline, extendedOverloadWait: true };
+  const patchAfter = (attempts: number) => providerSettingsDeltaPatch(draft, baseline, {
+    ...saved, transientRetryOn5xx: { attempts },
+  }, saved.baseUrl).patch;
+  expect(patchAfter(5)).toEqual({ transientRetryOn5xx: { attempts: 5, overloadBackoff: "extended" } });
+  expect(patchAfter(1)).toEqual({});
+});
+
 test("the draft store isolates a same-name provider on two targets", () => {
   const store = createProviderDraftStore();
   const draftA = providerSettingsDraftFromItem(provider());

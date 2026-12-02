@@ -42,6 +42,7 @@ export interface ProviderSettingsDraft {
   preserveReasoningReplay: boolean;
   liveModels: boolean;
   subscriptionRetries: string;
+  extendedOverloadWait: boolean;
   cursorHttpVersion: "http2" | "http1.1";
   pacingEnabled: boolean;
   keyPacing: ProviderSettingsKeyPacing;
@@ -172,6 +173,7 @@ export function providerSettingsDraftFromItem(item: WorkspaceItem): ProviderSett
     preserveReasoningReplay: item.preserveResponsesReasoningContent === true,
     liveModels: liveModelDiscoverySupported ? item.liveModels !== false : false,
     subscriptionRetries: subscriptionRetries(item),
+    extendedOverloadWait: Number(subscriptionRetries(item)) > 0 && item.transientRetryOn5xx?.overloadBackoff === "extended",
     cursorHttpVersion: effectiveCursorHttpVersion(item.upstreamHttpVersion),
     pacingEnabled: item.requestPacing?.enabled === true,
     keyPacing: {
@@ -317,7 +319,8 @@ export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved:
     || draft.note.trim() !== (saved.note ?? "")
     || draft.allowPrivateNetwork !== (saved.allowPrivateNetwork ?? false)
     || draft.liveModels !== savedLiveModels
-    || (saved.name === "openai" && draft.subscriptionRetries !== subscriptionRetries(saved))
+    || (saved.name === "openai" && (draft.subscriptionRetries !== subscriptionRetries(saved)
+      || (Number(draft.subscriptionRetries) > 0 && draft.extendedOverloadWait !== (saved.transientRetryOn5xx?.overloadBackoff === "extended"))))
     || (adapter === "cursor" && draft.cursorHttpVersion !== savedCursorHttpVersion);
 }
 
@@ -363,8 +366,18 @@ export function providerSettingsDeltaPatch(
   if (supportsReasoningReplay && draft.preserveReasoningReplay !== baseline.preserveReasoningReplay) {
     patch.preserveResponsesReasoningContent = draft.preserveReasoningReplay;
   }
-  if (saved.name === "openai" && draft.subscriptionRetries !== baseline.subscriptionRetries) {
-    patch.transientRetryOn5xx = draft.subscriptionRetries === "" ? null : { attempts: Number(draft.subscriptionRetries) + 1 };
+  const countChanged = draft.subscriptionRetries !== baseline.subscriptionRetries;
+  const waitChanged = draft.extendedOverloadWait !== baseline.extendedOverloadWait;
+  // Both controls share a PATCH object. Keep the latest saved value of an untouched sibling.
+  const retries = countChanged ? draft.subscriptionRetries : subscriptionRetries(saved);
+  if (saved.name === "openai" && (countChanged || (waitChanged && Number(retries) > 0))) {
+    const extended = waitChanged ? draft.extendedOverloadWait
+      : Number(subscriptionRetries(saved)) > 0 && saved.transientRetryOn5xx?.overloadBackoff === "extended";
+    patch.transientRetryOn5xx = retries === "" ? null : {
+      ...(saved.transientRetryOn5xx?.enabled === true && { enabled: true }),
+      attempts: Number(retries) + 1,
+      ...(Number(retries) > 0 && extended && { overloadBackoff: "extended" }),
+    };
   }
   if (adapter === "cursor" && draft.cursorHttpVersion !== baseline.cursorHttpVersion) {
     patch.upstreamHttpVersion = draft.cursorHttpVersion === "http1.1" ? "http1.1" : null;
@@ -406,6 +419,7 @@ export function rebaseProviderSettingsDraft(
     preserveReasoningReplay: pick("preserveReasoningReplay"),
     liveModels: pick("liveModels"),
     subscriptionRetries: pick("subscriptionRetries"),
+    extendedOverloadWait: pick("extendedOverloadWait"),
     cursorHttpVersion: pick("cursorHttpVersion"),
     pacingEnabled: pick("pacingEnabled"),
     keyPacing: pick("keyPacing"),

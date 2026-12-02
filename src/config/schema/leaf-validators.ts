@@ -117,6 +117,7 @@ export const retryOn429PolicySchema = z.object({
 export const transientRetryOn5xxPolicySchema = z.object({
   enabled: z.boolean().optional(),
   attempts: z.number().int().min(1).max(10).optional(),
+  overloadBackoff: z.literal("extended").optional(),
 }).strict();
 
 /**

@@ -437,6 +437,7 @@ ordering, and cross-field rules are part of the write/load contract: management 
 Provider `projectContext` accepts `"off"` or `"on"` only for native `command-code`; `src/config/schema/leaf-validators.ts` rejects other adapters on load, while `src/config/provider-validation.ts` and `src/server/auth-cors.ts` reject them on management writes. This editor-owned outbound-file field follows [provider and adapter selection](providers-and-adapters.md).
 Provider `anthropicOAuthUserInstructions` is an optional boolean in `src/config/schema/leaf-validators.ts` and an editor field in `src/server/auth-cors.ts`. Only explicit `true` activates the [translated Anthropic OAuth instruction placement option](adapters/registry.md#translated-anthropic-oauth-instructions).
 The Google tool-schema policy uses a closed enum at this boundary. Unknown values fail config load, management admission, and command-line creation rather than silently degrading to compatible mode.
+The strict provider retry schema accepts `transientRetryOn5xx.overloadBackoff` as an optional literal `"extended"`. Omitting the field keeps the standard timing. The [capacity retry contract](transports/responses-failover.md#account-refusal-and-rotation-boundaries) defines where the profile applies.
 
 > Decision record: [ADR-0020](decisions/ADR-0020-provider-validation-ownership.md)
 
