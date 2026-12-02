@@ -87,11 +87,10 @@ function parseLauncherArch(value: unknown): NodeJS.Architecture | null | undefin
  * `OCX_*` names are excluded: the launcher itself adds internal handoff variables
  * after the snapshot, and the ones a dotenv could abuse are sanitized above.
  */
-function parseProjectDotenvEnv(value: unknown, env: NodeJS.ProcessEnv): Readonly<Record<string, string>> | null | undefined {
-  if (value === undefined) return null;
-  if (!Array.isArray(value) || value.some(name => typeof name !== "string" || name.length === 0 || name.length > 1024)) {
-    return undefined;
-  }
+function parseProjectDotenvEnv(value: unknown, env: NodeJS.ProcessEnv): Readonly<Record<string, string>> | null {
+  // An unusable list only disables this classification; the authenticated Anthropic,
+  // updater and managed-release fields beside it stay trusted.
+  if (!Array.isArray(value) || value.some(name => typeof name !== "string")) return null;
   // Windows environment names are case-insensitive.
   const fold = (name: string): string => process.platform === "win32" ? name.toUpperCase() : name;
   const parentNames = new Set((value as string[]).map(fold));
@@ -194,7 +193,6 @@ export function initializeNodeLauncherContext(
         : undefined;
     if (codexCliInspectionEnv === undefined) return null;
     const projectDotenvEnv = parseProjectDotenvEnv(parsed.envNames, env);
-    if (projectDotenvEnv === undefined) return null;
     trustedContext = { anthropicEnvSlots: slots, projectDotenvEnv, managedRelease: parsed.managedRelease === true, codexCliInspectionEnv };
     return trustedContext;
   } catch {

@@ -113,6 +113,8 @@ Las variables que tú mismo exportas siempre ganan. Los argumentos adicionales p
 
 Una excepción es que aproximadamente *donde* una variable viene de, no sobre la precedencia. El paquete Bun en entorno de ejecución carga automáticamente un proyecto `.env` / `.env.local`, por lo que un `ANTHROPIC_API_KEY` extraviado en el directorio desde el que se inicia solía parecer idéntico a una exportación deliberada, y deshabilitó silenciosamente una suscripción saludable a claude.ai a favor de la facturación API. `ocx claude` ahora ignora las credenciales Anthropic que solo un dotenv de proyecto introdujo. Un valor que exportó en su shell aún gana, en cada modo auth. Para usar una clave API deliberadamente, expórtela (`export ANTHROPIC_API_KEY=...`) en lugar de dejarla en un archivo de proyecto.
 
+Lo mismo ocurre con cualquier otra variable que introduzca un dotenv de proyecto, como un `PORT` o una URL de base de datos pensados para las herramientas del propio proyecto. Claude Code lanzado directamente nunca carga un dotenv de proyecto, así que `ocx claude` mantiene esos valores fuera de la sesión enrutada y de la nativa; OpenCodex aún puede leerlos para su propia interpolación de configuración. Exporte la variable en su shell cuando la sesión del agente deba verla.
+
 <a id="native-fallback-when-claude-routing-is-off"></a>
 
 ### Repliegue nativo cuando el enrutamiento Claude está desactivado

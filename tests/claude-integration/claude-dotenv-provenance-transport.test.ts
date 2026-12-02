@@ -138,6 +138,17 @@ describe("Node launcher context transport", () => {
     }
   });
 
+  test("an unusable name list disables only the dotenv classification", () => {
+    const payload = JSON.stringify({
+      version: 1, proof, anthropicEnvSlots: ["ANTHROPIC_API_KEY"], envNames: ["PATH", 42],
+    });
+    const seen = run([`--ocx-internal-launch-proof=${proof}`, "claude"], payload) as {
+      context: { anthropicEnvSlots: string[]; projectDotenvEnv?: unknown } | null;
+    };
+    expect(seen.context?.anthropicEnvSlots).toEqual(["ANTHROPIC_API_KEY"]);
+    expect(seen.context?.projectDotenvEnv).toBeNull();
+  });
+
   test("a context from an older launcher has no project dotenv list", () => {
     const seen = run([`--ocx-internal-launch-proof=${proof}`, "claude"], context) as { context: { projectDotenvEnv?: unknown } | null };
     expect(seen.context?.projectDotenvEnv).toBeNull();
