@@ -181,7 +181,8 @@ function ProviderSettingsForm({
 
   const draft = useMemo<ProviderSettingsDraft>(() => ({
     adapter, baseUrl, project, location, defaultModel, authMode, apiKeyTransport, note,
-    allowPrivateNetwork, preserveReasoningReplay, liveModels, cursorHttpVersion, subscriptionRetries, extendedOverloadWait,
+    allowPrivateNetwork, preserveReasoningReplay, liveModels, cursorHttpVersion, subscriptionRetries,
+    extendedOverloadWait,
     pacingEnabled, keyPacing, pacingRpm, pacingDelay, pacingConcurrency, pacingModels,
   }), [adapter, allowPrivateNetwork, apiKeyTransport, authMode, baseUrl, cursorHttpVersion, defaultModel,
     keyPacing, liveModels, location, note, pacingConcurrency, pacingDelay, pacingEnabled, pacingModels, pacingRpm,

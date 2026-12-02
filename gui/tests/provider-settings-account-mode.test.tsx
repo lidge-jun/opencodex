@@ -118,6 +118,18 @@ async function chooseMode(select: HTMLButtonElement, value: string, answer: "acc
   });
 }
 
+test("opting into extended overload waits preserves the configured number of sends", async () => {
+  const { root, container, patches } = await mountSettings({ ...openAiItem("pool"), transientRetryOn5xx: { attempts: 3 } });
+  const wait = container.querySelector<HTMLButtonElement>('[aria-label="Wait between retries on overload"]')!;
+  expect(selectValue(wait)).toBe("standard");
+  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(wait, "extended");
+  const save = container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!;
+  await act(async () => { save.click(); });
+  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 3, overloadBackoff: "extended" } }]);
+  await act(async () => { root.unmount(); });
+});
+
 test("the ChatGPT settings picker saves the selected number of extra retries", async () => {
   const { root, container, patches } = await mountSettings(openAiItem("direct"));
   const select = container.querySelector<HTMLButtonElement>('[aria-label="Same-model retries on server errors"]')!;
@@ -142,18 +154,6 @@ test("the ChatGPT settings picker saves the selected number of extra retries", a
   await act(async () => {
     root.unmount();
   });
-});
-
-test("opting into extended overload waits preserves the configured number of sends", async () => {
-  const { root, container, patches } = await mountSettings({ ...openAiItem("pool"), transientRetryOn5xx: { attempts: 3 } });
-  const wait = container.querySelector<HTMLButtonElement>('[aria-label="Wait between retries on overload"]')!;
-  expect(selectValue(wait)).toBe("standard");
-  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
-  await chooseOption(wait, "extended");
-  const save = container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!;
-  await act(async () => { save.click(); });
-  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 3, overloadBackoff: "extended" } }]);
-  await act(async () => { root.unmount(); });
 });
 
 test("a confirmed mode change sends the exact standalone codexAccountMode patch", async () => {
