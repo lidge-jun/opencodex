@@ -1,9 +1,9 @@
+import { isCodexDaybreakAlias, prepareCodexDaybreakWire } from "./codex-daybreak-wire";
 import { selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
-import { projectLocalModelRefusalLog } from "../request-log-failure-detail";
 import { attributePhysicalAttempt } from "../request-log-failure-attribution";
 import { failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
-import { inputAdmissionRefusalMessage } from "./input-admission";
+import { preparedInputRefusal } from "./input-admission-response";
 import { clientFacingModelLabel, clientFacingModelText } from "../../lib/error-destination";
 import { markProxyError } from "../../lib/client-error-body";
 import { completeClaudeBridgePoolIdentity } from "../claude-bridge-pool-session";
@@ -167,7 +167,6 @@ import {
   CODEX_RESERVE_HELPER_UNSUPPORTED_MESSAGE,
   CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE,
 } from "../../codex/loopback-target";
-import { checkComboTargetInputAdmission, checkInputAdmission } from "./input-admission";
 import {
   admissionMayUseMeteredComboTargets,
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
@@ -177,7 +176,6 @@ import {
   resolveAdmissionModelScope,
   routeAllowedByScope,
 } from "../admission-model-scope";
-import { nativeContextLimits } from "../../codex/catalog";
 import type { ClientToolCatalogRestriction } from "../../lib/empty-tool-catalog";
 import {
   currentTurnWireToolCatalogBody,
@@ -186,11 +184,9 @@ import {
   collectTranslatedHostedToolNames,
   collectDeclaredBareCustomWireToolNames,
 } from "../responses-undeclared-tool-guard";
-import { streamingContextOverflowResponse } from "./context-overflow";
 import {
   preAuthUpstreamHostCircuitKey,
   upstreamHostCircuitOpenResponse,
-  applyCodexAccountGatedWireNormalization,
   codexLogAccountId,
 } from "./core-codex-account";
 import { acquireUpstreamHostAdmission } from "../../codex/upstream-host-health";
@@ -1778,39 +1774,9 @@ export async function prepareResponsesRequest(
     && isCodexReserveOptInMissing(options.codexAuthPolicy ?? config, route.modelId, options.admission)) {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE));
   }
-  // Refuse an input that cannot plausibly fit the model context window before spending auth,
-  // circuit budget, or upstream bandwidth on a turn the provider will reject anyway (#1412).
-  //
-  // Compaction turns are exempt: Codex sends compaction_trigger BECAUSE context is full, so
-  // refusing the turn that shrinks the context would deadlock the client against the very
-  // limit this gate reports — it would be told to compact and then denied the compaction.
-  if (parsed._compactionRequest !== true) {
-    // A combo child is the one caller that can afford a strict gate: skipping a target it
-    // cannot fit is safe before any upstream bytes are sent, and the ladder continues. A
-    // direct request has nowhere to go, so it keeps the loose pathological-input gate.
-    const inputAdmission = options.comboAttempt && options.comboContextDegraded !== true
-      ? checkComboTargetInputAdmission(parsed, route.provider, route.providerName, parsed.modelId, nativeContextLimits(config))
-      : checkInputAdmission(parsed, route.provider, route.providerName, parsed.modelId, nativeContextLimits(config));
-    if (!inputAdmission.admitted) {
-      // #1524: this is a LOCAL preflight refusal, not an upstream verdict. A policy or combo
-      // fallback must be able to skip this candidate and try one whose context window fits,
-      // instead of treating the first incompatible candidate as the end of the chain. The
-      // distinct code is what lets the fallback layer tell the two apart -- an upstream
-      // `context_length_exceeded` still stops, because retrying it elsewhere is guesswork.
-      projectLocalModelRefusalLog(logCtx, inboundSelector);
-      if (clientRequestedStream && !options.comboAttempt) {
-        return streamingContextOverflowResponse(
-          clientFacingModelText(inboundSelector),
-          translatorBudget,
-        );
-      }
-      return markProxyError(formatErrorResponse(
-        413,
-        "input_admission_refused",
-        inputAdmissionRefusalMessage(inputAdmission, inboundSelector),
-      ), "input");
-    }
-  }
+  const inputRefusal = () => preparedInputRefusal(parsed, route, config, options, inboundSelector, clientRequestedStream, translatorBudget, logCtx);
+  const aliasLimit = inputRefusal();
+  if (aliasLimit) return aliasLimit;
   const preAuthHostKey = preAuthUpstreamHostCircuitKey(route, config);
   if (preAuthHostKey) {
     const admission = acquireUpstreamHostAdmission(
@@ -1854,7 +1820,21 @@ export async function prepareResponsesRequest(
     if (mapped) return mapped;
     throw error;
   }
-  applyCodexAccountGatedWireNormalization(parsed, route, logCtx);
+  if (isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(route.modelId)) {
+    try {
+      await prepareCodexDaybreakWire(parsed, route.provider, selectedForwardHeaders, logCtx, admissionState.authCtx, substituteMainCredential);
+      const concreteLimit = inputRefusal();
+      if (concreteLimit) {
+        releaseCodexAuthContextProbeLease(admissionState.authCtx);
+        return concreteLimit;
+      }
+    } catch (error) {
+      releaseCodexAuthContextProbeLease(admissionState.authCtx);
+      const refusal = mapCodexAuthContextErrorToResponse(error, { now: Date.now() });
+      if (refusal) return refusal;
+      throw error;
+    }
+  }
   try {
     recordPolicyPreparedDestination(policyScope, route.providerName, parsed._wireModelOverride ?? parsed.modelId);
   } catch (error) {

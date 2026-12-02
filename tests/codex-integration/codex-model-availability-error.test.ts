@@ -4,12 +4,59 @@ import {
   CodexPoolAuthenticationError,
 } from "../../src/codex/auth-context";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/native-models";
+import { DAYBREAK_BLUE_ALIAS, CodexDaybreakSelectionError, daybreakBluePrograms, daybreakEligibleAccounts } from "../../src/codex/daybreak-model-choice";
+import { cachedCodexDaybreakModelOptions, resolveCredentialDaybreakModel, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
 import {
   codexModelAvailabilityErrorResponse,
   mapCodexAuthContextErrorToResponse,
 } from "../../src/server/responses/codex-auth-error";
 
 describe("Codex model availability HTTP errors", () => {
+  test("a model pin and its Blue grant must belong to the same account", () => {
+    const snapshot: CodexModelEntitlementSnapshot = {
+      modelsByAccount: new Map(["a", "b", "no-alias"].map(id => [id,
+        new Set([...(id === "no-alias" ? [] : [DAYBREAK_BLUE_ALIAS]), "gpt-6-sol", "gpt-6.2-sol"])])),
+      accessProgramsByAccount: new Map(["a", "b", "no-alias"].map(id => [id, new Map([
+        ["gpt-6-sol", { cyber: ["daybreak_blue"] }], ["gpt-6.2-sol", { cyber: [id === "a" ? "standard" : "daybreak_blue"] }],
+      ])])),
+      confirmedAccountIds: new Set(["a", "b", "no-alias"]), credentialIdentities: new Map(), clientVersionByAccount: new Map(),
+    };
+    expect([...daybreakEligibleAccounts(snapshot, "gpt-6.2-sol")]).toEqual(["b"]);
+    expect([...daybreakEligibleAccounts(snapshot)]).toEqual(["a", "b"]);
+    expect([...daybreakEligibleAccounts({ ...snapshot, confirmedAccountIds: new Set() })]).toEqual([]);
+  });
+
+  test("selecting Blue honors the request program and keeps a local rejection out of overload retries", async () => {
+    expect(daybreakBluePrograms({ other: "preserved" })).toEqual({ other: "preserved", cyber: "daybreak_blue" });
+    for (const program of [{ cyber: "standard" }, { cyber: null }, { cyber: "daybreak_red" }, null]) {
+      expect(() => daybreakBluePrograms(program)).toThrow(CodexDaybreakSelectionError);
+    }
+    const http = mapCodexAuthContextErrorToResponse(new CodexDaybreakSelectionError("No confirmed program"), { now: Date.now() });
+    expect(http?.status).toBe(400);
+    expect((await http?.json()).error.code).toBe("invalid_request_error");
+  });
+
+  test("automatic and pinned choices use each exact bearer independently", async () => {
+    const forwarded = (token: string) => new Headers({ authorization: `Bearer ${token}`, "chatgpt-account-id": "shared-fixture" });
+    const tokens: string[] = [];
+    const fetcher = (async (_url: unknown, init?: RequestInit) => {
+      const first = new Headers(init?.headers).get("authorization") === "Bearer fixture-daybreak-one";
+      tokens.push(first ? "one" : "two");
+      return Response.json({ models: [DAYBREAK_BLUE_ALIAS, "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-10-latest"].map(slug => ({
+        slug, supported_in_api: true, visibility: "list", available_access_programs: { cyber:
+          slug.startsWith("gpt-6.2") && !first ? ["standard"] : ["daybreak_blue"] },
+      })) });
+    }) as typeof fetch;
+    const options = { fetcher, clientVersion: "0.160.0" };
+    expect(await resolveCredentialDaybreakModel(forwarded("fixture-daybreak-one"), undefined, options)).toBe("gpt-6.2-sol");
+    expect(await resolveCredentialDaybreakModel(forwarded("fixture-daybreak-one"), "gpt-6-sol", options)).toBe("gpt-6-sol");
+    expect(await resolveCredentialDaybreakModel(forwarded("fixture-daybreak-two"), undefined, options)).toBe("gpt-6.1-sol");
+    await expect(resolveCredentialDaybreakModel(forwarded("fixture-daybreak-two"), "gpt-6.2-sol", options)).rejects.toThrow(CodexDaybreakSelectionError);
+    expect(tokens).toEqual(["one", "two"]);
+    // Neither credential's private Direct roster becomes a management dropdown.
+    expect(cachedCodexDaybreakModelOptions({ providers: { openai: { disabled: true } } } as never)).toEqual([]);
+  });
+
   test("unsupported model is a request error, not invalid_api_key", async () => {
     const error = new CodexModelAvailabilityError(
       "unsupported",

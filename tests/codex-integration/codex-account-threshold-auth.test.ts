@@ -82,7 +82,7 @@ import {
   codexAccountSelectionForTurn,
   tryAdmitTurn,
 } from "../../src/server/lifecycle";
-import type { CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
+import { cachedCodexDaybreakModelOptions, resolveCodexModelEntitlements, type CodexModelEntitlementSnapshot } from "../../src/codex/model-entitlements";
 import { recordContextSessionOwner, clearContextSessionOwnersForTests } from "../../src/codex/context-owner";
 import { handleContextHistory } from "../../src/server/context-history";
 import { resetContextRelayActivationForTests } from "../../src/codex/context-compat";
@@ -148,6 +148,43 @@ function config(): OcxConfig {
 }
 
 describe("Codex account thresholds preserve auth fences", () => {
+  test("a Daybreak model pin selects only a Pool account that explicitly offers that program", async () => {
+    const cfg = config();
+    cfg.providers.openai = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "pool" };
+    cfg.codexAccounts!.push({ id: "pool-b", email: "fixture-b@example.test", isMain: false });
+    const alias = "gpt-daybreak-blue-latest", model = "gpt-6-sol";
+    for (const id of ["pool-a", "pool-b"]) {
+      saveCodexAccountCredential(id, {
+        accessToken: id, refreshToken: `refresh-${id}`, expiresAt: Date.now() + 3600_000, chatgptAccountId: id,
+      });
+    }
+    writeFileSync(join(testDir, "config.json"), JSON.stringify(cfg));
+    let fetches = 0;
+    const fetcher = (async (_url: unknown, init?: RequestInit) => {
+      fetches++;
+      const account = new Headers(init?.headers).get("chatgpt-account-id");
+      return Response.json({ models: [alias, model].map(slug => ({ slug, supported_in_api: true, visibility: "list",
+        available_access_programs: { cyber: account === "pool-b" ? ["daybreak_blue"] : ["standard"] } })) });
+    }) as typeof fetch;
+    const credentials = ["pool-a", "pool-b"].map(id => ({ accountId: id, accessToken: id, chatgptAccountId: id,
+      credentialIdentity: `pool:${readCodexAccountRecord(id)!.generation}:${id}` }));
+    const roster = await resolveCodexModelEntitlements(cfg, { fetcher, credentials });
+    expect({ fetches, accounts: [...roster.confirmedAccountIds] }).toEqual({ fetches: 2, accounts: ["pool-a", "pool-b"] });
+    expect(roster.accessProgramsByAccount?.get("pool-b")?.get(model)?.cyber).toEqual(["daybreak_blue"]);
+    const options = { modelId: alias, daybreakSelection: { model }, resolveCodexModelEntitlements: async () => roster, primeCodexPoolQuotas: async () => {} };
+    const selected = await resolveCodexAuthContext(new Headers(), cfg, "pool", options);
+    expect(selected).toMatchObject({ kind: "pool", accountId: "pool-b" });
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", { ...options, accountId: "pool-a" })).rejects.toMatchObject({ reason: "unsupported" });
+    cfg.disabledModels = [model]; // Codex picker visibility is distinct from account capabilities.
+    expect(cachedCodexDaybreakModelOptions(cfg)).toEqual([model]);
+    expect(cachedCodexDaybreakModelOptions({ ...cfg, pausedCodexAccountIds: ["pool-b"] })).toEqual([]);
+    expect(cachedCodexDaybreakModelOptions({ ...cfg, providers: { openai: { ...cfg.providers.openai!, disabled: true } } })).toEqual([]);
+    expect(cachedCodexDaybreakModelOptions({ ...cfg, providers: { openai: { ...cfg.providers.openai!, codexAccountMode: "direct" } } })).toEqual([]);
+    saveCodexAccountCredential("pool-b", { accessToken: "replacement", refreshToken: "fixture", expiresAt: Date.now() + 300_000, chatgptAccountId: "changed" });
+    expect(cachedCodexDaybreakModelOptions(cfg)).toEqual([]);
+    expect(fetches).toBe(2);
+  });
+
   test.each([99, 100])("a zero account threshold preserves entitlement and exhaustion policy at %s usage", async usage => {
     const cfg = config();
     cfg.autoSwitchThreshold = 50;

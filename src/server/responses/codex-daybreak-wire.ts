@@ -1,0 +1,73 @@
+import type { ProviderAdapter } from "../../adapters/base";
+import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
+import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS, daybreakBluePrograms } from "../../codex/daybreak-model-choice";
+import type { CodexAuthContext } from "../../codex/auth-context";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
+import { resolveCredentialDaybreakModel } from "../../codex/model-entitlements";
+import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
+import { slugsEquivalent } from "../../providers/slug-codec";
+import type { OcxParsedRequest, OcxProviderConfig } from "../../types";
+import type { RequestLogContext } from "../request-log";
+
+export function isCodexDaybreakAlias(model: string): boolean {
+  return slugsEquivalent(model, DAYBREAK_BLUE_ALIAS);
+}
+
+function storedRosterBinding(ctx: CodexAuthContext, substituteMain: boolean, actual: Headers) {
+  if (ctx.kind === "main" && !substituteMain) return undefined;
+  const account = actual.get("chatgpt-account-id");
+  if (!account || (ctx.kind !== "main" && (ctx.chatgptAccountId !== account || actual.get("authorization") !== `Bearer ${ctx.accessToken}`))) {
+    throw new CodexDaybreakSelectionError("The selected Codex account changed before the Daybreak Blue check.");
+  }
+  return ctx.kind === "pool" ? { accountId: ctx.accountId, credentialIdentity: `pool:${ctx.generation}:${account}` }
+    : { accountId: MAIN_CODEX_ACCOUNT_ID, credentialIdentity: `main:${account}` };
+}
+
+function daybreakBody(parsed: OcxParsedRequest): Record<string, unknown> {
+  const body = parsed._rawBody;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new CodexDaybreakSelectionError("Daybreak Blue requires a Responses request body.");
+  }
+  return body as Record<string, unknown>;
+}
+
+export async function prepareCodexDaybreakWire(
+  parsed: OcxParsedRequest, provider: OcxProviderConfig, headers: Headers, logCtx: RequestLogContext,
+  ctx: CodexAuthContext, substituteMain: boolean,
+): Promise<void> {
+  const body = daybreakBody(parsed);
+  const programs = daybreakBluePrograms(body.access_programs);
+  const selected = buildResponsesTransport(provider, { headers });
+  const actual = new Headers(selected.headers);
+  const model = await resolveCredentialDaybreakModel(actual, provider.codexDaybreakModel, { stored: storedRosterBinding(ctx, substituteMain, actual) });
+  parsed.modelId = model;
+  parsed._rawBody = { ...body, model, access_programs: programs };
+  delete (parsed._rawBody as Record<string, unknown>).prompt_cache_retention;
+  logCtx.preserveResolvedModelFromRoute = true;
+  delete logCtx.resolvedModel;
+  logCtx.wireModel = model;
+}
+
+/** A credential change may not replay the first account's program grant or silently switch models mid-turn. */
+export function bindCodexDaybreakWire(
+  adapter: ProviderAdapter, provider: OcxProviderConfig, routeModel: string, ctx: CodexAuthContext,
+  substituteMain: boolean, logCtx?: RequestLogContext,
+): void {
+  if (!isCanonicalOpenAiForwardProvider(provider) || !isCodexDaybreakAlias(routeModel)) return;
+  const build = adapter.buildRequest.bind(adapter);
+  adapter.buildRequest = async (parsed, incoming) => {
+    if (adapter.name !== "openai-responses") throw new CodexDaybreakSelectionError("Daybreak Blue requires the Codex Responses transport.");
+    const programs = daybreakBluePrograms(daybreakBody(parsed).access_programs);
+    const expected = new Headers(buildResponsesTransport(provider, incoming).headers);
+    const model = await resolveCredentialDaybreakModel(expected, parsed.modelId, { stored: storedRosterBinding(ctx, substituteMain, expected) });
+    const built = await build({ ...parsed, _rawBody: { ...daybreakBody(parsed), model, access_programs: programs } }, incoming);
+    const actual = new Headers(built.headers);
+    if (built.outboundModelId !== model || !built.outboundDaybreakBlue || actual.get("authorization") !== expected.get("authorization")
+      || actual.get("chatgpt-account-id") !== expected.get("chatgpt-account-id")) {
+      built.releaseBodyObservation?.();
+      throw new CodexDaybreakSelectionError("The prepared Codex model or credential changed after the Daybreak Blue check.");
+    }
+    if (logCtx) logCtx.daybreakProgramOutcome = "unconfirmed";
+    return built;
+  };
+}
