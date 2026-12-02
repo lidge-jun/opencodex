@@ -29,7 +29,7 @@ import { transientRetryPolicyFor } from "../../providers/key-failover";
 import { formatErrorResponse } from "../../bridge";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { upstreamErrorMessageFromPayload, isRateLimitOrQuotaFailureMessage } from "../../lib/errors";
-import { isNonReplayableResponse, isTransientUpstreamStatus, SendBudgetExhaustedError } from "../../lib/upstream-retry";
+import { isNonReplayableResponse, isTransientUpstreamStatus, retainPacedRetryResponse, SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import { applyClaudeBridgePoolSession } from "../claude-bridge-pool-session";
 import {
   codexWsPreOutputRefusalHold,
@@ -574,7 +574,7 @@ export type CodexPoolAccountRetryResult =
     upstreamResponse: Response;
     selectedForwardHeaders: Headers;
   }
-  | { kind: "no-alternate" }
+  | { kind: "no-alternate"; upstreamResponse?: Response }
   | {
     kind: "transport";
     error: unknown;
@@ -1019,6 +1019,7 @@ export async function retryCodexPoolOnAlternateAccount(
     sealCredentialRefusal(logCtx, firstResponse.status, moveRecovery);
   }
   let upstreamResponse = firstResponse;
+  const claimAtPhysicalDispatch = isCodexDaybreakAlias(route.modelId) && isCanonicalOpenAiForwardProvider(retryProvider);
   try {
     while (true) {
       // Only an account move can draw the final-recovery reserve and the pool-wide recovery window.
@@ -1055,16 +1056,24 @@ export async function retryCodexPoolOnAlternateAccount(
       const permit = accountMovePermit ?? (rung?.allowed ? rung.permit : undefined);
       accountMovePermit = undefined;
       try {
+        let budgetRefusal: SendBudgetExhaustedError | undefined;
         const dispatch = async (): Promise<Response | undefined> => {
           // Spend admission must see the credential the retry will use. Restore the original
           // label if admission refuses, while leaving that original response readable.
-          const previousLabel = logCtx.accountLogLabel;
           const sendingLabel = codexAuthContextLogLabel(retryAuthCtx, config);
-          logCtx.accountLogLabel = sendingLabel;
-          try {
-            if (!claimRetrySend(permit)) return undefined;
-          } finally { logCtx.accountLogLabel = previousLabel; }
-          await upstreamResponse.body?.cancel().catch(() => undefined);
+          const claim = (): boolean => {
+            const previousLabel = logCtx.accountLogLabel;
+            logCtx.accountLogLabel = sendingLabel;
+            try { return claimRetrySend(permit); }
+            finally { logCtx.accountLogLabel = previousLabel; }
+          };
+          if (claimAtPhysicalDispatch) {
+            // Return the old pacing slot while keeping its response available if the budget refuses.
+            upstreamResponse = await retainPacedRetryResponse(upstreamResponse, upstream.signal);
+          } else {
+            if (!claim()) return undefined;
+            await upstreamResponse.body?.cancel().catch(() => undefined);
+          }
           return await fetchWithHeaderTimeout(
             request.url,
             { method: request.method, headers: request.headers, body: request.body },
@@ -1077,6 +1086,13 @@ export async function retryCodexPoolOnAlternateAccount(
               modelId: route.modelId,
               onPhysicalDispatch: body => {
                 upstream.signal.throwIfAborted();
+                if (claimAtPhysicalDispatch) {
+                  if (!claim()) {
+                    budgetRefusal = new SendBudgetExhaustedError();
+                    throw budgetRefusal;
+                  }
+                  void upstreamResponse.body?.cancel().catch(() => undefined);
+                }
                 args.onPhysicalSend?.(request, body);
                 logCtx.accountLogLabel = sendingLabel;
                 if (retrySendCount === 0) {
@@ -1114,17 +1130,21 @@ export async function retryCodexPoolOnAlternateAccount(
         };
         // Keep the physical producer open through the fetch; use() without its executor span
         // closes it immediately and loses the selected start before a credential rebind.
-        const response = permit?.execute ? await permit.execute(dispatch) : await dispatch();
+        const response = await (permit?.execute ? permit.execute(dispatch) : dispatch()).catch(error => {
+          if (budgetRefusal && error === budgetRefusal) return undefined;
+          throw error;
+        });
         if (!response) {
           if (retrySendCount > 0) break;
           releaseCodexAuthContextProbeLease(retryAuthCtx);
           recordUnmovedTransientOutcome();
-          return { kind: "no-alternate" };
+          return { kind: "no-alternate", upstreamResponse };
         }
         upstreamResponse = response;
       } catch (error) {
         // Only the forward send is a transport boundary. Entitlement resolver throws below are
         // deliberately outside this catch so programming errors retain their original path.
+        if (claimAtPhysicalDispatch) await upstreamResponse.body?.cancel().catch(() => undefined);
         return { kind: "transport", error, authCtx: retryAuthCtx };
       } finally {
         permit?.release();

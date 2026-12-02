@@ -8,6 +8,14 @@ import { createRequestSpendTracker } from "../../src/server/responses/request-sp
 import { createResponsesSendBudget } from "../../src/server/responses/request-send-budget";
 import { bindResponsesSpendTarget } from "../../src/server/responses/request-spend-target";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { createTempHome } from "../helpers/temp-home";
+import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
+import { daybreakAlias, daybreakBlueRow } from "../helpers/codex-daybreak-roster";
+import { installDaybreakHarness, restorePool401Fetch } from "../helpers/pool-401-fetch";
+import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
+import { handleResponses } from "../../src/server/responses";
+import type { OcxConfig } from "../../src/types";
 
 afterEach(() => { bindWorkflowBudgetConfig(null); resetWorkflowBudgetsForTest(); });
 
@@ -21,10 +29,13 @@ function root(limit: number) {
   return () => workflowBudgetSnapshot("physical-root", policy)!.sends;
 }
 
-function request(enforced: boolean) {
+function request(enforced: boolean, onReservation?: () => void) {
   const lines: string[] = [];
   const ledger = createSpendReservationLedger({
-    journal: { read: () => [...lines], append: line => { lines.push(line); }, rewrite: next => { lines.splice(0, lines.length, ...next); } },
+    journal: { read: () => [...lines], append: line => {
+      lines.push(line);
+      if (onReservation && JSON.parse(line).kind === "reserve") onReservation();
+    }, rewrite: next => { lines.splice(0, lines.length, ...next); } },
     policy: { ...DEFAULT_SPEND_RESERVATION_POLICY, root: enforced ? { maxTokens: 1_000_000 } : {} },
   });
   const logCtx: Parameters<typeof createRequestSpendTracker>[0] = { provider: "fixture", spendInputEstimateTokens: 1 };
@@ -32,6 +43,72 @@ function request(enforced: boolean) {
   const budget = createRequestExecutionBudget(undefined, undefined, tracker);
   return { tracker, budget, logCtx, ledger, lines };
 }
+
+test.each(["rotation", "abort", "root limit", "accepted", "response lost"] as const)(
+  "Daybreak HTTP retry accounts for the physical send (%s)", async outcome => {
+    const home = createTempHome();
+    const release = acquireOwnedSpendHome();
+    const controller = new AbortController();
+    const credential = { accessToken: "rejected-access", refreshToken: "fixture-grant",
+      chatgptAccountId: "acc-work", expiresAt: Date.now() + 3_600_000 };
+    const rootSends = root(8);
+    let reservations = 0;
+    const state = request(true, () => {
+      if (++reservations !== 2) return;
+      if (outcome === "rotation") saveCodexAccountCredential("work", { ...credential, accessToken: "replacement" });
+      if (outcome === "abort") controller.abort();
+      if (outcome === "root limit") bindWorkflowBudgetConfig({ workflowBudget: { maxPhysicalSends: 1 } });
+    });
+    try {
+      resetCodexModelEntitlementCacheForTests();
+      bindStoredCodexPoolRoutingForTests();
+      saveCodexAccountCredential("work", credential);
+      const logCtx = Object.assign(state.logCtx, { model: "", provider: "openai", spendPoolId: "openai",
+        spendInputEstimateTokens: 100, spendOutputCeilingTokens: 400 });
+      const cfg: OcxConfig = { port: 0, defaultProvider: "openai", activeCodexAccountId: "work", autoSwitchThreshold: 0,
+        providers: { openai: { adapter: "openai-responses", authMode: "forward", upstreamWebsocket: false,
+          baseUrl: "https://chatgpt.com/backend-api/codex", requestPacing: { enabled: true, maxConcurrentRequests: 1 } } },
+        codexAccounts: [{ id: "work", label: "work" }] };
+      const refusal = { detail: `The '${daybreakBlueRow.slug}' model is not supported when using Codex with a ChatGPT account.` };
+      const harness = installDaybreakHarness({ responseForSend: (_auth, number) => {
+        if (number === 1) return Response.json(refusal, { status: 400, headers: { "retry-after": "17" } });
+        if (outcome === "response lost") throw new Error("response lost after the mock transport accepted the send");
+        return Response.json({ id: "retry", object: "response", status: "completed", output: [] });
+      } });
+      const response = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer fixture", "x-codex-parent-thread-id": "physical-root" },
+        body: JSON.stringify({ model: daybreakAlias, input: "hello", stream: false }), signal: controller.signal }),
+      cfg, logCtx, { sendBudget: state.budget, abortSignal: controller.signal });
+      const body = await response.json();
+      if (outcome === "root limit") {
+        expect(response.status).toBe(400);
+        expect(body).toEqual(refusal);
+        expect(response.headers.get("retry-after")).toBe("17");
+      } else if (outcome === "rotation") {
+        expect(response.status).toBe(400);
+        expect(body.error?.message).toContain("no longer confirm");
+        expect(response.headers.get("retry-after")).toBeNull();
+      } else if (outcome === "abort") {
+        expect(response.status).toBe(499);
+        expect(response.headers.get("retry-after")).toBeNull();
+      } else if (outcome === "accepted") expect(response.status).toBe(200);
+      else expect(response.ok).toBe(false);
+      const sends = outcome === "accepted" || outcome === "response lost" ? 2 : 1;
+      expect(harness.sends).toEqual(Array(sends).fill("Bearer rejected-access"));
+      expect([rootSends(), state.budget.used, state.budget.physicalStarted]).toEqual([sends, sends, sends]);
+      expect(state.lines.filter(line => JSON.parse(line).kind === "dispatch")).toHaveLength(sends);
+      expect(state.ledger.snapshot("root", "physical-root")?.reserved).toBe(500 * sends);
+      state.tracker.settle(undefined);
+      expect(state.ledger.snapshot("root", "physical-root")?.unresolved).toBe(500 * sends);
+    } finally {
+      state.tracker.settle(undefined);
+      restorePool401Fetch();
+      resetCodexModelEntitlementCacheForTests();
+      release();
+      home.remove();
+    }
+  },
+);
 
 for (const path of ["reporter", "continuation", "permit"] as const) {
   test(`a refused ${path} releases its unstarted token seed before settlement`, () => {
