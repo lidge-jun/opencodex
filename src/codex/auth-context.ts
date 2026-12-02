@@ -83,8 +83,8 @@ import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge"
 import { markProxyError } from "../lib/client-error-body";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
 import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
-import { getPoolAccountPlan } from "./routing/selection";
-import { codexAccountUsesCreditsAfterLimit, isCodexUsageLimitReached } from "./account-credit-use";
+import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
+import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
@@ -1391,21 +1391,13 @@ async function resolveCodexAuthContextUnannotated(
     const entitledAccountIds = entitlementSnapshot
       ? daybreakRanks ? new Set(daybreakRanks.keys()) : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
       : undefined;
-    let modelEligibleAccountIds = entitledAccountIds
-      ? new Set([...entitledAccountIds].filter(candidate => !excludeAccountIds?.has(candidate)))
-      : undefined;
-    if (ultraFastPool) {
-      const eligible = new Set<string>();
-      for (const [id, models] of entitlementSnapshot?.ultraFastModelsByAccount ?? []) {
-        if (excludeAccountIds?.has(id) || !models.has(options.modelId!)
-          || (modelEligibleAccountIds && !modelEligibleAccountIds.has(id))
-          || (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(id))
-          || isCodexUsageLimitReached(getAccountQuota(id), getPoolAccountPlan(config, id), Date.now())) continue;
-        eligible.add(id);
-      }
-      if (!eligible.size) throw unavailableUltraFast();
-      modelEligibleAccountIds = eligible;
-    }
+    const modelEligibleAccountIds = eligibleCodexPoolAccountIdsForModel(config, {
+      entitledAccountIds,
+      ultraFastModelId: ultraFastPool ? options.modelId : undefined,
+      ultraFastModelsByAccount: entitlementSnapshot?.ultraFastModelsByAccount,
+      excludeAccountIds,
+    });
+    if (ultraFastPool && !modelEligibleAccountIds?.size) throw unavailableUltraFast();
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
     // Roster absence is an ordering preference. Exact upstream refusals additionally prevent
     // an automatic selection from resending while current refusal evidence remains valid.

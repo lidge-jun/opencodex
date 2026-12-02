@@ -16,7 +16,7 @@ import {
   MAIN_CODEX_ACCOUNT_ID,
   type NativeMainRefreshDependencies,
 } from "./main-account";
-import { tryAcquireNativeMainProfileClaim, withNativeMainCredentialAdmission } from "./native-main-admission";
+import { isNativeMainCredentialUnavailableError, tryAcquireNativeMainProfileClaim, withNativeMainCredentialAdmission } from "./native-main-admission";
 import { DAYBREAK_BLUE_ALIAS, rosterDaybreakModels, selectCodexDaybreakModel, sortCodexDaybreakModels } from "./daybreak-model-choice";
 import {
   ACCOUNT_GATED_NATIVE_OPENAI_MODELS,
@@ -1430,8 +1430,16 @@ export async function resolveCodexModelEntitlements(
   const credentialSnapshot = options.credentialSnapshot ?? accountCredentialSnapshot;
   const credentials = options.credentials
     ? [...options.credentials].filter(credential => !options.excludeAccountIds?.has(credential.accountId))
-    : (await Promise.all(allowedAccountIds.map(accountId => credentialSnapshot(accountId, options))))
-      .filter((value): value is CodexModelEntitlementCredentialSnapshot => value !== null);
+    : (await Promise.all(allowedAccountIds.map(async accountId => {
+      try {
+        return await credentialSnapshot(accountId, options);
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        // An unavailable stored main contributes no grants to this snapshot.
+        if (accountId === MAIN_CODEX_ACCOUNT_ID && isNativeMainCredentialUnavailableError(error)) return null;
+        throw error;
+      }
+    }))).filter((value): value is CodexModelEntitlementCredentialSnapshot => value !== null);
   // The credential phase is the only part the native-main lease fences. The
   // real snapshot releases it as soon as the main token settles; this boundary
   // release keeps the guarantee when a seam snapshot never invokes it.

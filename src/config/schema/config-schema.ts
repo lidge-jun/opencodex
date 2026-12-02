@@ -118,6 +118,8 @@ export const protocolConfigSchema = z.object({
   }).strict().optional(),
 }).strict();
 
+export const ultraFastAccountIdsSchema = z.array(z.string().min(1)).optional();
+
 export const configSchema = z.object({
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
   subscriptionReserve: subscriptionReserveSchema.optional().catch(undefined),
@@ -281,8 +283,9 @@ export const configSchema = z.object({
   fastRows: z.boolean().default(true).catch(false),
   // Ultra Fast is opt-in for the same reason and degrades the same way: a malformed hand
   // edit turns the tier off rather than rejecting the config that carries it.
-  ultraFastAccountIds: z.array(z.string().min(1)).optional(),
   ultraFastTier: z.boolean().optional().catch(false),
+  // An absent allowlist leaves the eligible pool unrestricted. An invalid one disables it.
+  ultraFastAccountIds: ultraFastAccountIdsSchema.catch(() => []),
   // Default-on policy (#5694): absence and malformed hand edits both mean "on", and only an
   // explicit `false` written by the settings PUT opts out.
   codexMainAccountHardLock: z.boolean().optional().catch(undefined),
