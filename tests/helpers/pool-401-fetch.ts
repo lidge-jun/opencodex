@@ -1,3 +1,4 @@
+import { daybreakAlias, daybreakBlueRow } from "./codex-daybreak-roster";
 import { spyOn } from "bun:test";
 import * as proxyEnvModule from "../../src/lib/proxy-env";
 import { recoverySse } from "./agent-task-recovery";
@@ -85,6 +86,18 @@ export function installHarness(options: {
     (input: RequestInfo | URL, init?: RequestInit) => mockFetch(input, init),
   );
   return { sends, refreshes, recoveryAuths, backupAuths, backupBodies, get canonicalAliasSends() { return canonicalAliasSends; } };
+}
+
+export function installDaybreakHarness(options: Parameters<typeof installHarness>[0]) {
+  return installHarness({
+    ...options,
+    rosterForCredential: (account, bearer) => {
+      const known = (account === "acc-work" && ["Bearer rejected-access", "Bearer refreshed-access"].includes(bearer))
+        || (account === "acc-other" && bearer === "Bearer other-access");
+      return Response.json({ models: known ? [{ slug: daybreakAlias }, daybreakBlueRow]
+        .map(row => ({ ...row, supported_in_api: true, visibility: "list" })) : [] });
+    },
+  });
 }
 
 export function restorePool401Fetch(): void {
