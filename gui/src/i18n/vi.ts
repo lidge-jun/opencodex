@@ -2100,6 +2100,7 @@ export const vi: Record<TKey, string> = {
   "pws.daybreakModel": "Mô hình Daybreak Blue",
   "pws.daybreakModelAuto": "Tự động (mô hình tương thích mới nhất)",
   "pws.daybreakModelNoOptions": "Chưa có mô hình nào được xác nhận để chọn thủ công. Bạn vẫn có thể chọn tự động.",
+  "pws.daybreakModelLookupFailed": "Không thể kiểm tra mô hình nào hỗ trợ Daybreak Blue. Bạn vẫn có thể chọn tự động.",
   "pws.daybreakModelUnavailable": "{model} (không khả dụng)",
   "pws.daybreakModelHint": "Danh sách hiển thị các mô hình đã xác nhận quyền truy cập Daybreak Blue. Chế độ tự động chọn mô hình tương thích mới nhất cho tài khoản xử lý từng yêu cầu.",
   "pws.discardSettings": "Huỷ bỏ",

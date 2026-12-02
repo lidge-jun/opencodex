@@ -160,16 +160,47 @@ test("Daybreak uses authenticated options even when the general model picker hid
 });
 
 test("a saved Daybreak pin stays visible when unavailable and can be cleared to automatic", async () => {
-  mockDaybreakRoster(() => new Response(null, { status: 503 }));
+  mockDaybreakRoster(() => Response.json({ models: [] }));
   const item = { ...openAiItem("direct"), codexDaybreakModel: "previous-blue", supportsCodexDaybreakModelSelection: true };
   const { root, container, patches } = await mountSettings(item);
   const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
   expect(selectValue(select)).toBe("previous-blue");
   expect((await selectOptions(select)).at(-1)).toMatchObject({ label: "previous-blue (unavailable)", disabled: true });
+  expect(container.textContent).toContain("No models are confirmed for manual selection.");
   expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
   await chooseOption(select, "");
   await act(async () => { container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
   expect(patches).toEqual([{ codexDaybreakModel: null }]);
+  await act(async () => { root.unmount(); });
+});
+
+test.each([
+  ["503", () => new Response(null, { status: 503 })],
+  ["timeout", () => Promise.reject(new DOMException("Timed out", "TimeoutError"))],
+  ["malformed roster", () => Response.json({})],
+] as const)("a Daybreak %s keeps the saved pin and retries only on request", async (_label, firstResponse) => {
+  let recover = false;
+  const requests = mockDaybreakRoster(() => recover ? Response.json({ models: ["previous-blue"] }) : firstResponse());
+  const item = { ...openAiItem(), codexDaybreakModel: "previous-blue", supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches, rerender } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect(selectValue(select)).toBe("previous-blue");
+  const options = await selectOptions(select);
+  expect(options.map(option => option.value)).toEqual(["", "previous-blue"]);
+  expect(options[0]!.disabled).toBe(false);
+  expect(options[1]).toMatchObject({ label: "previous-blue", disabled: true });
+  expect(container.textContent).toContain("Could not check which models support Daybreak Blue.");
+  expect(container.textContent).not.toContain("No models are confirmed");
+  await rerender({ ...item });
+  expect(requests).toEqual(["/api/providers/daybreak-models"]);
+  recover = true;
+  const retry = select.closest(".pwi-settings-field")!.querySelector<HTMLButtonElement>(".btn")!;
+  await act(async () => { retry.click(); });
+  expect(requests).toEqual(["/api/providers/daybreak-models", "/api/providers/daybreak-models"]);
+  expect((await selectOptions(select)).at(-1)).toMatchObject({ value: "previous-blue", disabled: false });
+  expect(selectValue(select)).toBe("previous-blue");
+  expect(container.textContent).not.toContain("Could not check");
+  expect(patches).toEqual([]);
   await act(async () => { root.unmount(); });
 });
 

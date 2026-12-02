@@ -1997,6 +1997,7 @@ export const ja: Record<TKey, string> = {
   "pws.daybreakModel": "Daybreak Blue のモデル",
   "pws.daybreakModelAuto": "自動（最新の対応モデル）",
   "pws.daybreakModelNoOptions": "手動で選択できるモデルは確認できていません。自動選択は利用できます。",
+  "pws.daybreakModelLookupFailed": "Daybreak Blue に対応するモデルを確認できませんでした。自動選択は利用できます。",
   "pws.daybreakModelUnavailable": "{model}（利用不可）",
   "pws.daybreakModelHint": "Daybreak Blue の利用権限が確認できたモデルを表示します。自動では各リクエストを処理するアカウントで利用できる最新の対応モデルを選択します。",
   "pws.discardSettings": "破棄",

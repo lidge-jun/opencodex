@@ -98,7 +98,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   consumer treats it exactly like a roster denial, so the restore-on-empty and pin-exempt rules
   above continue to hold and no request is refused before dispatch.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
-  `route.modelId`, because `applyCodexAccountGatedWireNormalization` resolves Daybreak to
+  `route.modelId`, because `prepareCodexDaybreakWire` resolves Daybreak to
   the selected credential's concrete wire model before dispatch; comparing against the route model alone never matched for the
   one wire-normalized account-gated model, which disabled both its alternate-account retry and its
   same-account ladder.

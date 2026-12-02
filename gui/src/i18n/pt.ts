@@ -2114,6 +2114,7 @@ export const pt: Record<TKey, string> = {
   "pws.daybreakModel": "Modelo do Daybreak Blue",
   "pws.daybreakModelAuto": "Automático (modelo compatível mais recente)",
   "pws.daybreakModelNoOptions": "Nenhum modelo foi confirmado para seleção manual. A seleção automática continua disponível.",
+  "pws.daybreakModelLookupFailed": "Não foi possível verificar quais modelos oferecem suporte ao Daybreak Blue. A seleção automática continua disponível.",
   "pws.daybreakModelUnavailable": "{model} (indisponível)",
   "pws.daybreakModelHint": "A lista mostra os modelos com acesso confirmado ao Daybreak Blue. A seleção automática usa o modelo compatível mais recente da conta que processa cada solicitação.",
   "pws.discardSettings": "Descartar",
