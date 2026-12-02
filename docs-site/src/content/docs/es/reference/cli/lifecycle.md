@@ -185,7 +185,7 @@ Recuperación explícita para versiones de desarrollo anteriores que volvieron a
 
 Este es un reetiquetado amplio y destructivo: cada hilo de mensaje de usuario etiquetado actualmente `opencodex` se cambia a `openai`, `exec` se normaliza a `cli` y se establece el marcador de evento. Eso incluye la historia legítima de proveedores dedicados. Realice una copia de seguridad del estado y ejecútelo solo cuando se pretenda ese alcance completo.
 
-La comprobación previa se detiene antes de reetiquetar y muestra `history_rollout_uninspectable` si el historial de un hilo solo existe en formato `.jsonl.zst` o si no se puede determinar el formato de los últimos registros al leer hasta 16 MiB. Conserve los archivos existentes. Este comando no reconstruye el índice de conversaciones de la aplicación móvil.
+La comprobación previa se detiene antes de reetiquetar y muestra `history_rollout_uninspectable` si el historial de un hilo solo existe en formato `.jsonl.zst`, si el último registro no termina con un salto de línea o si no se puede determinar el formato de los últimos registros al leer hasta 16 MiB. Conserve los archivos existentes. Este comando no reconstruye el índice de conversaciones de la aplicación móvil.
 
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 

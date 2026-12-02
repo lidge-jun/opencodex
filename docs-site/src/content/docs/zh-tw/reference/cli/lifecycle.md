@@ -71,7 +71,7 @@ ocx eject back
 
 這是範圍很廣且具破壞性的重新標記：所有含有使用者訊息且目前標記為 `opencodex` 的 thread 都會改標為 `openai`，`exec` 會正規化為 `cli`，並設定 event marker。正常的專用 provider 歷史也包含在內。請先備份狀態，而且只有在確實需要這個完整範圍時才執行。
 
-如果某個討論串的歷史記錄只剩 `.jsonl.zst` 檔案，或從檔案末端讀取最多 16 MiB 仍無法判定末端記錄的格式，預先檢查會回報 `history_rollout_uninspectable`，並在變更標籤前停止。請保留現有檔案。此指令不會重建行動應用程式的對話索引。
+如果某個討論串的歷史記錄只剩 `.jsonl.zst` 檔案、最後一筆記錄末尾沒有換行字元，或從檔案末端讀取最多 16 MiB 仍無法判定末端記錄的格式，預先檢查會回報 `history_rollout_uninspectable`，並在變更標籤前停止。請保留現有檔案。此指令不會重建行動應用程式的對話索引。
 
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 

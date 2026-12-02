@@ -111,7 +111,7 @@ Bu, geniş kapsamlı ve yıkıcı bir yeniden etiketlemedir: kullanıcı iletisi
 olarak normalleştirilir ve event marker ayarlanır. Geçerli dedicated-provider geçmişi de kapsama
 dahildir. Durumu yedekleyin ve yalnızca bu kapsamın tamamını istiyorsanız çalıştırın.
 
-Bir konuşmanın geçmişi yalnızca `.jsonl.zst` biçiminde bulunuyorsa veya dosyanın sonundan en fazla 16 MiB okunduğunda son kayıtların biçimi belirlenemiyorsa ön denetim `history_rollout_uninspectable` hatası verir ve etiketleme başlamadan komut durur. Mevcut dosyaları yerinde bırakın. Bu komut mobil uygulamanın konuşma dizinini yeniden oluşturmaz.
+Bir konuşmanın geçmişi yalnızca `.jsonl.zst` biçiminde bulunuyorsa, son kaydın sonunda satır sonu karakteri yoksa veya dosyanın sonundan en fazla 16 MiB okunduğunda son kayıtların biçimi belirlenemiyorsa ön denetim `history_rollout_uninspectable` hatası verir ve etiketleme başlamadan komut durur. Mevcut dosyaları yerinde bırakın. Bu komut mobil uygulamanın konuşma dizinini yeniden oluşturmaz.
 
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 

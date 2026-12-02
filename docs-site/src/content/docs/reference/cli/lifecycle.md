@@ -380,7 +380,8 @@ legitimate dedicated-provider history. Back up the state and run it only when th
 intended.
 
 Preflight stops before relabeling and reports `history_rollout_uninspectable` if a thread’s history
-exists only as `.jsonl.zst` or the final records cannot be classified within the 16 MiB read limit.
+exists only as `.jsonl.zst`, the last record lacks a terminating newline, or the final records
+cannot be classified within the 16 MiB read limit.
 Leave the existing files in place. This command does not rebuild the mobile conversation index.
 
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`

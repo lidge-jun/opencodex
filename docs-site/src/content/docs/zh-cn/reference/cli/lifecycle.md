@@ -74,7 +74,7 @@ ocx eject back
 
 这是范围很广且具有破坏性的重标记：所有包含用户消息且当前标记为 `opencodex` 的线程都会改标为 `openai`，`exec` 会规范化为 `cli`，并设置事件标记。正常的专用提供方历史记录也在范围内。请先备份状态，并且仅在确实需要这一完整范围时执行。
 
-如果某个线程的历史记录只剩 `.jsonl.zst` 文件，或从文件末尾读取最多 16 MiB 仍无法判定末尾记录的格式，预检会报告 `history_rollout_uninspectable`，并在更改标签前停止。请保留现有文件。此命令不会重建移动应用的对话索引。
+如果某个线程的历史记录只剩 `.jsonl.zst` 文件、最后一条记录末尾没有换行符，或从文件末尾读取最多 16 MiB 仍无法判定末尾记录的格式，预检会报告 `history_rollout_uninspectable`，并在更改标签前停止。请保留现有文件。此命令不会重建移动应用的对话索引。
 
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 
