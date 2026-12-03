@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { prepareComboInput } from "../../src/cli/combo-input";
 import { handleComboCommand } from "../../src/cli/combo";
+import { saveConfig } from "../../src/config";
 import { handleComboRoutes } from "../../src/server/management/combo-routes";
 import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
 import type { OcxConfig } from "../../src/types";
@@ -113,6 +114,7 @@ function realRuntime(refresh: CatalogDisposition = { status: "committed", change
     combos: { saved: { strategy: "failover", targets: [{ ...target, weight: 2, reasoningEfforts: ["high"], modelProfile: "kept profile", lastResort: true }, { provider: "fixture", model: "second" }],
       imageInput: "disabled", reasoningEffortMode: "adaptive", defaultEffortMode: "force", defaultEffort: "high" } },
   };
+  saveConfig(config);
   const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
   let resolutions = 0;
   const deps: RuntimeApiDeps = {
@@ -171,6 +173,7 @@ describe("integrated combo extension and actual management persistence", () => {
   test("a target-file replacement preserves unrelated strategy and public identity", async () => {
     const f = realRuntime();
     Object.assign(f.config.combos!.saved!, { strategy: "round-robin", stickyLimit: 3, alias: "my-combo", displayName: "My combo" });
+    saveConfig(f.config);
     expect(await handleComboCommand(["set", "saved", "--targets-file", file([target]), "--json"], f.deps)).toBe(0);
     expect(f.config.combos!.saved).toMatchObject({ strategy: "round-robin", stickyLimit: 3,
       alias: "my-combo", displayName: "My combo", defaultEffort: "high", defaultEffortMode: "force" });
@@ -206,6 +209,8 @@ describe("integrated combo extension and actual management persistence", () => {
     const f = realRuntime();
     f.config.combos!.saved!.nativeAlias = true;
     f.config.combos!.saved!.alias = "gpt-6-astra";
+    f.config.combos!.saved!.displayName = "Native alias fixture";
+    saveConfig(f.config);
     expect(await handleComboCommand(["set", "saved", "--native-alias", "off", "--alias", "-", "--json"], f.deps)).toBe(0);
     expect(f.config.combos!.saved).not.toHaveProperty("nativeAlias");
     expect(f.config.combos!.saved).not.toHaveProperty("alias");
@@ -214,6 +219,8 @@ describe("integrated combo extension and actual management persistence", () => {
     const f = realRuntime();
     f.config.combos!.saved!.nativeAlias = true;
     f.config.combos!.saved!.alias = "gpt-6-astra";
+    f.config.combos!.saved!.displayName = "Native alias fixture";
+    saveConfig(f.config);
     expect(await handleComboCommand(["set", "saved", "--native-alias", "off", "--json"], f.deps)).toBe(1);
     expect(f.config.combos!.saved).toMatchObject({ alias: "gpt-6-astra", nativeAlias: true });
     expect(output).not.toHaveBeenCalled();
