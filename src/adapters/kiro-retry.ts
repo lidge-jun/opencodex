@@ -2,6 +2,7 @@ import type { AdapterFetchContext, AdapterRequest } from "./base";
 import { fetchWithPhysicalSendReceipt } from "../lib/executor-physical-send-receipt";
 import type { AttemptRecoveryKind } from "../usage/log";
 import { classifyKiroHttpError, safeKiroHttpErrorMessage } from "./kiro-errors";
+import { classifyKiroRefusal } from "./kiro-refusal";
 import { normalizeUpstreamHttpErrorResponse } from "./upstream-http-error";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { resolveClientRetryAfter } from "../lib/retry-after";
@@ -21,6 +22,12 @@ const RESET_ATTEMPTS = 3;
 const RESET_RETRY_BASE_MS = 150;
 const RESET_RETRY_MAX_MS = 1_000;
 const THROTTLE_ATTEMPTS = 3;
+/**
+ * A pooled request still retries its own account once when the throttle is a short burst (#9307).
+ * Handing off on the first 429 moved the pool's active account for good on a refusal one quick
+ * retry would have absorbed; a longer stated delay is a real limit, and the sibling serves now.
+ */
+const POOLED_SAME_ACCOUNT_RETRY_MAX_MS = 5_000;
 // A throttle round can try both the runtime and legacy endpoint.
 export const KIRO_FETCH_SEND_LIMIT = THROTTLE_ATTEMPTS * 2 * RESET_ATTEMPTS;
 const CANONICAL_RUNTIME_HOST = /^runtime\.([a-z]{2}(?:-[a-z]+)+-\d)\.kiro\.dev$/i;
@@ -290,7 +297,10 @@ async function inspectKiroThrottle(
   const delayMs = retryAfter === "0" ? 0 : parseRetryAfterMs(retryAfter) ?? 2_000;
   return {
     response: rebuilt,
-    transient: failure.retryable && failure.code === "rate_limit_exceeded",
+    // A spent monthly or overage allowance can arrive as a 429 the generic classifier calls a rate
+    // limit; replaying it on the same account cannot succeed.
+    transient: failure.retryable && failure.code === "rate_limit_exceeded"
+      && classifyKiroRefusal(response.status, payloadText).kind === "rate",
     delayMs,
   };
 }
@@ -363,6 +373,14 @@ export async function fetchKiroWithRetry(request: AdapterRequest, ctx: KiroFetch
       const throttle = await inspectKiroThrottle(response, ctx.abortSignal);
       if (throttle && ctx.kiroPreferAccountFailover) {
         releaseKiroThrottleProbe(probeToken);
+        probeToken = undefined;
+        // Waited out here, not through the process-wide gate: siblings serving other accounts
+        // must not queue behind one account's burst.
+        if (throttle.transient && attempt === 0 && throttle.delayMs <= POOLED_SAME_ACCOUNT_RETRY_MAX_MS) {
+          cancelResponseBodyBestEffort(throttle.response);
+          await sleepWithAbort(throttle.delayMs, ctx.abortSignal);
+          continue;
+        }
         return throttle.response;
       }
       if (!throttle || !throttle.transient) {
