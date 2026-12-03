@@ -25,7 +25,7 @@ import { absoluteClientPath, ClientPathError, isAbsoluteClientPath, piAgentDir }
 export { ClientPathError, piAgentDir } from "./client-path";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { isLoopbackHostname, shouldInjectApiAuthHeader, standaloneCodexRoutingTarget } from "../codex/inject";
+import { shouldInjectApiAuthHeader, standaloneCodexRoutingTarget } from "../codex/inject";
 import { FORMAT_MEDIA_TYPE, serializeDocument, type ConfigFormat } from "../integrations/serialize";
 import { fileIO } from "../integrations/config-io";
 import { canonicalizeReasoningEfforts } from "../reasoning-effort";
@@ -761,18 +761,12 @@ function opencodeProviderConnection(
     return options;
   }
   // OpenCode refuses an empty key before it sends anything, so an unset reference fails even
-  // against a listener that never reads one (#9069, #9293). The admission policy is the
-  // authority: this branch already knows `shouldInjectApiAuthHeader` is false, so a loopback
-  // destination gets the non-secret placeholder (as Pi, Kilo and ZCode do). A base URL that is
-  // not loopback keeps the reference unless the caller selected the keyless listener.
-  options.apiKey = keylessInference || isLoopbackBaseUrl(baseURL)
-    ? LOOPBACK_API_KEY_PLACEHOLDER
-    : OPENCODE_API_KEY_ENV_REF;
+  // against a listener that never reads one (#9069, #9293). Only a caller that resolved the
+  // destination from the serving process's own admission policy may say so (the managed
+  // integration and `/api/client-config`); a CLI export or launcher pairing a probed endpoint
+  // with saved config keeps the reference, because those two can describe different listeners.
+  options.apiKey = keylessInference ? LOOPBACK_API_KEY_PLACEHOLDER : OPENCODE_API_KEY_ENV_REF;
   return options;
-}
-
-function isLoopbackBaseUrl(baseURL: string): boolean {
-  try { return isLoopbackHostname(new URL(baseURL).hostname); } catch { return false; }
 }
 
 /**

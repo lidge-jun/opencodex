@@ -550,7 +550,8 @@ describe("apply", () => {
       expect(loopback.providers.opencodex.settings.apiKey).toBe("opencodex-loopback");
       expect(loopback.provider.opencodex.options.headers).toBeUndefined();
       expect(loopback.providers.opencodex.headers).toBeUndefined();
-      expect(exportContextOf({ models: MODELS, config: CONFIG, port: 10100 }).keylessInference).toBeUndefined();
+      expect(exportContextOf({ models: MODELS, config: CONFIG, port: 10100 }).keylessInference).toBe(true);
+      expect(exportContextOf({ models: MODELS, config: { ...CONFIG, hostname: "100.64.0.10" } as OcxConfig, port: 10100 }).keylessInference).toBeUndefined();
     });
   });
 

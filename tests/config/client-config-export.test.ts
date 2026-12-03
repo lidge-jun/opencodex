@@ -81,7 +81,7 @@ function cfg(extra?: Partial<OcxConfig>): OcxConfig {
  * dedupe+sort precondition, so it is compared entry-by-entry against the same truth.
  */
 const GOLDEN_OPENCODE_BLOCK = JSON.parse(
-  '{"npm":"@ai-sdk/openai","name":"OpenCodex","options":{"baseURL":"http://127.0.0.1:10100/v1","apiKey":"opencodex-loopback"},"models":{"gpt-5.6-luna":{"name":"gpt-5.6-luna (native)","limit":{"context":272000,"output":128000}},"anthropic/claude-opus-5":{"name":"Claude Opus 5 (anthropic)","limit":{"context":200000,"output":128000}},"custom/no-context":{"name":"no-context (custom)"},"tiny/small-ctx":{"name":"small-ctx (tiny)","limit":{"context":8000,"output":8000}}}}',
+  '{"npm":"@ai-sdk/openai","name":"OpenCodex","options":{"baseURL":"http://127.0.0.1:10100/v1","apiKey":"{env:OPENCODEX_OPENCODE_API_KEY}"},"models":{"gpt-5.6-luna":{"name":"gpt-5.6-luna (native)","limit":{"context":272000,"output":128000}},"anthropic/claude-opus-5":{"name":"Claude Opus 5 (anthropic)","limit":{"context":200000,"output":128000}},"custom/no-context":{"name":"no-context (custom)"},"tiny/small-ctx":{"name":"small-ctx (tiny)","limit":{"context":8000,"output":8000}}}}',
 ) as {
   npm: string;
   name: string;
@@ -479,15 +479,10 @@ describe("relocated OpenCode serializer (accept criterion 1)", () => {
     expect(block.options.headers).toEqual({ "x-opencodex-api-key": OPENCODE_API_KEY_ENV_REF });
   });
 
-  test("a loopback bind writes the placeholder apiKey and no admission header (#9293)", () => {
+  test("a loopback bind keeps the apiKey branch", () => {
     const block = opencodeConfig(ctx({ config: cfg({ hostname: "127.0.0.1" }) })).provider.opencodex!;
-    expect(block.options.apiKey).toBe(LOOPBACK_API_KEY_PLACEHOLDER);
+    expect(block.options.apiKey).toBe(OPENCODE_API_KEY_ENV_REF);
     expect(block.options.headers).toBeUndefined();
-    // Both generations, for the default bind with the listener unset.
-    const blocks = opencodeProviderBlocks("http://127.0.0.1:10100/v1", [], cfg());
-    expect(blocks.v1.options).toEqual({ baseURL: "http://127.0.0.1:10100/v1", apiKey: LOOPBACK_API_KEY_PLACEHOLDER });
-    expect(blocks.v2.settings).toEqual({ baseURL: "http://127.0.0.1:10100/v1", apiKey: LOOPBACK_API_KEY_PLACEHOLDER });
-    expect(blocks.v2.headers).toBeUndefined();
   });
 
   test("the label carries the provider suffix, not a bare display name", () => {
@@ -1001,8 +996,7 @@ describe("no credential ever reaches the output (accept criterion 3)", () => {
   });
 
   test("each client emits only its own documented env reference", () => {
-    expect(JSON.stringify(opencodeConfig(ctx({ config: cfg({ hostname: "0.0.0.0" }) })))).toContain(OPENCODE_API_KEY_ENV_REF);
-    expect(JSON.stringify(opencodeConfig())).not.toContain("{env:");
+    expect(JSON.stringify(opencodeConfig())).toContain(OPENCODE_API_KEY_ENV_REF);
     expect(JSON.stringify(piConfig())).toContain(LOOPBACK_API_KEY_PLACEHOLDER);
     expect(JSON.stringify(piConfig())).not.toContain("{env:");
   });
@@ -1163,8 +1157,8 @@ describe("hub-resolved Fast exports", () => {
         { id: "ultra", settings: { reasoningEffort: "ultra" } },
       ],
     });
-    expect(expanded.v1.options).toEqual({ baseURL: BASE_URL, apiKey: LOOPBACK_API_KEY_PLACEHOLDER });
-    expect(expanded.v2.settings).toEqual({ baseURL: BASE_URL, apiKey: LOOPBACK_API_KEY_PLACEHOLDER });
+    expect(expanded.v1.options).toEqual({ baseURL: BASE_URL, apiKey: OPENCODE_API_KEY_ENV_REF });
+    expect(expanded.v2.settings).toEqual({ baseURL: BASE_URL, apiKey: OPENCODE_API_KEY_ENV_REF });
     const remote = opencodeProviderBlocks(BASE_URL, [eligible], cfg({ hostname: "0.0.0.0" }));
     const { headers, ...settings } = remote.v1.options;
     expect(headers).toEqual({ "x-opencodex-api-key": OPENCODE_API_KEY_ENV_REF });
@@ -1184,7 +1178,7 @@ describe("hub-resolved Fast exports", () => {
       fastRows: false,
       opencodeClientExport: { headerTimeoutMs: false, chunkTimeoutMs: 1_800_000, timeoutMs: 3_600_000 },
     } as Partial<OcxConfig>));
-    const expected = { baseURL: BASE_URL, apiKey: LOOPBACK_API_KEY_PLACEHOLDER, headerTimeout: false, chunkTimeout: 1_800_000, timeout: 3_600_000 };
+    const expected = { baseURL: BASE_URL, apiKey: OPENCODE_API_KEY_ENV_REF, headerTimeout: false, chunkTimeout: 1_800_000, timeout: 3_600_000 };
     expect(full.v1.options).toEqual(expected);
     expect(full.v2.settings).toEqual(expected);
 
@@ -1193,7 +1187,7 @@ describe("hub-resolved Fast exports", () => {
       fastRows: false,
       opencodeClientExport: { headerTimeoutMs: false },
     } as Partial<OcxConfig>));
-    expect(partial.v1.options).toEqual({ baseURL: BASE_URL, apiKey: LOOPBACK_API_KEY_PLACEHOLDER, headerTimeout: false });
+    expect(partial.v1.options).toEqual({ baseURL: BASE_URL, apiKey: OPENCODE_API_KEY_ENV_REF, headerTimeout: false });
     expect(partial.v2.settings).toEqual(partial.v1.options);
   });
 
@@ -1299,7 +1293,7 @@ describe("EXPORT_CLIENTS registry", () => {
       "name": "OpenCodex",
       "options": {
         "baseURL": "http://127.0.0.1:10100/v1",
-        "apiKey": "opencodex-loopback"
+        "apiKey": "{env:OPENCODEX_OPENCODE_API_KEY}"
       },
       "models": {
         "anthropic/claude-opus-5": {
@@ -1335,7 +1329,7 @@ describe("EXPORT_CLIENTS registry", () => {
       "name": "OpenCodex",
       "settings": {
         "baseURL": "http://127.0.0.1:10100/v1",
-        "apiKey": "opencodex-loopback"
+        "apiKey": "{env:OPENCODEX_OPENCODE_API_KEY}"
       },
       "models": {
         "anthropic/claude-opus-5": {
