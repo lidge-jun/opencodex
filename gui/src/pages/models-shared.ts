@@ -198,6 +198,8 @@ export interface ShadowCallData {
   sourceModels?: string[];
   /** Runtime-owned source inventory; older runtimes omit it. */
   sourceModelOptions?: ShadowCallSourceOption[];
+  /** Provider id → helper model for helper calls that follow their chat (#9096); `null` clears it on save. */
+  followConversation?: Record<string, string> | null;
 }
 
 /**
@@ -212,6 +214,7 @@ export interface ShadowCallData {
 export function shadowCallSaveErrorKey(code: unknown): TKey {
   if (code === "shadow_call_target_invalid") return "models.shadowCallTargetInvalid";
   if (code === "shadow_call_source_invalid") return "models.shadowCallSourceInvalid";
+  if (code === "shadow_call_follow_invalid") return "models.shadowCallFollowInvalid";
   return "models.shadowCallSaveFailed";
 }
 

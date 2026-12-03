@@ -312,13 +312,12 @@ malformed edit can never route more than it names.
 
 The override changes only the model and optional reasoning effort. Final-route normalization
 checks that effort against the selected canonical native model's published ladder before each
-Responses send, including a combo fallback (`gpt-6.1-sol` `none` → `low`). Native forwarding,
-routed summaries, capability handling, and retry
-budgets stay authoritative, and native compact still removes reasoning before sending. Handoffs carry the override record (with the source
+Responses send, including a combo fallback (`gpt-6.1-sol` `none` → `low`). Native forwarding, routed summaries, capability handling, and retry budgets stay authoritative, and native compact still removes reasoning before sending. Handoffs carry the override record (with the source
 model) as a recursion guard so combo children and fallbacks keep their targets. Overrides bypass shadow interception and conversation
 combo recall, and do not publish replacement combo/handoff recall. They never change the conversation's model or compactions outside the
 configured triggers.
 
+Only proxy-generated manual or automatic summaries append non-blank `compactionAdditionalInstructions`; blank or missing text keeps the original wire prompt. See [dashboard and usage](../dashboard-and-usage.md) for prompt previews and the Anthropic cache-prefix contract.
 `compactionRoutingKeepsProviderIdentity` compares the source model's concrete route with the
 selected route (provider name, Codex account mode and namespace; combos on either side never
 match, and a bare source model the lane remembers as a combo target counts as a combo source,

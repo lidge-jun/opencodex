@@ -338,6 +338,25 @@ describe("GET /api/client-config", () => {
       .toBe("http://127.0.0.1:10237/v1");
   });
 
+  test("OpenCode export writes the placeholder apiKey on a default loopback bind and the env header elsewhere (#9293)", async () => {
+    type Connection = { apiKey?: string; headers?: Record<string, string> };
+    const read = async (config: OcxConfig) => {
+      const body = await (await clientConfigApi(config, "?client=opencode")).json() as ClientConfigEnvelope;
+      const document = body.config as { provider: { opencodex: { options: Connection } }; providers: { opencodex: { settings: Connection; headers?: Record<string, string> } } };
+      return { v1: document.provider.opencodex.options, v2: document.providers.opencodex };
+    };
+    // The serving bind checks no admission key, so OpenCode needs a nonempty non-secret key.
+    const loopback = await read(baseConfig());
+    expect(loopback.v1.apiKey).toBe(LOOPBACK_API_KEY_PLACEHOLDER);
+    expect(loopback.v1.headers).toBeUndefined();
+    expect(loopback.v2.settings.apiKey).toBe(LOOPBACK_API_KEY_PLACEHOLDER);
+    expect(loopback.v2.headers).toBeUndefined();
+    // An authenticated bind keeps admission on the env-reference header.
+    const remote = await read(baseConfig({ hostname: "0.0.0.0" }));
+    expect(remote.v1.headers).toEqual({ "x-opencodex-api-key": "{env:OPENCODEX_OPENCODE_API_KEY}" });
+    expect(remote.v2.headers).toEqual({ "x-opencodex-api-key": "{env:OPENCODEX_OPENCODE_API_KEY}" });
+  });
+
   test("Raycast export uses the main port for an ordinary loopback bind", async () => {
     const response = await clientConfigApi(baseConfig(), "?client=raycast");
     expect(response.status).toBe(200);
@@ -365,6 +384,8 @@ describe("GET /api/client-config", () => {
       baseUrl: "http://127.0.0.1:10100/v1",
       models: rows.filter(row => !row.disabled).map(toExportModel),
       config,
+      // The route asserts a keyless destination on a loopback bind (#9293).
+      keylessInference: true,
     });
     expect(body.config).toEqual(expected as Record<string, unknown>);
     expect(JSON.stringify(body.config)).toBe(JSON.stringify(expected));

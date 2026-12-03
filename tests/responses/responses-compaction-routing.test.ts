@@ -599,9 +599,12 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
       });
     }) as typeof fetch;
 
+    const config = keyProviderConfig({ adapter: "openai-chat" });
+    const marker = "extra chat summary instructions";
+    config.compactionAdditionalInstructions = marker;
     const res = await handleResponses(
       compactionRequest(baseCompactionBody({ text: { format: { type: "json_object" } } })),
-      keyProviderConfig({ adapter: "openai-chat" }),
+      config,
       { model: "", provider: "" },
     );
 
@@ -609,6 +612,7 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
     // The compaction turn is a prose summary; the caller's structured-output request must not
     // constrain it (core.ts routedCompaction deletes options.textFormat).
     expect(bodies[0]!.response_format).toBeUndefined();
+    expect(JSON.stringify(bodies[0]!.messages).split(marker)).toHaveLength(2);
     const json = await res.json() as { output?: Array<{ type?: string }> };
     expect((json.output ?? []).filter(item => item.type === "compaction").length).toBe(1);
   });

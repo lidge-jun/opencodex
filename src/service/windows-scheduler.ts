@@ -6,7 +6,7 @@ import { ELEVATION_REQUEST_TIMEOUT_MS, OCX_ELEVATED_PROTOCOL_FAILED, raceWithTim
 import { statusWinswRaw } from "../lib/winsw";
 import { decodeWindowsTextBytes, type WindowsTextDecodeOptions } from "../lib/windows-text";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
-import { TASK, windowsServiceScriptPath, windowsLauncherVbsPath, windowsTaskXmlPath, writeServiceInstallState } from "./state";
+import { TASK, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsTaskXmlPath, writeServiceInstallState } from "./state";
 import { buildWindowsSchtasksCreateArgs, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy } from "./windows-taskxml";
 import type { ExpectedWindowsTaskUserId } from "./windows-taskxml";
 import { WINSW_SERVICE_ID } from "../lib/winsw";
@@ -377,7 +377,7 @@ export function verifyWindowsSchedulerInstall(taskName = TASK): WindowsScheduler
   return evaluateWindowsSchedulerInstallVerification({
     taskInstalled,
     xml,
-    assetsExist: [windowsServiceScriptPath(), windowsLauncherVbsPath(), windowsTaskXmlPath()].every(existsSync),
+    assetsExist: [windowsServiceScriptPath(), preferredWindowsLauncherPath(), windowsTaskXmlPath()].every(existsSync),
     nativeStatus: statusWinswRaw(),
   });
 }

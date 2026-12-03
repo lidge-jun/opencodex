@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import { writeRuntimePort } from "../../src/config/process-state";
 import { handleManagementAPI, type ManagementApiDeps } from "../../src/server/management-api";
 import { invalidateStartupHealthCache } from "../../src/server/startup-health-cache";
@@ -1101,6 +1102,72 @@ describe("config.json schema resilience", () => {
 import { ManagementRequest as Request } from "../helpers/management-auth";
 
 describe("manual compaction settings", () => {
+  test("displays actual built-in prompts and persists optional compaction instructions across restart", async () => {
+    const { COMPACT_PROMPT } = await import("../../src/responses/compaction");
+    const config = baseConfig();
+    const before = await (await getSettings(config))!.json();
+    expect(before.compactionAdditionalInstructions).toBeNull();
+    expect(before.routedCompactionPromptDefaults).toEqual({
+      standard: COMPACT_PROMPT,
+      preservePrefix: COMPACT_PROMPT + "\n\nReturn only the handoff summary. Do not call tools or continue the task.",
+      maxAdditionalInstructionsLength: 8192,
+    });
+    const instructions = "  Retain pending decisions.\n  Keep prior test results.  ";
+    const saved = await putSettings(config, { compactionAdditionalInstructions: instructions });
+    expect(saved?.status).toBe(200);
+    expect((await saved!.json()).compactionAdditionalInstructions).toBe(instructions);
+    const fresh = spawnSync(process.execPath, ["-e", `import { loadConfig } from "./src/config";
+      console.log(JSON.stringify(loadConfig().compactionAdditionalInstructions));`], {
+      cwd: repoRoot(), encoding: "utf8", env: process.env,
+    });
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(fresh.stdout.trim().split("\n").at(-1)).toBe(JSON.stringify(instructions));
+    expect((await (await getSettings(loadConfig()))!.json()).compactionAdditionalInstructions).toBe(instructions);
+    expect((await putSettings(config, { compactionRouting: { model: "gateway/cheap" } }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe(instructions);
+    const maxEmoji = "🙂".repeat(8192);
+    expect((await putSettings(config, { compactionAdditionalInstructions: maxEmoji }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe(maxEmoji);
+    const nearCapCrlf = "a".repeat(8100) + "\r\n".repeat(46);
+    expect((await putSettings(config, { compactionAdditionalInstructions: nearCapCrlf }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe("a".repeat(8100) + "\n".repeat(46));
+    expect((await putSettings(config, { compactionAdditionalInstructions: instructions }))?.status).toBe(200);
+    for (const value of [false, {}, "x".repeat(8193), "🙂".repeat(8193)]) {
+      expect((await putSettings(config, { compactionAdditionalInstructions: value, compactionRouting: null }))?.status).toBe(400);
+      expect(loadConfig().compactionAdditionalInstructions).toBe(instructions);
+      expect(loadConfig().compactionRouting).toEqual({ model: "gateway/cheap" });
+    }
+    for (const value of [" \t", null]) {
+      const cleared = await putSettings(config, { compactionAdditionalInstructions: value });
+      expect(cleared?.status).toBe(200);
+      expect((await cleared!.json()).compactionAdditionalInstructions).toBeNull();
+      expect(loadConfig().compactionAdditionalInstructions).toBeUndefined();
+      expect(loadConfig().compactionRouting).toEqual({ model: "gateway/cheap" });
+    }
+    config.compactionAdditionalInstructions = "   ";
+    expect((await (await getSettings(config))!.json()).compactionAdditionalInstructions).toBeNull();
+  });
+
+  test("failed persistence restores the previous additional instructions", async () => {
+    const config = baseConfig();
+    config.compactionAdditionalInstructions = "keep open decisions";
+    const deps = { saveConfigPreservingClaudeCode() { throw new Error("disk write failed"); } };
+    await expect(putSettings(config, { compactionAdditionalInstructions: null }, deps)).rejects.toThrow("disk write failed");
+    expect(config.compactionAdditionalInstructions).toBe("keep open decisions");
+  });
+
+  test("a save that failed after publication keeps published settings live without injecting deletion tombstones", async () => {
+    const { projectConfigRebaseProvenance } = await import("../../src/config/rebase-provenance");
+    const config = baseConfig();
+    config.compactionAdditionalInstructions = "old instructions";
+    const deps = { saveConfigPreservingClaudeCode() { throw new ConfigWritePublishedError(new Error("bookkeeping")); } };
+    await expect(putSettings(config, { compactionAdditionalInstructions: "new instructions", fastRows: false }, deps))
+      .rejects.toBeInstanceOf(ConfigWritePublishedError);
+    expect(config.compactionAdditionalInstructions).toBe("new instructions");
+    expect(config.fastRows).toBe(false);
+    expect(projectConfigRebaseProvenance(config).configRebaseProvenance).toBeUndefined();
+  });
+
   test("saves, reloads, replaces effort, and clears without changing other settings", async () => {
     const config = baseConfig();
     config.effortCap = "high";

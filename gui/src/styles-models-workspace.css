@@ -279,6 +279,10 @@
 .shadow-source-reason { white-space: normal; line-height: 1.2; }
 .shadow-source-hint { display: block; line-height: 1.4; }
 .models-shadow-sources { grid-column: 1 / -1; margin: 0 0 var(--space-3); }
+.shadow-follow { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.shadow-follow-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; }
+.shadow-follow-row { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.shadow-follow-provider { font-size: 11.5px; white-space: nowrap; }
 .dash-shadow-sources { margin-top: var(--space-2); }
 
 @media (max-width: 560px) {

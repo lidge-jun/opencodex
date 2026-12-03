@@ -3,7 +3,7 @@
 The experimental macOS integration is owned by `src/chatgpt/` and exposed through
 `src/cli/chatgpt-command.ts`. It is default off and requires
 `chatgptDesktop.appServerShim === true` for an explicit launch. Its config leaf
-accepts only an optional boolean; malformed reads disable the leaf, while live
+accepts optional booleans `appServerShim` and `spendCredits`; malformed reads disable the leaf, while live
 writes reject malformed values and unknown fields.
 
 The launcher under the config directory re-enters the current CLI using
@@ -29,10 +29,12 @@ mid-session closes the server's stdout pipe; the filter's passthrough mode limit
 to an exit/crash case.
 
 The pure gate rewrite changes known plain-quota fields only in eligible JSON-RPC
-rate-limit notifications and top-level rate-limit results. Workspace, credit,
+rate-limit notifications and top-level rate-limit results. Workspace,
 unknown reached-type and spend-control restrictions preserve closed gate flags.
+Credit-variant reached types stay closed unless `spendCredits` is true.
 Both the rate-limit flags and `ordinaryUsageAllowed` open only where the subtree shows
-plain-quota evidence: a cleared plain reached type or a usage window at 100% (`usedPercent` in the
+plain-quota evidence: a cleared plain reached type, a cleared credit reached type when
+`spendCredits` is true, or a usage window at 100% (`usedPercent` in the
 RPC, `used_percent` in the web usage snapshot; every gate field is read in both spellings).
 Usage percentages, resets and window durations remain accurate. Unrelated messages
 and malformed lines remain byte-identical; changed lines are reserialized.

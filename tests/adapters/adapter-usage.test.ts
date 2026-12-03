@@ -53,6 +53,62 @@ describe("adapter reasoning and usage details", () => {
     ]);
   });
 
+  // #9306: some Chat Completions gateways report usage with Responses field names.
+  test("OpenAI-compatible non-streaming reads Responses-style usage aliases", async () => {
+    const adapter = createOpenAIChatAdapter(provider);
+    const events = await adapter.parseResponse?.(new Response(JSON.stringify({
+      choices: [{ message: { content: "OK" } }],
+      usage: {
+        input_tokens: 35,
+        output_tokens: 12,
+        total_tokens: 47,
+        input_tokens_details: { cached_tokens: 8 },
+        output_tokens_details: { reasoning_tokens: 4 },
+      },
+    })));
+
+    expect(events?.at(-1)).toEqual({
+      type: "done",
+      usage: { inputTokens: 35, outputTokens: 12, cachedInputTokens: 8, reasoningOutputTokens: 4 },
+    });
+  });
+
+  test("OpenAI-compatible streaming reads Responses-style usage from a terminal usage chunk", async () => {
+    const adapter = createOpenAIChatAdapter(provider);
+    const response = new Response([
+      "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\n",
+      "data: {\"choices\":[],\"usage\":{\"input_tokens\":48,\"output_tokens\":384,\"total_tokens\":432}}\n\n",
+      "data: [DONE]\n\n",
+    ].join(""));
+
+    const events = [];
+    for await (const event of adapter.parseStream(response)) events.push(event);
+
+    expect(events.at(-1)).toEqual({ type: "done", usage: { inputTokens: 48, outputTokens: 384 } });
+  });
+
+  test("Chat Completions usage fields win over Responses aliases, zero included", async () => {
+    const adapter = createOpenAIChatAdapter(provider);
+    const events = await adapter.parseResponse?.(new Response(JSON.stringify({
+      choices: [{ message: { content: "OK" } }],
+      usage: {
+        prompt_tokens: 0,
+        completion_tokens: 7,
+        input_tokens: 99,
+        output_tokens: 99,
+        prompt_tokens_details: { cached_tokens: 0 },
+        input_tokens_details: { cached_tokens: 50 },
+        completion_tokens_details: { reasoning_tokens: 2 },
+        output_tokens_details: { reasoning_tokens: 60 },
+      },
+    })));
+
+    expect(events?.at(-1)).toEqual({
+      type: "done",
+      usage: { inputTokens: 0, outputTokens: 7, cachedInputTokens: 0, reasoningOutputTokens: 2 },
+    });
+  });
+
   test("OpenAI-compatible non-OpenAI providers receive the tool catalog nudge", async () => {
     const adapter = createOpenAIChatAdapter(provider);
     const request = await adapter.buildRequest({

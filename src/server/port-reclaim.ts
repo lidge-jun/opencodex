@@ -447,6 +447,47 @@ async function runOwnerLookup(file: string, args: string[], timeoutMs: number): 
   return stdout;
 }
 
+/**
+ * Owners of the exact `127.0.0.1:port` (or IPv4-mapped) LISTEN socket in macOS
+ * `netstat -anv -p tcp`, or null when the table cannot prove ownership (#9272).
+ *
+ * The kernel table replaces `lsof`, which stalls on filesystem metadata while a removable
+ * volume is busy and pushed the tunnel-owner check past its deadline. The owner column is
+ * found by header (`process:pid` on current macOS, `pid` on older releases) and read by
+ * counting the fixed trailing columns from the end, because process names may contain
+ * spaces. Wildcard binds and other addresses never match; an unrecognized table or a
+ * matching row without a positive PID is a lookup failure rather than a mismatch.
+ */
+export function parseDarwinIpv4LoopbackListenPids(output: string, port: number): number[] | null {
+  const lines = output.split(/\r?\n/);
+  const headerIndex = lines.findIndex(line => /^\s*Proto\s/.test(line));
+  if (headerIndex < 0) return null;
+  const header = lines[headerIndex]!.replace("Local Address", "Local_Address")
+    .replace("Foreign Address", "Foreign_Address").trim().split(/\s+/);
+  const ownerColumn = header.findIndex(name => name === "process:pid" || name === "pid");
+  if (ownerColumn < 0 || header[3] !== "Local_Address" || header[5] !== "(state)") return null;
+  const plainPid = header[ownerColumn] === "pid";
+  const trailing = header.length - 1 - ownerColumn;
+  const wanted = new Set([`127.0.0.1.${port}`, `::ffff:127.0.0.1.${port}`]);
+  const pids = new Set<number>();
+  for (const line of lines.slice(headerIndex + 1)) {
+    const fields = line.trim().split(/\s+/);
+    if (!/^tcp(?:4|6|46)?$/.test(fields[0] ?? "")) continue;
+    if (!wanted.has((fields[3] ?? "").toLowerCase()) || fields[5] !== "LISTEN") continue;
+    const last = fields.length - 1 - trailing;
+    // Every column after the owner is numeric or hex on every recognized layout. Validating them
+    // keeps a malformed or reshaped row from letting a spaced process-name fragment such as
+    // `x:42` stand in for the PID; such a row cannot prove ownership.
+    if (last < ownerColumn || fields.length < header.length
+      || !fields.slice(last + 1).every(field => /^(?:0x)?[0-9a-f]+$/i.test(field))) return null;
+    const owner = fields.slice(ownerColumn, last + 1).join(" ");
+    const pid = Number((plainPid ? /^(\d+)$/ : /:(\d+)$/).exec(owner)?.[1]);
+    if (!Number.isSafeInteger(pid) || pid < 1) return null;
+    pids.add(pid);
+  }
+  return [...pids];
+}
+
 export type LoopbackOwnerLookupResult = {
   kind: "match" | "mismatch" | "lookup_error" | "deadline";
   elapsedMs: number;
@@ -512,9 +553,10 @@ async function inspectListener(
     }
     const run = io.run ?? runOwnerLookup;
     if (platform === "darwin") {
-      const stdout = await run("/usr/sbin/lsof", ["-nP", "-a", `-iTCP@127.0.0.1:${port}`, "-sTCP:LISTEN", "-t"], OWNER_LOOKUP_TIMEOUT_MS);
-      const pids = new Set(stdout.split(/\r?\n/).map(line => Number(line.trim())).filter(pid => Number.isSafeInteger(pid) && pid > 0));
-      return pids.size === 1 && pids.has(expectedPid);
+      const stdout = await run("/usr/sbin/netstat", ["-anv", "-p", "tcp"], OWNER_LOOKUP_TIMEOUT_MS);
+      const pids = parseDarwinIpv4LoopbackListenPids(stdout, port);
+      if (pids === null) throw new Error("unrecognized netstat TCP table");
+      return pids.length === 1 && pids[0] === expectedPid;
     }
     if (platform === "win32") {
       const netstat = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\netstat.exe`;
@@ -537,11 +579,8 @@ async function inspectListener(
     matches => matches ? "match" as const : "mismatch" as const,
     error => {
       const failure = error as {
-        killed?: boolean; signal?: string | null; code?: unknown; stdout?: unknown; stderr?: unknown;
+        killed?: boolean; signal?: string | null; code?: unknown;
       } | null;
-      // lsof exits 1 with no output when no socket matches its selectors.
-      if (platform === "darwin" && failure?.code === 1 && !failure.killed
-        && failure.signal == null && failure.stdout === "" && failure.stderr === "") return "mismatch" as const;
       // execFile's timeout kills with SIGTERM; other spawn/exit/buffer errors are lookup failures.
       return failure?.killed === true && failure.signal === "SIGTERM" && failure.code === null
         ? "deadline" as const : "lookup_error" as const;
