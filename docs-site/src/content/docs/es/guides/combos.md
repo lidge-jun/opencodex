@@ -778,6 +778,11 @@ ocx combo remove <id> --yes
 
 `set` también acepta `--strategy`, `--sticky`, `--effort`, `--alias`, `--native-alias`, `--allow-metered-targets on|off`, `--cooldown-reprobe on|off`, `--cooldown-reprobe-interval`, `--display-name`, `--description`, `--decision-provider`, `--decision-timeout` y `--rename-from`. Utilice `-` como el valor de `--effort`, `--alias`, `--display-name`, `--description`, `--decision-provider`, o `--decision-timeout` para borrar ese campo. Las dos opciones de decisión solo se aplican cuando la estrategia efectiva es JEV: al indicar `--strategy jev` o al omitir `--strategy` en un combo JEV existente. En un combo existente, `--targets` solo sustituye la lista de destinos; sin `--strategy`, conserva la estrategia guardada y sus ajustes JEV. `--native-alias` requiere un alias de modelo nativo desnudo actualmente soportado y un nombre de visualización no vacío. `create` y `update` son alias para `set`; `delete` es un alias para `remove`; y los mismos subcomandos están disponibles bajo `ocx route combo`.
 
+En los proxies que admiten revisiones de combos, `set` informa de un conflicto si el combo de origen
+cambia antes de que se guarde una edición o un cambio de nombre, o si el destino del cambio de nombre
+ya está en uso. El comando termina con el código de salida 5. Ejecute `ocx combo list --json` para
+revisar los combos actuales antes de volver a intentarlo.
+
 <a id="management-api"></a>
 
 ### API de administración

@@ -108,6 +108,14 @@ credential. An override set only in the Antigravity process is invisible to Open
 
 ## Surfaces
 
+Route → Clients includes a separate read-only Gateway clients section. It links both clients to
+Route → Antigravity, and reads the gateway status route (no file writes, bulk disable or install
+counts). Missing, malformed or failed status is unknown, and so are an unreadable `admin_settings.json` and a
+disconnected client whose settings file cannot be parsed unless a confirmed override applies. A confirmed override takes priority over an unknown or connection badge.
+The exception is `env-gateway` on a connected agy: its shell function sets those variables itself.
+The badges describe configuration, not whether the app is installed or running. They use the
+Route card state styling, while the text distinguishes an override from ordinary drift.
+
 `src/server/management/gateway-client-routes.ts` serves `GET /api/gateway-clients` and
 `POST /api/gateway-clients/{id}/connect|disconnect`; `handleIntegrationRoutes` in
 `src/server/management/integration-routes.ts` loads it on demand for that prefix, so
