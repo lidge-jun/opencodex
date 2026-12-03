@@ -363,11 +363,12 @@ export function stripRejectedSamplingParams(
  * when `requireCustomCallIds` is true, regardless of `preserveIds`.
  * Matches codex-rs behavior (core/src/client.rs:918-925).
  *
- * A hosted `web_search_call` keeps its ID. The cell carries its whole search, so the ID names
- * no stored item, and a gateway that bridges a provider's server-side search pairs the call
- * with its results by it: CLIProxyAPI rebuilds Claude's `server_tool_use` and
- * `web_search_tool_result` from that ID and drops a cell without one, so the next turn lost
- * the search (#9300).
+ * A hosted `web_search_call` keeps its ID. The ID is the search's identity, not a reference to
+ * a stored item: a gateway that bridges a provider's server-side search rebuilds the call, with
+ * whatever results the replayed cell still carries, from it. CLIProxyAPI rebuilds Claude's
+ * `server_tool_use` and `web_search_tool_result` from that ID and drops a cell without one, so
+ * the next turn lost the search (#9300). Keeping the ID restores nothing a client dropped: a
+ * cell replayed without `results` still reaches the gateway without them.
  */
 export function stripItemIdsWhenUnstored(
   body: unknown,
