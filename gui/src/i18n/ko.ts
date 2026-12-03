@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -147,6 +148,7 @@ export const ko: Record<TKey, string> = {
   ...connectionsCopy("ko"),
   ...modelsV2Copy("ko"),
   ...modelsOverallCopy("ko"),
+  ...shadowFollowCopy("ko"),
   ...accountsV2Copy("ko"),
   ...subagentsV2Copy("ko"),
   ...usageV2Copy("ko"),

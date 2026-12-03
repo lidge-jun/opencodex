@@ -130,6 +130,7 @@ import {
 import type { OcxClaudeCodeConfig, OcxConfig, OcxCustomModel, OcxProviderConfig } from "../../types";
 import {
   normalizeShadowCallSourceModels,
+  shadowCallFollowConversationError,
   shadowCallSourceModelsError,
   shadowCallTargetError,
 } from "./shadow-call-validation";
@@ -167,6 +168,7 @@ function shadowCallSettingsResponse(config: OcxConfig) {
     model: sci.model ?? "",
     sourceModels: shadowSourceModels(sci.sourceModels),
     sourceModelOptions: shadowSourceModelOptions(sci.sourceModels),
+    followConversation: { ...sci.followConversation },
   };
 }
 
@@ -1382,7 +1384,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let raw: unknown;
     try { raw = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (!isPlainRecord(raw)) return jsonResponse({ error: "body must be a JSON object" }, 400);
-    const body = raw as { enabled?: unknown; model?: unknown; sourceModels?: unknown };
+    const body = raw as { enabled?: unknown; model?: unknown; sourceModels?: unknown; followConversation?: unknown };
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
       return jsonResponse({ error: "enabled must be a boolean" }, 400);
     }
@@ -1393,6 +1395,12 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       const sourceModelsError = body.sourceModels === undefined ? null : shadowCallSourceModelsError(body.sourceModels);
       if (sourceModelsError) {
         return jsonResponse({ error: sourceModelsError, code: "shadow_call_source_invalid" }, 400);
+      }
+      // null clears the map; an object replaces it whole (#9096).
+      const followConversationError = body.followConversation === undefined || body.followConversation === null
+        ? null : shadowCallFollowConversationError(config, body.followConversation);
+      if (followConversationError) {
+        return jsonResponse({ error: followConversationError, code: "shadow_call_follow_invalid" }, 400);
       }
       const nextSourceModels = body.sourceModels === undefined
         ? undefined
@@ -1419,6 +1427,11 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
           // versions can move the defaults without pinning them here.
           if (isDefaultShadowSourceModels(nextSourceModels)) delete config.shadowCallIntercept.sourceModels;
           else config.shadowCallIntercept.sourceModels = nextSourceModels;
+        }
+        if (body.followConversation !== undefined) {
+          const followConversation = (body.followConversation ?? {}) as Record<string, string>;
+          if (Object.keys(followConversation).length === 0) delete config.shadowCallIntercept.followConversation;
+          else config.shadowCallIntercept.followConversation = { ...followConversation };
         }
         (deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode)(config);
       } catch (error) {
