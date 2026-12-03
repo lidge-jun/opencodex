@@ -86,8 +86,12 @@ export function entryParts(entry: string, config: OcxConfig): { alias: string; i
       const bareNativeAlias = !bare.startsWith(`${COMBO_NAMESPACE}/`)
         && isNativeAliasCombo(config.combos?.[comboId] ?? {});
       if (!bareNativeAlias || !isComboDisabled(config, comboId)) {
-        const id = `${comboId}${suffix}`;
-        return { alias: claudeCodeAlias(COMBO_NAMESPACE, id), id, provider: COMBO_NAMESPACE };
+        const canonical = `${comboId}${suffix}`;
+        // The route is the canonical combo; the id names the generated agent, so an alias keeps the
+        // agent name it had before aliases resolved here and existing references to it stay valid.
+        const aliasSlash = entry.indexOf("/");
+        const id = bare.startsWith(`${COMBO_NAMESPACE}/`) ? canonical : entry.slice(aliasSlash + 1);
+        return { alias: claudeCodeAlias(COMBO_NAMESPACE, canonical), id, provider: COMBO_NAMESPACE };
       }
     }
   }

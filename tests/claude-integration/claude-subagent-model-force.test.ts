@@ -198,7 +198,7 @@ test("bare combo aliases resolve to canonical combo selectors across entryParts,
   expect(entryParts("combo/bare-combo", comboCfg())).toEqual({ alias: "ocx-claude-combo--bare-combo", id: "bare-combo", provider: "combo" });
   expect(entryParts("bare-combo[1m]", comboCfg())).toEqual({ alias: "ocx-claude-combo--bare-combo[1m]", id: "bare-combo[1m]", provider: "combo" });
   expect(entryParts("bare-combo[1M]", comboCfg())).toEqual({ alias: "ocx-claude-combo--bare-combo[1M]", id: "bare-combo[1M]", provider: "combo" });
-  expect(entryParts("aliased-combo", comboCfg())).toEqual({ alias: "ocx-claude-combo--combo-id", id: "combo-id", provider: "combo" });
+  expect(entryParts("aliased-combo", comboCfg())).toEqual({ alias: "ocx-claude-combo--combo-id", id: "aliased-combo", provider: "combo" });
   expect(entryParts("combo/combo-id", comboCfg())).toEqual({ alias: "ocx-claude-combo--combo-id", id: "combo-id", provider: "combo" });
   expect(entryParts("team/fast", comboCfg())).toEqual({ alias: "ocx-claude-combo--fast", id: "fast", provider: "combo" });
 
@@ -237,10 +237,11 @@ test("bare combo aliases resolve to canonical combo selectors across entryParts,
     const defs = buildClaudeAgentDefs(comboCfg(undefined, { subagentModels: ["bare-combo", "combo/bare-combo", "aliased-combo"] }), { [selector]: 1_000_000 }, dir);
     expect(defs.map(d => ({ name: d.name, model: d.model, file: d.file }))).toEqual([
       { name: "ocx-bare-combo", model: `${selector}[1m]`, file: "ocx-bare-combo.md" },
-      { name: "ocx-combo-id", model: "ocx-claude-combo--combo-id", file: "ocx-combo-id.md" },
+      // An alias keeps the agent name it generated before aliases resolved to the combo route.
+      { name: "ocx-aliased-combo", model: "ocx-claude-combo--combo-id", file: "ocx-aliased-combo.md" },
     ]);
     expect(defs[0]?.description).toContain("bare-combo (combo)");
-    expect(defs[1]?.description).toContain("combo-id (combo)");
+    expect(defs[1]?.description).toContain("aliased-combo (combo)");
   } finally {
     removeTreeWithRetry(dir);
   }
