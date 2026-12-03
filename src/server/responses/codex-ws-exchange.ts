@@ -18,6 +18,7 @@ import { UPGRADE_DEADLINE_MS, CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPO
   markCodexWsStage, codexWsOcxVersion,
   markCodexWsSocketDeath, codexWsWrapperStatus, isCodexWsTerminalEvent, type CodexWsFailureStage, type CodexWsStageRecord,
   type CodexWsTerminalEvent, codexWsPreOutputRefusalStatus, isEmptyCodexWsLifecycleEvent, codexWsFrameResponseIds,
+  codexWsFrameHasValidStreamId, codexWsValidRefusalLaneId,
   markCodexWsPreOutputRefusal, responsesFrameIsReplayUnsafe, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 
 interface ExchangeOptions {
@@ -195,6 +196,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     // socket reuse, so a cold one-shot socket is held to the same rule as a pooled one.
     let refusalEligible = holdEnabled;
     let refusalResponseId: string | null = null;
+    let refusalStreamId: string | null = null;
+    let refusalStreamSeen = false;
     let heldHeaders: Headers | null = null;
     let deferredCommit = false;
     let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -309,7 +312,23 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
 
     const noteRefusalIdentity = (payload: Record<string, unknown>) => {
       const ids = codexWsFrameResponseIds(payload);
-      if (payload.stream_id !== undefined || ids === null || ids.length > 1) {
+      if (!codexWsFrameHasValidStreamId(payload) || ids === null || ids.length > 1) {
+        refusalEligible = false;
+        return;
+      }
+      if (!refusalStreamSeen) {
+        refusalStreamSeen = true;
+        if (typeof payload.stream_id === "string") {
+          // A terminal or heartbeat cannot establish an unknown lane. Anchor it to the
+          // first empty created response; the existing socket correlation still owns reuse.
+          if (payload.type !== "response.created" || !record(payload.response)
+            || !codexWsValidRefusalLaneId(payload.response.id) || !isEmptyCodexWsLifecycleEvent(payload)) {
+            refusalEligible = false;
+            return;
+          }
+          refusalStreamId = payload.stream_id;
+        }
+      } else if (payload.stream_id !== (refusalStreamId ?? undefined)) {
         refusalEligible = false;
         return;
       }

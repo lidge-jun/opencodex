@@ -194,6 +194,18 @@ describe("an authoritative refusal before any output becomes a replayable gatewa
     });
   });
 
+  test.each([OVERLOADED, OVERLOADED_BARE, FAILED_OVERLOADED])(
+    "a matching stream lane on an empty prelude and overload is replayable",
+    async refusal => {
+      const lane = (frame: object) => ({ ...frame, stream_id: "stream-1" });
+      const response = await exchange(opened(lane(CREATED), lane(HEARTBEAT), lane(IN_PROGRESS), lane(refusal)));
+      expect(response.status).toBe(503);
+      expect(isCodexWsPreOutputRefusal(response)).toBe(true);
+      expect(isNonReplayableResponse(response)).toBe(false);
+      expect(await restoreCodexWsPreOutputRefusal(response).text()).toContain("stream-1");
+    },
+  );
+
   test("as an empty response.failed carrying the overload class", async () => {
     const projection = await exchange(opened(CREATED, FAILED_OVERLOADED));
     expect(projection.status).toBe(503);
@@ -214,6 +226,29 @@ describe("everything else keeps today's settle", () => {
     expect(isCodexWsPreOutputRefusal(response)).toBe(false);
     return response.text();
   }
+
+  const lane = (frame: object, stream_id: unknown = "stream-1") => ({ ...frame, stream_id });
+  test.each([
+    ["no lane established", [lane(OVERLOADED)]],
+    ["unanchored heartbeat", [lane(HEARTBEAT), lane(OVERLOADED)]],
+    ["missing created identity", [lane({ ...CREATED, response: { status: "in_progress", output: [] } }), lane(OVERLOADED)]],
+    ["wrong lane", [lane(CREATED), lane(IN_PROGRESS, "stream-2"), lane(OVERLOADED)]],
+    ["wrong terminal lane", [lane(CREATED), lane(OVERLOADED, "stream-2")]],
+    ["missing lane mid-turn", [lane(CREATED), HEARTBEAT, lane(OVERLOADED)]],
+    ["missing terminal lane", [lane(CREATED), OVERLOADED]],
+    ["non-string lane", [lane(CREATED, 7), lane(OVERLOADED, 7)]],
+    ["empty lane", [lane(CREATED, ""), lane(OVERLOADED, "")]],
+    ["control character lane", [lane(CREATED, "x\n"), lane(OVERLOADED, "x\n")]],
+    ["oversize lane", [lane(CREATED, "x".repeat(513)), lane(OVERLOADED, "x".repeat(513))]],
+    ["nested lane conflict", [lane({ ...CREATED, response: { ...CREATED.response, stream_id: "stream-2" } }), lane(OVERLOADED)]],
+    ["response conflict", [lane(CREATED), lane({ ...FAILED_OVERLOADED, response_id: "resp_other" })]],
+    ["output item", [lane(CREATED), lane(OUTPUT_ITEM), lane(OVERLOADED)]],
+    ["replay unsafe", [lane(CREATED), lane({ ...IN_PROGRESS, replayUnsafe: true }), lane(OVERLOADED)]],
+    ["arbitrary 502", [lane(CREATED), lane(SERVER_ERROR)]],
+    ["rate limit", [lane(CREATED), lane({ type: "error", status: 429, error: { code: "rate_limit_exceeded" } })]],
+  ] as const)("lane protection: %s never authorizes replay", async (_name, frames) => {
+    await committed(await exchange(opened(...frames)));
+  });
 
   test("without the opt-in the refusal is relayed in a committed 200", async () => {
     const body = await committed(await exchange(opened(CREATED, IN_PROGRESS, OVERLOADED), 0));
@@ -271,7 +306,8 @@ describe("everything else keeps today's settle", () => {
     for (const marker of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
       expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, sequence_number: marker })).toBe(false);
     }
-    expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, stream_id: "other" })).toBe(false);
+    expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, stream_id: "stream-1" })).toBe(true);
+    expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, stream_id: 7 })).toBe(false);
     // An unknown field may describe output or an effect this version does not know; fail closed.
     expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, delta: "visible" })).toBe(false);
   });
