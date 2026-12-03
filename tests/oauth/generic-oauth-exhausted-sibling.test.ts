@@ -11,6 +11,7 @@ import { isAccountQuotaExhausted, isAccountSpentForRotation } from "../../src/oa
 import {
   clearGenericFailoverHealth,
   hasEligibleGenericOAuthFailoverTarget,
+  noteGenericPoolSelection,
   preferredInitialAccount,
   rotateGenericOAuthAccountOn429,
 } from "../../src/oauth/generic-account-failover";
@@ -154,5 +155,25 @@ describe("#9304 first-attempt strategies prefer an unspent account", () => {
         expect(preferredInitialAccount(config("round-robin", true), "xai")).not.toBe(spent);
       }
     }
+  });
+
+  test("committed round-robin turns keep rotating across the unspent accounts around a spent one", async () => {
+    const ids = await seed(4);
+    const spent = ids[1]!;
+    quota(spent, spentUntilTomorrow);
+    for (const id of ids) if (id !== spent) quota(id, { weeklyPercent: 10 });
+    const cfg = { ...config("round-robin", true), providers: { xai: { ...XAI,
+      oauthAccountFailover: { enabled: true, strategy: "round-robin", stickyLimit: 1 } } } } as unknown as OcxConfig;
+    const served: string[] = [];
+    let active = ids[0]!;
+    await setActiveAccount("xai", active);
+    for (let turn = 0; turn < 6; turn++) {
+      const chosen = preferredInitialAccount(cfg, "xai", Date.now(), null, active) ?? active;
+      noteGenericPoolSelection(cfg, "xai", chosen);
+      served.push(chosen);
+      active = chosen;
+    }
+    expect(served).not.toContain(spent);
+    expect(new Set(served).size).toBe(3);
   });
 });

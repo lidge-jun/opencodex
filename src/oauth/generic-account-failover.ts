@@ -671,13 +671,7 @@ export function noteGenericPoolSelection(
   const family = classifyModelFamilyForQuota(providerName, requestedModelId);
   const poolKey = genericPoolKey(providerName, family);
   const limit = genericStickyLimit(config, providerName);
-  const eligible = preferKiroModelSupport(
-    providerName,
-    eligibleFailoverAccounts(providerName, Date.now(), family),
-    requestedModelId,
-    config,
-  );
-  const picked = pickRoundRobinAccount(poolKey, eligible, limit);
+  const picked = pickRoundRobinAccount(poolKey, roundRobinCandidates(config, providerName, family, requestedModelId, Date.now()), limit);
   // The resolver may have admitted a different account than the ring proposed: a removal, a
   // reauth verdict or a manual selection can land during credential resolution. Realign the
   // cursor onto what actually served rather than leaving it on a road not taken.
@@ -685,6 +679,19 @@ export function noteGenericPoolSelection(
   notePoolRotationSuccess(poolKey, accountId, limit);
 }
 
+/**
+ * The one candidate list round-robin both proposes from and commits against. The ring cursor is
+ * positional, so a peek and a pick over different lists would land on different accounts.
+ */
+function roundRobinCandidates(
+  config: OcxConfig, providerName: string, family: QuotaModelFamily | undefined,
+  requestedModelId: string | null | undefined, now: number,
+): string[] {
+  const modelReady = preferKiroModelSupport(providerName,
+    eligibleFailoverAccounts(providerName, now, family), requestedModelId, config);
+  const live = withoutSpentAccounts(providerName, modelReady, requestedModelId, now);
+  return live.length ? live : modelReady;
+}
 
 /**
  * Cool the account that actually 429'd and name the next eligible one, or null.
@@ -912,10 +919,7 @@ export function preferredInitialAccount(
   }
   if (strategy === "round-robin") {
     const family = classifyModelFamilyForQuota(providerName, requestedModelId);
-    const modelReady = preferKiroModelSupport(providerName,
-      eligibleFailoverAccounts(providerName, now, family), requestedModelId, config);
-    const live = withoutSpentAccounts(providerName, modelReady, requestedModelId, now);
-    const eligibleNow = live.length ? live : modelReady;
+    const eligibleNow = roundRobinCandidates(config, providerName, family, requestedModelId, now);
     if (eligibleNow.length === 0) return null;
     // PEEK, not pick: this proposal is discardable, and advancing the ring for an account the
     // resolver then rejects would skip a turn for nothing. noteGenericPoolSelection commits.
