@@ -109,10 +109,10 @@ credential generation and login identity, independently of quota observation tim
 completed response from that same live credential clears an older verdict after disk
 hydration. Suspension is a process-local quarantine; rate refusals use a short cooldown.
 Usage parsing counts every pool the account can still spend (#9307): an `ACTIVE` bonus in
-`usageBreakdownList[].bonuses` that has not expired adds to the routed monthly percentage, which
-stays below 100 while any bonus credit remains. Unspent bonus credit appears as a `Bonus credits` window,
-emitted only while credit remains, because quota routing treats each custom window as an
-independent limit. An
+`usageBreakdownList[].bonuses` that has not expired, and an active free trial, add to the routed
+monthly percentage, which stays below 100 while any of their credit remains. The `Bonus credits` and
+`Free trial` windows are emitted only below 100%, because quota routing treats each custom window as
+an independent limit. An
 account is exhausted only when its plan, active bonuses and an active free trial are all spent with
 overage disabled. A pooled request (`kiroPreferAccountFailover`) still retries its own account once
 on a burst 429 whose stated delay is at most 5 seconds; it waits that delay itself, outside the

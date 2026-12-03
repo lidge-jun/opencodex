@@ -99,9 +99,21 @@ describe("#9307 Kiro bonus credits", () => {
 
   test("an active free trial with credits left also keeps the account out of exhaustion", async () => {
     stub(payload([], { freeTrialInfo: { freeTrialStatus: "ACTIVE", currentUsage: 10, usageLimit: 500 } }));
-    expect((await fetchKiroUsageSnapshot(context))?.exhausted).toBe(false);
+    const live = await fetchKiroUsageSnapshot(context);
+    expect(live?.exhausted).toBe(false);
+    expect(cachedProviderQuotaIsExhausted(live!.quota)).toBe(false);
     stub(payload([], { freeTrialInfo: { freeTrialStatus: "EXPIRED", currentUsage: 10, usageLimit: 500 } }));
-    expect((await fetchKiroUsageSnapshot(context))?.exhausted).toBe(true);
+    const expired = await fetchKiroUsageSnapshot(context);
+    expect(expired?.exhausted).toBe(true);
+    expect(cachedProviderQuotaIsExhausted(expired!.quota)).toBe(true);
+  });
+
+  test("a spent free trial does not gate quota routing while plan credits remain", async () => {
+    stub(payload([], { currentUsage: 100, currentUsageWithPrecision: 100,
+      freeTrialInfo: { freeTrialStatus: "ACTIVE", currentUsage: 500, usageLimit: 500 } }));
+    const snapshot = await fetchKiroUsageSnapshot(context);
+    expect(snapshot?.exhausted).toBe(false);
+    expect(cachedProviderQuotaIsExhausted(snapshot!.quota)).toBe(false);
   });
 
   test("overage still keeps a fully spent account serving", async () => {
