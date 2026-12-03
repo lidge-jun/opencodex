@@ -9,7 +9,7 @@ import { plistPath, windowsServiceScriptPath, windowsLauncherVbsPath, windowsTas
 import type { ServiceBackend } from "./state";
 import { unitPath, isSystemd } from "./systemd";
 import { statusWindowsXml } from "./windows-ops";
-import { cachedWindowsTaskUserIds, taskXmlSection, taskXmlWithoutCommentsAndCdata, taskXmlElementCount, readWindowsSchedulerXmlState } from "./windows-taskxml";
+import { cachedWindowsTaskUserIds, taskXmlSection, taskXmlWithoutCommentsAndCdata, taskXmlElementCount, readWindowsSchedulerXmlState, windowsTaskLaunchMode } from "./windows-taskxml";
 import type { ExpectedWindowsTaskUserId } from "./windows-taskxml";
 import { join, win32 } from "node:path";
 import { WINSW_VERSION } from "../lib/winsw";
@@ -76,9 +76,11 @@ export interface WindowsTaskDiagnosticIdentityDeps {
 }
 
 /**
- * Resolve the effective account only when the registered task carries an explicit unprefixed
- * trigger scope. Empty/unscoped tasks do not need identity and must not pay a repeated sync
- * lookup timeout; prefixed scopes remain unreadable and fail closed in the XML validator.
+ * Resolve the effective account only when the registered task names one: an explicit unprefixed
+ * trigger scope, or the run-as principal of a headless (S4U, at-startup) task, whose BootTrigger
+ * carries no scope at all. Empty/unscoped interactive tasks do not need identity and must not pay
+ * a repeated sync lookup timeout; prefixed scopes remain unreadable and fail closed in the XML
+ * validator.
  */
 export function resolveWindowsTaskDiagnosticUserId(
   schedulerXml: string,
@@ -90,7 +92,7 @@ export function resolveWindowsTaskDiagnosticUserId(
 
   const scrubbed = taskXmlWithoutCommentsAndCdata(schedulerXml);
   const triggers = taskXmlSection(scrubbed, "Triggers");
-  if (taskXmlElementCount(triggers, "UserId") === 0) return null;
+  if (taskXmlElementCount(triggers, "UserId") === 0 && windowsTaskLaunchMode(schedulerXml).kind !== "headless") return null;
 
   try {
     (deps.resolvePrincipal ?? resolveCurrentWindowsPrincipal)(WINDOWS_PRINCIPAL_LOOKUP_TIMEOUT_MS);

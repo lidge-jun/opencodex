@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getConfigDir } from "../config";
-import { OCX_ELEVATED_STAGING_UNREADABLE, runWindowsElevatedScheduledTaskRegistration, WindowsSchtasksError, type StagedWindowsTaskXml } from "../lib/windows-elevation";
+import { isCurrentWindowsProcessElevated, OCX_ELEVATED_STAGING_UNREADABLE, runWindowsElevatedScheduledTaskRegistration, WindowsSchtasksError, type StagedWindowsTaskXml } from "../lib/windows-elevation";
 import { defaultWinswEntry, installWinswService, statusWinswRaw, uninstallWinswService, WINSW_SERVICE_ID, type WinswStatus } from "../lib/winsw";
 import { forgetEphemeralSecretDir, forgetEphemeralSecretPath, hardenElevatedStageDir, hardenElevatedStagePath, hardenSecretDir } from "../lib/windows-secret-acl";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
@@ -20,7 +20,7 @@ import { isTestHomeGuardArmed } from "../lib/test-home-guard";
 import { writeServiceApiTokenFile } from "./guards";
 import { TASK, windowsLauncherVbsPath, windowsTaskXmlPath, serviceStatePath, writeServiceInstallState, serviceSourceDir, cliEntry } from "./state";
 import { decodeSchtasksOutput, querySchtasks, schtasks, type WindowsSchedulerTaskProbe, schtasksErrorDetail, probeWindowsSchedulerTask, rollbackWindowsSchedulerTaskOwnedByAttempt } from "./windows-scheduler";
-import { buildWindowsServiceScript, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsLauncherVbs, resolvedWindowsTaskSid, buildWindowsTaskXmlDocument, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy } from "./windows-taskxml";
+import { buildWindowsServiceScript, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsLauncherVbs, resolvedWindowsTaskSid, buildWindowsTaskXmlDocument, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy, cachedWindowsTaskUserIds, windowsTaskLaunchMode, windowsTaskPreservedLaunchMode, WINDOWS_TASK_INTERACTIVE_MODE, type WindowsTaskLaunchMode } from "./windows-taskxml";
 
 /** The `--port <n>` baked into the Task Scheduler wrapper. Windows scheduler backend. */
 export function windowsListenPort(deps: { readScript?: () => string } = {}): number | null {
@@ -110,8 +110,12 @@ function writeServiceAssetWithRetry(path: string, content: string, encoding: "ut
 /**
  * Rewrite on-disk scheduler assets (script/VBS/XML) without itself registering the task.
  * Fresh install creates it afterwards; repair does so only when the live definition is stale.
+ * The task XML is rendered in `mode`, so it matches what a later install registers from it.
  */
-export function writeWindowsSchedulerAssets(runtime: DurableBunRuntime = durableBunRuntime()): void {
+export function writeWindowsSchedulerAssets(
+  runtime: DurableBunRuntime = durableBunRuntime(),
+  mode: WindowsTaskLaunchMode = WINDOWS_TASK_INTERACTIVE_MODE,
+): void {
   if (!existsSync(getConfigDir())) mkdirSync(getConfigDir(), { recursive: true });
   writeServiceApiTokenFile();
   const script = windowsServiceScriptPath();
@@ -121,7 +125,7 @@ export function writeWindowsSchedulerAssets(runtime: DurableBunRuntime = durable
   writeServiceAssetWithRetry(windowsLauncherVbsPath(), `\uFEFF${buildWindowsLauncherVbs(script)}`, "utf16le");
   writeServiceAssetWithRetry(
     windowsTaskXmlPath(),
-    buildWindowsTaskXmlDocument(script, windowsLauncherVbsPath()),
+    buildWindowsTaskXmlDocument(script, windowsLauncherVbsPath(), undefined, resolvedWindowsTaskSid(), mode),
     "utf16le",
   );
 }
@@ -410,6 +414,7 @@ export async function runStagedElevatedSchedulerRegistration(
 export function stageWindowsSchedulerRegistrationXml(
   attemptNonce: string,
   deps: WindowsSchedulerRegistrationStageDeps = {},
+  mode: WindowsTaskLaunchMode = WINDOWS_TASK_INTERACTIVE_MODE,
 ): string {
   const createStageDir = deps.createStageDir
     ?? (() => mkdtempSync(join(tmpdir(), WINDOWS_SCHEDULER_STAGE_PREFIX)));
@@ -440,6 +445,7 @@ export function stageWindowsSchedulerRegistrationXml(
         windowsLauncherVbsPath(),
         attemptNonce,
         resolvedWindowsTaskSid(),
+        mode,
       ),
     );
     hardenPath(xmlPath);
@@ -657,7 +663,12 @@ export interface WindowsServiceInstallDeps extends RuntimePreflightDeps {
   recordSchedulerOwnership?: () => boolean;
   removeNativeService?: () => void;
   stopScheduler?: () => void;
-  writeSchedulerAssets?: (runtime: DurableBunRuntime) => void;
+  /** Rewrites the on-disk assets; the task XML among them is rendered in the given launch mode. */
+  writeSchedulerAssets?: (runtime: DurableBunRuntime, mode: WindowsTaskLaunchMode) => void;
+  /** Reads the registration an install over an existing task replaces; empty when absent. */
+  readSchedulerXml?: () => string;
+  /** Captures the current scheduler assets and returns their restore; see snapshotWindowsSchedulerAssets. */
+  snapshotSchedulerAssets?: () => () => void;
   schedulerCommand?: typeof schtasks;
   writeState?: (backend: "scheduler" | "native", runtime: DurableBunRuntime) => void;
   assertNativeAccount?: () => void;
@@ -673,16 +684,91 @@ export function installWindows(selected?: DurableBunRuntime, deps: WindowsServic
   commitWindowsInstall(runtime, deps);
 }
 
+/**
+ * The launch mode an install over an existing registration keeps.
+ *
+ * `install` replaces whatever is registered under the fixed task name. A recognized headless
+ * (S4U, at-startup) OpenCodex task of this account stays headless: replacing it with the
+ * interactive shape leaves a host nobody signs into with a task that cannot launch (0x41303).
+ * Anything else — absent, interactive, unreadable, foreign — gets the interactive shape, as before.
+ */
+export function existingWindowsSchedulerLaunchMode(readXml: () => string = statusWindowsXml): WindowsTaskLaunchMode {
+  let xml = "";
+  try { xml = readXml(); } catch { return WINDOWS_TASK_INTERACTIVE_MODE; }
+  // Only a headless shape needs the account, so nothing else pays for the identity lookup.
+  if (windowsTaskLaunchMode(xml).kind !== "headless") return WINDOWS_TASK_INTERACTIVE_MODE;
+  const sid = resolvedWindowsTaskSid();
+  return windowsTaskPreservedLaunchMode(xml, cachedWindowsTaskUserIds() ?? [sid]);
+}
+
+/**
+ * Refuse, before install preparation stops anything, a reinstall that must re-register a headless
+ * task from a token that cannot: a BootTrigger + S4U task can only be registered by an
+ * administrator, and finding that out at `/create` leaves the proxy stopped. An unknown token
+ * state proceeds; `commitWindowsInstall` then recovers the predecessor if `/create` is denied.
+ */
+export function assertHeadlessSchedulerReinstallAllowed(
+  deps: { readSchedulerXml?: () => string; elevated?: () => boolean | null } = {},
+): void {
+  if (existingWindowsSchedulerLaunchMode(deps.readSchedulerXml).kind !== "headless") return;
+  if ((deps.elevated ?? isCurrentWindowsProcessElevated)() !== false) return;
+  throw new Error(
+    "The registered opencodex-proxy task runs headless (S4U at startup), and re-registering that shape requires administrator rights. "
+      + "Run 'ocx service install' from an elevated terminal; nothing was stopped or changed.",
+  );
+}
+
 /** Internal commit boundary: the caller has admitted this frozen runtime before cleanup. */
 export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsServiceInstallDeps = {}): void {
   (deps.recordSchedulerOwnership ?? recordWindowsSchedulerOwnership)();
   (deps.removeNativeService ?? removeNativeWindowsServiceForScheduler)();
+  // Read before the stop: the mode decides the XML the assets below are rendered with.
+  const readXml = deps.readSchedulerXml ?? statusWindowsXml;
+  let registeredXml = "";
+  try { registeredXml = readXml(); } catch { /* unreadable: interactive, as before */ }
+  const mode = existingWindowsSchedulerLaunchMode(() => registeredXml);
+  // A headless reinstall can still be denied at `/create` when the token state was unknown up
+  // front; keep what the predecessor runs so that denial can put it back.
+  const restoreAssets = mode.kind === "headless" ? (deps.snapshotSchedulerAssets ?? snapshotWindowsSchedulerAssets)() : null;
   // End a running task BEFORE rewriting the assets it is executing — cmd.exe reading the
   // script mid-rewrite runs a torn batch file, and its open handle can fail the write.
   try { (deps.stopScheduler ?? stopWindows)(); } catch { /* not running */ }
-  (deps.writeSchedulerAssets ?? writeWindowsSchedulerAssets)(runtime);
+  (deps.writeSchedulerAssets ?? writeWindowsSchedulerAssets)(runtime, mode);
   const command = deps.schedulerCommand ?? schtasks;
-  command(buildWindowsSchtasksCreateArgs(windowsServiceScriptPath()));
+  try {
+    command(buildWindowsSchtasksCreateArgs(windowsServiceScriptPath()));
+  } catch (error) {
+    // A BootTrigger + S4U task can only be registered by an administrator, so a non-elevated
+    // install that would have silently downgraded the task now names what it needs instead.
+    // The structured error is kept, so callers still recognize the access denial.
+    if (restoreAssets && error instanceof WindowsSchtasksError && error.reason === "access-denied") {
+      error.message += " The registered task runs headless (S4U at startup), and re-registering that shape requires administrator rights; "
+        + "run 'ocx service install' from an elevated terminal. The existing registration was not replaced.";
+      // The denied create left the predecessor registered; it was only stopped. Put back the
+      // assets it runs and start it again, but only while it is still the registration read above:
+      // checked before the restore, so another writer's assets are never overwritten, and again
+      // before `/run`.
+      const assertPredecessorUnchanged = (assets: string) => {
+        let currentXml = "";
+        try { currentXml = readXml(); } catch { /* unreadable: refused below */ }
+        if (!windowsSchedulerRegistrationMatchesSnapshot(currentXml, registeredXml)) {
+          throw new Error(`The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted, and ${assets}.`);
+        }
+      };
+      try {
+        assertPredecessorUnchanged("the scheduler assets were not restored over it");
+        restoreAssets();
+        assertPredecessorUnchanged("the previous scheduler assets had already been restored");
+        command(["/run", "/tn", TASK]);
+      } catch (recoveryError) {
+        // The CLI prints only the outer message, so it carries both the guidance and the cause.
+        const cause = recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
+        throw new AggregateError([error, recoveryError], `${error.message} The previous registration was not restarted: ${cause}`);
+      }
+      error.message += " Its previous assets were restored and it was restarted.";
+    }
+    throw error;
+  }
   command(["/run", "/tn", TASK]);
   if (deps.writeState) deps.writeState("scheduler", runtime);
   else writeServiceInstallState("scheduler", undefined, {}, runtime);
@@ -693,13 +779,15 @@ export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsSe
  *
  * Reuses the fresh-install staging and registration path, so the same ownership and shape
  * validation applies and an access-denied `schtasks /create` still escalates through the
- * existing elevated fallback. The staged XML is removed on every exit.
+ * existing elevated fallback. The staged XML is removed on every exit. `mode` is the launch
+ * mode of the registration being replaced, so a headless task is re-registered headless.
  */
 export async function reregisterWindowsSchedulerTask(
   attemptNonce: string,
   expectedExistingXml: string,
+  mode: WindowsTaskLaunchMode = WINDOWS_TASK_INTERACTIVE_MODE,
 ): Promise<void> {
-  const stagedXml = stageWindowsSchedulerRegistrationXml(attemptNonce);
+  const stagedXml = stageWindowsSchedulerRegistrationXml(attemptNonce, {}, mode);
   try {
     await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac: true }, expectedExistingXml);
   } finally {

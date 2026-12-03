@@ -162,7 +162,10 @@ in one Task Scheduler COM session. It passes the registered XML and the helper's
 base64 UTF-8 to preserve Unicode through the console. The live adapter checks the recognized task
 shape, the exact launcher, and the single run-as principal through `src/service/windows-taskxml.ts`.
 The logon scope and every recovery-trigger scope must match the expected account. Only the
-recognized legacy shape without recovery triggers may omit the logon scope. The stop proof accepts a disabled task with the same
+recognized legacy shape without recovery triggers may omit the logon scope. A headless (S4U,
+at-startup) task has no trigger scope; its `S4U` run-as principal must match the expected account
+exactly instead, under the headless shape rules in
+[service-and-sidecars.md](service-and-sidecars.md). The stop proof accepts a disabled task with the same
 ownership evidence. Installation health still requires an enabled task.
 Each `EnginePID` requires the native identity proof described above when available.
 The CIM fallback re-reads process creation time after checking the owner SID. After approval the
