@@ -172,6 +172,10 @@ describe("exact IPv4 loopback listener ownership", () => {
     ["conflicting owners", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:43")], "mismatch"],
     ["a missing PID", [darwinRow("127.0.0.1.25000", "ssh")], "lookup_error"],
     ["a zero PID", [darwinRow("127.0.0.1.25000", "ssh:0")], "lookup_error"],
+    ["a name ending in the expected PID owned by another", [darwinRow("127.0.0.1.25000", "evil:42:99")], "mismatch"],
+    ["a spaced spoofed name owned by another", [darwinRow("127.0.0.1.25000", "x:42 y:99")], "mismatch"],
+    ["a row missing a trailing column", [darwinRow("127.0.0.1.25000", "x:42 y:99").replace(/ 000000$/, "")], "lookup_error"],
+    ["a row with an extra trailing column", [`${darwinRow("127.0.0.1.25000", "ssh:42")} extra`], "lookup_error"],
   ] as const)("darwin netstat table with %s classifies the owner", async (_label, rows, kind) => {
     const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => darwinNetstat([...rows]) };
     expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe(kind);

@@ -475,7 +475,11 @@ export function parseDarwinIpv4LoopbackListenPids(output: string, port: number):
     if (!/^tcp(?:4|6|46)?$/.test(fields[0] ?? "")) continue;
     if (!wanted.has((fields[3] ?? "").toLowerCase()) || fields[5] !== "LISTEN") continue;
     const last = fields.length - 1 - trailing;
-    if (last < ownerColumn) return null;
+    // Every column after the owner is numeric or hex on every recognized layout. Validating them
+    // keeps a malformed or reshaped row from letting a spaced process-name fragment such as
+    // `x:42` stand in for the PID; such a row cannot prove ownership.
+    if (last < ownerColumn || fields.length < header.length
+      || !fields.slice(last + 1).every(field => /^(?:0x)?[0-9a-f]+$/i.test(field))) return null;
     const owner = fields.slice(ownerColumn, last + 1).join(" ");
     const pid = Number((plainPid ? /^(\d+)$/ : /:(\d+)$/).exec(owner)?.[1]);
     if (!Number.isSafeInteger(pid) || pid < 1) return null;
