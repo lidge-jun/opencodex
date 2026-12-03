@@ -51,6 +51,8 @@ The [canonical Mistral wire policy](mistral-chat.md) also covers native Chat req
 On that same host, `src/adapters/openai-chat/messages.ts` reconstructs historical thinking as native `content` chunks before assistant text, for every hosted model family. An explicit `preserveReasoningContentModels` list, including `[]`, still controls enrollment; the default preserves supplied thinking. The shared prompt projection counts that thinking. Replay can recover actual text from the existing scoped tool-call cache, but never invents placeholders or forwards generic IR signatures. Original chunk metadata and exact chunk boundaries are not retained by this text-only reconstruction. Native Chat passthrough and other destinations retain their existing behavior.
 Tests: `tests/adapters/openai/openai-chat-mistral-content.test.ts`; byte budgets retain their existing limits.
 
+Usage normalization (`usageFromOpenAIChat` in `src/adapters/openai-chat/response-events.ts`, shared by the streaming and buffered paths) reads the Chat fields first and falls back to Responses-style aliases some gateways send (#9306): `prompt_tokens` ← `input_tokens`, `completion_tokens` ← `output_tokens`, `prompt_tokens_details.cached_tokens` ← `input_tokens_details.cached_tokens`, `completion_tokens_details.reasoning_tokens` ← `output_tokens_details.reasoning_tokens`. A numeric Chat field always wins, zero included; an alias is read only when the Chat field carries no number. Tests: `tests/adapters/adapter-usage.test.ts`.
+
 ### Inline think-tag recovery
 
 A gateway that serves a thinking model without a server-side reasoning parser returns the chain

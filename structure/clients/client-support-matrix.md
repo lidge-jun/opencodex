@@ -2,19 +2,21 @@
 
 The public client support page (`docs-site/src/content/docs/reference/client-support.md` and its
 copy under each docs locale) is generated, never edited by hand. It is the one place users read which coding tools
-opencodex connects to natively, which it exports or manages a config file for, and which inbound
-protocol each speaks.
+opencodex connects to natively, which it exports or manages a config file for, which it sets up
+through a separate gateway connector, and which inbound protocol each speaks.
 
 ## Sources
 
-`scripts/generate-client-support-matrix.ts` builds the rows from three registries:
+`scripts/generate-client-support-matrix.ts` builds the rows from four registries:
 
 - the export roster, `EXPORT_CLIENT_IDS` and `EXPORT_CLIENTS` in `src/clients/`;
 - the managed file integrations, `INTEGRATION_CLIENTS` in `src/integrations/registry.ts`, which must
   stay a subset of the export roster (an integration-only id fails generation instead of vanishing);
 - the native owners, parsed from the one-line `NativeIntegrationClientId` union in
   `src/server/management/native-integration-routes.ts`. The scripts are outside the typecheck, so the
-  parse refuses any other declaration shape and compares the members with the metadata both ways.
+  parse refuses any other declaration shape and compares the members with the metadata both ways;
+- the gateway connectors, `GATEWAY_CLIENT_IDS` in `src/integrations/gateway-clients/index.ts`. They
+  appear in a separate table with their `ocx connect` commands, never as managed/native/export rows.
 
 ## Curated facts and how they stay true
 
@@ -28,7 +30,7 @@ fields, reviewed claims and linked tests. Generation fails when one no longer ho
   A field marked `perModel` (OpenCode's per-model `provider.npm` / `package` overrides) is the one
   exception to "every matched entry carries it": entries may inherit the provider default, but the
   fixture must contain at least one explicit override, which the direct-Chat fixture model provides.
-- Rows whose client picks the endpoint (ZCode, Raycast) and native rows are curated. Each keeps a
+- Rows whose client picks the endpoint (ZCode, Raycast) and native/gateway rows are curated. Each keeps a
   source anchor; the client-selected rows also pin the exporter file's sha256, so any edit asks for a
   fresh review.
 - `test-covered` links a reviewed test case. The generator checks that the case exists once, names

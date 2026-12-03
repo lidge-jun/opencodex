@@ -199,6 +199,7 @@ describe("agy connector", () => {
     expect(agy.connect(ctx, target).ok).toBe(true);
     const zshrc = join(ctx.home, ".zshrc");
     expect(read(zshrc)).toContain("agy() { AGY_LLM_GATEWAY_URL='http://127.0.0.1:10100'");
+    expect(read(zshrc)).toContain("AGY_LLM_GATEWAY_WIRE_PROTOCOL='genai'");
     expect(agy.status(ctx, target).state).toBe("connected");
     expect(agy.disconnect(ctx).restore).toBe("exact");
     expect(existsSync(zshrc)).toBe(false);

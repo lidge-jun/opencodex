@@ -760,6 +760,13 @@ Cuando opencodex se ejecuta como un [servicio de fondo](/es/reference/cli/lifecy
 
 La revista guarda los hashes originales `config.toml` y `opencodex.config.toml` más del estado OpenCodex inyectado. Un diario heredado o una interrupción antes de que se registraran esos hashes no pueden probar que el contenido posterior del archivo pertenezca a OpenCodex. Si cualquiera de los archivos difiere de su original guardado y carece de su propio hash de estado inyectado, la recuperación automática del diario y el error del informe de restauración nativa sin cambiar el archivo o la revista. El original guardado permanece disponible para la comparación; revíselo junto con los archivos actuales antes de elegir una acción de recuperación manual.
 
+Ejecute `ocx doctor` en el host afectado. Su sección **Codex recovery journal** compara cada archivo
+con el original e informa si el diario registró su estado inyectado. Por ejemplo, `config.toml` puede
+diferir mientras que el perfil estaba ausente en ambos estados. La comparación funciona con el proxy
+detenido y no imprime valores de configuración. Si alguno de los archivos no se puede leer de forma segura,
+el informe lo nombra. Conserve los archivos actuales y el diario.
+Una URL de enrutamiento local por sí sola no puede establecer qué ajustes escribió OpenCodex.
+
 Los archivos que ya son iguales a sus originales guardados se aceptan sin reescribirlos. Un archivo faltante es distinto de un archivo vacío. Los hashes inyectados verificados aún permiten la restauración normal de instantáneas y las ediciones posteriores en configuraciones respaldadas por hash conservan el comportamiento de limpieza de campo propio existente.
 
 Sync y `ocx restore back` también rechazan una configuración enrutada existente cuyo diario sin hash no coincide con la línea base previa a la inyección. Esto evita que un nuevo hash de inyección se adhiera a un original más antiguo. Una configuración genuinamente nativa se puede guardar como una nueva línea de base antes de la inyección. El comportamiento explícito de exclusión de proveedores externos no se modifica.
