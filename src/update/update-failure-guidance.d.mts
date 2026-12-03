@@ -12,3 +12,10 @@ export function npmUpdateFailureGuidance(failure: {
   tag?: string;
 }): { previousVersionKept: boolean; lines: string[] };
 export const GUI_UPDATE_FAILURE_NEXT_STEP: string;
+type StopReason = import("../cli/stop-report").StopServiceReason;
+type ChildResult = { status: number | null; signal: string | null; stdout: unknown; error?: unknown };
+export const DASHBOARD_STOP_ARG: string;
+export function takeDashboardStopToken(argv: string[], platform: string): string | null;
+export function dashboardStopMarker(token: string | null, result: ChildResult): string | null;
+export function readDashboardStopReason(token: string | null, result: ChildResult): StopReason | null;
+export function dashboardStopFailureMessage(reason: unknown): string | null;

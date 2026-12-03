@@ -36,8 +36,12 @@ ocx --version
 ocx status
 ```
 
-The dashboard job only records the exit status, because the installer's own output can contain local
-paths. Running `ocx update` in a terminal shows the step that failed and the next step to take.
+For Windows npm and pnpm installs, a dashboard update can stop before replacing the package.
+If the service stop reports access denied, unreadable service or process state, unverified wrapper
+ownership, or insufficient time to verify the stop, the dashboard shows that reason. Run `ocx stop`
+in the same Windows account. Once it confirms the stop, run `ocx update`.
+For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
+installer output because it can contain local paths.
 
 ## Finish the update
 
