@@ -1,3 +1,4 @@
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { loadConfig } from "../config";
 import { resolveServiceListenPort } from "./definition";
 import { proxyIdentityAt } from "../server/proxy-liveness";
@@ -162,6 +163,42 @@ const SERVICE_OPERATION_NOUN = {
   restarted: "restart",
 } as const;
 
+function logSize(path: string): number | null {
+  try { return statSync(path).size; } catch { return null; }
+}
+
+const REFUSAL_SCAN_BYTES = 256 * 1024;
+const STARTUP_REFUSAL = /Proxy ownership is unverified; startup refused\..*$/;
+
+/**
+ * The startup ownership refusal the service wrote to its log after `offset`, the log's size when the
+ * wait began. A refusal that cannot clear repeats on every manager restart, so one written during the
+ * wait is current; anything earlier in the log is never reported (#9230). A shrunken log was rotated
+ * and is read from its start.
+ */
+export function startupRefusalLoggedSince(path: string, offset: number | null): string | undefined {
+  if (offset === null) return undefined;
+  let fd: number | undefined;
+  try {
+    const size = statSync(path).size;
+    const from = Math.max(size < offset ? 0 : offset, size - REFUSAL_SCAN_BYTES);
+    if (size <= from) return undefined;
+    const buffer = Buffer.alloc(size - from);
+    fd = openSync(path, "r");
+    const read = readSync(fd, buffer, 0, buffer.length, from);
+    const lines = buffer.subarray(0, read).toString("utf8").split(/\r?\n/);
+    for (let index = lines.length - 1; index >= 0; index--) {
+      const refusal = STARTUP_REFUSAL.exec(lines[index]!)?.[0];
+      if (refusal) return refusal.slice(0, 600);
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* best-effort */ }
+  }
+}
+
 /**
  * Print the outcome of `install` / `start` / `repair` in terms of what the user cares
  * about — is it serving? — instead of whether the manager accepted the registration.
@@ -180,10 +217,12 @@ const SERVICE_OPERATION_NOUN = {
  */
 export async function reportServiceServing(
   verb: "installed" | "started" | "repaired" | "restarted",
-  deps: Parameters<typeof confirmServiceServing>[0] = {},
+  deps: Parameters<typeof confirmServiceServing>[0] & { logPath?: string } = {},
   precedingFailure?: unknown,
 ): Promise<void> {
   const healthBudgetMs = deps.timeoutMs ?? serviceInstallHealthMs();
+  const logPath = deps.logPath ?? serviceLogPath();
+  const logOffset = logSize(logPath);
   // Timed here rather than reported from the budget. confirmServiceServing knocks once
   // more after a grace sleep whenever it waited at all, so the real wait is the budget
   // plus that grace — and printing the budget states a number the run did not spend.
@@ -201,6 +240,8 @@ export async function reportServiceServing(
   const operation = SERVICE_OPERATION_NOUN[verb];
   const replacing = replacedPid(deps.replacing);
   const staleRuntimePid = serving.ok ? undefined : serving.staleRuntimePid;
+  const refusal = serving.ok ? undefined : startupRefusalLoggedSince(logPath, logOffset);
+  const refusalLine = refusal === undefined ? "" : `   Startup refused: ${refusal}\n`;
   if (failureDetail !== null) {
     // Serving or not, the operation did not complete, so neither branch may print a
     // checkmark. What differs is whether anything is answering, which is the fact the
@@ -234,7 +275,8 @@ export async function reportServiceServing(
           + `   Log:       ${serviceLogPath()}`
         : `❌ Service ${operation} failed: ${failureDetail}\n`
           + `   No proxy answered on port ${serving.port} after ${Math.round(waitedMs / 1000)}s either.\n`
-          + `   Log:       ${serviceLogPath()}\n`
+          + refusalLine
+          + `   Log:       ${logPath}\n`
           + `   Meanwhile: ocx start   (serves in the foreground)`,
     );
     process.exitCode = 1;
@@ -256,8 +298,10 @@ export async function reportServiceServing(
   console.error(
     `⚠️  Service ${verb}, but no proxy answered on port ${serving.port} after `
     + `${Math.round(waitedMs / 1000)}s.\n`
-    + `   The manager registered the job; that is not the same as serving.\n`
-    + `   Log:       ${serviceLogPath()}\n`
+    + (refusal === undefined
+      ? `   The manager registered the job; that is not the same as serving.\n`
+      : refusalLine)
+    + `   Log:       ${logPath}\n`
     + `   Meanwhile: ocx start   (serves in the foreground)`,
   );
   process.exitCode = 1;

@@ -8,6 +8,8 @@ const base: LivenessIo = {
   configFn: () => ({ port: 10100, hostname: "127.0.0.1" }),
   attempts: 3, sleepFn: async () => {},
   loopbackAvailabilityFn: () => "available",
+  // Fake PIDs must not meet this machine's procfs; command lines stay on readCommandLineFn.
+  pidEvidence: { readProcFile: () => undefined, readDarwinStart: () => undefined, readWindowsCreationMs: async () => null },
 };
 
 for (const [hostname, bound, families] of [
@@ -123,7 +125,7 @@ test("F4 permission-denied orphan PID reports a fixed reason and still refuses",
   });
   try {
     const fetchFn = (async () => { throw refused(); }) as typeof fetch;
-    expect(await observeProxyLiveness({ ...base, attempts: 1, fetchFn,
+    expect(await observeProxyLiveness({ ...base, attempts: 1, fetchFn, readCommandLineFn: () => undefined,
       readRuntimeFn: () => ({ pid: 4242, port: 10100, hostname: "127.0.0.1" }),
     }, reason => reasons.push(reason))).toEqual({ kind: "unknown", live: null });
     expect(probe.mock.calls).toEqual([[4242, 0]]);

@@ -10,6 +10,8 @@ const io: LivenessIo = {
   configFn: () => ({ port: 10100, hostname: "127.0.0.1" }), sleepFn: async () => {}, attempts: 3,
   readCommandLineFn: () => "ocx start",
   loopbackAvailabilityFn: () => "available",
+  // Fake PIDs must not meet this machine's procfs.
+  pidEvidence: { readProcFile: () => undefined, readDarwinStart: () => undefined, readWindowsCreationMs: async () => null },
 };
 
 for (const [name, fetchFn, kind, attempts] of [

@@ -142,6 +142,26 @@ export function sameRuntimeOwnerScope(recorded: unknown, own: RuntimeOwnerScope)
     || (own.container !== undefined && record.container === own.container);
 }
 
+/**
+ * Whether a recorded owner scope proves the record's PID was issued in the PID space this process
+ * inspects: the same host and, on Linux, the same container layer or network namespace (#9230).
+ * Unlike {@link sameRuntimeOwnerScope} the boot is not compared, so a record from an earlier boot of
+ * this machine or container qualifies, and comparing its owner's creation identity against the
+ * process now at that PID is meaningful. A record from another node, pod or namespace does not: its
+ * PID names nothing here, and a RollingUpdate's old pod is PID 1 just like this one (#8552).
+ * Absent, malformed or partial scopes are "no".
+ */
+export function sameRuntimePidSpace(recorded: unknown, own: RuntimeOwnerScope): boolean {
+  if (!recorded || typeof recorded !== "object" || Array.isArray(recorded)) return false;
+  const record = recorded as Record<string, unknown>;
+  if (typeof record.host !== "string" || record.host !== own.host) return false;
+  if (own.network === undefined && own.container === undefined) {
+    return record.boot === undefined && record.network === undefined && record.container === undefined;
+  }
+  return (own.container !== undefined && record.container === own.container)
+    || (own.network !== undefined && record.network === own.network);
+}
+
 export function writePid(pid: number): void {
   ensureProcessStateDir();
   publishedOwnershipRecords = true;

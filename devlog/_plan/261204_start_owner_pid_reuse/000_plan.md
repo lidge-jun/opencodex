@@ -122,10 +122,14 @@ of ending the loop; any other kill error still refuses.
    `/proc/<pid>/stat` flags carry `PF_KTHREAD`: a kernel thread is never an ocx process.
 3. **A readable command line that is not OpenCodex** (the existing rule, now reached after EPERM too).
 
-A boot id or `ownerScope` mismatch alone is not used to declare the *home* free: an owner on another kernel
-sharing this home cannot be seen by any local evidence, which is why #8552 limited scope to the self-PID case and
-why the endpoint probe stays the guard there. Rule 1 uses the boot id only to say the local process at that
-number is not the recorded one, which is exactly what ESRCH says.
+Rule 1 applies only when the record's `ownerScope` shows its PID was issued in the PID space this process
+inspects: same host and, on Linux, the same container layer or network namespace, with the boot deliberately
+left out (`sameRuntimePidSpace` in src/config/process-state.ts). Without that condition the rule would break
+#8552: in a Kubernetes RollingUpdate both pods are PID 1 in their own PID namespaces, the new pod's recheck lands
+on itself, and a different start time (or a different boot on another node) says nothing about the old pod,
+whose listener the endpoint probe cannot see. A record without `ownerScope` (older versions) gets rules 2 and
+3 only. An owner running on another kernel that shares this home is invisible to local evidence of any kind,
+ESRCH included; the endpoint probe stays the guard there, as before.
 
 Unchanged: ESRCH; a live ocx owner (healthz identity); a readable OpenCodex command line with an equal or
 unreadable start time; unreadable identity after EPERM (still `pid-probe-failed`); every endpoint rule.

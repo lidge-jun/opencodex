@@ -13,8 +13,8 @@ import { loadConfig } from "../config";
 import { isLoopbackHostname, isWildcardHostname } from "../codex/loopback-target";
 import { normalizeBindHostname } from "./bind-host";
 import {
-  hasPublishedOwnershipRecords, isOcxCommandLine, readAlivePid, readProcessCommandLine, readRuntimePort,
-  runtimeOwnerScope, sameRuntimeOwnerScope, verifyPidIdentity, type RuntimeOwnerScope,
+  hasPublishedOwnershipRecords, readAlivePid, readProcessCommandLine, readRuntimePort,
+  runtimeOwnerScope, sameRuntimeOwnerScope, sameRuntimePidSpace, verifyPidIdentity, type RuntimeOwnerScope,
 } from "../config/process-state";
 import { createServer, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -26,6 +26,7 @@ import {
   verifyLocalAttestationProof,
 } from "../lib/local-management-attestation";
 import { directLocalHttpFetch, isConnectPhaseTimeout } from "./direct-local-http";
+import { recordedPidIsForeign, type PidEvidenceIo } from "./recorded-pid-identity";
 
 export interface HealthzIdentity {
   service?: unknown;
@@ -93,6 +94,11 @@ export interface LivenessIo {
   verifyPidFn?: (candidatePid: number) => number | null;
   /** Fresh command-line evidence: undefined/empty is unreadable, never confirmed foreign. */
   readCommandLineFn?: typeof readProcessCommandLine;
+  /**
+   * Readers for the positive evidence that a recorded PID names a different process now
+   * ({@link recordedPidIsForeign}); `readCommandLineFn` above supplies its command-line read.
+   */
+  pidEvidence?: Partial<PidEvidenceIo>;
   loopbackAvailabilityFn?: typeof loopbackFamilyAvailability;
   /**
    * Test seam for the bind proof (see `canBindAddress`): whether `hostname:port` can be bound by
@@ -100,7 +106,7 @@ export interface LivenessIo {
    * socket address (IPv6 unbracketed) and `timeoutMs` the remaining discovery budget.
    */
   bindProofFn?: (hostname: string, port: number, timeoutMs: number, signal?: AbortSignal) => Promise<boolean>;
-  readRuntimeFn?: (pid?: number) => { pid?: number; port: number; hostname?: string; ownerScope?: unknown } | null;
+  readRuntimeFn?: (pid?: number) => { pid?: number; port: number; hostname?: string; ownerScope?: unknown; startTime?: unknown } | null;
   /** This process, as the self-record proof in {@link observeProxyLiveness} needs it (#8552). */
   ownProcessFn?: () => OwnProcess;
   configFn?: () => { port?: number; hostname?: string };
@@ -641,12 +647,12 @@ export async function observeProxyLiveness(
   io: LivenessIo = {},
   onUnknown?: (reason: ProxyLivenessUnknownReason) => void,
 ): Promise<ProxyLivenessObservation> {
-  let alivePid: number | null = null, runtimePid: number | undefined, runtimeScope: unknown, unknown = false;
+  let alivePid: number | null = null, runtimePid: number | undefined, runtimeScope: unknown, runtimeStart: unknown, unknown = false;
   let loopbackBindProven = false;
   let reason: ProxyLivenessUnknownReason = "endpoint-unverified";
   const live = await discoverLiveProxy(io, {
     pid: pid => { alivePid = pid; },
-    runtimePid: (pid, ownerScope) => { runtimePid = pid; runtimeScope = ownerScope; },
+    runtimePid: (pid, ownerScope, startTime) => { runtimePid = pid; runtimeScope = ownerScope; runtimeStart = startTime; },
     endpoint: (result, bindProven) => {
       if (result === "unknown") unknown = true;
       if (bindProven) loopbackBindProven = true;
@@ -663,6 +669,8 @@ export async function observeProxyLiveness(
   // which may still be serving during an upgrade) keeps the refusal.
   const own = (io.ownProcessFn ?? currentOwnProcess)();
   const ownEarlierLifetime = !own.publishedOwnership && runtimePid === own.pid && sameRuntimeOwnerScope(runtimeScope, own.scope);
+  // The record's creation identity is evidence only where its PID was issued in this PID space.
+  const runtimeIdentity = sameRuntimePidSpace(runtimeScope, own.scope) ? runtimeStart : undefined;
   const candidates = new Set<number>();
   if (alivePid !== null) candidates.add(alivePid);
   if (runtimePid !== undefined && Number.isSafeInteger(runtimePid) && runtimePid > 0) candidates.add(runtimePid);
@@ -674,20 +682,32 @@ export async function observeProxyLiveness(
       break;
     }
     if (ownEarlierLifetime && pid === own.pid) continue;
+    let signalDenied = false;
     if (pid !== alivePid) {
       try { process.kill(pid, 0); } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") continue;
-        // Permission or an indeterminate probe is not proof that the process is dead.
-        reason = "pid-probe-failed";
-        unknown = true;
-        break;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ESRCH") continue;
+        // Neither is proof that the process is dead. EPERM means another user's process, whose
+        // identity can still be read below; any other failure refuses outright (#9230).
+        if (code !== "EPERM") {
+          reason = "pid-probe-failed";
+          unknown = true;
+          break;
+        }
+        signalDenied = true;
       }
     }
-    // A failed verifier alone conflates foreign with unreadable. Only fresh positive
-    // evidence of a foreign command line releases a reused PID; never signal it.
-    const commandLine = (io.readCommandLineFn ?? readProcessCommandLine)(pid);
-    unknown = !commandLine?.trim() || isOcxCommandLine(commandLine);
-    if (unknown) reason = "pid-identity-unverified";
+    // A failed verifier alone conflates foreign with unreadable. Only fresh positive evidence
+    // (another creation identity, a foreign thread or kernel thread, a foreign command line)
+    // releases a reused PID; never signal it. The record's start time describes only its own PID.
+    const foreign = await recordedPidIsForeign(pid, pid === runtimePid ? runtimeIdentity : undefined, {
+      ...io.pidEvidence,
+      ...(io.readCommandLineFn ? { readCommandLine: pid => io.readCommandLineFn!(pid) } : {}),
+    }, () => (io.deadlineAt === undefined ? Infinity : io.deadlineAt - (io.nowFn ?? Date.now)()));
+    if (!foreign) {
+      unknown = true;
+      reason = signalDenied ? "pid-probe-failed" : "pid-identity-unverified";
+    }
     if (io.deadlineAt !== undefined && (io.nowFn ?? Date.now)() >= io.deadlineAt) {
       unknown = true;
       reason = "probe-budget-exhausted";
@@ -715,7 +735,7 @@ export async function findLiveProxy(io: LivenessIo = {}): Promise<LiveProxy | nu
 
 async function discoverLiveProxy(io: LivenessIo, observer?: {
   pid: (pid: number | null) => void;
-  runtimePid: (pid: number | undefined, ownerScope: unknown) => void;
+  runtimePid: (pid: number | undefined, ownerScope: unknown, startTime: unknown) => void;
   endpoint: (result: EndpointLiveness, loopbackBindProven?: boolean) => void;
 }): Promise<LiveProxy | null> {
   // Prefer the cheap alive-pid check: the Windows cmdline probe (WMIC/PowerShell) is too
@@ -818,7 +838,7 @@ async function discoverLiveProxy(io: LivenessIo, observer?: {
   // sibling command, manual deletion). The runtime record still says where it listens —
   // identity-probe it so ensure/update/stop see the live proxy instead of shadowing it.
   const record = readRuntimeFn();
-  observer?.runtimePid(record?.pid, record?.ownerScope);
+  observer?.runtimePid(record?.pid, record?.ownerScope, record?.startTime);
   if (record?.port && record.port !== probedPort) {
     if (budgetExhausted()) return expired();
     const expectedPid = typeof record.pid === "number" ? record.pid : undefined;
