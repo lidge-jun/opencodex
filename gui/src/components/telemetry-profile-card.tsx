@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { isConnectedRuntime } from "../api-targets";
-import { useKeyedClientResource } from "../client-resource";
+import { setClientResourceData, useKeyedClientResource } from "../client-resource";
 import {
   clearTelemetryProfileRankCache,
   clearTelemetryProfileStatusCache,
@@ -26,6 +26,7 @@ import {
   profileLeaderboardUrl,
   type ProfileAvatar,
   type ProfileRank,
+  type ProfileStatus,
 } from "../telemetry-profile-api";
 
 /*
@@ -64,7 +65,8 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     () => (connectedRuntime ? null : readTelemetryProfileStatusCache(apiBase)),
     [apiBase, connectedRuntime],
   );
-  const status = useKeyedClientResource(`telemetry-profile:${apiBase}`, [apiBase],
+  const statusKey = `telemetry-profile:${apiBase}`;
+  const status = useKeyedClientResource(statusKey, [apiBase],
     async (signal) => {
       try {
         const next = await fetchProfileStatus(apiBase, signal);
@@ -84,7 +86,8 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     () => (rankHandle ? readTelemetryProfileRankCache(apiBase, rankHandle) : null),
     [apiBase, rankHandle],
   );
-  const rank = useKeyedClientResource<ProfileRank | null>(`telemetry-profile-rank:${apiBase}:${rankHandle}`, [apiBase, rankHandle],
+  const rankKey = `telemetry-profile-rank:${apiBase}:${rankHandle}`;
+  const rank = useKeyedClientResource<ProfileRank | null>(rankKey, [apiBase, rankHandle],
     async (signal) => {
       if (!rankHandle) return null;
       try {
@@ -132,6 +135,21 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     setFailure(null);
     try {
       await connectProfile(apiBase, { handle: normalizedHandle, displayName: displayName.trim(), avatar });
+      setClientResourceData<ProfileStatus>(statusKey, {
+        connected: true,
+        unreadable: false,
+        profile: {
+          handle: normalizedHandle,
+          displayName: displayName.trim(),
+          avatar,
+          connectedAt: "",
+          lastSentDay: null,
+          pendingDelete: false,
+          revoked: false,
+        },
+        telemetryEffective: s.telemetryEffective,
+        nextDay: s.nextDay,
+      });
       clearTelemetryProfileStatusCache(apiBase);
       setFormOpen(false);
       status.refresh();
@@ -147,8 +165,25 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     setFailure(null);
     try {
       const outcome = await disconnectProfile(apiBase);
+      if (outcome === "deletion_pending" && profile) {
+        setClientResourceData<ProfileStatus>(statusKey, {
+          ...s,
+          profile: { ...profile, pendingDelete: true },
+        });
+      } else {
+        setClientResourceData<ProfileStatus>(statusKey, {
+          connected: false,
+          unreadable: false,
+          profile: null,
+          telemetryEffective: s.telemetryEffective,
+          nextDay: s.nextDay,
+        });
+      }
       clearTelemetryProfileStatusCache(apiBase);
-      if (rankHandle) clearTelemetryProfileRankCache(apiBase, rankHandle);
+      if (rankHandle) {
+        setClientResourceData<ProfileRank | null>(rankKey, null);
+        clearTelemetryProfileRankCache(apiBase, rankHandle);
+      }
       // Show what the server answered, even if the refresh below cannot reach it.
       setDeletionPending(outcome === "deletion_pending");
       setConfirmingDisconnect(false);
