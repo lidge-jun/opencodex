@@ -234,6 +234,92 @@ describe("catalog context limit", () => {
     });
     expect(comboLogged.status === 200 && comboLogged.body.latest?.context).toMatchObject({ limitTokens: 1_000_000, percent: 10 });
   });
+
+  test("explicit openai/<model> namespace resolves qualified catalog limit only when trace confirms destination", () => {
+    const qualifiedCatalog: Record<string, number> = {
+      "openai/gpt-daybreak-blue-latest": 922_000,
+    };
+    const limits = (m: string) => qualifiedCatalog[m] ?? null;
+    const confirmed = row({
+      provider: "openai",
+      model: "gpt-daybreak-blue-latest",
+      requestedAlias: "openai/gpt-daybreak-blue-latest",
+      routeDecision: {
+        routeKind: "explicit-provider",
+        requestedModel: "openai/gpt-daybreak-blue-latest",
+        selected: {
+          provider: "openai",
+          model: "gpt-daybreak-blue-latest",
+          reason: "explicit-provider-namespace",
+        },
+        candidates: [],
+      },
+    });
+    expect(catalogLimitCandidates(confirmed)).toEqual([
+      "gpt-daybreak-blue-latest",
+      "openai/gpt-daybreak-blue-latest",
+    ]);
+    const ok = buildLiveMeter(new URLSearchParams(), { entries: () => [confirmed], contextLimit: limits });
+    expect(ok.status === 200 && ok.body.latest?.context.limitTokens).toBe(922_000);
+
+    const missingTrace = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "openai",
+        model: "gpt-daybreak-blue-latest",
+        requestedAlias: "openai/gpt-daybreak-blue-latest",
+      })],
+      contextLimit: limits,
+    });
+    expect(missingTrace.status === 200 && missingTrace.body.latest?.context.reason).toBe("limit_unknown");
+
+    const mismatchedSlug = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "openai",
+        model: "small",
+        requestedAlias: "openai/gpt-daybreak-blue-latest",
+        routeDecision: {
+          routeKind: "explicit-provider",
+          requestedModel: "openai/gpt-daybreak-blue-latest",
+          selected: { provider: "openai", model: "small", reason: "explicit-provider-namespace" },
+          candidates: [],
+        },
+      })],
+      contextLimit: limits,
+    });
+    expect(mismatchedSlug.status === 200 && mismatchedSlug.body.latest?.context.reason).toBe("limit_unknown");
+
+    const mismatchedProvider = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "openai",
+        model: "gpt-daybreak-blue-latest",
+        requestedAlias: "openai/gpt-daybreak-blue-latest",
+        routeDecision: {
+          routeKind: "explicit-provider",
+          requestedModel: "openai/gpt-daybreak-blue-latest",
+          selected: { provider: "relay", model: "gpt-daybreak-blue-latest", reason: "explicit-provider-namespace" },
+          candidates: [],
+        },
+      })],
+      contextLimit: limits,
+    });
+    expect(mismatchedProvider.status === 200 && mismatchedProvider.body.latest?.context.reason).toBe("limit_unknown");
+
+    const redirected = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [row({
+        provider: "openai",
+        model: "gpt-daybreak-blue-latest",
+        requestedAlias: "openai/gpt-daybreak-blue-latest",
+        routeDecision: {
+          routeKind: "explicit-provider",
+          requestedModel: "openai/gpt-daybreak-blue-latest",
+          selected: { provider: "openai", model: "gpt-daybreak-blue-latest", reason: "blocked-model-redirect" },
+          candidates: [],
+        },
+      })],
+      contextLimit: limits,
+    });
+    expect(redirected.status === 200 && redirected.body.latest?.context.reason).toBe("limit_unknown");
+  });
 });
 
 describe("data-plane admission and CORS", () => {

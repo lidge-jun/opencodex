@@ -79,6 +79,13 @@ function aliasCandidatesForRoute(
   if (selected.provider && provider && selected.provider !== provider) return [];
   if (selected.model && model && selected.model !== model) return [];
   if (isNativeCatalogProvider(provider)) {
+    if (selected.reason === "explicit-provider-namespace") {
+      if (provider !== OPENAI_CODEX_PROVIDER_ID || !model) return [];
+      if (selected.provider !== OPENAI_CODEX_PROVIDER_ID || selected.model !== model) return [];
+      if (routeDecision.requestedModel && routeDecision.requestedModel !== alias) return [];
+      const canonicalSlug = routedSlug(OPENAI_CODEX_PROVIDER_ID, model);
+      return alias === canonicalSlug ? [canonicalSlug] : [];
+    }
     if (selected.reason !== "model-alias") return [];
     return alias.includes("/") && !alias.startsWith(`${provider}/`) ? [] : [alias];
   }
