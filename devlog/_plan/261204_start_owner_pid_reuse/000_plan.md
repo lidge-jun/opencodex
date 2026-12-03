@@ -122,13 +122,24 @@ of ending the loop; any other kill error still refuses.
    `/proc/<pid>/stat` flags carry `PF_KTHREAD`: a kernel thread is never an ocx process.
 3. **A readable command line that is not OpenCodex** (the existing rule, now reached after EPERM too).
 
-Rule 1 applies only when the record's `ownerScope` shows its PID was issued in the PID space this process
-inspects: same host and, on Linux, the same container layer or network namespace, with the boot deliberately
-left out (`sameRuntimePidSpace` in src/config/process-state.ts). Without that condition the rule would break
-#8552: in a Kubernetes RollingUpdate both pods are PID 1 in their own PID namespaces, the new pod's recheck lands
-on itself, and a different start time (or a different boot on another node) says nothing about the old pod,
-whose listener the endpoint probe cannot see. A record without `ownerScope` (older versions) gets rules 2 and
-3 only. An owner running on another kernel that shares this home is invisible to local evidence of any kind,
+All three rules describe the process holding that number *here*, so they apply, and EPERM reaches them, only
+when the record's `ownerScope` proves its PID was issued in the PID space this process inspects
+(`sameRuntimePidSpace` in src/config/process-state.ts). On macOS and Windows that is the same host. On Linux the
+scope now records the PID namespace (`ownerScope.pidNamespace`, a digest of `/proc/self/ns/pid`), which must
+match, and within the same boot unless it is the initial namespace: its inode is fixed by the kernel
+(PROC_PID_INIT_INO), while other namespace inodes repeat across boots and machines. Within one boot an equal
+inode is either the same namespace or one that replaced a namespace already gone with all its processes.
+
+A network namespace or container layer is not enough, which round-1 review caught: a host-network container shares
+the host's network namespace but numbers its own processes, and in a Kubernetes RollingUpdate both pods are PID 1
+in their own PID namespaces, so the new pod's recheck lands on itself and a different start time says nothing
+about the old pod, whose listener the endpoint probe cannot see (#8552). Outside a proven PID space every
+candidate keeps today's rules exactly (ESRCH, or a readable foreign command line after a successful signal);
+EPERM refuses.
+
+Consequence: a record written before this version has no `pidNamespace` on Linux and keeps the refusal, now with
+a message naming the two files to remove. Every start of a fixed version rewrites the record, so the next reboot
+is covered. An owner running on another kernel that shares this home is invisible to local evidence of any kind,
 ESRCH included; the endpoint probe stays the guard there, as before.
 
 Unchanged: ESRCH; a live ocx owner (healthz identity); a readable OpenCodex command line with an equal or
@@ -142,10 +153,10 @@ a Windows host; a host where neither read works keeps the refusal, the safe outc
 
 | Unit | Change | Proof |
 |---|---|---|
-| 010 | `src/server/recorded-pid-identity.ts`: the three evidence rules with injected readers; `observeProxyLiveness` passes EPERM to it and supplies the record's `startTime` | failing-first tests: EPERM + foreign identity released; EPERM + unreadable refused; Linux thread id and kernel thread released; earlier boot released; ESRCH and a live owner unchanged; Windows and macOS creation-time comparison |
+| 010 | `src/server/recorded-pid-identity.ts`: the three evidence rules with injected readers; `observeProxyLiveness` uses them, and lets EPERM reach them, only for the recorded PID when `ownerScope` proves the PID space (new `ownerScope.pidNamespace`) | failing-first tests: EPERM + foreign identity released; EPERM + unreadable refused; Linux thread id and kernel thread released; earlier boot released; ESRCH and a live owner unchanged; Windows and macOS creation-time comparison |
 | 020 | refusal message names the reason in words and the recovery step | message test |
 | 030 | `ocx resolve` runs the same tri-state observation and reports `liveness_unknown` with its reason | resolve test |
-| 040 | service start/restart/repair health report prints the startup refusal logged during its wait | health report test |
+| 040 | service start/restart/repair health report prints a startup refusal logged after the command marked the log, before the manager acted | health report test |
 
 ## Follow-ups, in priority order
 

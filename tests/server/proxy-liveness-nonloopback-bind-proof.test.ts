@@ -17,8 +17,6 @@ function ioFor(bindProofFn: LivenessIo["bindProofFn"], hostname = "100.88.46.13"
     attempts: 1,
     timeoutMs: 50,
     fetchFn: (async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }) as typeof fetch,
-    // Fake PIDs must not meet this machine's procfs; command lines stay on readCommandLineFn.
-    pidEvidence: { readProcFile: () => undefined, readDarwinStart: () => undefined, readWindowsCreationMs: async () => null },
     ...(bindProofFn ? { bindProofFn } : {}),
     ...extra,
   };
@@ -193,14 +191,12 @@ test("a foreign PID file does not erase a different live runtime owner", async (
   expect(await observeProxyLiveness(io)).toEqual({ kind: "unknown", live: null });
 });
 
-test("an orphan process that cannot be signalled or identified cannot authorize recovery", async () => {
+test("an indeterminate orphan process probe cannot authorize recovery", async () => {
   const kill = spyOn(process, "kill").mockImplementation(() => { throw Object.assign(new Error("denied"), { code: "EPERM" }); });
   try {
-    // EPERM alone is no evidence either way (#9230): with no readable identity the refusal stands.
     const io = ioFor(async () => true, undefined, {
       readRuntimeFn: () => ({ pid: process.pid, port: 10100, hostname: "100.88.46.13" }),
-      readCommandLineFn: () => undefined,
-      pidEvidence: { readProcFile: () => undefined, readDarwinStart: () => undefined, readWindowsCreationMs: async () => null },
+      readCommandLineFn: () => "foreign-server",
     });
     expect(await observeProxyLiveness(io)).toEqual({ kind: "unknown", live: null });
     expect(kill).toHaveBeenCalledWith(process.pid, 0);

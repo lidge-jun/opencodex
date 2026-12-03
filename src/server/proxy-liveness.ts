@@ -13,7 +13,7 @@ import { loadConfig } from "../config";
 import { isLoopbackHostname, isWildcardHostname } from "../codex/loopback-target";
 import { normalizeBindHostname } from "./bind-host";
 import {
-  hasPublishedOwnershipRecords, readAlivePid, readProcessCommandLine, readRuntimePort,
+  hasPublishedOwnershipRecords, isOcxCommandLine, readAlivePid, readProcessCommandLine, readRuntimePort,
   runtimeOwnerScope, sameRuntimeOwnerScope, sameRuntimePidSpace, verifyPidIdentity, type RuntimeOwnerScope,
 } from "../config/process-state";
 import { createServer, isIP } from "node:net";
@@ -669,8 +669,10 @@ export async function observeProxyLiveness(
   // which may still be serving during an upgrade) keeps the refusal.
   const own = (io.ownProcessFn ?? currentOwnProcess)();
   const ownEarlierLifetime = !own.publishedOwnership && runtimePid === own.pid && sameRuntimeOwnerScope(runtimeScope, own.scope);
-  // The record's creation identity is evidence only where its PID was issued in this PID space.
-  const runtimeIdentity = sameRuntimePidSpace(runtimeScope, own.scope) ? runtimeStart : undefined;
+  // Evidence about the process now holding a number speaks about the recorded owner only where the
+  // record's PID was issued in this PID space (#9230); ocx.pid carries no scope at all.
+  const runtimeInPidSpace = sameRuntimePidSpace(runtimeScope, own.scope);
+  const remainingMs = () => (io.deadlineAt === undefined ? Infinity : io.deadlineAt - (io.nowFn ?? Date.now)());
   const candidates = new Set<number>();
   if (alivePid !== null) candidates.add(alivePid);
   if (runtimePid !== undefined && Number.isSafeInteger(runtimePid) && runtimePid > 0) candidates.add(runtimePid);
@@ -687,9 +689,10 @@ export async function observeProxyLiveness(
       try { process.kill(pid, 0); } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === "ESRCH") continue;
-        // Neither is proof that the process is dead. EPERM means another user's process, whose
-        // identity can still be read below; any other failure refuses outright (#9230).
-        if (code !== "EPERM") {
+        // Permission or an indeterminate probe is not proof that the process is dead. EPERM means
+        // another user's process, which identity evidence can still settle when the record proves
+        // this PID space (#9230); any other failure, or EPERM without that proof, refuses.
+        if (code !== "EPERM" || !(pid === runtimePid && runtimeInPidSpace)) {
           reason = "pid-probe-failed";
           unknown = true;
           break;
@@ -698,12 +701,19 @@ export async function observeProxyLiveness(
       }
     }
     // A failed verifier alone conflates foreign with unreadable. Only fresh positive evidence
-    // (another creation identity, a foreign thread or kernel thread, a foreign command line)
-    // releases a reused PID; never signal it. The record's start time describes only its own PID.
-    const foreign = await recordedPidIsForeign(pid, pid === runtimePid ? runtimeIdentity : undefined, {
-      ...io.pidEvidence,
-      ...(io.readCommandLineFn ? { readCommandLine: pid => io.readCommandLineFn!(pid) } : {}),
-    }, () => (io.deadlineAt === undefined ? Infinity : io.deadlineAt - (io.nowFn ?? Date.now)()));
+    // releases a reused PID; never signal it. In the record's own PID space that evidence also
+    // covers another creation identity and a foreign thread or kernel thread; anywhere else it
+    // is a readable foreign command line, as before.
+    let foreign: boolean;
+    if (pid === runtimePid && runtimeInPidSpace) {
+      foreign = await recordedPidIsForeign(pid, runtimeStart, {
+        ...io.pidEvidence,
+        ...(io.readCommandLineFn ? { readCommandLine: io.readCommandLineFn } : {}),
+      }, remainingMs);
+    } else {
+      const commandLine = (io.readCommandLineFn ?? readProcessCommandLine)(pid);
+      foreign = !!commandLine?.trim() && !isOcxCommandLine(commandLine);
+    }
     if (!foreign) {
       unknown = true;
       reason = signalDenied ? "pid-probe-failed" : "pid-identity-unverified";

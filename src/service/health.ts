@@ -163,28 +163,42 @@ const SERVICE_OPERATION_NOUN = {
   restarted: "restart",
 } as const;
 
-function logSize(path: string): number | null {
-  try { return statSync(path).size; } catch { return null; }
-}
-
 const REFUSAL_SCAN_BYTES = 256 * 1024;
 const STARTUP_REFUSAL = /Proxy ownership is unverified; startup refused\..*$/;
 
+/** Where the service log ended before a service operation; `file` is null when it did not exist. */
+export interface ServiceLogMark {
+  path: string;
+  file: { dev: number; ino: number; size: number } | null;
+}
+
+/** Take this before asking the manager to act, so a refusal from its first start is after the mark. */
+export function markServiceLog(path: string = serviceLogPath()): ServiceLogMark {
+  try {
+    const info = statSync(path);
+    return { path, file: { dev: info.dev, ino: info.ino, size: info.size } };
+  } catch {
+    return { path, file: null };
+  }
+}
+
 /**
- * The startup ownership refusal the service wrote to its log after `offset`, the log's size when the
- * wait began. A refusal that cannot clear repeats on every manager restart, so one written during the
- * wait is current; anything earlier in the log is never reported (#9230). A shrunken log was rotated
- * and is read from its start.
+ * The latest startup ownership refusal the service wrote to its log after `mark` (#9230). Only bytes
+ * written after the mark are read: past its offset in the same file, or from the start of a file that
+ * replaced it, appeared after it, or was truncated below it (rotation keeps the inode and truncates).
+ * Anything logged before the operation is never reported. At most the last 256 KiB are scanned.
  */
-export function startupRefusalLoggedSince(path: string, offset: number | null): string | undefined {
-  if (offset === null) return undefined;
+export function startupRefusalLoggedSince(mark: ServiceLogMark): string | undefined {
   let fd: number | undefined;
   try {
-    const size = statSync(path).size;
-    const from = Math.max(size < offset ? 0 : offset, size - REFUSAL_SCAN_BYTES);
+    const info = statSync(mark.path);
+    const sameFile = mark.file !== null && info.dev === mark.file.dev && info.ino === mark.file.ino
+      && info.size >= mark.file.size;
+    const from = Math.max(sameFile ? mark.file!.size : 0, info.size - REFUSAL_SCAN_BYTES);
+    const size = info.size;
     if (size <= from) return undefined;
     const buffer = Buffer.alloc(size - from);
-    fd = openSync(path, "r");
+    fd = openSync(mark.path, "r");
     const read = readSync(fd, buffer, 0, buffer.length, from);
     const lines = buffer.subarray(0, read).toString("utf8").split(/\r?\n/);
     for (let index = lines.length - 1; index >= 0; index--) {
@@ -217,12 +231,13 @@ export function startupRefusalLoggedSince(path: string, offset: number | null): 
  */
 export async function reportServiceServing(
   verb: "installed" | "started" | "repaired" | "restarted",
-  deps: Parameters<typeof confirmServiceServing>[0] & { logPath?: string } = {},
+  deps: Parameters<typeof confirmServiceServing>[0] & { logMark?: ServiceLogMark } = {},
   precedingFailure?: unknown,
 ): Promise<void> {
   const healthBudgetMs = deps.timeoutMs ?? serviceInstallHealthMs();
-  const logPath = deps.logPath ?? serviceLogPath();
-  const logOffset = logSize(logPath);
+  // Callers mark the log before the manager acts; marking here is the late fallback.
+  const logMark = deps.logMark ?? markServiceLog();
+  const logPath = logMark.path;
   // Timed here rather than reported from the budget. confirmServiceServing knocks once
   // more after a grace sleep whenever it waited at all, so the real wait is the budget
   // plus that grace — and printing the budget states a number the run did not spend.
@@ -240,7 +255,7 @@ export async function reportServiceServing(
   const operation = SERVICE_OPERATION_NOUN[verb];
   const replacing = replacedPid(deps.replacing);
   const staleRuntimePid = serving.ok ? undefined : serving.staleRuntimePid;
-  const refusal = serving.ok ? undefined : startupRefusalLoggedSince(logPath, logOffset);
+  const refusal = serving.ok ? undefined : startupRefusalLoggedSince(logMark);
   const refusalLine = refusal === undefined ? "" : `   Startup refused: ${refusal}\n`;
   if (failureDetail !== null) {
     // Serving or not, the operation did not complete, so neither branch may print a

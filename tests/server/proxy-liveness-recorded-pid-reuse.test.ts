@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { RuntimeOwnerScope } from "../../src/config/process-state";
+import { INIT_PID_NAMESPACE_SCOPE, type RuntimeOwnerScope } from "../../src/config/process-state";
 import { observeProxyLiveness, type LivenessIo } from "../../src/server/proxy-liveness";
 import { recordedPidIsForeign, type PidEvidenceIo } from "../../src/server/recorded-pid-identity";
 
@@ -9,8 +9,8 @@ const RECORDED_PID = 1777;
 const BOOT_A = "0a1b2c3d-1111-4222-8333-444455556666";
 const BOOT_B = "9f8e7d6c-aaaa-4bbb-8ccc-ddddeeeeffff";
 const refused = () => Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
-// Scope digests as runtimeOwnerScope() writes them: this machine's, and the same machine's earlier boot.
-const HERE_LINUX: RuntimeOwnerScope = { host: "h".repeat(32), boot: "b".repeat(32), network: "n".repeat(32) };
+// Scope digests as runtimeOwnerScope() writes them: this host (initial PID namespace), and the same host's earlier boot.
+const HERE_LINUX: RuntimeOwnerScope = { host: "h".repeat(32), boot: "b".repeat(32), network: "n".repeat(32), pidNamespace: INIT_PID_NAMESPACE_SCOPE };
 const EARLIER_BOOT: RuntimeOwnerScope = { ...HERE_LINUX, boot: "0".repeat(32) };
 const HERE_OTHER_OS: RuntimeOwnerScope = { host: "h".repeat(32) };
 
@@ -113,18 +113,43 @@ test("Linux: a record written in an earlier boot is released", async () => {
     .toEqual({ kind: "absent", reasons: [] });
 });
 
-test("a record from another node, pod or namespace is never compared by creation identity", async () => {
+test("a record from another PID space gets none of the new evidence, even after EPERM", async () => {
   killFails("EPERM");
-  const files: Record<string, string> = { "/proc/sys/kernel/random/boot_id": `${BOOT_B}\n` };
+  // Every reader would call this PID foreign: another boot, a thread of another process, a foreign program.
+  const files: Record<string, string> = {
+    "/proc/sys/kernel/random/boot_id": `${BOOT_B}\n`,
+    [`/proc/${RECORDED_PID}/status`]: `Name:\tf2b/observer\nTgid:\t1721\nPid:\t${RECORDED_PID}\n`,
+    [`/proc/${RECORDED_PID}/stat`]: statLine(RECORDED_PID, "f2b/observer", { start: 12345 }),
+  };
   const startTime = `linux:${BOOT_A}:900`;
   for (const ownerScope of [
     { ...EARLIER_BOOT, host: "x".repeat(32) }, // another node
-    { ...HERE_LINUX, network: "y".repeat(32) }, // another network namespace (another pod)
+    { ...HERE_LINUX, pidNamespace: "p".repeat(32) }, // a host-network container: same network namespace, own PIDs
+    { host: HERE_LINUX.host, boot: HERE_LINUX.boot, network: HERE_LINUX.network }, // written before pidNamespace existed
     null, // a record older than ownerScope
   ]) {
-    expect(await observe(io({ startTime, ownerScope }, { readProcFile: path => files[path] })))
+    expect(await observe(io({ startTime, ownerScope }, {
+      readProcFile: path => files[path], readCommandLine: () => "/usr/bin/python3 /usr/bin/fail2ban-server",
+    })))
       .toEqual({ kind: "unknown", reasons: ["pid-probe-failed"] });
   }
+});
+
+test("a container's own PID namespace counts only within the same boot", async () => {
+  killFails("EPERM");
+  const pod: RuntimeOwnerScope = { ...HERE_LINUX, pidNamespace: "c".repeat(32) };
+  const files: Record<string, string> = {
+    "/proc/sys/kernel/random/boot_id": `${BOOT_A}\n`,
+    [`/proc/${RECORDED_PID}/stat`]: statLine(RECORDED_PID, "worker", { start: 12345 }),
+  };
+  const own = { ownProcessFn: () => ({ pid: 99_999, publishedOwnership: true, scope: pod }) };
+  const startTime = `linux:${BOOT_A}:900`;
+  // Same boot, same namespace inode: the same namespace, or one that replaced a namespace already gone.
+  expect(await observe(io({ startTime, ownerScope: pod }, { readProcFile: path => files[path] }, own)))
+    .toEqual({ kind: "absent", reasons: [] });
+  // Another boot: a dynamically numbered namespace inode repeats across boots and machines.
+  expect(await observe(io({ startTime, ownerScope: { ...pod, boot: "0".repeat(32) } }, { readProcFile: path => files[path] }, own)))
+    .toEqual({ kind: "unknown", reasons: ["pid-probe-failed"] });
 });
 
 test("#8552: a new pod's own PID 1 behind an older pod's record stays refused", async () => {
@@ -136,12 +161,14 @@ test("#8552: a new pod's own PID 1 behind an older pod's record stays refused", 
     "/proc/1/status": "Name:\tbun\nTgid:\t1\nPid:\t1\n",
     "/proc/1/stat": statLine(1, "bun", { start: 5000 }),
   };
-  const old = { ...HERE_LINUX, network: "o".repeat(32) };
+  const old = { ...HERE_LINUX, network: "o".repeat(32), pidNamespace: "o".repeat(32) };
+  const self = { ...HERE_LINUX, network: "s".repeat(32), pidNamespace: "s".repeat(32) };
   expect(await observe(io({ startTime: `linux:${BOOT_A}:900`, ownerScope: old }, {
-    readProcFile: path => files[path], readCommandLine: () => "bun /app/src/cli/index.ts start",
+    readProcFile: path => files[path],
   }, {
+    readCommandLineFn: () => "bun /app/src/cli/index.ts start",
     readRuntimeFn: () => ({ pid: 1, port: 10100, hostname: "127.0.0.1", startTime: `linux:${BOOT_A}:900`, ownerScope: old }),
-    ownProcessFn: () => ({ pid: 1, publishedOwnership: false, scope: HERE_LINUX }),
+    ownProcessFn: () => ({ pid: 1, publishedOwnership: false, scope: self }),
   }))).toEqual({ kind: "unknown", reasons: ["pid-identity-unverified"] });
 });
 

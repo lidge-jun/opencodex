@@ -1,17 +1,17 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startupOwnershipRefusal } from "../../src/cli/start-owner-fence";
 import { getPidPath, getRuntimePortPath } from "../../src/config/process-state";
-import { reportServiceServing, startupRefusalLoggedSince } from "../../src/service/health";
+import { markServiceLog, reportServiceServing, startupRefusalLoggedSince } from "../../src/service/health";
 
 const roots: string[] = [];
-function tempLog(initial = ""): string {
+function tempLog(initial?: string): string {
   const root = mkdtempSync(join(tmpdir(), "ocx-refusal-log-"));
   roots.push(root);
   const path = join(root, "service.log");
-  writeFileSync(path, initial);
+  if (initial !== undefined) writeFileSync(path, initial);
   return path;
 }
 afterEach(() => { while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true }); });
@@ -33,41 +33,55 @@ test("a PID refusal names the reason and the files to remove; other refusals do 
   for (const reason of ["pid-probe-failed", "endpoint-unverified"] as const) expect(startupOwnershipRefusal(reason)).not.toContain("\n");
 });
 
-test("only a refusal written after the offset is reported", () => {
+test("only a refusal written after the mark is reported", () => {
   const path = tempLog(logged("endpoint-unverified"));
-  const offset = Bun.file(path).size;
-  expect(startupRefusalLoggedSince(path, offset)).toBeUndefined();
+  const mark = markServiceLog(path);
+  expect(startupRefusalLoggedSince(mark)).toBeUndefined();
   appendFileSync(path, "2026-12-04T00:00:00.000Z opencodex starting\n");
-  expect(startupRefusalLoggedSince(path, offset)).toBeUndefined();
+  expect(startupRefusalLoggedSince(mark)).toBeUndefined();
   appendFileSync(path, logged("pid-probe-failed"));
-  expect(startupRefusalLoggedSince(path, offset)).toBe(startupOwnershipRefusal("pid-probe-failed"));
-  expect(startupRefusalLoggedSince(path, null)).toBeUndefined();
-  expect(startupRefusalLoggedSince(join(path, "missing"), 0)).toBeUndefined();
+  expect(startupRefusalLoggedSince(mark)).toBe(startupOwnershipRefusal("pid-probe-failed"));
+  expect(startupRefusalLoggedSince(markServiceLog(join(path, "missing")))).toBeUndefined();
 });
 
-test("a rotated log is read from its start", () => {
-  const path = tempLog();
-  writeFileSync(path, logged("pid-probe-failed"));
-  expect(startupRefusalLoggedSince(path, 50 * 1024 * 1024)).toBe(startupOwnershipRefusal("pid-probe-failed"));
+test("a log created, rotated or replaced after the mark is read from its start", () => {
+  const missing = tempLog();
+  const before = markServiceLog(missing);
+  writeFileSync(missing, logged("pid-probe-failed"));
+  expect(startupRefusalLoggedSince(before)).toBe(startupOwnershipRefusal("pid-probe-failed"));
+
+  // Rotation keeps the inode and truncates it.
+  const rotated = tempLog("x".repeat(4096));
+  const mark = markServiceLog(rotated);
+  truncateSync(rotated, 0);
+  appendFileSync(rotated, logged("pid-probe-failed"));
+  expect(startupRefusalLoggedSince(mark)).toBe(startupOwnershipRefusal("pid-probe-failed"));
+
+  // A replacement file is a different inode.
+  const replaced = tempLog(logged("endpoint-unverified"));
+  const old = markServiceLog(replaced);
+  rmSync(replaced);
+  writeFileSync(replaced, "y".repeat(8192) + "\n" + logged("pid-probe-failed"));
+  expect(startupRefusalLoggedSince(old)).toBe(startupOwnershipRefusal("pid-probe-failed"));
 });
 
-test("service repair names a refusal logged while it waited, and never an older one", async () => {
+test("the service report quotes a refusal logged after the mark, and never an older one", async () => {
   const path = tempLog(logged("endpoint-unverified"));
   const errors: string[] = [];
   const error = spyOn(console, "error").mockImplementation((...args: unknown[]) => { errors.push(args.join(" ")); });
   const exitCode = process.exitCode;
   try {
-    let probes = 0;
+    // The mark is taken before the manager acts; its first start is refused before the report begins.
+    const logMark = markServiceLog(path);
+    appendFileSync(path, logged("pid-probe-failed"));
     await reportServiceServing("repaired", {
-      port: 10100, hostname: "127.0.0.1", logPath: path, timeoutMs: 0, sleep: async () => {},
-      // The manager restarts the service during the wait, and the restart is refused again.
-      probe: async () => { if (probes++ === 0) appendFileSync(path, logged("pid-probe-failed")); return false; },
+      port: 10100, hostname: "127.0.0.1", logMark, timeoutMs: 0, sleep: async () => {}, probe: async () => false,
     });
     expect(errors.join("\n")).toContain(`Startup refused: ${startupOwnershipRefusal("pid-probe-failed")}`);
     expect(errors.join("\n")).not.toContain("endpoint-unverified");
     errors.length = 0;
     await reportServiceServing("repaired", {
-      port: 10100, hostname: "127.0.0.1", logPath: path, timeoutMs: 0, sleep: async () => {}, probe: async () => false,
+      port: 10100, hostname: "127.0.0.1", logMark: markServiceLog(path), timeoutMs: 0, sleep: async () => {}, probe: async () => false,
     });
     expect(errors.join("\n")).not.toContain("Startup refused");
     expect(errors.join("\n")).toContain("The manager registered the job");

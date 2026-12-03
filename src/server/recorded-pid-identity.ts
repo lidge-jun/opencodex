@@ -7,12 +7,13 @@
  * service host, and EPERM then stood in for "maybe the owner" for as long as that process lived, which for a
  * system daemon is until the next reboot recreates the same situation.
  *
- * Each rule below answers "no" as firmly as ESRCH does, without signalling the process:
+ * Every rule describes the process holding that number in this PID space, so the caller asks only when the
+ * record's `ownerScope` shows its PID was issued here (`sameRuntimePidSpace`): a record from another
+ * node, pod or PID namespace names nothing here. Each rule then answers "no" as firmly as ESRCH does,
+ * without signalling the process:
  *
  * 1. The record's creation identity (`RuntimePortState.startTime`, written by the owner about itself)
- *    differs from the current process at that PID. The caller passes it only when the record's
- *    `ownerScope` shows the PID was issued in this PID space (`sameRuntimePidSpace`); a record from
- *    another node or pod names nothing here. On Linux it carries the boot id, so a record from an
+ *    differs from the current process at that PID. On Linux it carries the boot id, so a record from an
  *    earlier boot cannot describe any process in this one; within one boot the start tick in
  *    `/proc/<pid>/stat` differs. macOS reads `p_starttime` through the `kern.proc.pid` sysctl, which needs
  *    no privilege (`proc_pidinfo` refuses another user's process). Windows reads the creation time from the
@@ -42,8 +43,8 @@ export interface PidEvidenceIo {
   readDarwinStart: (pid: number) => string | undefined;
   /** Creation time in epoch ms of any process within `timeoutMs`, or null when it cannot be read. */
   readWindowsCreationMs: (pid: number, timeoutMs: number) => Promise<number | null>;
-  /** Fresh command line; undefined or blank is unreadable, never foreign. */
-  readCommandLine: (pid: number) => string | undefined;
+  /** Fresh command line within the remaining budget; undefined or blank is unreadable, never foreign. */
+  readCommandLine: (pid: number, remainingMs?: () => number) => string | undefined;
 }
 
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
@@ -130,7 +131,7 @@ export async function recordedPidIsForeign(
   try {
     if (await differentIncarnation(pid, recordedStart, io, remainingMs)) return true;
     if (io.platform === "linux" && linuxForeignStructure(pid, io.readProcFile)) return true;
-    const commandLine = io.readCommandLine(pid);
+    const commandLine = io.readCommandLine(pid, remainingMs);
     return commandLine !== undefined && commandLine.trim() !== "" && !isOcxCommandLine(commandLine);
   } catch {
     return false;
@@ -192,5 +193,5 @@ const defaultPidEvidence: PidEvidenceIo = {
   readProcFile: readProcFileDefault,
   readDarwinStart: readDarwinProcessStart,
   readWindowsCreationMs: readWindowsCreationMsDefault,
-  readCommandLine: pid => readProcessCommandLine(pid),
+  readCommandLine: (pid, remainingMs) => readProcessCommandLine(pid, remainingMs),
 };
