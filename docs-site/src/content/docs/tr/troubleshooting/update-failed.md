@@ -30,8 +30,8 @@ ocx --version
 ocx status
 ```
 
-Kurulum çıktısı yerel yollar içerebildiği için pano işi yalnızca çıkış durumunu
-kaydeder. Terminalde `ocx update` çalıştırmak başarısız adımı ve sonraki işlemi gösterir.
+Windows'ta npm veya pnpm ile kurulum yapıldıysa pano, paket değiştirilmeden önce güncellemenin neden durduğunu gösterebilir. Hizmet durdurulurken erişim reddedilmiş, hizmet veya işlem durumu okunamamış, sarmalayıcı işlemin sahipliği doğrulanamamış ya da durdurmayı doğrulamak için yeterli süre kalmamış olabilir. Aynı Windows hesabında `ocx stop` çalıştırın. Hizmetin durduğu doğrulandıktan sonra `ocx update` çalıştırın.
+Diğer hatalarda ayrıntıları görmek için terminalde `ocx update` çalıştırın. Kurulum çıktısı yerel yollar içerebildiğinden pano ham çıktıyı göstermez.
 
 ## Güncellemeyi tamamlama
 

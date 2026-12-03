@@ -9,8 +9,8 @@
  * an expired entry is dropped on the next write or lookup, and the app-owned memory budget can evict it
  * before that. Bounds: 24 hours from the last
  * write, 1,000 entries and 64 MiB in total, 200 entries and 16 MiB per owner, 8 MiB per entry. A write
- * can rotate entries belonging to its own key. A shared keyless write rotates only earlier turns of its
- * own conversation, never another retained conversation. A new interaction that cannot fit is not kept.
+ * can rotate entries belonging to its own key. A shared keyless write rotates only predecessors of the
+ * selected branch. A write that cannot fit leaves every unexpired entry in place.
  * Only the app-owned memory budget evicts across owners.
  */
 import type { RetainedStoreSnapshot } from "../lib/app-owned-memory";
@@ -38,11 +38,22 @@ export interface StoredInteraction {
 
 const entries = new Map<string, StoredInteraction>();
 const ownerTotals = new Map<string, { count: number; bytes: number }>();
+// Edges only between retained keyless turns. Deleted turns retain neither history nor metadata.
+const keylessParents = new Map<string, string>();
 let totalBytes = 0;
 
 function drop(id: string): void {
   const entry = entries.get(id);
   if (!entry) return;
+  if (entry.owner === KEYLESS_INTERACTION_OWNER) {
+    const parent = keylessParents.get(id);
+    keylessParents.delete(id);
+    for (const [child, predecessor] of keylessParents) {
+      if (predecessor !== id) continue;
+      if (parent === undefined) keylessParents.delete(child);
+      else keylessParents.set(child, parent);
+    }
+  }
   entries.delete(id);
   totalBytes -= entry.bytes;
   const totals = ownerTotals.get(entry.owner);
@@ -58,13 +69,6 @@ function sweep(now: number): void {
     // Insertion order is write order, but a clock that steps back must not hide an older entry.
     if (now - entry.writtenAt >= INTERACTION_TTL_MS) drop(id);
   }
-}
-
-function oldestOf(owner: string, exceptId: string, chain?: string): string | undefined {
-  for (const [id, entry] of entries) {
-    if (entry.owner === owner && id !== exceptId && (chain === undefined || entry.chain === chain)) return id;
-  }
-  return undefined;
 }
 
 export function interactionEntryBytes(entry: Pick<StoredInteraction, "history" | "resource">): number {
@@ -87,19 +91,32 @@ export function rememberInteraction(
   if (previous && previous.owner !== entry.owner) return false;
   const extraCount = previous ? 0 : 1;
   const extraBytes = bytes - (previous?.bytes ?? 0);
-  const owned = () => ownerTotals.get(entry.owner) ?? { count: 0, bytes: 0 };
-  while (owned().count + extraCount > MAX_OWNER_INTERACTIONS || owned().bytes + extraBytes > MAX_OWNER_INTERACTION_BYTES
-    || entries.size + extraCount > MAX_STORED_INTERACTIONS || totalBytes + extraBytes > MAX_INTERACTION_STORE_BYTES) {
-    // Keyless callers share one owner, so a keyless write may only retire its own conversation's earlier
-    // turns; each stored turn carries the full history, so the newest turn supersedes them.
-    const oldest = oldestOf(entry.owner, entry.id, entry.owner === KEYLESS_INTERACTION_OWNER ? chain : undefined);
-    if (oldest === undefined) return false;
-    drop(oldest);
+  const owned = ownerTotals.get(entry.owner);
+  let countNeeded = Math.max((owned?.count ?? 0) + extraCount - MAX_OWNER_INTERACTIONS, entries.size + extraCount - MAX_STORED_INTERACTIONS);
+  let bytesNeeded = Math.max((owned?.bytes ?? 0) + extraBytes - MAX_OWNER_INTERACTION_BYTES, totalBytes + extraBytes - MAX_INTERACTION_STORE_BYTES);
+  const keyless = entry.owner === KEYLESS_INTERACTION_OWNER;
+  let parentId = keyless && parent?.owner === entry.owner && entries.get(parent.id) === parent ? parent.id : undefined;
+  const retire = new Set<string>();
+  if (countNeeded > 0 || bytesNeeded > 0) {
+    const ancestors = new Set<string>();
+    for (let id = parentId; id !== undefined; id = keylessParents.get(id)) ancestors.add(id);
+    for (const candidate of entries.values()) {
+      if (candidate.owner !== entry.owner || candidate.id === entry.id || (keyless && !ancestors.has(candidate.id))) continue;
+      retire.add(candidate.id);
+      countNeeded--;
+      bytesNeeded -= candidate.bytes;
+      if (countNeeded <= 0 && bytesNeeded <= 0) break;
+    }
+    if (countNeeded > 0 || bytesNeeded > 0) return false;
   }
+  // A replacement must not link back to the old incarnation of its own id.
+  while (parentId !== undefined && (parentId === entry.id || retire.has(parentId))) parentId = keylessParents.get(parentId);
+  for (const id of retire) drop(id);
   drop(entry.id);
+  if (parentId !== undefined) keylessParents.set(entry.id, parentId);
   entries.set(entry.id, { id: entry.id, owner: entry.owner, history: entry.history, resource: entry.resource, bytes, writtenAt: now, chain });
   totalBytes += bytes;
-  const totals = owned();
+  const totals = ownerTotals.get(entry.owner) ?? { count: 0, bytes: 0 };
   ownerTotals.set(entry.owner, { count: totals.count + 1, bytes: totals.bytes + bytes });
   return true;
 }
@@ -134,5 +151,6 @@ export function evictOldestInteractionForBudget(): number {
 export function clearInteractionsForTests(): void {
   entries.clear();
   ownerTotals.clear();
+  keylessParents.clear();
   totalBytes = 0;
 }

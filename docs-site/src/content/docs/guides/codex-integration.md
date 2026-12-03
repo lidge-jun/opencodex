@@ -669,6 +669,10 @@ available for unresolved work. Commentary-only and unphased histories are preser
 only the compaction request, not stored attachments or ordinary model requests. It reduces repeated
 vision input but does not guarantee that a long text history fits the provider's context limit.
 
+A routed Vertex AI compaction keeps the existing history if the model finishes with empty,
+whitespace-only, reasoning-only, or tool-only output. A successful compaction requires visible
+summary text.
+
 `compactionRecovery` leaves the initial compaction on the conversation's selected route. It
 permits one emergency attempt only after a supported, pre-output compaction failure. It is
 separate from `compactionRouting`, which chooses another model before compaction starts, and
@@ -1549,6 +1553,13 @@ prove that later file contents belong to OpenCodex. If either file differs from 
 and lacks its own injected-state hash, automatic journal recovery and native restore report failure
 without changing either file or the journal. The saved original remains available for comparison;
 review it alongside the current files before choosing a manual recovery action.
+
+Run `ocx doctor` on the affected host. Its **Codex recovery journal** section compares each file
+with the original and reports whether the journal recorded its injected state. For example,
+`config.toml` may differ while the profile was absent in both states. The comparison works
+with the proxy stopped and prints no configuration values. If either file cannot be read safely,
+the report names it. Keep the current files and the journal.
+A local routing URL alone cannot establish which settings OpenCodex wrote.
 
 Files already equal to their saved originals are accepted without rewriting them. A missing file
 is distinct from an empty file. Verified injected hashes still allow normal snapshot restoration,

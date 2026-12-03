@@ -746,13 +746,30 @@ La app de escritorio Antigravity de Google (2.15 y posteriores) y la CLI `agy` (
 funcionar a través del gateway de OpenCodex. Conéctalas desde el panel o desde una terminal:
 
 ```bash
-ocx connect antigravity --model <id>   # desktop app: ~/.antigravity/settings.json
+ocx connect antigravity --model <id>   # configure both desktop app settings files
 ocx connect agy                        # agy CLI: a marked shell function in your profiles
 ocx connect antigravity status         # or: ocx connect agy status
 ocx disconnect antigravity             # or: ocx disconnect agy
 ```
 
 Usa `--model` solo con `ocx connect antigravity` para fijar el modelo predeterminado de la app de escritorio.
+
+Antigravity 2.15–2.29 lee únicamente `~/.antigravity/settings.json`. La versión 2.30 y las posteriores
+leen únicamente `~/.gemini/config/config.json`. Las actualizaciones de la app dejan la configuración
+del gateway en su ruta existente. OpenCodex escribe ambos archivos para instalaciones nuevas,
+actualizaciones y cambios a versiones anteriores sin detectar la versión de la app. Comprueba ambos
+archivos antes de escribir en cualquiera de ellos.
+
+El estado muestra primero `~/.gemini/config/config.json` y después `~/.antigravity/settings.json`.
+Indica `connected` solo cuando ambos coinciden con el gateway de OpenCodex. Una configuración
+incompleta se indica como `drifted`.
+
+OpenCodex acepta los registros de restauración antiguos de Antigravity de un solo archivo. Al
+reconectar, conserva los datos originales de restauración del archivo heredado y añade un registro
+para el archivo moderno.
+La desconexión comprueba y restaura únicamente los archivos registrados, cada uno de forma independiente.
+Los fallos parciales de escritura o restauración conservan los datos de recuperación necesarios para
+volver a intentarlo.
 
 Conectar registra lo que reemplazó. Desconectar restaura los bytes originales cuando el archivo no ha
 cambiado y, en caso contrario, revierte solo las entradas propias de OpenCodex y conserva tus otras
@@ -764,8 +781,10 @@ Recupera de una copia el bloque completo de `agy`, incluidas las dos líneas de 
 entre ellas, y vuelve a intentar la desconexión o la desinstalación. OpenCodex elimina el bloque entero
 y conserva los cambios que quedan fuera. También puedes restaurar el perfil original guardado, lo que
 reemplaza las ediciones posteriores. Un enlace simbólico de un perfil de `agy` debe apuntar a otro perfil compatible
-de la misma familia de shells dentro de tu directorio personal. El archivo de configuración de
-Antigravity debe resolverse a la ruta exacta `~/.antigravity/settings.json`. Reinicia Antigravity, o
+de la misma familia de shells dentro de tu directorio personal. Cada archivo de configuración de
+Antigravity debe resolverse a su propia ruta exacta dentro de tu directorio personal canónico. Los
+directorios superiores deben resolverse a `.gemini/config` para el archivo moderno y a `.antigravity`
+para el archivo heredado. Reinicia Antigravity, o
 abre una terminal nueva para `agy`, para aplicar un cambio. Al desconectar, `agy` omite los perfiles
 sin registro de restauración si no se pueden resolver o leer.
 `ocx uninstall` desconecta los clientes con registros de restauración guardados antes de eliminar la

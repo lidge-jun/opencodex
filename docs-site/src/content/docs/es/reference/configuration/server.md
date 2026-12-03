@@ -729,6 +729,30 @@ Los ids de modelo sin proveedor que coincidan son elegibles para interceptación
 }
 ```
 
+<a id="use-a-failover-combo-as-the-shadow-target"></a>
+
+### Usar un combo de conmutación por error como objetivo de sombra
+
+Para que las llamadas auxiliares interceptadas tengan un respaldo, crea un combo `failover` con tu
+ruta preferida en primer lugar. Por ejemplo, si tienes configuradas rutas de suscripción de OpenAI y
+Anthropic, crea el combo y selecciónalo como objetivo de sombra con el prefijo `combo/`. Sustituye
+los ID de modelo por los de tu configuración.
+
+```sh
+ocx combo set title-helpers --strategy failover --targets "openai/gpt-5.6-sol,anthropic/claude-haiku-5-5" --quota-only-fallback on
+ocx models shadow set combo/title-helpers --enabled on
+```
+
+En este ejemplo, el combo solo prueba el siguiente objetivo elegible si se confirma el agotamiento
+de cuota o facturación antes de que empiece la salida. Si el proveedor aplica un límite de frecuencia
+temporal a una solicitud, el cliente recibe ese error. Si el primer objetivo sigue en enfriamiento por
+un límite temporal, el combo devuelve `503 Service Unavailable` sin contactar con ningún objetivo.
+Configura `--quota-only-fallback off` en el combo para permitir la conmutación ante otros fallos
+reintentables antes de que empiece la salida.
+
+Consulta [Combos](/es/guides/combos/) para la elegibilidad de los objetivos y el
+[consentimiento de fallback medido](/es/guides/combos/#metered-fallback-consent).
+
 <a id="when-the-target-is-unavailable"></a>
 
 ### Cuando el objetivo no está disponible

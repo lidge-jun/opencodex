@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync,
   truncateSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +27,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 const read = (path: string) => readFileSync(path, "utf8");
 const recordPath = (id: string) => join(ctx.stateDir, "gateway-clients", id + ".json");
 const settings = () => join(ctx.home, ".antigravity", "settings.json");
+const modernSettings = () => join(ctx.home, ".gemini", "config", "config.json");
 const profile = () => join(ctx.home, ".zshrc");
 
 for (const [id, pathOf] of [["antigravity", settings], ["agy", profile]] as const) {
@@ -39,12 +40,16 @@ for (const [id, pathOf] of [["antigravity", settings], ["agy", profile]] as cons
     const other = join(root, "unrelated");
     writeFileSync(other, connected);
     const record = JSON.parse(read(recordPath(id)));
-    (id === "agy" ? record.files[0] : record).path = other;
-    writeFileSync(recordPath(id), JSON.stringify(record));
+    const entry = record.files.find((file: { path: string }) => file.path === path);
+    entry.path = other;
+    const invalidRecord = JSON.stringify(record);
+    writeFileSync(recordPath(id), invalidRecord);
+    const modernBefore = id === "antigravity" ? read(modernSettings()) : undefined;
     expect(client.disconnect(ctx)).toMatchObject({ ok: false, changed: false });
     expect(read(other)).toBe(connected);
     expect(read(path)).toBe(connected);
-    expect(existsSync(recordPath(id))).toBe(true);
+    if (id === "antigravity") expect(read(modernSettings())).toBe(modernBefore);
+    expect(read(recordPath(id))).toBe(invalidRecord);
   });
 
   for (const action of ["connect", "disconnect"] as const) {
@@ -60,7 +65,8 @@ for (const [id, pathOf] of [["antigravity", settings], ["agy", profile]] as cons
       });
       try {
         const result = action === "connect" ? client.connect(ctx, target) : client.disconnect(ctx);
-        expect(result).toMatchObject({ ok: false, code: "io-error", changed: false });
+        const changedFiles = id === "antigravity" ? [modernSettings()] : [];
+        expect(result).toMatchObject({ ok: false, code: "io-error", changed: changedFiles.length > 0, changedFiles });
       } finally { rename.mockRestore(); }
       expect(read(path)).toBe(edit);
       expect(existsSync(recordPath(id))).toBe(true);
@@ -199,6 +205,7 @@ test("Windows ACL hardening applies to restore records and leaves client files i
     const under = (dir: string) => aclPaths.some(path => dirname(path) === dir);
     expect(under(join(ctx.stateDir, "gateway-clients"))).toBe(true);
     expect(under(dirname(settings()))).toBe(false);
+    expect(under(dirname(modernSettings()))).toBe(false);
     expect(under(dirname(ps))).toBe(false);
   } finally {
     setWindowsHardeningForTests(null);
@@ -226,16 +233,137 @@ test("agy refuses BOM-less UTF-16 instead of appending a different encoding", ()
   expect(readFileSync(profile())).toEqual(utf16);
 });
 
-test("Antigravity reconnect retains a matching pending default after an unrelated edit", () => {
-  writeFileSync(settings(), originals.antigravity);
+test("Antigravity reconnect retains matching pending defaults after unrelated edits", () => {
+  mkdirSync(dirname(modernSettings()), { recursive: true });
+  for (const path of [modernSettings(), settings()]) writeFileSync(path, originals.antigravity);
   expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target).ok).toBe(true);
   const old = JSON.parse(read(recordPath("antigravity")));
   expect(GATEWAY_CLIENTS.antigravity.connect(ctx, { ...target, defaultModel: "pending" }).ok).toBe(true);
-  const { written, writtenSha256 } = JSON.parse(read(recordPath("antigravity")));
-  writeFileSync(recordPath("antigravity"), JSON.stringify({ ...old, pending: { written, writtenSha256 } }));
-  const doc = JSON.parse(read(settings()));
-  writeFileSync(settings(), JSON.stringify({ ...doc, theme: "light" }));
+  const applied = JSON.parse(read(recordPath("antigravity")));
+  for (const entry of old.files) {
+    const next = applied.files.find((file: { path: string }) => file.path === entry.path);
+    entry.pending = { written: next.written, writtenSha256: next.writtenSha256 };
+    const doc = JSON.parse(read(entry.path));
+    writeFileSync(entry.path, JSON.stringify({ ...doc, theme: "light" }));
+  }
+  writeFileSync(recordPath("antigravity"), JSON.stringify(old));
   expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target).ok).toBe(true);
   expect(GATEWAY_CLIENTS.antigravity.disconnect(ctx).restore).toBe("path-wise");
-  expect(JSON.parse(read(settings()))).toEqual({ theme: "light", models: { defaultModelId: "mine" } });
+  for (const path of [modernSettings(), settings()]) {
+    expect(JSON.parse(read(path))).toEqual({ theme: "light", models: { defaultModelId: "mine" } });
+  }
+});
+
+for (const [label, pathOf] of [["modern", modernSettings], ["legacy", settings]] as const) {
+  test.each([false, true])("Antigravity preflights malformed " + label + " settings before edits with an existing record = %s", connected => {
+    mkdirSync(dirname(modernSettings()), { recursive: true });
+    for (const path of [modernSettings(), settings()]) writeFileSync(path, originals.antigravity);
+    const app = GATEWAY_CLIENTS.antigravity;
+    if (connected) expect(app.connect(ctx, target).ok).toBe(true);
+    const saved = connected ? read(recordPath("antigravity")) : null;
+    writeFileSync(pathOf(), '{"theme":');
+    const before = [modernSettings(), settings()].map(path => read(path));
+    expect(app.connect(ctx, { ...target, defaultModel: "new-model" })).toMatchObject({
+      ok: false, code: "unsupported-file", changed: false, changedFiles: [],
+    });
+    expect([modernSettings(), settings()].map(path => read(path))).toEqual(before);
+    expect(existsSync(recordPath("antigravity"))).toBe(connected);
+    if (connected) expect(read(recordPath("antigravity"))).toBe(saved);
+  });
+
+  test("Antigravity validates the exact " + label + " restore path before any restore", () => {
+    mkdirSync(dirname(modernSettings()), { recursive: true });
+    for (const path of [modernSettings(), settings()]) writeFileSync(path, originals.antigravity);
+    const app = GATEWAY_CLIENTS.antigravity;
+    expect(app.connect(ctx, target).ok).toBe(true);
+    const before = [modernSettings(), settings()].map(path => read(path));
+    const sibling = pathOf() + ".backup";
+    writeFileSync(sibling, read(pathOf()));
+    const saved = JSON.parse(read(recordPath("antigravity")));
+    const entry = saved.files.find((file: { path: string }) => file.path === pathOf());
+    entry.path = sibling;
+    entry.resolvedPath = sibling;
+    const invalid = JSON.stringify(saved);
+    writeFileSync(recordPath("antigravity"), invalid);
+    expect(app.disconnect(ctx)).toMatchObject({ ok: false, changed: false, changedFiles: [] });
+    expect([modernSettings(), settings()].map(path => read(path))).toEqual(before);
+    expect(read(sibling)).toBe(read(pathOf()));
+    expect(read(recordPath("antigravity"))).toBe(invalid);
+  });
+}
+
+test.skipIf(process.platform === "win32")("Antigravity refuses a modern symlink to the allowed legacy settings file", () => {
+  const app = GATEWAY_CLIENTS.antigravity;
+  writeFileSync(settings(), originals.antigravity);
+  mkdirSync(dirname(modernSettings()), { recursive: true });
+  symlinkSync(settings(), modernSettings());
+  expect(app.status(ctx, target)).toMatchObject({
+    state: "drifted", files: [{ path: modernSettings() }, { path: settings() }],
+  });
+  expect(app.connect(ctx, target)).toMatchObject({ ok: false, code: "io-error", changed: false, changedFiles: [] });
+  expect(read(settings())).toBe(originals.antigravity);
+  expect(readlinkSync(modernSettings())).toBe(settings());
+  expect(existsSync(recordPath("antigravity"))).toBe(false);
+});
+
+test.skipIf(process.platform === "win32")("Antigravity refuses a dangling modern settings symlink before touching legacy", () => {
+  writeFileSync(settings(), originals.antigravity);
+  mkdirSync(dirname(modernSettings()), { recursive: true });
+  const missing = join(ctx.home, "missing-settings.json");
+  symlinkSync(missing, modernSettings());
+  expect(GATEWAY_CLIENTS.antigravity.status(ctx, target).state).toBe("drifted");
+  expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target)).toMatchObject({
+    ok: false, code: "io-error", changed: false, changedFiles: [],
+  });
+  expect(read(settings())).toBe(originals.antigravity);
+  expect(readlinkSync(modernSettings())).toBe(missing);
+  expect(existsSync(missing)).toBe(false);
+  expect(existsSync(recordPath("antigravity"))).toBe(false);
+});
+
+test.skipIf(process.platform === "win32")("Antigravity refuses a redirected modern config directory even when config.json is absent", () => {
+  writeFileSync(settings(), originals.antigravity);
+  mkdirSync(join(ctx.home, ".gemini"));
+  const outside = join(root, "redirected-config");
+  mkdirSync(outside);
+  symlinkSync(outside, dirname(modernSettings()), "dir");
+  expect(GATEWAY_CLIENTS.antigravity.status(ctx, target).state).toBe("drifted");
+  expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target)).toMatchObject({
+    ok: false, code: "io-error", changed: false, changedFiles: [],
+  });
+  expect(read(settings())).toBe(originals.antigravity);
+  expect(readlinkSync(dirname(modernSettings()))).toBe(outside);
+  expect(existsSync(join(outside, "config.json"))).toBe(false);
+  expect(existsSync(recordPath("antigravity"))).toBe(false);
+});
+
+test("Antigravity refuses a non-regular modern settings file before touching legacy", () => {
+  writeFileSync(settings(), originals.antigravity);
+  mkdirSync(modernSettings(), { recursive: true });
+  expect(GATEWAY_CLIENTS.antigravity.status(ctx, target).state).toBe("drifted");
+  expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target)).toMatchObject({
+    ok: false, code: "io-error", changed: false, changedFiles: [],
+  });
+  expect(read(settings())).toBe(originals.antigravity);
+  expect(lstatSync(modernSettings()).isDirectory()).toBe(true);
+  expect(existsSync(recordPath("antigravity"))).toBe(false);
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("Antigravity treats an unreadable modern directory as drifted and leaves legacy untouched", () => {
+  writeFileSync(settings(), originals.antigravity);
+  const modernDirectory = dirname(modernSettings());
+  mkdirSync(modernDirectory, { recursive: true });
+  writeFileSync(modernSettings(), originals.antigravity);
+  chmodSync(modernDirectory, 0);
+  try {
+    expect(GATEWAY_CLIENTS.antigravity.status(ctx, target).state).toBe("drifted");
+    expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target)).toMatchObject({
+      ok: false, code: "io-error", changed: false, changedFiles: [],
+    });
+    expect(read(settings())).toBe(originals.antigravity);
+    expect(existsSync(recordPath("antigravity"))).toBe(false);
+  } finally {
+    chmodSync(modernDirectory, 0o755);
+  }
+  expect(read(modernSettings())).toBe(originals.antigravity);
 });

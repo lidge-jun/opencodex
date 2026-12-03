@@ -297,6 +297,8 @@ Mientras el modo está activo, la anulación de banda lateral de voz en tiempo r
 
 Cuando OpenCodeX traduce la compactación remota para proveedores como Google, reemplaza las imágenes de giros anteriores con notas cortas de reapertura si existe una respuesta final explícita posterior. El análisis existente y las referencias de archivo permanecen en la entrada de resumen; las imágenes después de la última respuesta final permanecen disponibles para el trabajo no resuelto. Se conservan las historias sin fase y solo comentarios. Esto afecta solo a la solicitud de compactación, no a los archivos adjuntos almacenados o a las solicitudes de modelo ordinarias. Reduce la entrada de visión repetida, pero no garantiza que un largo historial de texto se ajuste al límite de contexto del proveedor.
 
+Una compactación enrutada de Vertex AI conserva el historial existente si el modelo termina con una salida vacía, solo con espacios en blanco, solo con razonamiento o solo con herramientas. Una compactación exitosa requiere texto de resumen visible.
+
 `compactionRecovery` deja la compactación inicial en la ruta seleccionada de la conversación. Permite un intento de emergencia solo después de un fallo de compactación previo a la salida soportado. Está separado de `compactionRouting`, que elige otro modelo antes de que comience la compactación, y de `codexClientCompaction`, que cambia la forma del proveedor de Codex.
 
 ```json
@@ -757,6 +759,13 @@ Cuando opencodex se ejecuta como un [servicio de fondo](/es/reference/cli/lifecy
 ### Recuperación sin hashes de inyección
 
 La revista guarda los hashes originales `config.toml` y `opencodex.config.toml` más del estado OpenCodex inyectado. Un diario heredado o una interrupción antes de que se registraran esos hashes no pueden probar que el contenido posterior del archivo pertenezca a OpenCodex. Si cualquiera de los archivos difiere de su original guardado y carece de su propio hash de estado inyectado, la recuperación automática del diario y el error del informe de restauración nativa sin cambiar el archivo o la revista. El original guardado permanece disponible para la comparación; revíselo junto con los archivos actuales antes de elegir una acción de recuperación manual.
+
+Ejecute `ocx doctor` en el host afectado. Su sección **Codex recovery journal** compara cada archivo
+con el original e informa si el diario registró su estado inyectado. Por ejemplo, `config.toml` puede
+diferir mientras que el perfil estaba ausente en ambos estados. La comparación funciona con el proxy
+detenido y no imprime valores de configuración. Si alguno de los archivos no se puede leer de forma segura,
+el informe lo nombra. Conserve los archivos actuales y el diario.
+Una URL de enrutamiento local por sí sola no puede establecer qué ajustes escribió OpenCodex.
 
 Los archivos que ya son iguales a sus originales guardados se aceptan sin reescribirlos. Un archivo faltante es distinto de un archivo vacío. Los hashes inyectados verificados aún permiten la restauración normal de instantáneas y las ediciones posteriores en configuraciones respaldadas por hash conservan el comportamiento de limpieza de campo propio existente.
 

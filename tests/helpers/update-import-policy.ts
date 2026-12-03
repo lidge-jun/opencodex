@@ -52,7 +52,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { npmCachePreflightFailureMessage, resolveNpmCachePath, runNpmCachePreflight, } from \"../src/update/npm-cache-preflight.mjs\";",
     "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from \"../src/update/tray-update-plan.mjs\";",
     "import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
-    "import { manualUpdateFailureGuidance, npmUpdateFailureGuidance } from \"../src/update/update-failure-guidance.mjs\";",
+    "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from \"../src/update/update-failure-guidance.mjs\";",
     "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"../src/update/supervised-recovery.mjs\";"
   ],
@@ -196,7 +196,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { isNewer } from \"./notify\";",
     "import { isRealBunBinary } from \"../lib/bun-binary-validator.mjs\";",
     "import { planWindowsTrayUpdate } from \"./tray-update-plan.mjs\";",
-    "import { GUI_UPDATE_FAILURE_NEXT_STEP } from \"./update-failure-guidance.mjs\";",
+    "import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardStopReason } from \"./update-failure-guidance.mjs\";",
     "import { npmCachePreflightFailureMessage, runNpmCachePreflight, type NpmCachePreflightReason, } from \"./npm-cache-preflight.mjs\";",
     "import { guiUpdateWorkerCommand } from \"./worker-launch\";",
     "import { prepareWorkerUpdateHome, packageOnlyUpdateSucceeded } from \"./job-update-home\";",

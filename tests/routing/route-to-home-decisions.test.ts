@@ -19,7 +19,7 @@ function scenario(body: string) {
     const child = spawnSync(process.execPath, ["--eval", `
       import { expect } from 'bun:test';
       import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-      import { join } from 'node:path';
+      import { join, resolve, sep } from 'node:path';
       import { getDefaultConfig, saveConfig, loadConfig } from './src/config';
       import { writeLinkStore } from './src/link/store';
       import { linkStorePath } from './src/link/paths';
@@ -34,6 +34,8 @@ function scenario(body: string) {
       import { applyIntegration } from './src/integrations/writer';
       import { createIntegrationStateStore } from './src/integrations/store';
       import { INTEGRATION_CLIENTS } from './src/integrations/registry';
+      import { isolateClientLifecycleLock } from './tests/helpers/client-lifecycle-lock';
+      const clientLifecycle = isolateClientLifecycleLock(process.env.HOME);
       writeFileSync(join(process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR,'_meta.json'),JSON.stringify({entries:[]}));
       const local = getDefaultConfig(); local.port=18274; local.hostname='127.0.0.1';
       local.defaultProvider='fixture';local.providers={fixture:{adapter:'openai-chat',baseUrl:'http://127.0.0.1:1/v1',allowPrivateNetwork:true,liveModels:false,models:['fixture-model']}};
@@ -69,6 +71,8 @@ function scenario(body: string) {
       };
       const asideRouted = () => !!JSON.parse(readFileSync(asideModels, 'utf8')).providers.opencodex;
       ${body}
+      const clientLockPaths = clientLifecycle.acquisitions.map(({ path }) => path);
+      expect(clientLockPaths.filter(path => !path.startsWith(resolve(process.env.HOME) + sep))).toEqual([]);
     `], { cwd: repoRoot(), encoding: "utf8", timeout: SPAWN_BUDGET_MS - 5_000,
       env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex"),
         CODEX_SQLITE_HOME: join(home, ".codex"), OPENCODEX_HOME: join(home, ".opencodex"),
@@ -90,6 +94,7 @@ test("on an upgraded linked Home a dashboard toggle leaves the Children's file d
   expect(readRouteIntentState().defaults.pi).toEqual({ enabled: false });
   expect(readRouteIntentState().devices.home?.pi).toEqual({ enabled: true });
   expect((await homeSync('pi'))?.outcome).toBe('current');
+  expect(clientLifecycle.acquisitions.map(({ path }) => path)).toContain(join(process.env.HOME, 'locks', 'lifecycle.sqlite'));
   expect(piRouted()).toBe(true);
   expect(readRouteIntentState().defaults.pi).toEqual({ enabled: false });
   expect((await childIntent()).pi).toEqual({ enabled: false });
