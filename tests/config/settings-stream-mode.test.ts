@@ -1128,8 +1128,9 @@ describe("manual compaction settings", () => {
     const maxEmoji = "🙂".repeat(8192);
     expect((await putSettings(config, { compactionAdditionalInstructions: maxEmoji }))?.status).toBe(200);
     expect(loadConfig().compactionAdditionalInstructions).toBe(maxEmoji);
-    expect((await putSettings(config, { compactionAdditionalInstructions: "Line 1\r\nLine 2" }))?.status).toBe(200);
-    expect(loadConfig().compactionAdditionalInstructions).toBe("Line 1\nLine 2");
+    const nearCapCrlf = "a".repeat(8100) + "\r\n".repeat(46);
+    expect((await putSettings(config, { compactionAdditionalInstructions: nearCapCrlf }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe("a".repeat(8100) + "\n".repeat(46));
     expect((await putSettings(config, { compactionAdditionalInstructions: instructions }))?.status).toBe(200);
     for (const value of [false, {}, "x".repeat(8193), "🙂".repeat(8193)]) {
       expect((await putSettings(config, { compactionAdditionalInstructions: value, compactionRouting: null }))?.status).toBe(400);

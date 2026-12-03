@@ -835,7 +835,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         if (compactionAdditionalInstructions === null || (compactionAdditionalInstructions?.success && !compactionAdditionalInstructions.data.trim())) {
           deleteConfigTopLevelKey(config, "compactionAdditionalInstructions");
         } else if (compactionAdditionalInstructions?.success) {
-          config.compactionAdditionalInstructions = compactionAdditionalInstructions.data.replace(/\r\n?/g, "\n");
+          config.compactionAdditionalInstructions = compactionAdditionalInstructions.data;
         }
         if (compactionRecovery === null) deleteConfigTopLevelKey(config, "compactionRecovery");
         else if (compactionRecovery?.success) config.compactionRecovery = compactionRecovery.data;

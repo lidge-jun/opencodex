@@ -297,7 +297,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
         : t("compactionRouting.providerWarning", { provider }));
 
   return (
-    <section className="panel" aria-labelledby="compaction-routing-title" aria-busy={busy || (saved === undefined && !loadError)}>
+    <section className="panel" aria-labelledby="compaction-routing-title" aria-busy={busy || loading}>
       <div className="spread" style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 20rem", minWidth: 0 }}>
           <div className="font-semibold" id="compaction-routing-title">{t("compactionRouting.title")}</div>
@@ -373,7 +373,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
           aria-describedby="compaction-additional-instructions-hint"
           disabled={disabled} onChange={event => {
             // The server caps code points; HTML maxlength counts UTF-16 units, so emoji would hit the UI limit first.
-            setInstructions([...event.target.value].slice(0, promptDefaults.maxAdditionalInstructionsLength).join(""));
+            setInstructions([...event.target.value.replace(/\r\n?/g, "\n")].slice(0, promptDefaults.maxAdditionalInstructionsLength).join(""));
             setFeedback(null);
           }} />
         <div id="compaction-additional-instructions-hint" className="muted setting-hint">{t("compactionRouting.additionalInstructionsHint")}</div>
