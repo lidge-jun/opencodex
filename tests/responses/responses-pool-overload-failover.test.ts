@@ -442,6 +442,22 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
     expect(sharedSpendLedger().snapshot("pool", "openai")).toMatchObject({ reserved: 0, unresolved: attempts * 100 });
   });
 
+  test.each([
+    { step: "lane-bare-then-refuse", attempts: 2, expected: 2, terminal: "response.completed" },
+    { step: "lane-mismatch-then-refuse", attempts: 2, expected: 1, terminal: "server_is_overloaded" },
+    { step: "lane-bare-then-refuse", attempts: 1, expected: 1, terminal: "server_is_overloaded" },
+  ] as const)("pool lane refusal uses $expected/$attempts physical sends", async ({ step, attempts, expected, terminal }) => {
+    const config = poolConfig([WORK]);
+    config.providers.openai!.transientRetryOn5xx = { enabled: true, attempts };
+    FakeWebSocket.plan = [step, "ok"];
+    const { response, body, logCtx } = await send(config);
+    expect(response.status).toBe(200);
+    expect(body).toContain(terminal);
+    expect(FakeWebSocket.instances.flatMap(socket => socket.sent)).toHaveLength(expected);
+    expect(sockets()).toEqual(Array(expected).fill("Bearer work-access"));
+    expect(logCtx.activeAttempt?.sendCount).toBe(expected);
+  });
+
   test("the same account is retried first and serves the turn", async () => {
     FakeWebSocket.plan = ["refuse", "ok"];
     const { response, body, logCtx } = await send(poolConfig());
