@@ -65,8 +65,62 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, pkgName, version, 
 }
 
 /**
- * The dashboard job only sees the launcher's exit status; its output is withheld because it can
- * carry local paths. Point at the terminal, where the launcher prints the phase-specific step.
+ * Generic dashboard failures retain the launcher's exit status. Its output can carry local
+ * paths, so point at the terminal where the launcher prints the phase-specific step.
  */
 export const GUI_UPDATE_FAILURE_NEXT_STEP =
   "Run 'ocx update' in a terminal to see the reason and the exact recovery step.";
+
+const stopMessages = new Map([
+  ["access-denied", "Windows denied access during the service stop."],
+  ["evidence-unreadable", "OpenCodex could not read the Windows service or process state needed to verify the stop."],
+  ["unbound-wrapper", "OpenCodex could not verify ownership of the Windows service wrapper."],
+  ["unverified-budget", "The remaining time was insufficient to verify the Windows service stop."],
+]);
+export const DASHBOARD_STOP_ARG = "--ocx-dashboard-stop=";
+
+// The worker appends this private argument after logging the public command. Consume it
+// before the launcher starts children. Older launchers ignore the argument and construct
+// their own stop and package-manager argv; neither receives the worker's correlation value.
+export function takeDashboardStopToken(argv, platform) {
+  const arg = argv.at(-1);
+  if (platform !== "win32" || argv[2] !== "update" || !argv.includes("--update-worker-result")
+    || typeof arg !== "string" || !arg.startsWith(DASHBOARD_STOP_ARG)) return null;
+  const token = arg.slice(DASHBOARD_STOP_ARG.length);
+  if (!/^[0-9a-f]{32}$/.test(token)) return null;
+  argv.pop();
+  return token;
+}
+
+/** Only the stdout of the launcher's own stop --json child is a stop report. */
+export function dashboardStopMarker(token, result) {
+  if (!token || result.status !== 1 || result.signal || result.error
+    || typeof result.stdout !== "string" || result.stdout.length > 8192) return null;
+  try {
+    const report = JSON.parse(result.stdout);
+    if (report?.schema === "ocx-stop/1" && report.ok === false && report.outcome === "failed"
+      && report.exitCode === 1 && stopMessages.has(report.serviceStopReason)) {
+      return `ocx-dashboard-pre-stop/1 ${token} ${report.serviceStopReason}`;
+    }
+  } catch { /* Old or malformed output keeps the generic update failure. */ }
+  return null;
+}
+
+export function readDashboardStopReason(token, result) {
+  if (!token || result.status !== 1 || result.signal || result.error || typeof result.stdout !== "string") return null;
+  const stdout = result.stdout.trimEnd();
+  const line = stdout.slice(stdout.lastIndexOf("\n") + 1);
+  for (const reason of stopMessages.keys()) {
+    if (line === `ocx-dashboard-pre-stop/1 ${token} ${reason}`) return reason;
+  }
+  return null;
+}
+
+export function dashboardStopFailureMessage(reason) {
+  const message = stopMessages.get(reason);
+  if (!message) return null;
+  const stop = reason === "unverified-budget"
+    ? "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline"
+    : "Run 'ocx stop'";
+  return `Update stopped before package replacement. ${message} ${stop} in the same Windows account. Once the stop is verified, run 'ocx update'.`;
+}

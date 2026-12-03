@@ -1004,6 +1004,7 @@ export async function deliverPassthroughResponse(
           : undefined,
         grokUpstreamEchoEnabled
           ? createGrokUpstreamEnvelopeEchoBlockRewrite(
+            translatorBudget,
             rememberPassthroughResponse ? (response) => {
               if (requiredStreamGuard) requiredStreamGuard.rememberCompleted(response, rememberPassthroughResponseChecked);
               else rememberPassthroughResponseChecked(response);

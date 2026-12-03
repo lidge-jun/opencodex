@@ -379,6 +379,11 @@ changed to `openai`, `exec` is normalized to `cli`, and the event marker is set.
 legitimate dedicated-provider history. Back up the state and run it only when that full scope is
 intended.
 
+Preflight stops before relabeling and reports `history_rollout_uninspectable` if a thread’s history
+exists only as `.jsonl.zst`, the last record lacks a terminating newline, or the final records
+cannot be classified within the 16 MiB read limit.
+Leave the existing files in place. This command does not rebuild the mobile conversation index.
+
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 
 Repair one thread that was compacted through a routed provider before resuming it through native
@@ -922,6 +927,7 @@ On Windows, the install syntax is `ocx service install [--native|--scheduler] [-
 For a fresh Task Scheduler install, the CLI first tries to register the task with the current
 permissions. If Windows denies access, run `ocx service install --scheduler` from an administrator
 PowerShell, or run `ocx service install --scheduler --allow-uac` to allow Windows to ask for elevation.
+The CLI also recognizes the Korean Task Scheduler message `오류: 액세스가 거부되었습니다.` and displays the same instructions.
 The prompt still requires approval and installation can still fail. Without the flag, the CLI
 opens no UAC prompt for registration or for cleanup if the install fails. When rollback attempts to delete the task,
 the CLI reports whether it is still registered if it can verify the result. After any failed install,

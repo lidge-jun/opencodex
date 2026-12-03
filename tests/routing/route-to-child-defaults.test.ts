@@ -19,7 +19,7 @@ function scenario(body: string) {
     const child = spawnSync(process.execPath, ["--eval", `
       import { expect } from 'bun:test';
       import { existsSync, writeFileSync } from 'node:fs';
-      import { join } from 'node:path';
+      import { join, resolve, sep } from 'node:path';
       import { getDefaultConfig, saveConfig, loadConfig } from './src/config';
       import { setIntegrationEnabled } from './src/codex/desired-state';
       import { setHomeIntegrationEnabled } from './src/routing/home-route-capture';
@@ -35,6 +35,8 @@ function scenario(body: string) {
       import { readRouteIntentState, routeIntentStatePath } from './src/routing/route-intent-state';
       import { setPersistedConfigMutationBeforeCommitForTests } from './src/config/persisted-mutation';
       import { dispatchCommand } from './src/cli/dispatch';
+      import { isolateClientLifecycleLock } from './tests/helpers/client-lifecycle-lock';
+      const clientLifecycle = isolateClientLifecycleLock(process.env.HOME);
       writeFileSync(join(process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR,'_meta.json'),JSON.stringify({entries:[]}));
       const local = getDefaultConfig(); local.port=18274; local.hostname='127.0.0.1';
       local.defaultProvider='fixture';local.providers={fixture:{adapter:'openai-chat',baseUrl:'http://127.0.0.1:1/v1',allowPrivateNetwork:true,liveModels:false,models:['fixture-model']}};
@@ -67,6 +69,8 @@ function scenario(body: string) {
         } finally { console.log = log; console.error = error; }
       };
       ${body}
+      const clientLockPaths = clientLifecycle.acquisitions.map(({ path }) => path);
+      expect(clientLockPaths.filter(path => !path.startsWith(resolve(process.env.HOME) + sep))).toEqual([]);
     `], { cwd: repoRoot(), encoding: "utf8", timeout: SPAWN_BUDGET_MS - 5_000,
       env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex"),
         CODEX_SQLITE_HOME: join(home, ".codex"), OPENCODEX_HOME: join(home, ".opencodex"),
@@ -84,6 +88,7 @@ test("ocx restore on an upgraded linked Home with no saved route intent keeps Ch
   expect((await childIntent()).codex).toEqual({ enabled: true });
   // A later initialization captures nothing from the Home-only change.
   expect((await call('/api/route-to', { client: 'pi', action: 'off' })).status).toBe(200);
+  expect(clientLifecycle.acquisitions.map(({ path }) => path)).toContain(join(process.env.HOME, 'locks', 'lifecycle.sqlite'));
   expect(readRouteIntentState().defaults.codex).toEqual({ enabled: true });
   expect((await childIntent()).codex).toEqual({ enabled: true });
 `), SPAWN_BUDGET_MS);
