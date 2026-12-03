@@ -537,7 +537,10 @@ describe("automatic pool all-account refusal acceptance", () => {
     }
   });
 
-  test.each([false, true])("main-pool refusal stays with its physical identity (replacement %s)", async replace => {
+  test.each([
+    { replace: false, success: false }, { replace: true, success: false },
+    { replace: false, success: true }, { replace: true, success: true },
+  ])("main-pool evidence stays with its physical identity (%j)", async ({ replace, success }) => {
     const release = acquireOwnedSpendHome();
     const model = "gpt-6.2-sol";
     const writeMain = (account: string) => writeFileSync(join(TEST_DIR, "auth.json"), JSON.stringify({ tokens: {
@@ -548,6 +551,10 @@ describe("automatic pool all-account refusal acceptance", () => {
       if (replace) {
         writeMain("fixture-main-after");
         reconcileMainCodexAccountRuntimeState();
+      }
+      if (success) {
+        recordCodexModelDenialEvidence(MAIN_CODEX_ACCOUNT_ID, model, undefined);
+        return undefined;
       }
       return Response.json({ detail: `The '${model}' model is not supported when using Codex with a ChatGPT account.` }, { status: 400 });
     } });
@@ -563,9 +570,10 @@ describe("automatic pool all-account refusal acceptance", () => {
       });
       const response = await handleResponses(req, config, {} as RequestLogContext);
       await response.text();
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(success ? 200 : 400);
       expect(harness.sends).toHaveLength(1);
-      expect(cachedDeniedCodexAccountIdsForModel(model)?.has(MAIN_CODEX_ACCOUNT_ID) === true).toBe(!replace);
+      expect(cachedDeniedCodexAccountIdsForModel(model)?.has(MAIN_CODEX_ACCOUNT_ID) === true)
+        .toBe(success ? replace : !replace);
     } finally {
       release(); restorePool401Fetch(); clearResponseStateForTests();
     }
