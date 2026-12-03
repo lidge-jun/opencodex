@@ -516,6 +516,86 @@ describe("catalog context limit", () => {
       routeDecision: { requestedModel: "relay/large", routeKind: "explicit-provider", selected: { provider: "backup", model: "small", reason: "blocked-model-redirect" } },
     }), { "backup/small": 64_000, "relay/large": 200_000 }, ["backup/small"], 64_000);
   });
+
+  test("restart-hydrated Codex pool rows recover their canonical provider only from a Codex pool account label", () => {
+    const model = "gpt-daybreak-blue-latest";
+    const label = "pa1b2c3";
+    const pool = `openai-${label}`;
+    type Trace = Parameters<typeof buildRouteDecisionTrace>[0];
+    const policyTrace: Trace = {
+      requestedModel: "policy/daily", routeKind: "policy", profile: { id: "daily", revision: "rev-1" },
+      selected: { provider: "relay-a", model: "model-a", reason: "policy-selected" },
+    };
+    const restart = (live: Partial<RequestLogEntry> & { routeDecision: Trace }): RequestLogEntry[] => {
+      const row = {
+        requestId: "codex-pool", timestamp: 1, status: 200, durationMs: 1, usageStatus: "reported",
+        usage: { inputTokens: 100, outputTokens: 1 }, ...live, routeDecision: buildRouteDecisionTrace(live.routeDecision),
+      } as RequestLogEntry;
+      const hydrated = requestLogEntryFromPersistedUsage(normalizeUsageEntryForTest(row as never));
+      expect(hydrated.canonicalProvider).toBeUndefined();
+      expect(hydrated.requestedAlias).toBeUndefined();
+      // A Codex pool label survives the round trip; labels outside the account-label contract do not.
+      if (live.accountLogLabel === label) expect(hydrated.accountLogLabel).toBe(label);
+      return [row, hydrated];
+    };
+    const windowOf = (entry: RequestLogEntry, catalog: Record<string, number>) => {
+      const meter = buildLiveMeter(new URLSearchParams(), { entries: () => [entry], contextLimit: (m: string) => catalog[m] ?? null });
+      const context = meter.status === 200 ? meter.body.latest?.context : undefined;
+      return context?.limitTokens ?? context?.reason;
+    };
+    const bare = { [model]: 922_000 };
+
+    // F1: policy initial pick relay-a fails, a secondary Codex account serves the fallback.
+    for (const entry of restart({
+      provider: pool, canonicalProvider: "openai", accountLogLabel: label, model,
+      requestedModel: "policy/daily", requestedAlias: `openai/${model}`, routeDecision: policyTrace,
+    })) {
+      expect(catalogLimitCandidates(entry)).toEqual([model]);
+      expect(windowOf(entry, bare)).toBe(922_000);
+    }
+
+    // F2: a configured model alias resolved to openai and served by a secondary Codex account.
+    const [aliasLive, aliasRestart] = restart({
+      provider: pool, canonicalProvider: "openai", accountLogLabel: label, model,
+      requestedModel: "review-shortcut", requestedAlias: "review-shortcut",
+      routeDecision: {
+        requestedModel: "review-shortcut", routeKind: "explicit-provider",
+        selected: { provider: "openai", model, reason: "model-alias" },
+      },
+    });
+    expect(catalogLimitCandidates(aliasLive!)).toEqual([model, "review-shortcut"]);
+    expect(catalogLimitCandidates(aliasRestart!)).toEqual([model]);
+    for (const entry of [aliasLive!, aliasRestart!]) expect(windowOf(entry, bare)).toBe(922_000);
+
+    // S6 with a Codex pool label: the bare window is recovered; the qualified-only window still needs the
+    // persisted requestedAlias, which the ledger drops, so the restart row stays fail closed there.
+    const [nsLive, nsRestart] = restart({
+      provider: pool, canonicalProvider: "openai", accountLogLabel: label, model,
+      requestedModel: `openai/${model}`, requestedAlias: `openai/${model}`,
+      routeDecision: {
+        requestedModel: `openai/${model}`, routeKind: "explicit-provider",
+        selected: { provider: "openai", model, reason: "explicit-provider-namespace" },
+      },
+    });
+    expect(windowOf(nsLive!, { [`openai/${model}`]: 922_000 })).toBe(922_000);
+    expect(windowOf(nsRestart!, { [`openai/${model}`]: 922_000 })).toBe("limit_unknown");
+    expect(windowOf(nsRestart!, bare)).toBe(922_000);
+
+    // Counter-examples: labels outside the Codex pool family, or a provider that does not end in the
+    // label, are custom providers sharing a prefix and are never folded into openai.
+    for (const [provider, accountLogLabel] of [
+      ["openai-foo", "foo"],
+      ["openai-oa1b2c3", "oa1b2c3"],
+      ["openai-work", label],
+    ] as const) {
+      for (const entry of restart({ provider, accountLogLabel, model, requestedModel: "policy/daily", routeDecision: {
+        ...policyTrace, selected: { provider: "openai", model, reason: "policy-selected" },
+      } })) {
+        expect(catalogLimitCandidates(entry)).toEqual([`${provider}/${model}`]);
+        expect(windowOf(entry, bare)).toBe("limit_unknown");
+      }
+    }
+  });
 });
 
 describe("data-plane admission and CORS", () => {

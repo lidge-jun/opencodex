@@ -7,6 +7,7 @@
  * The body carries numbers, model and provider names and reason codes only. A `conversation`
  * filter narrows the rows but is never echoed, and neither is any stored conversation digest.
  */
+import { CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { readCatalog, readCodexCatalogPath } from "../codex/catalog";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { routedSlug } from "../providers/slug-codec";
@@ -123,13 +124,32 @@ function candidatesForRoute(
 }
 
 /**
+ * Canonical provider the row itself proves, without the route trace. `canonicalProvider` is not
+ * persisted by the usage ledger, so a restart-hydrated Codex pool row is recognised from its own
+ * fields instead: the account was logged as `<provider>-<label>` (`formatCodexProviderForLog`)
+ * together with `accountLogLabel` = that same label (`codexAuthContextLogLabel`), and only Codex
+ * pool accounts carry `p<hex6>` labels; other OAuth and API-key accounts are `o…` / `k…`.
+ */
+function provenProviderOf(
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "accountLogLabel">,
+): string | undefined {
+  if (entry.canonicalProvider) return entry.canonicalProvider;
+  const { provider, accountLogLabel: label } = entry;
+  if (provider && label && CODEX_ACCOUNT_LOG_LABEL_RE.test(label)
+    && provider.length > label.length + 1 && provider.endsWith(`-${label}`)) {
+    return provider.slice(0, -(label.length + 1));
+  }
+  return undefined;
+}
+
+/**
  * Provider the row itself attests for judging `requestedAlias`. It never reads the route trace:
  * the trace is the claim being verified, so it cannot vouch for itself.
  */
 function aliasEvidenceProviderOf(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider">,
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "accountLogLabel">,
 ): string | undefined {
-  return entry.canonicalProvider ?? entry.provider;
+  return provenProviderOf(entry) ?? entry.provider;
 }
 
 /** Route kinds whose trace is built from the final route, so `selected` names the serving provider. */
@@ -138,33 +158,24 @@ const SERVING_TRACE_KINDS = new Set(["native", "default-provider", "explicit-pro
 /**
  * Provider for the plain catalog lookup of the served model: the row's serving provider, with the
  * trace's selected provider standing in only where the trace proves it is that same destination.
- * The usage ledger persists neither `canonicalProvider` nor `requestedAlias`, so a restart-hydrated
- * secondary-account row (`openai-<label>`) needs the trace to reach the native catalog again.
  *
- * - `canonicalProvider` is the row's own record and always wins.
+ * - The provider the row itself proves (`provenProviderOf`) always wins.
  * - Rows that carry `requestedAlias`, or whose trace says an alias or provider namespace chose the
  *   route, use the alias evidence provider, so an unverified trace never steers any of their lookups.
  * - Native, default-provider, explicit-provider and explicit-account traces (redirects included)
  *   are built from the final route and name the serving provider.
- * - A policy trace records the initial pick and a fallback may serve elsewhere, so it is used only
- *   when the row's provider is exactly that pick's account label (`<selected>-<accountLogLabel>`).
+ * - A policy trace records the initial pick and a fallback may serve elsewhere, so it is never used.
  * - Combo and trace-less rows use the row's provider.
  */
 function lookupProviderOf(
   entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "requestedAlias" | "routeDecision" | "accountLogLabel">,
 ): string | undefined {
-  if (entry.canonicalProvider) return entry.canonicalProvider;
+  const proven = provenProviderOf(entry);
+  if (proven) return proven;
   const trace = entry.routeDecision;
   const selected = trace?.selected;
-  if (entry.requestedAlias || (selected && ALIAS_COMPATIBLE_REASONS.has(selected.reason))) {
-    return aliasEvidenceProviderOf(entry);
-  }
-  if (!trace || !selected?.provider) return entry.provider;
-  if (SERVING_TRACE_KINDS.has(trace.routeKind)) return selected.provider;
-  if (trace.routeKind === "policy" && entry.accountLogLabel
-    && entry.provider === `${selected.provider}-${entry.accountLogLabel}`) {
-    return selected.provider;
-  }
+  if (entry.requestedAlias || (selected && ALIAS_COMPATIBLE_REASONS.has(selected.reason))) return entry.provider;
+  if (trace && selected?.provider && SERVING_TRACE_KINDS.has(trace.routeKind)) return selected.provider;
   return entry.provider;
 }
 
