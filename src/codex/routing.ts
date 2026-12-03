@@ -350,6 +350,8 @@ function healthyTransientDetourAccount(
     && !hasUnrecoveredCodexQuotaRefusal(held, quotaScope)
     && !shouldFailover(config, held, now)
     && !isCodexAccountSoftAvoided(held, now)
+    && (!selectionOptions?.observedDeniedModelAccountIds?.has(held)
+      || selectionOptions.retainAccountForUploadedFiles === true || pinnedCodexAccountId(config) === held)
   ) {
     return held;
   }

@@ -79,3 +79,5 @@ proves it across a flush and restart.
 
 Automatic stored-account selection checks exact model refusal evidence before dispatch.
 The lookup retains the native-main read exclusion for request-owned callers and profile drains.
+
+Model-refusal affinity replacements exclude accounts at the failure threshold. A remembered transient detour with an exact refusal yields to alternate selection, subject to manual pins and uploaded-file account scope.

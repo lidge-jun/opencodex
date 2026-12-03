@@ -9,7 +9,9 @@ import {
   previewCodexAccountForRequest,
   resolveCodexAccountForThread,
   resolveCodexAccountForThreadDetailed,
+  recordCodexUpstreamOutcome,
 } from "../../src/codex/routing";
+import { setAccountHealth } from "../../src/codex/routing/health-store";
 import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -508,6 +510,50 @@ describe("automatic pool all-account refusal acceptance", () => {
     const expected = mode === "normal" ? "b" : "a";
     expect(previewCodexAccountForRequest(thread, config, Date.now(), undefined, options, "gpt-6.2-sol")).toBe(expected);
     expect(resolveCodexAccountForThreadDetailed(thread, config, Date.now(), undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+  });
+
+  test.each([false, true])("refusal replacement respects candidate failure health (%s)", failing => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const now = Date.now();
+    updateAccountQuota("a", 1);
+    updateAccountQuota("b", 5);
+    updateAccountQuota("c", 20);
+    const thread = "fixture-refusal-health";
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    setAccountHealth("b", { consecutiveFailures: failing ? 3 : 2,
+      lastFailureAt: now - 1_000, softAvoidUntil: now - 1 });
+    const options = {
+      deniedModelAccountIds: new Set(["a"]), observedDeniedModelAccountIds: new Set(["a"]),
+    };
+    const expected = failing ? "c" : "b";
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+  });
+
+  test.each(["normal", "pinned", "uploads"])("refused transient detour handles %s", mode => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const now = Date.now();
+    updateAccountQuota("a", 10);
+    updateAccountQuota("b", 20);
+    updateAccountQuota("c", 30);
+    const thread = "fixture-refused-transient-detour";
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    recordCodexUpstreamOutcome(config, "a", 503, { now });
+    recordCodexUpstreamOutcome(config, "a", 503, { now });
+    recordCodexUpstreamOutcome(config, "a", 503, { now });
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("b");
+    if (mode === "pinned") config.activeCodexAccountPinned = "b";
+    const options = {
+      deniedModelAccountIds: new Set(["b"]), observedDeniedModelAccountIds: new Set(["b"]),
+      retainAccountForUploadedFiles: mode === "uploads",
+    };
+    const expected = mode === "normal" ? "c" : "b";
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
   });
 
   test("a continuing Responses conversation leaves a refused account for a usable sibling", async () => {
