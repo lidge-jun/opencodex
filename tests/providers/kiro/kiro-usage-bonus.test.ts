@@ -3,6 +3,7 @@
  * plan is spent but whose active bonus is not must stay routable and must not read as 100%.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { cachedProviderQuotaIsExhausted } from "../../../src/combos/resolve";
 import { sanitizeKiroQuota } from "../../../src/providers/kiro-account-state-disk";
 import { clearKiroAccountUsageState, fetchKiroUsageSnapshot } from "../../../src/providers/kiro-usage";
 
@@ -64,6 +65,16 @@ describe("#9307 Kiro bonus credits", () => {
     const snapshot = await fetchKiroUsageSnapshot(context);
     expect(snapshot?.exhausted).toBe(true);
     expect(snapshot?.quota.monthlyPercent).toBe(100);
+  });
+
+  test("a spent bonus does not gate quota routing while plan credits remain", async () => {
+    stub(payload([bonus({ currentUsage: 500 })], { currentUsage: 480, currentUsageWithPrecision: 480 }));
+    const snapshot = await fetchKiroUsageSnapshot(context);
+    expect(snapshot?.exhausted).toBe(false);
+    expect(snapshot?.quota.customWindows).toBeUndefined();
+    expect(cachedProviderQuotaIsExhausted(snapshot!.quota)).toBe(false);
+    stub(payload([bonus()]));
+    expect(cachedProviderQuotaIsExhausted((await fetchKiroUsageSnapshot(context))!.quota)).toBe(false);
   });
 
   test("an expired or inactive bonus does not count", async () => {

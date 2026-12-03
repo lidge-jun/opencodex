@@ -186,8 +186,11 @@ function parseKiroUsage(body: unknown): KiroUsageSnapshot | null {
       trialRemaining = trialUsed < trialLimit && status === "ACTIVE" && (expiry === undefined || expiry > now);
     }
   }
-  if (bonus) {
-    const bonusPercent = normalizePercent((bonus.used / bonus.limit) * 100);
+  // Shown only while it can still be spent. A bonus is additive to the plan, but every custom
+  // window is an independent limit to quota routing, so a spent bonus at 100% would park an
+  // account whose plan still has credits.
+  if (bonus && bonus.used < bonus.limit) {
+    const bonusPercent = normalizePercent(Math.min((bonus.used / bonus.limit) * 100, 99.99));
     if (bonusPercent !== undefined) customWindows.push({ label: "Bonus credits", percent: bonusPercent,
       ...(bonus.expiresAt !== undefined ? { resetAt: bonus.expiresAt } : {}) });
   }

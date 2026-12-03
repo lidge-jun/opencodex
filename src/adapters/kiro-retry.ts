@@ -371,9 +371,16 @@ export async function fetchKiroWithRetry(request: AdapterRequest, ctx: KiroFetch
 
       const response = await fetchKiroAttempt(request, ctx, timeoutMs, notePhysicalSend);
       const throttle = await inspectKiroThrottle(response, ctx.abortSignal);
-      if (throttle && ctx.kiroPreferAccountFailover
-        && (!throttle.transient || attempt > 0 || throttle.delayMs > POOLED_SAME_ACCOUNT_RETRY_MAX_MS)) {
+      if (throttle && ctx.kiroPreferAccountFailover) {
         releaseKiroThrottleProbe(probeToken);
+        probeToken = undefined;
+        // Waited out here, not through the process-wide gate: siblings serving other accounts
+        // must not queue behind one account's burst.
+        if (throttle.transient && attempt === 0 && throttle.delayMs <= POOLED_SAME_ACCOUNT_RETRY_MAX_MS) {
+          cancelResponseBodyBestEffort(throttle.response);
+          await sleepWithAbort(throttle.delayMs, ctx.abortSignal);
+          continue;
+        }
         return throttle.response;
       }
       if (!throttle || !throttle.transient) {

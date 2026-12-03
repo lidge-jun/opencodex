@@ -110,10 +110,13 @@ completed response from that same live credential clears an older verdict after 
 hydration. Suspension is a process-local quarantine; rate refusals use a short cooldown.
 Usage parsing counts every pool the account can still spend (#9307): an `ACTIVE` bonus in
 `usageBreakdownList[].bonuses` that has not expired adds to the routed monthly percentage, which
-stays below 100 while any bonus credit remains, and is shown as a `Bonus credits` window. An
+stays below 100 while any bonus credit remains. Unspent bonus credit appears as a `Bonus credits` window,
+emitted only while credit remains, because quota routing treats each custom window as an
+independent limit. An
 account is exhausted only when its plan, active bonuses and an active free trial are all spent with
 overage disabled. A pooled request (`kiroPreferAccountFailover`) still retries its own account once
-on a burst 429 whose stated delay is at most 5 seconds. A monthly or overage refusal, a longer
+on a burst 429 whose stated delay is at most 5 seconds; it waits that delay itself, outside the
+process-wide throttle gate, so requests on other accounts do not queue behind it. A monthly or overage refusal, a longer
 delay, or a second 429 hands off to rotation without that retry.
 `tests/providers/kiro/kiro-usage-bonus.test.ts` and `tests/providers/kiro/kiro-pooled-throttle.test.ts`
 cover both halves.

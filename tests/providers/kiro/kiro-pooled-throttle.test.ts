@@ -48,4 +48,24 @@ describe("#9307 pooled Kiro throttle", () => {
     expect(await run([throttled({ __type: "ThrottlingException", message: "USER_REQUEST_RATE_EXCEEDED" }, "30"),
       new Response("ok", { status: 200 })])).toEqual({ status: 429, calls: 1 });
   });
+
+  test("one account's burst retry does not hold back a request on another account", async () => {
+    const pending: Array<Promise<Response>> = [];
+    let calls = 0;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      calls++;
+      const auth = new Headers(init?.headers).get("authorization");
+      if (auth === "Bearer a" && calls === 1)
+        return throttled({ __type: "ThrottlingException", message: "USER_REQUEST_RATE_EXCEEDED" }, "3");
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+    const as = (token: string): AdapterRequest => ({ ...request, headers: { ...request.headers, authorization: `Bearer ${token}` } });
+    const started = Date.now();
+    pending.push(fetchKiroWithRetry(as("a"), { kiroPreferAccountFailover: true, returnRawErrors: true }));
+    await Bun.sleep(50);
+    const sibling = await fetchKiroWithRetry(as("b"), { kiroPreferAccountFailover: true, returnRawErrors: true });
+    expect(sibling.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect((await pending[0]!).status).toBe(200);
+  });
 });
