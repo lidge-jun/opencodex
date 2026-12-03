@@ -25,8 +25,32 @@ export const SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON = "shadow-follow-conversati
 /**
  * The provider of each conversation's last ordinary turn, with the request that recorded it. A
  * later reroute of the same turn may update the record only while that request still owns it.
+ *
+ * The conversation key is shared by a whole agent tree (one Codex session), so a turn records
+ * under two keys: its own thread within the session, and the session as a whole. A helper call
+ * follows its own thread's record first, so a sub-agent turn on another provider never moves the
+ * provider its parent's helper calls follow; only a helper call whose thread has no ordinary turn
+ * on record falls back to the session's latest turn. A parent-only request (no `thread-id`)
+ * belongs to its parent's thread.
  */
 const providerByConversation = new Map<string, { providerName: string; owner: Headers }>();
+
+function recordKeys(headers: Headers): { thread: string; session: string } | undefined {
+  const identity = codexConversationIdentity(headers);
+  if (!identity) return undefined;
+  return { thread: `thread:${identity.conversationKey}\0${identity.recordThreadId}`, session: `session:${identity.conversationKey}` };
+}
+
+function setRecord(key: string, providerName: string, owner: Headers): void {
+  // Re-inserting moves the key to the end, so eviction drops the least recently used record.
+  providerByConversation.delete(key);
+  providerByConversation.set(key, { providerName, owner });
+  // Each conversation holds a session record plus one per thread, so the bound counts both.
+  if (providerByConversation.size > SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES * 2) {
+    const oldest = providerByConversation.keys().next().value;
+    if (oldest !== undefined) providerByConversation.delete(oldest);
+  }
+}
 
 function followTargets(config: OcxConfig): Record<string, string> | undefined {
   const targets = config.shadowCallIntercept?.followConversation;
@@ -36,15 +60,10 @@ function followTargets(config: OcxConfig): Record<string, string> | undefined {
 /** Record the provider an ordinary (non-helper) turn of this conversation was routed to. */
 export function rememberConversationProvider(config: OcxConfig, headers: Headers, providerName: string): void {
   if (!followTargets(config)) return;
-  const conversationKey = codexConversationIdentity(headers)?.conversationKey;
-  if (!conversationKey) return;
-  // Re-inserting moves the key to the end, so eviction drops the least recently used conversation.
-  providerByConversation.delete(conversationKey);
-  providerByConversation.set(conversationKey, { providerName, owner: headers });
-  if (providerByConversation.size > SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES) {
-    const oldest = providerByConversation.keys().next().value;
-    if (oldest !== undefined) providerByConversation.delete(oldest);
-  }
+  const keys = recordKeys(headers);
+  if (!keys) return;
+  setRecord(keys.session, providerName, headers);
+  setRecord(keys.thread, providerName, headers);
 }
 
 /**
@@ -54,10 +73,12 @@ export function rememberConversationProvider(config: OcxConfig, headers: Headers
  * recorded meanwhile keeps its record: a refresh only rewrites the record this request wrote.
  */
 export function refreshConversationProvider(config: OcxConfig, headers: Headers, providerName: string, cancelled = false): void {
-  if (cancelled) return;
-  const conversationKey = codexConversationIdentity(headers)?.conversationKey;
-  if (!conversationKey || providerByConversation.get(conversationKey)?.owner !== headers) return;
-  rememberConversationProvider(config, headers, providerName);
+  if (cancelled || !followTargets(config)) return;
+  const keys = recordKeys(headers);
+  if (!keys) return;
+  for (const key of [keys.session, keys.thread]) {
+    if (providerByConversation.get(key)?.owner === headers) setRecord(key, providerName, headers);
+  }
 }
 
 /**
@@ -71,8 +92,10 @@ export function followedShadowCallTarget(
 ): string | undefined {
   const targets = followTargets(config);
   if (!targets) return undefined;
-  const conversationKey = codexConversationIdentity(headers)?.conversationKey;
-  const providerName = conversationKey ? providerByConversation.get(conversationKey)?.providerName : undefined;
+  const keys = recordKeys(headers);
+  const providerName = keys
+    ? (providerByConversation.get(keys.thread) ?? providerByConversation.get(keys.session))?.providerName
+    : undefined;
   if (!providerName || !Object.hasOwn(targets, providerName)) return undefined;
   const model = targets[providerName]!;
   try {

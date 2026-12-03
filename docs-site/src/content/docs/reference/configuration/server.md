@@ -1147,7 +1147,9 @@ See [Combos](/guides/combos/) for target eligibility and [metered fallback conse
 `followConversation` maps a provider id to a helper model. With it set, an intercepted helper call
 goes to the model mapped to the provider the last ordinary turn of the same Codex conversation was
 routed to, identified by the `thread-id` and `session-id` headers both requests carry. A turn sets
-the provider once it is routed, so a turn that later fails or is cancelled still moves it. A
+the provider once it is routed, so a turn that later fails or is cancelled still moves it. Each
+sub-agent thread keeps its own record, so a sub-agent turn on another provider does not change the
+provider its parent's helper calls follow. A
 helper call in a conversation the proxy has not seen, in a conversation whose provider has no
 mapping, or whose mapped model does not resolve uses `model` exactly as before, including the
 `intercept_target_unavailable` refusal below. Mapping a provider to a source model such as

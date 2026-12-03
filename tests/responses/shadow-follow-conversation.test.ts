@@ -254,6 +254,24 @@ describe("followConversation across provider lifecycle (#9096)", () => {
     expect(followedShadowCallTarget(config, second, resolve)).toBe("other/other-helper");
   });
 
+  test("a sub-agent turn on another provider does not move the provider its parent's helpers follow", () => {
+    const config = followConfig({ alt: "alt/alt-helper", other: "other/other-helper" });
+    const resolve = (model: string) => routeModel(config, model);
+    // The whole agent tree shares one session, so it shares one conversation key.
+    const parent = () => new Headers({ "thread-id": "root", "session-id": "tree" });
+    const child = () => new Headers({ "thread-id": "child", "session-id": "tree", "x-codex-parent-thread-id": "root" });
+    rememberConversationProvider(config, parent(), "alt");
+    rememberConversationProvider(config, child(), "other");
+    expect(followedShadowCallTarget(config, parent(), resolve)).toBe("alt/alt-helper");
+    expect(followedShadowCallTarget(config, child(), resolve)).toBe("other/other-helper");
+    // A parent-only request belongs to its parent's thread.
+    const parentOnly = new Headers({ "session-id": "tree", "x-codex-parent-thread-id": "root" });
+    expect(followedShadowCallTarget(config, parentOnly, resolve)).toBe("alt/alt-helper");
+    // A helper call from a thread with no ordinary turn on record follows the tree's latest turn.
+    const unseen = new Headers({ "thread-id": "helper-only", "session-id": "tree" });
+    expect(followedShadowCallTarget(config, unseen, resolve)).toBe("other/other-helper");
+  });
+
   test("a provider rename moves both the key and routed values", () => {
     const config = followConfig({ alt: "alt/alt-helper", other: "alt/other-helper" });
     const result = rewriteProviderReferences(config, "alt", "renamed");
