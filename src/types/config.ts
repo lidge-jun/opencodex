@@ -948,6 +948,12 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    model?: string;
    /** Optional override of intercepted source-model prefixes (default: gpt-6-luna, gpt-5.6-luna). */
    sourceModels?: string[];
+   /**
+    * Optional map from provider id to helper model (#9096). When set, an intercepted helper call
+    * goes to the model mapped to the provider that served its conversation's last ordinary turn.
+    * Unknown conversations, unmapped providers and unavailable mapped models keep `model`.
+    */
+   followConversation?: Record<string, string>;
  };
   /**
    * Global auto-review (approval reviewer) selector for every catalog row, written by the

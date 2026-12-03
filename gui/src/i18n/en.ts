@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -149,6 +150,7 @@ export const en = {
   ...connectionsCopy("en"),
   ...modelsV2Copy("en"),
   ...modelsOverallCopy("en"),
+  ...shadowFollowCopy("en"),
   ...accountsV2Copy("en"),
   ...subagentsV2Copy("en"),
   ...usageV2Copy("en"),
