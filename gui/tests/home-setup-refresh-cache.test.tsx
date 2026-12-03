@@ -701,7 +701,7 @@ test("TelemetryProfileCard clears cached status after connect or disconnect even
   expect(reloadedDisconnect.textContent).not.toContain("@jun-dev");
 });
 
-test("page reload teardown (pagehide/beforeunload) preserves caches when in-flight fetches reject", async () => {
+test("pagehide teardown preserves caches while a cancelled beforeunload still applies invalidations", async () => {
   const apiBase = "http://unload-preserves-cache";
   globalThis.fetch = fullMockFetch();
   await mount(<Home apiBase={apiBase} navigate={() => {}} onReloadCodex={() => {}} reloadingCodex={false} />);
@@ -739,6 +739,18 @@ test("page reload teardown (pagehide/beforeunload) preserves caches when in-flig
   expect(reloaded.textContent).toContain("Everything is running");
   expect(reloaded.textContent).toContain("3 of 3 done");
   expect(reloaded.textContent).toContain("All set. opencodex is ready to use.");
+
+  // A cancelled `beforeunload` (without `pagehide`) must NOT suppress later invalidations.
+  await act(async () => {
+    win.dispatchEvent(new win.Event("beforeunload") as unknown as Event);
+  });
+  await unmount();
+  clearClientResourceStoresForTests();
+  globalThis.fetch = fullMockFetch({
+    onPath: (path) => (path === "/api/startup-health" ? Response.json({ error: "unavailable" }, { status: 503 }) : undefined),
+  });
+  const afterCancelledBeforeUnload = await mount(<Home apiBase={apiBase} navigate={() => {}} onReloadCodex={() => {}} reloadingCodex={false} />);
+  expect(afterCancelledBeforeUnload.textContent).not.toContain("3 of 3 done");
 });
 
 test("SetupHub cross-seed lets newer positive 7d usage override older all-time zero, while newer authoritative all-time zero wins", async () => {
@@ -802,4 +814,79 @@ test("failed /api/startup-health network check clears autostart done state and D
   }));
   const hubHost = await mount(<SetupHub apiBase={apiBase} navigate={() => {}} />);
   expect(hubHost.querySelector('li[data-step="autostart"]')?.textContent).not.toContain("Done");
+});
+
+test("TelemetryProfileCard waits for live status confirmation before fetching rank so a switched profile cannot pollute the old handle's cache", async () => {
+  const apiBase = "http://profile-handle-switch";
+  const aliceStatus = {
+    ok: true,
+    connected: true,
+    unreadable: false,
+    profile: { ...PROFILE_STATUS.profile, handle: "alice", displayName: "Alice" },
+    telemetryEffective: true,
+    nextDay: null,
+  };
+  const bobStatus = {
+    ok: true,
+    connected: true,
+    unreadable: false,
+    profile: { ...PROFILE_STATUS.profile, handle: "bob", displayName: "Bob" },
+    telemetryEffective: true,
+    nextDay: null,
+  };
+  const aliceRank = {
+    ok: true,
+    rank: {
+      periods: {
+        day: { rank: 1, of: 10, tokens: 100_000, requests: 10 },
+        week: { rank: 1, of: 10, tokens: 100_000, requests: 10 },
+        month: { rank: 1, of: 10, tokens: 100_000, requests: 10 },
+      },
+      families: [{ family: "gpt-6", requests: 10, tokens: 100_000 }],
+    },
+  };
+  const bobRank = {
+    ok: true,
+    rank: {
+      periods: {
+        day: { rank: 9, of: 99, tokens: 900_000, requests: 90 },
+        week: { rank: 9, of: 99, tokens: 900_000, requests: 90 },
+        month: { rank: 9, of: 99, tokens: 900_000, requests: 90 },
+      },
+      families: [{ family: "claude-opus", requests: 90, tokens: 900_000 }],
+    },
+  };
+  win.sessionStorage.setItem(`ocx.telemetry-profile.status.v1:${apiBase}`, JSON.stringify({ __ocxCachedAt: Date.now(), data: aliceStatus }));
+  win.sessionStorage.setItem(`ocx.telemetry-profile.rank.v1:${apiBase}:alice`, JSON.stringify({ __ocxCachedAt: Date.now(), data: aliceRank.rank }));
+
+  let rankCalls = 0;
+  let resolveStatus!: (res: Response) => void;
+  globalThis.fetch = fullMockFetch({
+    onPath: (path) => {
+      if (path === "/api/telemetry/profile") {
+        return new Promise<Response>(resolve => { resolveStatus = resolve; });
+      }
+      if (path === "/api/telemetry/profile/rank") {
+        rankCalls += 1;
+        return Response.json(bobRank);
+      }
+      return undefined;
+    },
+  });
+
+  const host = await mount(<TelemetryProfileCard apiBase={apiBase} />, 0);
+  expect(host.textContent).toContain("@alice");
+  expect(host.textContent).toContain("#1 of 10");
+  expect(rankCalls).toBe(0);
+
+  await act(async () => {
+    resolveStatus(Response.json(bobStatus));
+  });
+  await flush(40);
+
+  expect(host.textContent).toContain("@bob");
+  expect(host.textContent).toContain("#9 of 99");
+  expect(rankCalls).toBe(1);
+  expect(win.sessionStorage.getItem(`ocx.telemetry-profile.rank.v1:${apiBase}:alice`)).toContain('"rank":1,"of":10');
+  expect(win.sessionStorage.getItem(`ocx.telemetry-profile.rank.v1:${apiBase}:bob`)).toContain('"rank":9,"of":99');
 });
