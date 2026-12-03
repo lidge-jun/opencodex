@@ -206,6 +206,23 @@ describe("an authoritative refusal before any output becomes a replayable gatewa
     },
   );
 
+  test("flat Responses capacity error is projected without losing its code", async () => {
+    const flat = { type: "error", code: "server_is_overloaded", message: "overloaded", sequence_number: 4 };
+    const response = await exchange(opened(CREATED, HEARTBEAT, IN_PROGRESS, flat));
+    expect(response.status).toBe(503);
+    expect(isCodexWsPreOutputRefusal(response)).toBe(true);
+    expect(await response.clone().json()).toMatchObject({ error: { code: "server_is_overloaded" } });
+    expect(await restoreCodexWsPreOutputRefusal(response).text()).toContain("server_is_overloaded");
+  });
+
+  test("flat capacity code cannot override a nested error or output", async () => {
+    const flat = { type: "error", code: "server_is_overloaded", message: "overloaded" };
+    expect(codexWsPreOutputRefusalStatus({ ...flat, error: { code: "usage_limit_reached" } })).toBeUndefined();
+    expect(codexWsPreOutputRefusalStatus({ ...flat, delta: "visible" })).toBeUndefined();
+    expect(codexWsPreOutputRefusalStatus({ ...flat, status: 429 })).toBeUndefined();
+    expect(codexWsPreOutputRefusalStatus({ ...flat, replayUnsafe: true })).toBeUndefined();
+  });
+
   test("as an empty response.failed carrying the overload class", async () => {
     const projection = await exchange(opened(CREATED, FAILED_OVERLOADED));
     expect(projection.status).toBe(503);

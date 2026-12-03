@@ -291,7 +291,13 @@ export function codexWsPreOutputRefusalStatus(payload: Record<string, unknown>):
   let status: number | undefined;
   if (payload.type === "error") {
     error = payload.error;
+    // The Responses error event also has a flat wire form (type:error, code, message).
+    // Only the exact capacity identity can add replay authority in that form.
+    if (error === undefined && payload.code === "server_is_overloaded") {
+      error = { code: payload.code, message: payload.message, type: "server_error" };
+    }
     if (error !== undefined && !plainRecord(error)) return undefined;
+    if (plainRecord(error) && payload.code !== undefined && payload.code !== error.code) return undefined;
     const statedAlias = Object.hasOwn(payload, "status") || Object.hasOwn(payload, "status_code");
     status = codexWsWrapperStatus(payload);
     // A malformed or doubled alias is not evidence of anything.
