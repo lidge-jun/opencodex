@@ -6,7 +6,7 @@ import * as desktopSupervision from "../../src/service/desktop-supervision.mjs";
 import * as cliHelp from "../../src/cli/help";
 import { getDefaultConfig } from "../../src/config";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import {
@@ -89,6 +89,38 @@ describe("doctor", () => {
     else process.env.OPENCODEX_ADMIN_AUTH_TOKEN = prevAdminToken;
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
   });
+
+  test("offline doctor explains a hashless routed journal without exposing or changing either state", async () => {
+    const configPath = join(TEST_CODEX_HOME, "config.toml");
+    const journalPath = join(TEST_CODEX_HOME, "opencodex-journal.json");
+    const original = "# private original comment\n";
+    const current = '# Auto-injected by opencodex\nopenai_base_url = "http://127.0.0.1:10100/v1"\n# private later edit\n';
+    const journal = JSON.stringify({ version: 1, originalConfig: Buffer.from(original).toString("base64"),
+      originalProfile: null, pid: 99, owner: { kind: "process", pid: 99 } });
+    writeFileSync(configPath, current);
+    writeFileSync(journalPath, journal);
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((...args) => { lines.push(args.join(" ")); });
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
+    const live = spyOn(proxyLiveness, "findLiveProxy").mockResolvedValue(null);
+    const previousExitCode = process.exitCode;
+    try {
+      await runDoctor([]);
+      const output = lines.join("\n");
+      expect(output).toContain("config.toml: differs from original. Injected state not recorded.");
+      expect(output).toContain("opencodex.config.toml: absent in both states. Injected state not recorded.");
+      expect(output).not.toContain("private original comment");
+      expect(output).not.toContain("private later edit");
+      expect(readFileSync(configPath, "utf8")).toBe(current);
+      expect(readFileSync(journalPath, "utf8")).toBe(journal);
+      expect(existsSync(join(TEST_CODEX_HOME, "opencodex.config.toml"))).toBe(false);
+    } finally {
+      process.exitCode = previousExitCode;
+      live.mockRestore();
+      fetch.mockRestore();
+      log.mockRestore();
+    }
+  }, STORE_BUDGET_MS);
 
   test("path report flips auth.json/config.json from absent to present", () => {
     let rows = collectPaths();

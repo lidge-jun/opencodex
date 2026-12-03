@@ -20,7 +20,7 @@ function scenario(body: string, linked = false) {
     const child = spawnSync(process.execPath, ["--eval", `
       import { expect } from 'bun:test';
       import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-      import { join } from 'node:path';
+      import { join, resolve, sep } from 'node:path';
       import { getDefaultConfig, saveConfig, loadConfig } from './src/config';
       import { writeLinkStore } from './src/link/store';
       import { linkStorePath } from './src/link/paths';
@@ -35,6 +35,8 @@ function scenario(body: string, linked = false) {
       import { applyIntegration } from './src/integrations/writer';
       import { createIntegrationStateStore } from './src/integrations/store';
       import { INTEGRATION_CLIENTS } from './src/integrations/registry';
+      import { isolateClientLifecycleLock } from './tests/helpers/client-lifecycle-lock';
+      const lifecycle = isolateClientLifecycleLock(process.env.HOME);
       writeFileSync(join(process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR,'_meta.json'),JSON.stringify({entries:[]}));
       const local = getDefaultConfig(); local.port=18274; local.hostname='127.0.0.1';
       local.defaultProvider='fixture';local.providers={fixture:{adapter:'openai-chat',baseUrl:'http://127.0.0.1:1/v1',allowPrivateNetwork:true,liveModels:false,models:['fixture-model']}};
@@ -79,6 +81,10 @@ const orphanedGrok = `
 test.each([false, true])("a refused Home Grok off reports the switch it saved (linked %s)", linked => scenario(`
   ${orphanedGrok}
   const result = await call('/api/route-to', { client: 'grok', action: 'off', device: 'home' });
+  const lockPaths = lifecycle.acquisitions.map(({ path }) => path);
+  expect(lockPaths).toContain(join(process.env.HOME, 'locks', 'lifecycle.sqlite'));
+  // Link apply also supplies its own lock under the fixture's OPENCODEX_HOME.
+  expect(lockPaths.filter(path => !path.startsWith(resolve(process.env.HOME) + sep))).toEqual([]);
   expect(result.status).toBe(409);
   expect(result.body).toMatchObject({ code: 'route_apply_unresolved', desiredCommitted: true });
   expect(result.body.error).toStartWith("The Home's grok switch was saved, but applying it ended in conflict");

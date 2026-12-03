@@ -51,7 +51,10 @@ beforeEach(() => {
     client({
       id: "antigravity",
       label: "Antigravity",
-      files: [{ path: "/home/u/.antigravity/settings.json", role: "user settings", exists: true }],
+      files: [
+        { path: "/home/u/.gemini/config/config.json", role: "user settings", exists: true },
+        { path: "/home/u/.antigravity/settings.json", role: "user settings", exists: true },
+      ],
       overrides: [{ source: "admin_settings", code: "admin-gateway", detail: "organization admin_settings.json sets the gateway" }],
       notes: [{ code: "restart-app", text: "Restart Antigravity to apply a change." }, { code: "no-google-sign-in", text: "In gateway mode the app does not use the Google sign-in." }],
       defaultModel: "gemini-3-pro",
@@ -129,6 +132,7 @@ test("lists both clients with state, files, translated notes and the admin_setti
   const antigravity = card("antigravity");
   expect(antigravity.querySelector("[data-gateway-state='disconnected']")?.textContent).toBe("Not connected");
   expect(antigravity.textContent).toContain("/home/u/.antigravity/settings.json");
+  expect(antigravity.textContent).toContain("/home/u/.gemini/config/config.json");
   expect(antigravity.querySelector(".notice-warn")?.textContent).toBe("Your organization's admin_settings.json sets a gateway, so this connection has no effect.");
   expect(antigravity.textContent).toContain("While connected, the app does not use your Google sign-in.");
   // The server's English never reaches the page, and the restart hint waits for an action.
@@ -178,7 +182,7 @@ test("a refusal is translated from its code, and an I/O error keeps the system t
   await act(async () => { button(card("antigravity"), "Disconnect").click(); });
   await settle();
   expect(requests.find(request => request.method === "POST")?.url).toBe(`${apiBase}/api/gateway-clients/antigravity/disconnect`);
-  expect(card("antigravity").querySelector(".notice-err")?.textContent).toBe("settings.json could not be read as a JSON object, so OpenCodex left it untouched. Fix the file, then try again.");
+  expect(card("antigravity").querySelector(".notice-err")?.textContent).toBe("config.json / settings.json could not be read as a JSON object, so OpenCodex left it untouched. Fix the file, then try again.");
 
   actionResponse = () => json({ ok: false, code: "io-error", message: "EACCES: permission denied" }, 409);
   await act(async () => { button(card("agy"), "Disconnect").click(); });

@@ -911,12 +911,12 @@ from the URL and headers before the request is logged or forwarded. Errors use G
   delete it; a keyless loopback caller shares one owner. Retention is best effort: each key keeps at most
   200 interactions and 16 MiB, the proxy keeps at most 1,000 and 64 MiB in total, and the proxy's memory
   budget can remove interactions earlier. Keys make room only by removing their own oldest interactions.
-  A keyless loopback write makes room only by removing earlier turns of the conversation it continues, so
-  other keyless conversations stay in place; when that is not enough to stay within the shared or global
-  limit, the proxy returns the answer without storing the new interaction. A key with nothing of its own to make room
-  with at the global limit likewise gets its answer without the interaction being kept, as does one larger
-  than 8 MiB or the configured inbound body limit, whichever is smaller. A buffered answer reports whether it
-  was kept in `x-opencodex-interaction-stored: true|false`. A restart forgets them all, and a missing
+  A keyless loopback write can remove only stored turns on the path back from its `previous_interaction_id`,
+  including that interaction itself. IDs unique to sibling branches and IDs from other conversations stay available.
+  If the eligible turns cannot make room within the owner and global limits, the proxy returns the answer without storing
+  the new interaction and keeps every unexpired entry. This applies to both keyed and keyless writes.
+  The proxy also skips interactions larger than 8 MiB or the configured inbound body limit, whichever is smaller.
+  A buffered answer reports whether it was kept in `x-opencodex-interaction-stored: true|false`. A restart forgets them all, and a missing
   or expired id answers 404, so a client should keep its history to resend it. A request with
   `store: false` is not kept. `GET /v1beta/interactions/{id}` returns a stored interaction, `DELETE`
   removes it, and `POST /v1beta/interactions/{id}/cancel` answers 400 because nothing runs in the

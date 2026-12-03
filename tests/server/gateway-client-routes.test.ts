@@ -9,6 +9,7 @@ import type { OcxConfig } from "../../src/types";
 let root: string;
 let gateway: GatewayClientContext;
 const settings = () => join(gateway.home, ".antigravity", "settings.json");
+const modernSettings = () => join(gateway.home, ".gemini", "config", "config.json");
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ocx-gw-routes-"));
@@ -36,8 +37,9 @@ describe("gateway client management routes", () => {
     expect(initial.json.clients.map((c: { id: string; state: string }) => `${c.id}:${c.state}`)).toEqual(["antigravity:disconnected", "agy:disconnected"]);
 
     const connected = await call("POST", "/api/gateway-clients/antigravity/connect", { model: "gemini-3" });
-    expect(connected).toMatchObject({ status: 200, json: { ok: true, id: "antigravity", action: "connect", changed: true, changedFiles: [settings()], status: { state: "connected" } } });
+    expect(connected).toMatchObject({ status: 200, json: { ok: true, id: "antigravity", action: "connect", changed: true, changedFiles: [modernSettings(), settings()], status: { state: "connected" } } });
     expect(JSON.parse(readFileSync(settings(), "utf8")).gateway.url).toBe("http://127.0.0.1:10100");
+    expect(JSON.parse(readFileSync(modernSettings(), "utf8")).gateway.url).toBe("http://127.0.0.1:10100");
 
     const viaAgy = await call("POST", "/api/gateway-clients/agy/connect", {});
     expect(viaAgy.json).toMatchObject({ ok: true, id: "agy", status: { state: "connected" } });
@@ -49,6 +51,7 @@ describe("gateway client management routes", () => {
     const off = await call("POST", "/api/gateway-clients/antigravity/disconnect");
     expect(off).toMatchObject({ status: 200, json: { ok: true, action: "disconnect", restore: "exact", status: { state: "disconnected" } } });
     expect(existsSync(join(gateway.home, ".antigravity"))).toBe(false);
+    expect(existsSync(join(gateway.home, ".gemini"))).toBe(false);
     expect((await call("POST", "/api/gateway-clients/agy/disconnect")).json.restore).toBe("exact");
     expect(existsSync(join(gateway.home, ".bashrc"))).toBe(false);
   });
@@ -102,7 +105,7 @@ describe("gateway client management routes", () => {
     truncateSync(profile, 4 * 1024 * 1024 + 1);
     const status = await call("GET", "/api/gateway-clients");
     expect(status).toMatchObject({ status: 200, json: { clients: [
-      { id: "antigravity", state: "drifted", files: [{ path, exists: true }] },
+      { id: "antigravity", state: "drifted", files: [{ path: modernSettings(), exists: false }, { path, exists: true }] },
       { id: "agy", state: "drifted", files: [{ path: profile, exists: true }] },
     ] } });
     expect(status.json.clients[0]).not.toHaveProperty("defaultModel");
