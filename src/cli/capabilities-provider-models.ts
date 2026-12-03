@@ -217,9 +217,9 @@ export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["models", "shadow", "set"], summary: "Set the shadow-call model or enabled state.",
-    usage: "ocx models shadow set [model|-] [--enabled <on|off>] [--json]", routes: [{ method: "PUT", path: "/api/shadow-call-settings" }], mutates: true, json: "payload",
-    flags: [{ name: "--enabled", value: "string", summary: "on or off; takes a value." }, { name: "--json", value: "boolean", summary: "Emit the settings receipt." }],
-    details: ["At least a model or --enabled is required; - clears the model with an empty string. Enabling shadow calls can cause subsequent inference calls."],
+    usage: "ocx models shadow set [model|-] [--enabled <on|off>] [--follow-conversation <provider=model,...|off>] [--json]", routes: [{ method: "PUT", path: "/api/shadow-call-settings" }], mutates: true, json: "payload",
+    flags: [{ name: "--enabled", value: "string", summary: "on or off; takes a value." }, { name: "--follow-conversation", value: "string", summary: "provider=model pairs, or off; takes a value." }, { name: "--json", value: "boolean", summary: "Emit the settings receipt." }],
+    details: ["At least a model, --enabled or --follow-conversation is required; - clears the model with an empty string. Enabling shadow calls can cause subsequent inference calls.", "--follow-conversation sends a helper call to the model mapped to the provider of its conversation's last ordinary turn; unknown conversations keep the fixed model."],
   },
   {
     command: ["models", "auto-review", "status"], summary: "Read the global auto-review model and enabled state.",

@@ -83,6 +83,13 @@ describe("experimental app-server launcher", () => {
     expect(readFileSync(path, "utf8")).toContain(`REAL='${real}'`);
   }));
 
+  test("spendCredits is the only addition to the generated filter argv", () => withDir(dir => {
+    const real = "/Volumes/Apps/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+    expect(readFileSync(writeChatgptShimLauncher(dir, real), "utf8")).not.toContain("--spend-credits");
+    const enabled = readFileSync(writeChatgptShimLauncher(dir, real, undefined, undefined, true), "utf8");
+    expect(enabled).toContain("'chatgpt-app-server-filter' '--spend-credits'");
+  }));
+
   const linkTest = process.platform === "win32" ? test.skip : test;
   linkTest("the writer replaces a symbolic link at the launcher path instead of following it", () => withDir(dir => {
     const victim = join(dir, "victim.txt");

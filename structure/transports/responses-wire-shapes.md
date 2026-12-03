@@ -60,7 +60,7 @@ string on this wire instead of the numeric `thinking_budget` the Chat wire appli
 stays unpinned. `tests/providers/alibaba-token-plan-wire-defaults.test.ts` covers the pins and the
 replay flag.
 
-Trusted custom Responses relays may opt into `preserveResponsesInputItemIds` and `preserveResponsesMessageMetadata` for launcher replay (#6220). Ordinary destinations still strip IDs when `store: false` and private `internal_chat_message_metadata_passthrough`; xAI custom-call ID repair remains active.
+Trusted custom Responses relays may opt into `preserveResponsesInputItemIds` and `preserveResponsesMessageMetadata` for launcher replay (#6220). Ordinary destinations still strip IDs when `store: false`, except a hosted `web_search_call`'s (#9300), and private `internal_chat_message_metadata_passthrough`; xAI custom-call ID repair remains active.
 Exact upstream IDs in a provider’s `arkKimiResponsesModels` opt in to the Ark Kimi Responses projection. Drop only `output.encrypted_content` from includes. Drop only the cipher on an unreferenced empty-summary reasoning item immediately before a user message when preceded by a user or matching function call/result pair. A developer message is also an eligible following boundary, but only after a matching function call/result pair; a preceding user alone does not qualify. Preserve meaningful or unknown fields, and leave forward auth and other models untouched. Google metadata follows the [destination-scoped replay projection](../providers/google.md#google-tool-call-thought-signature-replay).
 
 xAI keeps `openai-chat` provider-wide; Grok 4.5/4.6/4.7 subscription Responses default to native `openai-responses`, retaining namespace, hosted-search and reasoning-replay normalization. The reserved `xai` OAuth transport is name-pinned
@@ -598,3 +598,11 @@ context it returns. `_rawBody` is not touched, so native passthrough stays byte-
 `src/responses/citation-markers.ts` is separate and never removes these spans (#6040). Its memory-citation escaper neutralizes a quoted `<oai-mem-citation>` tag as `&lt;` on Responses deliveries only: the Codex client hides the text from an opening tag to the first closing tag, or to the end of the stream when none follows. A candidate block is held WHOLE until its closing tag and released verbatim only when its body opens with a complete `<citation_entries>` list, or with a complete `<rollout_ids>`/`<thread_ids>` list when the entries are absent (the client's parser accepts either), so streamed deltas equal the final `output_text.done` text; an invalid, never-closed or over-16,384-UTF-16-unit candidate is escaped, by the same rule in the whole-string form. The visible copy of a signed progress update is escaped too, while its signed envelope keeps the raw text and the mirror check accepts either form. Both bridges take `escapeMemoryCitationTags` (default true); the delivery, run-turn and web-search/image sidecar paths pass false for Chat Completions and Messages, whose clients never parse the tag, and neither the Chat/Messages encoders nor their completion fold escape. Candidate scans look at most one hold limit ahead and share the next closing-tag search, so many unclosed candidates stay linear. Inside a code span the escape stays visible as `&lt;`, the accepted cost of keeping the rest of the answer. The Responses bridge keeps one escaper per message and charges its held bytes to the translator budget (`live_transient`), released when the message closes (`tests/responses/citation-markers.test.ts`).
 `tests/responses/visualization-directives.test.ts` pins the payload rules, the linear-time scan and
 the parser and Anthropic request paths.
+
+## xAI continuation with new instructions
+
+An xAI Responses continuation that still contains both an upstream response ID
+and instructions after wire normalization is refused locally with
+`previous_response_not_found`. A full resubmission keeps the complete history,
+current instructions, and any decoded checkpoint note. An ID-only continuation
+is unchanged; no proxy resend is added and the conflict sends nothing upstream.

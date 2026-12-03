@@ -7,6 +7,7 @@ import { createAdapterTierMetadata, type AdapterTierMetadata } from "../provider
 import { ANTHROPIC_FAST_MODE_BETA, mergeAnthropicBetaHeader } from "../providers/anthropic-fast";
 import { createToolCallIdAllocator, type ToolCallIdAllocator } from "./tool-call-id";
 import { debugDroppedFrame } from "../lib/debug";
+import { reportResponseServedModel } from "../lib/response-served-model";
 import type {
   AdapterEvent,
   OcxAssistantMessage,
@@ -1457,7 +1458,9 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
 
         switch (record.event || data.type) {
               case "message_start": {
-                const message = data.message as { usage?: unknown } | undefined;
+                const message = data.message as { usage?: unknown; model?: unknown } | undefined;
+                // The upstream's own model, for the request log. The log filters echoes and unknown ids.
+                reportResponseServedModel(response, message?.model);
                 pendingUsage = mergeAnthropicUsage(pendingUsage, message?.usage);
                 // Fast mode reports the speed actually served here (`usage.speed`).
                 observeAnthropicSpeed(message?.usage, tierMetadata);
@@ -1722,6 +1725,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         }];
       }
       const json = parsed;
+      reportResponseServedModel(response, json.model);
       const responseBytes = Buffer.byteLength(JSON.stringify(json), "utf8");
       budget.chargeRetained(responseBytes, { kind: "retained_collectors" });
       try {

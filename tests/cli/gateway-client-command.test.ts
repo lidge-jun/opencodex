@@ -52,11 +52,15 @@ describe("ocx connect|disconnect antigravity|agy", () => {
       const body = JSON.parse(io.out.join("\n"));
       expect(body).toMatchObject({ ok: true, id: "antigravity", action: "connect", status: { state: "connected" } });
       expect(JSON.parse(readFileSync(join(ctx.home, ".antigravity", "settings.json"), "utf8")).models.defaultModelId).toBe("gemini-3");
+      const modern = join(ctx.home, ".gemini", "config", "config.json");
+      expect(JSON.parse(readFileSync(modern, "utf8")).models.defaultModelId).toBe("gemini-3");
+      expect(body.changedFiles).toContain(modern);
       io.out.length = 0;
       expect(await runGatewayClientFromArgs("connect", ["antigravity", "status", "--json"], offline())).toBe(0);
       expect(JSON.parse(io.out.join("\n"))).toMatchObject({ id: "antigravity", state: "connected" });
       expect(await runGatewayClientFromArgs("disconnect", ["antigravity"], offline())).toBe(0);
       expect(existsSync(join(ctx.home, ".antigravity"))).toBe(false);
+      expect(existsSync(join(ctx.home, ".gemini"))).toBe(false);
       expect(io.out.join("\n")).toContain("restore: exact");
     } finally { io.restore(); }
   });

@@ -367,6 +367,7 @@ async function exercisePreStop(lane: "Bun" | "Node", evidence: SupervisionEviden
   try {
     await run({
       runtimePlan, serviceWasInstalled: true, readPid: () => 321, readRuntimePort: () => ({}),
+      dashboardStopToken: null,
       homePolicy: { check: () => homeAllowed, serviceAllowed: true, packageOnly: false },
       pendingTeardownOutstanding: () => false, stopNeeded: true,
       resolvedRuntimeOwnership: async () => owner, readOwnership: () => owner,

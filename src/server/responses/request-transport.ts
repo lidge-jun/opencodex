@@ -129,9 +129,10 @@ import {
 import { recordKeyAttemptFailure } from "../request-log-key-failure";
 import { sealCredentialRefusal } from "../credential-recovery-attempt";
 import { sealedCredentialRefusals } from "../request-log-attempt-recovery";
-import type { AttemptRecoveryKind } from "../../usage/log";
+import { recordObservedServedModel, type AttemptRecoveryKind } from "../../usage/log";
 import { bindAttemptDeliveryRecorder } from "../../usage/attempt-delivery";
 import { observeResponseSendReadings } from "../../lib/response-send-readings";
+import { observeResponseServedModel } from "../../lib/response-served-model";
 import { resolvePassiveRouteSubjectId } from "../passive-route-linker";
 import { anthropicPoolCooldownResponse, clientCancelledResponse } from "./core-errors";
 import { acquireAccountLease, KIRO_ACCOUNT_WAIT_MS } from "../../oauth/kiro-account-load";
@@ -800,6 +801,18 @@ export async function prepareResponsesTransport(
         return request;
       });
     };
+    // The model an adapter parser reads from the upstream body (Anthropic `message.model`) reaches the
+    // log through the same validation as a Responses body: known ids only, never the client's echo.
+    // Registered before the forward-mode return so a caller-forwarded credential is observed too.
+    const bindServedModel = (response: object): void => { observeResponseServedModel(response, model => recordObservedServedModel(logCtx, model)); };
+    if (resolved.parseStream) {
+      const parseStreamServed = resolved.parseStream.bind(resolved);
+      resolved.parseStream = (...args) => { bindServedModel(args[0]); return parseStreamServed(...args); };
+    }
+    if (resolved.parseResponse) {
+      const parseResponseServed = resolved.parseResponse.bind(resolved);
+      resolved.parseResponse = (...args) => { bindServedModel(args[0]); return parseResponseServed(...args); };
+    }
     if (route.provider.authMode === "forward") return resolved;
     const binding: DispatchBinding | undefined = route.provider.authMode === "oauth"
       ? oauthSelection && servingOAuthSnapshot

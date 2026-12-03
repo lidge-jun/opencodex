@@ -104,6 +104,7 @@ const INITIAL_OWNED_PATHS = [
   "kimi-device-id",
   "mimo-client-id",
   "ocx.pid",
+  "opencodex-service-launcher.js",
   "opencodex-service-launcher.vbs",
   "opencodex-service-task.xml",
   "opencodex-service.cmd",

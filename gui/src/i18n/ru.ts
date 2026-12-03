@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -147,6 +148,7 @@ export const ru: Record<TKey, string> = {
   ...connectionsCopy("ru"),
   ...modelsV2Copy("ru"),
   ...modelsOverallCopy("ru"),
+  ...shadowFollowCopy("ru"),
   ...accountsV2Copy("ru"),
   ...subagentsV2Copy("ru"),
   ...usageV2Copy("ru"),
@@ -701,6 +703,11 @@ export const ru: Record<TKey, string> = {
   "dash.visionOff": "Выкл",
   "compactionRouting.title": "Маршрутизация сжатия",
   "compactionRouting.description": "Выберите модель для запросов сжатия Codex и то, какие триггеры она охватывает. Последующие сообщения сохраняют настройки разговора.",
+  "compactionRouting.additionalInstructions": "Дополнительные инструкции для сводки",
+  "compactionRouting.additionalInstructionsHint": "Применяется только к сводкам OpenCodex при автоматическом и ручном сжатии. Встроенное сжатие провайдера не меняется. Текст отправляется провайдеру, который создаёт сводку; не вводите секретные данные.",
+  "compactionRouting.builtInPrompts": "Показать встроенные промпты сжатия",
+  "compactionRouting.standardPrompt": "Стандартный промпт",
+  "compactionRouting.cachePreservingPrompt": "Промпт Anthropic (префикс кэша сохраняется)",
   "compactionRouting.model": "Модель сжатия",
   "compactionRouting.effort": "Уровень рассуждений",
   "compactionRouting.triggers": "Применяется к",

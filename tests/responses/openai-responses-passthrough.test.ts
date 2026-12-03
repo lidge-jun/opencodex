@@ -1,3 +1,4 @@
+import { passthroughBuildErrorResponse } from "../../src/server/responses/passthrough-build-error";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
@@ -2878,32 +2879,83 @@ describe("OpenAI Responses passthrough sanitization", () => {
     expect(rawDeltaBody.input).toHaveLength(1);
   });
 
-  test("xAI on an unexpanded miss keeps the id but drops instructions (xAI rejects the pair)", () => {
+  test("xAI refuses a lossy unexpanded continuation but preserves a complete replay", () => {
     const adapter = createResponsesPassthroughAdapter({
       adapter: "openai-responses",
       baseUrl: "https://api.x.ai/v1",
       authMode: "key" as const,
       apiKey: "sk-t",
     });
-
-    // The 400 observed in production: Codex resends `instructions` every turn and xAI answers
-    // {"code":"400","error":"Argument not supported: instructions and previous_response_id
-    // together"}. The stored chain already carries the first turn's instructions.
-    const deltaBody = JSON.parse(adapter.buildRequest({
-      ...parsedBase,
-      _rawBody: { ...deltaRawBody, instructions: "You are Codex." },
-    }, meta).body) as { previous_response_id?: string; instructions?: string };
-    expect(deltaBody.previous_response_id).toBe("resp_1");
-    expect(deltaBody.instructions).toBeUndefined();
-
-    // An expanded replay strips the id, so instructions stay intact there.
-    const expandedBody = JSON.parse(adapter.buildRequest({
+    const checkpoint = { type: "compaction", encrypted_content: encodeCompactionSummary("prior context") };
+    for (const extra of [
+      { instructions: "Use this turn's instructions." },
+      { input: [...deltaRawBody.input, checkpoint] },
+    ]) {
+      expect(() => adapter.buildRequest({
+        ...parsedBase, _rawBody: { ...deltaRawBody, ...extra },
+      }, meta)).toThrow("resend the complete conversation");
+    }
+    const idOnly = JSON.parse(adapter.buildRequest({
+      ...parsedBase, _rawBody: deltaRawBody,
+    }, meta).body);
+    expect(idOnly.previous_response_id).toBe("resp_1");
+    const expanded = JSON.parse(adapter.buildRequest({
       ...parsedBase,
       _previousResponseInputExpanded: true,
-      _rawBody: { ...expandedRawBody, instructions: "You are Codex." },
-    }, meta).body) as { previous_response_id?: string; instructions?: string };
-    expect(expandedBody.previous_response_id).toBeUndefined();
-    expect(expandedBody.instructions).toBe("You are Codex.");
+      _rawBody: {
+        ...expandedRawBody,
+        input: [...expandedRawBody.input, checkpoint],
+        instructions: "Use this turn's instructions.",
+      },
+    }, meta).body);
+    expect(expanded.previous_response_id).toBeUndefined();
+    expect(expanded.instructions).toContain("Use this turn's instructions.");
+    expect(JSON.stringify(expanded.input)).toContain("prior context");
+    expect(expanded.input).toHaveLength(expandedRawBody.input.length + 1);
+  });
+
+  test("xAI typed refusal asks for full replay without exposing the latest instructions", async () => {
+    const adapter = createResponsesPassthroughAdapter({
+      adapter: "openai-responses", baseUrl: "https://api.x.ai/v1", authMode: "key", apiKey: "sk-fixture",
+    });
+    let response: Response | undefined;
+    try {
+      adapter.buildRequest({
+        ...parsedBase, _rawBody: { ...deltaRawBody, instructions: "fixture instruction marker" },
+      }, meta);
+    } catch (error) { response = passthroughBuildErrorResponse(error); }
+    expect(response?.status).toBe(400);
+    const body = await response?.json();
+    expect(body.error.code).toBe("previous_response_not_found");
+    expect(JSON.stringify(body)).not.toContain("fixture instruction marker");
+  });
+
+  test("xAI local admission returns full replay before any HTTP dispatch", async () => {
+    takeSpendHome();
+    const previousFetch = globalThis.fetch;
+    let sends = 0;
+    const fixtureFetch = (async () => {
+      sends += 1;
+      throw new Error("the test must not dispatch");
+    }) as typeof fetch;
+    globalThis.fetch = fixtureFetch;
+    try {
+      const cfg = {
+        defaultProvider: "fixture",
+        providers: {
+          fixture: { adapter: "openai-responses", baseUrl: "https://api.x.ai/v1", authMode: "key",
+            apiKey: "fixture-only", models: ["fixture-model"], fetch: fixtureFetch },
+        },
+      } as OcxConfig;
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "fixture/fixture-model", instructions: "new turn",
+          previous_response_id: "resp_missing_fixture", input: [{ role: "user", content: "continue" }] }),
+      }), cfg, { model: "", provider: "" });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.code).toBe("previous_response_not_found");
+      expect(sends).toBe(0);
+    } finally { globalThis.fetch = previousFetch; }
   });
 
   test("stateless xAI keeps instructions when it strips the continuation id", () => {

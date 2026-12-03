@@ -1,3 +1,4 @@
+import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { truncationReasonFor } from "../../responses/truncated-stop-reason";
 import { normalizeRoutedAgentMessages } from "../routed-agent-messages";
 import { frameCompactionHistory } from "../../responses/compaction-history-framing";
@@ -107,7 +108,7 @@ function codexResponsesLiteSelected(headers: Record<string, string>, body: unkno
  * be applied here. Images go too: a summary needs no pixels, and a text-only
  * gateway would reject them.
  */
-function buildRoutedCompactionBody(body: unknown, responsesLite: boolean): unknown {
+function buildRoutedCompactionBody(body: unknown, responsesLite: boolean, prompt = COMPACT_PROMPT): unknown {
   if (!isPlainObject(body)) return body;
   // `text` goes with the tool fields: the summary must be prose, not schema-constrained JSON.
   const { tools: _tools, tool_choice: _toolChoice, parallel_tool_calls: _parallel, text: _text, ...rest } = body;
@@ -124,7 +125,7 @@ function buildRoutedCompactionBody(body: unknown, responsesLite: boolean): unkno
     ...(responsesLite ? { parallel_tool_calls: false } : {}),
     input: [
       ...(stripInputImagesDeep(kept) as unknown[]),
-      { type: "message", role: "user", content: [{ type: "input_text", text: COMPACT_PROMPT }] },
+      { type: "message", role: "user", content: [{ type: "input_text", text: prompt }] },
     ],
   };
 }
@@ -197,23 +198,6 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         outBody,
         forward || parsed._previousResponseInputExpanded === true,
       );
-      // xAI refuses a request that carries both `instructions` and `previous_response_id`
-      // ("Argument not supported: instructions and previous_response_id together"). The id only
-      // can survive an unexpanded replay miss only on a stateful API-key destination. The
-      // stored server-side chain already carries the instructions of its first turn, so the
-      // field is dropped rather than the conversation truncated by dropping the id.
-      if (
-        !forward
-        && !stateless
-        && parsed.previousResponseId
-        && parsed._previousResponseInputExpanded !== true
-        && isXaiResponsesDestination(provider)
-        && isPlainObject(outBody)
-        && outBody.instructions !== undefined
-      ) {
-        const { instructions: _conflictingInstructions, ...withoutInstructions } = outBody;
-        outBody = withoutInstructions;
-      }
       if (isMetaAiResponsesDestination(url)) {
         outBody = normalizeMuseToolCatalog(outBody, parsed._replayPrefixLen, provider.supportsResponsesCustomTools);
       }
@@ -429,7 +413,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // sanitizers below can still run after it.
       outBody = normalizeResponsesCodeMode(outBody, parsed, provider);
       if (parsed._compactionRequest === true && (!supportsNativeResponsesCompactionTrigger(provider) || parsed._portableCompaction === true)) {
-        outBody = buildRoutedCompactionBody(outBody, new Headers(headers).get(CODEX_RESPONSES_LITE_HEADER) === "true");
+        outBody = buildRoutedCompactionBody(outBody, new Headers(headers).get(CODEX_RESPONSES_LITE_HEADER) === "true", parsed._routedCompactionPrompt);
       }
       // Run after routed compaction so nested input_image parts are replaced before a malformed
       // tool output is flattened to text and can no longer be inspected structurally.
@@ -571,6 +555,15 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       let wireBody = applyGithubCopilotContextTier(finalBody, provider, parsed.modelId, incoming.providerName);
       if (isOpenAiOperatedResponsesDestination(provider) || provider.reasoningWireFormat !== "gateway-object") {
         wireBody = stripInternalReasoningEnabled(wireBody);
+      }
+      // xAI cannot take a continuation ID and instructions together. Check the
+      // final wire because a portable checkpoint can append instructions late.
+      // Do not guess that the remote history contains this turn's instructions,
+      // or drop the ID while the request still omits earlier turns.
+      if (!forward && !stateless && isXaiResponsesDestination(provider)
+        && isPlainObject(wireBody) && typeof wireBody.previous_response_id === "string"
+        && wireBody.instructions !== undefined) {
+        throw new ContinuationReplayRequiredError();
       }
       const body = JSON.stringify(wireBody);
       const releaseBodyObservation = translatorBudget.observeExternallyCapped(

@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -148,6 +149,7 @@ export const tr: Record<TKey, string> = {
   ...connectionsCopy("tr"),
   ...modelsV2Copy("tr"),
   ...modelsOverallCopy("tr"),
+  ...shadowFollowCopy("tr"),
   ...accountsV2Copy("tr"),
   ...subagentsV2Copy("tr"),
   ...usageV2Copy("tr"),
@@ -702,6 +704,11 @@ export const tr: Record<TKey, string> = {
   "dash.visionOff": "Kapalı",
   "compactionRouting.title": "Özetleme yönlendirmesi",
   "compactionRouting.description": "Codex özetleme istekleri için bir model ve bunun hangi tetikleyicileri kapsadığını seçin. Sonraki mesajlar konuşma ayarlarını korur.",
+  "compactionRouting.additionalInstructions": "Ek özet talimatları",
+  "compactionRouting.additionalInstructionsHint": "Yalnızca OpenCodex tarafından oluşturulan otomatik ve manuel özetler için geçerlidir. Sağlayıcının yerleşik özetlemesi değişmez. Bu metin özeti oluşturan sağlayıcıya gönderilir; gizli bilgi girmeyin.",
+  "compactionRouting.builtInPrompts": "Yerleşik özetleme istemlerini göster",
+  "compactionRouting.standardPrompt": "Standart istem",
+  "compactionRouting.cachePreservingPrompt": "Anthropic istemi (önbellek öneki korunur)",
   "compactionRouting.model": "Özetleme modeli",
   "compactionRouting.effort": "Akıl yürütme düzeyi",
   "compactionRouting.triggers": "Şunlara uygulanır",
