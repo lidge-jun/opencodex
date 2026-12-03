@@ -434,6 +434,88 @@ describe("catalog context limit", () => {
       expect(withBare.status === 200 && withBare.body.latest?.context.reason).toBe("limit_unknown");
     }
   });
+
+  test("catalog lookup follows the serving provider for every route kind, before and after restart hydration", () => {
+    type Trace = Parameters<typeof buildRouteDecisionTrace>[0];
+    const policyTrace = (provider: string, model: string): Trace => ({
+      requestedModel: "policy/daily", routeKind: "policy", profile: { id: "daily", revision: "rev-1" },
+      selected: { provider, model, reason: "policy-selected" },
+    });
+    const attempt = (provider: string, model: string, ordinal: number) => ({
+      ordinal, provider, model, adapter: "openai-chat" as const, status: 200, durationMs: 1, sendCount: 1,
+      recoveryKinds: [], usageStatus: "reported" as const,
+    });
+    // The live row and the same row after the usage-ledger round trip must resolve the same window.
+    const both = (live: Partial<RequestLogEntry> & { routeDecision?: Trace }): RequestLogEntry[] => {
+      const row = {
+        requestId: "route-kind", timestamp: 1, status: 200, durationMs: 1, usageStatus: "reported",
+        usage: { inputTokens: 100, outputTokens: 1 }, ...live,
+        ...(live.routeDecision ? { routeDecision: buildRouteDecisionTrace(live.routeDecision) } : {}),
+      } as RequestLogEntry;
+      const hydrated = requestLogEntryFromPersistedUsage(normalizeUsageEntryForTest(row as never));
+      expect(hydrated.canonicalProvider).toBeUndefined();
+      expect(hydrated.requestedAlias).toBeUndefined();
+      return [row, hydrated];
+    };
+    const expectWindow = (rows: RequestLogEntry[], catalog: Record<string, number>, slugs: string[], want: number | "limit_unknown") => {
+      for (const entry of rows) {
+        expect(catalogLimitCandidates(entry)).toEqual(slugs);
+        const meter = buildLiveMeter(new URLSearchParams(), { entries: () => [entry], contextLimit: (m: string) => catalog[m] ?? null });
+        const context = meter.status === 200 ? meter.body.latest?.context : undefined;
+        expect(want === "limit_unknown" ? context?.reason : context?.limitTokens).toBe(want);
+      }
+    };
+
+    // S8: policy fallback served by another provider; the trace keeps the initial pick relay-a/model-a.
+    expectWindow(both({
+      provider: "relay-b", model: "model-b", requestedModel: "policy/daily", requestedAlias: "relay-b/model-b",
+      routeDecision: policyTrace("relay-a", "model-a"),
+    }), { "relay-b/model-b": 128_000, "relay-a/model-a": 64_000 }, ["relay-b/model-b"], 128_000);
+
+    // S9: policy fallback to the same model on another provider never reads the initial pick's window.
+    expectWindow(both({
+      provider: "relay-b", model: "model-x", requestedModel: "policy/daily",
+      routeDecision: policyTrace("relay-a", "model-x"),
+    }), { "relay-b/model-x": 128_000, "relay-a/model-x": 64_000 }, ["relay-b/model-x"], 128_000);
+
+    // Policy pick served by a secondary Codex account: the account label proves the trace provider.
+    expectWindow(both({
+      provider: "openai-pa1b2c3", canonicalProvider: "openai", accountLogLabel: "pa1b2c3", model: "gpt-daybreak-blue-latest",
+      requestedModel: "policy/daily", routeDecision: policyTrace("openai", "gpt-daybreak-blue-latest"),
+    }), { "gpt-daybreak-blue-latest": 922_000 }, ["gpt-daybreak-blue-latest"], 922_000);
+
+    // Policy fallback to a custom provider that merely shares the prefix is not the trace's account.
+    const customFallback = both({
+      provider: "openai-work", model: "gpt-daybreak-blue-latest", requestedModel: "policy/daily",
+      routeDecision: policyTrace("openai", "gpt-daybreak-blue-latest"),
+    });
+    expectWindow(customFallback, { "gpt-daybreak-blue-latest": 922_000 }, ["openai-work/gpt-daybreak-blue-latest"], "limit_unknown");
+
+    // S10: combo rows keep their attempts across restart and resolve the serving attempt.
+    const comboTrace: Trace = { requestedModel: "combo/fast", routeKind: "combo", selected: { provider: "relay-a", model: "model-a", reason: "combo-pick" } };
+    expectWindow(both({
+      provider: "combo", model: "combo/fast", attempts: [attempt("relay-a", "model-a", 1), attempt("relay-b", "model-b", 2)], routeDecision: comboTrace,
+    }), { "relay-a/model-a": 64_000, "relay-b/model-b": 128_000 }, ["combo/fast", "relay-b/model-b"], 128_000);
+    expectWindow(both({
+      provider: "combo", model: "combo/fast", attempts: [attempt("relay-a", "model-a", 1)], routeDecision: comboTrace,
+    }), { "relay-a/model-a": 64_000 }, ["combo/fast", "relay-a/model-a"], 64_000);
+
+    // S11: explicit-account traces are built from the final route and name the canonical provider.
+    expectWindow(both({
+      provider: "openai-pa1b2c3", canonicalProvider: "openai", accountLogLabel: "pa1b2c3", model: "gpt-daybreak-blue-latest",
+      requestedModel: "openai-pa1b2c3/gpt-daybreak-blue-latest", requestedAlias: "openai-pa1b2c3/gpt-daybreak-blue-latest",
+      routeDecision: {
+        requestedModel: "openai-pa1b2c3/gpt-daybreak-blue-latest", routeKind: "explicit-account",
+        selected: { provider: "openai", model: "gpt-daybreak-blue-latest", accountRef: "pa1b2c3", reason: "account-namespace" },
+      },
+    }), { "gpt-daybreak-blue-latest": 922_000 }, ["gpt-daybreak-blue-latest"], 922_000);
+
+    // Redirect: the trace names the redirect destination, never the requested source.
+    expectWindow(both({
+      provider: "backup", model: "small", requestedModel: "relay/large", requestedAlias: "relay/large",
+      routeDecision: { requestedModel: "relay/large", routeKind: "explicit-provider", selected: { provider: "backup", model: "small", reason: "blocked-model-redirect" } },
+    }), { "backup/small": 64_000, "relay/large": 200_000 }, ["backup/small"], 64_000);
+  });
 });
 
 describe("data-plane admission and CORS", () => {

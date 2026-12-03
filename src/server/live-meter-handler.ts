@@ -132,24 +132,40 @@ function aliasEvidenceProviderOf(
   return entry.canonicalProvider ?? entry.provider;
 }
 
+/** Route kinds whose trace is built from the final route, so `selected` names the serving provider. */
+const SERVING_TRACE_KINDS = new Set(["native", "default-provider", "explicit-provider", "explicit-account"]);
+
 /**
- * Provider for the plain catalog lookup of the served model. Rows routed without an alias may fall
- * back to the trace's selected provider, which keeps rows logged before `canonicalProvider` existed
- * and restart-hydrated rows (the usage ledger persists neither `canonicalProvider` nor
- * `requestedAlias`) of secondary Codex accounts on the native catalog. Rows that carry
- * `requestedAlias`, or whose trace says an alias or provider namespace chose the route, use the
- * alias evidence provider instead, so an unverified trace never steers any lookup of that row.
+ * Provider for the plain catalog lookup of the served model: the row's serving provider, with the
+ * trace's selected provider standing in only where the trace proves it is that same destination.
+ * The usage ledger persists neither `canonicalProvider` nor `requestedAlias`, so a restart-hydrated
+ * secondary-account row (`openai-<label>`) needs the trace to reach the native catalog again.
+ *
+ * - `canonicalProvider` is the row's own record and always wins.
+ * - Rows that carry `requestedAlias`, or whose trace says an alias or provider namespace chose the
+ *   route, use the alias evidence provider, so an unverified trace never steers any of their lookups.
+ * - Native, default-provider, explicit-provider and explicit-account traces (redirects included)
+ *   are built from the final route and name the serving provider.
+ * - A policy trace records the initial pick and a fallback may serve elsewhere, so it is used only
+ *   when the row's provider is exactly that pick's account label (`<selected>-<accountLogLabel>`).
+ * - Combo and trace-less rows use the row's provider.
  */
 function lookupProviderOf(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "requestedAlias" | "routeDecision">,
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "requestedAlias" | "routeDecision" | "accountLogLabel">,
 ): string | undefined {
-  const selectedReason = entry.routeDecision?.selected.reason;
-  if (entry.requestedAlias || (selectedReason !== undefined && ALIAS_COMPATIBLE_REASONS.has(selectedReason))) {
+  if (entry.canonicalProvider) return entry.canonicalProvider;
+  const trace = entry.routeDecision;
+  const selected = trace?.selected;
+  if (entry.requestedAlias || (selected && ALIAS_COMPATIBLE_REASONS.has(selected.reason))) {
     return aliasEvidenceProviderOf(entry);
   }
-  return entry.canonicalProvider
-    ?? (entry.routeDecision?.routeKind !== "combo" ? entry.routeDecision?.selected.provider : undefined)
-    ?? entry.provider;
+  if (!trace || !selected?.provider) return entry.provider;
+  if (SERVING_TRACE_KINDS.has(trace.routeKind)) return selected.provider;
+  if (trace.routeKind === "policy" && entry.accountLogLabel
+    && entry.provider === `${selected.provider}-${entry.accountLogLabel}`) {
+    return selected.provider;
+  }
+  return entry.provider;
 }
 
 function dedupeCandidates(raw: string[]): string[] {
@@ -166,7 +182,7 @@ function dedupeCandidates(raw: string[]): string[] {
 
 /** Ordered catalog slug candidates for a request row without matching routed models against bare native ids. */
 export function catalogLimitCandidates(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "model" | "requestedAlias" | "routeDecision" | "attempts">,
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "model" | "requestedAlias" | "routeDecision" | "attempts" | "accountLogLabel">,
 ): string[] {
   const lastAttempt = entry.attempts?.at(-1);
   const raw = entry.provider === "combo"
