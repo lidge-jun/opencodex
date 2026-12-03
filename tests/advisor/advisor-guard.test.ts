@@ -582,26 +582,38 @@ describe("createAdvisorGuard — manual advisor() interception", () => {
   });
 
   test("emits heartbeat events while a slow advisor consultation is in flight", async () => {
-    const { continuation, queues } = makeContinuation();
+    const { continuation, queues, requests } = makeContinuation();
     queues.push([{ type: "text_delta", text: "after heartbeat" }, { type: "done" }]);
+    const consultation = Promise.withResolvers<AdvisorConsultOutcome>();
     const slowPlan: AdvisorPlan = {
-      consult: async () => {
-        await Bun.sleep(35);
-        return ADVICE;
-      },
+      consult: () => consultation.promise,
       formatUnavailable: (kind, error) => `<opencodex_advisor_unavailable>\n${kind}: ${error}\n</opencodex_advisor_unavailable>`,
     };
     const guard = createAdvisorGuard(slowPlan, 5);
-    const events = await collect(guard({
+    const stream = guard({
       parsed: baseParsed(),
       firstEvents: (async function* () {
         yield* advisorCallEvents("a_slow", { question: "slow model?" });
         yield { type: "done" };
       })(),
       continuation,
-    }));
-    const heartbeats = events.filter(e => e.type === "heartbeat");
-    expect(heartbeats.length).toBeGreaterThanOrEqual(2);
-    expect(events.some(e => e.type === "text_delta" && e.text === "after heartbeat")).toBe(true);
+    });
+    // Unblock the guard even if it stops emitting heartbeats, so the read fails below.
+    const watchdog = setTimeout(() => consultation.resolve(ADVICE), 2_000);
+    try {
+      expect((await stream.next()).value).toEqual({ type: "heartbeat" });
+      expect((await stream.next()).value).toEqual({ type: "heartbeat" });
+      expect(requests).toHaveLength(0);
+      consultation.resolve(ADVICE);
+      expect(await collect(stream)).toEqual([
+        { type: "assistant_boundary" },
+        { type: "text_delta", text: "after heartbeat" },
+        { type: "done" },
+      ]);
+    } finally {
+      clearTimeout(watchdog);
+      consultation.resolve(ADVICE);
+      await stream.return(undefined);
+    }
   });
 });

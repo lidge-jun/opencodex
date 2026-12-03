@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { atomicWriteFile, withConfigMutationLockSync } from "../config";
 import { assertCodexHomeOwner, codexHomeIsAbsent, CODEX_HOME_JOURNAL_FILE, CodexHomeOwnerRefusal, opencodexHomeForInjection, readCodexHomeJournal, type CodexHomeOwnerRefusalReason } from "./codex-home-owner";
 import { hasInjectedCodexRouting } from "./injected-marker";
+import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
 import { ConfigWriteContentChanged, configWriteLockFailureMessage, withConfigWriteLockHeld } from "./config-write-lock";
 import type { LockHandle } from "./config-write-lock";
 import { CODEX_HOME, CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, resolveCodexCatalogPath } from "./paths";
@@ -156,6 +157,8 @@ function compareJournalState(journal: Journal, config: string | null, profile: s
     originalProfile,
     configAlreadyOriginal,
     profileAlreadyOriginal,
+    configHashKnown,
+    profileHashKnown,
     configUnchanged: configAlreadyOriginal || (
       configHashKnown && sha256(config) === journal.injectedConfigHash
       && defaultOwnershipAllowsSnapshot(journal, config)
@@ -169,6 +172,58 @@ function compareJournalState(journal: Journal, config: string | null, profile: s
 export function hasUnverifiedJournalBaseline(config: string | null, profile: string | null): boolean {
   const journal = readJournal(false);
   return journal !== null && compareJournalState(journal, config, profile).unverified;
+}
+
+/** Offline doctor evidence. Print only fixed file names and comparison results. */
+export function describeUnverifiedJournal(home: string): string[] {
+  const read = readCodexHomeJournal(join(home, CODEX_HOME_JOURNAL_FILE));
+  if (read.kind === "missing") return [];
+  if (read.kind === "unknown") return ["Codex journal could not be read safely."];
+  const journal = read.journal as unknown as Journal;
+  const validHash = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+  if (journal.injectedConfigHash !== undefined && !validHash(journal.injectedConfigHash)
+    || journal.injectedProfileHash != null && !validHash(journal.injectedProfileHash)) {
+    return ["Codex journal contains invalid injected-state evidence."];
+  }
+  if (journal.injectedConfigHash !== undefined && journal.injectedProfileHash !== undefined) return [];
+  for (const original of [journal.originalConfig, journal.originalProfile]) {
+    if (original !== null && Buffer.from(original, "base64").toString("base64") !== original) {
+      return ["Codex journal contains an unreadable original snapshot."];
+    }
+  }
+  try {
+    assertCodexHomeOwner(home);
+    const unreadable: string[] = [];
+    const inspect = (name: "config.toml" | "opencodex.config.toml") => {
+      const path = join(home, name);
+      try {
+        const content = readBoundedCodexConfig(path);
+        if (content !== null || codexHomeIsAbsent(path)) return content;
+      } catch {
+        // Report only the fixed filename, including when the filesystem error contains a path.
+      }
+      unreadable.push(`${name} could not be read safely.`);
+    };
+    const config = inspect("config.toml");
+    const profile = inspect("opencodex.config.toml");
+    if (config === undefined || profile === undefined) return unreadable;
+    const comparison = compareJournalState(journal, config, profile);
+    if (!comparison.unverified) return [];
+    const describe = (file: string, current: string | null, original: string | null, recorded: boolean) => {
+      let state = current === original ? "matches original" : "differs from original";
+      if (current === null) state = original === null ? "absent in both states" : "now absent";
+      else if (original === null) state = "created since original";
+      return `${file}: ${state}. Injected state ${recorded ? "recorded" : "not recorded"}.`;
+    };
+    return [
+      describe("config.toml", config, comparison.originalConfig, comparison.configHashKnown),
+      describe("opencodex.config.toml", profile, comparison.originalProfile, comparison.profileHashKnown),
+      "Keep the current files and opencodex-journal.json. Compare the saved originals with the current files before choosing a recovery baseline.",
+    ];
+  } catch (error) {
+    if (error instanceof CodexHomeOwnerRefusal) return [error.message];
+    return ["Codex journal comparison unavailable."];
+  }
 }
 
 /** What a plain native restore's journal step would do to config.toml and the profile. */
