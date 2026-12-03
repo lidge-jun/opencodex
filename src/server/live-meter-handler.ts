@@ -212,6 +212,21 @@ function lookupProviderOf(
   return entry.provider;
 }
 
+/**
+ * A row folded only through `accountTag` still offers its own unfolded `<provider>/<model>` first.
+ * That tag is derived from the provider name itself, so a configured provider whose name merely
+ * matches the pool format keeps its own window; a real pool account, which has no catalog entry of
+ * its own, falls through to the folded instance. `accountLogLabel` is written independently of the
+ * name (src/server/responses/request-prepare.ts), so the `openai` fold needs no such guard.
+ */
+function ownSlugBeforeFold(entry: Pick<RequestLogEntry, ProvenProviderFields | "model">): string[] {
+  if (entry.canonicalProvider || !entry.provider || !entry.model) return [];
+  const tagFolded = POOL_ACCOUNT_BASES.some(([base, field]) => (
+    field === "accountTag" && entry.accountTag && entry.provider === `${base}-${entry.accountTag}`
+  ));
+  return tagFolded && provenProviderOf(entry) !== entry.provider ? [`${entry.provider}/${entry.model}`] : [];
+}
+
 function dedupeCandidates(raw: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -242,13 +257,16 @@ export function catalogLimitCandidates(
         )
         : []),
     ]
-    : candidatesForRoute(
-      lookupProviderOf(entry),
-      entry.model,
-      aliasToVerifyOf(entry),
-      entry.routeDecision,
-      aliasEvidenceProviderOf(entry),
-    );
+    : [
+      ...ownSlugBeforeFold(entry),
+      ...candidatesForRoute(
+        lookupProviderOf(entry),
+        entry.model,
+        aliasToVerifyOf(entry),
+        entry.routeDecision,
+        aliasEvidenceProviderOf(entry),
+      ),
+    ];
   return dedupeCandidates(raw);
 }
 

@@ -700,6 +700,37 @@ describe("catalog context limit", () => {
       expect(windowOf(other, { [qualified]: 128_000, [model]: 128_000 })).toBe("limit_unknown");
     }
   });
+
+  test("a configured provider named like an Anthropic pool account reads its own window first", async () => {
+    const model = "claude-review-model";
+    const custom = "anthropic-pabcdef";
+    const config = {
+      port: 0, defaultProvider: custom,
+      providers: { [custom]: { adapter: "anthropic", authMode: "api-key", apiKey: "test", baseUrl: "https://api.anthropic.com", models: [model] } },
+    } as never;
+    const route = routeModel(config, `${custom}/${model}`);
+    expect(route.providerName).toBe(custom);
+    const body = { model: `${custom}/${model}`, input: "hello", stream: false };
+    const req = new Request("http://localhost/v1/responses", { method: "POST", body: JSON.stringify(body) });
+    const context: Record<string, unknown> = { requestedModel: `${custom}/${model}`, usage: { inputTokens: 100, outputTokens: 1 } };
+    await applyFinalRouteRequestNormalization({ parsed: parseRequest(body as never), route, config, req, logCtx: context as never, inboundWire: "responses" } as never);
+    context.provider = route.providerName;
+    let live: RequestLogEntry | undefined;
+    addFinalRequestLog("custom-pool-shaped", 1, context as never, 200, undefined, (entry: unknown) => { live = entry as RequestLogEntry; });
+    const hydrated = requestLogEntryFromPersistedUsage(normalizeUsageEntryForTest(live as never));
+    expect(hydrated.provider).toBe(custom);
+    expect(hydrated.accountTag).toBe("pabcdef");
+    const windowOf = (entry: RequestLogEntry, catalog: Record<string, number>) => {
+      const meter = buildLiveMeter(new URLSearchParams(), { entries: () => [entry], contextLimit: (m: string) => catalog[m] ?? null });
+      const ctx = meter.status === 200 ? meter.body.latest?.context : undefined;
+      return ctx?.limitTokens ?? ctx?.reason;
+    };
+    for (const entry of [live!, hydrated]) {
+      expect(windowOf(entry, { [`${custom}/${model}`]: 64_000, [`anthropic/${model}`]: 128_000 })).toBe(64_000);
+      // Accepted residual risk: the same name with no window of its own reads the Anthropic window.
+      expect(windowOf(entry, { [`anthropic/${model}`]: 128_000 })).toBe(128_000);
+    }
+  });
 });
 
 describe("data-plane admission and CORS", () => {
