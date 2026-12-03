@@ -379,6 +379,11 @@ changed to `openai`, `exec` is normalized to `cli`, and the event marker is set.
 legitimate dedicated-provider history. Back up the state and run it only when that full scope is
 intended.
 
+Preflight stops before relabeling and reports `history_rollout_uninspectable` if a thread’s history
+exists only as `.jsonl.zst`, the last record lacks a terminating newline, or the final records
+cannot be classified within the 16 MiB read limit.
+Leave the existing files in place. This command does not rebuild the mobile conversation index.
+
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 
 Repair one thread that was compacted through a routed provider before resuming it through native
