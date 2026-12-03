@@ -229,6 +229,20 @@ export function responsesFrameIsReplayUnsafe(payload: Record<string, unknown>): 
   return marked(payload) || (plainRecord(payload.response) && marked(payload.response));
 }
 
+/** The newly admitted lane must have a bounded, printable identifier. */
+export function codexWsValidRefusalLaneId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= 512
+    && !/[\u0000-\u0020\u007f]/.test(value);
+}
+
+/** A nested lane alias cannot contradict or substitute for the top-level lane. */
+export function codexWsFrameHasValidStreamId(payload: Record<string, unknown>): boolean {
+  const lane = payload.stream_id;
+  const nested = plainRecord(payload.response) ? payload.response.stream_id : undefined;
+  if (nested !== undefined && (!codexWsValidRefusalLaneId(lane) || nested !== lane)) return false;
+  return lane === undefined || codexWsValidRefusalLaneId(lane);
+}
+
 /**
  * A lifecycle frame that commits nothing the client could see or act on (#6969): created,
  * in-progress or queued, carrying a response object whose output is absent or empty, or the
@@ -238,10 +252,10 @@ export function responsesFrameIsReplayUnsafe(payload: Record<string, unknown>): 
  * at most its numeric sequence marker.
  */
 export function isEmptyCodexWsLifecycleEvent(payload: Record<string, unknown>): boolean {
-  if (payload.stream_id !== undefined || responsesFrameIsReplayUnsafe(payload) || !codexWsFrameHasNoOutput(payload)) return false;
+  if (!codexWsFrameHasValidStreamId(payload) || responsesFrameIsReplayUnsafe(payload) || !codexWsFrameHasNoOutput(payload)) return false;
   if (payload.type === "response.heartbeat") {
     if (Object.keys(payload).some(key =>
-      key !== "type" && key !== "response" && key !== "replayUnsafe" && key !== "sequence_number")) return false;
+      key !== "type" && key !== "response" && key !== "replayUnsafe" && key !== "sequence_number" && key !== "stream_id")) return false;
     if (payload.sequence_number !== undefined
       && !(typeof payload.sequence_number === "number" && Number.isSafeInteger(payload.sequence_number)
         && payload.sequence_number >= 0)) return false;
@@ -272,7 +286,7 @@ function quotaRefusalIdentity(value: string): boolean {
  * error names quota or a rate limit keeps the routing it has today.
  */
 export function codexWsPreOutputRefusalStatus(payload: Record<string, unknown>): number | undefined {
-  if (payload.stream_id !== undefined || responsesFrameIsReplayUnsafe(payload) || !codexWsFrameHasNoOutput(payload)) return undefined;
+  if (!codexWsFrameHasValidStreamId(payload) || responsesFrameIsReplayUnsafe(payload) || !codexWsFrameHasNoOutput(payload)) return undefined;
   let error: unknown;
   let status: number | undefined;
   if (payload.type === "error") {
@@ -293,6 +307,10 @@ export function codexWsPreOutputRefusalStatus(payload: Record<string, unknown>):
     return undefined;
   }
   if (status === undefined || !isTransientUpstreamStatus(status)) return undefined;
+  // A lane-tagged error adds a new replay authority only for the exact capacity refusal.
+  // Existing untagged transient refusals retain their previous policy.
+  if (payload.stream_id !== undefined
+    && (status !== 503 || !plainRecord(error) || error.code !== "server_is_overloaded")) return undefined;
   if (plainRecord(error)) {
     const { code, type, message } = error;
     if ([code, type, message].some(value => value != null && typeof value !== "string")) return undefined;
