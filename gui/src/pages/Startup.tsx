@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh } from "../icons";
 import { type TFn, useI18n } from "../i18n/shared";
 import { readSessionListCache, writeSessionListCache } from "../session-list-cache";
+import { writeStartupChecklistCache } from "../home-session-cache";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { Button } from "@/components/ui-v2/button";
@@ -176,6 +177,9 @@ export default function Startup({ apiBase, machineApiBase = apiBase, connected =
         fix: prevCache?.fix ?? null,
         tray: prevCache?.tray ?? null,
       } satisfies StartupPageCache);
+      if (!signal.aborted && next.diagnosticStale !== true) {
+        writeStartupChecklistCache(apiBase, next);
+      }
 
       const trayPromise = next.platform === "win32"
         ? fetch(`${apiBase}/api/windows-tray`, { signal })

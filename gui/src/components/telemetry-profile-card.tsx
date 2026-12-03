@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { isConnectedRuntime } from "../api-targets";
 import { useKeyedClientResource } from "../client-resource";
+import {
+  clearTelemetryProfileRankCache,
+  clearTelemetryProfileStatusCache,
+  readTelemetryProfileRankCache,
+  readTelemetryProfileStatusCache,
+  writeTelemetryProfileRankCache,
+  writeTelemetryProfileStatusCache,
+} from "../home-session-cache";
 import { getActiveLocale, useT } from "../i18n/shared";
 import { Button } from "@/components/ui-v2/button";
 import { IconSpinner } from "../icons";
@@ -51,12 +59,44 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   const t = useT();
   const compact = new Intl.NumberFormat(getActiveLocale(), { notation: "compact", maximumFractionDigits: 1 });
   const number = new Intl.NumberFormat(getActiveLocale());
+  const connectedRuntime = isConnectedRuntime();
+  const cachedStatus = useMemo(
+    () => (connectedRuntime ? null : readTelemetryProfileStatusCache(apiBase)),
+    [apiBase, connectedRuntime],
+  );
   const status = useKeyedClientResource(`telemetry-profile:${apiBase}`, [apiBase],
-    signal => fetchProfileStatus(apiBase, signal), { pollMs: 60_000 });
+    async (signal) => {
+      try {
+        const next = await fetchProfileStatus(apiBase, signal);
+        if (!signal.aborted) writeTelemetryProfileStatusCache(apiBase, next);
+        return next;
+      } catch (error) {
+        if (!signal.aborted && error instanceof ProfileRequestError && error.status === 403) {
+          clearTelemetryProfileStatusCache(apiBase);
+        }
+        throw error;
+      }
+    },
+    { pollMs: 60_000, enabled: !connectedRuntime, ...(cachedStatus ? { initialData: cachedStatus } : {}) });
   const profile = status.data?.profile ?? null;
   const rankHandle = profile && !profile.pendingDelete && !profile.revoked ? profile.handle : "";
+  const cachedRank = useMemo(
+    () => (rankHandle ? readTelemetryProfileRankCache(apiBase, rankHandle) : null),
+    [apiBase, rankHandle],
+  );
   const rank = useKeyedClientResource<ProfileRank | null>(`telemetry-profile-rank:${apiBase}:${rankHandle}`, [apiBase, rankHandle],
-    signal => rankHandle ? fetchProfileRank(apiBase, signal) : Promise.resolve(null), { pollMs: 300_000 });
+    async (signal) => {
+      if (!rankHandle) return null;
+      try {
+        const next = await fetchProfileRank(apiBase, signal);
+        if (!signal.aborted) writeTelemetryProfileRankCache(apiBase, rankHandle, next);
+        return next;
+      } catch (error) {
+        if (!signal.aborted) clearTelemetryProfileRankCache(apiBase, rankHandle);
+        throw error;
+      }
+    },
+    { pollMs: 300_000, ...(cachedRank ? { initialData: cachedRank } : {}) });
   const refreshStatus = status.refresh;
 
   // Turning anonymous telemetry on or off elsewhere changes whether this card shows or pauses.
@@ -77,7 +117,8 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [deletionPending, setDeletionPending] = useState(false);
 
-  if (isConnectedRuntime() || !status.data) return null;
+  const refused = status.error instanceof ProfileRequestError && status.error.status === 403;
+  if (connectedRuntime || refused || !status.data) return null;
   const s = status.data;
   if (!profile && !s.unreadable && !s.telemetryEffective) return null;
 
@@ -91,6 +132,7 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     setFailure(null);
     try {
       await connectProfile(apiBase, { handle: normalizedHandle, displayName: displayName.trim(), avatar });
+      clearTelemetryProfileStatusCache(apiBase);
       setFormOpen(false);
       status.refresh();
     } catch (error) {
@@ -105,6 +147,8 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     setFailure(null);
     try {
       const outcome = await disconnectProfile(apiBase);
+      clearTelemetryProfileStatusCache(apiBase);
+      if (rankHandle) clearTelemetryProfileRankCache(apiBase, rankHandle);
       // Show what the server answered, even if the refresh below cannot reach it.
       setDeletionPending(outcome === "deletion_pending");
       setConfirmingDisconnect(false);
