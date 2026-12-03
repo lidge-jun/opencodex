@@ -1168,7 +1168,8 @@ export async function retryCodexPoolOnAlternateAccount(
         options.abortSignal,
         parsed.modelId,
       );
-      if (retryModelDenial !== undefined) {
+      if (retryModelDenial !== undefined && (retryAuthCtx.kind !== "main-pool"
+        || (retryAuthCtx.mainQuotaDispatch && isMainQuotaDispatchLive(retryAuthCtx.mainQuotaDispatch)))) {
         recordCodexModelDenialEvidence(
           retryAuthCtx.accountId,
           retryModelDenial,

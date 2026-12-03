@@ -275,8 +275,10 @@ export function getEligiblePoolAccounts(
   const pinned = pinnedCodexAccountId(config);
   const ranks = selectionOptions?.daybreakAccountRanks;
   const accepted = candidateOptions?.accept ? ids.filter(candidateOptions.accept) : ids;
-  const ranked = ranks && accepted.length > 1 ? newestDaybreakAccounts(accepted, ranks, pinned) : accepted;
-  let candidates = withoutModelDeniedAccounts(ranked, selectionOptions?.deniedModelAccountIds, pinned);
+  // Prefer no observed refusal, then roster presence, then Daybreak recency, credits and priority.
+  const unrefused = withoutModelDeniedAccounts(accepted, selectionOptions?.observedDeniedModelAccountIds, pinned);
+  const rostered = withoutModelDeniedAccounts(unrefused, selectionOptions?.deniedModelAccountIds, pinned);
+  let candidates = ranks && rostered.length > 1 ? newestDaybreakAccounts(rostered, ranks, pinned) : rostered;
   const includedOnly = candidateOptions?.includedOnly === true;
   if (config.codexPool?.creditsLast === true && (includedOnly || pinned === undefined
     || !candidates.includes(pinned) || !hasCodexQuotaHeadroom(config, pinned, selectionOptions, now))) {
@@ -846,8 +848,13 @@ export function preferModelEntitledAccount(
   if (pinnedCodexAccountId(config) === active) return active;
   // The eligible list restores denied members when filtering would empty it, so re-filter here:
   // moving from one denied account to another buys nothing and costs the warm prefix.
-  const entitled = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions)
-    .filter(id => !denied.has(id));
+  const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions);
+  let entitled = candidates.filter(id => !denied.has(id));
+  // Roster absence is weaker than an exact refusal. If every candidate has some negative
+  // evidence, still try an otherwise eligible account that has not itself refused.
+  if (entitled.length === 0 && selectionOptions?.observedDeniedModelAccountIds?.has(active)) {
+    entitled = candidates.filter(id => !selectionOptions.observedDeniedModelAccountIds?.has(id));
+  }
   return pickLowestUsageAmong(config, entitled, selectionOptions, now) ?? active;
 }
 

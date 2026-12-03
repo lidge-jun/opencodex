@@ -76,3 +76,6 @@ proves it across a flush and restart.
 
 `tests/codex-integration/codex-request-owned-affinity.test.ts`, `tests/codex-integration/reserve-auth-context.test.ts`,
 `tests/responses/compact-transient-alternate.test.ts`, `tests/responses/responses-alternate-main-cancellation.test.ts`.
+
+Automatic stored-account selection checks exact model refusal evidence before dispatch.
+The lookup retains the native-main read exclusion for request-owned callers and profile drains.
