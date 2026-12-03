@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import ClientMark from "../../components/ClientMark";
 import { INTEGRATION_MARKS } from "../../components/integration-marks";
 import { useDataSurface } from "../../data-surface";
+import { navigateHash } from "../../hash-routing";
 import { useT, type TKey } from "../../i18n/shared";
 import { loadGatewayClientOverview, type GatewayClientId, type GatewayClientState } from "./gateway-clients-api";
 
@@ -14,6 +15,7 @@ const badges: Record<GatewayClientState, { key: TKey; visual: "current" | "absen
   disconnected: { key: "gatewayClients.notConnected", visual: "absent" },
   drifted: { key: "integrations.state.stale", visual: "stale" },
 };
+const openAntigravitySetup = () => { navigateHash("integrations/antigravity"); };
 
 /** A read-only catalog. Gateway states are not installation counts or bulk file operations. */
 export default function GatewayClientsOverview({ apiBase, active }: { apiBase: string; active: boolean }) {
@@ -25,7 +27,9 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
   const view = resource.state;
   return (
     <section aria-labelledby="gateway-client-overview-title">
-      <h3 id="gateway-client-overview-title">{t("gatewayClients.overviewTitle")}</h3>
+      <div className="connect-catalog-head">
+        <h3 id="gateway-client-overview-title">{t("gatewayClients.overviewTitle")}</h3>
+      </div>
       <p className="page-sub">{t("gatewayClients.overviewHint")}</p>
       <ul className="integration-cards">
         {clients.map(({ id, label }) => {
@@ -37,21 +41,21 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
               : badges[status.state]
             : { key: (view.showSkeleton || view.refreshing) ? "common.loading" as const : "gatewayClients.overviewUnknown" as const, visual: "unknown" };
           return (
-            <li className="integration-card" key={id}>
+            <li className="integration-card" key={id} data-tone={badge.visual === "stale" ? "attention" : undefined}>
               <div className="integration-card-head">
                 <ClientMark src={INTEGRATION_MARKS.antigravity ?? null} label={t(label)} size={20} />
-                <h4>{t(label)}</h4>
+                <h4>
+                  <button type="button" className="integration-card-link" onClick={openAntigravitySetup}>
+                    {t(label)}
+                  </button>
+                </h4>
               </div>
               {id === "antigravity" && <p className="integration-meta">{t("gatewayClients.noteAgyFollowsApp")}</p>}
               <div className="integration-card-actions">
                 <span className="badge" data-integration-state={badge.visual}>{t(badge.key)}</span>
-                <a
-                  className="btn btn-ghost btn-sm"
-                  href="#integrations/antigravity"
-                  aria-label={`${t("integrations.action.settings")}: ${t(label)}`}
-                >
+                <button type="button" className="btn btn-ghost btn-sm" onClick={openAntigravitySetup} tabIndex={-1}>
                   {t("integrations.action.settings")}
-                </a>
+                </button>
               </div>
             </li>
           );

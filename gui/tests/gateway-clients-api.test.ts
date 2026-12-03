@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { loadGatewayClientOverview, runGatewayClientAction } from "../src/pages/integrations/gateway-clients-api";
+import { loadGatewayClientOverview, loadGatewayClients, runGatewayClientAction } from "../src/pages/integrations/gateway-clients-api";
 
 /** The action client reads a refusal's code but never parses a body it has no contract for. */
 const previousFetch = globalThis.fetch;
@@ -26,11 +26,11 @@ test("a 5xx answer is reached but not parsed", async () => {
 test("a gateway summary keeps a valid state, rejects duplicates and does not retain wire details", async () => {
   answer(Response.json({ clients: [
     null,
-    { id: "antigravity", state: "connected", overrides: [] },
-    { id: "antigravity", state: "???", overrides: [] },
-    { id: "antigravity", state: "connected", overrides: [] },
-    { id: "unrecognized", state: "connected", overrides: [] },
-    { id: "agy", state: "drifted", files: [{ path: "/private/.bashrc" }], overrides: [{ detail: "private detail" }] },
+    { id: "antigravity", state: "connected", overrides: [], notes: [] },
+    { id: "antigravity", state: "???", overrides: [], notes: [] },
+    { id: "antigravity", state: "connected", overrides: [], notes: [] },
+    { id: "unrecognized", state: "connected", overrides: [], notes: [] },
+    { id: "agy", state: "drifted", files: [{ path: "/private/.bashrc" }], overrides: [{ code: "env-gateway", detail: "private detail" }], notes: [] },
   ] }));
   expect(await loadGatewayClientOverview("")).toEqual({ agy: { state: "drifted", overridden: true } });
 });
@@ -38,31 +38,48 @@ test("a gateway summary keeps a valid state, rejects duplicates and does not ret
 test.each([
   ["agy", "connected", ["env-gateway"], false],
   ["agy", "connected", ["admin-gateway", "env-gateway"], true],
-  ["agy", "connected", ["admin-unreadable"], true],
   ["agy", "disconnected", ["env-gateway"], true],
   ["agy", "drifted", ["env-gateway"], true],
   ["antigravity", "connected", ["env-gateway"], true],
 ] as const)("%s %s with %j reports overridden=%p", async (id, state, codes, overridden) => {
-  answer(Response.json({ clients: [{ id, state, overrides: codes.map(code => ({ code })) }] }));
+  answer(Response.json({ clients: [{ id, state, overrides: codes.map(code => ({ code })), notes: [] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({ [id]: { state, overridden } });
 });
 
-test("a malformed or absent gateway row never defaults to connected or disconnected", async () => {
-  answer(Response.json({ clients: [{ id: "agy", state: "connected", overrides: {} }] }));
+test("admin-unreadable is unknown unless a confirmed override is also present", async () => {
+  answer(Response.json({ clients: [{ id: "agy", state: "connected", overrides: [{ code: "admin-unreadable" }], notes: [] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({});
+  answer(Response.json({ clients: [{ id: "antigravity", state: "connected", overrides: [{ code: "admin-unreadable" }, { code: "env-gateway" }], notes: [] }] }));
+  expect(await loadGatewayClientOverview("")).toEqual({ antigravity: { state: "connected", overridden: true } });
+});
+
+test("a malformed or absent gateway row never defaults to connected, disconnected or overridden", async () => {
+  for (const row of [
+    { id: "agy", state: "connected", overrides: {}, notes: [] },
+    { id: "antigravity", state: "disconnected", overrides: [] },
+    { id: "antigravity", state: "disconnected", overrides: [], notes: {} },
+    { id: "antigravity", state: "disconnected", overrides: [], notes: [{}] },
+    { id: "agy", state: "drifted", overrides: [{ detail: "missing code" }], notes: [] },
+    { id: "agy", state: "drifted", overrides: [{ code: "unknown-override" }], notes: [] },
+  ]) {
+    answer(Response.json({ clients: [row] }));
+    expect(await loadGatewayClientOverview("")).toEqual({});
+  }
   answer(Response.json({ clients: {} }));
   await expect(loadGatewayClientOverview("")).rejects.toThrow("gateway client status unavailable");
 });
 
-test.each(["settings-not-json", "settings-not-object"])("%s is unknown unless an override is known", async code => {
+test.each(["settings-not-json", "settings-not-object"])("%s is unknown unless a confirmed override is present", async code => {
   const row = { id: "antigravity", state: "disconnected", notes: [{ code }] };
   answer(Response.json({ clients: [{ ...row, overrides: [] }] }));
+  expect(await loadGatewayClientOverview("")).toEqual({});
+  answer(Response.json({ clients: [{ ...row, overrides: [{ code: "admin-unreadable" }] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({});
   answer(Response.json({ clients: [{ ...row, overrides: [{ code: "admin-gateway" }] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({ antigravity: { state: "disconnected", overridden: true } });
 });
 
-test("aborted overview requests reject with the abort error instead of unavailable", async () => {
+test("aborted gateway requests reject with the abort error instead of unavailable", async () => {
   const preAborted = new AbortController();
   const reason = new DOMException("cancelled", "AbortError");
   preAborted.abort(reason);
@@ -71,6 +88,7 @@ test("aborted overview requests reject with the abort error instead of unavailab
     called = true;
     return Response.json({ clients: [] });
   }) as unknown as typeof fetch;
+  await expect(loadGatewayClients("", preAborted.signal)).rejects.toBe(reason);
   await expect(loadGatewayClientOverview("", preAborted.signal)).rejects.toBe(reason);
   expect(called).toBe(false);
 
