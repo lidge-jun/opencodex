@@ -1603,7 +1603,8 @@ export async function preparePassthroughExchange(
       // A success is the freshest evidence there is about this pair, and it outranks any earlier
       // refusal: whatever the entitlement was when upstream declined, it is not that now. Both
       // ids are cleared because the wire model can differ from the routed one.
-      if (upstreamResponse.ok) {
+      if (upstreamResponse.ok && (admissionState.authCtx.kind !== "main-pool"
+        || (admissionState.authCtx.mainQuotaDispatch && isMainQuotaDispatchLive(admissionState.authCtx.mainQuotaDispatch)))) {
         clearCodexModelDenialEvidence(
           admissionState.authCtx.accountId,
           route.modelId,

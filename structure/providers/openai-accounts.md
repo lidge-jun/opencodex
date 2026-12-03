@@ -90,7 +90,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   `cachedDeniedCodexAccountIdsForModel`. It is confirmed, authenticated evidence, never a plan
   name and never remaining quota. An accepted refusal invalidates that account's cached rosters; rejected old-generation evidence does not. Invalidation also advances the account's pending-flight generation: earlier fetches cannot be joined or republish cached grants, but remain in the concurrency budget until they settle. Invalidated results return unconfirmed with no model or capability grants, including when a sibling fetch delays snapshot assembly. Snapshot validation rejects retired evidence after invalidation, replacement or eviction; weak references track the exact result objects without retaining account history. Flight fences retire when no fetch remains; a post-invalidation fetch can publish a later grant. Refusal evidence is bounded and retained for six hours, and a later
   confirmed roster grant for the same pair outranks it, it is cleared when that account successfully serves
-  that model, and it is discarded when the account's credential identity changes. Recording is
+  that model, and it is discarded when the account's credential identity changes. Main-pool success clears and refusal records require the captured dispatch to remain live. Recording is
   scoped to registered ungated natives, so an unrelated 400 cannot steer routing. Newer models
   never infer denial from roster absence. Final automatic auth selection rechecks exact refusals
   with `observedOnly` and returns a model-availability 400 before sending to a still-refused account.
