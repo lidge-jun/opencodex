@@ -888,8 +888,11 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   /** Per-root fan-out ceilings (src/lib/workflow-budget.ts); omitted fields keep 8 / 256 / 64. */
   workflowBudget?: { maxConcurrentChildren?: number; maxPhysicalSends?: number; maxDistinctChildren?: number };
   routedCatalogDefaults?: import("./routed-catalog-defaults").OcxRoutedCatalogDefaultsConfig; // #6872; provider/model declarations win
-  /** Explicit opt-in; resumes Observe only using an existing trusted certificate and endpoints. */
-  desktopCompatibility?: { startOnProxyStart: boolean };
+  /**
+   * Explicit opt-in; resumes Observe using an existing trusted certificate and endpoints.
+   * `routedProviderUnlock` then corrects the Desktop usage gate while another provider has usage.
+   */
+  desktopCompatibility?: { startOnProxyStart: boolean; routedProviderUnlock?: boolean };
   /**
    * Destination model for Codex's own memory pipeline, per phase
    * (src/server/responses/memory-models.ts).
