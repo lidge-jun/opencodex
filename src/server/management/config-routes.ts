@@ -479,7 +479,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       codexDesktopSwitches: describeCodexDesktopSwitches(config, await observedCodexDesktopSwitchApply()),
       compactionRouting: config.compactionRouting ?? null,
       compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
-        ? config.compactionAdditionalInstructions
+        ? config.compactionAdditionalInstructions.replace(/\r\n?/g, "\n")
         : null,
       routedCompactionPromptDefaults: {
         standard: routedCompactionPrompt(false),
@@ -834,7 +834,9 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         else if (compactionRouting?.success) config.compactionRouting = compactionRouting.data;
         if (compactionAdditionalInstructions === null || (compactionAdditionalInstructions?.success && !compactionAdditionalInstructions.data.trim())) {
           deleteConfigTopLevelKey(config, "compactionAdditionalInstructions");
-        } else if (compactionAdditionalInstructions?.success) config.compactionAdditionalInstructions = compactionAdditionalInstructions.data;
+        } else if (compactionAdditionalInstructions?.success) {
+          config.compactionAdditionalInstructions = compactionAdditionalInstructions.data.replace(/\r\n?/g, "\n");
+        }
         if (compactionRecovery === null) deleteConfigTopLevelKey(config, "compactionRecovery");
         else if (compactionRecovery?.success) config.compactionRecovery = compactionRecovery.data;
         if (reasoningRetention === null) deleteConfigTopLevelKey(config, "reasoningRetention");
@@ -863,62 +865,60 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         fastRowsChanged = fastRowsWasEnabled !== fastRowsIsEnabled;
         desktopSwitchesChanged = authlessWasEnabled !== authlessIsEnabled || clientCompactionWasEnabled !== clientCompactionIsEnabled;
       } catch (error) {
-        if (previousSettings.hasCodexAutoStart) config.codexAutoStart = previousSettings.codexAutoStart;
-        else deleteConfigTopLevelKey(config, "codexAutoStart");
-        if (previousSettings.hasStreamMode) config.streamMode = previousSettings.streamMode;
-        else deleteConfigTopLevelKey(config, "streamMode");
-        if (previousSettings.hasAppOwnedMemoryBudgetMb) {
-          config.appOwnedMemoryBudgetMb = previousSettings.appOwnedMemoryBudgetMb;
-        } else deleteConfigTopLevelKey(config, "appOwnedMemoryBudgetMb");
-        if (previousSettings.hasCodexAccountNamespaces) {
-          config.codexAccountNamespaces = previousSettings.codexAccountNamespaces;
-        } else deleteConfigTopLevelKey(config, "codexAccountNamespaces");
-        if (previousSettings.hasCodexAccountPickerEnabled) {
-          config.codexAccountPickerEnabled = previousSettings.codexAccountPickerEnabled;
-        } else deleteConfigTopLevelKey(config, "codexAccountPickerEnabled");
-        if (previousSettings.hasCodexQuotaAutoRefresh) {
-          config.codexQuotaAutoRefresh = previousSettings.codexQuotaAutoRefresh;
-        } else deleteConfigTopLevelKey(config, "codexQuotaAutoRefresh");
-        if (previousSettings.hasShowCodexCredits) config.showCodexCredits = previousSettings.showCodexCredits;
-        else deleteConfigTopLevelKey(config, "showCodexCredits");
-        if (previousSettings.hasOauthOpenBrowser) {
-          config.oauthOpenBrowser = previousSettings.oauthOpenBrowser;
-        } else deleteConfigTopLevelKey(config, "oauthOpenBrowser");
-        if (previousSettings.hasUltraFastTier) {
-          config.ultraFastTier = previousSettings.ultraFastTier;
-        } else deleteConfigTopLevelKey(config, "ultraFastTier");
-        if (previousSettings.hasFastRows) {
-          config.fastRows = previousSettings.fastRows;
-        } else deleteConfigTopLevelKey(config, "fastRows");
-        if (previousSettings.hasCodexMainAccountHardLockThresholds) {
-          config.codexMainAccountHardLockThresholds = previousSettings.codexMainAccountHardLockThresholds;
-        } else deleteConfigTopLevelKey(config, "codexMainAccountHardLockThresholds");
-        if (previousSettings.hasCodexMainAccountHardLock) {
-          config.codexMainAccountHardLock = previousSettings.codexMainAccountHardLock;
-        } else deleteConfigTopLevelKey(config, "codexMainAccountHardLock");
-        if (previousSettings.hasCodexMainAccountHardLockFallback) {
-          config.codexMainAccountHardLockFallback = previousSettings.codexMainAccountHardLockFallback;
-        } else deleteConfigTopLevelKey(config, "codexMainAccountHardLockFallback");
-        if (previousSettings.hasCodexDesktopAuthless) {
-          config.codexDesktopAuthless = previousSettings.codexDesktopAuthless;
-        } else deleteConfigTopLevelKey(config, "codexDesktopAuthless");
-        // Once the file was published it is the authority: adopt its Reserve fields, since the
-        // failure may have come before the writer adopted the projection it wrote.
+        // Once the file was published it is the authority; rolling the live object back or recording
+        // absent-field deletions would let the next save overwrite what disk already holds.
         if (error instanceof ConfigWritePublishedError) {
           const published = readConfigFileSnapshot();
           if (published.diagnostics.source === "file") adoptReserveCapabilityMigration(config, published.diagnostics.config);
         } else {
+          if (previousSettings.hasCodexAutoStart) config.codexAutoStart = previousSettings.codexAutoStart;
+          else deleteConfigTopLevelKey(config, "codexAutoStart");
+          if (previousSettings.hasStreamMode) config.streamMode = previousSettings.streamMode;
+          else deleteConfigTopLevelKey(config, "streamMode");
+          if (previousSettings.hasAppOwnedMemoryBudgetMb) {
+            config.appOwnedMemoryBudgetMb = previousSettings.appOwnedMemoryBudgetMb;
+          } else deleteConfigTopLevelKey(config, "appOwnedMemoryBudgetMb");
+          if (previousSettings.hasCodexAccountNamespaces) {
+            config.codexAccountNamespaces = previousSettings.codexAccountNamespaces;
+          } else deleteConfigTopLevelKey(config, "codexAccountNamespaces");
+          if (previousSettings.hasCodexAccountPickerEnabled) {
+            config.codexAccountPickerEnabled = previousSettings.codexAccountPickerEnabled;
+          } else deleteConfigTopLevelKey(config, "codexAccountPickerEnabled");
+          if (previousSettings.hasCodexQuotaAutoRefresh) {
+            config.codexQuotaAutoRefresh = previousSettings.codexQuotaAutoRefresh;
+          } else deleteConfigTopLevelKey(config, "codexQuotaAutoRefresh");
+          if (previousSettings.hasShowCodexCredits) config.showCodexCredits = previousSettings.showCodexCredits;
+          else deleteConfigTopLevelKey(config, "showCodexCredits");
+          if (previousSettings.hasOauthOpenBrowser) {
+            config.oauthOpenBrowser = previousSettings.oauthOpenBrowser;
+          } else deleteConfigTopLevelKey(config, "oauthOpenBrowser");
+          if (previousSettings.hasUltraFastTier) {
+            config.ultraFastTier = previousSettings.ultraFastTier;
+          } else deleteConfigTopLevelKey(config, "ultraFastTier");
+          if (previousSettings.hasFastRows) {
+            config.fastRows = previousSettings.fastRows;
+          } else deleteConfigTopLevelKey(config, "fastRows");
+          if (previousSettings.hasCodexMainAccountHardLockThresholds) {
+            config.codexMainAccountHardLockThresholds = previousSettings.codexMainAccountHardLockThresholds;
+          } else deleteConfigTopLevelKey(config, "codexMainAccountHardLockThresholds");
+          if (previousSettings.hasCodexMainAccountHardLock) {
+            config.codexMainAccountHardLock = previousSettings.codexMainAccountHardLock;
+          } else deleteConfigTopLevelKey(config, "codexMainAccountHardLock");
+          if (previousSettings.hasCodexMainAccountHardLockFallback) {
+            config.codexMainAccountHardLockFallback = previousSettings.codexMainAccountHardLockFallback;
+          } else deleteConfigTopLevelKey(config, "codexMainAccountHardLockFallback");
+          if (previousSettings.hasCodexDesktopAuthless) {
+            config.codexDesktopAuthless = previousSettings.codexDesktopAuthless;
+          } else deleteConfigTopLevelKey(config, "codexDesktopAuthless");
           if (previousSettings.hasCodexReserveEnabled) config.codexReserveEnabled = previousSettings.codexReserveEnabled;
           else deleteConfigTopLevelKey(config, "codexReserveEnabled");
           if (previousSettings.hasCodexReserveMigration) config.codexReserveMigration = previousSettings.codexReserveMigration;
           else deleteConfigTopLevelKey(config, "codexReserveMigration");
+          if (previousSettings.hasCodexClientCompaction) {
+            config.codexClientCompaction = previousSettings.codexClientCompaction;
+          } else deleteConfigTopLevelKey(config, "codexClientCompaction");
+          restoreCompactionRouting();
         }
-        if (previousSettings.hasCodexClientCompaction) {
-          config.codexClientCompaction = previousSettings.codexClientCompaction;
-        } else deleteConfigTopLevelKey(config, "codexClientCompaction");
-        // Once the file was published it is the authority; rolling the live object back would let
-        // the next save overwrite what disk already holds (same rule as the shadow-call handler).
-        if (!(error instanceof ConfigWritePublishedError)) restoreCompactionRouting();
         throw error;
       }
       return null;
@@ -972,7 +972,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       codexDesktopSwitches,
       compactionRouting: config.compactionRouting ?? null,
       compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
-        ? config.compactionAdditionalInstructions
+        ? config.compactionAdditionalInstructions.replace(/\r\n?/g, "\n")
         : null,
       compactionRecovery: config.compactionRecovery ?? null,
       reasoningRetention: config.reasoningRetention ?? null,

@@ -148,7 +148,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
     // Defaults are GET-only; preserve the loaded preview across saves and hide it if a reload omits or nulls them.
     if (payload.routedCompactionPromptDefaults != null) setPromptDefaults(readPromptDefaults(payload.routedCompactionPromptDefaults));
     else if (!isSave) setPromptDefaults(null);
-    const normalizedExtra = extra?.trim() ? extra : "";
+    const normalizedExtra = extra?.trim() ? extra.replace(/\r\n?/g, "\n") : "";
     setSavedInstructions(normalizedExtra);
     setInstructions(normalizedExtra);
     setSaved(value);
@@ -260,7 +260,7 @@ function CompactionRoutingControls({ apiBase, models, providers: providerList = 
     || (scope === "selected"
       && (sources.length !== (saved?.sourceModels?.length ?? 0)
         || sources.some(selector => !savedSources.has(selector))));
-  const instructionsDirty = promptDefaults !== null && (instructions.trim() ? instructions : "") !== (savedInstructions.trim() ? savedInstructions : "");
+  const instructionsDirty = promptDefaults !== null && (instructions.trim() ? instructions.replace(/\r\n?/g, "\n") : "") !== savedInstructions;
   const scopeEmpty = scope === "selected" && sources.length === 0;
   const selectedSources = new Set(sources);
   const filteredSources = [...new Set(models.map(item => item.namespaced))]

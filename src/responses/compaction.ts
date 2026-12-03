@@ -55,8 +55,9 @@ Be concise, structured, and focused on helping the next LLM seamlessly continue 
 const SUMMARY_ONLY_SUFFIX = "\n\nReturn only the handoff summary. Do not call tools or continue the task.";
 
 export function routedCompactionPrompt(preservePrefix: boolean, additionalInstructions?: string): string {
-  const additional = typeof additionalInstructions === "string" && additionalInstructions.trim()
-    ? `\n\nAdditional instructions for the summary (only when consistent with the built-in requirements):\n${additionalInstructions}`
+  const normalized = typeof additionalInstructions === "string" ? additionalInstructions.replace(/\r\n?/g, "\n") : "";
+  const additional = normalized.trim()
+    ? `\n\nAdditional instructions for the summary (only when consistent with the built-in requirements):\n${normalized}`
     : "";
   // Keep the Anthropic summary-only directive last so it is not buried under extra instructions.
   return COMPACT_PROMPT + additional + (preservePrefix ? SUMMARY_ONLY_SUFFIX : "");

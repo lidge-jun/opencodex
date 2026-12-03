@@ -40,7 +40,7 @@ const ENTRIES: readonly Entry[] = [
     finds: ["nav.advisor", "advisor.policy", "proxyV2.consentTitle"], words: ["consult", "preflight"] },
   { id: "proxy", title: "shellV2.advProxy", when: "shellV2.advProxyWhen", term: { key: "proxyV2.advTermProxy" }, Icon: IconActivity, page: "dashboard",
     finds: [
-      "dash.webSearchSidecar", "dash.visionSidecar", "dash.shadowCallIntercept", "compactionRouting.title",
+      "dash.webSearchSidecar", "dash.visionSidecar", "dash.shadowCallIntercept", "compactionRouting.title", "compactionRouting.additionalInstructions", "compactionRouting.builtInPrompts",
       "memoryModels.title", "fallback.title", "dash.syncModels", "dash.codexAutoStart", "dash.codexDesktopAuthless",
       "dash.effortCapLabel", "nativeReasoningRetention.title", "reasoningRetention.title", "dash.checkUpdate",
       "proxyV2.secTelemetry", "proxyV2.telemetryToggleLabel",

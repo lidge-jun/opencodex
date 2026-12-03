@@ -1125,7 +1125,13 @@ describe("manual compaction settings", () => {
     expect((await (await getSettings(loadConfig()))!.json()).compactionAdditionalInstructions).toBe(instructions);
     expect((await putSettings(config, { compactionRouting: { model: "gateway/cheap" } }))?.status).toBe(200);
     expect(loadConfig().compactionAdditionalInstructions).toBe(instructions);
-    for (const value of [false, {}, "x".repeat(8193)]) {
+    const maxEmoji = "🙂".repeat(8192);
+    expect((await putSettings(config, { compactionAdditionalInstructions: maxEmoji }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe(maxEmoji);
+    expect((await putSettings(config, { compactionAdditionalInstructions: "Line 1\r\nLine 2" }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe("Line 1\nLine 2");
+    expect((await putSettings(config, { compactionAdditionalInstructions: instructions }))?.status).toBe(200);
+    for (const value of [false, {}, "x".repeat(8193), "🙂".repeat(8193)]) {
       expect((await putSettings(config, { compactionAdditionalInstructions: value, compactionRouting: null }))?.status).toBe(400);
       expect(loadConfig().compactionAdditionalInstructions).toBe(instructions);
       expect(loadConfig().compactionRouting).toEqual({ model: "gateway/cheap" });
@@ -1149,13 +1155,16 @@ describe("manual compaction settings", () => {
     expect(config.compactionAdditionalInstructions).toBe("keep open decisions");
   });
 
-  test("a save that failed after publication keeps the published instructions live", async () => {
+  test("a save that failed after publication keeps published settings live without injecting deletion tombstones", async () => {
+    const { projectConfigRebaseProvenance } = await import("../../src/config/rebase-provenance");
     const config = baseConfig();
     config.compactionAdditionalInstructions = "old instructions";
     const deps = { saveConfigPreservingClaudeCode() { throw new ConfigWritePublishedError(new Error("bookkeeping")); } };
-    await expect(putSettings(config, { compactionAdditionalInstructions: "new instructions" }, deps))
+    await expect(putSettings(config, { compactionAdditionalInstructions: "new instructions", fastRows: false }, deps))
       .rejects.toBeInstanceOf(ConfigWritePublishedError);
     expect(config.compactionAdditionalInstructions).toBe("new instructions");
+    expect(config.fastRows).toBe(false);
+    expect(projectConfigRebaseProvenance(config).configRebaseProvenance).toBeUndefined();
   });
 
   test("saves, reloads, replaces effort, and clears without changing other settings", async () => {
