@@ -45,10 +45,8 @@ const SETUP_USAGE_PREFIX = "ocx.setup.usageAll.v1:";
 const HOME_FAILURES_PREFIX = "ocx.home.failures.v1:";
 const TELEMETRY_PROFILE_STATUS_PREFIX = "ocx.telemetry-profile.status.v1:";
 const TELEMETRY_PROFILE_RANK_PREFIX = "ocx.telemetry-profile.rank.v1:";
-const BEFORE_UNLOAD_GRACE_MS = 5_000;
 
 const unloadingWindows = new WeakSet<EventTarget>();
-const beforeUnloadAt = new WeakMap<EventTarget, number>();
 const watchedWindows = new WeakSet<EventTarget>();
 
 function ensureUnloadWatch(): EventTarget | null {
@@ -59,12 +57,8 @@ function ensureUnloadWatch(): EventTarget | null {
     target.addEventListener("pagehide", () => {
       unloadingWindows.add(target);
     });
-    target.addEventListener("beforeunload", () => {
-      beforeUnloadAt.set(target, Date.now());
-    });
     target.addEventListener("pageshow", () => {
       unloadingWindows.delete(target);
-      beforeUnloadAt.delete(target);
     });
   }
   return target;
@@ -72,10 +66,7 @@ function ensureUnloadWatch(): EventTarget | null {
 
 function isPageUnloading(): boolean {
   const target = ensureUnloadWatch();
-  if (!target) return false;
-  if (unloadingWindows.has(target)) return true;
-  const ts = beforeUnloadAt.get(target);
-  return ts !== undefined && Date.now() - ts < BEFORE_UNLOAD_GRACE_MS;
+  return target !== null && unloadingWindows.has(target);
 }
 
 function readCache<T>(key: string): T | null {
