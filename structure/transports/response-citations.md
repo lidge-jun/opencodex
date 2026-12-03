@@ -26,6 +26,6 @@ The separate [Responses include normalization](responses-wire-shapes.md) follows
 ## Recorded result ordering
 
 In an already recorded mixed batch, a hosted shell result and a function result
-can share a call ID. When both typed calls and both recorded results are present,
+can share a call ID. When both typed calls and both recorded results are present in one batch,
 Responses repair preserves each result's type and matches it to its own call.
 This does not change fallback behavior for incomplete or legacy-alias histories.

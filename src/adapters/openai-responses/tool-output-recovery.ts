@@ -396,29 +396,49 @@ export function repairOrphanedInputItems(
   const customCallIds = new Set<string>();
   const functionOutputIds = new Set<string>();
   const customOutputIds = new Set<string>();
-  const hostedShellCallIds = new Set<string>();
-  const ordinaryFunctionCallIds = new Set<string>();
-  const hostedShellOutputIds = new Set<string>();
-  const ordinaryFunctionOutputIds = new Set<string>();
+  const mixedOwners = new Map<string, { batch: number; kinds: number; ambiguous: boolean }>();
+  let batch = 0;
+  let sawOutput = false;
   for (const item of input) {
-    if (!isPlainObject(item) || typeof item.call_id !== "string") continue;
-    if (item.type === "function_call" || item.type === "local_shell_call") {
-      functionCallIds.add(item.call_id);
-      ordinaryFunctionCallIds.add(item.call_id);
-    } else if (item.type === "shell_call") {
-      functionCallIds.add(item.call_id);
-      hostedShellCallIds.add(item.call_id);
-    } else if (item.type === "custom_tool_call") {
-      customCallIds.add(item.call_id);
-    } else if (item.type === "function_call_output") {
-      functionOutputIds.add(item.call_id);
-      ordinaryFunctionOutputIds.add(item.call_id);
-    } else if (item.type === "shell_call_output") {
-      functionOutputIds.add(item.call_id);
-      hostedShellOutputIds.add(item.call_id);
-    } else if (item.type === "custom_tool_call_output") {
-      customOutputIds.add(item.call_id);
+    if (!isPlainObject(item) || typeof item.call_id !== "string") {
+      batch += 1;
+      sawOutput = false;
+      continue;
     }
+    const id = item.call_id;
+    let kind = 0;
+    let output = false;
+    if (item.type === "function_call" || item.type === "local_shell_call") {
+      functionCallIds.add(id);
+      kind = 1;
+    } else if (item.type === "shell_call") {
+      functionCallIds.add(id);
+      kind = 2;
+    } else if (item.type === "custom_tool_call") {
+      customCallIds.add(id);
+    } else if (item.type === "function_call_output") {
+      functionOutputIds.add(id);
+      kind = 4;
+      output = true;
+    } else if (item.type === "shell_call_output") {
+      functionOutputIds.add(id);
+      kind = 8;
+      output = true;
+    } else if (item.type === "custom_tool_call_output") {
+      customOutputIds.add(id);
+      output = true;
+    } else {
+      batch += 1;
+      sawOutput = false;
+      continue;
+    }
+    if (!output && sawOutput) batch += 1;
+    sawOutput = output;
+    if (kind === 0) continue;
+    const prior = mixedOwners.get(id);
+    if (!prior) mixedOwners.set(id, { batch, kinds: kind, ambiguous: false });
+    else if (prior.batch !== batch || (prior.kinds & kind) !== 0) prior.ambiguous = true;
+    else prior.kinds |= kind;
   }
 
   let changed = false;
@@ -509,11 +529,12 @@ export function repairOrphanedInputItems(
   }
   flushPendingSyntheticOutputs();
 
-  // Preserve typed ownership when both recorded pairs share an opaque ID.
-  // Incomplete or legacy-alias histories keep their existing handling.
-  const hasCompleteMixedPairs = (id: string): boolean =>
-    hostedShellCallIds.has(id) && ordinaryFunctionCallIds.has(id)
-    && hostedShellOutputIds.has(id) && ordinaryFunctionOutputIds.has(id);
+  // Only a complete, unambiguous mix inside one original batch establishes
+  // typed result ownership; a later turn cannot retroactively supply a pair.
+  const hasCompleteMixedPairs = (id: string): boolean => {
+    const owner = mixedOwners.get(id);
+    return owner !== undefined && !owner.ambiguous && owner.kinds === (1 | 2 | 4 | 8);
+  };
 
   const callKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
