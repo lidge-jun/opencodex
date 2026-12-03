@@ -11,7 +11,7 @@ import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { contextRelayActivated } from "../../codex/context-compat";
 import { recordContextSessionOwner } from "../../codex/context-owner";
 import { resolveContextPrincipal } from "../auth-cors";
-import { CHECKPOINT_CONTINUATION_NOTE, COMPACT_PROMPT } from "../../responses/compaction";
+import { CHECKPOINT_CONTINUATION_NOTE, routedCompactionPrompt } from "../../responses/compaction";
 import type { RoutedNamespaceToolAliases } from "../../responses/namespace-tool-compat";
 import type { MuseToolNameAliases } from "../../responses/muse-tool-name-alias";
 import type { AdapterRequest } from "../../adapters/base";
@@ -129,11 +129,11 @@ export function createResponsesEffects(
     if (parsed._rawBody && typeof parsed._rawBody === "object") {
       delete (parsed._rawBody as Record<string, unknown>).text;
     }
+    const prompt = routedCompactionPrompt(preserveCompactionPrefix === true, config.compactionAdditionalInstructions);
+    parsed._routedCompactionPrompt = prompt;
     parsed.context.messages = [
       ...parsed.context.messages,
-      { role: "user", content: preserveCompactionPrefix
-        ? `${COMPACT_PROMPT}\n\nReturn only the handoff summary. Do not call tools or continue the task.`
-        : COMPACT_PROMPT, timestamp: Date.now() },
+      { role: "user", content: prompt, timestamp: Date.now() },
     ];
   }
 

@@ -87,7 +87,9 @@ import {
   spendSchema,
   chatgptDesktopSchema,
   chatgptDesktopConfigIssue,
+  compactionAdditionalInstructionsSchema,
   compactionRoutingSchema,
+  MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS,
   reasoningRetentionSchema,
   skillsConfigSchema,
   telemetryConfigSchema,
@@ -782,6 +784,10 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
       const field = issue?.path.join(".");
       return { ok: false, error: redactSecretString("schema_invalid: chatgptDesktop" + (field ? "." + field : "") + ": " + (issue?.message ?? "invalid configuration")) };
     }
+  }
+  const additionalInstructions = rawConfigRecord(value)?.compactionAdditionalInstructions;
+  if (additionalInstructions !== undefined && !compactionAdditionalInstructionsSchema.safeParse(additionalInstructions).success) {
+    return { ok: false, error: `schema_invalid: compactionAdditionalInstructions: requires a string of at most ${MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS} characters` };
   }
   const compactionRouting = rawConfigRecord(value)?.compactionRouting;
   const reasoningRetention = rawConfigRecord(value)?.reasoningRetention;

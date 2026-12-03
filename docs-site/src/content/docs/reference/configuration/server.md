@@ -865,6 +865,15 @@ sources. For selected sources, check individual models or provider-wide `provide
 then click **Save**. Select **Use conversation model** and save to remove the override. Changes
 apply to the next compaction request without restarting the proxy.
 
+To customize only the summaries OpenCodex generates, fill in **Additional summary instructions** or
+set the top-level `compactionAdditionalInstructions` string in `config.json` (up to 8,192 characters).
+**Show built-in compaction prompts** displays the actual standard prompt and the separate
+cache-preserving Anthropic variant. These prompts apply only when OpenCodex generates the summary,
+whether compaction is automatic or manual and whether or not a model override is set. Native
+compaction and client-authored local checkpoint prompts are not changed. Leaving this field blank or whitespace-only
+keeps the original prompt exactly. Additional instructions are sent to the summarizing provider, so
+do not include secrets.
+
 Set `compactionRouting` in OpenCodex `config.json` to override the model Codex's compaction
 requests use. The setting is disabled when omitted.
 
