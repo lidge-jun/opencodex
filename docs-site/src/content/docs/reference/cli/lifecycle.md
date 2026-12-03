@@ -922,6 +922,7 @@ On Windows, the install syntax is `ocx service install [--native|--scheduler] [-
 For a fresh Task Scheduler install, the CLI first tries to register the task with the current
 permissions. If Windows denies access, run `ocx service install --scheduler` from an administrator
 PowerShell, or run `ocx service install --scheduler --allow-uac` to allow Windows to ask for elevation.
+The CLI also recognizes the Korean Task Scheduler message `오류: 액세스가 거부되었습니다.` and displays the same instructions.
 The prompt still requires approval and installation can still fail. Without the flag, the CLI
 opens no UAC prompt for registration or for cleanup if the install fails. When rollback attempts to delete the task,
 the CLI reports whether it is still registered if it can verify the result. After any failed install,
