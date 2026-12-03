@@ -358,11 +358,10 @@ function transientDetourAccount(
   ) {
     return held;
   }
-  // A refusal-driven detour excludes failed candidates before strategy and priority selection.
-  const skipFailoverReadyCandidates = held !== undefined && selectionOptions?.observedDeniedModelAccountIds?.has(held) === true;
+  // Preview chooses the same eligible detour without advancing round-robin state.
   return mode === "peek"
-    ? peekAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates)
-    : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+    ? peekAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions)
+    : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions);
 }
 
 /**

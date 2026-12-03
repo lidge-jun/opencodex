@@ -654,6 +654,28 @@ describe("automatic pool all-account refusal acceptance", () => {
     },
   );
 
+  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted"] as const)
+    .flatMap(strategy => [false, true].map(failing => ({ strategy, failing }))))(
+    "unbound refusal routing filters candidate health (%j)", ({ strategy, failing }) => {
+      const config = makeConfig();
+      config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+      saveTestCredential("c");
+      const now = Date.now();
+      updateAccountQuota("a", 1); updateAccountQuota("b", 5); updateAccountQuota("c", 20);
+      expect(resolveCodexAccountForThreadDetailed(null, config, now).accountId).toBe("a");
+      config.accountPoolStrategy = strategy;
+      config.codexAccountPriorities = { b: 1 };
+      setAccountHealth("b", { consecutiveFailures: failing ? 3 : 2,
+        lastFailureAt: now - 1_000, softAvoidUntil: now - 1 });
+      const options = {
+        deniedModelAccountIds: new Set(["a"]), observedDeniedModelAccountIds: new Set(["a"]),
+      };
+      const expected = failing ? "c" : "b";
+      expect(previewCodexAccountForRequest(null, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+      expect(resolveCodexAccountForThreadDetailed(null, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+    },
+  );
+
   test("a continuing Responses conversation leaves a refused account for a usable sibling", async () => {
     const release = acquireOwnedSpendHome();
     const harness = installHarness();
