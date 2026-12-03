@@ -239,7 +239,6 @@ describe("fetchWithTransientRetry", () => {
   test("exhausts attempts on persistent 502 and returns the final 502 with body intact", async () => {
     let calls = 0;
     const res = await fetchWithTransientRetry(async () => { calls++; return bodyResponse(502); }, { slowAttemptMs: 60_000 });
-
     expect(calls).toBe(3);
     expect(res.status).toBe(502);
     expect(res.body).not.toBeNull();
