@@ -23,6 +23,15 @@ import {
 } from "../../src/server/windows-tcp-drop";
 import { parseListenPidsFromNetstat } from "../../src/server/port-reclaim";
 
+/** A macOS 27 `netstat -anv -p tcp` table, header and column layout as recorded on a real host. */
+const DARWIN_NETSTAT_HEADER = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options           gencnt    flags   flags1 usecnt rtncnt fltrs";
+function darwinRow(local: string, owner: string, proto = "tcp4", state = "LISTEN", foreign = "*.*"): string {
+  return `${proto}       0      0  ${local.padEnd(22)} ${foreign.padEnd(22)} ${state.padEnd(16)} 0            0  131072  131072  ${owner.padStart(20)}  00100 00000006 000000001d9ca5b6 00000000 00000800      1      0 000000`;
+}
+function darwinNetstat(rows: string[]): string {
+  return ["Active Internet connections (including servers)", DARWIN_NETSTAT_HEADER, ...rows, ""].join("\n");
+}
+
 /** Exercise several scans and the deadline without depending on wall-clock scheduling. */
 async function reclaimWithMockClock(options: ReclaimListenPortOptions): Promise<boolean> {
   let now = 1_000;
@@ -114,14 +123,20 @@ describe("exact IPv4 loopback listener ownership", () => {
   });
 
   test.each(["darwin", "win32"] as const)("%s reports match, mismatch and ambiguous owners with boolean compatibility", async platform => {
-    const row = (pid: number) => platform === "darwin" ? `${pid}\n`
+    const row = (pid: number) => platform === "darwin" ? darwinNetstat([darwinRow("127.0.0.1.25000", `ssh:${pid}`)])
       : `TCP 127.0.0.1:25000 0.0.0.0:0 LISTENING ${pid}\n`;
+    const empty = platform === "darwin" ? darwinNetstat([]) : "";
+    const both = platform === "darwin"
+      ? darwinNetstat([darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:43")])
+      : row(42) + row(43);
     for (const [stdout, kind] of [[row(42), "match"], [row(43), "mismatch"],
-      [row(42) + row(43), "mismatch"], ["", "mismatch"]] as const) {
+      [both, "mismatch"], [empty, "mismatch"]] as const) {
       let now = 100;
       const io: LoopbackOwnerLookupIo = { platform, nowMs: () => now,
-        run: async (_file, _args, timeoutMs) => {
+        run: async (file, args, timeoutMs) => {
           expect(timeoutMs).toBe(2_000);
+          // #9272: macOS reads the kernel TCP table; lsof stalls on busy removable volumes.
+          if (platform === "darwin") expect([file, ...args]).toEqual(["/usr/sbin/netstat", "-anv", "-p", "tcp"]);
           now += 7;
           return stdout;
         } };
@@ -131,28 +146,59 @@ describe("exact IPv4 loopback listener ownership", () => {
   });
 
   test.each([
-    ["darwin", {}, "mismatch"],
-    ["darwin", { signal: undefined }, "mismatch"],
-    ["darwin", { killed: undefined }, "mismatch"],
-    ["win32", {}, "lookup_error"],
-    ["darwin", { killed: true }, "lookup_error"],
-    ["darwin", { signal: "SIGTERM" }, "lookup_error"],
-    ["darwin", { code: 2 }, "lookup_error"],
-    ["darwin", { code: "1" }, "lookup_error"],
-    ["darwin", { stdout: "42\n" }, "lookup_error"],
-    ["darwin", { stderr: "lsof: permission denied" }, "lookup_error"],
-    ["darwin", { stdout: "\n" }, "lookup_error"],
-    ["darwin", { stderr: "\n" }, "lookup_error"],
-    ["darwin", { stdout: undefined }, "lookup_error"],
-    ["darwin", { stderr: undefined }, "lookup_error"],
-  ] as const)("%s empty lsof exit 1 with overrides %j reports %s", async (platform, overrides, kind) => {
-    const failure = Object.assign(new Error("Command failed: lsof"), {
+    ["darwin", {}],
+    ["win32", {}],
+    ["darwin", { code: 2 }],
+    ["darwin", { stderr: "netstat: sysctl: permission denied" }],
+  ] as const)("%s owner-lookup command failure %j reports lookup_error", async (platform, overrides) => {
+    const failure = Object.assign(new Error("Command failed: netstat"), {
       code: 1, killed: false, signal: null, stdout: "", stderr: "", ...overrides,
     });
     const io: LoopbackOwnerLookupIo = { platform, nowMs: () => 100,
       run: async () => { throw failure; } };
-    expect(await inspectIpv4LoopbackListener(25000, 42, io)).toEqual({ kind, elapsedMs: 0 });
+    expect(await inspectIpv4LoopbackListener(25000, 42, io)).toEqual({ kind: "lookup_error", elapsedMs: 0 });
     expect(await ownsIpv4LoopbackListener(25000, 42, io)).toBe(false);
+  });
+
+  test.each([
+    ["the exact owner", [darwinRow("127.0.0.1.25000", "ssh:42")], "match"],
+    ["an IPv4-mapped exact owner", [darwinRow("::ffff:127.0.0.1.25000", "ssh:42", "tcp6")], "match"],
+    ["a process name with spaces", [darwinRow("127.0.0.1.25000", "GOAT (Nightly):42")], "match"],
+    ["duplicate rows for one socket", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:42")], "match"],
+    ["a foreign ::1 listener beside the owner", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("::1.25000", "bun:99", "tcp6")], "match"],
+    ["only a wildcard bind", [darwinRow("*.25000", "ssh:42", "tcp46")], "mismatch"],
+    ["only an established connection", [darwinRow("127.0.0.1.25000", "ssh:42", "tcp4", "ESTABLISHED", "127.0.0.1.51000")], "mismatch"],
+    ["a neighbouring port", [darwinRow("127.0.0.1.250001", "ssh:42"), darwinRow("127.0.0.1.2500", "ssh:42")], "mismatch"],
+    ["conflicting owners", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:43")], "mismatch"],
+    ["a missing PID", [darwinRow("127.0.0.1.25000", "ssh")], "lookup_error"],
+    ["a zero PID", [darwinRow("127.0.0.1.25000", "ssh:0")], "lookup_error"],
+    ["a name ending in the expected PID owned by another", [darwinRow("127.0.0.1.25000", "evil:42:99")], "mismatch"],
+    ["a spaced spoofed name owned by another", [darwinRow("127.0.0.1.25000", "x:42 y:99")], "mismatch"],
+    ["a row missing a trailing column", [darwinRow("127.0.0.1.25000", "x:42 y:99").replace(/ 000000$/, "")], "lookup_error"],
+    ["a row with an extra trailing column", [`${darwinRow("127.0.0.1.25000", "ssh:42")} extra`], "lookup_error"],
+  ] as const)("darwin netstat table with %s classifies the owner", async (_label, rows, kind) => {
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => darwinNetstat([...rows]) };
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe(kind);
+  });
+
+  test("darwin netstat with an older plain pid column still proves the owner", async () => {
+    const header = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)     rhiwat shiwat    pid   epid  state    options";
+    const table = [
+      "Active Internet connections (including servers)", header,
+      "tcp4       0      0  127.0.0.1.25000        *.*                    LISTEN      131072 131072     42      0 0x0100 0x00000006",
+    ].join("\n");
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => table };
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("match");
+    expect((await inspectIpv4LoopbackListener(25000, 43, io)).kind).toBe("mismatch");
+  });
+
+  test.each([
+    ["no header", "tcp4 0 0 127.0.0.1.25000 *.* LISTEN 0 0 131072 131072 ssh:42 00100 00000006 0 1 800 1 0 0\n"],
+    ["a header without an owner column", "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n"],
+    ["the legacy lsof PID list", "42\n"],
+  ])("darwin netstat output with %s reports lookup_error", async (_label, stdout) => {
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => stdout };
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("lookup_error");
   });
 
   test.each([
@@ -203,7 +249,7 @@ describe("exact IPv4 loopback listener ownership", () => {
     let expire!: () => void;
     let cancelled = false;
     const pending = inspectIpv4LoopbackListener(25000, 42, { platform: "darwin", nowMs: () => 10,
-      run: async () => "42\n", scheduleDeadline: callback => {
+      run: async () => darwinNetstat([darwinRow("127.0.0.1.25000", "ssh:42")]), scheduleDeadline: callback => {
         expire = callback;
         return () => { cancelled = true; };
       } });
@@ -219,7 +265,7 @@ describe("exact IPv4 loopback listener ownership", () => {
         run: async () => { throw new Error("must not run"); } })).toEqual({ kind: "mismatch", elapsedMs: 0 });
     });
 
-  test.skipIf(process.platform !== "darwin")("a closed IPv4 loopback port reports mismatch with real lsof", async () => {
+  test.skipIf(process.platform !== "darwin")("a closed IPv4 loopback port reports mismatch with real netstat", async () => {
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
     const port = server.port!;
     await server.stop(true);
