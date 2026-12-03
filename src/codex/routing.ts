@@ -372,9 +372,12 @@ function transientDetourAccount(
   // Preview must name the same account resolve would, including before any detour has been
   // recorded -- but without advancing the round-robin ring, which is the one side effect in
   // the selection path.
+  // A refusal-driven detour excludes failed candidates before strategy and priority selection.
+  const refusedDetour = entry.transientDetourAccountId;
+  const skipFailoverReadyCandidates = refusedDetour !== undefined && selectionOptions?.observedDeniedModelAccountIds?.has(refusedDetour) === true;
   return mode === "peek"
-    ? peekAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions)
-    : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions);
+    ? peekAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates)
+    : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
 }
 
 /**
@@ -891,11 +894,7 @@ export function resolveCodexAccountForThreadDetailed(
     )
   );
 
-  // A conversation that was live across an in-process code swap is still bound under the
-  // pre-#4546 raw parent key. Adopt that binding onto this thread's key BEFORE anything below
-  // reads an entry, so the conversation arrives here as an ordinary bound thread instead of a
-  // cold one: every branch that follows -- detour reuse, transient hold, quota re-eval --
-  // should treat it as the continuing conversation it is. No-op on a fresh process.
+  // Adopt pre-#4546 parent-key bindings before detour reuse, transient hold, or quota re-evaluation.
   if (threadId) adoptLegacyLineageAffinity(threadId, lineage, now, quotaScope, modelId);
   const hadModelAffinity = !!(threadId && getModelDetourAffinity(threadId, modelId, quotaScope));
 
@@ -908,15 +907,16 @@ export function resolveCodexAccountForThreadDetailed(
         && !hasUnrecoveredCodexQuotaRefusal(detourEntry.accountId, quotaScope)
         && !shouldFailover(config, detourEntry.accountId, now);
       if (detourReusable) {
+        const modelReplacement = modelRefusalAffinityReplacement(config, detourEntry.accountId, now, quotaScope, selectionOptions);
+        if (modelReplacement) {
+          bindModelDetourAffinity(threadId, modelReplacement, now, modelId, quotaScope);
+          return { status: "selected", accountId: modelReplacement, affinity: { move: "rebound", reason: "model_lane" } };
+        }
         detourEntry.lastUsedAt = now;
-        // Same as the ordinary lane: serving again ends the hold. Without this the marker
-        // survives recovery, and a later streak reads a hold that started before the account
-        // ever came back -- which is the pin drop this whole branch exists to prevent.
+        // Successful reuse ends the prior transient hold, as in the ordinary lane.
         if (detourEntry.transientHoldSince !== undefined) delete detourEntry.transientHoldSince;
         if (detourEntry.transientDetourAccountId !== undefined) delete detourEntry.transientDetourAccountId;
-        // Model detours follow the same affinity policy as ordinary bindings:
-        // RR/fill-first stay sticky, while quota strategy may re-evaluate an
-        // over-threshold account without changing the ordinary lane.
+        // Re-evaluate model-lane quota under the ordinary affinity policy, preserving the shared lane.
         const cooler = reevaluateAffinityQuota(
           detourEntry,
           config,

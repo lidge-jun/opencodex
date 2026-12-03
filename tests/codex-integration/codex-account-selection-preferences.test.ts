@@ -11,6 +11,7 @@ import {
   resolveCodexAccountForThreadDetailed,
   recordCodexUpstreamOutcome,
 } from "../../src/codex/routing";
+import { bindModelDetourAffinity, getModelDetourAffinity, getThreadAffinity } from "../../src/codex/routing/thread-affinity";
 import { setAccountHealth } from "../../src/codex/routing/health-store";
 import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
@@ -554,6 +555,57 @@ describe("automatic pool all-account refusal acceptance", () => {
     const expected = mode === "normal" ? "c" : "b";
     expect(previewCodexAccountForRequest(thread, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
     expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+  });
+
+  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted"] as const)
+    .flatMap(strategy => [false, true].map(failing => ({ strategy, failing }))))(
+    "refusal-driven transient detour filters failure health (%j)", ({ strategy, failing }) => {
+      const config = makeConfig();
+      config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false }, { id: "d", email: "d@test", isMain: false });
+      saveTestCredential("c"); saveTestCredential("d");
+      const now = Date.now();
+      updateAccountQuota("a", 1); updateAccountQuota("b", 5);
+      updateAccountQuota("c", 10); updateAccountQuota("d", 20);
+      const thread = "fixture-refused-detour-health";
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+      recordCodexUpstreamOutcome(config, "a", 503, { now });
+      recordCodexUpstreamOutcome(config, "a", 503, { now });
+      recordCodexUpstreamOutcome(config, "a", 503, { now });
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("b");
+      config.accountPoolStrategy = strategy;
+      config.codexAccountPriorities = { c: 1 };
+      setAccountHealth("c", { consecutiveFailures: failing ? 3 : 2,
+        lastFailureAt: now - 1_000, softAvoidUntil: now - 1 });
+      const options = {
+        deniedModelAccountIds: new Set(["b"]), observedDeniedModelAccountIds: new Set(["b"]),
+      };
+      const expected = failing ? "d" : "c";
+      expect(previewCodexAccountForRequest(thread, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+    },
+  );
+
+  test.each(["normal", "pinned", "uploads", "all-refused"])("model-detour refusal handles %s", mode => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const now = Date.now();
+    updateAccountQuota("a", 1); updateAccountQuota("b", 5); updateAccountQuota("c", 20);
+    const thread = "fixture-model-detour-refusal";
+    const model = "gpt-6.2-sol";
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    bindModelDetourAffinity(thread, "b", now, model);
+    if (mode === "pinned") config.activeCodexAccountPinned = "b";
+    const refused = new Set(mode === "all-refused" ? ["b", "c"] : ["b"]);
+    const options = {
+      modelEligibleAccountIds: new Set(["b", "c"]), deniedModelAccountIds: refused,
+      observedDeniedModelAccountIds: refused, retainAccountForUploadedFiles: mode === "uploads",
+    };
+    const expected = mode === "normal" ? "c" : "b";
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, model)).toBe(expected);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, model).accountId).toBe(expected);
+    expect(getThreadAffinity(thread)?.accountId).toBe("a");
+    expect(getModelDetourAffinity(thread, model)?.accountId).toBe(expected);
   });
 
   test("a continuing Responses conversation leaves a refused account for a usable sibling", async () => {
