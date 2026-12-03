@@ -1716,6 +1716,11 @@ export async function runDoctor(args: string[] = []): Promise<void> {
   }
   console.log("\nCodex native-write coordinator");
   for (const line of formatCoordinatorDoctorLines(inspectCodexCoordinator())) console.log(line);
+  const journalEvidence = (await import("../codex/journal")).describeUnverifiedJournal(resolveCodexHomeDirImpl());
+  if (journalEvidence.length) {
+    console.log("\nCodex recovery journal");
+    for (const line of journalEvidence) console.log(`       ${line}`);
+  }
   const pending = countPendingOpencodexHistory();
   if (pending.failed) {
     if (pending.failureReason === "busy") {
