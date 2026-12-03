@@ -161,6 +161,23 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(String(repaired.input[3]?.output)).toContain("no tool result was recorded");
   });
 
+  test("keeps recorded results with their typed owners when two call types share an ID", () => {
+    const hostedResult = { type: "shell_call_output", call_id: "shared", output: ["hosted-history"] };
+    const functionResult = { type: "function_call_output", call_id: "shared", output: "function-history" };
+    const repaired = repairOrphanedInputItems({
+      input: [
+        { type: "function_call", call_id: "shared", name: "inert_fixture", arguments: "{}" },
+        { type: "shell_call", call_id: "shared" },
+        { type: "custom_tool_call", call_id: "unrecorded", name: "inert_fixture", input: "" },
+        hostedResult,
+        functionResult,
+      ],
+    }, false, true, true) as { input: Array<Record<string, unknown>> };
+    expect(repaired.input[3]).toEqual(functionResult);
+    expect(repaired.input[4]).toEqual(hostedResult);
+    expect(String(repaired.input[5]?.output)).toContain("execution status unknown");
+  });
+
   test("synthesizes a custom_tool_call_output after a dangling custom_tool_call", async () => {
     const { body } = await drive([
       { type: "custom_tool_call", id: "ctc_1", call_id: "call_dangling_ct", name: "custom_probe", input: "{}" },
