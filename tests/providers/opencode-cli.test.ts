@@ -63,9 +63,9 @@ describe("ocx opencode provider block", () => {
     expect(opencodeProxyBaseUrl(8080, "fe80::1")).toBe("http://[fe80::1]:8080/v1");
   });
 
-  test("apiKey is an env reference, never a literal secret", () => {
+  test("apiKey on the default loopback bind is the non-secret placeholder, never a literal secret (#9293)", () => {
     const block = buildOpencodeProviderBlock(10100, [], []);
-    expect(block.options.apiKey).toBe(OPENCODE_API_KEY_ENV_REF);
+    expect(block.options.apiKey).toBe("opencodex-loopback");
     expect(JSON.stringify(block)).not.toContain("sk-");
   });
 
@@ -83,7 +83,7 @@ describe("ocx opencode provider block", () => {
     expect(JSON.stringify(block.options)).not.toContain("sk-");
   });
 
-  test("loopback binds use apiKey and omit the dedicated admission header", () => {
+  test("loopback binds use the placeholder apiKey and omit the dedicated admission header", () => {
     const block = buildOpencodeProviderBlock(
       10100,
       [],
@@ -92,7 +92,7 @@ describe("ocx opencode provider block", () => {
       "127.0.0.1",
       cfg({ hostname: "127.0.0.1" }),
     );
-    expect(block.options.apiKey).toBe(OPENCODE_API_KEY_ENV_REF);
+    expect(block.options.apiKey).toBe("opencodex-loopback");
     expect(block.options.headers).toBeUndefined();
   });
 
