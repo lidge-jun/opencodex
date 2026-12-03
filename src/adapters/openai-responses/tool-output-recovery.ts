@@ -379,12 +379,29 @@ export function repairOrphanedInputItems(
   const customCallIds = new Set<string>();
   const functionOutputIds = new Set<string>();
   const customOutputIds = new Set<string>();
+  const hostedShellCallIds = new Set<string>();
+  const ordinaryFunctionCallIds = new Set<string>();
+  const hostedShellOutputIds = new Set<string>();
+  const ordinaryFunctionOutputIds = new Set<string>();
   for (const item of input) {
     if (!isPlainObject(item) || typeof item.call_id !== "string") continue;
-    if (item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call") functionCallIds.add(item.call_id);
-    else if (item.type === "custom_tool_call") customCallIds.add(item.call_id);
-    else if (item.type === "function_call_output" || item.type === "shell_call_output") functionOutputIds.add(item.call_id);
-    else if (item.type === "custom_tool_call_output") customOutputIds.add(item.call_id);
+    if (item.type === "function_call" || item.type === "local_shell_call") {
+      functionCallIds.add(item.call_id);
+      ordinaryFunctionCallIds.add(item.call_id);
+    } else if (item.type === "shell_call") {
+      functionCallIds.add(item.call_id);
+      hostedShellCallIds.add(item.call_id);
+    } else if (item.type === "custom_tool_call") {
+      customCallIds.add(item.call_id);
+    } else if (item.type === "function_call_output") {
+      functionOutputIds.add(item.call_id);
+      ordinaryFunctionOutputIds.add(item.call_id);
+    } else if (item.type === "shell_call_output") {
+      functionOutputIds.add(item.call_id);
+      hostedShellOutputIds.add(item.call_id);
+    } else if (item.type === "custom_tool_call_output") {
+      customOutputIds.add(item.call_id);
+    }
   }
 
   let changed = false;
@@ -457,14 +474,22 @@ export function repairOrphanedInputItems(
   }
   flushPendingSyntheticOutputs();
 
+  // Preserve typed ownership when both recorded pairs share an opaque ID.
+  // Incomplete or legacy-alias histories keep their existing handling.
+  const hasCompleteMixedPairs = (id: string): boolean =>
+    hostedShellCallIds.has(id) && ordinaryFunctionCallIds.has(id)
+    && hostedShellOutputIds.has(id) && ordinaryFunctionOutputIds.has(id);
+
   const callKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
+    if (item.type === "shell_call" && hasCompleteMixedPairs(item.call_id)) return `hosted-shell:${item.call_id}`;
     if (item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call") return `custom:${item.call_id}`;
     return null;
   };
   const outputKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
+    if (item.type === "shell_call_output" && hasCompleteMixedPairs(item.call_id)) return `hosted-shell:${item.call_id}`;
     if (item.type === "function_call_output" || item.type === "shell_call_output") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call_output") return `custom:${item.call_id}`;
     return null;
