@@ -353,12 +353,12 @@ function transientDetourAccount(
     && !hasUnrecoveredCodexQuotaRefusal(held, quotaScope)
     && !shouldFailover(config, held, now)
     && !isCodexAccountSoftAvoided(held, now)
+    && (!selectionOptions?.observedDeniedModelAccountIds?.has(held)
+      || selectionOptions.retainAccountForUploadedFiles === true || pinnedCodexAccountId(config) === held)
   ) {
     return held;
   }
-  // Preview must name the same account resolve would, including before any detour has been
-  // recorded -- but without advancing the round-robin ring, which is the one side effect in
-  // the selection path.
+  // Preview chooses the same detour without advancing round-robin state.
   return mode === "peek"
     ? peekAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions)
     : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions);

@@ -807,13 +807,14 @@ export function preferModelEntitledAccount(
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
+  skipFailoverReadyCandidates = false,
 ): string {
   const denied = selectionOptions?.deniedModelAccountIds;
   if (denied === undefined || !denied.has(active)) return active;
   if (pinnedCodexAccountId(config) === active) return active;
   // The eligible list restores denied members when filtering would empty it, so re-filter here:
   // moving from one denied account to another buys nothing and costs the warm prefix.
-  const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions);
+  const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
   let entitled = candidates.filter(id => !denied.has(id));
   // Roster absence is weaker than an exact refusal. If every candidate has some negative
   // evidence, still try an otherwise eligible account that has not itself refused.
@@ -833,7 +834,7 @@ export function modelRefusalAffinityReplacement(
 ): string | null {
   if (!selectionOptions?.observedDeniedModelAccountIds?.has(accountId)
     || selectionOptions.retainAccountForUploadedFiles === true) return null;
-  const replacement = preferModelEntitledAccount(config, accountId, now, quotaScope, selectionOptions);
+  const replacement = preferModelEntitledAccount(config, accountId, now, quotaScope, selectionOptions, true);
   return replacement === accountId ? null : replacement;
 }
 
