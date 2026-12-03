@@ -232,8 +232,26 @@ describe("followConversation across provider lifecycle (#9096)", () => {
     const reroutes = prepare.split("route = captureInboundRoutePolicy(routeSelector(fallback.to));").slice(1);
     expect(reroutes).toHaveLength(2);
     for (const after of reroutes) {
-      expect(after.trimStart().startsWith("refreshConversationProvider(config, req.headers, route.providerName);")).toBe(true);
+      expect(after.trimStart().startsWith("refreshConversationProvider(config, req.headers, route.providerName, options.abortSignal?.aborted || req.signal.aborted);")).toBe(true);
     }
+  });
+
+  test("a late reroute refresh never replaces a newer turn's record or a cancelled turn's provider", () => {
+    const config = followConfig({ alt: "alt/alt-helper", other: "other/other-helper", xai: "xai/xai-helper" });
+    const resolve = (model: string) => routeModel(config, model);
+    const conversation = { "thread-id": "race", "session-id": "session-race" };
+    const first = new Headers(conversation);
+    const second = new Headers(conversation);
+    rememberConversationProvider(config, first, "alt");
+    // A second ordinary turn of the same conversation records while the first awaits its reroute.
+    rememberConversationProvider(config, second, "xai");
+    refreshConversationProvider(config, first, "other");
+    expect(followedShadowCallTarget(config, second, resolve)).toBe("xai/xai-helper");
+    // A cancelled reroute never serves its fallback, so it leaves even its own record alone.
+    refreshConversationProvider(config, second, "other", true);
+    expect(followedShadowCallTarget(config, second, resolve)).toBe("xai/xai-helper");
+    refreshConversationProvider(config, second, "other");
+    expect(followedShadowCallTarget(config, second, resolve)).toBe("other/other-helper");
   });
 
   test("a provider rename moves both the key and routed values", () => {

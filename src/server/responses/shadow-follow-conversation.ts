@@ -21,9 +21,11 @@ export const SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES = 2048;
 /** Route reason recorded when a helper call went to its conversation's provider. */
 export const SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON = "shadow-follow-conversation";
 
-const providerByConversation = new Map<string, string>();
-/** Requests whose ordinary turn was recorded, so a later reroute of the same turn can update it. */
-const recordedRequests = new WeakSet<Headers>();
+/**
+ * The provider of each conversation's last ordinary turn, with the request that recorded it. A
+ * later reroute of the same turn may update the record only while that request still owns it.
+ */
+const providerByConversation = new Map<string, { providerName: string; owner: Headers }>();
 
 function followTargets(config: OcxConfig): Record<string, string> | undefined {
   const targets = config.shadowCallIntercept?.followConversation;
@@ -35,10 +37,9 @@ export function rememberConversationProvider(config: OcxConfig, headers: Headers
   if (!followTargets(config)) return;
   const conversationKey = codexConversationIdentity(headers)?.conversationKey;
   if (!conversationKey) return;
-  recordedRequests.add(headers);
   // Re-inserting moves the key to the end, so eviction drops the least recently used conversation.
   providerByConversation.delete(conversationKey);
-  providerByConversation.set(conversationKey, providerName);
+  providerByConversation.set(conversationKey, { providerName, owner: headers });
   if (providerByConversation.size > SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES) {
     const oldest = providerByConversation.keys().next().value;
     if (oldest !== undefined) providerByConversation.delete(oldest);
@@ -47,10 +48,15 @@ export function rememberConversationProvider(config: OcxConfig, headers: Headers
 
 /**
  * Update the record after a subagent fallback rerouted an already recorded ordinary turn, so later
- * helper calls follow the provider that actually served it. Unrecorded requests stay untouched.
+ * helper calls follow the provider that actually served it. Unrecorded requests stay untouched, a
+ * cancelled request never serves its fallback, and a newer turn of the same conversation that
+ * recorded meanwhile keeps its record: a refresh only rewrites the record this request wrote.
  */
-export function refreshConversationProvider(config: OcxConfig, headers: Headers, providerName: string): void {
-  if (recordedRequests.has(headers)) rememberConversationProvider(config, headers, providerName);
+export function refreshConversationProvider(config: OcxConfig, headers: Headers, providerName: string, cancelled = false): void {
+  if (cancelled) return;
+  const conversationKey = codexConversationIdentity(headers)?.conversationKey;
+  if (!conversationKey || providerByConversation.get(conversationKey)?.owner !== headers) return;
+  rememberConversationProvider(config, headers, providerName);
 }
 
 /**
@@ -65,7 +71,7 @@ export function followedShadowCallTarget(
   const targets = followTargets(config);
   if (!targets) return undefined;
   const conversationKey = codexConversationIdentity(headers)?.conversationKey;
-  const providerName = conversationKey ? providerByConversation.get(conversationKey) : undefined;
+  const providerName = conversationKey ? providerByConversation.get(conversationKey)?.providerName : undefined;
   if (!providerName || !Object.hasOwn(targets, providerName)) return undefined;
   const model = targets[providerName]!;
   try {
