@@ -526,6 +526,10 @@ Grok 4.7, OAuth üzerinde Fast ile `low` / `medium` / `high` / `xhigh` düzeyler
 
 Sağlayıcı için açık bir `fastWire` yapılandırılmadığında, `allowedModels` ile sınırlandırılmış bir opencodex API anahtarının OAuth Fast istekleri için `xai/grok-4.7-build-fast` (veya sağlayıcı öneki olmayan model kimliği) iznine sahip olması gerekir. Yalnızca `xai/grok-4.7` izni bu Fast modeline erişim sağlamaz. Yalnızca Fast modeline izin veren anahtar bu modeli kullanabilir; normal istekler veya Fast kapalıyken yapılan istekler yine `xai/grok-4.7` izni gerektirir. Açık bir `fastWire` yapılandırılmışsa gerçekten gönderilen modele izin verin: örneğin, `service-tier` türü `xai/grok-4.7` modelini korur ve bu modelin iznini gerektirir. Sağlayıcı kısıtlamaları geçerliliğini korur.
 
+## xAI Responses konuşmasını sürdürme
+
+Bir devam isteği hem önceki yanıt kimliğini hem de talimatları içerirse OpenCodex isteği xAI'a göndermeden durdurur. İstemci `previous_response_not_found` (HTTP 400 veya WebSocket hatası) alır. Devam etmek için konuşmanın tamamını güncel talimatlarla ve `previous_response_id` olmadan yeniden gönderin. Yalnızca kimliği kullanan devam istekleri değişmez.
+
 ## OpenRouter sağlayıcı yönlendirmesi
 
 OpenRouter bir modeli birkaç çıkarım sağlayıcısı aracılığıyla sunabilir.

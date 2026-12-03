@@ -628,6 +628,10 @@ Una base cuya fila de paraguas dirige las actualizaciones de pensamiento a su va
 
 Las solicitudes se promocionan de cualquier manera: con `fastMode: true`, elegir el ID de paraguas aún se resuelve en la variante rápida, por lo que un cliente cuya configuración guardada sea anterior al conmutador no necesita redescubrir. Cada ID de variante heredada mantiene el enrutamiento sin cambios.
 
+### Reanudar una conversación de xAI Responses
+
+Si una continuación incluye tanto un ID de respuesta anterior como instrucciones, OpenCodex la detiene antes de enviarla a xAI. El cliente recibe `previous_response_not_found` (HTTP 400 o un error de WebSocket). Para continuar, vuelve a enviar la conversación completa con las instrucciones actuales y sin `previous_response_id`. Las continuaciones que solo usan el ID no cambian.
+
 <a id="xai-priority-processing"></a>
 
 ### Procesamiento prioritario de xAI
