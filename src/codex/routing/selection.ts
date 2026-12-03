@@ -706,10 +706,11 @@ export function pickLowestUsageCodexAccount(
   now = Date.now(),
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
+  skipFailoverReadyCandidates = false,
 ): string | null {
   return pickLowestUsageAmong(
     config,
-    getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions),
+    getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates),
     selectionOptions,
     now,
   );
@@ -726,6 +727,7 @@ export function pickAlternateCodexAccount(
   now = Date.now(),
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
+  skipFailoverReadyCandidates = false,
 ): string | null {
   const strategy = accountPoolStrategyForScope(config, quotaScope);
   // The exclusion is passed into eligibility rather than post-filtered off its
@@ -733,18 +735,18 @@ export function pickAlternateCodexAccount(
   // tier, the tier walk must be free to descend instead of selecting that tier
   // and then handing back an empty list.
   if (strategy === "round-robin" || strategy === "reset-near-weighted") {
-    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions);
+    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
     const weightOf = strategy === "reset-near-weighted" ? codexResetNearWeightOf(eligible, now) : undefined;
     return pickRoundRobinAccount(codexPoolKeyForScope(quotaScope), eligible, stickyLimitForConfig(config), weightOf);
   }
   if (strategy === "fill-first") {
-    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions);
+    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
     return pickNextFillFirstCodexAccount(config, excludeId, eligible, now, selectionOptions);
   }
   if (strategy === "reset-first") {
-    return pickResetFirstCodexAccount(config, getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions), now, selectionOptions);
+    return pickResetFirstCodexAccount(config, getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates), now, selectionOptions);
   }
-  return pickLowestUsageCodexAccount(config, excludeId, now, quotaScope, selectionOptions);
+  return pickLowestUsageCodexAccount(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
 }
 
 /**
@@ -765,14 +767,15 @@ export function peekAlternateCodexAccount(
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
+  skipFailoverReadyCandidates = false,
 ): string | null {
   const strategy = accountPoolStrategyForScope(config, quotaScope);
   if (strategy === "round-robin" || strategy === "reset-near-weighted") {
-    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions);
+    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
     const weightOf = strategy === "reset-near-weighted" ? codexResetNearWeightOf(eligible, now) : undefined;
     return peekRoundRobinAccount(codexPoolKeyForScope(quotaScope), eligible, stickyLimitForConfig(config), weightOf);
   }
-  return pickAlternateCodexAccount(config, excludeId, now, quotaScope, selectionOptions);
+  return pickAlternateCodexAccount(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
 }
 
 export function isUnknownUsage(usage: number): boolean {
