@@ -125,21 +125,37 @@ function candidatesForRoute(
 
 /**
  * Canonical provider the row itself proves, without the route trace. `canonicalProvider` is not
- * persisted by the usage ledger, so a restart-hydrated Codex pool row is recognised from its own
- * fields instead: the account was logged as `<provider>-<label>` (`formatCodexProviderForLog`)
+ * persisted by the usage ledger, so a restart-hydrated secondary Codex account is recognised from
+ * its own fields instead: it was logged as exactly `openai-<label>` (`formatCodexProviderForLog`)
  * together with `accountLogLabel` = that same label (`codexAuthContextLogLabel`), and only Codex
- * pool accounts carry `p<hex6>` labels; other OAuth and API-key accounts are `o…` / `k…`.
+ * pool accounts carry `p<hex6>` labels; other OAuth and API-key accounts are `o…` / `k…`. Any other
+ * provider name is never folded, even when it ends in a matching label.
  */
 function provenProviderOf(
   entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "accountLogLabel">,
 ): string | undefined {
   if (entry.canonicalProvider) return entry.canonicalProvider;
-  const { provider, accountLogLabel: label } = entry;
-  if (provider && label && CODEX_ACCOUNT_LOG_LABEL_RE.test(label)
-    && provider.length > label.length + 1 && provider.endsWith(`-${label}`)) {
-    return provider.slice(0, -(label.length + 1));
+  const label = entry.accountLogLabel;
+  if (label && CODEX_ACCOUNT_LOG_LABEL_RE.test(label) && entry.provider === `${OPENAI_CODEX_PROVIDER_ID}-${label}`) {
+    return OPENAI_CODEX_PROVIDER_ID;
   }
   return undefined;
+}
+
+/**
+ * The selector to verify as `requestedAlias`. The usage ledger drops `requestedAlias` but keeps the
+ * row's own `requestedModel`; a restart-hydrated row may offer it only when it is exactly the
+ * `<provider>/<model>` namespace selector of the provider and model the row itself records. It
+ * still goes through the same trace verification as a live alias.
+ */
+function aliasToVerifyOf(
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "accountLogLabel" | "model" | "requestedAlias" | "requestedModel">,
+): string | undefined {
+  if (entry.requestedAlias) return entry.requestedAlias;
+  const provider = aliasEvidenceProviderOf(entry);
+  return provider && entry.model && entry.requestedModel === `${provider}/${entry.model}`
+    ? entry.requestedModel
+    : undefined;
 }
 
 /**
@@ -193,7 +209,10 @@ function dedupeCandidates(raw: string[]): string[] {
 
 /** Ordered catalog slug candidates for a request row without matching routed models against bare native ids. */
 export function catalogLimitCandidates(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "model" | "requestedAlias" | "routeDecision" | "attempts" | "accountLogLabel">,
+  entry: Pick<
+    RequestLogEntry,
+    "provider" | "canonicalProvider" | "model" | "requestedAlias" | "requestedModel" | "routeDecision" | "attempts" | "accountLogLabel"
+  >,
 ): string[] {
   const lastAttempt = entry.attempts?.at(-1);
   const raw = entry.provider === "combo"
@@ -209,7 +228,7 @@ export function catalogLimitCandidates(
     : candidatesForRoute(
       lookupProviderOf(entry),
       entry.model,
-      entry.requestedAlias,
+      aliasToVerifyOf(entry),
       entry.routeDecision,
       aliasEvidenceProviderOf(entry),
     );

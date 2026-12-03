@@ -567,8 +567,8 @@ describe("catalog context limit", () => {
     expect(catalogLimitCandidates(aliasRestart!)).toEqual([model]);
     for (const entry of [aliasLive!, aliasRestart!]) expect(windowOf(entry, bare)).toBe(922_000);
 
-    // S6 with a Codex pool label: the bare window is recovered; the qualified-only window still needs the
-    // persisted requestedAlias, which the ledger drops, so the restart row stays fail closed there.
+    // S6 with a Codex pool label: the bare window is recovered, and the persisted requestedModel
+    // (`openai/<model>`, corroborated by the proven provider and the row's model) restores the qualified one.
     const [nsLive, nsRestart] = restart({
       provider: pool, canonicalProvider: "openai", accountLogLabel: label, model,
       requestedModel: `openai/${model}`, requestedAlias: `openai/${model}`,
@@ -578,7 +578,7 @@ describe("catalog context limit", () => {
       },
     });
     expect(windowOf(nsLive!, { [`openai/${model}`]: 922_000 })).toBe(922_000);
-    expect(windowOf(nsRestart!, { [`openai/${model}`]: 922_000 })).toBe("limit_unknown");
+    expect(windowOf(nsRestart!, { [`openai/${model}`]: 922_000 })).toBe(922_000);
     expect(windowOf(nsRestart!, bare)).toBe(922_000);
 
     // Counter-examples: labels outside the Codex pool family, or a provider that does not end in the
@@ -595,6 +595,59 @@ describe("catalog context limit", () => {
         expect(windowOf(entry, bare)).toBe("limit_unknown");
       }
     }
+  });
+
+  test("account labels fold only exact openai-<label>, and a persisted namespace selector is re-verified like a live alias", () => {
+    const model = "gpt-daybreak-blue-latest";
+    const qualified = `openai/${model}`;
+    const hydrate = (row: Partial<RequestLogEntry>): RequestLogEntry => requestLogEntryFromPersistedUsage(normalizeUsageEntryForTest({
+      requestId: "account-boundary", timestamp: 1, status: 200, durationMs: 1, usageStatus: "reported",
+      usage: { inputTokens: 100, outputTokens: 1 }, ...row,
+    } as never));
+    const windowOf = (entry: RequestLogEntry, catalog: Record<string, number>) => {
+      const meter = buildLiveMeter(new URLSearchParams(), { entries: () => [entry], contextLimit: (m: string) => catalog[m] ?? null });
+      const context = meter.status === 200 ? meter.body.latest?.context : undefined;
+      return context?.limitTokens ?? context?.reason;
+    };
+
+    // F3: a custom provider that merely ends in a Codex pool label keeps its own name.
+    const custom = "openai-work-pa1b2c3";
+    const customRow = {
+      provider: custom, accountLogLabel: "pa1b2c3", model, requestedModel: `${custom}/${model}`,
+      routeDecision: buildRouteDecisionTrace({
+        requestedModel: `${custom}/${model}`, routeKind: "explicit-provider",
+        selected: { provider: custom, model, reason: "explicit-provider-namespace" },
+      }),
+    };
+    const customCatalog = { [`${custom}/${model}`]: 128_000, [`openai-work/${model}`]: 64_000 };
+    for (const entry of [customRow as RequestLogEntry, hydrate(customRow)]) {
+      expect(entry.accountLogLabel).toBe("pa1b2c3");
+      expect(catalogLimitCandidates(entry)).toEqual([`${custom}/${model}`]);
+      expect(windowOf(entry, customCatalog)).toBe(128_000);
+    }
+
+    // F4: main account explicit openai/<model>, only the qualified slug has a window. The ledger drops
+    // requestedAlias but keeps requestedModel, which names the row's own provider and model.
+    const namespaceTrace = buildRouteDecisionTrace({
+      requestedModel: qualified, routeKind: "explicit-provider",
+      selected: { provider: "openai", model, reason: "explicit-provider-namespace" },
+    });
+    const mainRow = { provider: "openai", accountLogLabel: "main", model, requestedModel: qualified, requestedAlias: qualified, routeDecision: namespaceTrace };
+    const mainRestart = hydrate(mainRow);
+    expect(mainRestart.requestedAlias).toBeUndefined();
+    expect(mainRestart.requestedModel).toBe(qualified);
+    for (const entry of [mainRow as RequestLogEntry, mainRestart]) {
+      expect(catalogLimitCandidates(entry)).toEqual([model, qualified]);
+      expect(windowOf(entry, { [qualified]: 922_000 })).toBe(922_000);
+    }
+
+    // The restored selector gets no free pass: without a trace it still fails closed, and a selector
+    // naming a provider other than the row's own is never offered.
+    const { routeDecision: _trace, ...withoutTrace } = mainRow;
+    expect(windowOf(hydrate(withoutTrace), { [qualified]: 922_000 })).toBe("limit_unknown");
+    const relayRestart = hydrate({ ...mainRow, provider: "relay", accountLogLabel: undefined });
+    expect(catalogLimitCandidates(relayRestart)).toEqual([`relay/${model}`]);
+    expect(windowOf(relayRestart, { [qualified]: 922_000, [model]: 922_000 })).toBe("limit_unknown");
   });
 });
 
