@@ -453,7 +453,7 @@ function restoreCodexConfigInlineImpl(
     if (journal.unverified) {
       return {
         state: "failed", changed: false, action: "failed",
-        message: "Codex journal recovery was not verified; current configuration files and the journal were preserved.",
+        message: "Codex journal recovery was not verified; current configuration files and the journal were preserved. Run ocx doctor to compare each file with its journal baseline.",
       };
     }
     if (journal.profileRestoreFailed) {

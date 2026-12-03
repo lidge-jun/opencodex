@@ -11,6 +11,7 @@ import {
 } from "../../src/codex/subagent-defaults";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { describeUnverifiedJournal } from "../../src/codex/journal";
 
 const repoRoot = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
 
@@ -38,6 +39,37 @@ describe("codex-journal", () => {
 
   afterEach(() => {
     removeTreeWithRetry(testDir);
+  });
+
+  test("journal diagnosis distinguishes empty, absent, recorded and unreadable artifacts", () => {
+    const path = join(testDir, "opencodex-journal.json");
+    const original = readFileSync(join(testDir, "config.toml")).toString("base64");
+    const record = { version: 1, originalConfig: original, originalProfile: "", injectedConfigHash: "a".repeat(64) };
+    writeFileSync(path, JSON.stringify(record));
+    expect(describeUnverifiedJournal(testDir).slice(0, 2)).toEqual([
+      "config.toml: matches original. Injected state recorded.",
+      "opencodex.config.toml: now absent. Injected state not recorded.",
+    ]);
+    writeFileSync(join(testDir, "opencodex.config.toml"), "");
+    expect(describeUnverifiedJournal(testDir)).toEqual([]);
+    writeFileSync(path, JSON.stringify({ ...record, injectedConfigHash: "invalid" }));
+    expect(describeUnverifiedJournal(testDir)).toEqual(["Codex journal contains invalid injected-state evidence."]);
+    writeFileSync(path, JSON.stringify({ ...record, originalConfig: "???" }));
+    expect(describeUnverifiedJournal(testDir)).toEqual(["Codex journal contains an unreadable original snapshot."]);
+  });
+
+  test("journal diagnosis names each unreadable current file", () => {
+    writeFileSync(join(testDir, "opencodex-journal.json"), JSON.stringify({
+      version: 1, originalConfig: "", originalProfile: null,
+    }));
+    mkdirSync(join(testDir, "opencodex.config.toml"));
+    expect(describeUnverifiedJournal(testDir)).toEqual(["opencodex.config.toml could not be read safely."]);
+
+    writeFileSync(join(testDir, "config.toml"), Buffer.alloc(1024 * 1024 + 1));
+    expect(describeUnverifiedJournal(testDir)).toEqual([
+      "config.toml could not be read safely.",
+      "opencodex.config.toml could not be read safely.",
+    ]);
   });
 
   test("writeJournal creates journal file", () => {
