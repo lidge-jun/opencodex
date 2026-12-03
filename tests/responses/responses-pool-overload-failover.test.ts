@@ -257,6 +257,20 @@ function failures(accountId: string): number {
 }
 
 describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", () => {
+  test.each([
+    [undefined, 10_000],
+    [{ enabled: true, holdMaxMs: 60_000 }, 60_000],
+    [{ enabled: false, holdMaxMs: 120_000 }, 10_000],
+  ] as const)("Pool hold policy %j", (policy, expectedMaxMs) => {
+    const provider = {
+      adapter: "openai-responses",
+      authMode: "forward",
+      transientRetryOn5xx: policy,
+    } as OcxConfig["providers"][string];
+    const hold = subscriptionPreOutputRefusalHold({ kind: "pool", accountId: "work" }, provider!, 200_000, false);
+    expect(hold).toEqual({ maxMs: expectedMaxMs, until: expect.any(Number) });
+  });
+
   test.each([undefined, {}, { enabled: false, attempts: 4 }])("main leaves the hold off with policy %j", async policy => {
     const config = poolConfig([]);
     const provider = config.providers.openai!;

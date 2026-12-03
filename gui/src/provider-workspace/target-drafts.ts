@@ -377,9 +377,10 @@ export function providerSettingsDeltaPatch(
       ...(draft.subscriptionRetryHoldMs === "" ? {} : { holdMaxMs: Number(draft.subscriptionRetryHoldMs) }),
     };
   } else if (saved.name === "openai" && draft.subscriptionRetryHoldMs !== baseline.subscriptionRetryHoldMs) {
-    patch.transientRetryOn5xx = draft.subscriptionRetryHoldMs === "" ? null : {
-      holdMaxMs: Number(draft.subscriptionRetryHoldMs),
-    };
+    const retryPolicy = { ...(saved.transientRetryOn5xx ?? {}) };
+    delete retryPolicy.holdMaxMs;
+    if (draft.subscriptionRetryHoldMs !== "") retryPolicy.holdMaxMs = Number(draft.subscriptionRetryHoldMs);
+    patch.transientRetryOn5xx = retryPolicy;
   }
   if (adapter === "cursor" && draft.cursorHttpVersion !== baseline.cursorHttpVersion) {
     patch.upstreamHttpVersion = draft.cursorHttpVersion === "http1.1" ? "http1.1" : null;

@@ -42,7 +42,11 @@ test("ChatGPT settings preserve and patch the pre-output hold window", () => {
   expect(baseline.subscriptionRetryHoldMs).toBe("90000");
   const draft = { ...baseline, subscriptionRetryHoldMs: "60000" };
   expect(providerSettingsDeltaPatch(draft, baseline, saved, saved.baseUrl).patch)
-    .toEqual({ transientRetryOn5xx: { holdMaxMs: 60000 } });
+    .toEqual({ transientRetryOn5xx: { attempts: 3, holdMaxMs: 60000 } });
+
+  const cleared = { ...baseline, subscriptionRetryHoldMs: "" };
+  expect(providerSettingsDeltaPatch(cleared, baseline, saved, saved.baseUrl).patch)
+    .toEqual({ transientRetryOn5xx: { attempts: 3 } });
 });
 
 test("ChatGPT drafts display the default until an enabled send total is configured", () => {

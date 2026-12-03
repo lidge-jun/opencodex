@@ -190,7 +190,9 @@ export function subscriptionPreOutputRefusalHold(
   if (usesCodexForwardPoolAuth(authCtx, provider) || (authCtx.kind === "main"
     && isCanonicalOpenAiForwardProvider(provider) && transientRetryPolicyFor(provider))) {
     const policy = transientRetryPolicyFor(provider);
-    const configuredHoldMaxMs = provider.transientRetryOn5xx?.holdMaxMs;
+    const configuredHoldMaxMs = provider.transientRetryOn5xx?.enabled === false
+      ? undefined
+      : provider.transientRetryOn5xx?.holdMaxMs;
     return codexWsPreOutputRefusalHold(connectMs, undefined, policy?.holdMaxMs ?? configuredHoldMaxMs);
   }
   return undefined;

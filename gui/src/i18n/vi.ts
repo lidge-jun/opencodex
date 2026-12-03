@@ -2117,7 +2117,7 @@ export const vi: Record<TKey, string> = {
   "pws.xaiChatOptInMixed": "Chỉ có một model sử dụng Chat.",
   "pws.subscriptionRetries": "Số lần thử lại cùng mô hình trước khi có đầu ra",
   "pws.subscriptionRetriesDefault": "Mặc định (tài khoản chính không thử lại)",
-  "pws.subscriptionRetryHold": "Pre-output refusal hold (ms)",
+  "pws.subscriptionRetryHold": "Thời gian chờ từ chối trước khi xuất (ms)",
   "pws.cursorTransport": "Cursor transport",
   "pws.cursorTransportHttp2": "HTTP/2 (mặc định)",
   "pws.cursorTransportHttp1": "HTTP/1.1 (tương thích với proxy)",
