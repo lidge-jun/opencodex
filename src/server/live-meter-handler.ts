@@ -102,11 +102,12 @@ function candidatesForRoute(
   model: string | undefined,
   alias?: string,
   routeDecision?: RequestLogEntry["routeDecision"],
+  aliasEvidenceProvider: string | undefined = provider,
 ): string[] {
   const out: string[] = [];
   if (isNativeCatalogProvider(provider)) {
     if (model) out.push(model);
-    out.push(...aliasCandidatesForRoute(provider, model, alias, routeDecision));
+    out.push(...aliasCandidatesForRoute(aliasEvidenceProvider, model, alias, routeDecision));
     return out;
   }
   if (model && provider) {
@@ -117,14 +118,38 @@ function candidatesForRoute(
       if (model.includes("/")) out.push(`${provider}/${model}`);
     }
   }
-  out.push(...aliasCandidatesForRoute(provider, model, alias, routeDecision));
+  out.push(...aliasCandidatesForRoute(aliasEvidenceProvider, model, alias, routeDecision));
   return out;
 }
 
-function canonicalProviderOf(
+/**
+ * Provider the row itself attests for judging `requestedAlias`. It never reads the route trace:
+ * the trace is the claim being verified, so it cannot vouch for itself.
+ */
+function aliasEvidenceProviderOf(
   entry: Pick<RequestLogEntry, "provider" | "canonicalProvider">,
 ): string | undefined {
   return entry.canonicalProvider ?? entry.provider;
+}
+
+/**
+ * Provider for the plain catalog lookup of the served model. Rows routed without an alias may fall
+ * back to the trace's selected provider, which keeps rows logged before `canonicalProvider` existed
+ * and restart-hydrated rows (the usage ledger persists neither `canonicalProvider` nor
+ * `requestedAlias`) of secondary Codex accounts on the native catalog. Rows that carry
+ * `requestedAlias`, or whose trace says an alias or provider namespace chose the route, use the
+ * alias evidence provider instead, so an unverified trace never steers any lookup of that row.
+ */
+function lookupProviderOf(
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "requestedAlias" | "routeDecision">,
+): string | undefined {
+  const selectedReason = entry.routeDecision?.selected.reason;
+  if (entry.requestedAlias || (selectedReason !== undefined && ALIAS_COMPATIBLE_REASONS.has(selectedReason))) {
+    return aliasEvidenceProviderOf(entry);
+  }
+  return entry.canonicalProvider
+    ?? (entry.routeDecision?.routeKind !== "combo" ? entry.routeDecision?.selected.provider : undefined)
+    ?? entry.provider;
 }
 
 function dedupeCandidates(raw: string[]): string[] {
@@ -154,7 +179,13 @@ export function catalogLimitCandidates(
         )
         : []),
     ]
-    : candidatesForRoute(canonicalProviderOf(entry), entry.model, entry.requestedAlias, entry.routeDecision);
+    : candidatesForRoute(
+      lookupProviderOf(entry),
+      entry.model,
+      entry.requestedAlias,
+      entry.routeDecision,
+      aliasEvidenceProviderOf(entry),
+    );
   return dedupeCandidates(raw);
 }
 

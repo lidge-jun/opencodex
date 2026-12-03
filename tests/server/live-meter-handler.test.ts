@@ -6,7 +6,9 @@ import { buildLiveMeter, catalogContextLimit, catalogLimitCandidates, handleLive
 import { isLiveRoutingRecentlyObserved, resetLiveRoutingObservedForTests } from "../../src/server/context-breakdown";
 import { isAllowedRequestOrigin } from "../../src/server/auth-cors";
 import { normalizeLogConversationId } from "../../src/server/request-log-conversation";
-import { clearRequestLogsForTests, getRequestLogEntries, type RequestLogEntry } from "../../src/server/request-log";
+import { clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage, type RequestLogEntry } from "../../src/server/request-log";
+import { normalizeUsageEntryForTest } from "../../src/usage/log";
+import { buildRouteDecisionTrace } from "../../src/routing/trace";
 import { getDefaultConfig, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -366,6 +368,71 @@ describe("catalog context limit", () => {
       contextLimit: limits,
     });
     expect(redirected.status === 200 && redirected.body.latest?.context.reason).toBe("limit_unknown");
+  });
+
+  test("restart-hydrated secondary Codex rows keep the trace provider for plain lookups but never for alias evidence", () => {
+    const model = "gpt-daybreak-blue-latest";
+    const qualified = `openai/${model}`;
+    // Hydrate through the real usage-ledger projection: canonicalProvider is not persisted, provider keeps the account label.
+    const hydrate = (requestedAlias?: string): RequestLogEntry => requestLogEntryFromPersistedUsage(normalizeUsageEntryForTest({
+      requestId: `restart-${requestedAlias ? "alias" : "plain"}`,
+      timestamp: 1,
+      provider: "openai-work",
+      canonicalProvider: "openai",
+      model,
+      ...(requestedAlias ? { requestedAlias } : {}),
+      status: 200,
+      durationMs: 1,
+      usageStatus: "reported",
+      usage: { inputTokens: 100, outputTokens: 1 },
+      routeDecision: buildRouteDecisionTrace(requestedAlias
+        ? {
+          requestedModel: requestedAlias,
+          routeKind: "explicit-provider",
+          selected: { provider: "openai", model, reason: "explicit-provider-namespace" },
+        }
+        : {
+          requestedModel: model,
+          routeKind: "default-provider",
+          selected: { provider: "openai", model, reason: "default-provider" },
+        }),
+    } as never));
+
+    // S4: plain restart row -> lookup provider falls back to the trace (openai), bare catalog window resolves.
+    const plain = hydrate();
+    expect(plain.provider).toBe("openai-work");
+    expect(plain.canonicalProvider).toBeUndefined();
+    expect(catalogLimitCandidates(plain)).toEqual([model]);
+    const plainMeter = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [plain],
+      contextLimit: (m: string) => (m === model ? 922_000 : null),
+    });
+    expect(plainMeter.status === 200 && plainMeter.body.latest?.context.limitTokens).toBe(922_000);
+
+    // S6: restart row routed by an explicit openai/<model> selector. The ledger drops requestedAlias too, but the
+    // trace still says a provider namespace chose the route, so the trace provider cannot stand in for openai-work.
+    const aliased = hydrate(qualified);
+    expect(aliased.provider).toBe("openai-work");
+    expect(aliased.canonicalProvider).toBeUndefined();
+    expect(aliased.requestedAlias).toBeUndefined();
+    expect(aliased.routeDecision?.selected.reason).toBe("explicit-provider-namespace");
+    // Same row before restart, logged without canonicalProvider but still carrying its alias.
+    const aliasedLive: RequestLogEntry = { ...aliased, requestedAlias: qualified };
+    for (const entry of [aliased, aliasedLive]) {
+      expect(catalogLimitCandidates(entry)).toEqual([`openai-work/${model}`]);
+      const qualifiedOnly = buildLiveMeter(new URLSearchParams(), {
+        entries: () => [entry],
+        contextLimit: (m: string) => (m === qualified ? 922_000 : null),
+      });
+      expect(qualifiedOnly.status === 200 && qualifiedOnly.body.latest?.context.reason).toBe("limit_unknown");
+      // Known limitation until canonicalProvider is persisted: without it the row is indistinguishable from a relay
+      // row whose trace claims openai, so even a bare catalog window stays unknown for alias-routed rows.
+      const withBare = buildLiveMeter(new URLSearchParams(), {
+        entries: () => [entry],
+        contextLimit: (m: string) => (m === model || m === qualified ? 922_000 : null),
+      });
+      expect(withBare.status === 200 && withBare.body.latest?.context.reason).toBe("limit_unknown");
+    }
   });
 });
 
