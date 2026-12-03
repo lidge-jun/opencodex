@@ -49,6 +49,16 @@ describe("backfillBareToolCallTurnReasoning (#7298)", () => {
     expect(backfillBareToolCallTurnReasoning([custom, customOutput])).toEqual([PLACEHOLDER, custom, customOutput]);
   });
 
+  test("shell, computer and patch calls count as tool calls; a hosted search does not", () => {
+    for (const type of ["shell_call", "computer_call", "apply_patch_call"]) {
+      const item: Item = { type, call_id: "c1" };
+      const done: Item = { type: type + "_output", call_id: "c1", output: "ok" };
+      expect(backfillBareToolCallTurnReasoning([item, done])).toEqual([PLACEHOLDER, item, done]);
+    }
+    const search: Item = { type: "web_search_call", id: "ws", status: "completed", action: { type: "search", query: "q" } };
+    expect(backfillBareToolCallTurnReasoning([search])).toEqual([search]);
+  });
+
   test("the sanitizer applies it only for plaintext-required destinations", () => {
     const body = { model: "m", input: [user("go"), call("a"), output("a")] };
     expect(sanitizeReasoningInputContent(body, { preserveRawReasoningContent: true })).toBe(body);

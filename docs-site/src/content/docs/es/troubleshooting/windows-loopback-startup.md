@@ -29,3 +29,9 @@ Usa `ocx service status` y `ocx status` para comprobar el servicio registrado y
 el proxy. Si persiste el conflicto, comprueba qué proceso controla el puerto
 indicado y vuelve a intentarlo cuando se haya detenido o recuperado. Conserva
 el registro del PID y el diario de recuperación para la próxima comprobación.
+
+Si el error incluye `pid-probe-failed`, Windows puede haber reutilizado el
+PID registrado para un proceso que OpenCodex no puede consultar. Un puerto
+cerrado no demuestra la identidad del proceso. No termines un proceso solo
+por el PID registrado, especialmente si Windows lo identifica como un
+proceso del sistema.
