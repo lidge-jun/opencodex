@@ -372,12 +372,9 @@ function transientDetourAccount(
   // Preview must name the same account resolve would, including before any detour has been
   // recorded -- but without advancing the round-robin ring, which is the one side effect in
   // the selection path.
-  // A refusal-driven detour excludes failed candidates before strategy and priority selection.
-  const refusedDetour = entry.transientDetourAccountId;
-  const skipFailoverReadyCandidates = refusedDetour !== undefined && selectionOptions?.observedDeniedModelAccountIds?.has(refusedDetour) === true;
   return mode === "peek"
-    ? peekAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates)
-    : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+    ? peekAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions)
+    : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions);
 }
 
 /**

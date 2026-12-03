@@ -229,6 +229,9 @@ export function getEligiblePoolAccounts(
   candidateOptions?: { includedOnly?: boolean; accept?: (accountId: string) => boolean },
 ): readonly string[] {
   const excludedPlans = excludedCodexPoolPlanKeys(config);
+  // Exact-refusal routing must exclude failed alternatives before strategy and priority selection.
+  const excludeFailedCandidates = skipFailoverReadyCandidates
+    || (selectionOptions?.observedDeniedModelAccountIds?.size ?? 0) > 0;
   const ids = (config.codexAccounts ?? [])
     .filter(account => isSelectableCodexPoolAccount(account)
       && account.id !== excludeId
@@ -236,7 +239,7 @@ export function getEligiblePoolAccounts(
       && !isCodexAccountPlanExcluded(config, account.id, excludedPlans)
       && !isCodexAccountHeldAtUsageLimit(config, account.id, now, selectionOptions)
       && !isAccountNeedsReauth(account.id)
-      && (!skipFailoverReadyCandidates || !shouldFailover(config, account.id, now)))
+      && (!excludeFailedCandidates || !shouldFailover(config, account.id, now)))
     .filter(account => getCodexQuotaHealthSnapshot(account.id, quotaScope, now) === null)
     .filter(account => !isCodexAccountSoftAvoided(account.id, now))
     .filter(account => !failureWindowSteersNewThreads(config, account.id, now))
@@ -260,7 +263,7 @@ export function getEligiblePoolAccounts(
     && !isCodexQuotaAvoided(MAIN_CODEX_ACCOUNT_ID, quotaScope, now)
     && !isCodexPoolRefreshCooling(MAIN_CODEX_ACCOUNT_ID, now)
     && !isCodexAccountHeldAtUsageLimit(config, MAIN_CODEX_ACCOUNT_ID, now, selectionOptions)
-    && (!skipFailoverReadyCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
+    && (!excludeFailedCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
     && isCodexAccountUsable(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions)
   ) {
     ids.unshift(MAIN_CODEX_ACCOUNT_ID);
@@ -734,11 +737,10 @@ export function pickLowestUsageCodexAccount(
   now = Date.now(),
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
-  skipFailoverReadyCandidates = false,
 ): string | null {
   return pickLowestUsageAmong(
     config,
-    getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates),
+    getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions),
     selectionOptions,
     now,
   );
@@ -755,7 +757,6 @@ export function pickAlternateCodexAccount(
   now = Date.now(),
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
-  skipFailoverReadyCandidates = false,
 ): string | null {
   const strategy = accountPoolStrategyForScope(config, quotaScope);
   // The exclusion is passed into eligibility rather than post-filtered off its
@@ -763,18 +764,18 @@ export function pickAlternateCodexAccount(
   // tier, the tier walk must be free to descend instead of selecting that tier
   // and then handing back an empty list.
   if (strategy === "round-robin" || strategy === "reset-near-weighted") {
-    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions);
     const weightOf = strategy === "reset-near-weighted" ? codexResetNearWeightOf(eligible, now) : undefined;
     return pickRoundRobinAccount(codexPoolKeyForScope(quotaScope), eligible, stickyLimitForConfig(config), weightOf);
   }
   if (strategy === "fill-first") {
-    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions);
     return pickNextFillFirstCodexAccount(config, excludeId, eligible, now, selectionOptions);
   }
   if (strategy === "reset-first") {
-    return pickResetFirstCodexAccount(config, getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates), now, selectionOptions);
+    return pickResetFirstCodexAccount(config, getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions), now, selectionOptions);
   }
-  return pickLowestUsageCodexAccount(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+  return pickLowestUsageCodexAccount(config, excludeId, now, quotaScope, selectionOptions);
 }
 
 /**
@@ -795,15 +796,14 @@ export function peekAlternateCodexAccount(
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
-  skipFailoverReadyCandidates = false,
 ): string | null {
   const strategy = accountPoolStrategyForScope(config, quotaScope);
   if (strategy === "round-robin" || strategy === "reset-near-weighted") {
-    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+    const eligible = getEligiblePoolAccounts(config, excludeId, now, quotaScope, selectionOptions);
     const weightOf = strategy === "reset-near-weighted" ? codexResetNearWeightOf(eligible, now) : undefined;
     return peekRoundRobinAccount(codexPoolKeyForScope(quotaScope), eligible, stickyLimitForConfig(config), weightOf);
   }
-  return pickAlternateCodexAccount(config, excludeId, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+  return pickAlternateCodexAccount(config, excludeId, now, quotaScope, selectionOptions);
 }
 
 export function isUnknownUsage(usage: number): boolean {
@@ -838,7 +838,6 @@ export function preferModelEntitledAccount(
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
-  skipFailoverReadyCandidates = false,
 ): string {
   const ranks = selectionOptions?.daybreakAccountRanks;
   if (ranks && pinnedCodexAccountId(config) !== active) {
@@ -852,7 +851,7 @@ export function preferModelEntitledAccount(
   if (pinnedCodexAccountId(config) === active) return active;
   // The eligible list restores denied members when filtering would empty it, so re-filter here:
   // moving from one denied account to another buys nothing and costs the warm prefix.
-  const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions, skipFailoverReadyCandidates);
+  const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions);
   let entitled = candidates.filter(id => !denied.has(id));
   // Roster absence is weaker than an exact refusal. If every candidate has some negative
   // evidence, still try an otherwise eligible account that has not itself refused.
@@ -872,7 +871,7 @@ export function modelRefusalAffinityReplacement(
 ): string | null {
   if (!selectionOptions?.observedDeniedModelAccountIds?.has(accountId)
     || selectionOptions.retainAccountForUploadedFiles === true) return null;
-  const replacement = preferModelEntitledAccount(config, accountId, now, quotaScope, selectionOptions, true);
+  const replacement = preferModelEntitledAccount(config, accountId, now, quotaScope, selectionOptions);
   return replacement === accountId ? null : replacement;
 }
 
