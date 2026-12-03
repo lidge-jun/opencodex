@@ -79,6 +79,7 @@ test("ordinary noncanonical Responses destinations keep a replayed web_search_ca
       page_age: "1070 days ago",
     }],
   };
+  const { results: _results, ...cellAsCodexStoresIt } = { ...cell, id: "ws_srvtoolu_01Hnten9k4YHeTmniygHFgMe" };
   const sent = sentBody(ORDINARY_NONCANONICAL_KEY, {
     model: "claude-opus-5-5",
     store: false,
@@ -88,6 +89,7 @@ test("ordinary noncanonical Responses destinations keep a replayed web_search_ca
       cell,
       { id: "msg_assistant_1", type: "message", role: "assistant", content: [{ type: "output_text", text: "DONE" }] },
       { id: "fc_not_a_search_id", type: "web_search_call", status: "completed", action: { type: "search", query: "q", queries: ["q"] } },
+      cellAsCodexStoresIt,
     ],
   });
   const items = sent.input as Record<string, unknown>[];
@@ -95,6 +97,7 @@ test("ordinary noncanonical Responses destinations keep a replayed web_search_ca
   expect(items[0]).not.toHaveProperty("id");
   expect(items[2]).not.toHaveProperty("id");
   expect(items[3]).not.toHaveProperty("id");
+  expect(items[4]).toEqual(cellAsCodexStoresIt);
 });
 
 test("opted-in provider preserves input IDs when store: false for launcher session replay (#6220)", () => {
