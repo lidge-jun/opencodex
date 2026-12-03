@@ -984,7 +984,8 @@ export function resolveCodexAccountForThreadDetailed(
     ) {
       const modelReplacement = modelRefusalAffinityReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
       if (modelReplacement) {
-        bindThreadAffinity(threadId, modelReplacement, now, quotaScope);
+        if (modelScopedSelection) bindModelDetourAffinity(threadId, modelReplacement, now, modelId, quotaScope);
+        else bindThreadAffinity(threadId, modelReplacement, now, quotaScope);
         return { status: "selected", accountId: modelReplacement, affinity: { move: "rebound", reason: "model_lane" } };
       }
       entry.lastUsedAt = now;
@@ -1004,10 +1005,7 @@ export function resolveCodexAccountForThreadDetailed(
       }
       return { status: "selected", accountId: entry.accountId, affinity: { move: "reused", reason: "healthy" } };
     }
-    // Transient trouble on the bound account is a reason to send elsewhere, not a reason to
-    // give up the conversation. Detour this request and KEEP the binding, so recovery is free
-    // instead of costing another cold prefix (#4546). Bounded: once the hold outlives what a
-    // transient failure can explain, fall through and release it like any other dead account.
+    // Keep the conversation binding through a bounded transient hold; expiry allows replacement.
     if (
       !isTransientHoldExpired(entry, now)
       && isTransientOnlyAffinityBlock(config, entry, now, quotaScope, selectionOptions)
@@ -1024,15 +1022,26 @@ export function resolveCodexAccountForThreadDetailed(
     // A model-only exclusion does not invalidate the shared task binding. Health,
     // generation, pause, cooldown, and failure evidence still retire it normally.
     if (!modelScopedSelection || !healthyForSharedAffinity) {
-      // A hold that outlived its window is not the same as a conversation with nowhere to go.
-      // If the account that has actually been serving this thread is still healthy, promote it
-      // instead of deleting the entry and re-picking cold: releasing here threw away the one
-      // piece of evidence the request had -- that B works -- and handed the thread back to a
-      // fresh strategy choice, which is the cold-prefix cost #4546 is about. A timer expiring
-      // restores the right to re-decide; it is not itself a recovery.
-      const expiredDetour = isTransientHoldExpired(entry, now) && generationLive && !quotaRefused
-        ? healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions) : null;
-      if (expiredDetour !== null) {
+      // After hold expiry, retain a healthy serving account to avoid a needless cold re-pick.
+      // Exact model refusals still require a scope-preserving replacement before promotion.
+      const expiredDetour = entry.transientDetourAccountId;
+      if (
+        isTransientHoldExpired(entry, now)
+        && generationLive
+        && !quotaRefused
+        && expiredDetour !== undefined
+        && expiredDetour !== entry.accountId
+        && isCodexAccountSelectable(config, expiredDetour, now, quotaScope, selectionOptions)
+        && !hasUnrecoveredCodexQuotaRefusal(expiredDetour, quotaScope)
+        && !shouldFailover(config, expiredDetour, now)
+        && !isCodexAccountSoftAvoided(expiredDetour, now)
+      ) {
+        const modelReplacement = modelRefusalAffinityReplacement(config, expiredDetour, now, quotaScope, selectionOptions);
+        if (modelReplacement) {
+          if (modelScopedSelection) bindModelDetourAffinity(threadId, modelReplacement, now, modelId, quotaScope);
+          else bindThreadAffinity(threadId, modelReplacement, now, quotaScope);
+          return { status: "selected", accountId: modelReplacement, affinity: { move: "rebound", reason: "model_lane" } };
+        }
         const accountId = pickIncludedUsageReplacement(config, expiredDetour, now, quotaScope, selectionOptions) ?? expiredDetour;
         if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(accountId, selectionOptions)) {
           promoteActiveCodexAccount(config, accountId);

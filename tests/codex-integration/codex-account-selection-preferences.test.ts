@@ -608,6 +608,52 @@ describe("automatic pool all-account refusal acceptance", () => {
     expect(getModelDetourAffinity(thread, model)?.accountId).toBe(expected);
   });
 
+  test("a first model-scoped refusal replacement preserves ordinary affinity", () => {
+    const config = makeConfig();
+    const now = Date.now();
+    const thread = "fixture-first-refusal-model-lane";
+    const model = "gpt-6.2-sol";
+    updateAccountQuota("a", 10); updateAccountQuota("b", 20);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    const options = { modelEligibleAccountIds: new Set(["a", "b"]),
+      deniedModelAccountIds: new Set(["a"]), observedDeniedModelAccountIds: new Set(["a"]) };
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, model)).toBe("b");
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, model).accountId).toBe("b");
+    expect(getThreadAffinity(thread)?.accountId).toBe("a");
+    expect(getModelDetourAffinity(thread, model)?.accountId).toBe("b");
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+  });
+
+  test.each([false, true].flatMap(modelScoped =>
+    ["normal", "pinned", "uploads", "all-refused"].map(mode => ({ modelScoped, mode }))))(
+    "expired refused detour handles scope and controls (%j)", ({ modelScoped, mode }) => {
+      const config = makeConfig();
+      config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+      saveTestCredential("c");
+      const now = Date.now();
+      const thread = "fixture-expired-refused-detour";
+      const model = "gpt-6.2-sol";
+      updateAccountQuota("a", 10); updateAccountQuota("b", 20); updateAccountQuota("c", 30);
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+      setAccountHealth("a", { consecutiveFailures: 3, lastFailureAt: now, softAvoidUntil: now + 1_000 });
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("b");
+      const late = now + 11 * 60_000;
+      setAccountHealth("a", { consecutiveFailures: 3, lastFailureAt: late, softAvoidUntil: late + 1_000 });
+      if (mode === "pinned") config.activeCodexAccountPinned = "b";
+      const refused = new Set(mode === "all-refused" ? ["b", "c"] : ["b"]);
+      const options = { modelEligibleAccountIds: modelScoped ? new Set(["a", "b", "c"]) : undefined,
+        deniedModelAccountIds: refused, observedDeniedModelAccountIds: refused,
+        retainAccountForUploadedFiles: mode === "uploads" };
+      const expected = mode === "normal" ? "c" : "b";
+      if (mode === "normal") expect(previewCodexAccountForRequest(thread, config, late, undefined, options, model)).toBe("c");
+      expect(resolveCodexAccountForThreadDetailed(thread, config, late, undefined, options, model).accountId).toBe(expected);
+      if (mode === "normal" && modelScoped) {
+        expect(getThreadAffinity(thread)?.accountId).toBe("a");
+        expect(getModelDetourAffinity(thread, model)?.accountId).toBe("c");
+      }
+    },
+  );
+
   test("a continuing Responses conversation leaves a refused account for a usable sibling", async () => {
     const release = acquireOwnedSpendHome();
     const harness = installHarness();
