@@ -9,6 +9,11 @@ import { normalizeLogConversationId } from "../../src/server/request-log-convers
 import { clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage, type RequestLogEntry } from "../../src/server/request-log";
 import { normalizeUsageEntryForTest } from "../../src/usage/log";
 import { buildRouteDecisionTrace } from "../../src/routing/trace";
+import { routeModel } from "../../src/router";
+import { formatAnthropicProviderForLog } from "../../src/oauth/anthropic-routing";
+import { applyFinalRouteRequestNormalization } from "../../src/server/responses/core-normalize";
+import { parseRequest } from "../../src/responses/parser";
+import { addFinalRequestLog } from "../../src/server/request-log";
 import { getDefaultConfig, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -648,6 +653,52 @@ describe("catalog context limit", () => {
     const relayRestart = hydrate({ ...mainRow, provider: "relay", accountLogLabel: undefined });
     expect(catalogLimitCandidates(relayRestart)).toEqual([`relay/${model}`]);
     expect(windowOf(relayRestart, { [qualified]: 922_000, [model]: 922_000 })).toBe("limit_unknown");
+  });
+
+  test("Anthropic pool account rows keep their anthropic window across restart on policy, namespace and alias routes", async () => {
+    const model = "claude-review-model";
+    const alias = "review-anthropic-shortcut";
+    const qualified = `anthropic/${model}`;
+    const config = {
+      port: 0, defaultProvider: "anthropic",
+      providers: { anthropic: { adapter: "anthropic", authMode: "oauth", baseUrl: "https://api.anthropic.com", models: [model], modelAliases: { [model]: alias } } },
+      routingProfiles: { daily: { candidates: [{ provider: "anthropic", model }] } },
+    } as never;
+    const windowOf = (entry: RequestLogEntry, catalog: Record<string, number>) => {
+      const meter = buildLiveMeter(new URLSearchParams(), { entries: () => [entry], contextLimit: (m: string) => catalog[m] ?? null });
+      const context = meter.status === 200 ? meter.body.latest?.context : undefined;
+      return context?.limitTokens ?? context?.reason;
+    };
+    // Real projection: route, final normalization, the pool account provider name written at the
+    // request-transport seam, the final log row, then the usage-ledger round trip a restart replays.
+    const project = async (selector: string) => {
+      const route = routeModel(config, selector);
+      const body = { model: selector, input: "hello", stream: false };
+      const req = new Request("http://localhost/v1/responses", { method: "POST", body: JSON.stringify(body) });
+      const context: Record<string, unknown> = { requestedModel: selector, usage: { inputTokens: 100, outputTokens: 1 } };
+      await applyFinalRouteRequestNormalization({ parsed: parseRequest(body as never), route, config, req, logCtx: context as never, inboundWire: "responses" } as never);
+      context.provider = formatAnthropicProviderForLog(route.providerName, "review-fixture-account", config);
+      let live: RequestLogEntry | undefined;
+      addFinalRequestLog(`anthropic-pool-${selector}`, 1, context as never, 200, undefined, (entry: unknown) => { live = entry as RequestLogEntry; });
+      const hydrated = requestLogEntryFromPersistedUsage(normalizeUsageEntryForTest(live as never));
+      expect(hydrated.canonicalProvider).toBeUndefined();
+      expect(hydrated.accountTag).toMatch(/^p[0-9a-f]{6}$/);
+      expect(hydrated.provider).toBe(`anthropic-${hydrated.accountTag}`);
+      return [live!, hydrated] as const;
+    };
+    for (const selector of ["policy/daily", qualified, alias]) {
+      for (const entry of await project(selector)) {
+        expect(windowOf(entry, { [qualified]: 128_000 })).toBe(128_000);
+      }
+    }
+
+    // Only whitelisted pool bases fold: the same tag on any other provider name keeps that name.
+    const { routeDecision: _trace, ...plain } = (await project(qualified))[1];
+    for (const provider of ["relay-p2fdd0e", "anthropic-work-p2fdd0e"]) {
+      const other = { ...plain, provider, accountTag: "p2fdd0e" } as RequestLogEntry;
+      expect(catalogLimitCandidates(other)).toEqual([`${provider}/${model}`]);
+      expect(windowOf(other, { [qualified]: 128_000, [model]: 128_000 })).toBe("limit_unknown");
+    }
   });
 });
 

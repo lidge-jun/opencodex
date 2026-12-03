@@ -9,6 +9,7 @@
  */
 import { CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { readCatalog, readCodexCatalogPath } from "../codex/catalog";
+import { ANTHROPIC_INSTANCE_IDS } from "../providers/anthropic-instance-id";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { routedSlug } from "../providers/slug-codec";
 import { liveMeterFromEntry, selectLiveMeterEntries, type LiveMeter, type MeterClientFamily } from "../usage/live-meter";
@@ -124,20 +125,36 @@ function candidatesForRoute(
 }
 
 /**
- * Canonical provider the row itself proves, without the route trace. `canonicalProvider` is not
- * persisted by the usage ledger, so a restart-hydrated secondary Codex account is recognised from
- * its own fields instead: it was logged as exactly `openai-<label>` (`formatCodexProviderForLog`)
- * together with `accountLogLabel` = that same label (`codexAuthContextLogLabel`), and only Codex
- * pool accounts carry `p<hex6>` labels; other OAuth and API-key accounts are `o…` / `k…`. Any other
- * provider name is never folded, even when it ends in a matching label.
+ * Native pool providers that log an account as exactly `<base>-<label>`, each with the persisted
+ * row field that carries that same `p<hex6>` label. Closed list: any other base is never folded.
+ *
+ * - `openai`: `formatCodexProviderForLog` (src/codex/routing.ts) writes `openai-<label>` and
+ *   `codexAuthContextLogLabel` (src/codex/account-label.ts) writes the same label to
+ *   `accountLogLabel`; only Codex pool accounts carry `p<hex6>`, other OAuth / API-key accounts
+ *   carry `o…` / `k…`.
+ * - `anthropic` / `anthropic2`: `formatAnthropicProviderForLog` (src/oauth/anthropic-routing.ts,
+ *   called from src/server/responses/request-transport.ts) writes `<instance>-<label>`; the row
+ *   keeps that label as `accountTag` (`anthropicAccountTagField`, src/providers/label.ts), and
+ *   `stampOAuthAccountLabel` never writes an `accountLogLabel` for these instances.
  */
-function provenProviderOf(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "accountLogLabel">,
-): string | undefined {
+const POOL_ACCOUNT_BASES: ReadonlyArray<readonly [base: string, label: "accountLogLabel" | "accountTag"]> = [
+  [OPENAI_CODEX_PROVIDER_ID, "accountLogLabel"],
+  ...ANTHROPIC_INSTANCE_IDS.map(instance => [instance, "accountTag"] as const),
+];
+
+type ProvenProviderFields = "provider" | "canonicalProvider" | "accountLogLabel" | "accountTag";
+
+/**
+ * Canonical provider the row itself proves, without the route trace. `canonicalProvider` is not
+ * persisted by the usage ledger, so a restart-hydrated pool-account row is recognised from its own
+ * fields instead: its provider is exactly `<base>-<label>` for a base in `POOL_ACCOUNT_BASES`,
+ * with that base's label field holding the same `p<hex6>` label.
+ */
+function provenProviderOf(entry: Pick<RequestLogEntry, ProvenProviderFields>): string | undefined {
   if (entry.canonicalProvider) return entry.canonicalProvider;
-  const label = entry.accountLogLabel;
-  if (label && CODEX_ACCOUNT_LOG_LABEL_RE.test(label) && entry.provider === `${OPENAI_CODEX_PROVIDER_ID}-${label}`) {
-    return OPENAI_CODEX_PROVIDER_ID;
+  for (const [base, field] of POOL_ACCOUNT_BASES) {
+    const label = entry[field];
+    if (label && CODEX_ACCOUNT_LOG_LABEL_RE.test(label) && entry.provider === `${base}-${label}`) return base;
   }
   return undefined;
 }
@@ -149,7 +166,7 @@ function provenProviderOf(
  * still goes through the same trace verification as a live alias.
  */
 function aliasToVerifyOf(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "accountLogLabel" | "model" | "requestedAlias" | "requestedModel">,
+  entry: Pick<RequestLogEntry, ProvenProviderFields | "model" | "requestedAlias" | "requestedModel">,
 ): string | undefined {
   if (entry.requestedAlias) return entry.requestedAlias;
   const provider = aliasEvidenceProviderOf(entry);
@@ -163,7 +180,7 @@ function aliasToVerifyOf(
  * the trace is the claim being verified, so it cannot vouch for itself.
  */
 function aliasEvidenceProviderOf(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "accountLogLabel">,
+  entry: Pick<RequestLogEntry, ProvenProviderFields>,
 ): string | undefined {
   return provenProviderOf(entry) ?? entry.provider;
 }
@@ -184,7 +201,7 @@ const SERVING_TRACE_KINDS = new Set(["native", "default-provider", "explicit-pro
  * - Combo and trace-less rows use the row's provider.
  */
 function lookupProviderOf(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "requestedAlias" | "routeDecision" | "accountLogLabel">,
+  entry: Pick<RequestLogEntry, ProvenProviderFields | "requestedAlias" | "routeDecision">,
 ): string | undefined {
   const proven = provenProviderOf(entry);
   if (proven) return proven;
@@ -211,7 +228,7 @@ function dedupeCandidates(raw: string[]): string[] {
 export function catalogLimitCandidates(
   entry: Pick<
     RequestLogEntry,
-    "provider" | "canonicalProvider" | "model" | "requestedAlias" | "requestedModel" | "routeDecision" | "attempts" | "accountLogLabel"
+    ProvenProviderFields | "model" | "requestedAlias" | "requestedModel" | "routeDecision" | "attempts"
   >,
 ): string[] {
   const lastAttempt = entry.attempts?.at(-1);
