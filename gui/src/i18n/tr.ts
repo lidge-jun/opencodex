@@ -2133,7 +2133,7 @@ export const tr: Record<TKey, string> = {
   "pws.xaiChatOptInMixed": "Yalnızca bir model Chat kullanıyor.",
   "pws.subscriptionRetries": "Çıktıdan önce aynı modelle yeniden deneme sayısı",
   "pws.subscriptionRetriesDefault": "Varsayılan (ana hesapta yeniden deneme kapalı)",
-  "pws.subscriptionRetryHold": "Pre-output refusal hold (ms)",
+  "pws.subscriptionRetryHold": "Çıktı öncesi ret bekleme süresi (ms)",
   "pws.cursorTransport": "Cursor aktarımı",
   "pws.cursorTransportHttp2": "HTTP/2 (varsayılan)",
   "pws.cursorTransportHttp1": "HTTP/1.1 (proxy uyumluluğu)",

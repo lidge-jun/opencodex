@@ -2131,7 +2131,7 @@ export const pt: Record<TKey, string> = {
   "pws.xaiChatOptInMixed": "Apenas um modelo usa Chat.",
   "pws.subscriptionRetries": "Repetições com o mesmo modelo antes da saída",
   "pws.subscriptionRetriesDefault": "Padrão (sem novas tentativas na conta principal)",
-  "pws.subscriptionRetryHold": "Pre-output refusal hold (ms)",
+  "pws.subscriptionRetryHold": "Espera da recusa antes da saída (ms)",
   "pws.cursorTransport": "Transporte do Cursor",
   "pws.cursorTransportHttp2": "HTTP/2 (padrão)",
   "pws.cursorTransportHttp1": "HTTP/1.1 (compatibilidade com proxy)",
