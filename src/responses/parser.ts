@@ -254,6 +254,32 @@ function shellCallOutputContent(output: string | unknown[] | undefined): string 
   return structured ? chunks.join("\n") : outputToToolResultContent(output);
 }
 
+/**
+ * Lower shell replay output to assistant-valid text parts when folding into an open tool
+ * batch; assistant messages accept text, thinking, and tool calls, never media parts.
+ */
+function assistantReplayTextParts(content: string | OcxContentPart[]): OcxTextContent[] {
+  if (typeof content === "string") return content.length > 0 ? [{ type: "text", text: content }] : [];
+  return content.map((part): OcxTextContent => {
+    switch (part.type) {
+      case "text":
+        return part;
+      case "audio":
+        return { type: "text", text: part.text };
+      case "image":
+        return { type: "text", text: "[image]" };
+      case "video":
+        return { type: "text", text: "[video]" };
+      case "document":
+        return { type: "text", text: part.filename ? `[document: ${part.filename}]` : "[document]" };
+      default: {
+        const exhaustive: never = part;
+        return exhaustive;
+      }
+    }
+  });
+}
+
 type ShellReplay = "function" | "custom" | "text";
 
 function namedShellKind(tool: unknown): Exclude<ShellReplay, "text"> | undefined {
@@ -763,8 +789,7 @@ export function parseRequest(
           pendingReasoning.length = 0;
           const content = shellCallOutputContent((item as { output?: string | unknown[] }).output);
           if (content.length > 0 && hasOpenToolBatch(messages)) {
-            if (typeof content === "string") assistantHolderWithReasoning().content.push({ type: "text", text: content });
-            else assistantHolderWithReasoning().content.push(...content);
+            assistantHolderWithReasoning().content.push(...assistantReplayTextParts(content));
           } else if (content.length > 0) {
             messages.push({ role: "user", content, timestamp: now });
           }

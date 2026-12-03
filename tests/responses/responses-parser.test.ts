@@ -1017,6 +1017,30 @@ describe("codex-rs compat surface (260707)", () => {
     expect(parsed.context.messages[1]?.content).toBe("file");
   });
 
+  test("hosted shell output with mixed text and media lowers to assistant text parts inside an open tool batch", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "function_call", call_id: "c1", name: "read", arguments: "{}" },
+      { type: "shell_call", call_id: "s1", action: { commands: ["inspect"] } },
+      { type: "shell_call_output", call_id: "s1", output: [
+        { type: "input_text", text: "frame:" },
+        { type: "input_image", image_url: "data:image/png;base64,AAAA" },
+        { type: "input_audio", audio_url: "data:audio/wav;base64,YWJj" },
+      ] },
+      { type: "function_call_output", call_id: "c1", output: "file" },
+    ]});
+    expect(parsed.context.messages.map(message => message.role)).toEqual(["assistant", "toolResult"]);
+    const assistant = parsed.context.messages[0];
+    expect(assistant?.content).toEqual([
+      expect.objectContaining({ type: "toolCall", id: "c1", name: "read" }),
+      { type: "text", text: "inspect" },
+      { type: "text", text: "frame:" },
+      { type: "text", text: "[image]" },
+      { type: "text", text: "[audio: wav]" },
+    ]);
+    expect(parsed.context.messages[1]?.toolCallId).toBe("c1");
+    expect(parsed.context.messages[1]?.content).toBe("file");
+  });
+
   test("web_search_call replay stays out of assistant-visible history text", () => {
     const parsed = parseRequest({ ...base, input: [
       { type: "web_search_call", status: "completed", action: { type: "search", query: "bun 1.3 release" } },
