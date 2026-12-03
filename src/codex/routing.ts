@@ -119,6 +119,7 @@ import {
   pickResetFirstCodexAccount,
   pickUnboundStrategyAccount,
   preferModelEntitledAccount,
+  modelRefusalAffinityReplacement,
   sharedStateSelectionOptions,
   sharesActiveSelection,
   strategySelectionOptionsForModelDetour,
@@ -402,6 +403,9 @@ function lineageServingAccountId(
       && !hasUnrecoveredCodexQuotaRefusal(serving, quotaScope)
       && !shouldFailover(config, serving, now)
       && !isCodexAccountSoftAvoided(serving, now)
+      && (!selectionOptions?.observedDeniedModelAccountIds?.has(serving)
+        || selectionOptions.retainAccountForUploadedFiles === true
+        || config.activeCodexAccountPinned === serving)
     ? serving
     : null;
 }
@@ -573,6 +577,8 @@ function previewReusableAffinityAccount(
     }
     return null;
   }
+  const modelReplacement = modelRefusalAffinityReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+  if (modelReplacement) return modelReplacement;
   if (accountPoolStrategyForScope(config, quotaScope) === "reset-first") {
     return resetFirstAffinityReplacement(entry, config, now, quotaScope, selectionOptions) ?? entry.accountId;
   }
@@ -774,9 +780,8 @@ export function previewCodexAccountForRequest(
   );
   if (ordinaryPreview) return ordinaryPreview;
 
-  // A conversation carried across an in-process swap is still bound under the pre-#4546 raw
-  // parent key, and resolve adopts that binding rather than rebinding cold. Preview has to name
-  // the same account. Read-only, as everything here is: it neither adopts nor retires the entry.
+  // Preview the legacy parent binding that resolve adopts after an in-process swap (#4546).
+  // This read neither adopts nor retires it.
   if (threadId && !entry && lineage?.legacyConversationKey !== undefined) {
     const legacyPreview = previewReusableAffinityAccount(
       getThreadAffinity(lineage.legacyConversationKey, quotaScope),
@@ -843,8 +848,7 @@ export function previewCodexAccountForRequest(
     const best = pickLowestUsageCodexAccount(config, active, now, quotaScope, selectionOptions);
     if (best) active = best;
   }
-  // Same correction resolve applies, for the same reason: preview must name the account the
-  // request will actually use, or subagent fallback scores a model against the wrong one.
+  // Match final resolution so fallback evaluates the account that will serve this request.
   active = preferModelEntitledAccount(config, active, now, quotaScope, selectionOptions);
   if (!isCodexAccountUsable(config, active, selectionOptions)) {
     return hasConfiguredPoolAccount(config, active, selectionOptions) ? active : null;
@@ -982,22 +986,18 @@ export function resolveCodexAccountForThreadDetailed(
       // (soft-avoid covers the first-hit case; this catches post-avoid residual streaks).
       && !failoverReady
     ) {
+      const modelReplacement = modelRefusalAffinityReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+      if (modelReplacement) {
+        bindThreadAffinity(threadId, modelReplacement, now, quotaScope);
+        return { status: "selected", accountId: modelReplacement, affinity: { move: "rebound", reason: "model_lane" } };
+      }
       entry.lastUsedAt = now;
-      // Serving again ends any transient hold: the thread is home, so the detour it was
-      // parked on is no longer the answer to anything.
+      // Serving again ends the previous transient hold and detour.
       if (entry.transientHoldSince !== undefined) delete entry.transientHoldSince;
       if (entry.transientDetourAccountId !== undefined) delete entry.transientDetourAccountId;
-      // Periodic quota re-eval: a long-lived bound thread must still switch when
-      // it crosses its effective threshold, but only onto an account that has genuine
-      // quota headroom AND is strictly cooler — moving to a destination still over
-      // the threshold just trades the warmed prompt-cache prefix for an equally hot
-      // account, which is the #4546 ping-pong.
-      // Without this the reuse branch returns before applyQuotaAutoSwitch and the
-      // thread stays pinned for the full idle TTL (the WSL "never switches" report).
-      // Over-threshold pins re-eval immediately so a depleted primary does not keep
-      // serving for up to 60s after a secondary with quota is available (#584).
-      // Non-quota strategies (RR / fill-first) keep affinity for ongoing threads —
-      // rotation is new-session-only (affinity policy A).
+      // Quota re-evaluation moves a bound thread only to genuine, strictly cooler headroom.
+      // Over-threshold pins re-evaluate immediately (#584); other strategies remain sticky.
+      // This avoids cold-cache ping-pong between equally exhausted accounts (#4546).
       const cooler = reevaluateAffinityQuota(entry, config, now, quotaScope, selectionOptions);
       if (cooler) {
         if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(cooler, selectionOptions)) {

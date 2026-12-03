@@ -507,8 +507,8 @@ threshold remains disabled.
 Refusal detection accepts the HTTP `detail` envelope and the WebSocket refused-create projection's
 `error.message` envelope. Both require HTTP 400 and the complete model-specific refusal sentence;
 malformed or competing envelopes, unrelated errors and postcommit stream errors authorize no replay.
-The same evidence feeds the bounded alternate attempt and later automatic selection without changing
-a manual pin or threshold-zero quota policy.
+The same evidence feeds bounded retries and automatic selection, including bound-thread preview and
+selection. Eligible unrefused siblings replace refused accounts while pins, upload scope and threshold-zero quota policy remain authoritative.
 `codexScopedExhaustionCode` exposes its result only to the post-resolution rotation gate; a code by
 itself cannot bind a refusal to every credential in a heterogeneous pool.
 

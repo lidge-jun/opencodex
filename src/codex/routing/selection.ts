@@ -823,6 +823,20 @@ export function preferModelEntitledAccount(
   return pickLowestUsageAmong(config, entitled, selectionOptions, now) ?? active;
 }
 
+/** A confirmed model refusal can release affinity, subject to explicit pins and upload scope. */
+export function modelRefusalAffinityReplacement(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+): string | null {
+  if (!selectionOptions?.observedDeniedModelAccountIds?.has(accountId)
+    || selectionOptions.retainAccountForUploadedFiles === true) return null;
+  const replacement = preferModelEntitledAccount(config, accountId, now, quotaScope, selectionOptions);
+  return replacement === accountId ? null : replacement;
+}
+
 /**
  * Move an unbound request back up when a higher tier regains headroom — the
  * weekly-reset case. Returns null when nothing should change.
