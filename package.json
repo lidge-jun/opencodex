@@ -105,6 +105,7 @@
   "overrides": {
     "@hono/node-server": "2.1.11",
     "body-parser": "2.4.0",
+    "cross-spawn": "^7.1.2",
     "fast-uri": "^3.1.9",
     "hono": "4.13.23",
     "ip-address": "^10.7.4",
