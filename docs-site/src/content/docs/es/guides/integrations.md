@@ -746,7 +746,7 @@ La app de escritorio Antigravity de Google (2.15 y posteriores) y la CLI `agy` (
 funcionar a través del gateway de OpenCodex. Conéctalas desde el panel o desde una terminal:
 
 ```bash
-ocx connect antigravity --model <id>   # configura ambos archivos de la app de escritorio
+ocx connect antigravity --model <id>   # configure both desktop app settings files
 ocx connect agy                        # agy CLI: a marked shell function in your profiles
 ocx connect antigravity status         # or: ocx connect agy status
 ocx disconnect antigravity             # or: ocx disconnect agy
