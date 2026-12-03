@@ -122,11 +122,9 @@ function candidatesForRoute(
 }
 
 function canonicalProviderOf(
-  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "routeDecision">,
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider">,
 ): string | undefined {
-  return entry.canonicalProvider
-    ?? (entry.routeDecision?.routeKind !== "combo" ? entry.routeDecision?.selected.provider : undefined)
-    ?? entry.provider;
+  return entry.canonicalProvider ?? entry.provider;
 }
 
 function dedupeCandidates(raw: string[]): string[] {

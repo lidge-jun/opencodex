@@ -288,21 +288,68 @@ describe("catalog context limit", () => {
     });
     expect(mismatchedSlug.status === 200 && mismatchedSlug.body.latest?.context.reason).toBe("limit_unknown");
 
+    const mismatchedProviderEntry = row({
+      provider: "openai",
+      model: "gpt-daybreak-blue-latest",
+      requestedAlias: "openai/gpt-daybreak-blue-latest",
+      routeDecision: {
+        routeKind: "explicit-provider",
+        requestedModel: "openai/gpt-daybreak-blue-latest",
+        selected: { provider: "relay", model: "gpt-daybreak-blue-latest", reason: "explicit-provider-namespace" },
+        candidates: [],
+      },
+    });
+    expect(catalogLimitCandidates(mismatchedProviderEntry)).toEqual(["gpt-daybreak-blue-latest"]);
     const mismatchedProvider = buildLiveMeter(new URLSearchParams(), {
-      entries: () => [row({
-        provider: "openai",
-        model: "gpt-daybreak-blue-latest",
-        requestedAlias: "openai/gpt-daybreak-blue-latest",
-        routeDecision: {
-          routeKind: "explicit-provider",
-          requestedModel: "openai/gpt-daybreak-blue-latest",
-          selected: { provider: "relay", model: "gpt-daybreak-blue-latest", reason: "explicit-provider-namespace" },
-          candidates: [],
-        },
-      })],
+      entries: () => [mismatchedProviderEntry],
       contextLimit: limits,
     });
     expect(mismatchedProvider.status === 200 && mismatchedProvider.body.latest?.context.reason).toBe("limit_unknown");
+
+    const reverseMismatchedEntry = row({
+      provider: "relay",
+      model: "gpt-daybreak-blue-latest",
+      requestedAlias: "openai/gpt-daybreak-blue-latest",
+      routeDecision: {
+        routeKind: "explicit-provider",
+        requestedModel: "openai/gpt-daybreak-blue-latest",
+        selected: { provider: "openai", model: "gpt-daybreak-blue-latest", reason: "explicit-provider-namespace" },
+        candidates: [],
+      },
+    });
+    expect(catalogLimitCandidates(reverseMismatchedEntry)).toEqual(["relay/gpt-daybreak-blue-latest"]);
+    const reverseMismatchedQualified = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [reverseMismatchedEntry],
+      contextLimit: limits,
+    });
+    expect(reverseMismatchedQualified.status === 200 && reverseMismatchedQualified.body.latest?.context.reason).toBe("limit_unknown");
+    const reverseMismatchedBare = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [reverseMismatchedEntry],
+      contextLimit: (m: string) => ({ ...qualifiedCatalog, "gpt-daybreak-blue-latest": 922_000 }[m] ?? null),
+    });
+    expect(reverseMismatchedBare.status === 200 && reverseMismatchedBare.body.latest?.context.reason).toBe("limit_unknown");
+
+    const secondaryAccountConfirmed = row({
+      provider: "openai-work",
+      canonicalProvider: "openai",
+      model: "gpt-daybreak-blue-latest",
+      requestedAlias: "openai/gpt-daybreak-blue-latest",
+      routeDecision: {
+        routeKind: "explicit-provider",
+        requestedModel: "openai/gpt-daybreak-blue-latest",
+        selected: { provider: "openai", model: "gpt-daybreak-blue-latest", reason: "explicit-provider-namespace" },
+        candidates: [],
+      },
+    });
+    expect(catalogLimitCandidates(secondaryAccountConfirmed)).toEqual([
+      "gpt-daybreak-blue-latest",
+      "openai/gpt-daybreak-blue-latest",
+    ]);
+    const secondaryOk = buildLiveMeter(new URLSearchParams(), {
+      entries: () => [secondaryAccountConfirmed],
+      contextLimit: limits,
+    });
+    expect(secondaryOk.status === 200 && secondaryOk.body.latest?.context.limitTokens).toBe(922_000);
 
     const redirected = buildLiveMeter(new URLSearchParams(), {
       entries: () => [row({
