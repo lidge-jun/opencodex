@@ -200,7 +200,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     const traceKeys = (value: Record<string, unknown>) =>
       Object.keys(value).filter(key => /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(key)).slice(0, 40);
     const traceTypes = new Set(["response.created", "response.in_progress", "response.queued",
-      "response.heartbeat", "response.failed", "response.incomplete", "response.completed", "error"]);
+      "response.heartbeat", "response.metadata", "response.failed", "response.incomplete", "response.completed", "error"]);
     let refusalResponseId: string | null = null;
     let refusalStreamId: string | null = null;
     let refusalStreamSeen = false;
@@ -837,6 +837,10 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           event: traceTypes.has(type) ? type : "other",
           keys: traceKeys(p),
           snapshotKeys: record(p.response) ? traceKeys(p.response) : [],
+          metadataKeys: type === "response.metadata" && record(p.metadata) ? traceKeys(p.metadata) : [],
+          metadataKind: type === "response.metadata" && record(p.metadata)
+            ? (p.metadata.type === "safety_buffering" ? "safety_buffering"
+              : typeof p.metadata.type === "string" && /^[a-z][a-z0-9_]{0,40}$/.test(p.metadata.type) ? p.metadata.type : "unknown") : null,
           lane: p.stream_id !== undefined,
           empty: isEmptyCodexWsLifecycleEvent(p),
           unsafe: responsesFrameIsReplayUnsafe(p),
