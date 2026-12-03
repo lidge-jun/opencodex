@@ -628,8 +628,45 @@ test("TelemetryProfileCard clears cached status after connect or disconnect even
   await clickEl(connectHost.querySelector('input[name="acknowledgePublic"]')!);
   await clickEl(connectHost.querySelector('button[type="submit"]')!);
   expect(win.sessionStorage.getItem(`ocx.telemetry-profile.status.v1:${connectBase}`)).toBeNull();
+  expect(connectHost.textContent).toContain("@jun-dev");
+  expect(connectHost.textContent).toContain("Disconnect");
 
-  // Disconnect path: status & rank caches are cleared even if follow-up refresh 503s, while pending banner stays.
+  // Disconnect (deleted) path: live UI clears @jun-dev even if refresh 503s, and an in-flight rank fetch cannot re-cache.
+  await unmount();
+  clearClientResourceStoresForTests();
+  const deletedBase = "http://profile-disconnect-deleted";
+  let failRefreshAfterDelete = false;
+  let resolveLateRank!: (res: Response) => void;
+  globalThis.fetch = fullMockFetch({
+    onPath: (path, _url, init) => {
+      const method = init?.method ?? "GET";
+      if (path === "/api/telemetry/profile/rank") {
+        return new Promise<Response>(resolve => { resolveLateRank = resolve; });
+      }
+      if (path === "/api/telemetry/profile" && method === "DELETE") {
+        failRefreshAfterDelete = true;
+        return Response.json({ ok: true, status: "deleted", deleted: true });
+      }
+      if (path === "/api/telemetry/profile" && failRefreshAfterDelete) {
+        return new Response("down", { status: 503 });
+      }
+      return undefined;
+    },
+  });
+  const deletedHost = await mount(<TelemetryProfileCard apiBase={deletedBase} />);
+  await clickEl(buttonByText(deletedHost, "Disconnect"));
+  await clickEl(buttonByText(deletedHost, "Delete profile"));
+  expect(deletedHost.textContent).not.toContain("@jun-dev");
+  expect(buttonByText(deletedHost, "Connect")).toBeTruthy();
+  expect(win.sessionStorage.getItem(`ocx.telemetry-profile.status.v1:${deletedBase}`)).toBeNull();
+
+  await act(async () => {
+    resolveLateRank(Response.json(PROFILE_RANK));
+  });
+  await flush();
+  expect(win.sessionStorage.getItem(`ocx.telemetry-profile.rank.v1:${deletedBase}:jun-dev`)).toBeNull();
+
+  // Disconnect (deletion_pending) path: status & rank caches are cleared even if follow-up refresh 503s, while pending banner stays.
   await unmount();
   clearClientResourceStoresForTests();
   const disconnectBase = "http://profile-disconnect-invalidate";
@@ -702,4 +739,67 @@ test("page reload teardown (pagehide/beforeunload) preserves caches when in-flig
   expect(reloaded.textContent).toContain("Everything is running");
   expect(reloaded.textContent).toContain("3 of 3 done");
   expect(reloaded.textContent).toContain("All set. opencodex is ready to use.");
+});
+
+test("SetupHub cross-seed lets newer positive 7d usage override older all-time zero, while newer authoritative all-time zero wins", async () => {
+  const apiBase = "http://setup-usage-freshness";
+  const seed = (key: string, data: unknown, cachedAt: number) => {
+    win.sessionStorage.setItem(key, JSON.stringify({ __ocxCachedAt: cachedAt, data }));
+  };
+  seed(`ocx.home.config-summary.v1:${apiBase}`, { providerCount: 2 }, 1_000);
+  seed(`ocx.startup-checklist.v1:${apiBase}`, PROTECTED_STARTUP, 1_000);
+  seed(`ocx.setup.usageAll.v1:${apiBase}`, { summary: { requests: 0 } }, 1_000);
+  seed(`ocx.home.usage7d.v1:${apiBase}`, { summary: { requests: 5, totalTokens: 500 } }, 2_000);
+
+  globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch;
+  const newerHomeHost = await mount(<SetupHub apiBase={apiBase} navigate={() => {}} />, 0);
+  expect(newerHomeHost.textContent).toContain("4 of 4 done");
+  expect(newerHomeHost.textContent).toContain("All set. opencodex is ready to use.");
+
+  await unmount();
+  clearClientResourceStoresForTests();
+  seed(`ocx.setup.usageAll.v1:${apiBase}`, { summary: { requests: 0 } }, 3_000);
+  const newerZeroHost = await mount(<SetupHub apiBase={apiBase} navigate={() => {}} />, 0);
+  expect(newerZeroHost.textContent).toContain("2 of 4 done");
+  expect(newerZeroHost.textContent).not.toContain("4 of 4 done");
+});
+
+test("failed /api/startup-health network check clears autostart done state and Desktop hint even when warm-cached", async () => {
+  const apiBase = "http://startup-error-clears-done";
+  globalThis.fetch = fullMockFetch();
+  await mount(<Home apiBase={apiBase} navigate={() => {}} onReloadCodex={() => {}} reloadingCodex={false} />);
+  await unmount();
+  clearClientResourceStoresForTests();
+
+  globalThis.fetch = fullMockFetch({
+    onPath: (path) => {
+      if (path === "/api/startup-health") return Promise.reject(new Error("network down"));
+      return undefined;
+    },
+  });
+  const homeHost = await mount(<Home apiBase={apiBase} navigate={() => {}} onReloadCodex={() => {}} reloadingCodex={false} />);
+  expect(homeHost.textContent).not.toContain("3 of 3 done");
+  expect(homeHost.textContent).not.toContain("All set. opencodex is ready to use.");
+
+  await unmount();
+  clearClientResourceStoresForTests();
+  win.sessionStorage.setItem(`ocx.startup-checklist.v1:${apiBase}`, JSON.stringify({
+    __ocxCachedAt: Date.now(),
+    data: {
+      status: "at-risk",
+      diagnosticStale: false,
+      desktop: { owned: true, loginState: "unknown", running: true, viable: false },
+    },
+  }));
+  const hintHost = await mount(<Home apiBase={apiBase} navigate={() => {}} onReloadCodex={() => {}} reloadingCodex={false} />);
+  expect(hintHost.textContent).not.toContain("Start at Login is checked");
+
+  await unmount();
+  clearClientResourceStoresForTests();
+  win.sessionStorage.setItem(`ocx.startup-checklist.v1:${apiBase}`, JSON.stringify({
+    __ocxCachedAt: Date.now(),
+    data: PROTECTED_STARTUP,
+  }));
+  const hubHost = await mount(<SetupHub apiBase={apiBase} navigate={() => {}} />);
+  expect(hubHost.querySelector('li[data-step="autostart"]')?.textContent).not.toContain("Done");
 });

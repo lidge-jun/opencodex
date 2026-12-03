@@ -40,5 +40,7 @@ export function useStartupChecklist(apiBase: string, options?: { enabled?: boole
     enabled: enabled && resource.lastAttemptOk && resource.data?.diagnosticStale === true,
     pollMs: STARTUP_HEALTH_STALE_RETRY_MS,
   });
-  return resource;
+  // When the latest check failed, do not let retained/cached data mark autostart done
+  // or show a stale Desktop hint; keep `error` intact for callers.
+  return resource.error != null ? { ...resource, data: undefined } : resource;
 }

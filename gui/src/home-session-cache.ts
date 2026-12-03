@@ -1,5 +1,11 @@
 import type { ManagementHealth } from "./lib/proxy-health";
-import { clearSessionListCache, readSessionListCache, writeSessionListCacheEntry } from "./session-list-cache";
+import {
+  clearSessionListCache,
+  readSessionListCache,
+  readSessionListCacheEntry,
+  writeSessionListCacheEntry,
+  type SessionListEntry,
+} from "./session-list-cache";
 import type { StartupChecklistBody } from "./startup-health-ui";
 import { parseProfileRank, parseProfileStatus, type ProfileRank, type ProfileStatus } from "./telemetry-profile-api";
 
@@ -75,6 +81,11 @@ function isPageUnloading(): boolean {
 function readCache<T>(key: string): T | null {
   ensureUnloadWatch();
   return readSessionListCache<T>(key);
+}
+
+function readCacheEntry<T>(key: string): SessionListEntry<T> | null {
+  ensureUnloadWatch();
+  return readSessionListCacheEntry<T>(key);
 }
 
 function writeCache<T>(key: string, data: T): void {
@@ -269,10 +280,20 @@ function parseSetupUsage(value: unknown): SetupUsageSummary | null {
 }
 
 export function readSetupUsageCache(apiBase: string): SetupUsageSummary | null {
-  const direct = parseSetupUsage(readCache<unknown>(`${SETUP_USAGE_PREFIX}${apiBase}`));
-  if (direct) return direct;
+  const directEntry = readCacheEntry<unknown>(`${SETUP_USAGE_PREFIX}${apiBase}`);
+  const direct = directEntry ? parseSetupUsage(directEntry.data) : null;
+  const homeEntry = readCacheEntry<unknown>(`${HOME_USAGE_PREFIX}${apiBase}`);
+  const homeUsage = homeEntry ? parseHomeUsage(homeEntry.data) : null;
+  if (direct) {
+    // Newer positive 7d usage proves all-time usage is positive even if an older all-time cache recorded 0.
+    const homeIsNewer = homeEntry?.cachedAt != null
+      && (directEntry?.cachedAt == null || homeEntry.cachedAt > directEntry.cachedAt);
+    if (direct.summary.requests === 0 && homeUsage && homeUsage.summary.requests > 0 && homeIsNewer) {
+      return { summary: { requests: homeUsage.summary.requests } };
+    }
+    return direct;
+  }
   // Non-zero 7d requests mathematically imply non-zero all-time requests; never cross-seed 0.
-  const homeUsage = readHomeUsageCache(apiBase);
   if (homeUsage && homeUsage.summary.requests > 0) {
     return { summary: { requests: homeUsage.summary.requests } };
   }
