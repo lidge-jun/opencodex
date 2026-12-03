@@ -24,7 +24,7 @@ import type { PreparedResponsesRequest } from "./request-prepare";
 import { CopilotAutoAdapterHandoff, type ResponsesTransport } from "./request-transport";
 import type { ResponsesEffects } from "./response-effects";
 import { transientSendCapFor, type ResponsesSendBudget } from "./request-send-budget";
-import { renewMainQuotaDispatchForAttempt } from "../../codex/main-account-cache";
+import { isMainQuotaDispatchLive, renewMainQuotaDispatchForAttempt } from "../../codex/main-account-cache";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { resolveConnectTimeoutMs } from "../../stall-timeout";
@@ -1628,11 +1628,14 @@ export async function preparePassthroughExchange(
         // answer about this model, and the roster cache that selection otherwise reads expires
         // five minutes after a catalog sync fills it -- so without remembering this, the next
         // request selects the same account on quota alone and takes the same 400 (#4906).
-        recordCodexModelDenialEvidence(
-          admissionState.authCtx.accountId,
-          model400Denial,
-          admissionState.authCtx.kind === "pool" ? admissionState.authCtx.generation : undefined,
-        );
+        if (admissionState.authCtx.kind !== "main-pool"
+          || (admissionState.authCtx.mainQuotaDispatch && isMainQuotaDispatchLive(admissionState.authCtx.mainQuotaDispatch))) {
+          recordCodexModelDenialEvidence(
+            admissionState.authCtx.accountId,
+            model400Denial,
+            admissionState.authCtx.kind === "pool" ? admissionState.authCtx.generation : undefined,
+          );
+        }
         poolRetryOutcome = 400;
       } else if (!admissionState.authCtx.fixedAccount && await shouldRetryCodexPoolAccountQuota(
         upstreamResponse,

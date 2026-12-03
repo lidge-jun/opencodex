@@ -1378,11 +1378,8 @@ async function resolveCodexAuthContextUnannotated(
       ? new Set([...entitledAccountIds].filter(candidate => !excludeAccountIds?.has(candidate)))
       : undefined;
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
-    // #4768: the flagships stay visible and never fail closed, so this is evidence routing may
-    // ORDER by, not evidence it may refuse on. Read synchronously from rosters discovery has
-    // already gathered -- no upstream fetch joins the request path for the most commonly
-    // requested models in the product -- and passed to selection as a preference that is dropped
-    // whenever honouring it would leave no candidate.
+    // Roster absence is an ordering preference. Exact upstream refusals additionally prevent
+    // an automatic selection from resending while current refusal evidence remains valid.
     //
     // Under the SAME exclusion the entitlement snapshot above uses. The reader validates each
     // cached roster against the account's current credential, and for native main that is a
@@ -1390,10 +1387,14 @@ async function resolveCodexAuthContextUnannotated(
     // touch while a profile switch drains it or while it is served by a request-owned credential.
     // Excluding main here costs nothing: the preference is an ordering hint, so main becomes
     // unknown rather than denied, and unknown leaves selection exactly as it was.
+    if (!nativeMainReadsForbidden) reconcileMainCodexAccountRuntimeState();
     const deniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(
       options.modelId,
       undefined,
       { excludeAccountIds },
+    );
+    const observedDeniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(
+      options.modelId, undefined, { excludeAccountIds, observedOnly: true },
     );
     eligibility.deniedModelAccountIds = deniedModelAccountIds;
     const selectionOptions = {
@@ -1411,6 +1412,7 @@ async function resolveCodexAuthContextUnannotated(
         : options.isMainAccountTokenLive,
       modelEligibleAccountIds,
       deniedModelAccountIds,
+      observedDeniedModelAccountIds,
       requestOwnedMainCredential: requestScopedMainCredential,
       // Request-scoped and deliberately absent from `sharedStateSelectionOptions`: one
       // conversation's attachments say nothing about where unrelated threads should be served.
@@ -1420,7 +1422,6 @@ async function resolveCodexAuthContextUnannotated(
     // routing inspect it. Selectors arriving after the fence skip reconciliation
     // and may still route to non-main pool accounts without touching switch state.
     if (reserve && !nativeMainReadsForbidden && !selectionAdmission) throw new CodexMainProfileDrainingError();
-    if (!nativeMainReadsForbidden) reconcileMainCodexAccountRuntimeState();
     // Annotated, not inferred. The two literals below carry neither `affinity` nor
     // `transientProbe`, so an inferred union makes `"k" in resolution` widen those reads to
     // `unknown` and a discriminant narrowing fail outright. Contextually typing every branch to
@@ -1544,6 +1545,14 @@ async function resolveCodexAuthContextUnannotated(
       });
     }
     accountId = selected;
+    if (
+      fixedAccountId === undefined && config.activeCodexAccountPinned !== accountId
+      && deniedModelAccountIds?.has(accountId)
+      && observedDeniedModelAccountIds?.has(accountId)
+    ) {
+      throw new CodexModelAvailabilityError("unsupported",
+        "The automatically selected Codex account previously refused this model and no usable alternative was selected. Refresh model access or select an account explicitly.");
+    }
     if (accountId === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
     if (accountId === MAIN_CODEX_ACCOUNT_ID && nativeMainTrafficBlocked) {
       throw new CodexMainProfileDrainingError();

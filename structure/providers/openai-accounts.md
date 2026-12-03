@@ -80,7 +80,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   those accounts ahead of the priority tier. If that would leave no candidate the full list is
   restored, so evidence can never remove a model the way a fail-closed gate would (#3022). Unknown,
   unconfirmed, expired and too-old-client rosters stay unknown and change nothing; a grant under any
-  client version clears a denial recorded under another. Nothing refuses before dispatch, and the
+  client version clears a denial recorded under another. Roster absence stays an ordering hint, and the
   bounded alternate-account retry on an exact unsupported-model 400 remains the safety net (#4768).
   A cached roster lives five minutes and nothing on the flagship request path refetches it, so the
   roster alone left that evidence absent for most requests and both ordering rules became the
@@ -92,9 +92,9 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   confirmed roster grant for the same pair outranks it, it is cleared when that account successfully serves
   that model, and it is discarded when the account's credential identity changes. Recording is
   scoped to registered ungated natives, so an unrelated 400 cannot steer routing. Newer models
-  never infer denial from roster absence; a lagging roster leaves routing unchanged. Every
-  consumer treats it exactly like a roster denial, so the restore-on-empty and pin-exempt rules
-  above continue to hold and no request is refused before dispatch.
+  never infer denial from roster absence. Final automatic auth selection rechecks exact refusals
+  with `observedOnly` and returns a model-availability 400 before sending to a still-refused account.
+  Explicit selectors and manual pins remain authoritative. Expiry, credential replacement, a later grant or success restores selection.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
   `route.modelId`, because `applyCodexAccountGatedWireNormalization` rewrites Daybreak to
   `gpt-5.6-sol` before dispatch; comparing against the route model alone never matched for the
