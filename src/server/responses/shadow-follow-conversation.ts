@@ -9,7 +9,8 @@ import { resolveChosenTarget } from "./shadow-target-availability";
  * Codex sends title, summary and other helper calls with the same `thread-id`/`session-id`
  * headers as the conversation's ordinary turns, so `codexConversationIdentity` gives both the
  * same conversation key. With `shadowCallIntercept.followConversation` configured, the proxy
- * remembers which provider served the last ordinary turn of each conversation and sends an
+ * remembers which provider the last ordinary turn of each conversation was routed to (whether or
+ * not that turn later succeeds) and sends an
  * intercepted helper call to the helper model the operator mapped to that provider.
  *
  * The record is process-local, bounded and never persisted. Without a recorded turn, without a
@@ -32,7 +33,7 @@ function followTargets(config: OcxConfig): Record<string, string> | undefined {
   return targets && Object.keys(targets).length > 0 ? targets : undefined;
 }
 
-/** Record the provider that served an ordinary (non-helper) turn of this conversation. */
+/** Record the provider an ordinary (non-helper) turn of this conversation was routed to. */
 export function rememberConversationProvider(config: OcxConfig, headers: Headers, providerName: string): void {
   if (!followTargets(config)) return;
   const conversationKey = codexConversationIdentity(headers)?.conversationKey;
@@ -48,7 +49,7 @@ export function rememberConversationProvider(config: OcxConfig, headers: Headers
 
 /**
  * Update the record after a subagent fallback rerouted an already recorded ordinary turn, so later
- * helper calls follow the provider that actually served it. Unrecorded requests stay untouched, a
+ * helper calls follow the provider the turn was rerouted to. Unrecorded requests stay untouched, a
  * cancelled request never serves its fallback, and a newer turn of the same conversation that
  * recorded meanwhile keeps its record: a refresh only rewrites the record this request wrote.
  */

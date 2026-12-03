@@ -950,7 +950,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    sourceModels?: string[];
    /**
     * Optional map from provider id to helper model (#9096). When set, an intercepted helper call
-    * goes to the model mapped to the provider that served its conversation's last ordinary turn.
+    * goes to the model mapped to the provider its conversation's last ordinary turn was routed to.
     * Unknown conversations, unmapped providers and unavailable mapped models keep `model`.
     */
    followConversation?: Record<string, string>;

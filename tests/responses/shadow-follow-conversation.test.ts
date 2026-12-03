@@ -1,8 +1,8 @@
 /**
  * Shadow calls that follow their conversation's provider (#9096).
  *
- * An intercepted helper call goes to the helper model mapped to the provider that served the
- * last ordinary turn of the same conversation. An unknown conversation, an unmapped provider, an
+ * An intercepted helper call goes to the helper model mapped to the provider the
+ * last ordinary turn of the same conversation was routed to. An unknown conversation, an unmapped provider, an
  * unavailable mapped model or an unset map keep the fixed `shadowCallIntercept.model` target.
  * Every row stops at routing; nothing is sent upstream.
  */

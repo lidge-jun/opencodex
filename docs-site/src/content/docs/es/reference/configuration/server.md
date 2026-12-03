@@ -756,8 +756,9 @@ Consulta [Combos](/es/guides/combos/) para la elegibilidad de los objetivos y el
 ### Seguir al proveedor de la conversación
 
 `followConversation` asigna un modelo auxiliar a cada id de proveedor. Con este mapa, una llamada
-auxiliar interceptada va al modelo asignado al proveedor que atendió el último turno ordinario de la
-misma conversación de Codex, identificada por las cabeceras `thread-id` y `session-id`. Una
+auxiliar interceptada va al modelo asignado al proveedor al que se enrutó el último turno ordinario de la
+misma conversación de Codex, identificada por las cabeceras `thread-id` y `session-id`. Un turno
+fija el proveedor en cuanto se enruta, así que un turno que luego falla o se cancela también lo cambia. Una
 conversación desconocida, un proveedor sin asignación o un modelo asignado que no se resuelve usan
 `model` como antes, incluido el rechazo `intercept_target_unavailable`. El registro vive solo en
 memoria, guarda como máximo 2048 conversaciones y empieza vacío tras un reinicio. La ruta registra el
