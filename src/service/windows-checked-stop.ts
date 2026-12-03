@@ -12,7 +12,7 @@
  *    With a task registered or a stray sweep running, the Schedule host PID is read (2 s).
  *    Admission runs here, after the probe and before anything changes.
  * 2. Bind (src/service/windows-stop-binding.ts) and open an exit watch per wrapper.
- * 3. Ask the manager: verified Task Scheduler instances (2 s, plus unused bind time during Scheduler install);
+ * 3. Ask the manager: verified Task Scheduler instances (normally 2 s; installs can use deadline slack);
  *    WinSW a non-waiting stop (2 s) and an SCM poll
  *    capped at <stoptimeout> + 2 s. Denied is denied; an overrun is unknown; neither goes on.
  * 4. Terminate the bound survivors through the checked primitive, deepest first.
@@ -24,7 +24,7 @@
  */
 import type { WinswStatus } from "../lib/winsw";
 import type { WindowsProcessWatch, WindowsTerminateResult } from "./windows-process-native";
-import type { WindowsStopProcessEntry } from "./windows-process-evidence";
+import { WindowsSnapshotReadError, type WindowsStopProcessEntry } from "./windows-process-evidence";
 import type { WindowsSchedulerTaskProbe } from "./windows-scheduler";
 import { bindWindowsStopWrappers, WRAPPER_OWNER_REFUSAL, type WindowsBoundWrapper, type WindowsStopBinding } from "./windows-stop-binding";
 import {
@@ -61,7 +61,7 @@ export const windowsStopClock: WindowsStopClock = {
 
 export type WindowsStopReason = "access-denied" | "evidence-unreadable" | "unbound-wrapper" | "unverified-budget";
 export type WindowsCheckedStopOutcome = "absent" | "stopped" | "survived" | "denied" | "unknown" | "unverified-budget";
-export type WindowsTaskEndResult = "ended" | "not-running" | "denied" | "failed" | "unverified-registration";
+export type WindowsTaskEndResult = "ended" | "not-running" | "denied" | "timed-out" | "failed" | "unverified-registration";
 export type WindowsWinswStopResult = "sent" | "denied" | "failed";
 export type WindowsWinswScmState = "stopped" | "running" | "pending" | "nonexistent" | "unknown";
 
@@ -94,7 +94,7 @@ export interface WindowsStopAdmission {
   /** Absolute deadline on the deps clock. */
   deadlineAt: number;
   budget: Omit<WindowsStopBudgetInput, "managers" | "enumerationReused">;
-  /** Allow the Scheduler install to reuse time from its own process enumeration. */
+  /** Share the Scheduler install's deadline between its cold evidence readers. */
   schedulerInstall?: boolean;
 }
 
@@ -142,7 +142,7 @@ const WINSW_POLL_INTERVAL_MS = 250;
 const WATCH_POLL_INTERVAL_MS = 100;
 const TIMED_OUT = Symbol("timed-out");
 
-type Capped<T> = { ok: true; value: T } | { ok: false; timedOut: boolean };
+type Capped<T> = { ok: true; value: T } | { ok: false; timedOut: boolean; denied?: boolean };
 
 /**
  * Run one step under a cap. The race ends the wait for an asynchronous dependency; the
@@ -165,6 +165,7 @@ export async function runCapped<T>(
     return { ok: true, value: value as T };
   } catch (error) {
     if (error instanceof WindowsCheckedStopRefusedError) throw error;
+    if (error instanceof WindowsSnapshotReadError) return { ok: false, timedOut: error.reason === "timeout", denied: error.reason === "denied" };
     return { ok: false, timedOut: false };
   } finally {
     abort.abort();
@@ -267,6 +268,7 @@ export async function stopWindowsServiceChecked(
     }
 
     // Admission: everything still to come must fit before anything changes.
+    let installEvidenceDeadline: number | undefined;
     if (options.admission) {
       const budget = windowsStopWorstCase({
         ...options.admission.budget,
@@ -279,16 +281,22 @@ export async function stopWindowsServiceChecked(
       if (remainingMs < budget.totalMs) {
         return finish("unverified-budget", "unverified-budget", "the remaining time cannot hold the worst case of the stop");
       }
+      if (taskRegistered && options.admission.schedulerInstall && options.bindSnapshot === undefined) {
+        // Reserve every later row. Both cold helpers share this one absolute cutoff.
+        installEvidenceDeadline = options.admission.deadlineAt - budget.totalMs + C.enumeration + C.taskEnd;
+      }
     }
 
     // Step 2: bind.
-    let bindStartedAt: number | undefined;
     if (taskRegistered || winswRegistered) {
       let processes = options.bindSnapshot ?? null;
       if (processes === null) {
-        if (taskRegistered && options.admission?.schedulerInstall) bindStartedAt = clock.now();
-        const snapshot = await runCapped(clock, C.enumeration, deps.enumerate);
+        const bindMs = installEvidenceDeadline === undefined ? C.enumeration
+          : Math.min(C.installEvidenceCeiling, Math.floor(installEvidenceDeadline - clock.now()) - C.taskEnd);
+        const snapshot = await runCapped(clock, bindMs, deps.enumerate);
         if (!snapshot.ok || snapshot.value === null) {
+          if (!snapshot.ok && snapshot.denied) return finish("denied", "access-denied", "Windows denied access to the process list");
+          if (!snapshot.ok && snapshot.timedOut) return finish("unknown", "evidence-unreadable", `the process list query timed out (${Math.max(0, bindMs)} ms budget)`);
           return finish("unknown", "evidence-unreadable", "the process list could not be read");
         }
         processes = snapshot.value;
@@ -332,9 +340,10 @@ export async function stopWindowsServiceChecked(
       // Check before launching the helper, then again at its mutation boundary.
       await authorize();
       let mutationKnown = false;
-      // Count everything since the bind began, including watches and authorization.
-      const unusedBindMs = bindStartedAt === undefined ? 0 : Math.max(0, C.enumeration - Math.ceil(clock.now() - bindStartedAt));
-      const taskEndMs = Math.min(C.installTaskEndCeiling, C.taskEnd + unusedBindMs);
+      // With no bound targets the terminate-and-wait loop cannot run. Charge all elapsed
+      // binding, watch and authorization time before reassigning that unused window.
+      const taskEndMs = installEvidenceDeadline === undefined ? C.taskEnd
+        : Math.min(C.installEvidenceCeiling, Math.floor(installEvidenceDeadline - clock.now()) + (targets.length === 0 ? C.terminateAndWait : 0));
       const ended = await runCapped(clock, taskEndMs,
         timeoutMs => deps.endTask(timeoutMs, options.authorize ? authorize : undefined, (attempted, pending = false) => {
           mutationKnown = true;
@@ -349,7 +358,10 @@ export async function stopWindowsServiceChecked(
       if (!mutationKnown) result.changed ||= !ended.ok || ended.value !== "not-running";
       if (!ended.ok) result.changed ||= pendingManagerMutation;
       publish();
-      if (!ended.ok) return finish("unknown", "evidence-unreadable", "the task end command did not answer within its cap");
+      if (ended.ok ? ended.value === "timed-out" : ended.timedOut) {
+        return finish("unknown", "evidence-unreadable", `the task end command timed out (${Math.max(0, taskEndMs)} ms budget)`);
+      }
+      if (!ended.ok) return finish("unknown", "evidence-unreadable", "the task end command failed");
       if (ended.value === "denied") return finish("denied", "access-denied", "ending the task was denied");
       if (ended.value === "failed") return finish("unknown", "evidence-unreadable", "the task end command failed");
     }

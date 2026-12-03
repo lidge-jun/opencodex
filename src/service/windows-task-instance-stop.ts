@@ -78,7 +78,7 @@ try {
   $approval = [Console]::ReadLine()
   if ($approval -cnotmatch '^stop-before ([1-9][0-9]{0,8})$') { 'unverified-registration'; return }
   $stopBeforeMs = [int]$Matches[1]
-  if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'failed'; return }
+  if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'timed-out'; return }
 
   # Resolve the path afresh only to detect a changed registration. It is never a stop target.
   $current = $folder.GetTask($name)
@@ -86,12 +86,12 @@ try {
   if ($count -eq 0) {
     # Ready or disabled; an empty collection can also mean instances were hidden by ACLs.
     $state = $current.State
-    if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'failed'; return }
+    if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'timed-out'; return }
     if ($state -in @(1, 3)) { 'not-running' } else { 'unverified-registration' }
     return
   }
   foreach ($target in $verified) {
-    if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'failed'; return }
+    if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'timed-out'; return }
     $target.Instance.Refresh()
     if ([Guid]$target.Instance.InstanceGuid -ne $target.Id -or
         $target.Instance.EnginePID -ne $target.EnginePid -or $target.Instance.State -ne 4) {
@@ -102,7 +102,7 @@ try {
     }
   }
   foreach ($target in $verified) {
-    if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'failed'; return }
+    if ($stopClock.ElapsedMilliseconds -ge $stopBeforeMs) { 'timed-out'; return }
     $attempted = $true
     try { $target.Instance.Stop() } finally {
       [Console]::WriteLine('stop-attempted')
@@ -130,7 +130,7 @@ interface TaskStopProof {
   engines?: unknown[];
 }
 
-function readTaskStopProof(line: string, launcher: string): TaskStopProof | null {
+function readTaskStopProof(line: string, launcher: string | readonly string[]): TaskStopProof | null {
   try {
     const bytes = Buffer.from(line, "base64");
     if (bytes.toString("base64") !== line) return null;
@@ -139,14 +139,15 @@ function readTaskStopProof(line: string, launcher: string): TaskStopProof | null
       || !/^S-1-(?:5-21|12-1)(?:-\d{1,10}){4}$/i.test(proof.sid)
       || proof.sid.split("-").slice(-4).some((part: string) => Number(part) > 0xffff_ffff)) return null;
     const userIds = typeof proof.name === "string" && proof.name.trim() ? [proof.sid, proof.name] : [proof.sid];
-    return windowsTaskRegistrationMatchesForStop(proof.xml, launcher, userIds) ? proof : null;
+    const paths = typeof launcher === "string" ? [launcher] : launcher;
+    return paths.some(path => windowsTaskRegistrationMatchesForStop(proof.xml, path, userIds)) ? proof : null;
   } catch {
     return null;
   }
 }
 
 /** The legacy helper has already checked the engine owner through CIM. */
-export function verifyWindowsTaskStopProof(line: string, launcher: string): boolean {
+export function verifyWindowsTaskStopProof(line: string, launcher: string | readonly string[]): boolean {
   const proof = readTaskStopProof(line, launcher);
   return proof !== null && proof.count === undefined && proof.engines === undefined;
 }
@@ -154,7 +155,7 @@ export function verifyWindowsTaskStopProof(line: string, launcher: string): bool
 type EngineIdentity = (pid: number, withCommandLine: false, expectedSid: string) => { ticks: bigint } | null;
 
 /** On x64 every captured engine needs positive same-token and creation-time evidence. */
-export function verifyWindowsTaskEngineProof(line: string, launcher: string, identity: EngineIdentity,
+export function verifyWindowsTaskEngineProof(line: string, launcher: string | readonly string[], identity: EngineIdentity,
   withinDeadline: () => boolean): "ended" | "not-running" | null {
   const proof = readTaskStopProof(line, launcher);
   if (!proof || !Array.isArray(proof.engines) || proof.engines.length !== proof.count || proof.count > MAX_TASK_ENGINES) return null;

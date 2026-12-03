@@ -17,8 +17,8 @@ export const WINDOWS_STOP_CAPS = {
   enumeration: 5_000,
   scheduleServicePid: 2_000,
   taskEnd: 2_000,
-  /** Scheduler install can spend unused bind time on cold proof, within the admitted total. */
-  installTaskEndCeiling: 4_000,
+  /** A cold PowerShell reader may borrow room inside the install deadline. */
+  installEvidenceCeiling: 10_000,
   winswStopCommand: 2_000,
   winswPollMargin: 2_000,
   /** Terminate calls and the bind-time handle wait share this window. */
