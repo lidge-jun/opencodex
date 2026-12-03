@@ -230,6 +230,7 @@
         "src/codex/cli-update-windows-apply.ts",
         "src/codex/cli-update-windows-observation.ts",
         "src/codex/cli-windows-plan-provenance.ts",
+        "src/codex/cli-windows-standalone-provenance.ts",
         "src/codex/windows-installation-files.ts",
         "src/codex/windows-npm-execution.ts",
         "src/lib/windows-owner-acl.ts",

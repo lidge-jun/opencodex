@@ -612,8 +612,11 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
 
   // Windows planning requires private evidence from the production handle-bound
   // predicate. A synthetic/copyable public managed flag cannot open this lane.
+  // A recognized standalone installer is never managed, so it refuses as not_managed below.
   const windowsEvidence = windowsCodexCliPlanEvidence(report);
-  if ((platform === "win32" && !windowsEvidence) || report.reason === "windows_inspection_deferred") {
+  const windowsStandalone = platform === "win32" && report.reason === "unverified_standalone";
+  if ((platform === "win32" && !windowsEvidence && !windowsStandalone)
+    || report.reason === "windows_inspection_deferred") {
     return refusedPlan("windows_inspection_deferred", report, channel, null, NOT_EVALUATED);
   }
   if (!report.managed || report.provenance !== "npm-global") {

@@ -254,6 +254,7 @@ test("production Node full stop refuses lost service permission before Windows w
     home = { kind: changed };
     const deps = {
       homePolicy, serviceWasInstalled: captured, hasRuntimeState: !captured, hasPendingTeardown: false,
+      dashboardStopToken: null,
       runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
       observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
       releaseUpdateLease() {}, console: { log() {}, warn: (line: string) => warnings.push(line), error() {} },
