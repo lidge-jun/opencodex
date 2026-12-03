@@ -528,7 +528,7 @@ Sağlayıcı için açık bir `fastWire` yapılandırılmadığında, `allowedMo
 
 ## xAI Responses konuşmasını sürdürme
 
-Bir devam isteği hem önceki yanıt kimliğini hem de talimatları içerirse OpenCodex isteği xAI'a göndermeden durdurur. İstemci `previous_response_not_found` (HTTP 400 veya WebSocket hatası) alır. Devam etmek için konuşmanın tamamını güncel talimatlarla ve `previous_response_id` olmadan yeniden gönderin. Yalnızca kimliği kullanan devam istekleri değişmez.
+Normalleştirmeden sonra xAI’a gönderilecek istek hâlâ hem önceki yanıt kimliğini hem de talimatları içeriyorsa OpenCodex isteği göndermeden durdurur. İstemci `previous_response_not_found` (HTTP 400 veya WebSocket hatası) alır. Devam etmek için konuşmanın tamamını güncel talimatlarla ve `previous_response_id` olmadan yeniden gönderin. Yalnızca kimliği kullanan devam istekleri değişmez.
 
 ## OpenRouter sağlayıcı yönlendirmesi
 
