@@ -9,6 +9,7 @@ import {
   codexWsPreOutputRefusalStatus,
   codexWsSocketDeathStage,
   isEmptyCodexWsLifecycleEvent,
+  isCodexWsMetadataNotice,
   isCodexWsPreOutputRefusal,
   isCodexWsUpstreamResponse,
   readCodexWsStage,
@@ -106,6 +107,13 @@ function exchange(
 const CREATED = { type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } };
 const IN_PROGRESS = { type: "response.in_progress", response: { id: "resp_1", status: "in_progress", output: [] } };
 const HEARTBEAT = { type: "response.heartbeat" };
+/** The field shape upstream sends ahead of a capacity refusal: a per-response metadata notice with no snapshot. */
+const METADATA_NOTICE = {
+  type: "response.metadata",
+  sequence_number: 2,
+  response_id: "resp_1",
+  metadata: { type: "openai_chatgpt_moderation_metadata", provider_owned: true },
+};
 const OVERLOADED = {
   type: "error",
   status: 503,
@@ -235,6 +243,25 @@ describe("an authoritative refusal before any output becomes a replayable gatewa
     const restored = restoreCodexWsPreOutputRefusal(projection);
     expect(restored.headers.get("x-codex-primary-used-percent")).toBe("10");
   });
+
+  test("the field shape: a moderation metadata notice before the refusal stays replayable", async () => {
+    const lane = (frame: object) => ({ ...frame, stream_id: "stream-1" });
+    const projection = await exchange(opened(
+      lane(CREATED), lane(IN_PROGRESS), lane(METADATA_NOTICE), lane(OVERLOADED_BARE),
+    ));
+    expect(projection.status).toBe(503);
+    expect(isCodexWsPreOutputRefusal(projection)).toBe(true);
+    expect(isNonReplayableResponse(projection)).toBe(false);
+    expect(readCodexWsStage(projection)).toMatchObject({
+      relayedEvents: 4, terminalEvent: "error", terminalErrorStatus: null,
+    });
+    const body = await restoreCodexWsPreOutputRefusal(projection).text();
+    const order = ["event: response.created", "event: response.in_progress", "event: response.metadata", "event: error"]
+      .map(marker => body.indexOf(marker));
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(body).toContain("openai_chatgpt_moderation_metadata");
+  });
 });
 
 describe("everything else keeps today's settle", () => {
@@ -289,6 +316,35 @@ describe("everything else keeps today's settle", () => {
   ] as const)("%s commits the stream without projecting the refusal", async (_name, frames) => {
     const body = await committed(await exchange(opened(...frames)));
     expect(body).toContain("server_is_overloaded");
+  });
+
+  test("a metadata notice naming another response commits the held preamble", async () => {
+    const body = await committed(await exchange(opened(CREATED, IN_PROGRESS, { ...METADATA_NOTICE, response_id: "resp_other" }, OVERLOADED)));
+    expect(body).toContain("response.metadata");
+    expect(body).toContain("server_is_overloaded");
+  });
+
+  test.each([
+    { ...METADATA_NOTICE, response: { id: "resp_1", output: [] } },
+    { ...METADATA_NOTICE, metadata: { type: "safety_buffering", delta: "visible" } },
+    { ...METADATA_NOTICE, metadata: { type: "safety_buffering" }, text: "visible" },
+    { ...METADATA_NOTICE, replayUnsafe: true },
+    { ...METADATA_NOTICE, sequence_number: -1 },
+  ])("a metadata notice with a snapshot, output or side-effect mark commits: %j", async notice => {
+    expect(isCodexWsMetadataNotice(notice)).toBe(false);
+    const body = await committed(await exchange(opened(CREATED, IN_PROGRESS, notice, OVERLOADED)));
+    expect(body).toContain("server_is_overloaded");
+  });
+
+  test("only the metadata notice shape is holdable", () => {
+    expect(isCodexWsMetadataNotice(METADATA_NOTICE)).toBe(true);
+    expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, response_id: "resp_1", sequence_number: 3 })).toBe(true);
+    expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, stream_id: "stream-1" })).toBe(true);
+    expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, response_id: 7 })).toBe(false);
+    expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, metadata: "moderation" })).toBe(false);
+    expect(isCodexWsMetadataNotice({ type: "response.output_item.added", response_id: "resp_1", metadata: {} })).toBe(false);
+    // The general lifecycle contract is unchanged: the notice is not a lifecycle frame.
+    expect(isEmptyCodexWsLifecycleEvent(METADATA_NOTICE)).toBe(false);
   });
 
   test("output after a heartbeat still commits the held preamble", async () => {

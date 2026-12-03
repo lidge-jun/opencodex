@@ -266,6 +266,26 @@ export function isEmptyCodexWsLifecycleEvent(payload: Record<string, unknown>): 
   return plainRecord(payload.response);
 }
 
+/**
+ * A metadata notice that commits nothing the client could see or act on: the Responses
+ * `response.metadata` event with no response snapshot, whose only companions are its response
+ * id, sequence marker, lane and the metadata record itself. Upstream sends it ahead of a
+ * capacity refusal (#6969); held like an empty lifecycle frame it keeps the refusal replayable.
+ * A snapshot, output, a side-effect mark or any field this contract does not know commits.
+ */
+export function isCodexWsMetadataNotice(payload: Record<string, unknown>): boolean {
+  if (payload.type !== "response.metadata" || payload.response !== undefined || !plainRecord(payload.metadata)) return false;
+  if (Object.keys(payload).some(key => key !== "type" && key !== "sequence_number" && key !== "response_id"
+    && key !== "metadata" && key !== "stream_id" && key !== "replayUnsafe")) return false;
+  if (payload.sequence_number !== undefined
+    && !(typeof payload.sequence_number === "number" && Number.isSafeInteger(payload.sequence_number)
+      && payload.sequence_number >= 0)) return false;
+  if (payload.response_id !== undefined && typeof payload.response_id !== "string") return false;
+  if (!codexWsFrameHasValidStreamId(payload) || responsesFrameIsReplayUnsafe(payload)) return false;
+  return codexWsFrameHasNoOutput(payload)
+    && !CODEX_WS_OUTPUT_FIELDS.some(field => Object.hasOwn(payload.metadata as Record<string, unknown>, field));
+}
+
 const QUOTA_REFUSAL_IDENTITIES: ReadonlySet<string> = new Set(["usage_limit_reached", "usage_not_included"]);
 
 /** Quota and rate-limit identities keep their own routing: every `rate_limit*` and `*quota*` name. */
