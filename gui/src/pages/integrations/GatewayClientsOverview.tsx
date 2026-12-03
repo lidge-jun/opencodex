@@ -10,10 +10,10 @@ const clients: readonly { id: GatewayClientId; label: TKey }[] = [
   { id: "antigravity", label: "gatewayClients.overviewDesktop" },
   { id: "agy", label: "gatewayClients.overviewCli" },
 ];
-const badges: Record<GatewayClientState, { key: TKey; visual: "current" | "absent" | "stale" }> = {
-  connected: { key: "gatewayClients.connected", visual: "current" },
-  disconnected: { key: "gatewayClients.notConnected", visual: "absent" },
-  drifted: { key: "integrations.state.stale", visual: "stale" },
+const badges: Record<GatewayClientState, { key: TKey; visual: "current" | "absent" | "stale"; className: string }> = {
+  connected: { key: "gatewayClients.connected", visual: "current", className: "badge badge-green" },
+  disconnected: { key: "gatewayClients.notConnected", visual: "absent", className: "badge badge-muted" },
+  drifted: { key: "integrations.state.stale", visual: "stale", className: "badge badge-amber" },
 };
 const openAntigravitySetup = () => { navigateHash("integrations/antigravity"); };
 
@@ -26,7 +26,7 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
   );
   const view = resource.state;
   return (
-    <section aria-labelledby="gateway-client-overview-title">
+    <section className="gateway-clients-overview" aria-labelledby="gateway-client-overview-title">
       <div className="connect-catalog-head">
         <h3 id="gateway-client-overview-title">{t("gatewayClients.overviewTitle")}</h3>
       </div>
@@ -34,12 +34,16 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
       <ul className="integration-cards">
         {clients.map(({ id, label }) => {
           // On error, keep the navigation available but do not assert a stale connection state.
-          const status = !view.showError && !view.refreshing ? view.data?.[id] : undefined;
+          const status = !view.showError ? view.data?.[id] : undefined;
           const badge = status
             ? status.overridden
-              ? { key: "gatewayClients.overviewOverride" as const, visual: "stale" }
+              ? { key: "gatewayClients.overviewOverride" as const, visual: "stale", className: "badge badge-amber" }
               : badges[status.state]
-            : { key: (view.showSkeleton || view.refreshing) ? "common.loading" as const : "gatewayClients.overviewUnknown" as const, visual: "unknown" };
+            : {
+              key: view.showSkeleton ? "common.loading" as const : "gatewayClients.overviewUnknown" as const,
+              visual: "unknown",
+              className: "badge badge-muted",
+            };
           return (
             <li className="integration-card" key={id} data-tone={badge.visual === "stale" ? "attention" : undefined}>
               <div className="integration-card-head">
@@ -49,11 +53,11 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
                     {t(label)}
                   </button>
                 </h4>
+                <span className={badge.className} data-integration-state={badge.visual}>{t(badge.key)}</span>
               </div>
               {id === "antigravity" && <p className="integration-meta">{t("gatewayClients.noteAgyFollowsApp")}</p>}
               <div className="integration-card-actions">
-                <span className="badge" data-integration-state={badge.visual}>{t(badge.key)}</span>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={openAntigravitySetup} tabIndex={-1}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={openAntigravitySetup} tabIndex={-1} aria-hidden="true">
                   {t("integrations.action.settings")}
                 </button>
               </div>

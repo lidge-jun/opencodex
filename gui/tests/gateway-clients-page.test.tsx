@@ -228,8 +228,8 @@ test("Clients lists both gateway clients without writes, and setup opens the exi
   const section = await mountClientsOverview();
   expect(Array.from(section.querySelectorAll("h4"), node => node.textContent)).toEqual(["Antigravity (desktop)", "agy (CLI)"]);
   expect(Array.from(section.querySelectorAll(".badge"), node => node.textContent)).toEqual(["Override detected", "Connected"]);
-  expect(Array.from(section.querySelectorAll(".badge"), node => node.getAttribute("data-integration-state")))
-    .toEqual(["stale", "current"]);
+  expect(Array.from(section.querySelectorAll(".badge"), node => [node.getAttribute("data-integration-state"), node.className]))
+    .toEqual([["stale", "badge badge-amber"], ["current", "badge badge-green"]]);
   expect(Array.from(section.querySelectorAll(".integration-card"), node => node.getAttribute("data-tone")))
     .toEqual(["attention", null]);
   expect(section.textContent).not.toContain("/home/u");
