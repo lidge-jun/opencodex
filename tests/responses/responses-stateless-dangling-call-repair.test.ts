@@ -107,6 +107,19 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(input[1]).toMatchObject({ call_id: "hosted-shell", output: "ok" });
   });
 
+  test("lowers an orphaned shell_call_output to a labeled user message with its text", async () => {
+    const { body } = await drive([
+      { type: "shell_call_output", call_id: "gone-shell", output: [
+        { stdout: "listing", stderr: "", outcome: { type: "exit", exit_code: 0 } },
+      ] },
+      { type: "message", role: "user", content: [{ type: "input_text", text: "next" }] },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.some(item => item.type === "shell_call_output")).toBe(false);
+    expect(input[0]).toMatchObject({ type: "message", role: "user" });
+    expect(JSON.stringify(input[0])).toContain("[tool output for gone-shell]\\nlisting\\n[exit 0]");
+  });
+
   test("a dangling shell placeholder does not block function-call adjacency", async () => {
     const { body } = await drive([
       { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "thinking" }] },

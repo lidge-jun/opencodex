@@ -122,6 +122,23 @@ function orphanedToolOutputContent(output: unknown, callId = ""): Record<string,
   return content;
 }
 
+/** Text of a hosted `shell_call_output`: `{stdout, stderr, outcome}` chunks, text parts, or a string. */
+function hostedShellOutputText(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (!Array.isArray(output)) return "";
+  const pieces: string[] = [];
+  for (const chunk of output) {
+    if (!isPlainObject(chunk)) continue;
+    for (const field of [chunk.stdout, chunk.stderr, chunk.text]) {
+      if (typeof field === "string" && field.length > 0) pieces.push(field);
+    }
+    const outcome = chunk.outcome;
+    if (isPlainObject(outcome) && outcome.type === "timeout") pieces.push("[timeout]");
+    else if (isPlainObject(outcome) && outcome.type === "exit" && typeof outcome.exit_code === "number") pieces.push(`[exit ${outcome.exit_code}]`);
+  }
+  return pieces.join("\n");
+}
+
 /** True when a Responses tool output item is present but carries no usable content. */
 function isToolOutputEmpty(output: unknown): boolean {
   if (typeof output === "string") return output.trim() === "";
@@ -399,6 +416,24 @@ export function repairOrphanedInputItems(
   for (const item of input) {
     if (!isPlainObject(item)) { flushPendingSyntheticOutputs(); repaired.push(item); continue; }
     if (dropReasoning && item.type === "reasoning") { changed = true; continue; }
+    // A hosted shell result whose call is absent is the same orphan as a function output: keep its
+    // text as a labeled user message instead of leaving an unresolved reference upstream.
+    if (item.type === "shell_call_output" && repairOrphanOutputs) {
+      const callId = typeof item.call_id === "string" ? item.call_id : "";
+      if (callId.length > 0 && !functionCallIds.has(callId)) {
+        flushPendingSyntheticOutputs();
+        changed = true;
+        const text = hostedShellOutputText(item.output);
+        const msg: Record<string, unknown> = {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: `[tool output for ${callId}]${text ? `\n${text}` : ""}` }],
+        };
+        copyItemProvenance(item, msg);
+        repaired.push(msg);
+        continue;
+      }
+    }
     const isFnOutput = item.type === "function_call_output";
     const isCustomOutput = item.type === "custom_tool_call_output";
     if (isFnOutput || isCustomOutput) {
