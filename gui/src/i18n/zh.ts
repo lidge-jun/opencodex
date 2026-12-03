@@ -3341,6 +3341,7 @@ export const zh: Record<TKey, string> = {
   "pws.xaiChatOptInMixed": "只有一个模型使用 Chat。",
   "pws.subscriptionRetries": "输出前使用同一模型重试的次数",
   "pws.subscriptionRetriesDefault": "默认（主账号不重试）",
+  "pws.subscriptionRetryHold": "Pre-output refusal hold (ms)",
   "pws.cursorTransport": "Cursor 传输协议",
   "pws.cursorTransportHttp2": "HTTP/2（默认）",
   "pws.cursorTransportHttp1": "HTTP/1.1（代理兼容）",

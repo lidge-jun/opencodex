@@ -2131,6 +2131,7 @@ export const es = {
   "pws.xaiChatOptInMixed": "Solo un modelo utiliza el chat.",
   "pws.subscriptionRetries": "Reintentos con el mismo modelo antes de la salida",
   "pws.subscriptionRetriesDefault": "Predeterminado (reintentos principales desactivados)",
+  "pws.subscriptionRetryHold": "Pre-output refusal hold (ms)",
   "pws.cursorTransport": "Transporte Cursor",
   "pws.cursorTransportHttp2": "HTTP/2 (predeterminado)",
   "pws.cursorTransportHttp1": "HTTP/1.1 (compatibilidad proxy)",

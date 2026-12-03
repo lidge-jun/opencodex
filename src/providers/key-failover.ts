@@ -344,6 +344,7 @@ export function isOpenCodeGoDestination(
 const DEFAULT_TRANSIENT_RETRY = {
   enabled: true,
   attempts: 3,
+  holdMaxMs: 10_000,
 } as const satisfies Required<TransientRetryPolicy>;
 
 /**
@@ -772,6 +773,7 @@ export function transientRetryPolicyFor(provider: OcxProviderConfig): Required<T
   return {
     enabled: policy.enabled ?? DEFAULT_TRANSIENT_RETRY.enabled,
     attempts: policy.attempts ?? DEFAULT_TRANSIENT_RETRY.attempts,
+    holdMaxMs: policy.holdMaxMs ?? DEFAULT_TRANSIENT_RETRY.holdMaxMs,
   };
 }
 

@@ -189,7 +189,9 @@ export function subscriptionPreOutputRefusalHold(
   }
   if (usesCodexForwardPoolAuth(authCtx, provider) || (authCtx.kind === "main"
     && isCanonicalOpenAiForwardProvider(provider) && transientRetryPolicyFor(provider))) {
-    return codexWsPreOutputRefusalHold(connectMs);
+    const policy = transientRetryPolicyFor(provider);
+    const configuredHoldMaxMs = provider.transientRetryOn5xx?.holdMaxMs;
+    return codexWsPreOutputRefusalHold(connectMs, undefined, policy?.holdMaxMs ?? configuredHoldMaxMs);
   }
   return undefined;
 }
