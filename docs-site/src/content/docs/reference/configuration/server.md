@@ -1123,6 +1123,25 @@ subject to configured memory routing. These rules apply to concrete and combo ta
 }
 ```
 
+### Use a failover combo as the shadow target
+
+To give intercepted helper calls a backup, create a failover combo with your preferred route first.
+For example, if you have OpenAI and Anthropic subscription routes configured, create the combo and
+select it as the shadow target using the `combo/` prefix. Substitute model IDs from your configuration.
+
+```sh
+ocx combo set title-helpers --strategy failover --targets "openai/gpt-5.6-sol,anthropic/claude-haiku-5-5" --quota-only-fallback on
+ocx models shadow set combo/title-helpers --enabled on
+```
+
+In this example, the combo tries the next eligible target only after confirmed quota or billing
+exhaustion before output begins. If the provider temporarily throttles a request, the caller receives
+the rate-limit error. If the first target is already cooling down from a temporary throttle, the combo
+returns `503 Service Unavailable` without contacting any target. Set `--quota-only-fallback off` on
+the combo to allow fallback for other retryable failures before output begins.
+
+See [Combos](/guides/combos/) for target eligibility and [metered fallback consent](/guides/combos/#metered-fallback-consent).
+
 ### When the target is unavailable
 
 The replacement is the one destination the operator chose, so a target that stops resolving fails
