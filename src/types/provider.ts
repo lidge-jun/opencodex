@@ -92,6 +92,8 @@ export interface TransientRetryPolicy {
    * share this single budget, so `3` means at most three real requests reach the provider.
    */
   attempts?: number;
+  /** Maximum time to hold empty Responses lifecycle frames while waiting for a replayable refusal. */
+  holdMaxMs?: number;
 }
 
 /**

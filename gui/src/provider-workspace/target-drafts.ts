@@ -42,6 +42,7 @@ export interface ProviderSettingsDraft {
   preserveReasoningReplay: boolean;
   liveModels: boolean;
   subscriptionRetries: string;
+  subscriptionRetryHoldMs: string;
   cursorHttpVersion: "http2" | "http1.1";
   pacingEnabled: boolean;
   keyPacing: ProviderSettingsKeyPacing;
@@ -157,6 +158,11 @@ function subscriptionRetries(item: WorkspaceItem): string {
   return String(policy.attempts - 1);
 }
 
+function subscriptionRetryHoldMs(item: WorkspaceItem): string {
+  const value = item.transientRetryOn5xx?.holdMaxMs;
+  return value === undefined ? "" : String(value);
+}
+
 export function providerSettingsDraftFromItem(item: WorkspaceItem): ProviderSettingsDraft {
   const liveModelDiscoverySupported = providerSupportsLiveModelDiscovery(item.name, item);
   return {
@@ -172,6 +178,7 @@ export function providerSettingsDraftFromItem(item: WorkspaceItem): ProviderSett
     preserveReasoningReplay: item.preserveResponsesReasoningContent === true,
     liveModels: liveModelDiscoverySupported ? item.liveModels !== false : false,
     subscriptionRetries: subscriptionRetries(item),
+    subscriptionRetryHoldMs: subscriptionRetryHoldMs(item),
     cursorHttpVersion: effectiveCursorHttpVersion(item.upstreamHttpVersion),
     pacingEnabled: item.requestPacing?.enabled === true,
     keyPacing: {
@@ -317,7 +324,8 @@ export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved:
     || draft.note.trim() !== (saved.note ?? "")
     || draft.allowPrivateNetwork !== (saved.allowPrivateNetwork ?? false)
     || draft.liveModels !== savedLiveModels
-    || (saved.name === "openai" && draft.subscriptionRetries !== subscriptionRetries(saved))
+    || (saved.name === "openai" && (draft.subscriptionRetries !== subscriptionRetries(saved)
+      || draft.subscriptionRetryHoldMs !== subscriptionRetryHoldMs(saved)))
     || (adapter === "cursor" && draft.cursorHttpVersion !== savedCursorHttpVersion);
 }
 
@@ -364,7 +372,14 @@ export function providerSettingsDeltaPatch(
     patch.preserveResponsesReasoningContent = draft.preserveReasoningReplay;
   }
   if (saved.name === "openai" && draft.subscriptionRetries !== baseline.subscriptionRetries) {
-    patch.transientRetryOn5xx = draft.subscriptionRetries === "" ? null : { attempts: Number(draft.subscriptionRetries) + 1 };
+    patch.transientRetryOn5xx = draft.subscriptionRetries === "" ? null : {
+      attempts: Number(draft.subscriptionRetries) + 1,
+      ...(draft.subscriptionRetryHoldMs === "" ? {} : { holdMaxMs: Number(draft.subscriptionRetryHoldMs) }),
+    };
+  } else if (saved.name === "openai" && draft.subscriptionRetryHoldMs !== baseline.subscriptionRetryHoldMs) {
+    patch.transientRetryOn5xx = draft.subscriptionRetryHoldMs === "" ? null : {
+      holdMaxMs: Number(draft.subscriptionRetryHoldMs),
+    };
   }
   if (adapter === "cursor" && draft.cursorHttpVersion !== baseline.cursorHttpVersion) {
     patch.upstreamHttpVersion = draft.cursorHttpVersion === "http1.1" ? "http1.1" : null;
@@ -406,6 +421,7 @@ export function rebaseProviderSettingsDraft(
     preserveReasoningReplay: pick("preserveReasoningReplay"),
     liveModels: pick("liveModels"),
     subscriptionRetries: pick("subscriptionRetries"),
+    subscriptionRetryHoldMs: pick("subscriptionRetryHoldMs"),
     cursorHttpVersion: pick("cursorHttpVersion"),
     pacingEnabled: pick("pacingEnabled"),
     keyPacing: pick("keyPacing"),

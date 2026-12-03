@@ -214,9 +214,13 @@ export interface CodexWsPreOutputRefusalHold {
  * earlier than this, so ending every hold by half of it means a held turn always commits well before
  * that deadline could abort it, however late the first lifecycle frame arrives.
  */
-export function codexWsPreOutputRefusalHold(connectMs: number, now = Date.now()): CodexWsPreOutputRefusalHold {
+export function codexWsPreOutputRefusalHold(
+  connectMs: number,
+  now = Date.now(),
+  maxMs = CODEX_WS_PRE_OUTPUT_REFUSAL_HOLD_MAX_MS,
+): CodexWsPreOutputRefusalHold {
   const half = Math.max(0, Math.floor(connectMs / 2));
-  return { maxMs: Math.min(CODEX_WS_PRE_OUTPUT_REFUSAL_HOLD_MAX_MS, half), until: now + half };
+  return { maxMs: Math.min(maxMs, half), until: now + half };
 }
 
 /** Only an absent mark or boolean false permits replay, on both the event and its snapshot. */
