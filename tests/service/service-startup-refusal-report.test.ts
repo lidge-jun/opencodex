@@ -87,6 +87,7 @@ test("the service report quotes a refusal logged after the mark, and never an ol
     expect(errors.join("\n")).toContain("The manager registered the job");
   } finally {
     error.mockRestore();
-    process.exitCode = exitCode;
+    // Bun keeps a non-zero exit code when it is reset to undefined.
+    process.exitCode = exitCode ?? 0;
   }
 });
