@@ -975,6 +975,14 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   for its leader and process group on POSIX, or for tree termination and leader closure on Windows, before
   removing the workspace. If cleanup cannot be confirmed, OpenCodex logs a warning, retains
   the workspace and fails any affected turn. Retained workspaces can accumulate after repeated failures.
+- **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
+  standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
+  with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
+  Because each ACP turn opens a fresh CLI session, `agy` stores per-turn conversation databases under its own CLI data
+  directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
+  `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex never modifies
+  CLI-owned data; reclaim disk space directly with `agy conversations clean --older-than 7d --dry-run` (or prefix
+  `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` for a named account).
 
 ## A6API credit quota
 

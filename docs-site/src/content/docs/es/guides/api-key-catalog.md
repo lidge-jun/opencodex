@@ -424,6 +424,7 @@ Los argumentos de cada llamada a una herramienta pueden ocupar hasta 2 MiB una v
   o a que se termine el árbol de procesos y se cierre el proceso principal en Windows, antes de eliminar el espacio de
   trabajo. Si no puede confirmar la limpieza, registra una advertencia, conserva el espacio de trabajo y da por fallido el
   turno afectado. Los espacios de trabajo conservados pueden acumularse tras fallos repetidos.
+- **Errores de cuota e historial de conversaciones de la CLI:** cuando Antigravity CLI devuelve una cuota agotada como un aviso aislado `⚠` al finalizar con `end_turn`, OpenCodex devuelve HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`) con texto fijo en lugar de emitir el aviso como una respuesta normal del asistente, y nunca cambia de cuenta automáticamente. Como cada turno ACP inicia una sesión nueva de la CLI, `agy` guarda bases de datos de conversación en su propio directorio (`~/.gemini/antigravity-cli/conversations/` para la cuenta predeterminada o `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` para un perfil nombrado). OpenCodex nunca modifica los archivos propios de la CLI; puedes liberar espacio directamente con `agy conversations clean --older-than 7d --dry-run` (o anteponiendo `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` para una cuenta nombrada).
 
 <a id="a6api-credit-quota"></a>
 
