@@ -25,6 +25,7 @@ import {
   acpPromptBlocks, UnsupportedAcpMedia, classifyFrame, initializeFrame, mapAcpUsage, methodNotFoundFrame, permissionCancelledFrame,
   sessionCancelFrame, sessionNewFrame, sessionPromptFrame, setConfigOptionFrame, type AcpFailureCode, type JsonRpcId,
 } from "./acp";
+import { mapAcpUsageUpdate } from "./acp";
 import {
   currentSelection, effortLabels, findSelector, matchValue, parseConfigOptions, proveModel,
   type AcpConfigOption, type AcpSelectValue,
@@ -600,6 +601,12 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         return;
       }
       if (!prompting) return;
+      if (update.sessionUpdate === "usage_update") {
+        const nextUsage = mapAcpUsageUpdate(update, usage);
+        if (nextUsage) usage = nextUsage;
+        emit({ type: "heartbeat" });
+        return;
+      }
       if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")
         && captureClientCall(update)) return;
       for (const event of acpUpdateToEvents(update)) {
