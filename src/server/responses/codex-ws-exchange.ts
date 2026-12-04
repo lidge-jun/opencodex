@@ -841,9 +841,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           keys: traceKeys(p),
           snapshotKeys: record(p.response) ? traceKeys(p.response) : [],
           metadataKeys: type === "response.metadata" && record(p.metadata) ? traceKeys(p.metadata) : [],
-          metadataKind: type === "response.metadata" && record(p.metadata)
-            ? (p.metadata.type === "safety_buffering" ? "safety_buffering"
-              : typeof p.metadata.type === "string" && /^[a-z][a-z0-9_]{0,40}$/.test(p.metadata.type) ? p.metadata.type : "unknown") : null,
+          metadataKind: type === "response.metadata" ? "metadata-notice" : null,
           lane: p.stream_id !== undefined,
           empty: isEmptyCodexWsLifecycleEvent(p),
           unsafe: responsesFrameIsReplayUnsafe(p),

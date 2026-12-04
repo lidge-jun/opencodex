@@ -318,6 +318,14 @@ describe("everything else keeps today's settle", () => {
     expect(body).toContain("server_is_overloaded");
   });
 
+  test("a safety_buffering metadata notice before the refusal stays replayable", async () => {
+    const notice = { ...METADATA_NOTICE, metadata: { type: "safety_buffering", provider_owned: true } };
+    const projection = await exchange(opened(CREATED, IN_PROGRESS, notice, OVERLOADED));
+    expect(projection.status).toBe(503);
+    expect(isCodexWsPreOutputRefusal(projection)).toBe(true);
+    expect(readCodexWsStage(projection)).toMatchObject({ relayedEvents: 4, terminalEvent: "error" });
+  });
+
   test("a metadata notice naming another response commits the held preamble", async () => {
     const body = await committed(await exchange(opened(CREATED, IN_PROGRESS, { ...METADATA_NOTICE, response_id: "resp_other" }, OVERLOADED)));
     expect(body).toContain("response.metadata");
@@ -341,6 +349,9 @@ describe("everything else keeps today's settle", () => {
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, response_id: "resp_1", sequence_number: 3 })).toBe(true);
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, stream_id: "stream-1" })).toBe(true);
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, response_id: 7 })).toBe(false);
+    // The one kind upstream names by `type` is held like any other output-free notice.
+    expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, metadata: { type: "safety_buffering" } })).toBe(true);
+    expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, metadata: { type: "safety_buffering", provider_owned: true } })).toBe(true);
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, metadata: "moderation" })).toBe(false);
     expect(isCodexWsMetadataNotice({ type: "response.output_item.added", response_id: "resp_1", metadata: {} })).toBe(false);
     // The general lifecycle contract is unchanged: the notice is not a lifecycle frame.
