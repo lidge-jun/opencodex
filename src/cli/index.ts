@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import "../lib/process-holder-native";
 import { serviceStayOutExitCode } from "../service/windows-wrapper-exit";
 import { isSupervisedServiceChild, serviceChildOwnershipDecisionForClassifiedChild } from "../service/service-child-ownership";
 import { withoutSupervisorMarkers } from "../lib/supervisor-markers";

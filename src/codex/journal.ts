@@ -10,6 +10,7 @@ import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
 import { ConfigWriteContentChanged, configWriteLockFailureMessage, withConfigWriteLockHeld } from "./config-write-lock";
 import type { LockHandle } from "./config-write-lock";
 import { CODEX_HOME, CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, resolveCodexCatalogPath } from "./paths";
+import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "./subagent-defaults";
 import { appendInjectedRootHistory, captureJournalConfigFields, ownedJournalCatalogBinding, parseInjectedRootHistory, restoreJournalConfigFields, snapshotDisconnectRecovery, type InjectedRootHistory, type InjectedRootKey, type JournalConfigFields } from "./journal-config-restore";
 
@@ -25,8 +26,32 @@ import { appendInjectedRootHistory, captureJournalConfigFields, ownedJournalCata
 export const JOURNAL_PATH = join(CODEX_HOME, CODEX_HOME_JOURNAL_FILE);
 
 export type JournalOwner =
-  | { kind: "process"; pid: number }
+  /** `startTime` and `ownerScope`: the owner's identity (src/lib/process-holder.mjs); absent in older journals. */
+  | { kind: "process"; pid: number; startTime?: string; ownerScope?: object }
   | { kind: "client"; apiKeyId: string };
+
+/**
+ * Whether a process owner of the journal may still be running: false only on positive evidence that it
+ * is gone (its PID unused, or, for an owner that recorded its identity, naming another process in its
+ * PID space). EPERM or any other probe failure is an owner that may be live. A PID that is not a positive
+ * integer names no owner to wait for.
+ */
+export function journalProcessOwnerMayBeLive(owner: Extract<JournalOwner, { kind: "process" }>, holderIo?: ProcessHolderIo): boolean {
+  if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false;
+  if (owner.ownerScope === undefined) return holderPidMayBeAlive(owner.pid, holderIo);
+  return observeRecordedHolder(owner, holderIo) !== "gone";
+}
+
+/** A journal's process owner with its identity fields, when they are well formed. */
+export function journalProcessOwner(owner: unknown): Extract<JournalOwner, { kind: "process" }> | null {
+  if (!owner || typeof owner !== "object") return null;
+  const view = owner as Record<string, unknown>;
+  if (view.kind !== "process" || typeof view.pid !== "number" || !Number.isSafeInteger(view.pid) || view.pid <= 0) return null;
+  const startTime = typeof view.startTime === "string" && view.startTime.length <= 80 ? view.startTime : undefined;
+  const scope = view.ownerScope;
+  const ownerScope = scope && typeof scope === "object" && !Array.isArray(scope) ? scope : undefined;
+  return { kind: "process", pid: view.pid, ...(startTime ? { startTime } : {}), ...(ownerScope ? { ownerScope } : {}) };
+}
 
 interface Journal {
   version: 1;
@@ -330,7 +355,7 @@ export function writeJournal(options: WriteJournalOptions = {}, hooks: AtomicWri
     pid: process.pid,
     owner: options.owner?.kind === "client"
       ? { kind: "client", apiKeyId: options.owner.apiKeyId }
-      : { kind: "process", pid: process.pid },
+      : { kind: "process", pid: process.pid, ...selfHolderIdentity() },
     timestamp: new Date().toISOString(),
   };
   atomicWriteFile(JOURNAL_PATH, JSON.stringify(journal), undefined, hooks);
@@ -491,9 +516,8 @@ export function journalOwner(options: { readOnly?: boolean } = {}): JournalOwner
   if (journal.owner?.kind === "client" && typeof journal.owner.apiKeyId === "string" && journal.owner.apiKeyId) {
     return { kind: "client", apiKeyId: journal.owner.apiKeyId };
   }
-  if (journal.owner?.kind === "process" && Number.isSafeInteger(journal.owner.pid) && journal.owner.pid > 0) {
-    return { kind: "process", pid: journal.owner.pid };
-  }
+  const processOwner = journalProcessOwner(journal.owner);
+  if (processOwner) return processOwner;
   return Number.isSafeInteger(journal.pid) && journal.pid > 0
     ? { kind: "process", pid: journal.pid }
     : null;
@@ -754,20 +778,15 @@ export function reconcileJournal(options: ReconcileJournalOptions = {}): boolean
     console.error(`⚠️  Uncommitted or mismatched client routing (${owner.apiKeyId}) was restored from the Codex journal.`);
     return true;
   }
-  const pid = owner?.kind === "process" ? owner.pid : journal.pid;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "EPERM") {
-      return false;
-    }
-  }
+  // Only positive evidence proves the owner gone; EPERM or any other probe failure may be a live owner. A
+  // journal that names no valid PID has no owner to wait for, as before.
+  const processOwner = journalProcessOwner(owner) ?? { kind: "process" as const, pid: journal.pid };
+  if (journalProcessOwnerMayBeLive(processOwner)) return false;
   if (options.adoptUpdateHandover) {
     // The original baseline and injected-state hashes stay as written; only ownership moves.
     // Published like every other journal write, so a replaced Codex home is refused rather
     // than overwritten; a refusal preserves both the journal and the config.
-    const adopted = JSON.stringify({ ...journal, pid: process.pid, owner: { kind: "process", pid: process.pid } });
+    const adopted = JSON.stringify({ ...journal, pid: process.pid, owner: { kind: "process", pid: process.pid, ...selfHolderIdentity() } });
     try { publishCodexArtifact(JOURNAL_PATH, handle, (path, hooks) => atomicWriteFile(path, adopted, undefined, hooks)); }
     catch { console.error("⚠️ The Codex journal handed over by an update could not be adopted; the journal and configuration were preserved."); }
     return false;
@@ -788,7 +807,7 @@ export function reconcileJournal(options: ReconcileJournalOptions = {}): boolean
   // artifacts are already original still cleans itself up (complete removes
   // it) but has nothing to report — claiming a restore then cries wolf.
   if (!restored.configRewritten && !restored.profileRewritten) { warnIfJournalRetained(); return false; }
-  console.error(`⚠️  Previous session (PID ${pid}) did not shut down cleanly. Codex state restored from journal.`);
+  console.error(`⚠️  Previous session (PID ${processOwner.pid}) did not shut down cleanly. Codex state restored from journal.`);
   return true;
   });
   if (!locked.ok && locked.error === "unsafe") console.error(configWriteLockFailureMessage(locked));

@@ -8,7 +8,7 @@ import { getCodexHome } from "../codex/paths";
 import { detectCodexRoutingDrift } from "../codex/routing-drift";
 import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import { currentExternalCodexModelProvider } from "../codex/inject";
-import { journalOwner, reconcileJournal } from "../codex/journal";
+import { journalOwner, journalProcessOwnerMayBeLive, reconcileJournal } from "../codex/journal";
 import { shouldSyncCodexOnStart } from "../codex/desired-state";
 import { loadConfig } from "../config";
 import { updateTeardownHandoverPending } from "../update/teardown-handover";
@@ -129,7 +129,7 @@ function recordedOwnerMayBeLive(pid: number, readCommandLine?: typeof readProces
 /** A temporarily vacant port does not release an active process's journal. */
 export function hasLiveStartupJournalOwner(): boolean {
   const owner = journalOwner({ readOnly: true });
-  return owner?.kind === "process" && recordedOwnerMayBeLive(owner.pid);
+  return owner?.kind === "process" && journalProcessOwnerMayBeLive(owner);
 }
 
 function loopbackPort(raw: string | null): number | null {
