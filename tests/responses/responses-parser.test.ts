@@ -1017,6 +1017,38 @@ describe("codex-rs compat surface (260707)", () => {
     expect(parsed.context.messages[1]?.content).toBe("file");
   });
 
+  test("hosted shell output stays on the assistant until both parallel tool results arrive", () => {
+    const { context } = parseRequest({ ...base, input: [
+      { type: "function_call", call_id: "dir", name: "list", arguments: "{}" },
+      { type: "custom_tool_call", call_id: "doc", name: "read", input: "README.md" },
+      { type: "custom_tool_call_output", call_id: "doc", output: "readme" },
+      { type: "shell_call", call_id: "s1", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "s1", output: "/workspace" },
+      { type: "function_call_output", call_id: "dir", output: "README.md" },
+      { type: "shell_call", call_id: "s2", action: { commands: ["whoami"] } },
+      { type: "shell_call_output", call_id: "s2", output: "operator" },
+    ]});
+    expect(context.messages.map(m => m.role)).toEqual(["assistant", "toolResult", "assistant", "toolResult", "assistant", "user"]);
+    expect(context.messages[2]?.content).toEqual([{ type: "text", text: "pwd" }, { type: "text", text: "/workspace" }]);
+    expect(context.messages.at(-1)?.content).toBe("operator");
+  });
+
+  test.each(["user", "developer"])("hosted shell replay keeps a batch across system instructions and clears it at a %s message", role => {
+    const { context } = parseRequest({ ...base, input: [
+      { type: "function_call", call_id: "c1", name: "read", arguments: "{}" },
+      { type: "message", role: "system", content: "Use relative paths." },
+      { type: "additional_tools", tools: [] },
+      { type: "shell_call", call_id: "s1", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "s1", output: "/workspace" },
+      { type: "message", role, content: "Start a new turn." },
+      { type: "shell_call", call_id: "s2", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "s2", output: "/next" },
+    ]});
+    expect(context.messages.map(m => m.role)).toEqual(["assistant", role, "assistant", "user"]);
+    expect(context.messages[0]?.content).toContainEqual({ type: "text", text: "/workspace" });
+    expect(context.messages.at(-1)?.content).toBe("/next");
+  });
+
   test("hosted shell output with mixed text and media lowers to assistant text parts inside an open tool batch", () => {
     const parsed = parseRequest({ ...base, input: [
       { type: "function_call", call_id: "c1", name: "read", arguments: "{}" },
