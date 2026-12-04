@@ -146,6 +146,61 @@ test("rejects duplicate config IDs across categories", () => {
   ])).toBeUndefined();
 });
 
+describe("ACP child proxy and CA environment", () => {
+  const workspace = { tmp: "/tmp/ocx-agy-env-test/.tmp" };
+
+  test("inherits host proxy and CA vars with loopback bypass while dropping unrelated secrets", async () => {
+    const { agyAcpNetworkEnv, agyAcpProbeEnv } = await import("../../src/adapters/agy-acp/env");
+    const host = {
+      PATH: "/usr/bin",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      NO_PROXY: "corp.internal",
+      AGY_CA_CERT: "/etc/ssl/custom-ca.pem",
+      OPENCODEX_ADMIN_AUTH_TOKEN: "secret-admin-token",
+      OPENAI_API_KEY: "sk-secret-value",
+    };
+    const probeEnv = agyAcpProbeEnv(workspace, host);
+    expect(probeEnv.HTTPS_PROXY).toBeUndefined();
+    expect(probeEnv.AGY_CA_CERT).toBeUndefined();
+
+    const env = agyAcpNetworkEnv(workspace, undefined, host);
+    expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
+    expect(env.NO_PROXY).toBe("corp.internal,127.0.0.1,localhost,::1");
+    expect(env.AGY_CA_CERT).toBe("/etc/ssl/custom-ca.pem");
+    expect(env.OPENCODEX_ADMIN_AUTH_TOKEN).toBeUndefined();
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+  });
+
+  test("honors per-provider direct, explicit HTTP/SOCKS5 proxy, and noProxy overrides", async () => {
+    const { agyAcpNetworkEnv } = await import("../../src/adapters/agy-acp/env");
+    const host = {
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      ALL_PROXY: "socks5h://127.0.0.1:7891",
+      NO_PROXY: "host.local",
+    };
+
+    const direct = agyAcpNetworkEnv(workspace, { proxy: "direct" }, host);
+    expect(direct.HTTP_PROXY).toBeUndefined();
+    expect(direct.HTTPS_PROXY).toBeUndefined();
+    expect(direct.ALL_PROXY).toBeUndefined();
+
+    const http = agyAcpNetworkEnv(workspace, { proxy: "http://proxy.example:8080", noProxy: ["internal.test"] }, host);
+    expect(http.HTTP_PROXY).toBe("http://proxy.example:8080/");
+    expect(http.HTTPS_PROXY).toBe("http://proxy.example:8080/");
+    expect(http.ALL_PROXY).toBeUndefined();
+    expect(http.NO_PROXY).toBe("internal.test,127.0.0.1,localhost,::1");
+
+    const socks = agyAcpNetworkEnv(workspace, { proxy: "socks5h://127.0.0.1:1080" }, host);
+    expect(socks.ALL_PROXY).toBe("socks5h://127.0.0.1:1080");
+    expect(socks.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+    expect(socks.NO_PROXY).toBe("127.0.0.1,localhost,::1");
+
+    const clean = agyAcpNetworkEnv(workspace, undefined, {});
+    expect(clean.NO_PROXY).toBeUndefined();
+  });
+});
+
 describe("ACP output streaming", () => {
   test.each(["text_delta", "thinking_delta"] as const)("masks opaque OAuth fields in %s across frame boundaries", type => {
     const seen: string[] = [];

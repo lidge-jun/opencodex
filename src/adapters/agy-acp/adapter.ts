@@ -17,9 +17,9 @@
  */
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
-import { baseScopedEnv } from "../coding-agent/turn";
 import { getConfigDir } from "../../config/paths";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
+import { agyAcpNetworkEnv, agyAcpProbeEnv, InvalidProviderEgressError } from "./env";
 import {
   ACP_AUTH_REQUIRED, MAX_ACP_LINE_BYTES, MAX_ACP_TOTAL_BYTES, acpSystemText, acpTerminal, acpUpdateToEvents,
   acpPromptBlocks, UnsupportedAcpMedia, classifyFrame, initializeFrame, mapAcpUsage, methodNotFoundFrame, permissionCancelledFrame,
@@ -102,7 +102,7 @@ async function runVersion(
   try {
     workspace = await makeWorkspace();
     if (signal?.aborted || readAgyExecutable(binary)?.identity !== executable.identity) throw new Error("Version probe cancelled before spawn");
-    const probe = spawnChild(executable.path, ["--version"], { cwd: workspace.dir, env: childEnv(workspace) });
+    const probe = spawnChild(executable.path, ["--version"], { cwd: workspace.dir, env: agyAcpProbeEnv(workspace) });
     child = probe;
     let out: string | undefined = "";
     const exitCode = await new Promise<number | null | undefined>(resolve => {
@@ -147,11 +147,6 @@ async function runVersion(
     }
   }
   return signal?.aborted ? undefined : version;
-}
-
-function childEnv(workspace: TurnWorkspace): Record<string, string> {
-  // A scoped allowlist, never the proxy's environment: no provider, admin or API credentials.
-  return { ...baseScopedEnv(), NO_COLOR: "1", TMPDIR: workspace.tmp, TEMP: workspace.tmp, TMP: workspace.tmp };
 }
 
 function wireModelId(modelId: string): string {
@@ -266,9 +261,20 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       emit(failure("agy_acp_unavailable", "Check the selected account with ocx account agy list and use agy 1.5.18+ for named accounts."));
       return;
     }
+    let baseEnv: Record<string, string>;
+    try {
+      baseEnv = agyAcpNetworkEnv(workspace, provider);
+    } catch (error) {
+      await cleanup(workspace);
+      if (error instanceof InvalidProviderEgressError) {
+        emit(invalidRequest("agy_acp_invalid_proxy", "The Antigravity CLI (ACP) provider proxy configuration is invalid."));
+        return;
+      }
+      throw error;
+    }
     let child: AgyAcpChild;
     try {
-      child = spawnChild(turn.binary, [...AGY_ACP_ARGS, ...profile.args], { cwd: workspace.dir, env: { ...childEnv(workspace), ...profile.env } });
+      child = spawnChild(turn.binary, [...AGY_ACP_ARGS, ...profile.args], { cwd: workspace.dir, env: { ...baseEnv, ...profile.env } });
     } catch {
       await cleanup(workspace);
       emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT));

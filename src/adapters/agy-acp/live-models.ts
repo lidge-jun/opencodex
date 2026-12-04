@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { baseScopedEnv } from "../coding-agent/turn";
+import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
 import { classifyFrame, initializeFrame, methodNotFoundFrame, permissionCancelledFrame, sessionNewFrame, setConfigOptionFrame } from "./acp";
 import { probeAgyVersion, readAgyExecutable, resolveAgyBinary } from "./binary";
 import { currentSelection, findSelector, isGeminiValue, matchValue, normalizeLabel, parseConfigOptions, proveModel, readThoughtLevels, type AgyThoughtLevels } from "./options";
@@ -111,14 +111,14 @@ async function probe(configDir: string, name: string): Promise<DiscoveredModel[]
   const workspace = await createTurnWorkspace(configDir);
   let child: AgyAcpChild | undefined;
   try {
-    const env = { ...baseScopedEnv(), NO_COLOR: "1", TMPDIR: workspace.tmp, TEMP: workspace.tmp, TMP: workspace.tmp };
+    const env = agyAcpProbeEnv(workspace);
     const version = await probeAgyVersion(executable.path, async path => (await run(path, ["--version"], {
       cwd: workspace.dir, env, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true,
     })).stdout);
     if (!version.ok || readAgyExecutable(binary)?.identity !== executable.identity) return [];
     const profile = launchForProfile(name, version.version);
     child = defaultAgyAcpSpawn(executable.path, ["acp", "--sandbox", ...profile.args], {
-      cwd: workspace.dir, env: { ...env, ...profile.env },
+      cwd: workspace.dir, env: { ...agyAcpNetworkEnv(workspace), ...profile.env },
     });
     return await readCatalog(child, workspace.dir);
   } finally {
