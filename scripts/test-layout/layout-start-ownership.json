@@ -20,6 +20,7 @@
   "lab-ledger-lock-holder.test.ts": "lab",
   "journal-owner-holder.test.ts": "codex-integration",
   "service-startup-refusal-report.test.ts": "service",
+  "startup-refusal-status.test.ts": "cli",
   "service-start-refusal-backoff.test.ts": "service",
   "proxy-liveness-nonloopback-bind-proof.test.ts": "server",
   "holder-probe-sites.test.ts": "lib",

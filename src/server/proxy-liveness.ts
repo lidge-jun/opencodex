@@ -711,7 +711,7 @@ export async function observeProxyLiveness(
         ...(io.readCommandLineFn ? { readCommandLine: io.readCommandLineFn } : {}),
       }, remainingMs);
     } else {
-      const commandLine = (io.readCommandLineFn ?? readProcessCommandLine)(pid);
+      const commandLine = (io.readCommandLineFn ?? readProcessCommandLine)(pid, remainingMs);
       foreign = !!commandLine?.trim() && !isOcxCommandLine(commandLine);
     }
     if (!foreign) {
