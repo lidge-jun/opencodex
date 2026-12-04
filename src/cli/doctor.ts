@@ -1175,8 +1175,12 @@ export function proxyDownRestartHint(input: {
    * disk proves an unclean exit, not which signal caused it.
    */
   staleProcessState?: boolean;
+  /** The start error's text when `ocx start` would be refused now (src/cli/startup-refusal-status.ts). */
+  startupRefusal?: string | null;
 }): string | null {
   if (input.proxyRunning) return null;
+  // A restart would meet the same refusal: name it and its recovery step, not a restart command.
+  if (input.startupRefusal) return `The ocx proxy is not running, and starting it is refused. ${input.startupRefusal}`;
   // `serviceViable` alone conflates "no service at all" with "registered but stale or
   // stopped". Only the first wants `install`: re-registering an existing service costs a
   // UAC prompt on Windows and can switch a WinSW backend to Task Scheduler. A conflict
@@ -1867,6 +1871,8 @@ export async function runDoctor(args: string[] = []): Promise<void> {
       port: doctorConfig.port,
       hostname: doctorConfig.hostname,
     }),
+    startupRefusal: live ? null : (await (await import("./startup-refusal-status"))
+      .observeStandingStartupRefusal(() => ({ port: doctorConfig.port, hostname: doctorConfig.hostname })))?.message,
   });
   if (proxyDown) hints.push(proxyDown);
   for (const row of providerApiKeys) {

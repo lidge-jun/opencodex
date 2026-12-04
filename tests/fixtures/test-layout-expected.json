@@ -1332,6 +1332,7 @@
   "proxy-liveness-self-pid-record.test.ts": "server",
   "proxy-liveness-recorded-pid-reuse.test.ts": "server",
   "service-startup-refusal-report.test.ts": "service",
+  "startup-refusal-status.test.ts": "cli",
   "proxy-liveness-nonloopback-bind-proof.test.ts": "server",
   "system-restart-ownership.test.ts": "server",
   "proxy-liveness.test.ts": "server", "readyz-features.test.ts": "server", "served-by-header.test.ts": "server", "qoder-adapter.test.ts": "providers",
