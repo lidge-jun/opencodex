@@ -27,7 +27,7 @@ import { decodeWindowsTextBytes } from "../lib/windows-text";
 import { parseScQcBinaryPathName, scBinaryPathNamesExecutable } from "../service-manager-probe";
 import { parseListenPidsFromNetstat, type ListenPidScan } from "../server/port-reclaim";
 import { dropWindowsTcpRowsForLocalPort } from "../server/windows-tcp-drop";
-import { TASK, windowsLauncherVbsPath, windowsServiceScriptPath } from "./state";
+import { TASK, windowsLauncherPaths, windowsServiceScriptPath } from "./state";
 import { ancestorWrapperPids } from "./windows-guarded-manager";
 import type { WindowsCheckedStopDeps, WindowsTaskEndResult, WindowsWinswScmState, WindowsWinswStopResult } from "./windows-checked-stop";
 import {
@@ -231,7 +231,7 @@ export function winswStatusFromScState(state: WindowsWinswScmState): WinswStatus
 }
 
 export function windowsStopCanonicalPaths(): string[] {
-  return [windowsLauncherVbsPath(), windowsServiceScriptPath()];
+  return [...windowsLauncherPaths(), windowsServiceScriptPath()];
 }
 
 /**
@@ -256,7 +256,7 @@ export function wholeTimeoutMs(timeoutMs: number): number | null {
 /** The evidence snapshot with a floored timeout; 0 ms reads nothing (null, unreadable). */
 export function windowsStopSnapshot(timeoutMs: number): Promise<WindowsStopProcessEntry[] | null> {
   const whole = wholeTimeoutMs(timeoutMs);
-  return whole === null ? Promise.resolve(null) : windowsProcessSnapshot({ timeoutMs: whole });
+  return whole === null ? Promise.resolve(null) : windowsProcessSnapshot({ timeoutMs: whole, reportFailure: true });
 }
 
 /**
@@ -373,7 +373,7 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
       if (!gate() || !(timeoutMs >= 1) || options.signal?.aborted) return finish("failed", false);
       const deadline = performance.now() + Math.floor(timeoutMs);
       const withinDeadline = () => performance.now() < deadline && gate();
-      const launcher = windowsLauncherVbsPath();
+      const launcher = windowsLauncherPaths();
       const identity = options.taskEngineIdentity ?? (run === liveWindowsStopCommandRunner ? windowsProcessNative()?.sameUserIdentity : undefined);
       const script = Buffer.from(windowsTaskInstanceStopScript(identity !== undefined), "utf16le").toString("base64");
       let approved = false, dispatched = false, observedMutation = false;
@@ -402,9 +402,10 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
       if (refusal) throw refusal.cause;
       const lines = ended.stdout.trim().split(/\r?\n/);
       const attempted = observedMutation || lines.includes("stop-attempted");
-      if (ended.timedOut || ended.status !== 0) return finish("failed", attempted || dispatched);
+      if (ended.timedOut) return finish("timed-out", attempted || dispatched);
+      if (ended.status !== 0) return finish("failed", attempted || dispatched);
       const verdict = lines.at(-1);
-      if (verdict === "unverified-registration" || verdict === "denied") return finish(verdict, attempted);
+      if (verdict === "unverified-registration" || verdict === "denied" || verdict === "timed-out") return finish(verdict, attempted);
       if (approved && (verdict === "ended" || verdict === "not-running") && (!identity || verdict === expectedVerdict)) {
         return finish(verdict, attempted || verdict === "ended");
       }

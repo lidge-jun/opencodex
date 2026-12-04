@@ -160,6 +160,9 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   if (chatgptDesktop) console.warn(`⚠️  config.json ${chatgptDesktop} — the whole chatgptDesktop block is ignored, so the ChatGPT desktop integration reads as off`);
   warnDegradedStreamMode(rawParsed, validated);
   warnDegradedCompactionRouting(rawParsed, validated);
+  if (rawConfigRecord(rawParsed)?.compactionAdditionalInstructions !== undefined && validated.compactionAdditionalInstructions === undefined) {
+    console.warn("⚠️  invalid compactionAdditionalInstructions ignored; using only the built-in compaction prompt");
+  }
   warnDegradedMemoryModels(rawParsed, validated);
   warnDegradedTelemetry(rawParsed);
   // The schema replaces a malformed policy with { allProfiles: false }, which silently turns every Aside profile off (#6757).

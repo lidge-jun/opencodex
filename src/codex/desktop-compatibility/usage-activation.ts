@@ -1,9 +1,14 @@
 /** Account-bound, time-limited compatibility activation; no persistent settings or timers. */
 export type Observation = 'exhausted' | 'available' | 'protected';
-export type ApplyScope = 'selected-external-model' | 'account-ui-compatibility';
+/**
+ * `account-ui-compatibility` is the short trial after a fresh exhaustion observation.
+ * `routed-provider-capacity` is a standing policy: each response is corrected only while
+ * another OpenCodex provider reports remaining usage, so it has no trial deadline.
+ */
+export type ApplyScope = 'selected-external-model' | 'account-ui-compatibility' | 'routed-provider-capacity';
 type RefreshResult = {requested:number;closed:number;failed:number};
 export class UsageActivation {
-  private mode: 'observe' | 'apply' = 'observe';
+  private mode: 'observe' | 'apply' | 'routed' = 'observe';
   private phase = 'observing';
   private generation = 0;
   private latest: { kind:Observation; at:number } | null = null;
@@ -35,19 +40,25 @@ export class UsageActivation {
     return this.refresh(this.binding);
   }
   async activate(options:{scope:ApplyScope;accountWideConsent:boolean}) {
-    if(options.scope!=='account-ui-compatibility')return{accepted:false,reason:'selected-model-scope-unavailable',...this.snapshot()};
+    const routed=options.scope==='routed-provider-capacity';
+    if(!routed&&options.scope!=='account-ui-compatibility')return{accepted:false,reason:'selected-model-scope-unavailable',...this.snapshot()};
     if(!options.accountWideConsent)return{accepted:false,reason:'account-wide-scope-not-accepted',...this.snapshot()};
     const beforeVerification=this.generation,binding=this.binding;
     let verified:string|null;
     try{verified=await this.verifyIdentity();}catch{verified=null;}
     if(this.binding!==binding||this.generation!==beforeVerification)return{accepted:false,reason:'identity-not-verified',...this.snapshot()};
     if(verified!==binding){this.invalidateIdentity();return{accepted:false,reason:'identity-not-verified',...this.snapshot()};}
-    if(this.mode==='apply')return{accepted:false,reason:'activation-already-pending',...this.snapshot()};
-    const age=this.latest?this.clock()-this.latest.at:Infinity;
-    if(!this.latest||this.latest.kind!=='exhausted'||age<0||age>300000)return{accepted:false,reason:'no-fresh-eligible-exhaustion',...this.snapshot()};
-    // An exhausted observation authorizes one trial, not every retry within its TTL.
-    this.latest=null;
-    this.mode='apply';this.phase='awaiting-fresh-usage';this.startedAt=this.clock();this.outputs=0;
+    if(this.mode!=='observe')return{accepted:false,reason:'activation-already-pending',...this.snapshot()};
+    if(routed){
+      // The standing policy decides per response, so it neither needs nor consumes an observation.
+      this.mode='routed';this.phase='routed-awaiting-fresh-usage';this.startedAt=null;this.outputs=0;
+    } else {
+      const age=this.latest?this.clock()-this.latest.at:Infinity;
+      if(!this.latest||this.latest.kind!=='exhausted'||age<0||age>300000)return{accepted:false,reason:'no-fresh-eligible-exhaustion',...this.snapshot()};
+      // An exhausted observation authorizes one trial, not every retry within its TTL.
+      this.latest=null;
+      this.mode='apply';this.phase='awaiting-fresh-usage';this.startedAt=this.clock();this.outputs=0;
+    }
     const generation=++this.generation;
     let refreshed:RefreshResult;
     try { refreshed=await this.refresh(this.binding); }
@@ -68,9 +79,16 @@ export class UsageActivation {
     return{accepted:true,reason:'awaiting-new-response',refresh:refreshed,...this.snapshot()};
   }
   recordOutput(binding:string,generation:number) {
-    if(binding!==this.binding||generation!==this.generation||this.mode!=='apply')return false;
+    if(binding!==this.binding||generation!==this.generation)return false;
+    if(this.mode==='routed'){++this.outputs;this.phase='routed-response-produced-app-confirmation-needed';return true;}
+    if(this.mode!=='apply')return false;
     if(this.startedAt===null||this.clock()-this.startedAt<0||this.clock()-this.startedAt>=this.timeoutMs)return false;
     ++this.outputs;this.phase='response-produced-app-confirmation-needed';return true;
+  }
+  /** Close bound usage streams so the app reads a snapshot that matches current routed capacity. */
+  async refreshRouted() {
+    if(this.mode!=='routed')return null;
+    return this.refresh(this.binding);
   }
   async expireIfNeeded() {
     if(this.startedAt===null||this.clock()-this.startedAt<this.timeoutMs&&this.clock()-this.startedAt>=0)return false;

@@ -9,7 +9,7 @@ export interface CompatibilityRuntime {
   supported: boolean; phase: "off" | "starting" | "running" | "stopping" | "cleanup-required"; running: boolean;
   contextFailure?: "build_unverified" | "native_routing_unverified" | null;
   buildAssessment?: CompatibilityBuildAssessment | null;
-  usage?: { mode: "observe" | "apply"; phase: string; outputs: number; appCacheConfirmed: false;
+  usage?: { mode: "observe" | "apply" | "routed"; phase: string; outputs: number; appCacheConfirmed: false;
     observation?: { jsonSnapshots: number; streamSnapshots: number; validatedActiveStreams: number; lastSnapshotAt: number | null;
       sourceProcessVerified: false; composerRecoveryVerified: false } };
 }
@@ -82,10 +82,10 @@ export function parseCompatibilityRuntime(value: unknown): CompatibilityRuntime 
     }
   }
   if (value.usage !== undefined) {
-    if (!object(value.usage) || typeof value.usage.mode !== "string" || !["observe", "apply"].includes(value.usage.mode) || typeof value.usage.phase !== "string"
+    if (!object(value.usage) || typeof value.usage.mode !== "string" || !["observe", "apply", "routed"].includes(value.usage.mode) || typeof value.usage.phase !== "string"
       || !/^[a-z-]{1,80}$/.test(value.usage.phase) || !Number.isSafeInteger(value.usage.outputs) || Number(value.usage.outputs) < 0
       || value.usage.appCacheConfirmed !== false) throw new CompatibilityApiError("invalid_runtime_status");
-    runtime.usage = { mode: value.usage.mode as "observe" | "apply", phase: value.usage.phase, outputs: value.usage.outputs as number, appCacheConfirmed: false };
+    runtime.usage = { mode: value.usage.mode as "observe" | "apply" | "routed", phase: value.usage.phase, outputs: value.usage.outputs as number, appCacheConfirmed: false };
     if (value.usage.observation !== undefined) {
       const observed = value.usage.observation;
       if (!object(observed) || ![observed.jsonSnapshots, observed.streamSnapshots, observed.validatedActiveStreams].every(n => Number.isSafeInteger(n) && Number(n) >= 0)

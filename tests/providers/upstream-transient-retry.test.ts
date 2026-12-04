@@ -6,6 +6,7 @@ import {
   isNonReplayableUpstreamCode,
   isTransientUpstreamStatus,
   markResponseNonReplayable,
+  markAuthoritativePreOutputRefusal,
 } from "../../src/lib/upstream-retry";
 import { transientRetryPolicyFor } from "../../src/providers/key-failover";
 import { handleChatCompletions } from "../../src/server/chat-completions";
@@ -258,6 +259,40 @@ describe("fetchWithTransientRetry", () => {
     expect(res.status).toBe(200);
     expect(first.__wasCancelled()).toBe(true);
     expect(first.bodyUsed).toBe(true);
+  });
+
+  test("a slow attempt is returned, unless it is an authoritative pre-output refusal", async () => {
+    const slow = async () => { await new Promise(resolve => setTimeout(resolve, 150)); return bodyResponse(503); };
+    let calls = 0;
+    const slowSend = async () => { calls++; return slow(); };
+    const returned = await fetchWithTransientRetry(slowSend, { attempts: 5, slowAttemptMs: 50 });
+    expect(returned.status).toBe(503);
+    expect(calls).toBe(1);
+
+    calls = 0;
+    const retried = await fetchWithTransientRetry(async () => {
+      calls++;
+      const response = await slow();
+      if (calls === 1) markAuthoritativePreOutputRefusal(response);
+      return response;
+    }, { attempts: 5, slowAttemptMs: 50 });
+    expect(retried.status).toBe(503);
+    expect(calls).toBe(2);
+  });
+
+  test("an authoritative pre-output marker still respects a terminal replay refusal in the body", async () => {
+    const payload = { error: { code: "upstream_response_refused" } };
+    const response = Response.json(payload, { status: 503 });
+    markAuthoritativePreOutputRefusal(response);
+    let calls = 0;
+    const result = await fetchWithTransientRetry(async () => {
+      calls++;
+      await Bun.sleep(20);
+      return response;
+    }, { attempts: 2, slowAttemptMs: 5 });
+    expect(calls).toBe(1);
+    expect(result).toBe(response);
+    expect(await result.json()).toEqual(payload);
   });
 
   test("exhausts attempts on persistent 502 and returns the final 502 with body intact", async () => {

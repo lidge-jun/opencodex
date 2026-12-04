@@ -26,6 +26,9 @@ const config: Config = {
       hasApiKey: true,
       hasHeaders: true,
       vertexCredentialKind: "marker",
+      // Every display-only field the server adds must be stripped, including the two an
+      // OAuth row and the canonical ChatGPT forward row carry (PUT rejected them before).
+      canonicalOpenAiForward: true,
       initialModelSelection: { version: 1, registrationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status: "pending" },
       note: "derived registry note",
     },
@@ -33,6 +36,7 @@ const config: Config = {
       adapter: "anthropic",
       baseUrl: "https://beta.example.test/v1",
       hasApiKey: false,
+      knownSubscriptionOAuth: true,
     },
   },
 } as Config;

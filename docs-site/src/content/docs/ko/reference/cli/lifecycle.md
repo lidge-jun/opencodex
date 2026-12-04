@@ -118,6 +118,8 @@ ocx eject back
 thread를 `openai`로 바꾸고, `exec`를 `cli`로 정규화하며 event marker를 설정합니다. 정상적인
 dedicated-provider history도 포함됩니다. 상태를 백업하고 이 전체 범위를 의도한 경우에만 실행하세요.
 
+스레드 기록이 `.jsonl.zst`로만 남아 있거나, 마지막 레코드 끝에 줄바꿈이 없거나, 파일 끝에서 최대 16 MiB를 읽어도 마지막 레코드의 형식을 판별할 수 없으면, 사전 검사에서 `history_rollout_uninspectable`을 표시하고 태그를 바꾸기 전에 중단합니다. 기존 파일은 그대로 두세요. 이 명령으로 모바일 앱의 대화 색인을 다시 만들 수는 없습니다.
+
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 
 라우팅된 provider를 통해 압축된 작업을 native Codex에서 다시 열기 전에 해당 기록을 복구합니다. 이 명령은 UUID로 정확히 하나의 작업을 선택하고 비공개 바이트 단위 백업을 저장한 뒤, OpenCodeX가 소유한 `ocx1:`/`ocx2:` 압축 상태만 native Codex가 재생할 수 있는 일반 요약으로 변환합니다. native 암호화 콘텐츠와 다른 작업은 변경하지 않습니다. 실행 전에 선택한 작업을 닫으십시오. 처리 중 rollout이 변경되면 파일을 교체하지 않고 복구를 중단합니다.
@@ -397,7 +399,7 @@ Windows에서는 `ocx service status`가 Task Scheduler 등록 상태를 ID가 �
 
 Windows 작업 스케줄러에 새로 설치할 때 CLI는 먼저 현재 권한으로 작업 등록을 시도합니다. 접근이 거부되면 관리자 권한으로 연 PowerShell에서 `ocx service install --scheduler`를 실행하거나, `ocx service install --scheduler --allow-uac`로 Windows가 권한 상승 승인을 요청하도록 허용하세요. 옵션을 생략하면 등록할 때와 설치 실패 후 작업을 정리할 때 모두 UAC 창이 뜨지 않습니다. 롤백 중에 작업 삭제를 시도한 경우, CLI는 결과를 확인할 수 있으면 작업이 여전히 등록되어 있는지 알려줍니다. 설치가 실패하면 재시도 전에 `ocx service status`로 상태를 확인하세요. 이 옵션은 작업 스케줄러를 사용해 `service install`을 명시적으로 실행할 때만 적용됩니다. 권한 상승에는 승인이 필요하며 설치는 여전히 실패할 수 있습니다.
 
-Windows 작업 스케줄러에 OpenCodex 작업이 없으면 `/f` 없이 등록합니다. `ocx service install`은 접근 거부를 확인하면 UAC 창을 띄우지 않고 오류를 알립니다. 대시보드에서 작업 스케줄러 **설치**를 선택하면 `ocx service install --allow-uac`가 실행되어, Windows가 등록을 거부했을 때 CLI가 권한 상승을 요청할 수 있습니다.
+Windows 작업 스케줄러에 OpenCodex 작업이 없으면 `/f` 없이 등록합니다. 작업 스케줄러가 `오류: 액세스가 거부되었습니다.`를 반환하면 CLI는 위의 두 가지 설치 방법을 안내합니다. `ocx service install`은 접근 거부를 확인하면 UAC 창을 띄우지 않고 오류를 알립니다. 대시보드에서 작업 스케줄러 **설치**를 선택하면 `ocx service install --allow-uac`가 실행되어, Windows가 등록을 거부했을 때 CLI가 권한 상승을 요청할 수 있습니다.
 
 OpenCodex가 `/f`로 자신의 기존 작업을 교체할 때는 실행 중인 프로세스에 관리자 권한이 없음을 확인한 경우 종료 코드 1도 접근 거부로 해석합니다. 대시보드가 별도로 권한 상승을 요청해 재시도하는 동작은 **설치**에만 적용됩니다. **복구**는 복구 절차 안에서 필요한 권한 상승을 요청합니다.
 

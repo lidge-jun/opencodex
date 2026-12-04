@@ -78,6 +78,51 @@ interface Ranked {
  */
 const PASSIVE_HEADROOM_MAX_AGE_MS = 60 * 60_000;
 
+/** Reset stamps arrive in seconds or milliseconds; routing compares milliseconds. */
+function resetMs(raw: number | undefined): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  return raw < 1e11 ? raw * 1000 : raw;
+}
+
+interface RoutingWindow { percent: number; resetAt?: number }
+
+/**
+ * The windows that still describe the account right now, or null when nothing measured it.
+ *
+ * A window whose reset time has passed has rolled over: its percentage measured an allowance
+ * that no longer exists, and counting it would park a refilled account until the next probe.
+ */
+function routingWindowsOf(
+  provider: string, accountId: string, requestedModelId: string | null | undefined,
+  account: ProviderAccount | undefined, now: number,
+): { windows: RoutingWindow[]; updatedAt: number } | null {
+  const evidence = provider === "kiro" && account ? kiroAccountEvidence(account) : null;
+  const quota = provider === "kiro"
+    ? evidence?.quotaPercent === undefined ? null : { monthlyPercent: evidence.quotaPercent, updatedAt: now }
+    : getCachedProviderAccountQuota(provider, accountId);
+  if (!quota) return null;
+  // Null, not a low rank: this must reproduce "no evidence" so a stale roster degrades to
+  // the unranked ring rather than to a differently wrong answer.
+  if (hasPassiveAccountQuota(provider) && now - quota.updatedAt > PASSIVE_HEADROOM_MAX_AGE_MS) return null;
+  const family = classifyModelFamilyForQuota(provider, requestedModelId);
+  const custom = (quota.customWindows ?? []).filter(window => window.modelId === undefined
+    && (!family || windowMatchesFamily(window.label, family)));
+  const raw: { percent?: number; resetAt?: number }[] = family ? custom : [
+    { percent: quota.fiveHourPercent, resetAt: "fiveHourResetAt" in quota ? quota.fiveHourResetAt : undefined },
+    { percent: quota.weeklyPercent, resetAt: "weeklyResetAt" in quota ? quota.weeklyResetAt : undefined },
+    { percent: quota.monthlyPercent, resetAt: "monthlyResetAt" in quota ? quota.monthlyResetAt : undefined },
+    ...custom,
+  ];
+  const windows: RoutingWindow[] = [];
+  for (const window of raw) {
+    if (typeof window.percent !== "number") continue;
+    const resetAt = resetMs(window.resetAt);
+    if (resetAt !== undefined && resetAt <= now) continue;
+    windows.push({ percent: window.percent, ...(resetAt === undefined ? {} : { resetAt }) });
+  }
+  return windows.length ? { windows, updatedAt: quota.updatedAt } : null;
+}
+
 /**
  * Remaining headroom across every window the provider reports.
  *
@@ -85,31 +130,8 @@ const PASSIVE_HEADROOM_MAX_AGE_MS = 60 * 60_000;
 * its monthly allowance is barely touched.
 */
 function headroomOf(provider: string, accountId: string, requestedModelId?: string | null, account?: ProviderAccount): number | null {
-  const evidence = provider === "kiro" && account ? kiroAccountEvidence(account) : null;
-  const quota = provider === "kiro"
-    ? evidence?.quotaPercent === undefined ? null : { monthlyPercent: evidence.quotaPercent, updatedAt: Date.now() }
-    : getCachedProviderAccountQuota(provider, accountId);
-  if (!quota) return null;
-  // Null, not a low rank: this must reproduce "no evidence" so a stale roster degrades to
-  // the unranked ring rather than to a differently wrong answer.
-  if (hasPassiveAccountQuota(provider) && Date.now() - quota.updatedAt > PASSIVE_HEADROOM_MAX_AGE_MS) return null;
-  const family = classifyModelFamilyForQuota(provider, requestedModelId);
-  if (family) {
-    const percents = (quota.customWindows ?? [])
-      .filter(window => window.modelId === undefined && windowMatchesFamily(window.label, family))
-      .map(window => window.percent)
-      .filter((value): value is number => typeof value === "number");
-    if (percents.length === 0) return null;
-    return 100 - Math.max(...percents);
-  }
-  const percents = [
-    quota.fiveHourPercent,
-    quota.weeklyPercent,
-    quota.monthlyPercent,
-    ...(quota.customWindows ?? []).filter(window => window.modelId === undefined).map(window => window.percent),
-  ].filter((value): value is number => typeof value === "number");
-  if (percents.length === 0) return null;
-  return 100 - Math.max(...percents);
+  const measured = routingWindowsOf(provider, accountId, requestedModelId, account, Date.now());
+  return measured ? 100 - Math.max(...measured.windows.map(window => window.percent)) : null;
 }
 
 /**
@@ -138,6 +160,36 @@ export function isAccountQuotaExhausted(
   if (provider === "kiro") return account ? kiroAccountEvidence(account).exhausted === true : false;
   const headroom = headroomOf(provider, accountId, requestedModelId, account);
   return headroom !== null && headroom <= 0;
+}
+
+/**
+ * How long a spent reading with no reset time may keep an account out of rotation.
+ *
+ * Matches the last-good display horizon: past it nothing re-measured the account, and refusing
+ * a request on a reading that old would trade a possible 429 for a certain one.
+ */
+const SPENT_WITHOUT_RESET_MAX_AGE_MS = 30 * 60_000;
+
+/**
+ * Hard exclusion for reactive rotation (#9304): may this sibling be skipped outright?
+ *
+ * Stricter than {@link isAccountQuotaExhausted}, which only orders candidates. A spent window
+ * with a future reset is authoritative until that reset; one without a reset time counts only
+ * while the reading is fresh, so an account is never skipped forever on evidence nobody renews.
+ */
+export function isAccountSpentForRotation(
+  provider: string,
+  accountId: string,
+  requestedModelId?: string | null,
+  account?: ProviderAccount,
+  now = Date.now(),
+): boolean {
+  if (provider === "kiro") return account ? kiroAccountEvidence(account, now).exhausted === true : false;
+  const measured = routingWindowsOf(provider, accountId, requestedModelId, account, now);
+  const spent = measured?.windows.filter(window => window.percent >= 100) ?? [];
+  if (spent.length === 0) return false;
+  return spent.some(window => window.resetAt !== undefined)
+    || now - measured!.updatedAt <= SPENT_WITHOUT_RESET_MAX_AGE_MS;
 }
 
 /**

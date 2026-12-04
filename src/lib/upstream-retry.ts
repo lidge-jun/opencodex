@@ -98,6 +98,22 @@ export function isAutomaticReplayBlocked(response: Response): boolean {
 }
 
 /**
+ * The marker for a gateway status this proxy synthesized from an authoritative upstream refusal
+ * that ended the turn before any output. Such an attempt is slow only because the upstream
+ * queued it; the slow-attempt guard exists for the failed attempt that streamed, so it does
+ * not apply. Replay safety stays the caller's decision, exactly as for any other status.
+ */
+const authoritativePreOutputRefusals = new WeakSet<Response>();
+
+export function markAuthoritativePreOutputRefusal(response: Response): void {
+  authoritativePreOutputRefusals.add(response);
+}
+
+export function isAuthoritativePreOutputRefusal(response: Response): boolean {
+  return authoritativePreOutputRefusals.has(response);
+}
+
+/**
  * The narrower marker: responses this proxy synthesized as a replay refusal.
  *
  * {@link isNonReplayableResponse} answers "must not be sent again", which the WebSocket
@@ -1196,7 +1212,7 @@ export async function fetchWithTransientRetry(
     // thing about its own failure, so the ladder stops and hands the response back untouched.
     if (!isTransientUpstreamStatus(res.status) || isAutomaticReplayBlocked(res) || opts.abortSignal?.aborted) return res;
     // Later recovery owns its own budget. Give it the verdict even when this ladder has no send left.
-    const canRetry = remaining() > 0 && Date.now() - attemptStart <= slowAttemptMs;
+    const canRetry = remaining() > 0 && (Date.now() - attemptStart <= slowAttemptMs || isAuthoritativePreOutputRefusal(res));
     const observation = await observeRetryBody(res, opts.abortSignal);
     if (observation === "refusal" || observation === "overflow") return res;
     if (observation === "inconclusive" && opts.replaySafe !== true) {

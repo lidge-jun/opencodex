@@ -22,7 +22,7 @@ any platform status probe. macOS and Linux check the registration file. Windows 
 Only proven absence enters registration. If a query fails, the bare command returns status guidance so it cannot recreate an existing task. Explicit `ocx service install` requests registration.
 After a generic Scheduler `/run` failure, `ocx service start` uses the same probe. Confirmed absence returns exit 1 with the install command. Present or unreadable registrations and explicit access denials retain the original failure.
 
-Fresh Windows Task Scheduler installs try registration with the current token first. Only explicit `ocx service install --allow-uac` or the dashboard's Windows service install action permits a UAC prompt. A CLI create denial without consent names the opt-in command and the alternative of using an elevated terminal. Rollback uses the same consent and verifies ownership before deleting the task. An unconfirmed cleanup reports the remaining or unknown task state. WinSW installation and scheduler repair have separate elevation paths.
+Fresh Windows Task Scheduler installs try registration with the current token first. The fresh create recognizes the exact Korean access-denied diagnostic on stderr even when Task Scheduler writes CP949 in an English session. Exit code 1 alone can also indicate a name collision. Only explicit `ocx service install --allow-uac` or the dashboard's Windows service install action permits a UAC prompt. A CLI create denial without consent names the opt-in command and the alternative of using an elevated terminal. Rollback uses the same consent and verifies ownership before deleting the task. An unconfirmed cleanup reports the remaining or unknown task state. WinSW installation and scheduler repair have separate elevation paths.
 
 `src/lib/windows-elevation.ts` formats scheduler exec failures without echoing child stderr; generic failures retain the numeric exit status. Delete, run and end access denials name the exact command to run from an elevated terminal. `src/service/windows-scheduler.ts` also classifies an owned-task delete exiting 1 as denied when a fresh probe proves the task survived; absent, unreadable and failed probes do not establish that classification. `src/service/windows-ops.ts` retains service assets until deletion is proven complete. `tests/windows/windows-scheduler-errors.test.ts` exercises these paths with injected runners.
 
@@ -161,8 +161,8 @@ Its executable lines and control-flow order must match the standalone script emi
 the preceding backup-log variant and the forms before the Bun-placeholder size gate, with either
 old or fixed backup logging. The generator never emits those legacy variants. Added jumps, exits, calls,
 labels, altered logging commands, or partially combined variants make the probe unknown.
-When Task Scheduler reports a registered task, the probe also requires its action to contain exactly
-one Exec with the generated `wscript.exe` command and exact `/b /nologo` launcher arguments.
+For a registered task the probe requires exactly one Exec action with the generated `wscript.exe` command and exact `/b /nologo` launcher arguments.
+A fresh install selects JScript only when `vbscript.dll` is absent from the trusted Windows system directory. Both launchers start the quoted batch wrapper hidden and wait for it to exit. Status checks the launcher only for a registered task, reports unreadable evidence, and still reports the WinSW state.
 A foreign command or additional action makes ownership unknown even if the wrapper and homes agree.
 Its executable must be absolute, end in `.exe`, and agree with `bunPath` in every readable service
 state record for the scheduler backend with `cliPath: null`. Missing, malformed, or contradictory

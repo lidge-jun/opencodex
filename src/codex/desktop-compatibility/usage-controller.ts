@@ -22,7 +22,8 @@ export class UsageRelayController {
   private lastSnapshotAt: number | null = null;
   constructor(account: UsageIdentity, private readonly readCurrentIdentity: () => Promise<UsageIdentity | null>,
     verifyFreshIdentity: () => Promise<UsageIdentity | null>, private readonly clock: () => number,
-    private readonly expiresAt: number, timeoutMs = 180000, private readonly contextValid: () => boolean | Promise<boolean> = () => true) {
+    private readonly expiresAt: number, timeoutMs = 180000, private readonly contextValid: () => boolean | Promise<boolean> = () => true,
+    private readonly routedCapacity: () => Promise<boolean> = async () => false) {
     if (!account.id || !account.userId || !['plus', 'pro'].includes(account.plan)
       || account.structure !== 'personal' || !Number.isFinite(expiresAt) || expiresAt <= clock()) {
       throw new Error('A verified supported identity and finite safety deadline are required');
@@ -38,6 +39,7 @@ export class UsageRelayController {
       validatedActiveStreams: this.refresh.boundSize, lastSnapshotAt: this.lastSnapshotAt,
       sourceProcessVerified: false as const, composerRecoveryVerified: false as const } }; }
   private async checkContext() { try { return await this.contextValid(); } catch { return false; } }
+  private async hasRoutedCapacity() { try { return await this.routedCapacity(); } catch { return false; } }
   async activate(options: { scope: ApplyScope; accountWideConsent: boolean }) {
     const generation = this.activation.snapshot().generation, valid = await this.checkContext();
     if (generation !== this.activation.snapshot().generation) return { accepted: false, reason: 'superseded', ...this.snapshot() };
@@ -46,6 +48,7 @@ export class UsageRelayController {
     return this.activation.activate(options);
   }
   observeOnly() { return this.activation.observeOnly(); }
+  refreshRouted() { return this.activation.refreshRouted(); }
   /** Internal package-proof revocation; synchronous so pending output loses its generation first. */
   invalidateContext() { this.activation.invalidateIdentity(); }
   expireIfNeeded() { return this.activation.expireIfNeeded(); }
@@ -97,9 +100,11 @@ export class UsageRelayController {
     this.activation.observe(this.key, observed.eligible ? 'exhausted'
       : rate.allowed === true && rate.limit_reached === false ? 'available' : 'protected');
     const state = this.activation.snapshot();
-    if (state.mode !== 'apply') return null;
+    if (state.mode === 'observe') return null;
     const result = evaluateUsageRewrite(original, { ...context, mode: 'apply' });
     if (!result.changed) return null;
+    // The standing policy corrects a record only while another provider still has usage.
+    if (state.mode === 'routed' && !await this.hasRoutedCapacity()) return null;
     // Observe and unchanged responses never spawn an installed-package probe.
     const valid = await this.checkContext();
     if (state.generation !== this.activation.snapshot().generation) return null;

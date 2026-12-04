@@ -61,6 +61,9 @@ export function isUsableApiKeySecret(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim();
 }
 
+export const MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS = 8192;
+export const compactionAdditionalInstructionsSchema = z.string().transform(value => value.replace(/\r\n?/g, "\n")).pipe(z.string().max(MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS));
+
 export const compactionRoutingSchema = z.object({
   model: z.string().trim().min(1),
   sourceModels: z.array(z.string()).refine(validCompactionSourceModels,

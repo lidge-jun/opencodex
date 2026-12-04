@@ -200,29 +200,36 @@ function readFirstRolloutLine(fd: number): string | null {
  * after such a migration carries an ordinal, so the newest records are where
  * the evidence is.
  *
- * One read of a fixed window from EOF, split once. An earlier draft grew the
- * window chunk by chunk and re-decoded the accumulated buffer on every
- * iteration, which is quadratic: a rollout whose only `session_meta` sits at
- * the top would have decoded and split up to the whole window ~256 times. The
- * window is a cap, not a target — it is not walked and it is not the file.
- *
- * Returns `null` only when the file cannot be measured, which the caller
- * treats as an unreadable record rather than a writable rollout.
+ * Inspect records touching the last 1 MiB, including the record crossing
+ * its left boundary. A short compensating metadata append can follow it.
  */
 const ROLLOUT_TAIL_WINDOW_BYTES = 1 << 20;
+const MAX_ROLLOUT_TAIL_BYTES = 1 << 24;
 
 function readRolloutTailCompleteLines(fd: number): string[] | null {
   const size = Number(fstatSync(fd).size);
-  if (!Number.isFinite(size) || size < 0) return null;
-  if (size === 0) return [];
-  const start = Math.max(0, size - ROLLOUT_TAIL_WINDOW_BYTES);
+  if (!Number.isSafeInteger(size) || size <= 0) return null;
+  let start = Math.max(0, size - ROLLOUT_TAIL_WINDOW_BYTES);
+  const floor = Math.max(0, size - MAX_ROLLOUT_TAIL_BYTES - 1);
+  let step = 4096;
+  while (start > floor) {
+    const length = Math.min(start - floor, step);
+    start -= length;
+    const prefix = Buffer.alloc(length);
+    if (readSync(fd, prefix, 0, length, start) !== length) return null;
+    const newline = prefix.lastIndexOf(0x0a);
+    if (newline !== -1) {
+      start += newline + 1;
+      break;
+    }
+    step *= 2;
+  }
+  if (size - start > MAX_ROLLOUT_TAIL_BYTES) return null;
   const window = Buffer.alloc(size - start);
-  const read = readSync(fd, window, 0, window.length, start);
-  if (read === 0) return [];
-  const lines = window.subarray(0, read).toString("utf8").split("\n");
-  // Unless the window reached BOF, the first element starts mid-record (and
-  // possibly mid-codepoint), so it is not a complete line.
-  return (start === 0 ? lines : lines.slice(1)).filter(line => line.length > 0);
+  if (readSync(fd, window, 0, window.length, start) !== window.length) return null;
+  // The writer appends a JSON line without a leading separator.
+  if (window.at(-1) !== 0x0a) return null;
+  return window.toString("utf8").split("\n").filter(line => line.length > 0);
 }
 
 function planFirstLineProvider(firstLine: string, expectedId: string, provider: string): FirstLineProviderPlan {
@@ -393,8 +400,25 @@ let historyAppendHooks: {
 } | undefined;
 export function setHistoryAppendHooksForTests(hooks: typeof historyAppendHooks): void { historyAppendHooks = hooks; }
 
+function hasLegacyRolloutFile(path: string): boolean {
+  if (!path) return false;
+  if (existsSync(path)) {
+    if (path.endsWith(".jsonl.zst")) throw new CodexHistoryIntegrityError("history_rollout_uninspectable");
+    return true;
+  }
+  // Codex can retain the plain path in SQLite while storing its compressed sibling.
+  if (path.endsWith(".jsonl") && existsSync(path + ".zst")) {
+    throw new CodexHistoryIntegrityError("history_rollout_uninspectable");
+  }
+  return false;
+}
+
+function tolerateMissingRollout(error: unknown, path: string): void {
+  if ((error as NodeJS.ErrnoException)?.code !== "ENOENT" || hasLegacyRolloutFile(path)) throw error;
+}
+
 function assertLegacyHistoryWritable(path: string, heldFd?: number): void {
-  if (!path || !existsSync(path)) return;
+  if (!hasLegacyRolloutFile(path)) return;
   const fd = heldFd ?? openSync(path, "r");
   try {
     assertHistoryDescriptorIdentity(path, fd);
@@ -407,8 +431,7 @@ function assertLegacyHistoryWritable(path: string, heldFd?: number): void {
     // cloned ordinal-0 append. Inspect a bounded window of the newest records
     // and refuse before any mutation of the rollout, the row, or the manifest.
     const tail = readRolloutTailCompleteLines(fd);
-    if (tail === null) throw new CodexHistoryIntegrityError("history_rollout_record_invalid");
-    if (tail.length === 0) return;
+    if (!tail?.length) throw new CodexHistoryIntegrityError("history_rollout_uninspectable");
     const last = tail[tail.length - 1];
     if (!last) throw new CodexHistoryIntegrityError("history_rollout_record_invalid");
     if (last !== first) assertLegacyHistoryRecord(last);
@@ -1170,7 +1193,7 @@ function updateSessionMeta(
     expectedLatestSource?: string;
   } = {},
 ): SessionMetaUpdateResult {
-  if (!path || !existsSync(path)) return { changed: false, durableProvider: false };
+  if (!hasLegacyRolloutFile(path)) return { changed: false, durableProvider: false };
   const validatedIdentity = lstatSync(path, { bigint: true });
   if (options.expectedFileIdentity !== undefined
     && historyFileIdentity(path) !== options.expectedFileIdentity) {
@@ -1314,7 +1337,7 @@ function relabelAllRoutedHistoryToOpenai(db: Database): { rows: number; files: n
         source: row.source === "exec" ? "cli" : undefined,
       }).changed) files++;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+      tolerateMissingRollout(error, row.rollout_path);
     }
   }
 
@@ -1528,14 +1551,14 @@ function syncCodexHistoryProviderUnsafe(provider: CodexHistoryProvider, stateDbP
         try {
           if (updateSessionMeta(row.rollout_path, row.id, { provider: "opencodex" }).changed) files++;
         } catch (error) {
-          if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+          tolerateMissingRollout(error, row.rollout_path);
         }
       }
       for (const row of execRows) {
         try {
           if (updateSessionMeta(row.rollout_path, row.id, { source: "cli" }).changed) files++;
         } catch (error) {
-          if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+          tolerateMissingRollout(error, row.rollout_path);
         }
       }
     });

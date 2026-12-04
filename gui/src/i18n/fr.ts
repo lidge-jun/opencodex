@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -147,6 +148,7 @@ export const fr: Record<TKey, string> = {
   ...connectionsCopy("fr"),
   ...modelsV2Copy("fr"),
   ...modelsOverallCopy("fr"),
+  ...shadowFollowCopy("fr"),
   ...accountsV2Copy("fr"),
   ...subagentsV2Copy("fr"),
   ...usageV2Copy("fr"),
@@ -700,6 +702,11 @@ export const fr: Record<TKey, string> = {
   "dash.visionAdvancedPopover": "Paramètres de vision avancés",
   "compactionRouting.title": "Routage de la compaction",
   "compactionRouting.description": "Choisissez un modèle pour les requêtes de compaction de Codex et les déclencheurs qu’il couvre. Les messages suivants conservent les paramètres de la conversation.",
+  "compactionRouting.additionalInstructions": "Instructions supplémentaires pour le résumé",
+  "compactionRouting.additionalInstructionsHint": "S’applique uniquement aux résumés produits par OpenCodex, en compaction automatique comme manuelle. La compaction native ne change pas. Ce texte est envoyé au fournisseur qui génère le résumé ; ne saisissez aucune donnée secrète.",
+  "compactionRouting.builtInPrompts": "Afficher les invites de compaction intégrées",
+  "compactionRouting.standardPrompt": "Invite standard",
+  "compactionRouting.cachePreservingPrompt": "Invite Anthropic (préfixe de cache conservé)",
   "compactionRouting.model": "Modèle de compaction",
   "compactionRouting.effort": "Effort de raisonnement",
   "compactionRouting.triggers": "S’applique à",

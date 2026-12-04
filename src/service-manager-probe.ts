@@ -18,6 +18,7 @@
  * anything is not a probe. An unbounded one is not much better, since a wedged
  * manager would hold the event loop.
  */
+import { jscriptWrappedCommand } from "./service/windows-scheduler-launcher";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -1088,7 +1089,7 @@ function walkWindowsChain(
     return unknown(`the scheduled-task launcher could not be read: ${String(error)}`);
   }
 
-  const wrapperPath = vbsWrappedCommand(launcherBody);
+  const wrapperPath = /\.js$/i.test(launcherPath) ? jscriptWrappedCommand(launcherBody) : vbsWrappedCommand(launcherBody);
   if (!wrapperPath) {
     return unknown(`the launcher ${launcherPath} names no wrapper to run`);
   }

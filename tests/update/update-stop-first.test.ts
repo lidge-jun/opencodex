@@ -585,8 +585,8 @@ describe("update stops the running proxy before replacing files", () => {
   });
 
   test("npm launcher update path stops via its own launcher path before npm install", () => {
-    expect(launcherSource).toContain('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, [launcher, "stop"]');
-    const stopAt = launcherSource.indexOf('[launcher, "stop"]');
+    expect(launcherSource).toContain('const stopArgs = dashboardStopToken ? [launcher, "stop", "--json"] : [launcher, "stop"]');
+    const stopAt = launcherSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs');
     // #1942: the destructive step is now the transactional staged update, not a direct
     // global npm install. The stop must still precede it.
     const installAt = launcherSource.indexOf("transactionalNpmUpdate({");

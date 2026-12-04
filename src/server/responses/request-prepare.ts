@@ -65,6 +65,7 @@ import {
   shouldInterceptShadowCall,
 } from "../../lib/shadow-call";
 import { sanitizeLogMetadataString } from "../../lib/redact";
+import { markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, shadowCallTargetModel } from "./shadow-follow-conversation";
 import {
   hasUnreadableEncryptedAgentTask,
   sanitizeEncryptedContentInPlace,
@@ -391,16 +392,17 @@ export async function prepareResponsesRequest(
   // per-turn provenance; WS frames must not inherit the handshake's classification.
   const threadSpawn = isThreadSpawnRequest(req.headers);
   const preserveShadowModel = shadowCallPreservesSelectedModel(body, req.headers, options.inboundTransport);
+  const shadowTargetModel = shadowCallTargetModel(config, req.headers, modelId => previewRouteModel(config, modelId));
   if (!concreteSelection && !options.compactionRoutingOverride && !options.internalDecisionCall && !preserveShadowModel && !memoryModelApplies && body && typeof body === "object" && !Array.isArray(body)) {
     const shadowIntercept = config.shadowCallIntercept;
     const rawShadowModel = (body as { model?: unknown }).model;
-    if (shadowIntercept?.enabled && shadowIntercept.model && typeof rawShadowModel === "string"
+    if (shadowIntercept?.enabled && shadowTargetModel && typeof rawShadowModel === "string"
       && isShadowSourceModel(rawShadowModel, shadowIntercept.sourceModels)) {
       shadowCallMatches = true;
-      const shadowComboId = resolveComboId(config, shadowIntercept.model);
+      const shadowComboId = resolveComboId(config, shadowTargetModel);
       if (shadowComboId && Object.hasOwn(config.combos ?? {}, shadowComboId)) {
         shadowCallIntercepted = true;
-        (body as Record<string, unknown>).model = shadowIntercept.model;
+        (body as Record<string, unknown>).model = shadowTargetModel;
         // Same rule as the late intercept site: record the operator-configured prefix that
         // matched, never the caller's raw model string. Matching is by prefix, so the raw
         // value is caller-controlled and reaches usage.jsonl and /api/logs.
@@ -956,7 +958,7 @@ export async function prepareResponsesRequest(
     }
     const _sci = config.shadowCallIntercept;
     let shadowRoute: RouteResult | undefined;
-    if (!concreteSelection && !memoryRoute && !options.memoryModelPhase && !options.compactionRoutingOverride && !options.mainHardLockFallbackOverride && !options.internalDecisionCall && !preserveShadowModel && _sci?.enabled && _sci.model && isShadowSourceModel(parsed.modelId, _sci.sourceModels)) {
+    if (!concreteSelection && !memoryRoute && !options.memoryModelPhase && !options.compactionRoutingOverride && !options.mainHardLockFallbackOverride && !options.internalDecisionCall && !preserveShadowModel && _sci?.enabled && shadowTargetModel && isShadowSourceModel(parsed.modelId, _sci.sourceModels)) {
       const sourcePrefix = shadowSourceModelPrefix(parsed.modelId, _sci.sourceModels)!;
       let sourceIdentity = { providerName: OPENAI_CODEX_PROVIDER_ID, modelId: sourcePrefix };
       try {
@@ -965,19 +967,19 @@ export async function prepareResponsesRequest(
       } catch { /* Native Codex helper calls remain OpenAI-owned without an enabled OpenAI route. */ }
       // A dead target fails this helper call once, before any send; it never falls through to
       // the native source model or to the default provider (#5618).
-      const target = resolveShadowCallTarget(_sci.model, modelId => captureInboundRoutePolicy(routeInbound(modelId), false));
+      const target = resolveShadowCallTarget(shadowTargetModel, modelId => captureInboundRoutePolicy(routeInbound(modelId), false));
       if ("unavailable" in target) {
         logCtx.shadowCallRewrittenFrom = sanitizeLogMetadataString(sourcePrefix);
         logCtx.errorCode = INTERCEPT_TARGET_UNAVAILABLE_CODE;
-        return interceptTargetUnavailableResponse(_sci.model, target.unavailable);
+        return interceptTargetUnavailableResponse(shadowTargetModel, target.unavailable);
       }
       const targetRoute = target.route;
       if (shouldInterceptShadowCall(parsed.modelId, _sci.sourceModels, sourceIdentity, targetRoute)) {
         credentialDomainWasRewritten = true;
         const _sciOriginal = parsed.modelId;
-        parsed.modelId = _sci.model;
+        parsed.modelId = shadowTargetModel;
         if (parsed._rawBody && typeof parsed._rawBody === "object") {
-          (parsed._rawBody as { model?: string }).model = _sci.model;
+          (parsed._rawBody as { model?: string }).model = shadowTargetModel;
         }
         // Record the operator-configured prefix that matched, NOT the caller's raw model string.
         // Matching is by prefix, so a caller can append arbitrary text and still intercept; that
@@ -990,11 +992,13 @@ export async function prepareResponsesRequest(
         // Helpers must not resume/append into the parent thread's Cursor conversation.
         parsed._cursorIsolateConversation = true;
         shadowRoute = capturePolicyRequestRoute(policyScope, targetRoute);
+        markFollowedShadowRoute(shadowRoute, shadowTargetModel, _sci.model);
       }
     }
     if (parsed._compactionRequest === true || options.compactionRoutingOverride) parsed._cursorIsolateConversation = true;
     route = memoryRoute ?? shadowRoute ?? resolveRoute(options.policyFallbackCandidate
       ? `${options.policyFallbackCandidate.provider}/${options.policyFallbackCandidate.model}` : parsed.modelId);
+    if (!shadowRoute && !memoryRoute && !options.shadowCallIntercepted && !options.memoryModelPhase && !options.compactionRoutingOverride && !options.internalDecisionCall && (preserveShadowModel || !isShadowSourceModel(parsed.modelId, _sci?.sourceModels))) rememberConversationProvider(config, req.headers, route.providerName);
     // A copy, since final normalization rewrites the route in place.
     if (options.comboChildRoute) Object.assign(options.comboChildRoute, { route: { ...route }, identity: comboToolLoopRouteIdentity(route) });
     // Selection-free hard-lock preflight grants no hop. Enforce the actual ranked destination
@@ -1272,9 +1276,8 @@ export async function prepareResponsesRequest(
 
     if (fallback?.to && (fallback.pinned || !slugsEquivalent(fallback.to, route.modelId))) {
       try {
-        route = captureInboundRoutePolicy(
-          routeSelector(fallback.to),
-        );
+        route = captureInboundRoutePolicy(routeSelector(fallback.to));
+        refreshConversationProvider(config, req.headers, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
         leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
         credentialDomainWasRewritten = true;
         logCtx.routeDecision = route.routeDecision;
@@ -1519,9 +1522,8 @@ export async function prepareResponsesRequest(
 
           if (fallback?.to && (fallback.pinned || !slugsEquivalent(fallback.to, route.modelId))) {
             try {
-              route = captureInboundRoutePolicy(
-                routeSelector(fallback.to),
-              );
+              route = captureInboundRoutePolicy(routeSelector(fallback.to));
+              refreshConversationProvider(config, req.headers, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
               leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
               credentialDomainWasRewritten = true;
               logCtx.routeDecision = route.routeDecision;

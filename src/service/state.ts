@@ -1,6 +1,8 @@
 import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, posix, resolve, win32 } from "node:path";
+import { resolveTrustedWindowsSystemDirectory } from "../lib/windows-elevation";
+import { windowsSchedulerLauncherExtension, type WindowsLauncherExtension } from "./windows-scheduler-launcher";
 import { expandUserPath, getConfigDir } from "../config";
 import { atomicWriteFileStreamed } from "../config/atomic-write";
 import { resolveCodexHomeDir, type CodexHomeDeps } from "../codex/home";
@@ -157,6 +159,18 @@ export function windowsServiceScriptPath(): string {
 
 export function windowsLauncherVbsPath(): string {
   return join(getConfigDir(), "opencodex-service-launcher.vbs");
+}
+
+export function windowsLauncherPaths(): [string, string] {
+  return [windowsLauncherVbsPath(), join(getConfigDir(), "opencodex-service-launcher.js")];
+}
+
+export function preferredWindowsLauncherExtension(): WindowsLauncherExtension {
+  return process.platform === "win32" ? windowsSchedulerLauncherExtension(resolveTrustedWindowsSystemDirectory()) : "vbs";
+}
+
+export function preferredWindowsLauncherPath(extension = preferredWindowsLauncherExtension()): string {
+  return windowsLauncherPaths()[extension === "js" ? 1 : 0];
 }
 
 export function windowsTaskXmlPath(): string {

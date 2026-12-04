@@ -57,7 +57,7 @@ La configuración del servidor controla la forma en que el proxy local escucha, 
 | `resetCreditAutoRedeem?` | `{ enabled?: boolean; leadTimeMinutes?: number }` | desactivado | Activación explícita: canjear el crédito de restablecimiento más pronto de la cuenta principal Codex `leadTimeMinutes` (1–60, por defecto 10) antes de que expire. Cada intento vuelve a leer la lista de crédito ascendente primero y se salta cuando el crédito se ha ido (por ejemplo, canjeado a mano); `redeem_request_id` Es journalizado en `$OPENCODEX_HOME/reset-credit-auto-redeem.json` antes de la llamada, por lo que un bloqueo reproduce la misma solicitud idempotente en lugar de gastar un segundo crédito. Los servidores que comparten este directorio de configuración coordinan las reservas y liquidaciones para que un proceso no reemplace el registro de solicitud de otro. Los registros solo llevan una clave de cuenta hash. |
 | `syncResumeHistory?` | `boolean` | `true` | Compatibilidad reversible con el historial de Codex App. Los metadatos originales se respaldan y se restauran mediante `ocx stop` / `ocx restore`. |
 | `spendPoolAliases?` | `Record<string, string>` | Sin configurar | Mapa explícito de alias históricos de grupos, calculados con sal, a proveedores canónicos. Mantenga esta clave en el nivel superior, fuera de `spend`. Véase [Continuidad histórica de los grupos](#historical-pool-continuity). |
-| `shadowCallIntercept?` | `{ enabled?: boolean; model?: string; sourceModels?: string[] }` | desactivado | Redirige llamadas auxiliares reconocidas de Codex al modelo elegido, conservando su esfuerzo de razonamiento. Los prefijos predeterminados son `gpt-6-luna` y `gpt-5.6-luna`. El panel ofrece un interruptor por origen; las generaciones Terra (`gpt-6.1-terra` y `gpt-5.6-terra`) y el antiguo `gpt-5.4-mini` permanecen desactivados hasta seleccionarlos. Debe quedar al menos un origen activo; desactiva el interruptor principal para detener todas las llamadas de sombra. |
+| `shadowCallIntercept?` | `{ enabled?: boolean; model?: string; sourceModels?: string[]; followConversation?: Record<string, string> }` | desactivado | Redirige llamadas auxiliares reconocidas de Codex al modelo elegido, conservando su esfuerzo de razonamiento. Los prefijos predeterminados son `gpt-6-luna` y `gpt-5.6-luna`. El panel ofrece un interruptor por origen; las generaciones Terra (`gpt-6.1-terra` y `gpt-5.6-terra`) y el antiguo `gpt-5.4-mini` permanecen desactivados hasta seleccionarlos. Debe quedar al menos un origen activo; desactiva el interruptor principal para detener todas las llamadas de sombra. |
 | `memoryModels?` | `{ extract?: { model: string; reasoningEffort?: string }; consolidation?: { model: string; reasoningEffort?: string } }` | desactivado | Enruta las dos fases de memoria de Codex a un modelo elegido, con un esfuerzo de razonamiento opcional por fase. Véase [Enrutamiento de memoria](#memory-routing). |
 | `webSearchSidecar?` | `OcxWebSearchSidecarConfig` | activado si está disponible | Opciones del asistente de búsqueda web. |
 | `visionSidecar?` | `OcxVisionSidecarConfig` | activado si está disponible | Opciones del asistente de descripción de imágenes. |
@@ -617,6 +617,9 @@ Este comportamiento está habilitado de forma predeterminada. Se conservan el te
 
 En **Tablero → Visión de conjunto → Enrutamiento de compactación**, elija un modelo, que activa que se aplica a, un esfuerzo de razonamiento opcional, y si la anulación cubre todos los modelos de origen o sólo fuentes seleccionadas. Para las fuentes seleccionadas, compruebe los modelos individuales o las entradas `provider/*` de todo el proveedor y, a continuación, haga clic en **Guardar**. Seleccione **Usar el modelo de conversación** y guarde para eliminar la anulación. Los cambios se aplican a la siguiente solicitud de compactación sin reiniciar el proxy.
 
+Para personalizar solo los resúmenes que genera OpenCodex, complete **Instrucciones adicionales para el resumen** o configure la cadena `compactionAdditionalInstructions` de nivel superior en `config.json` (hasta 8192 caracteres).
+**Mostrar los prompts de compactación integrados** muestra el prompt estándar y la variante de Anthropic que conserva el prefijo de caché. Se aplica a los resúmenes automáticos y manuales generados por OpenCodex, con o sin un modelo de compactación alternativo. No modifica la compactación nativa ni los puntos de control locales creados por el cliente. Si deja el campo vacío o solo con espacios, el prompt original no cambia. El texto adicional se envía al proveedor que genera el resumen; no incluya secretos.
+
 Establecer `compactionRouting` en OpenCodex `config.json` para anular las solicitudes de compactación del modelo Codex. La configuración está desactivada cuando se omite.
 
 ```json
@@ -725,6 +728,57 @@ Los ids de modelo sin proveedor que coincidan son elegibles para interceptación
     "enabled": true,
     "model": "gpt-5.5",
     "sourceModels": ["gpt-6-luna", "gpt-5.6-luna"]
+  }
+}
+```
+
+<a id="use-a-failover-combo-as-the-shadow-target"></a>
+
+### Usar un combo de conmutación por error como objetivo de sombra
+
+Para que las llamadas auxiliares interceptadas tengan un respaldo, crea un combo `failover` con tu
+ruta preferida en primer lugar. Por ejemplo, si tienes configuradas rutas de suscripción de OpenAI y
+Anthropic, crea el combo y selecciónalo como objetivo de sombra con el prefijo `combo/`. Sustituye
+los ID de modelo por los de tu configuración.
+
+```sh
+ocx combo set title-helpers --strategy failover --targets "openai/gpt-5.6-sol,anthropic/claude-haiku-5-5" --quota-only-fallback on
+ocx models shadow set combo/title-helpers --enabled on
+```
+
+En este ejemplo, el combo solo prueba el siguiente objetivo elegible si se confirma el agotamiento
+de cuota o facturación antes de que empiece la salida. Si el proveedor aplica un límite de frecuencia
+temporal a una solicitud, el cliente recibe ese error. Si el primer objetivo sigue en enfriamiento por
+un límite temporal, el combo devuelve `503 Service Unavailable` sin contactar con ningún objetivo.
+Configura `--quota-only-fallback off` en el combo para permitir la conmutación ante otros fallos
+reintentables antes de que empiece la salida.
+
+Consulta [Combos](/es/guides/combos/) para la elegibilidad de los objetivos y el
+[consentimiento de fallback medido](/es/guides/combos/#metered-fallback-consent).
+
+### Seguir al proveedor de la conversación
+
+`followConversation` asigna un modelo auxiliar a cada id de proveedor. Con este mapa, una llamada
+auxiliar interceptada va al modelo asignado al proveedor al que se enrutó el último turno ordinario de la
+misma conversación de Codex, identificada por las cabeceras `thread-id` y `session-id`. Un turno
+fija el proveedor en cuanto se enruta, así que un turno que luego falla o se cancela también lo cambia. Cada
+hilo de subagente guarda su propio registro, así que un turno de un subagente en otro proveedor no cambia
+el proveedor que siguen las llamadas auxiliares de su padre. Una
+conversación desconocida, un proveedor sin asignación o un modelo asignado que no se resuelve usan
+`model` como antes, incluido el rechazo `intercept_target_unavailable`. El registro vive solo en
+memoria, guarda como máximo 2048 conversaciones y empieza vacío tras un reinicio. La ruta registra el
+motivo `shadow-follow-conversation`. Configúralo con `PUT /api/shadow-call-settings`,
+`ocx models shadow set --follow-conversation <provider=model,...|off>` o en la página Modelos. Asignar `openai` a `gpt-6-luna` deja nativas las llamadas auxiliares de esa conversación.
+
+```json
+{
+  "shadowCallIntercept": {
+    "enabled": true,
+    "model": "gpt-5.5",
+    "followConversation": {
+      "anthropic": "anthropic/claude-haiku-5-5",
+      "openai": "gpt-6-luna"
+    }
   }
 }
 ```

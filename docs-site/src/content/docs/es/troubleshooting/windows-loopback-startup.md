@@ -30,6 +30,20 @@ el proxy. Si persiste el conflicto, comprueba qué proceso controla el puerto
 indicado y vuelve a intentarlo cuando se haya detenido o recuperado. Conserva
 el registro del PID y el diario de recuperación para la próxima comprobación.
 
+Si al ejecutar `ocx service install --scheduler` se agota el plazo para
+consultar la lista de procesos o finalizar la tarea, el mensaje indica cuánto
+tiempo se concedió a la operación. Esto puede ocurrir mientras se inicia
+Windows PowerShell o mientras Windows comprueba a quién pertenecen los procesos.
+Si Windows deniega el acceso, OpenCodex muestra un mensaje distinto. Antes de
+cambiar los permisos, comprueba qué operación falló y qué cuenta de Windows
+ejecutó el instalador.
+
+Algunas imágenes de Windows omiten el componente opcional VBScript. En esas
+imágenes, una instalación nueva del servicio con el Programador de tareas usa
+un lanzador JScript para ejecutar el mismo script del servicio con la ventana
+oculta. El servicio se ejecuta con los permisos del usuario que ha iniciado
+sesión. Se necesitan Windows Script Host y el motor JScript.
+
 Si el error incluye `pid-probe-failed`, Windows puede haber reutilizado el
 PID registrado para un proceso que OpenCodex no puede consultar. Un puerto
 cerrado no demuestra la identidad del proceso. No termines un proceso solo

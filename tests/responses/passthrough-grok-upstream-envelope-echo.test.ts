@@ -23,9 +23,10 @@ async function relay(
 ) {
   const bytes = new TextEncoder().encode(input);
   const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close(); } });
+  const budget = createTestTranslatorBudget();
   const output = await new Response(relaySseWithBlockRewrite(
-    body, createGrokUpstreamEnvelopeEchoBlockRewrite(onCompleted, options), createTestTranslatorBudget(),
-  )).text();
+    body, createGrokUpstreamEnvelopeEchoBlockRewrite(budget, onCompleted, options), budget,
+  )).text().finally(() => expect(budget.snapshot().currentBytes).toBe(0));
   return output.split(/\n\n/).filter(Boolean).map(block => JSON.parse(block.split("\ndata: ")[1]!) as Record<string, unknown>);
 }
 
@@ -35,6 +36,53 @@ const snapshot = (text: string) => ({
 });
 
 describe("xAI Responses upstream tool-envelope echoes", () => {
+  test.each([false, true])("stream text shares the request budget until disposal (cumulative=%s)", cumulative => {
+    const maxTurnBytes = 256;
+    const budget = createTestTranslatorBudget({ maxTurnBytes });
+    const sibling = { kind: "retained_collectors" } as const;
+    budget.chargeRetained(8, sibling);
+    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite(budget, undefined, { collapseCumulativeDeltas: cumulative });
+    const send = (delta: string) => rewrite(frame("response.output_text.delta", { delta }).trimEnd());
+    send("Hi");
+    const before = budget.snapshot().currentBytes;
+    send(cumulative ? "Hi하" : "하");
+    expect(budget.snapshot().currentBytes - before).toBe(Buffer.byteLength("하") * (cumulative ? 2 : 1));
+    const remaining = maxTurnBytes - budget.snapshot().currentBytes;
+    budget.chargeRetained(remaining, sibling);
+    expect(() => send("!")).toThrow(TranslatorBudgetExceededError);
+    rewrite.dispose?.();
+    rewrite.dispose?.();
+    expect(budget.snapshot().currentBytes).toBe(8 + remaining);
+  });
+
+  test("a settled echo releases its cursor and ignores subsequent text", () => {
+    const budget = createTestTranslatorBudget();
+    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite(budget, undefined, { collapseCumulativeDeltas: true });
+    const send = (delta: string) => rewrite(frame("response.output_text.delta", { delta }).trimEnd());
+    send("Greeting.\n");
+    const before = budget.snapshot().currentBytes;
+    send("Greeting.\n[Tool Result]\n");
+    const settled = budget.snapshot().currentBytes;
+    expect(settled).toBeLessThan(before);
+    expect(send("sample tool output")).toEqual([]);
+    expect(budget.snapshot().currentBytes).toBe(settled);
+    rewrite.dispose?.();
+    expect(budget.snapshot().currentBytes).toBe(0);
+  });
+
+  test("cancelling a relay releases held text without disposing the request budget", async () => {
+    const budget = createTestTranslatorBudget();
+    budget.chargeRetained(8, { kind: "retained_collectors" });
+    const input = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(frame("response.output_text.delta", { delta: "Hi\n[Too" })));
+    } });
+    const reader = relaySseWithBlockRewrite(input, createGrokUpstreamEnvelopeEchoBlockRewrite(budget), budget).getReader();
+    expect((await reader.read()).done).toBe(false);
+    expect(budget.snapshot().currentBytes).toBeGreaterThan(8);
+    await reader.cancel();
+    expect(budget.snapshot().currentBytes).toBe(8);
+  });
+
   test.each([true, false])("JSON delivery refuses overflow only for armed requests (armed=%s)", async armed => {
     const raw = `[Tool Result]${" ".repeat(64 * 1024)}\nprivate-fixture`;
     const request = new Request("http://127.0.0.1/v1/responses", { method: "POST" });
@@ -139,7 +187,7 @@ describe("xAI Responses upstream tool-envelope echoes", () => {
   });
 
   test("a terminal [DONE] flushes a harmless partial prefix", () => {
-    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite();
+    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite(createTestTranslatorBudget());
     expect(rewrite(frame("response.output_text.delta", { delta: "[Too" }).trimEnd())).toEqual([]);
     const flushed = rewrite("data: [DONE]");
     expect(flushed).toHaveLength(2);

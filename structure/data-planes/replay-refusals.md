@@ -164,6 +164,7 @@ accepted by `Date.parse`. Negative delays and past dates give zero.
 does not resend a response whose bounded body prefix proves context overflow. It reads at most 16,384
 bytes from a clone within 250ms or until cancellation, leaving the returned body intact.
 A conclusive probe without a refusal or overflow verdict retains the normal retry. For replay-unsafe requests, see [inconclusive probes](replay-refusals.md#resend-and-quota-evidence).
+An authoritative pre-output refusal may retry after a slow attempt, subject to the same send budget and replay verdict.
 Hypothetical, negated, question-form and configuration-failure mentions are excluded per sentence
 so they cannot hide a definite overflow in another sentence. A throttle worded only as
 "too many tokens" is not a verdict. An explicit "prompt is too long" remains a verdict when no throughput signal is present.

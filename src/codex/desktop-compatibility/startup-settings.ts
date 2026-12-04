@@ -31,7 +31,7 @@ export function createDesktopStartupSettings(io: SettingsIo = {}) {
       const current = status();
       if (current.revision !== expectedRevision) throw failure("changed");
       if (current.startOnProxyStart === startOnProxyStart) return { changed: false, value: startOnProxyStart };
-      config.desktopCompatibility = { startOnProxyStart };
+      config.desktopCompatibility = { ...config.desktopCompatibility, startOnProxyStart };
       return { changed: true, value: startOnProxyStart };
     }); } catch (error) {
       // Publication can succeed before bookkeeping fails. Reconcile a verified disk
