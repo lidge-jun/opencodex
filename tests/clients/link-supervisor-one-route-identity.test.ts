@@ -65,10 +65,15 @@ test("a one-route pidfile whose PID now names another process is not signalled",
   await stop(run);
 });
 
-test("a one-route pidfile whose process identity cannot be read is not signalled", async () => {
-  const run = start({ version: 1, linkId: LINK.id, pid: 99, argv: ["ssh", "-N"], startTime: 500 }, () => null);
+test("a one-route pidfile whose process identity cannot be read is not signalled, and kept while its PID lives", async () => {
+  const run = start({ version: 1, linkId: LINK.id, pid: 99, argv: ["ssh", "-N"], startTime: 500 }, () => null, () => undefined, () => true);
   expect(run.signalled).toEqual([]);
+  expect(run.removed).toEqual([]);
   await stop(run);
+  const gone = start({ version: 1, linkId: LINK.id, pid: 99, argv: ["ssh", "-N"], startTime: 500 }, () => null, () => undefined, () => false);
+  expect(gone.signalled).toEqual([]);
+  expect(gone.removed).toHaveLength(1);
+  await stop(gone);
 });
 
 test("the recorded one-route process itself is still signalled", async () => {

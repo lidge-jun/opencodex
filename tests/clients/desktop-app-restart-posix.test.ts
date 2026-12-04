@@ -370,7 +370,7 @@ describe("a restart already in flight does not start a second one", () => {
     const calls: Call[] = [];
     const result = restartCodexDesktopApp({
       ...darwinIo({ calls }),
-      lock: { lockPath, isAlive: () => true },
+      lock: { lockPath, isAlive: () => true, holder: fixtureHolder },
     });
     expect(result.reason).toBe("restart_in_flight");
     expect(calls).toEqual([]);

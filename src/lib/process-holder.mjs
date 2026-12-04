@@ -102,6 +102,20 @@ function readProcFileDefault(path) {
   try { return readFileSync(path, "utf8"); } catch { return undefined; }
 }
 
+/**
+ * Native creation-identity readers registered by a Bun composition root (src/lib/process-holder-native.ts).
+ * A packaged executable cannot resolve the relative source paths of the fallback below, so its readers come
+ * from here; the fallback serves source runs that did not import the registration.
+ */
+let nativeReaders = {};
+
+/** Register native readers; returns a function restoring the previous ones. */
+export function registerNativeIdentityReaders(readers) {
+  const previous = nativeReaders;
+  nativeReaders = { ...nativeReaders, ...readers };
+  return () => { nativeReaders = previous; };
+}
+
 /** Bun's synchronous loader, absent under Node. */
 function bunRequire() {
   const load = typeof globalThis.Bun === "object" ? import.meta.require : undefined;
@@ -109,6 +123,7 @@ function bunRequire() {
 }
 
 function readDarwinStartDefault(pid) {
+  if (nativeReaders.readDarwinStart) return nativeReaders.readDarwinStart(pid);
   const load = bunRequire();
   if (!load) return undefined;
   try {
@@ -119,6 +134,7 @@ function readDarwinStartDefault(pid) {
 }
 
 function windowsNative() {
+  if (nativeReaders.windowsNative) return nativeReaders.windowsNative() ?? undefined;
   const load = bunRequire();
   if (!load) return undefined;
   try { return load("../service/windows-process-native.ts").windowsProcessNative() ?? undefined; } catch { return undefined; }

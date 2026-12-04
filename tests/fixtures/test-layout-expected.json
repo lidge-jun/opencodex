@@ -1332,6 +1332,8 @@
   "proxy-liveness-self-pid-record.test.ts": "server",
   "proxy-liveness-recorded-pid-reuse.test.ts": "server",
   "process-holder.test.ts": "lib",
+  "process-holder-native.test.ts": "lib",
+  "tracked-stop-eperm.test.ts": "service",
   "shim-restore-lock-holder.test.ts": "codex-integration",
   "desktop-restart-lock-holder.test.ts": "clients",
   "link-supervisor-one-route-identity.test.ts": "clients",

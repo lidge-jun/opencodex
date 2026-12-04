@@ -19,6 +19,11 @@ export interface RecordedHolder {
 export type HolderObservation = "alive" | "gone" | "unknown";
 
 export declare const INIT_PID_NAMESPACE_SCOPE: string;
+export interface NativeIdentityReaders {
+  readDarwinStart?: (pid: number) => string | undefined;
+  windowsNative?: () => { sameUserIdentity(pid: number): { ticks: bigint } | null | undefined; creationTime(pid: number): number | null } | null | undefined;
+}
+export declare function registerNativeIdentityReaders(readers: NativeIdentityReaders): () => void;
 export declare const UNPROVABLE_OWNER_SCOPE: Readonly<{ unprovable: true }>;
 export declare function rootOverlayUpperdirFromMountinfo(mountinfo: string): string | undefined;
 export declare function computeOwnerScope(): RuntimeOwnerScope;
