@@ -1,12 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  closeSync,
   existsSync,
-  fsyncSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -16,6 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, startIdentityOf } from "../lib/process-holder.mjs";
+import { publishOwnerDirectory } from "../lib/owner-directory.mjs";
 
 const WAIT_MS = 2_000;
 const POLL_MS = 20;
@@ -37,10 +36,29 @@ export function unprivilegedOwnershipMutationEnvironment(environment) {
 }
 
 function sleep(ms) { Atomics.wait(sleeper, 0, 0, ms); }
-function processAlive(pid) {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return error?.code !== "ESRCH"; }
+
+/**
+ * Whether a recorded lease holder may still run. A record that carries its holder's identity (from this
+ * version on) is gone only on positive evidence (src/lib/process-holder.mjs): ESRCH or a differing creation
+ * identity in a proven PID space. An older record, or a PID read from an incomplete owner file name, keeps
+ * the ESRCH rule. `options.processAlive` is a test seam that decides by PID alone.
+ */
+function holderMayLive(pid, startTime, ownerScope, options) {
+  if (options.processAlive) return options.processAlive(pid);
+  if (ownerScope === undefined) return holderPidMayBeAlive(pid, options.holder);
+  return observeRecordedHolder({ pid, startTime, ownerScope }, options.holder) !== "gone";
 }
+
+function ownerMayLive(record, options) {
+  return holderMayLive(record.pid, record.startTime, record.ownerScope, options);
+}
+
+function delegateMayLive(record, options) {
+  return holderMayLive(record.delegatePid, record.delegateStartTime, record.ownerScope, options);
+}
+
+const isText = value => typeof value === "string" && value.length > 0 && value.length <= 80;
+const isScope = value => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function leasePath(statePaths) {
   const authority = statePaths.at(-1);
@@ -79,6 +97,9 @@ function readOwner(path) {
     if (record?.version !== 1 || !Number.isSafeInteger(record.pid) || record.pid <= 0
       || typeof record.processInstance !== "string" || !record.processInstance
       || typeof record.token !== "string" || !record.token
+      || (record.startTime !== undefined && !isText(record.startTime))
+      || (record.delegateStartTime !== undefined && !isText(record.delegateStartTime))
+      || (record.ownerScope !== undefined && !isScope(record.ownerScope))
       || !Number.isFinite(record.createdAt) || entries[0] !== ownerName(record)) return null;
     const currentLock = lstatSync(path);
     const currentOwner = lstatSync(ownerPath);
@@ -133,7 +154,7 @@ function processImage(pid) {
  * uses the same clock as reclamation (the later of the record's creation and its file mtime).
  * Liveness and image describe the current process at the recorded PID; its identity is not verified.
  */
-function leaseHolder(path, now, alive, image) {
+function leaseHolder(path, now, options, image) {
   if (!existsSync(path)) return null;
   const observed = readOwner(path);
   const incomplete = observed ? null : readIncompleteOwner(path);
@@ -144,8 +165,8 @@ function leaseHolder(path, now, alive, image) {
   const since = observed ? Math.max(observed.record.createdAt, observed.mtimeMs) : incomplete?.mtimeMs ?? null;
   const delegate = observed?.record.delegatePid;
   const delegateValid = delegate === undefined || (Number.isSafeInteger(delegate) && delegate > 0);
-  const holderAlive = pid === null ? null : alive(pid);
-  const live = !delegateValid ? null : holderAlive === null ? null : holderAlive || (delegate !== undefined && alive(delegate));
+  const holderAlive = pid === null ? null : observed ? ownerMayLive(observed.record, options) : holderMayLive(pid, undefined, undefined, options);
+  const live = !delegateValid ? null : holderAlive === null ? null : holderAlive || (delegate !== undefined && delegateMayLive(observed.record, options));
   return {
     path,
     pid,
@@ -177,8 +198,7 @@ function reclaimHint(holder) {
 
 /** The recorded lease owner for `statePaths`, identity unverified, or null if free. Reads only; never reclaims. */
 export function inspectOwnershipMutationLease(statePaths, options = {}) {
-  return leaseHolder(options.lockPath ?? leasePath(statePaths), options.now ?? Date.now, options.processAlive ?? processAlive,
-    options.processImage ?? processImage);
+  return leaseHolder(options.lockPath ?? leasePath(statePaths), options.now ?? Date.now, options, options.processImage ?? processImage);
 }
 
 /** One status line naming the recorded PID, identity unverified, or null when the lease is free. */
@@ -201,7 +221,12 @@ function createLeaseHandle(path, generation, token, options) {
       const temporary = `${path}.${randomUUID()}.tmp`;
       let created = false;
       try {
-        writeFileSync(temporary, `${JSON.stringify({ ...observed.record, delegatePid: pid })}\n`, { flag: "wx", mode: 0o600 });
+        // The delegate's creation identity, read now while the caller still holds its child: a later
+        // process given its PID is then told apart. Unreadable, the delegate keeps the ESRCH rule.
+        const delegateStartTime = observed.record.ownerScope === undefined ? undefined : startIdentityOf(pid, options.holder);
+        const next = { ...observed.record, delegatePid: pid, ...(delegateStartTime ? { delegateStartTime } : {}) };
+        if (!delegateStartTime) delete next.delegateStartTime;
+        writeFileSync(temporary, `${JSON.stringify(next)}\n`, { flag: "wx", mode: 0o600 });
         created = true;
         renameSync(temporary, observed.ownerPath);
         created = false;
@@ -220,15 +245,16 @@ function createLeaseHandle(path, generation, token, options) {
   };
 }
 
-function reclaim(path, now, alive) {
+function reclaim(path, now, options) {
   const observed = readOwner(path);
   const incomplete = observed ? null : readIncompleteOwner(path);
   if (!observed && !incomplete) return false;
   const createdAt = observed ? Math.max(observed.record.createdAt, observed.mtimeMs) : incomplete.mtimeMs;
   const pid = observed?.record.pid ?? incomplete.pid;
   const delegate = observed?.record.delegatePid;
-  if (delegate !== undefined && (!Number.isSafeInteger(delegate) || delegate <= 0 || alive(delegate))) return false;
-  if (now() - createdAt <= STALE_MS || (pid !== null && alive(pid))) return false;
+  if (delegate !== undefined && (!Number.isSafeInteger(delegate) || delegate <= 0 || delegateMayLive(observed.record, options))) return false;
+  if (now() - createdAt <= STALE_MS) return false;
+  if (observed ? ownerMayLive(observed.record, options) : pid !== null && holderMayLive(pid, undefined, undefined, options)) return false;
   if (observed) {
     const current = readOwner(path);
     if (!current || !sameOwner(observed, current)) return false;
@@ -251,20 +277,19 @@ export function acquireOwnershipMutationLease(
     if (options.isolated) {
       const error = new Error("another operation owns the isolated mutation lease");
       error.code = "OWNERSHIP_MUTATION_LEASE_BUSY";
-      error.holder = leaseHolder(path, options.now ?? Date.now, options.processAlive ?? processAlive, options.processImage ?? processImage);
+      error.holder = leaseHolder(path, options.now ?? Date.now, options, options.processImage ?? processImage);
       throw error;
     }
     nested.depth += 1;
     return createLeaseHandle(path, nested.generation, nested.snapshot.record.token, options);
   }
   const now = options.now ?? Date.now;
-  const alive = options.processAlive ?? processAlive;
   const explicitJoinToken = options.joinToken;
   const envJoinToken = options.isolated ? undefined : process.env[OWNERSHIP_MUTATION_LEASE_TOKEN_ENV];
   const joinToken = options.isolated ? undefined : explicitJoinToken ?? envJoinToken ?? delegatedTokens.get(path);
   if (joinToken) {
     const owner = readOwner(path);
-    if (owner?.record.token === joinToken && alive(owner.record.pid)) {
+    if (owner?.record.token === joinToken && ownerMayLive(owner.record, options)) {
       delegatedTokens.set(path, joinToken);
       if (envJoinToken === joinToken) delete process.env[OWNERSHIP_MUTATION_LEASE_TOKEN_ENV];
       const generation = {};
@@ -279,33 +304,29 @@ export function acquireOwnershipMutationLease(
   const deadline = now() + wait;
   if (!existsSync(dirname(path))) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   for (;;) {
-    const record = { version: 1, pid: process.pid, processInstance: PROCESS_INSTANCE, token: randomUUID(), createdAt: now(), ...(options.holderKind ? { holderKind: options.holderKind } : {}) };
+    const record = {
+      version: 1, pid: process.pid, processInstance: PROCESS_INSTANCE, token: randomUUID(), createdAt: now(),
+      ...(options.holderKind ? { holderKind: options.holderKind } : {}), ...selfHolderIdentity(options.holder),
+    };
     const ownerPath = join(path, ownerName(record));
-    let madeDirectory = false;
-    let descriptor = null;
+    let published = false;
     try {
-      mkdirSync(path, { mode: 0o700 });
-      madeDirectory = true;
-      descriptor = openSync(ownerPath, "wx", 0o600);
-      writeFileSync(descriptor, `${JSON.stringify(record)}\n`, "utf8");
-      fsyncSync(descriptor);
-      closeSync(descriptor);
-      descriptor = null;
+      published = publishOwnerDirectory(path, ownerName(record), `${JSON.stringify(record)}\n`);
+      if (!published) throw Object.assign(new Error("ownership mutation lease is held"), { code: "EEXIST" });
       const snapshot = readOwner(path);
       if (!snapshot || snapshot.record.token !== record.token) throw new Error("ownership mutation lease could not be verified");
       const generation = {};
       held.set(path, { depth: 1, snapshot, delegated: false, generation });
       return createLeaseHandle(path, generation, record.token, options);
     } catch (error) {
-      if (descriptor !== null) { try { closeSync(descriptor); } catch { /* stale recovery owns uncertain cleanup */ } }
-      if (madeDirectory) {
+      if (published) {
         try { unlinkSync(ownerPath); } catch { /* partial owner is recovered after dead-PID proof */ }
         try { rmdirSync(path); } catch { /* owner entry or successor keeps the directory live */ }
       }
       if (error?.code !== "EEXIST") throw error;
-      if (reclaim(path, now, alive)) continue;
+      if (reclaim(path, now, options)) continue;
       if (now() >= deadline) {
-        const holder = leaseHolder(path, now, alive, options.processImage ?? processImage);
+        const holder = leaseHolder(path, now, options, options.processImage ?? processImage);
         const error = new Error(`another process owns the runtime mutation lease at ${path}`
           + (holder ? ` (${describeHolder(holder)}; ${reclaimHint(holder)})` : ""));
         error.code = "OWNERSHIP_MUTATION_LEASE_BUSY";

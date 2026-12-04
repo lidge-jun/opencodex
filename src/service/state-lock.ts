@@ -1,21 +1,19 @@
 import { randomUUID } from "node:crypto";
 import {
-  closeSync,
   existsSync,
-  fsyncSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmdirSync,
   unlinkSync,
-  writeFileSync,
   type BigIntStats,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { statTimeMs } from "../lib/file-identity";
+import { publishOwnerDirectory } from "../lib/owner-directory.mjs";
+import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 
 const SERVICE_STATE_LOCK_WAIT_MS = 2_000;
 const SERVICE_STATE_LOCK_POLL_MS = 20;
@@ -28,6 +26,9 @@ interface ServiceStateLockRecord {
   readonly processInstance: string;
   readonly token: string;
   readonly createdAt: number;
+  /** The holder's creation identity and scope (src/lib/process-holder.mjs); absent in older records. */
+  readonly startTime?: string;
+  readonly ownerScope?: object;
 }
 
 interface ServiceStateLockSnapshot {
@@ -41,7 +42,10 @@ interface ServiceStateLockSnapshot {
 export interface ServiceStateLockHooks {
   readonly now?: () => number;
   readonly sleep?: (ms: number) => void;
+  /** Test seam: decides holder liveness by PID alone, overriding a recorded identity. */
   readonly processAlive?: (pid: number) => boolean;
+  /** Process identity readers (kill, procfs, scope) for a recorded holder. */
+  readonly holder?: ProcessHolderIo;
   readonly beforeStaleDelete?: (lockPath: string) => void;
   readonly beforeRelease?: (lockPath: string) => void;
 }
@@ -61,15 +65,19 @@ function lockPathForStatePath(statePath: string): string {
   }
 }
 
-function lockOwnerProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the process exists but this account cannot signal it. Unknown failures
-    // also fail closed: only ESRCH proves the holder is gone.
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
+/**
+ * Whether a recorded holder may still run. A record carrying its holder's identity (from this version on)
+ * is gone only on positive evidence: ESRCH or a differing creation identity in a proven PID space. An older
+ * record, or a PID read from an incomplete owner's file name, keeps the ESRCH rule: EPERM and unknown
+ * failures fail closed.
+ */
+function holderMayLive(
+  holder: { pid: number; startTime?: string; ownerScope?: object },
+  hooks: ServiceStateLockHooks,
+): boolean {
+  if (hooks.processAlive) return hooks.processAlive(holder.pid);
+  if (holder.ownerScope === undefined) return holderPidMayBeAlive(holder.pid, hooks.holder);
+  return observeRecordedHolder(holder, hooks.holder) !== "gone";
 }
 
 function sameIdentity(
@@ -109,6 +117,8 @@ function readLockSnapshot(lockPath: string): ServiceStateLockSnapshot | null {
     if (value.version !== 1 || !Number.isSafeInteger(value.pid) || (value.pid ?? 0) <= 0
       || typeof value.processInstance !== "string" || value.processInstance.length === 0
       || typeof value.token !== "string" || value.token.length === 0
+      || (value.startTime !== undefined && (typeof value.startTime !== "string" || value.startTime.length === 0 || value.startTime.length > 80))
+      || (value.ownerScope !== undefined && (typeof value.ownerScope !== "object" || value.ownerScope === null || Array.isArray(value.ownerScope)))
       || typeof value.createdAt !== "number" || !Number.isFinite(value.createdAt)) return null;
     const record = value as ServiceStateLockRecord;
     if (entries[0] !== ownerFileName(record)) return null;
@@ -151,16 +161,14 @@ function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pi
 
 function reclaimStaleLock(lockPath: string, hooks: ServiceStateLockHooks): boolean {
   const now = hooks.now ?? Date.now;
-  const processAlive = hooks.processAlive ?? lockOwnerProcessAlive;
   const snapshot = readLockSnapshot(lockPath);
   const incomplete = snapshot ? null : parsedIncompleteOwner(lockPath);
   if (!snapshot && !incomplete) return false;
   const ownerPath = snapshot?.ownerPath ?? incomplete!.ownerPath;
-  const ownerPid = snapshot?.record.pid ?? incomplete!.pid;
   const createdAt = snapshot ? Math.max(snapshot.record.createdAt, snapshot.mtimeMs) : incomplete!.mtimeMs;
-  if (now() - createdAt <= SERVICE_STATE_LOCK_STALE_MS || (ownerPid !== null && processAlive(ownerPid))) {
-    return false;
-  }
+  if (now() - createdAt <= SERVICE_STATE_LOCK_STALE_MS) return false;
+  const holder = snapshot ? snapshot.record : incomplete!.pid === null ? null : { pid: incomplete!.pid };
+  if (holder && holderMayLive(holder, hooks)) return false;
   if (snapshot) {
     const current = readLockSnapshot(lockPath);
     if (!current || !sameLock(snapshot, current)) return false;
@@ -191,25 +199,19 @@ function acquireOne(lockPath: string, hooks: ServiceStateLockHooks, waitMs: numb
       processInstance: PROCESS_INSTANCE,
       token: randomUUID(),
       createdAt: now(),
+      ...selfHolderIdentity(hooks.holder),
     };
     const ownerPath = join(lockPath, ownerFileName(record));
-    let createdDirectory = false;
-    let descriptor: number | null = null;
+    let published = false;
     try {
-      mkdirSync(lockPath, { mode: 0o700 });
-      createdDirectory = true;
-      descriptor = openSync(ownerPath, "wx", 0o600);
-      writeFileSync(descriptor, `${JSON.stringify(record)}\n`, "utf8");
-      fsyncSync(descriptor);
-      closeSync(descriptor);
-      descriptor = null;
+      published = publishOwnerDirectory(lockPath, ownerFileName(record), `${JSON.stringify(record)}\n`);
+      if (!published) throw Object.assign(new Error("service state lock is held"), { code: "EEXIST" });
       const snapshot = readLockSnapshot(lockPath);
       if (!snapshot || snapshot.record.token !== record.token) throw new Error("service state lock ownership could not be verified");
       heldLocks.set(lockPath, { depth: 1, snapshot });
       return snapshot;
     } catch (error) {
-      if (descriptor !== null) { try { closeSync(descriptor); } catch { /* best-effort */ } }
-      if (createdDirectory) {
+      if (published) {
         try { unlinkSync(ownerPath); } catch { /* incomplete owner may remain for dead-PID recovery */ }
         try { rmdirSync(lockPath); } catch { /* another entry or uncertain owner remains */ }
       }
