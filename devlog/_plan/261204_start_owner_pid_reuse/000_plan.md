@@ -137,10 +137,14 @@ about the old pod, whose listener the endpoint probe cannot see (#8552). Outside
 candidate keeps today's rules exactly (ESRCH, or a readable foreign command line after a successful signal);
 EPERM refuses.
 
-Consequence: a record written before this version has no `pidNamespace` on Linux and keeps the refusal, now with
-a message naming the two files to remove. Every start of a fixed version rewrites the record, so the next reboot
-is covered. An owner running on another kernel that shares this home is invisible to local evidence of any kind,
-ESRCH included; the endpoint probe stays the guard there, as before.
+Consequence, and the delivered contract (round-2 review): a record written before this version cannot prove its
+PID space and keeps the refusal. `ownerScope` dates from v2.100.3 and `startTime` from v2.100.6; the record in
+the incident was written by 2.100.2 and carries neither, so nothing in it says which PID space or boot wrote it,
+and accepting it on EPERM would reopen the cross-namespace case. Such a machine gets a refusal that names the two
+files to remove, quoted by `ocx service repair` as well. Every start of a fixed version rewrites the record, so
+later reboots and PID reuse recover without help. The reporting machine was repaired by hand. An owner running
+on another kernel that shares this home is invisible to local evidence of any kind, ESRCH included; the
+endpoint probe stays the guard there, as before.
 
 Unchanged: ESRCH; a live ocx owner (healthz identity); a readable OpenCodex command line with an equal or
 unreadable start time; unreadable identity after EPERM (still `pid-probe-failed`); every endpoint rule.

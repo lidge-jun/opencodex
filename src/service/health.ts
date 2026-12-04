@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { loadConfig } from "../config";
 import { resolveServiceListenPort } from "./definition";
 import { proxyIdentityAt } from "../server/proxy-liveness";
@@ -191,14 +191,17 @@ export function markServiceLog(path: string = serviceLogPath()): ServiceLogMark 
 export function startupRefusalLoggedSince(mark: ServiceLogMark): string | undefined {
   let fd: number | undefined;
   try {
-    const info = statSync(mark.path);
+    // One descriptor for both the identity and the bytes, so a replacement cannot fall in between.
+    // A rotation that truncates and then regrows past the mark within one wait would hide a refusal;
+    // rotation needs more than 20 MiB (SERVICE_LOG_MAX_BYTES), which no wait writes.
+    fd = openSync(mark.path, "r");
+    const info = fstatSync(fd);
     const sameFile = mark.file !== null && info.dev === mark.file.dev && info.ino === mark.file.ino
       && info.size >= mark.file.size;
     const from = Math.max(sameFile ? mark.file!.size : 0, info.size - REFUSAL_SCAN_BYTES);
     const size = info.size;
     if (size <= from) return undefined;
     const buffer = Buffer.alloc(size - from);
-    fd = openSync(mark.path, "r");
     const read = readSync(fd, buffer, 0, buffer.length, from);
     const lines = buffer.subarray(0, read).toString("utf8").split(/\r?\n/);
     for (let index = lines.length - 1; index >= 0; index--) {
