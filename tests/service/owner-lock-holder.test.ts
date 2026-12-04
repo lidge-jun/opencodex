@@ -12,7 +12,9 @@ import { publishOwnerDirectory } from "../../src/lib/owner-directory.mjs";
 const BOOT = "0a1b2c3d-1111-4222-8333-444455556666";
 const HERE = { host: "h".repeat(32), boot: "b".repeat(32), network: "n".repeat(32), pidNamespace: INIT_PID_NAMESPACE_SCOPE };
 const ELSEWHERE = { ...HERE, pidNamespace: "p".repeat(32) };
-const HOLDER = 4242, DELEGATE = 5151;
+// Fixture PIDs, never this process's own (its identity is read from the same injected procfs).
+const fixturePid = (pid: number) => (pid === process.pid ? pid + 2 : pid);
+const HOLDER = fixturePid(4242), DELEGATE = fixturePid(5151);
 const INSTANCE = "11111111-1111-4111-8111-111111111111";
 const TOKEN = "22222222-2222-4222-8222-222222222222";
 const LATER = () => Date.now() + 3_600_000;
