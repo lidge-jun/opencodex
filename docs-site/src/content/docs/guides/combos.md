@@ -1195,6 +1195,11 @@ the target list: without `--strategy` the stored strategy and its JEV settings s
 model alias and a non-empty display name. `create` and `update` are aliases for `set`; `delete` is an alias for
 `remove`; and the same subcommands are available under `ocx route combo`.
 
+On proxies that support combo revisions, `set` reports a conflict if the source combo changes
+before an edit or rename is saved, or if the rename destination is already in use.
+The command exits with code 5. Run `ocx combo list --json` to review the current combos
+before retrying.
+
 ### Management API
 
 Headless clients use `GET`, `PUT`, and `DELETE` on `/api/combos`. `GET` lists normalized combo

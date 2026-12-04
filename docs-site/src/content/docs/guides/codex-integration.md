@@ -1554,6 +1554,13 @@ and lacks its own injected-state hash, automatic journal recovery and native res
 without changing either file or the journal. The saved original remains available for comparison;
 review it alongside the current files before choosing a manual recovery action.
 
+Run `ocx doctor` on the affected host. Its **Codex recovery journal** section compares each file
+with the original and reports whether the journal recorded its injected state. For example,
+`config.toml` may differ while the profile was absent in both states. The comparison works
+with the proxy stopped and prints no configuration values. If either file cannot be read safely,
+the report names it. Keep the current files and the journal.
+A local routing URL alone cannot establish which settings OpenCodex wrote.
+
 Files already equal to their saved originals are accepted without rewriting them. A missing file
 is distinct from an empty file. Verified injected hashes still allow normal snapshot restoration,
 and later edits in hash-backed configurations retain the existing owned-field cleanup behavior.

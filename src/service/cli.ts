@@ -15,7 +15,7 @@ import { collectServiceStatusJson } from "./status-json";
 import { assertServiceAuthEnvironment } from "./auth-preflight";
 import { assertServiceEnvironmentMatchesInstall } from "./guards";
 import { resolveServiceListenPort } from "./definition";
-import { reportServiceServing, servingRuntimePid } from "./health";
+import { markServiceLog, reportServiceServing, servingRuntimePid } from "./health";
 import { platformOps, proxyStillLiveAfterStop, stopTrackedProxyForServiceCommand, installServiceSafely, installFreshWindowsSchedulerSafely, removeServiceInstallState, isServiceInstalled } from "./orchestration";
 import { repairService } from "./repair";
 import type { ServiceRepairVerb } from "./repair";
@@ -258,6 +258,8 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
       process.exit(1);
     }
     const { parsed, command } = plan;
+    // Before any manager action: a refusal from the first start must land after this mark (#9230).
+    const logMark = markServiceLog();
     const refusal = desktopServiceCommandRefusal(command, undefined, supervisionLatch);
     if (refusal) {
       console.error(refusal);
@@ -302,7 +304,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
     // defect class this unit exists to close. Windows bakes its port into the
     // scheduler wrapper or the WinSW XML, both of which installedServiceListenPort()
     // now reads.
-    await reportServiceServing(verb === "restart" ? "restarted" : "repaired", { replacing }, repairError);
+    await reportServiceServing(verb === "restart" ? "restarted" : "repaired", { replacing, logMark }, repairError);
     if (repairError !== undefined) process.exitCode = 1;
     return;
   }
@@ -371,7 +373,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
       // The wrapper was written moments ago in this process, so the configured port
       // and the baked one cannot have diverged yet — unlike `start`, which reads the
       // installed artifact instead.
-      await reportServiceServing("installed", { port: resolveServiceListenPort() });
+      await reportServiceServing("installed", { port: resolveServiceListenPort(), logMark });
       if (process.platform === "linux") console.log(linuxServiceBootHint());
       // Service users never reach the `ocx start` prompt: the proxy they run is the
       // supervised child, which always carries OCX_SERVICE=1. This command, though, is
@@ -411,7 +413,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
         process.exitCode = 1;
         break;
       }
-      await reportServiceServing("started");
+      await reportServiceServing("started", { logMark });
       break;
     }
     case "stop": {

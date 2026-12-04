@@ -65,6 +65,22 @@ Stopping that sibling with `ocx stop` or a signal leaves their configuration alo
 If the sibling serves a saved Remote Link, `ocx stop` verifies the running instance and its
 Link ownership and stops only that process. Unverified Link ownership or conflicting service
 manager approval leaves the process running and reports an ownership refusal.
+
+When startup is refused because proxy ownership is unverified, the error names the reason. For the
+two PID reasons (`pid-probe-failed`, `pid-identity-unverified`) it also names the recovery: if no
+OpenCodex proxy is running for this home, delete `runtime-port.json` and `ocx.pid` in
+`$OPENCODEX_HOME` (`~/.opencodex` when it is unset), then start again. A runtime record written by
+a current version carries its owner's process creation time and PID namespace, so on macOS, Windows
+and a Linux host's own PID namespace a recorded PID that another process reuses later (after a reboot,
+for example) is recognised and startup proceeds by itself. A container's own PID namespace is compared
+only within one boot: after a reboot, a reused PID there is recognised only when its readable command
+line shows a program other than OpenCodex, and startup still refuses when the command line is
+unreadable or the process belongs to another user; remove the two files once as above. A record
+written by 2.100.13 or earlier has no PID namespace: if its PID is reused, startup can keep refusing
+until you remove the two files once, and the record written next uses the new format. On Windows the
+creation time comes from the process handle, or from CIM when the handle cannot be opened; CI
+exercises the handle path on Windows runners, and the CIM path has not been checked on a real host.
+
 While it runs, the proxy also
 keeps Codex pointed at itself: when the opencodex routing in `~/.codex/config.toml` names another
 local port where no opencodex has answered for about 20 seconds (an instance that re-pointed it and
@@ -379,6 +395,11 @@ changed to `openai`, `exec` is normalized to `cli`, and the event marker is set.
 legitimate dedicated-provider history. Back up the state and run it only when that full scope is
 intended.
 
+Preflight stops before relabeling and reports `history_rollout_uninspectable` if a thread’s history
+exists only as `.jsonl.zst`, the last record lacks a terminating newline, or the final records
+cannot be classified within the 16 MiB read limit.
+Leave the existing files in place. This command does not rebuild the mobile conversation index.
+
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 
 Repair one thread that was compacted through a routed provider before resuming it through native
@@ -422,6 +443,13 @@ restart the proxy using the intended current installation; for a background serv
 `ocx service repair` would reload nothing and keep the old process serving. If the proxy is newer, upgrade the CLI
 or resolve `PATH` to the intended installation. These diagnostics do not repair the service or
 change whether requests are allowed.
+
+Status and `ocx doctor` also check whether `ocx start` would be refused because proxy ownership cannot be
+verified, the same read-only check the start runs, bounded to one second: status when no proxy answers its
+health check, doctor when it finds no verified live proxy. If so,
+the proxy line and doctor's hint show the start error's text with its recovery step, and `--json` reports
+`proxy.startupRefusal: { reason, message }` (otherwise `null`). It describes the current state, not an earlier
+failure; a check that only runs out of time reports nothing, and a connected client is not checked.
 
 If an update restart reports a blank hostname in the runtime record, it leaves the proxy running.
 Use `ocx status` and `ocx service status` as clues, not proof of ownership or the actual bind.
@@ -922,6 +950,7 @@ On Windows, the install syntax is `ocx service install [--native|--scheduler] [-
 For a fresh Task Scheduler install, the CLI first tries to register the task with the current
 permissions. If Windows denies access, run `ocx service install --scheduler` from an administrator
 PowerShell, or run `ocx service install --scheduler --allow-uac` to allow Windows to ask for elevation.
+The CLI also recognizes the Korean Task Scheduler message `오류: 액세스가 거부되었습니다.` and displays the same instructions.
 The prompt still requires approval and installation can still fail. Without the flag, the CLI
 opens no UAC prompt for registration or for cleanup if the install fails. When rollback attempts to delete the task,
 the CLI reports whether it is still registered if it can verify the result. After any failed install,
@@ -1419,7 +1448,11 @@ read-only. Reasons are `desktop-app-owned`, `source-checkout`, `mise-managed`,
 `installer-unknown`, `plan-unavailable`, `serving-install-unknown`,
 `cli-not-serving-install`, `runtime-ownership-refused`, `target-unresolved`,
 `downgrade-refused`, and `up-to-date`. `desktop-app-owned` directs updates to the
-Desktop app; uncertain serving identity refuses rather than guessing. Run `ocx start`
+Desktop app; uncertain serving identity refuses rather than guessing. A CLI that a Debian
+package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
+`ocx update` names the package update instead, which needs root
+(`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), and a Home's `ocx link update`
+reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command. Run `ocx start`
 or `ocx stop` to settle a stale runtime record before planning again.
 
 Apply emits one `ocx.update.result/1` object with `applied`, `fromVersion`,
@@ -1440,7 +1473,7 @@ and 64 for invalid usage. `rolledBack` is true only when an actual installer
 rollback and its verification succeeded. A plan command emits its plan with exit 0;
 the `canApply` and `reason` fields describe eligibility.
 
-Compiled standalone installs, including the Windows MSI Desktop bundle, are updated through **Check for Updates…** in OpenCodex Desktop, by `ocx update --desktop` on a Windows Desktop installation (below), or by reinstalling the standalone binary from [GitHub Releases](https://github.com/lidge-jun/opencodex/releases). `ocx system update check` reports `installer: "standalone"`, `canUpdate: false`, and `reason: "standalone_install"` with that guidance. `ocx update` without `--desktop` exits unsuccessfully with the same hint; it does not run a package-manager update for the compiled executable. A genuine source checkout still reports `installer: "source"` and `reason: "source_checkout"`.
+Compiled standalone installs, including the Windows MSI Desktop bundle, are updated through **Check for Updates…** in OpenCodex Desktop, by `ocx update --desktop` on a Windows Desktop installation (below), or by reinstalling the standalone binary from [GitHub Releases](https://github.com/lidge-jun/opencodex/releases). `ocx system update check` reports `installer: "standalone"`, `canUpdate: false`, and `reason: "standalone_install"` with that guidance. `ocx update` without `--desktop` exits unsuccessfully with the same hint; it does not run a package-manager update for the compiled executable. When a Debian package owns the executable (the Linux desktop package's `/usr/bin/ocx`), both name the package update instead (above). A genuine source checkout still reports `installer: "source"` and `reason: "source_checkout"`.
 
 If your host already uses an external updater, such as a systemd timer that deploys
 and switches versioned source trees under `/opt/opencodex/releases/`, set

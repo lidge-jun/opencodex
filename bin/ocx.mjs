@@ -69,7 +69,7 @@ import {
 } from "../src/update/npm-cache-preflight.mjs";
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from "../src/update/tray-update-plan.mjs";
 import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
-import { manualUpdateFailureGuidance, npmUpdateFailureGuidance } from "../src/update/update-failure-guidance.mjs";
+import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from "../src/update/update-failure-guidance.mjs";
 import {
   captureCodexCliTransportEnv,
   CODEX_CLI_TRANSPORT_ENV_KEYS,
@@ -84,6 +84,7 @@ import {
 } from "../src/update/supervised-recovery.mjs";
 
 const PKG = "@bitkyc08/opencodex";
+const dashboardStopToken = takeDashboardStopToken(process.argv, process.platform);
 const UPDATE_RECOVERY_READY_MS = 30_000;
 const UPDATE_RECOVERY_POLL_MS = 100;
 const UPDATE_RECOVERY_SLEEP = new Int32Array(new SharedArrayBuffer(4));
@@ -933,8 +934,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
       stopAttempted = true;
       console.log("⏹  Stopping the running proxy before updating...");
       if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { releaseUpdateLease(); process.exit(1); }
-      const stopRes = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, [launcher, "stop"], {
-        stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+      const stopArgs = dashboardStopToken ? [launcher, "stop", "--json"] : [launcher, "stop"];
+      const stopRes = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs, {
+        stdio: dashboardStopToken ? ["inherit", "pipe", "inherit"] : "inherit", encoding: "utf8",
+        windowsHide: true, env: mutationChildEnvironment(),
       });
       const stillHasRuntimeState =
         existsSync(join(configDir(), "ocx.pid")) || existsSync(join(configDir(), "runtime-port.json"));
@@ -965,6 +968,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
           ? `opencodex: could not confirm the proxy on ${bakeHostname}:${bakePort} is stopped; aborting the update. Run 'ocx stop' and retry.`
           : "opencodex: could not stop the running proxy; aborting the update. Run 'ocx stop' and retry.");
         releaseUpdateLease();
+        const marker = decision.reason === "stop-failed" && dashboardStopMarker(dashboardStopToken, stopRes);
+        if (marker) console.log("\n" + marker); // Node writes synchronously to the Windows dashboard's pipe.
         process.exit(1);
       }
       if (historyOnlyStop || historyRestoreIncomplete()) {

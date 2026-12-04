@@ -41,14 +41,15 @@ import {
   resolveCurrentPnpmGlobalOwner,
   resolvePnpmActiveLauncher,
 } from "./index";
-import type { UpdateCheckDeps } from "./check-types";
+import type { UpdateCheckDeps, UpdateCheckResult } from "./check-types";
 import { managedReleaseDirectory } from "./managed-release";
-export type { UpdateCheckDeps } from "./check-types";
+export type { UpdateCheckDeps, UpdateCheckResult } from "./check-types";
 import type { PnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { isNewer } from "./notify";
 import { isRealBunBinary } from "../lib/bun-binary-validator.mjs";
 import { planWindowsTrayUpdate } from "./tray-update-plan.mjs";
-import { GUI_UPDATE_FAILURE_NEXT_STEP } from "./update-failure-guidance.mjs";
+import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardStopReason } from "./update-failure-guidance.mjs";
+import type { StopServiceReason } from "../cli/stop-report";
 import {
   npmCachePreflightFailureMessage,
   runNpmCachePreflight,
@@ -62,6 +63,7 @@ import type { UpdateMutationAuthorizer } from "./mutation-guard.mjs";
 import { spawnBindProbe, strictBindProbeScript } from "./bind-probe";
 import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from "./teardown-handover";
 import type { WorkerLaunchContext } from "./worker-launch";
+import { debPackageOwning, debUpdateHint } from "./deb-ownership";
 
 const RELEASE_NOTES_URL = "https://github.com/lidge-jun/opencodex/releases/latest";
 const UPDATE_JOB_FILENAME = "update-job.json";
@@ -80,18 +82,6 @@ export const UPDATE_JOB_LEGACY_STALE_MS = 10 * 60_000;
 export const RESTART_PORT_RECLAIM_MS = 30_000;
 
 export type UpdateJobStatus = "running" | "restarting" | "succeeded" | "failed";
-
-export interface UpdateCheckResult {
-  currentVersion: string;
-  latestVersion: string | null;
-  channel: Channel;
-  installer: Installer;
-  updateAvailable: boolean;
-  canUpdate: boolean;
-  command: string;
-  releaseNotesUrl: string;
-  reason?: string;
-}
 
 export interface UpdateJobState {
   id: string;
@@ -139,6 +129,7 @@ const defaultCheckDeps: UpdateCheckDeps = {
   latestVersion,
   managedReleaseDirectory,
   miseUpdateCommand,
+  debPackage: () => debPackageOwning(process.execPath),
 };
 
 function nodeBin(): string {
@@ -476,7 +467,8 @@ export function checkForUpdate(
   const latest = (installer === "source" && !managedRelease) || installer === "standalone" ? null : deps.latestVersion(channel);
   const updateAvailable = !!latest && isNewer(latest, current, channel);
   let reason: string | undefined;
-  let command = installer === "standalone" ? STANDALONE_UPDATE_HINT : managedRelease ? "" : installer === "source"
+  const debPackage = installer === "standalone" ? deps.debPackage?.() ?? null : null;
+  let command = installer === "standalone" ? (debPackage ? debUpdateHint(debPackage) : STANDALONE_UPDATE_HINT) : managedRelease ? "" : installer === "source"
     ? manualSourceCommand()
     : installer === "mise"
       ? (ownership && deps.miseUpdateCommand?.(ownership)) ?? ""
@@ -715,15 +707,20 @@ function runLoggedCommand(
   env?: NodeJS.ProcessEnv,
   authorizeMutation: UpdateMutationAuthorizer = () => false,
   kind: Parameters<UpdateMutationAuthorizer>[0] = "runtime",
-): { status: number | null; signal: NodeJS.Signals | null; timedOut: boolean } {
+  io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnUpdateFn">,
+): { status: number | null; signal: NodeJS.Signals | null; timedOut: boolean; stopReason?: StopServiceReason | null } {
   job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
   if (!authorizeMutation(kind)) return { status: 1, signal: null, timedOut: false };
-  const result = guardedSpawnSync(authorizeMutation, kind, bin, args, {
+  const captureStop = kind === "package" && (io?.platform ?? process.platform) === "win32"
+    && usesNodeLauncher(job.installer) && args.at(-1) === "--update-worker-result" && !args.includes("--update-package-only");
+  const token = captureStop ? crypto.randomUUID().replaceAll("-", "") : null;
+  const spawnArgs = token ? [...args, DASHBOARD_STOP_ARG + token] : args;
+  const result = guardedSpawnSync(authorizeMutation, kind, bin, spawnArgs, {
     encoding: "utf8",
     timeout,
     windowsHide: true,
     ...(env ? { env } : {}),
-  });
+  }, io?.spawnUpdateFn);
   const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
   const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
   const summary = summarizeCommandOutput(stdout, stderr, result.status, result.signal);
@@ -732,6 +729,7 @@ function runLoggedCommand(
     status: result.status,
     signal: result.signal,
     timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
+    stopReason: readDashboardStopReason(token, result),
   };
 }
 
@@ -1766,6 +1764,7 @@ async function confirmPackageManagerExplicitRestart(
  * observable: a failed pre-flight must leave `runCommand` untouched.
  */
 export interface GuiUpdateWorkerIo {
+  spawnUpdateFn?: typeof import("node:child_process").spawnSync;
   cachePreflightFn?: () => { ok: boolean; reason: string };
   /** Force the resolved update target. A source checkout otherwise aborts before the update branch. */
   checkForUpdateFn?: (channel: Channel) => ReturnType<typeof checkForUpdate>;
@@ -1791,7 +1790,7 @@ export interface GuiUpdateWorkerIo {
     args: string[],
     timeout: number,
     env?: NodeJS.ProcessEnv,
-  ) => { status: number | null; signal: NodeJS.Signals | null };
+  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null };
 }
 export async function runGuiUpdateWorker(
   jobId: string,
@@ -1925,7 +1924,7 @@ export async function runGuiUpdateWorker(
     const updateEnv = restart ? withUpdateTeardownHandover(process.env) : withoutUpdateTeardownHandover(process.env);
     // Raw package-manager lanes cannot carry the baseline argv; the parent rechecks it at the boundary.
     if (!homePolicy.authorizeMutation("package")) { refuseWorkerHome(); return; }
-    const result = (io.runCommandFn ?? runLoggedCommand)(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv, homePolicy.authorizeMutation, "package");
+    const result = (io.runCommandFn ?? runLoggedCommand)(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv, homePolicy.authorizeMutation, "package", io);
     if (packageOnlyUpdateSucceeded(cmd, result.status, homePolicy.packageOnly)) {
       homePolicy.check({ kind: "unknown" });
       if (!homePolicy.authorizeMutation("package-publish")) { refuseWorkerHome(); return; }
@@ -1945,7 +1944,8 @@ export async function runGuiUpdateWorker(
         status: "failed",
         exitCode: result.status,
         signal: result.signal,
-        error: `update command failed (${result.status ?? "?"}). ${GUI_UPDATE_FAILURE_NEXT_STEP}`,
+        error: (result.stopReason && dashboardStopFailureMessage(result.stopReason))
+          || `update command failed (${result.status ?? "?"}). ${GUI_UPDATE_FAILURE_NEXT_STEP}`,
       });
       return;
     }

@@ -122,6 +122,23 @@ function orphanedToolOutputContent(output: unknown, callId = ""): Record<string,
   return content;
 }
 
+/** Text of a hosted `shell_call_output`: `{stdout, stderr, outcome}` chunks, text parts, or a string. */
+function hostedShellOutputText(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (!Array.isArray(output)) return "";
+  const pieces: string[] = [];
+  for (const chunk of output) {
+    if (!isPlainObject(chunk)) continue;
+    for (const field of [chunk.stdout, chunk.stderr, chunk.text]) {
+      if (typeof field === "string" && field.length > 0) pieces.push(field);
+    }
+    const outcome = chunk.outcome;
+    if (isPlainObject(outcome) && outcome.type === "timeout") pieces.push("[timeout]");
+    else if (isPlainObject(outcome) && outcome.type === "exit" && typeof outcome.exit_code === "number") pieces.push(`[exit ${outcome.exit_code}]`);
+  }
+  return pieces.join("\n");
+}
+
 /** True when a Responses tool output item is present but carries no usable content. */
 function isToolOutputEmpty(output: unknown): boolean {
   if (typeof output === "string") return output.trim() === "";
@@ -197,7 +214,7 @@ export function repairUnidentifiedToolOutputItems(body: unknown): unknown {
  * expansion misses (proxy restart, unrecorded prior turn), previous_response_id is stripped
  * (the ChatGPT backend rejects it), so the delta may carry items that reference now-absent
  * prior items and 400 upstream:
- * - `function_call`/`local_shell_call`/`custom_tool_call` without their paired output item
+ * - `function_call`/`local_shell_call`/`shell_call`/`custom_tool_call` without their paired output item
  *   ("No tool output found for tool call <call_id>"). A stateless upstream cannot resolve
  *   the pair from its own storage, so a placeholder output is synthesized to keep the
  *   turn continuable without pretending the result was real. Synthetic outputs are
@@ -210,7 +227,10 @@ export function repairUnidentifiedToolOutputItems(body: unknown): unknown {
  *   `repairOrphanOutputs` is enabled
  *   ("No tool call found for function call output with call_id ..."). Converted to user
  *   messages so the result text survives. `function_call_output` also pairs with
- *   `local_shell_call` (codex-rs emits shell outputs as function_call_output).
+ *   `local_shell_call` (codex-rs emits shell outputs as function_call_output). A hosted
+ *   `shell_call` is satisfied by `shell_call_output` or `function_call_output`; a missing
+ *   result is still synthesized as `function_call_output`. The hosted output item itself
+ *   is left unchanged.
  * - `reasoning` items ("Item 'rs_*' ... was provided without its required following item").
  *   Dropped, but only when `dropReasoning` (unexpanded miss): on a replay hit the prior
  *   reasoning chain is intact and must be preserved.
@@ -378,9 +398,9 @@ export function repairOrphanedInputItems(
   const customOutputIds = new Set<string>();
   for (const item of input) {
     if (!isPlainObject(item) || typeof item.call_id !== "string") continue;
-    if (item.type === "function_call" || item.type === "local_shell_call") functionCallIds.add(item.call_id);
+    if (item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call") functionCallIds.add(item.call_id);
     else if (item.type === "custom_tool_call") customCallIds.add(item.call_id);
-    else if (item.type === "function_call_output") functionOutputIds.add(item.call_id);
+    else if (item.type === "function_call_output" || item.type === "shell_call_output") functionOutputIds.add(item.call_id);
     else if (item.type === "custom_tool_call_output") customOutputIds.add(item.call_id);
   }
 
@@ -396,6 +416,24 @@ export function repairOrphanedInputItems(
   for (const item of input) {
     if (!isPlainObject(item)) { flushPendingSyntheticOutputs(); repaired.push(item); continue; }
     if (dropReasoning && item.type === "reasoning") { changed = true; continue; }
+    // A hosted shell result whose call is absent is the same orphan as a function output: keep its
+    // text as a labeled user message instead of leaving an unresolved reference upstream.
+    if (item.type === "shell_call_output" && repairOrphanOutputs) {
+      const callId = typeof item.call_id === "string" ? item.call_id : "";
+      if (callId.length > 0 && !functionCallIds.has(callId)) {
+        flushPendingSyntheticOutputs();
+        changed = true;
+        const text = hostedShellOutputText(item.output);
+        const msg: Record<string, unknown> = {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: `[tool output for ${callId}]${text ? `\n${text}` : ""}` }],
+        };
+        copyItemProvenance(item, msg);
+        repaired.push(msg);
+        continue;
+      }
+    }
     const isFnOutput = item.type === "function_call_output";
     const isCustomOutput = item.type === "custom_tool_call_output";
     if (isFnOutput || isCustomOutput) {
@@ -428,7 +466,7 @@ export function repairOrphanedInputItems(
         continue;
       }
     }
-    const isFnCall = item.type === "function_call" || item.type === "local_shell_call";
+    const isFnCall = item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call";
     const isCustomCall = item.type === "custom_tool_call";
     if (isFnCall || isCustomCall) {
       repaired.push(item);
@@ -456,13 +494,13 @@ export function repairOrphanedInputItems(
 
   const callKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
-    if (item.type === "function_call" || item.type === "local_shell_call") return `function:${item.call_id}`;
+    if (item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call") return `custom:${item.call_id}`;
     return null;
   };
   const outputKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
-    if (item.type === "function_call_output") return `function:${item.call_id}`;
+    if (item.type === "function_call_output" || item.type === "shell_call_output") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call_output") return `custom:${item.call_id}`;
     return null;
   };
@@ -625,6 +663,18 @@ function normalizeAdjacentToolBatches(body: unknown): unknown {
     else map.set(key, [index]);
   };
 
+  // A placeholder for a dangling shell_call is a function_call_output, but the call stays a
+  // shell_call. Indexing that output with no call makes this pass return the body unchanged
+  // and skips every other batch. Ignore only that placeholder. A real shell_call_output is
+  // not indexed here, so a complete hosted pair still does not join the reordering.
+  const shellIds = new Set<string>();
+  const functionIds = new Set<string>();
+  for (const item of input) {
+    if (!isPlainObject(item) || typeof item.call_id !== "string" || item.call_id.length === 0) continue;
+    if (item.type === "shell_call") shellIds.add(item.call_id);
+    else if (item.type === "function_call" || item.type === "local_shell_call") functionIds.add(item.call_id);
+  }
+  const shellOnly = new Set([...shellIds].filter(id => !functionIds.has(id)));
   for (let index = 0; index < input.length; index += 1) {
     const item = input[index];
     if (!isPlainObject(item) || typeof item.call_id !== "string" || item.call_id.length === 0) continue;
@@ -633,6 +683,7 @@ function normalizeAdjacentToolBatches(body: unknown): unknown {
     } else if (item.type === "custom_tool_call") {
       appendIndex(calls, `custom:${item.call_id}`, index);
     } else if (item.type === "function_call_output") {
+      if (shellOnly.has(item.call_id)) continue;
       appendIndex(outputs, `function:${item.call_id}`, index);
     } else if (item.type === "custom_tool_call_output") {
       appendIndex(outputs, `custom:${item.call_id}`, index);

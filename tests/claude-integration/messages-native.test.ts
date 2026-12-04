@@ -839,3 +839,52 @@ describe("managed native Messages", () => {
     expect(seen).toHaveLength(1);
   });
 });
+
+describe("managed native Messages records the upstream's own model", () => {
+  const replyModeled = (model: unknown): Reply => seenRequest => {
+    if (seenRequest.body.stream === true) {
+      return new Response(sseText(SSE_FRAMES.map((frame, index) => index === 0
+        ? { ...frame, data: { ...frame.data, message: { ...(frame.data as { message: Record<string, unknown> }).message, model } } }
+        : frame)), { headers: { "content-type": "text/event-stream" } });
+    }
+    return Response.json({ ...MESSAGE_JSON, model });
+  };
+  // A known model that is neither the route's wire model nor the client selector: the pinned Codex catalog.
+  const OTHER_KNOWN_MODEL = "gpt-5.5";
+
+  for (const stream of [false, true]) {
+    test(`records the wire model before the selector overwrites it, stream=${stream}`, async () => {
+      const config = fixtureConfig(startUpstream(replyModeled("claude-x")));
+      const { requestId, response, text } = await send(config, { ...SOURCE_BODY, stream });
+      expect(response.status).toBe(200);
+      // The client still sees its own selector.
+      expect(text).toContain('"model":"anth/claude-x"');
+      expect(text).not.toContain('"model":"claude-x"');
+      expect(rowFor(requestId).servedModel).toBe("claude-x");
+    });
+
+    test(`does not record an echoed client selector, stream=${stream}`, async () => {
+      const config = fixtureConfig(startUpstream(replyModeled("anth/claude-x")));
+      const { requestId, response } = await send(config, { ...SOURCE_BODY, stream });
+      expect(response.status).toBe(200);
+      expect(rowFor(requestId).servedModel).toBeUndefined();
+    });
+
+    test(`records a known model that differs from the route as a mismatch, stream=${stream}`, async () => {
+      const config = fixtureConfig(startUpstream(replyModeled(OTHER_KNOWN_MODEL)));
+      const { requestId, response, text } = await send(config, { ...SOURCE_BODY, stream });
+      expect(response.status).toBe(200);
+      expect(text).not.toContain(OTHER_KNOWN_MODEL);
+      const row = rowFor(requestId);
+      expect(row.servedModel).toBe(OTHER_KNOWN_MODEL);
+      expect(row.wireModel ?? row.model).not.toBe(OTHER_KNOWN_MODEL);
+    });
+
+    test(`drops an unknown reported model, stream=${stream}`, async () => {
+      const config = fixtureConfig(startUpstream(replyModeled("unlisted-model-9")));
+      const { requestId, response } = await send(config, { ...SOURCE_BODY, stream });
+      expect(response.status).toBe(200);
+      expect(rowFor(requestId).servedModel).toBeUndefined();
+    });
+  }
+});

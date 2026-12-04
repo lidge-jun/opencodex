@@ -530,7 +530,7 @@ describe("apply", () => {
       expect(readIntegrationState(request)).toMatchObject({ state: "current" });
     });
 
-    test("an authenticated bind keeps the admission header and a loopback bind keeps the reference", () => {
+    test("an authenticated bind keeps the admission header and a default loopback bind gets the placeholder (#9293)", () => {
       const authenticatedPath = installOpencode();
       const authenticated = input({ clientId: "opencode", config: { ...CONFIG, hostname: "100.64.0.10" } as OcxConfig });
       expect(applyIntegration(authenticated).ok).toBe(true);
@@ -542,12 +542,16 @@ describe("apply", () => {
       expect(remote.providers.opencodex.headers).toEqual({ "x-opencodex-api-key": "{env:OPENCODEX_OPENCODE_API_KEY}" });
       expect(disableIntegration(authenticated).ok).toBe(true);
 
-      // Without the listener, a loopback base URL does not prove a keyless destination.
+      // A default loopback bind does not require admission (`shouldInjectApiAuthHeader` is false), so
+      // OpenCode gets the non-secret placeholder instead of an unset reference it refuses (#9293).
       expect(applyIntegration(input({ clientId: "opencode" })).ok).toBe(true);
       const loopback = read(authenticatedPath);
-      expect(loopback.provider.opencodex.options.apiKey).toBe("{env:OPENCODEX_OPENCODE_API_KEY}");
-      expect(loopback.providers.opencodex.settings.apiKey).toBe("{env:OPENCODEX_OPENCODE_API_KEY}");
-      expect(exportContextOf({ models: MODELS, config: CONFIG, port: 10100 }).keylessInference).toBeUndefined();
+      expect(loopback.provider.opencodex.options.apiKey).toBe("opencodex-loopback");
+      expect(loopback.providers.opencodex.settings.apiKey).toBe("opencodex-loopback");
+      expect(loopback.provider.opencodex.options.headers).toBeUndefined();
+      expect(loopback.providers.opencodex.headers).toBeUndefined();
+      expect(exportContextOf({ models: MODELS, config: CONFIG, port: 10100 }).keylessInference).toBe(true);
+      expect(exportContextOf({ models: MODELS, config: { ...CONFIG, hostname: "100.64.0.10" } as OcxConfig, port: 10100 }).keylessInference).toBeUndefined();
     });
   });
 

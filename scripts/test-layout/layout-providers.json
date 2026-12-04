@@ -1,4 +1,5 @@
 {
+  "generic-oauth-exhausted-sibling.test.ts": "oauth",
   "resolved-model-policy-catalog-reuse.test.ts": "providers",
   "m365-copilot-security.test.ts": "providers",
   "m365-copilot-executor.test.ts": "providers",

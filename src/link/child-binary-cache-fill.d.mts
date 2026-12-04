@@ -48,3 +48,14 @@ export declare function fillChildBinaryCacheOnStart(
   options: Partial<ChildCacheFillOptions> & { readonly opencodexHome: string },
   out?: { log: (line: string) => void; warn: (line: string) => void },
 ): Promise<ChildCacheFillOutcome | null>;
+
+export interface FillLockHolder {
+  token: string;
+  pid: number;
+  mtimeMs: number;
+  /** undefined: an older lock without an owner identity; null: an identity line that cannot be read. */
+  identity: { startTime?: string; ownerScope: { host: string; boot?: string; pidNamespace?: string } } | null | undefined;
+}
+export declare function parseFillLock(text: string, mtimeMs: number): FillLockHolder | null;
+export declare function fillLockHolderKeeps(holder: FillLockHolder, nowMs: number, holderIo?: import("../lib/process-holder.mjs").ProcessHolderIo): boolean;
+export declare function fillLockRecord(token: string, holderIo?: import("../lib/process-holder.mjs").ProcessHolderIo): string;

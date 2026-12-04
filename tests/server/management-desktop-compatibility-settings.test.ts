@@ -79,3 +79,11 @@ test("management dispatcher enforces local confirmation and reads back the saved
   const response = await handleManagementAPI(ctx.req, ctx.url, ctx.config as OcxConfig, ctx.deps, "gui-session", ctx.sessionControl, { trustedLoopback: true });
   expect(response?.status).toBe(200); expect((await response!.json()).settings).toEqual(service.status()); expect(service.status().startOnProxyStart).toBe(true);
 });
+
+test("toggling the startup preference keeps the routed-provider policy preference", () => {
+  write({ ...initial, desktopCompatibility: { startOnProxyStart: true, routedProviderUnlock: true } });
+  const service = createDesktopStartupSettings();
+  service.set(false, service.status().revision);
+  expect(read().desktopCompatibility).toEqual({ startOnProxyStart: false, routedProviderUnlock: true });
+});
+

@@ -223,14 +223,40 @@ export function unnamedToolCallEvent(usage?: OcxUsage): Extract<AdapterEvent, { 
   };
 }
 
+function usageDetail(details: unknown, key: string): unknown {
+  return details && typeof details === "object" ? (details as Record<string, unknown>)[key] : undefined;
+}
+
+/** The Chat value when it is a number (zero included), else a numeric Responses-style alias. */
+function chatOrAlias(chat: unknown, alias: unknown): number | undefined {
+  if (typeof chat === "number") return chat;
+  return typeof alias === "number" ? alias : undefined;
+}
+
+/** Details keep their historical pass-through of any defined Chat value when no number exists. */
+function chatDetailOrAlias(chat: unknown, alias: unknown): number | undefined {
+  return chatOrAlias(chat, alias) ?? (chat !== undefined ? chat as number : undefined);
+}
+
+/**
+ * Some Chat Completions gateways report usage with Responses field names (`input_tokens`,
+ * `output_tokens`, and their `*_details`), which used to record zero tokens (#9306). The
+ * standard Chat field wins whenever it carries a number, so a reported zero is kept.
+ */
 export function usageFromOpenAIChat(usage: Record<string, unknown> | undefined): OcxUsage | undefined {
   if (!usage) return undefined;
-  const promptDetails = usage.prompt_tokens_details as Record<string, number> | undefined;
-  const completionDetails = usage.completion_tokens_details as Record<string, number> | undefined;
+  const cached = chatDetailOrAlias(
+    usageDetail(usage.prompt_tokens_details, "cached_tokens"),
+    usageDetail(usage.input_tokens_details, "cached_tokens"),
+  );
+  const reasoning = chatDetailOrAlias(
+    usageDetail(usage.completion_tokens_details, "reasoning_tokens"),
+    usageDetail(usage.output_tokens_details, "reasoning_tokens"),
+  );
   return {
-    inputTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : 0,
-    outputTokens: typeof usage.completion_tokens === "number" ? usage.completion_tokens : 0,
-    ...(promptDetails?.cached_tokens !== undefined ? { cachedInputTokens: promptDetails.cached_tokens } : {}),
-    ...(completionDetails?.reasoning_tokens !== undefined ? { reasoningOutputTokens: completionDetails.reasoning_tokens } : {}),
+    inputTokens: chatOrAlias(usage.prompt_tokens, usage.input_tokens) ?? 0,
+    outputTokens: chatOrAlias(usage.completion_tokens, usage.output_tokens) ?? 0,
+    ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+    ...(reasoning !== undefined ? { reasoningOutputTokens: reasoning } : {}),
   };
 }

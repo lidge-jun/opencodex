@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir } from "../config";
-import { isProcessAlive } from "../lib/process-control";
+import { observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { sameFileIdentity, type FileIdentity } from "../lib/file-identity";
 import { sameFingerprint, stableShimPathProbe, type ShimPathFingerprint } from "./shim-fingerprint";
 import { fileErrorCode } from "./shim-state-file";
@@ -30,6 +30,9 @@ interface ShimRestoreLockRecord {
   token: string;
   pid: number;
   createdAt: number;
+  /** The owner's creation identity and scope (src/lib/process-holder.mjs); absent in older records. */
+  startTime?: string;
+  ownerScope?: object;
 }
 
 interface ShimRestoreLockOwner {
@@ -58,6 +61,8 @@ function readShimRestoreLockOwner(path: string, entry: string): ShimRestoreLockO
     if (value.version !== 1 || typeof value.token !== "string" || value.token.length === 0
       || typeof value.pid !== "number" || !Number.isSafeInteger(value.pid) || value.pid <= 0
       || typeof value.createdAt !== "number" || !Number.isFinite(value.createdAt)) return null;
+    if (value.startTime !== undefined && (typeof value.startTime !== "string" || value.startTime.length > 80)) return null;
+    if (value.ownerScope !== undefined && (typeof value.ownerScope !== "object" || value.ownerScope === null || Array.isArray(value.ownerScope))) return null;
     if (entry !== `${value.token}.json`) return null;
     return { record: value as ShimRestoreLockRecord, ownerPath, fingerprint: probe.fingerprint };
   } catch {
@@ -111,18 +116,20 @@ function sameShimRestoreLock(left: ShimRestoreLockSnapshot, right: ShimRestoreLo
 }
 
 /**
- * Reclaim requires every owner record to be past the stale window and to name a dead PID.
- * Any live, fresh or unaccounted entry keeps the lock: age alone never evicts a live holder,
- * and an entry this code cannot attribute might belong to an owner it cannot judge.
+ * Reclaim requires every owner record to be past the stale window and its owner to be positively gone:
+ * its PID unused, or naming another process by creation identity in the owner's own PID space
+ * (`observeRecordedHolder`). A PID that refuses the signal (EPERM) or cannot be judged keeps the lock,
+ * as does any fresh or unaccounted entry: age alone never evicts a live holder, and an entry this code
+ * cannot attribute might belong to an owner it cannot judge.
  */
-function reclaimStaleRestoreLock(path: string, beforeDelete?: () => void): boolean {
+function reclaimStaleRestoreLock(path: string, beforeDelete?: () => void, holderIo?: ProcessHolderIo): boolean {
   const observed = readShimRestoreLockSnapshot(path);
   if (!observed) return false;
   const now = Date.now();
   for (const owner of observed.owners) {
     const createdAt = Math.max(owner.record.createdAt, owner.fingerprint.mtimeMs);
     if (now - createdAt <= CODEX_SHIM_RESTORE_LOCK_STALE_MS) return false;
-    if (isProcessAlive(owner.record.pid)) return false;
+    if (observeRecordedHolder(owner.record, holderIo) !== "gone") return false;
   }
   const current = readShimRestoreLockSnapshot(path);
   if (!current || !sameShimRestoreLock(observed, current)) return false;
@@ -153,6 +160,7 @@ function tryAcquireShimRestoreLock(beforeStaleDelete?: () => void): ShimRestoreL
       token: `${process.pid}-${Date.now()}-${randomUUID()}`,
       pid: process.pid,
       createdAt: Date.now(),
+      ...selfHolderIdentity(),
     };
     const ownerPath = join(path, `${record.token}.json`);
     try {

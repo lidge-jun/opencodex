@@ -699,8 +699,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       baseUrl,
       models,
       config,
-      // `baseUrl` is this server's own keyless listener whenever that listener is enabled (#9069).
-      ...(config.unauthenticatedLoopbackListener?.enabled === true ? { keylessInference: true } : {}),
+      // `baseUrl` is this server's own keyless listener when it is enabled (#9069), or its
+      // loopback bind, which checks no admission key either (#9293).
+      ...(!shouldInjectApiAuthHeader(config) ? { keylessInference: true } : {}),
       ...(modelNames === undefined ? {} : { modelNames }),
     });
     const document = built.document;

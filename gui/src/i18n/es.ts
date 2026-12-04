@@ -9,6 +9,7 @@ import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
 import { routeLiveCopy } from "./route-live-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -147,6 +148,7 @@ export const es = {
   ...modelsV2Copy("es"),
   ...modelsOverallCopy("es"),
   ...routeLiveCopy("es"),
+  ...shadowFollowCopy("es"),
   ...accountsV2Copy("es"),
   ...subagentsV2Copy("es"),
   ...usageV2Copy("es"),
@@ -703,6 +705,11 @@ export const es = {
   "dash.visionAdvancedPopover": "Configuración de visión avanzada",
   "compactionRouting.title": "Enrutamiento de compactación",
   "compactionRouting.description": "Elige un modelo para las solicitudes de compactación de Codex y qué eventos activan esta ruta. Los mensajes posteriores conservan la configuración de la conversación.",
+  "compactionRouting.additionalInstructions": "Instrucciones adicionales para el resumen",
+  "compactionRouting.additionalInstructionsHint": "Solo se aplica a los resúmenes que genera OpenCodex, tanto automáticos como manuales. La compactación nativa no cambia. Este texto se envía al proveedor que genera el resumen; no incluyas secretos.",
+  "compactionRouting.builtInPrompts": "Mostrar los prompts de compactación integrados",
+  "compactionRouting.standardPrompt": "Prompt estándar",
+  "compactionRouting.cachePreservingPrompt": "Prompt de Anthropic (se conserva el prefijo de caché)",
   "compactionRouting.model": "Modelo de compactación",
   "compactionRouting.effort": "Esfuerzo de razonamiento",
   "compactionRouting.triggers": "Se aplica a",

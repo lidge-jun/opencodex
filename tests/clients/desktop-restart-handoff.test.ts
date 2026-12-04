@@ -27,6 +27,9 @@ function home(): string {
   return mkdtempSync(join(tmpdir(), "ocx-handoff-"));
 }
 
+/** Synthetic owners need a creation identity: the lock names a process by its identity, never by its number. */
+const holder = { platform: "darwin" as const, ownScope: { host: "f".repeat(32) }, readDarwinStart: (pid: number) => `darwin:${1_700_000_000 + pid}:0` };
+
 describe("resolving how to re-invoke this CLI as the helper", () => {
   test("an existing argv[1] is used, which covers both the checkout and the npm shim", () => {
     const resolved = resolveHelperCommand({ execPath: "/usr/bin/bun", argv: ["/usr/bin/bun", __filename] });
@@ -54,7 +57,7 @@ describe("starting a handoff", () => {
       now: () => 1_000,
       execPath: "/usr/local/bin/ocx",
       argv: ["/usr/local/bin/ocx"],
-      lock: { lockPath: join(dir, "lock"), pid: 4242, isAlive: () => true, now: () => 1_000 },
+      lock: { lockPath: join(dir, "lock"), pid: 4242, isAlive: () => true, now: () => 1_000, holder },
       spawnHelper: (command, args) => {
         spawned.command = command;
         spawned.args = [...args];
@@ -187,8 +190,8 @@ describe("starting a handoff", () => {
     } finally {
       if (held) window.exit();
       // These are synthetic fixture owners; no helper process was created.
-      releaseDesktopRestartLock({ lockPath, pid: 9001 });
-      releaseDesktopRestartLock({ lockPath, pid: 4242 });
+      releaseDesktopRestartLock({ lockPath, pid: 9001, holder });
+      releaseDesktopRestartLock({ lockPath, pid: 4242, holder });
       const planPath = spawned.args?.[3];
       if (planPath && existsSync(planPath)) unlinkSync(planPath);
       const logPath = handoffLogPath({ homeDir: dir });
@@ -206,7 +209,7 @@ describe("running the handoff", () => {
       // An ADVANCING clock. A constant one makes the caller-wait loop depend entirely on
       // the poll bound, which is not what these cases are checking.
       now: (() => { let t = 2_000; return () => (t += 50); })(),
-      lock: { lockPath: join(dir, "lock"), pid: 9001, isAlive: () => true, now: () => 2_000 },
+      lock: { lockPath: join(dir, "lock"), pid: 9001, isAlive: () => true, now: () => 2_000, holder },
       isAlive: () => false,
       sleep: () => {},
       ...extra,

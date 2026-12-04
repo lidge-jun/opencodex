@@ -54,6 +54,8 @@ export interface CliDispatchDeps {
   /** Spawn a detached proxy child (stdio ignore, unref'd, provenance env). */
   spawnDetached: (argv: readonly string[]) => void;
   handleStart: () => Promise<void>;
+  /** Test seam: the pacing a refused service start waits out (src/service/start-refusal-backoff.ts). */
+  waitBeforeServiceRefusalExit?: () => Promise<unknown>;
   handleStop: (approval?: StopApproval) => Promise<StopOutcome>;
   inspectDesktopSupervision?: typeof inspectDesktopSupervision;
   handleEnsure: (options?: { existingIsSuccess?: boolean }) => Promise<boolean>;
@@ -97,6 +99,12 @@ function desiredStateRefusal(desired: Extract<HomeIntegrationResult, { ok: false
     : `Codex desired state was not saved (${desired.reason}).`;
 }
 
+/** A service manager restarts a refused start within seconds; as a service, pace it (src/service/start-refusal-backoff.ts). */
+async function paceServiceStartRefusal(deps: CliDispatchDeps): Promise<void> {
+  if (!process.env.OCX_SERVICE) return;
+  await (deps.waitBeforeServiceRefusalExit ?? (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit)();
+}
+
 const commandRunners: Record<string, CommandRunner> = {
   init: async () => {
     const { runInit } = await import("./init");
@@ -110,9 +118,17 @@ const commandRunners: Record<string, CommandRunner> = {
     await reconcileClientJournalBeforeLifecycle(clientState);
     if (clientState.kind === "invalid" || clientState.kind === "mismatched") {
       console.error(`Client state is ${clientState.kind}: ${clientState.reason}`);
+      await paceServiceStartRefusal(deps);
       return 1;
     }
-    await deps.handleStart();
+    try {
+      await deps.handleStart();
+    } catch (error) {
+      if (!(await import("../service/start-refusal-backoff")).isPacedStartRefusal(error)) throw error;
+      console.error(`❌ ${error.message}`);
+      await paceServiceStartRefusal(deps);
+      return 1;
+    }
     return Number(process.exitCode ?? 0);
   },
   stop: async deps => {

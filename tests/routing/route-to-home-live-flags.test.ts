@@ -18,7 +18,7 @@ function scenario(body: string) {
     const child = spawnSync(process.execPath, ["--eval", `
       import { expect } from 'bun:test';
       import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-      import { join } from 'node:path';
+      import { join, resolve, sep } from 'node:path';
       import { getDefaultConfig, saveConfig, loadConfig } from './src/config';
       import { commitClaudeCodeBlock } from './src/claude/claude-code-block';
       import { setIntegrationEnabled } from './src/codex/desired-state';
@@ -27,6 +27,8 @@ function scenario(body: string) {
       import { applyProtocolSettingsPatch } from './src/server/management/protocol-settings-patch';
       import { readHomeRouteIntentState } from './src/routing/home-route-intent';
       import { readRouteIntentState, setRouteClientIntent, writeRouteIntentState } from './src/routing/route-intent-state';
+      import { isolateClientLifecycleLock } from './tests/helpers/client-lifecycle-lock';
+      const clientLifecycle = isolateClientLifecycleLock(process.env.HOME);
       const library = process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR;
       writeFileSync(join(library,'_meta.json'),JSON.stringify({entries:[]}));
       const local = getDefaultConfig(); local.port=18274; local.hostname='127.0.0.1';
@@ -53,6 +55,8 @@ function scenario(body: string) {
       const codexConfig = () => existsSync(join(process.env.CODEX_HOME,'config.toml')) ? readFileSync(join(process.env.CODEX_HOME,'config.toml'),'utf8') : '';
       const homeRow = (body, client) => body.devices.find(row => row.id === 'home').clients.find(row => row.client === client);
       ${body}
+      const clientLockPaths = clientLifecycle.acquisitions.map(({ path }) => path);
+      expect(clientLockPaths.filter(path => !path.startsWith(resolve(process.env.HOME) + sep))).toEqual([]);
     `], { cwd: repoRoot(), encoding: "utf8", timeout: SPAWN_BUDGET_MS - 5_000,
       env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex"),
         CODEX_SQLITE_HOME: join(home, ".codex"), OPENCODEX_HOME: join(home, ".opencodex"),
@@ -65,6 +69,7 @@ function scenario(body: string) {
 const restoreAndMessagesOff = `
   // The first route operation captures the Home defaults (Codex and Claude on).
   expect((await call('/api/route-to', { client: 'pi', action: 'off' })).status).toBe(200);
+  expect(clientLifecycle.acquisitions.map(({ path }) => path)).toContain(join(process.env.HOME, 'locks', 'lifecycle.sqlite'));
   expect(readHomeRouteIntentState(loadConfig()).defaults.codex).toEqual({ enabled: true });
   expect(readHomeRouteIntentState(loadConfig()).defaults.claude).toEqual({ enabled: true });
   // ocx restore turns Codex off; Messages off turns Claude Code off. Neither records route intent.

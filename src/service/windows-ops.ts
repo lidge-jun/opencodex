@@ -18,8 +18,9 @@ import { forgetEphemeralSecretDir, forgetEphemeralSecretPath, hardenElevatedStag
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
 import { writeServiceApiTokenFile } from "./guards";
-import { TASK, windowsLauncherVbsPath, windowsTaskXmlPath, serviceStatePath, writeServiceInstallState, serviceSourceDir, cliEntry } from "./state";
+import { TASK, preferredWindowsLauncherExtension, preferredWindowsLauncherPath, windowsLauncherPaths, windowsTaskXmlPath, serviceStatePath, writeServiceInstallState, serviceSourceDir, cliEntry } from "./state";
 import { decodeSchtasksOutput, querySchtasks, schtasks, type WindowsSchedulerTaskProbe, schtasksErrorDetail, probeWindowsSchedulerTask, rollbackWindowsSchedulerTaskOwnedByAttempt } from "./windows-scheduler";
+import { buildWindowsLauncherJscript, type WindowsLauncherExtension } from "./windows-scheduler-launcher";
 import { buildWindowsServiceScript, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsLauncherVbs, resolvedWindowsTaskSid, buildWindowsTaskXmlDocument, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy } from "./windows-taskxml";
 
 /** The `--port <n>` baked into the Task Scheduler wrapper. Windows scheduler backend. */
@@ -111,17 +112,19 @@ function writeServiceAssetWithRetry(path: string, content: string, encoding: "ut
  * Rewrite on-disk scheduler assets (script/VBS/XML) without itself registering the task.
  * Fresh install creates it afterwards; repair does so only when the live definition is stale.
  */
-export function writeWindowsSchedulerAssets(runtime: DurableBunRuntime = durableBunRuntime()): void {
+export function writeWindowsSchedulerAssets(runtime: DurableBunRuntime = durableBunRuntime(), extension = preferredWindowsLauncherExtension()): void {
   if (!existsSync(getConfigDir())) mkdirSync(getConfigDir(), { recursive: true });
   writeServiceApiTokenFile();
   const script = windowsServiceScriptPath();
   writeServiceAssetWithRetry(script, buildWindowsServiceScript(cliEntry(runtime)), "utf8");
   // UTF-16LE + BOM: a BOM-less UTF-8 VBS mis-decodes non-ASCII (e.g. Korean) profile
   // paths on some WSH/codepage combinations — same contract as the task XML below.
-  writeServiceAssetWithRetry(windowsLauncherVbsPath(), `\uFEFF${buildWindowsLauncherVbs(script)}`, "utf16le");
+  const launcher = preferredWindowsLauncherPath(extension);
+  const contents = launcher.endsWith(".js") ? buildWindowsLauncherJscript(script) : buildWindowsLauncherVbs(script);
+  writeServiceAssetWithRetry(launcher, `\uFEFF${contents}`, "utf16le");
   writeServiceAssetWithRetry(
     windowsTaskXmlPath(),
-    buildWindowsTaskXmlDocument(script, windowsLauncherVbsPath()),
+    buildWindowsTaskXmlDocument(script, launcher),
     "utf16le",
   );
 }
@@ -134,7 +137,7 @@ export function writeWindowsSchedulerAssets(runtime: DurableBunRuntime = durable
 export function snapshotWindowsSchedulerAssets(): () => void {
   const assets = [
     { path: windowsServiceScriptPath(), encoding: "utf8" as const },
-    { path: windowsLauncherVbsPath(), encoding: "utf16le" as const },
+    ...windowsLauncherPaths().map(path => ({ path, encoding: "utf16le" as const })),
     { path: windowsTaskXmlPath(), encoding: "utf16le" as const },
   ].map(asset => {
     try { return { ...asset, bytes: readFileSync(asset.path) as Buffer | null }; }
@@ -163,6 +166,7 @@ const WINDOWS_SCHEDULER_STAGE_PREFIX = "opencodex-service-stage-";
 const ownedWindowsSchedulerStages = new Set<string>();
 
 export interface WindowsSchedulerRegistrationStageDeps {
+  launcherExtension?: WindowsLauncherExtension;
   createStageDir?: () => string;
   hardenDir?: (path: string) => void;
   writeXml?: (path: string, contents: string) => void;
@@ -437,7 +441,7 @@ export function stageWindowsSchedulerRegistrationXml(
       xmlPath,
       buildWindowsTaskXmlDocument(
         windowsServiceScriptPath(),
-        windowsLauncherVbsPath(),
+        preferredWindowsLauncherPath(deps.launcherExtension),
         attemptNonce,
         resolvedWindowsTaskSid(),
       ),
@@ -477,6 +481,7 @@ export function removeWindowsSchedulerRegistrationStage(xmlPath: string): void {
 }
 
 export interface FreshWindowsSchedulerRegistrationDeps {
+  launcherExtension?: WindowsLauncherExtension;
   allowUac?: boolean;
   create?: (args: string[], options: { freshRegistration: boolean }) => void;
   elevate?: (
@@ -521,8 +526,9 @@ export async function registerFreshWindowsSchedulerTask(
   // cross the UAC boundary. The elevated fallback receives these immutable bytes,
   // never the caller-writable staging pathname.
   const expectedXml = decodeSchtasksOutput(readFileSync(xmlPath));
+  const launcher = preferredWindowsLauncherPath(deps.launcherExtension);
   if (
-    !windowsTaskRegistrationHealthy(expectedXml)
+    !windowsTaskRegistrationHealthy(expectedXml, undefined, launcher)
     || !windowsTaskRegistrationOwnedByAttempt(expectedXml, attemptNonce)
   ) {
     throw new Error("The staged Task Scheduler registration failed OpenCodex ownership or shape validation.");
@@ -594,7 +600,7 @@ export async function registerFreshWindowsSchedulerTask(
     );
   }
   if (
-    !windowsTaskRegistrationHealthy(registeredXml)
+    !windowsTaskRegistrationHealthy(registeredXml, undefined, launcher)
     || !windowsTaskRegistrationOwnedByAttempt(registeredXml, attemptNonce)
   ) {
     const rollback = await rollbackTask();
@@ -698,10 +704,11 @@ export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsSe
 export async function reregisterWindowsSchedulerTask(
   attemptNonce: string,
   expectedExistingXml: string,
+  launcherExtension = preferredWindowsLauncherExtension(),
 ): Promise<void> {
-  const stagedXml = stageWindowsSchedulerRegistrationXml(attemptNonce);
+  const stagedXml = stageWindowsSchedulerRegistrationXml(attemptNonce, { launcherExtension });
   try {
-    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac: true }, expectedExistingXml);
+    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac: true, launcherExtension }, expectedExistingXml);
   } finally {
     removeWindowsSchedulerRegistrationStage(stagedXml);
   }
@@ -927,6 +934,6 @@ export function uninstallWindows(): void {
     throw new Error(`Task Scheduler task ${TASK} presence could not be verified — refusing to remove service assets.`);
   }
   if (existsSync(windowsServiceScriptPath())) unlinkSync(windowsServiceScriptPath());
-  if (existsSync(windowsLauncherVbsPath())) unlinkSync(windowsLauncherVbsPath());
+  for (const path of windowsLauncherPaths()) if (existsSync(path)) unlinkSync(path);
   if (existsSync(windowsTaskXmlPath())) unlinkSync(windowsTaskXmlPath());
 }

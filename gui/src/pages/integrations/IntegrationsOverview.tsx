@@ -12,6 +12,7 @@ import ConsequenceDialog, { type ConsequenceCopy } from "./ConsequenceDialog";
 import RestoreDialog from "./RestoreDialog";
 import { RollbackHistory } from "./RollbackHistory";
 import ConnectionsPanel from "./ConnectionsPanel";
+import GatewayClientsOverview from "./GatewayClientsOverview";
 import { describeRefusal } from "./refusal-copy";
 import { previewRecoveryFor, type PreviewRecovery } from "./preview-recovery";
 import { loadCursorIntegrationStatus } from "./cursor-api";
@@ -898,6 +899,8 @@ export default function IntegrationsOverview({
           <p>{t("integrations.empty.body")}</p>
         </div>
       )}
+
+      <GatewayClientsOverview apiBase={apiBase} active={active} />
 
       {/* Read-only: where Codex and Claude go now, who owns their files, what switching back changes. */}
       <ConnectionsPanel apiBase={apiBase} active={active} />

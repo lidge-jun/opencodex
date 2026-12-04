@@ -1175,7 +1175,8 @@ describe("combo management API", () => {
       });
       saveConfig(config);
       injectClaudeAgentDefs(config, {});
-      expect(readdirSync(join(process.env.CLAUDE_CONFIG_DIR!, "agents"))).toContain("ocx-old-public.md");
+      // Both spellings of the combo keep the agent names they generated before aliases resolved.
+      expect(readdirSync(join(process.env.CLAUDE_CONFIG_DIR!, "agents"))).toEqual(expect.arrayContaining(["ocx-old.md", "ocx-old-public.md"]));
       const oldCombo = getCombo(config, "old")!;
       const oldPick = pickComboTarget(config, "old")!;
       noteComboSuccess("old", oldCombo, oldPick.target);
@@ -1221,6 +1222,7 @@ describe("combo management API", () => {
       expect(agentBodies).toContain("new-public");
       expect(agentBodies).not.toContain("old-public");
       expect(agentBodies).not.toContain("combo/old");
+      expect(agentBodies).not.toContain("ocx-claude-combo--old");
       expect(isComboTargetInCooldown("old", { provider: "a", model: "m1" })).toBe(false);
       expect(isComboTargetInCooldown("new", { provider: "b", model: "m2" })).toBe(false);
       expect(pickComboTarget(config, "new")?.target.provider).toBe("b");
