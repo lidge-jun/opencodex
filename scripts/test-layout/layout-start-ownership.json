@@ -22,5 +22,6 @@
   "service-startup-refusal-report.test.ts": "service",
   "service-start-refusal-backoff.test.ts": "service",
   "proxy-liveness-nonloopback-bind-proof.test.ts": "server",
+  "update-deb-ownership.test.ts": "update",
   "system-restart-ownership.test.ts": "server"
 }
