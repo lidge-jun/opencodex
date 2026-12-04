@@ -65,3 +65,13 @@ test("acquire and transfer record the holder's own identity", () => {
   releaseDesktopRestartLock(child);
   expect(() => readFileSync(io.lockPath!)).toThrow();
 });
+
+test("a holder whose identity cannot be read gets an older-form record, never a scoped PID-only one", () => {
+  const io = setup();
+  expect(acquireDesktopRestartLock(io)).toMatchObject({ acquired: true });
+  expect(transferDesktopRestartLock(7777, io)).toBe(true);
+  expect(read(io)).toEqual({ ownerPid: 7777, createdAtMs: NOW });
+  // A scoped record without a creation identity never names a process by its number alone.
+  const scopedOnly = setup({ ownerPid: SELF, createdAtMs: NOW - 1_000, ownerScope: HERE }, () => true);
+  expect(acquireDesktopRestartLock(scopedOnly)).toEqual({ acquired: false, heldBy: SELF });
+});

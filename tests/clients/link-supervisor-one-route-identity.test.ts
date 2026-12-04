@@ -2,6 +2,11 @@ import { expect, test } from "bun:test";
 import { createLinkSupervisor } from "../../src/link/supervisor";
 import type { SshChild, SshRunner } from "../../src/link/ssh-runner";
 import type { LinkStore } from "../../src/link/store";
+import { INIT_PID_NAMESPACE_SCOPE } from "../../src/lib/process-holder.mjs";
+
+const HERE = { host: "h".repeat(32), boot: "b".repeat(32), network: "n".repeat(32), pidNamespace: INIT_PID_NAMESPACE_SCOPE };
+const BOOT_A = "0a1b2c3d-1111-4222-8333-444455556666";
+const BOOT_B = "9f8e7d6c-aaaa-4bbb-8ccc-ddddeeeeffff";
 
 // A one-route (Home-initiated, no route list) link left a pidfile behind; its ssh may or may not still run.
 const LINK = {
@@ -25,7 +30,8 @@ function runner() {
   return { runner: value, children };
 }
 
-function start(pidfile: Record<string, unknown>, startTime: (pid: number) => number | null) {
+function start(pidfile: Record<string, unknown>, startTime: (pid: number) => number | null,
+  startIdentity: (pid: number) => string | undefined = () => undefined) {
   const fake = runner();
   const signalled: number[] = [];
   const written: Array<Record<string, unknown>> = [];
@@ -37,6 +43,8 @@ function start(pidfile: Record<string, unknown>, startTime: (pid: number) => num
     removePidfile: path => { removed.push(path); },
     readProcessArgv: () => ["ssh", "-N"],
     readProcessStartTime: startTime,
+    readProcessStartIdentity: startIdentity,
+    ownerScope: HERE,
     killProcess: pid => { signalled.push(pid); },
   });
   supervisor.start();
@@ -68,7 +76,32 @@ test("the recorded one-route process itself is still signalled", async () => {
 });
 
 test("a one-route spawn records its child's start time", async () => {
-  const run = start({ version: 1, linkId: "lnk_other", pid: 1, argv: [] }, pid => (pid >= 700 ? 4321 : null));
-  expect(run.written.at(-1)).toMatchObject({ linkId: LINK.id, pid: 700, startTime: 4321 });
+  const run = start({ version: 1, linkId: "lnk_other", pid: 1, argv: [] }, pid => (pid >= 700 ? 4321 : null),
+    pid => (pid >= 700 ? `linux:${BOOT_A}:4321` : undefined));
+  expect(run.written.at(-1)).toMatchObject({ linkId: LINK.id, pid: 700, startTime: 4321, startIdentity: `linux:${BOOT_A}:4321`, ownerScope: HERE });
+  await stop(run);
+});
+
+const scoped = (fields: Record<string, unknown>) => ({ version: 1, linkId: LINK.id, pid: 99, argv: ["ssh", "-N"], startTime: 500, ...fields });
+
+test("a pidfile from another PID space is neither signalled nor dropped", async () => {
+  const run = start(scoped({ startIdentity: `linux:${BOOT_A}:500`, ownerScope: { ...HERE, pidNamespace: "p".repeat(32) } }),
+    () => 500, () => `linux:${BOOT_A}:500`);
+  expect(run.signalled).toEqual([]);
+  expect(run.removed).toEqual([]);
+  await stop(run);
+});
+
+test("after a reboot the same pid, argv and start tick do not match the recorded process", async () => {
+  const run = start(scoped({ startIdentity: `linux:${BOOT_A}:500`, ownerScope: HERE }), () => 500, () => `linux:${BOOT_B}:500`);
+  expect(run.signalled).toEqual([]);
+  expect(run.removed).toHaveLength(1);
+  await stop(run);
+});
+
+test("the recorded process, identified by boot-qualified identity in its own PID space, is signalled", async () => {
+  const run = start(scoped({ startIdentity: `linux:${BOOT_A}:500`, ownerScope: HERE }), () => 500,
+    pid => (pid === 99 ? `linux:${BOOT_A}:500` : undefined));
+  expect(run.signalled).toEqual([99]);
   await stop(run);
 });

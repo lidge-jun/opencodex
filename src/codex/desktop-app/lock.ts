@@ -28,7 +28,7 @@ import { mkdirSync, openSync, closeSync, writeSync, readFileSync, unlinkSync, re
 import { join, dirname } from "node:path";
 import { getConfigDir } from "../../config/paths";
 import {
-  observeRecordedHolder, ownerScope, samePidSpace, startIdentityOf, type ProcessHolderIo,
+  observeRecordedHolder, ownerScope, provableOwnerScope, samePidSpace, startIdentityOf, type ProcessHolderIo,
 } from "../../lib/process-holder.mjs";
 
 /**
@@ -127,22 +127,27 @@ export type DesktopRestartLockAcquisition =
   | { acquired: true; record: DesktopRestartLockRecord }
   | { acquired: false; heldBy: number };
 
-/** A record naming `pid` with that process's own identity, when it can be read. */
+/**
+ * A record naming `pid` with that process's own identity and scope. When either cannot be read the
+ * record is written in the older form (PID and age only), never as a scoped record that a bare PID
+ * could later match.
+ */
 function recordFor(pid: number, now: number, io: DesktopRestartLockIo): DesktopRestartLockRecord {
   const startTime = startIdentityOf(pid, io.holder);
-  return { ownerPid: pid, createdAtMs: now, ...(startTime ? { startTime } : {}), ownerScope: io.holder?.ownScope ?? ownerScope() };
+  const scope = provableOwnerScope(io.holder?.ownScope ?? ownerScope());
+  return startTime && scope ? { ownerPid: pid, createdAtMs: now, startTime, ownerScope: scope } : { ownerPid: pid, createdAtMs: now };
 }
 
 /**
  * Whether `record` names this very process: the same PID and, for a record that carries an identity, the
- * same PID space and creation identity. A number alone is not enough when the record may come from
- * another PID namespace sharing this home.
+ * same PID space and creation identity. A number alone is not enough when the record carries a scope:
+ * it may come from another PID namespace sharing this home.
  */
 function namesSelf(record: DesktopRestartLockRecord, self: number, io: DesktopRestartLockIo): boolean {
   if (record.ownerPid !== self) return false;
   if (record.ownerScope === undefined) return true;
   if (!samePidSpace(record.ownerScope, io.holder?.ownScope ?? ownerScope())) return false;
-  return record.startTime === undefined || record.startTime === startIdentityOf(self, io.holder);
+  return record.startTime !== undefined && record.startTime === startIdentityOf(self, io.holder);
 }
 
 function ownerGone(record: DesktopRestartLockRecord, io: DesktopRestartLockIo, now: number): boolean {

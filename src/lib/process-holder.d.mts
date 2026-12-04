@@ -23,9 +23,10 @@ export declare function rootOverlayUpperdirFromMountinfo(mountinfo: string): str
 export declare function computeOwnerScope(): RuntimeOwnerScope;
 export declare function ownerScope(): RuntimeOwnerScope;
 export declare function samePidSpace(recorded: unknown, own: RuntimeOwnerScope): boolean;
+export declare function provableOwnerScope(own?: RuntimeOwnerScope): RuntimeOwnerScope | undefined;
 export declare function startIdentityOf(pid: number, io?: ProcessHolderIo): string | undefined;
 export declare function selfStartIdentity(io?: ProcessHolderIo): string | undefined;
-export declare function selfHolderIdentity(io?: ProcessHolderIo): { startTime?: string; ownerScope: RuntimeOwnerScope };
+export declare function selfHolderIdentity(io?: ProcessHolderIo): { startTime?: string; ownerScope?: RuntimeOwnerScope };
 export declare function startIdentityDiffers(pid: number, recordedStart: unknown, io?: ProcessHolderIo): boolean;
 export declare function observeRecordedHolder(holder: RecordedHolder, io?: ProcessHolderIo): HolderObservation;
 export declare function holderPidMayBeAlive(pid: number, io?: Pick<ProcessHolderIo, "kill">): boolean;

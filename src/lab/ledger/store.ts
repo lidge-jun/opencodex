@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
-import { holderPidMayBeAlive } from "../../lib/process-holder.mjs";
+import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../../lib/process-holder.mjs";
 import { jcsStringify } from "../digest";
 import { MAX_SERIALIZED_EVENT_BYTES } from "../constants";
 import type { LabEvent, LedgerCorruption, ReplayResult } from "../events/types";
@@ -39,6 +39,9 @@ interface LedgerLockMeta {
   pid: number;
   createdAt: number;
   token: string;
+  /** The owner's creation identity and scope (src/lib/process-holder.mjs); absent in older locks. */
+  startTime?: string;
+  ownerScope?: object;
 }
 
 /** Block synchronously for the given duration (ledger lock retry only). */
@@ -55,6 +58,8 @@ function readLedgerLockMeta(lockPath: string): LedgerLockMeta | null {
       && typeof parsed.createdAt === "number"
       && typeof parsed.token === "string"
       && parsed.token.length > 0
+      && (parsed.startTime === undefined || (typeof parsed.startTime === "string" && parsed.startTime.length <= 80))
+      && (parsed.ownerScope === undefined || (typeof parsed.ownerScope === "object" && parsed.ownerScope !== null && !Array.isArray(parsed.ownerScope)))
     ) {
       return parsed;
     }
@@ -64,10 +69,14 @@ function readLedgerLockMeta(lockPath: string): LedgerLockMeta | null {
   return null;
 }
 
-/** Return true when the lock holder process is still running. */
-function isLockHolderAlive(pid: number): boolean {
-  // Only ESRCH proves the holder gone; any other probe failure may be a live process.
-  return holderPidMayBeAlive(pid);
+/**
+ * Whether a ledger lock's recorded holder is positively gone: its PID unused (ESRCH) or, for a lock that
+ * records its owner's identity, naming another process in the owner's PID space. EPERM or any other probe
+ * failure is a holder that may be live.
+ */
+export function ledgerLockHolderGone(meta: Pick<LedgerLockMeta, "pid" | "startTime" | "ownerScope">, holderIo?: ProcessHolderIo): boolean {
+  if (meta.ownerScope === undefined) return !holderPidMayBeAlive(meta.pid, holderIo);
+  return observeRecordedHolder(meta, holderIo) === "gone";
 }
 
 /** Return true when a ledger lock file has dead metadata and can be recovered. */
@@ -80,7 +89,7 @@ function isLedgerLockStale(lockPath: string): boolean {
       return false;
     }
   }
-  return !isLockHolderAlive(meta.pid);
+  return ledgerLockHolderGone(meta);
 }
 
 /** Write lock ownership metadata to a newly created exclusive lock file. */
@@ -89,6 +98,7 @@ function writeLedgerLockMeta(fd: number, token: string): void {
     pid: process.pid,
     createdAt: Date.now(),
     token,
+    ...selfHolderIdentity(),
   }), "utf8");
   let written = 0;
   while (written < metadataBytes.byteLength) {

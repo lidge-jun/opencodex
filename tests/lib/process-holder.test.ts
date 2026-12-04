@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  INIT_PID_NAMESPACE_SCOPE, holderPidMayBeAlive, observeRecordedHolder, samePidSpace, selfHolderIdentity,
+  INIT_PID_NAMESPACE_SCOPE, holderPidMayBeAlive, observeRecordedHolder, provableOwnerScope, samePidSpace, selfHolderIdentity,
   type ProcessHolderIo,
 } from "../../src/lib/process-holder.mjs";
 import { isProcessAlive } from "../../src/lib/process-control";
@@ -87,4 +87,12 @@ test("an owner stamps its own creation identity and scope, matching the startup 
     .toEqual({ startTime: `linux:${BOOT_A}:777`, ownerScope: HERE });
   expect(selfHolderIdentity({ platform: "linux", ownScope: HERE, readProcFile: () => undefined })).toEqual({ ownerScope: HERE });
   expect(samePidSpace(HERE, HERE)).toBe(true);
+});
+
+test("a scope no reader could recognise is never stamped, so the record keeps the ESRCH rule", () => {
+  const unverifiable = { host: "u".repeat(32), network: "n".repeat(32) };
+  expect(provableOwnerScope(unverifiable)).toBeUndefined();
+  expect(provableOwnerScope({ host: "u".repeat(32) })).toEqual({ host: "u".repeat(32) });
+  expect(provableOwnerScope(HERE)).toBe(HERE);
+  expect(selfHolderIdentity({ platform: "linux", ownScope: unverifiable, readProcFile: () => undefined })).toEqual({});
 });

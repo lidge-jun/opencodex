@@ -157,10 +157,27 @@ export function selfStartIdentity(io = {}) {
   return startIdentityOf(process.pid, io);
 }
 
-/** The fields an owner stamps into its record so a later reader can tell its PID's next holder apart. */
+/**
+ * `own` when a later reader can recognise it as its own PID space, else undefined. A Linux scope without
+ * a PID namespace (unreadable procfs, or the per-process "unverifiable" fallback) matches no reader, so a
+ * record stamped with it could never be released; such a record is written without a scope instead and
+ * keeps the ESRCH-only rule.
+ */
+export function provableOwnerScope(own = ownerScope()) {
+  if (own.network === undefined && own.container === undefined) return own;
+  return own.pidNamespace === undefined ? undefined : own;
+}
+
+/**
+ * The fields an owner stamps into its record so a later reader can tell its PID's next holder apart:
+ * its scope when provable, with its creation identity when readable. Empty when the scope is not
+ * provable, which leaves the record on the ESRCH-only rule.
+ */
 export function selfHolderIdentity(io = {}) {
+  const scope = provableOwnerScope(io.ownScope ?? ownerScope());
+  if (!scope) return {};
   const startTime = selfStartIdentity(io);
-  return { ...(startTime ? { startTime } : {}), ownerScope: io.ownScope ?? ownerScope() };
+  return { ...(startTime ? { startTime } : {}), ownerScope: scope };
 }
 
 /**
