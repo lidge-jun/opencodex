@@ -1154,8 +1154,9 @@ See [Combos](/guides/combos/) for target eligibility and [metered fallback conse
 ### Following the conversation's provider
 
 `followConversation` maps a provider id to a helper model. With it set, an intercepted helper call
-goes to the model mapped to the provider the last ordinary turn of the same Codex conversation was
-routed to, identified by the `thread-id` and `session-id` headers both requests carry. A turn sets
+uses the provider selected on the last ordinary turn of that caller's Codex conversation. Each
+authenticated caller has its own thread and session records. Trusted local calls can follow a
+local record. A request without an eligible caller scope uses the fixed helper model. A turn sets
 the provider once it is routed, so a turn that later fails or is cancelled still moves it. Each
 sub-agent thread keeps its own record, so a sub-agent turn on another provider does not change the
 provider its parent's helper calls follow. A

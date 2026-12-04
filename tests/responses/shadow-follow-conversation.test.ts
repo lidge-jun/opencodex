@@ -13,8 +13,12 @@ import { join } from "node:path";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { dropProviderShadowFollowTargets, rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
 import { prepareResponsesRequest } from "../../src/server/responses/request-prepare";
+import type { HandleResponsesOptions, ResponsesDispatchers } from "../../src/server/responses/core-options";
 import {
+  bridgedConversationScope,
+  captureShadowConversation,
   followedShadowCallTarget,
+  localShadowFollowScope,
   refreshConversationProvider,
   rememberConversationProvider,
   resetShadowFollowConversationForTests,
@@ -47,6 +51,13 @@ import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
 afterEach(() => resetShadowFollowConversationForTests());
 
+const principal = "fixture-shadow-caller";
+const fixtureAdmission = { kind: "configured", keyId: "shadow-fixture", source: "dedicated", contextPrincipalId: principal } as const;
+
+function requestRecord(config: OcxConfig, headers: HeadersInit, caller = principal) {
+  return captureShadowConversation(config, new Headers(headers), caller);
+}
+
 function followConfig(followConversation?: Record<string, string>): OcxConfig {
   const provider = (name: string) => ({
     adapter: "openai-chat", baseUrl: `https://${name}.example/v1`, authMode: "key", apiKey: `test-${name}-key`,
@@ -76,8 +87,13 @@ async function withTempHome<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Route one request of conversation `thread` and report where it would go. */
-async function route(config: OcxConfig, model: string, thread: string) {
+type FixtureCaller = Pick<HandleResponsesOptions, "admission" | "replayPrincipal" | "inboundTransport" | "shadowFollowLocalScope">;
+
+async function prepare(
+  config: OcxConfig, model: string, thread: string,
+  caller: FixtureCaller,
+  handleComboResponses: ResponsesDispatchers["handleComboResponses"] = () => Promise.reject(new Error("unexpected combo dispatch")),
+) {
   return withTempHome(async () => {
     const logCtx: RequestLogContext = { model: "", provider: "" };
     const prepared = await prepareResponsesRequest({
@@ -88,19 +104,25 @@ async function route(config: OcxConfig, model: string, thread: string) {
       }),
       config,
       logCtx,
-      options: { translatorBudget: createTestTranslatorBudget() },
+      options: { ...caller, translatorBudget: createTestTranslatorBudget() },
     }, { pendingHostAdmissionLease: null, authCtx: { kind: "main", accountId: null } } as never, {
       handleResponses: () => Promise.reject(new Error("unexpected recursion")),
-      handleComboResponses: () => Promise.reject(new Error("unexpected combo dispatch")),
+      handleComboResponses,
     });
-    if (prepared instanceof Response) throw new Error(`expected a prepared request, got HTTP ${prepared.status}`);
-    return {
-      provider: prepared.route.providerName,
-      model: prepared.route.modelId,
-      reason: prepared.route.routeReason,
-      rewrittenFrom: logCtx.shadowCallRewrittenFrom,
-    };
+    return { prepared, logCtx };
   });
+}
+
+/** Route one request of conversation `thread` and report where it would go. */
+async function route(config: OcxConfig, model: string, thread: string, caller: FixtureCaller = { admission: fixtureAdmission }) {
+  const { prepared, logCtx } = await prepare(config, model, thread, caller);
+  if (prepared instanceof Response) throw new Error(`expected a prepared request, got HTTP ${prepared.status}`);
+  return {
+    provider: prepared.route.providerName,
+    model: prepared.route.modelId,
+    reason: prepared.route.routeReason,
+    rewrittenFrom: logCtx.shadowCallRewrittenFrom,
+  };
 }
 
 describe("shadow calls follow the conversation's provider (#9096)", () => {
@@ -117,6 +139,67 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
     await route(config, "other/other-main", "t1");
     expect(await route(config, "gpt-6-luna", "t1")).toMatchObject({ provider: "other", model: "other-helper" });
     expect(await route(config, "gpt-6-luna", "t1")).toMatchObject({ provider: "other", model: "other-helper" });
+  });
+
+  test("callers retain their own followed provider for the same conversation label", async () => {
+    const config = followConfig({ alt: "alt/alt-helper", other: "other/other-helper" });
+    const callerA = { admission: fixtureAdmission };
+    const callerB = { admission: { ...fixtureAdmission, contextPrincipalId: "fixture-b" } };
+    await route(config, "alt/alt-main", "project", callerA);
+    await route(config, "other/other-main", "project", callerB);
+    const forwardedA = { replayPrincipal: { clientPrincipalId: principal } };
+    expect((await route(config, "gpt-6-luna", "project", forwardedA)).model).toBe("alt-helper");
+    expect((await route(config, "gpt-6-luna", "project", callerB)).model).toBe("other-helper");
+  });
+
+  test("trusted local turns follow their provider; missing or empty replay ownership uses the fixed model", async () => {
+    const config = followConfig({ alt: "alt/alt-helper" });
+    const local = { admission: { kind: "loopback", source: "loopback" } } as const;
+    await route(config, "alt/alt-main", "local", local);
+    expect((await route(config, "gpt-6-luna", "local", local)).model).toBe("alt-helper");
+    expect((await route(config, "gpt-6-luna", "local", {})).model).toBe("grok-4.5");
+    const keyless = { ...local, replayPrincipal: { clientPrincipalId: undefined } };
+    expect((await route(config, "gpt-6-luna", "local", keyless)).model).toBe("grok-4.5");
+  });
+
+  test("a WebSocket helper uses only the local scope captured at handshake", async () => {
+    const config = followConfig({ alt: "alt/alt-helper" });
+    const admission = { kind: "loopback", source: "loopback" } as const;
+    await route(config, "alt/alt-main", "socket", { admission });
+    const socket = { admission, inboundTransport: "websocket" } as const;
+    const localScope = localShadowFollowScope(new Headers());
+    expect(localScope).toBeDefined();
+    expect(localShadowFollowScope(new Headers({ "x-opencodex-api-key": "unrecognized-fixture" }))).toBeUndefined();
+    expect((await route(config, "gpt-6-luna", "socket", socket)).model).toBe("grok-4.5");
+    expect((await route(config, "gpt-6-luna", "socket", { ...socket, shadowFollowLocalScope: localScope })).model).toBe("alt-helper");
+  });
+
+  test("a local combo passes its captured scope to an explicitly keyless child", async () => {
+    const config = followConfig({ alt: "alt/alt-helper" });
+    config.combos = { pair: { strategy: "failover", targets: [{ provider: "alt", model: "alt-main" }] } };
+    const admission = { kind: "loopback", source: "loopback" } as const;
+    let forwarded: FixtureCaller | undefined;
+    const { prepared } = await prepare(config, "combo/pair", "combo", { admission }, async (_req, _body, combo, _cfg, _log, child) => {
+      expect(combo).toBe("pair");
+      forwarded = { admission: child.admission, shadowFollowLocalScope: child.shadowFollowLocalScope, replayPrincipal: { clientPrincipalId: undefined } };
+      return new Response(null, { status: 204 });
+    });
+    expect(prepared).toBeInstanceOf(Response);
+    expect(forwarded?.shadowFollowLocalScope).toBe(localShadowFollowScope(new Headers()));
+    if (!forwarded) throw new Error("missing combo handoff");
+    await route(config, "alt/alt-main", "combo", forwarded);
+    expect((await route(config, "gpt-6-luna", "combo", { admission })).model).toBe("alt-helper");
+  });
+
+  test("translated callers carry the original local or named scope alongside replay ownership", () => {
+    const req = new Request("http://localhost/");
+    const config = followConfig({ alt: "alt/alt-helper" });
+    const local = { kind: "loopback", source: "loopback" } as const;
+    expect(bridgedConversationScope(req, config, local)).toEqual({
+      replayPrincipal: { clientPrincipalId: undefined }, shadowFollowLocalScope: localShadowFollowScope(req.headers),
+    });
+    expect(bridgedConversationScope(req, config, fixtureAdmission)).toEqual({ replayPrincipal: { clientPrincipalId: principal } });
+    expect(bridgedConversationScope(req, config)).toEqual({ replayPrincipal: { clientPrincipalId: undefined } });
   });
 
   test("a conversation without a recorded turn keeps the fixed target", async () => {
@@ -153,27 +236,28 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
   test("the record evicts the least recently used conversation past its bound", () => {
     const config0 = followConfig({ alt: "alt/alt-helper", other: "other/other-helper" });
     const resolve0 = (model: string) => routeModel(config0, model);
-    const recorded = new Headers({ "thread-id": "r", "session-id": "session-r" });
-    rememberConversationProvider(config0, recorded, "alt");
-    refreshConversationProvider(config0, recorded, "other");
-    expect(followedShadowCallTarget(config0, recorded, resolve0)).toBe("other/other-helper");
+    const record = () => requestRecord(config0, { "thread-id": "r", "session-id": "session-r" });
+    const recorded = record();
+    rememberConversationProvider(recorded, "alt");
+    refreshConversationProvider(recorded, "other");
+    expect(followedShadowCallTarget(config0, record(), resolve0)).toBe("other/other-helper");
     // A request that was never recorded as an ordinary turn does not write through a refresh.
-    const helper = new Headers({ "thread-id": "h", "session-id": "session-h" });
-    refreshConversationProvider(config0, helper, "other");
-    expect(followedShadowCallTarget(config0, helper, resolve0)).toBeUndefined();
+    const helper = () => requestRecord(config0, { "thread-id": "h", "session-id": "session-h" });
+    refreshConversationProvider(helper(), "other");
+    expect(followedShadowCallTarget(config0, helper(), resolve0)).toBeUndefined();
     resetShadowFollowConversationForTests();
 
     const config = followConfig({ alt: "alt/alt-helper" });
-    const headers = (thread: string) => new Headers({ "thread-id": thread, "session-id": `session-${thread}` });
+    const handle = (thread: string) => requestRecord(config, { "thread-id": thread, "session-id": `session-${thread}` });
     const resolve = (model: string) => routeModel(config, model);
-    rememberConversationProvider(config, headers("first"), "alt");
-    rememberConversationProvider(config, headers("kept"), "alt");
+    rememberConversationProvider(handle("first"), "alt");
+    rememberConversationProvider(handle("kept"), "alt");
     for (let index = 0; index < SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES - 1; index += 1) {
-      rememberConversationProvider(config, headers(`fill-${index}`), "alt");
-      if (index === 0) rememberConversationProvider(config, headers("kept"), "alt");
+      rememberConversationProvider(handle(`fill-${index}`), "alt");
+      if (index === 0) rememberConversationProvider(handle("kept"), "alt");
     }
-    expect(followedShadowCallTarget(config, headers("first"), resolve)).toBeUndefined();
-    expect(followedShadowCallTarget(config, headers("kept"), resolve)).toBe("alt/alt-helper");
+    expect(followedShadowCallTarget(config, handle("first"), resolve)).toBeUndefined();
+    expect(followedShadowCallTarget(config, handle("kept"), resolve)).toBe("alt/alt-helper");
   });
 });
 
@@ -209,12 +293,13 @@ describe("followConversation across provider lifecycle (#9096)", () => {
       }) as typeof fetch;
       const conversation = { "thread-id": "recovered", "session-id": "session-recovered" };
 
-      const turn = await post(config, "xai/grok-4.5", encryptedInput(), codexHeaders("acct-caller", conversation));
+      const caller = { admission: fixtureAdmission };
+      const turn = await post(config, "xai/grok-4.5", encryptedInput(), codexHeaders("acct-caller", conversation), undefined, caller);
       expect(turn.status).toBe(200);
       // Decryption ran before the reroute, so this is the recovery site, not the first selection.
       expect(sends).toEqual(["recovery", "alt.example:alt-main"]);
 
-      const helper = await post(config, "gpt-6-luna", [{ role: "user", content: "title" }], conversation);
+      const helper = await post(config, "gpt-6-luna", [{ role: "user", content: "title" }], conversation, undefined, caller);
       expect(helper.status).toBe(200);
       expect(sends.at(-1)).toBe("alt.example:alt-helper");
     } finally {
@@ -232,7 +317,7 @@ describe("followConversation across provider lifecycle (#9096)", () => {
     const reroutes = prepare.split("route = captureInboundRoutePolicy(routeSelector(fallback.to));").slice(1);
     expect(reroutes).toHaveLength(2);
     for (const after of reroutes) {
-      expect(after.trimStart().startsWith("refreshConversationProvider(config, req.headers, route.providerName, options.abortSignal?.aborted || req.signal.aborted);")).toBe(true);
+      expect(after.trimStart().startsWith("refreshConversationProvider(shadowConversation, route.providerName, options.abortSignal?.aborted || req.signal.aborted);")).toBe(true);
     }
   });
 
@@ -240,36 +325,46 @@ describe("followConversation across provider lifecycle (#9096)", () => {
     const config = followConfig({ alt: "alt/alt-helper", other: "other/other-helper", xai: "xai/xai-helper" });
     const resolve = (model: string) => routeModel(config, model);
     const conversation = { "thread-id": "race", "session-id": "session-race" };
-    const first = new Headers(conversation);
-    const second = new Headers(conversation);
-    rememberConversationProvider(config, first, "alt");
+    const turn = () => requestRecord(config, conversation);
+    const first = turn();
+    const second = turn();
+    rememberConversationProvider(first, "alt");
     // A second ordinary turn of the same conversation records while the first awaits its reroute.
-    rememberConversationProvider(config, second, "xai");
-    refreshConversationProvider(config, first, "other");
-    expect(followedShadowCallTarget(config, second, resolve)).toBe("xai/xai-helper");
+    rememberConversationProvider(second, "xai");
+    refreshConversationProvider(first, "other");
+    expect(followedShadowCallTarget(config, turn(), resolve)).toBe("xai/xai-helper");
     // A cancelled reroute never serves its fallback, so it leaves even its own record alone.
-    refreshConversationProvider(config, second, "other", true);
-    expect(followedShadowCallTarget(config, second, resolve)).toBe("xai/xai-helper");
-    refreshConversationProvider(config, second, "other");
-    expect(followedShadowCallTarget(config, second, resolve)).toBe("other/other-helper");
+    refreshConversationProvider(second, "other", true);
+    expect(followedShadowCallTarget(config, turn(), resolve)).toBe("xai/xai-helper");
+    refreshConversationProvider(second, "other");
+    expect(followedShadowCallTarget(config, turn(), resolve)).toBe("other/other-helper");
   });
 
   test("a sub-agent turn on another provider does not move the provider its parent's helpers follow", () => {
     const config = followConfig({ alt: "alt/alt-helper", other: "other/other-helper" });
     const resolve = (model: string) => routeModel(config, model);
     // The whole agent tree shares one session, so it shares one conversation key.
-    const parent = () => new Headers({ "thread-id": "root", "session-id": "tree" });
-    const child = () => new Headers({ "thread-id": "child", "session-id": "tree", "x-codex-parent-thread-id": "root" });
-    rememberConversationProvider(config, parent(), "alt");
-    rememberConversationProvider(config, child(), "other");
+    const parent = () => requestRecord(config, { "thread-id": "root", "session-id": "tree" });
+    const child = () => requestRecord(config, { "thread-id": "child", "session-id": "tree", "x-codex-parent-thread-id": "root" });
+    rememberConversationProvider(parent(), "alt");
+    rememberConversationProvider(child(), "other");
     expect(followedShadowCallTarget(config, parent(), resolve)).toBe("alt/alt-helper");
     expect(followedShadowCallTarget(config, child(), resolve)).toBe("other/other-helper");
     // A parent-only request belongs to its parent's thread.
-    const parentOnly = new Headers({ "session-id": "tree", "x-codex-parent-thread-id": "root" });
+    const parentOnly = requestRecord(config, { "session-id": "tree", "x-codex-parent-thread-id": "root" });
     expect(followedShadowCallTarget(config, parentOnly, resolve)).toBe("alt/alt-helper");
     // A helper call from a thread with no ordinary turn on record follows the tree's latest turn.
-    const unseen = new Headers({ "thread-id": "helper-only", "session-id": "tree" });
+    const unseen = requestRecord(config, { "thread-id": "helper-only", "session-id": "tree" });
     expect(followedShadowCallTarget(config, unseen, resolve)).toBe("other/other-helper");
+  });
+
+  test("a sessionless parent reference follows its own caller's ordinary parent turn", () => {
+    const config = followConfig({ alt: "alt/alt-helper" });
+    const resolve = (model: string) => routeModel(config, model);
+    rememberConversationProvider(requestRecord(config, { "session-id": "work", "thread-id": "parent" }), "alt");
+    const parent = { "x-codex-parent-thread-id": "parent" };
+    expect(followedShadowCallTarget(config, requestRecord(config, parent), resolve)).toBe("alt/alt-helper");
+    expect(followedShadowCallTarget(config, requestRecord(config, parent, "fixture-b"), resolve)).toBeUndefined();
   });
 
   test("a provider rename moves both the key and routed values", () => {
