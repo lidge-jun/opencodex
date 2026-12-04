@@ -199,6 +199,77 @@ describe("ACP child proxy and CA environment", () => {
     const clean = agyAcpNetworkEnv(workspace, undefined, {});
     expect(clean.NO_PROXY).toBeUndefined();
   });
+
+  test("live-model discovery honors provider direct and explicit proxy overrides", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { discoverAgyModels } = await import("../../src/adapters/agy-acp/live-models");
+    const configDir = mkdtempSync(join(tmpdir(), "ocx-agy-disc-env-"));
+    roots.push(configDir);
+
+    const runDiscovery = async (
+      provider: { proxy?: string | null; noProxy?: string | string[] } | undefined,
+      hostEnv: NodeJS.ProcessEnv,
+    ) => {
+      let seenProbeEnv: Record<string, string> | undefined;
+      let seenAcpEnv: Record<string, string> | undefined;
+      const models = await discoverAgyModels(configDir, { name: "default", authority: "test-auth" }, provider, {
+        resolveBinary: () => process.execPath,
+        hostEnv,
+        probeVersion: async (_bin, env) => { seenProbeEnv = env; return { ok: true, version: "1.5.20" }; },
+        reap: async () => {},
+        spawn: (_bin, _args, options) => {
+          seenAcpEnv = options.env;
+          const stdin = new PassThrough();
+          const stdout = new PassThrough();
+          const stderr = new PassThrough();
+          const child = Object.assign(new EventEmitter(), {
+            stdin, stdout, stderr, pid: 5150, exitCode: null, signalCode: null, kill: () => true,
+          });
+          let buf = "";
+          stdin.on("data", (chunk: Buffer) => {
+            buf += chunk.toString("utf8");
+            let end: number;
+            while ((end = buf.indexOf("\n")) >= 0) {
+              const frame = JSON.parse(buf.slice(0, end)) as { id: number; method: string };
+              buf = buf.slice(end + 1);
+              if (frame.method === "initialize") {
+                stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1 } }) + "\n");
+              } else if (frame.method === "session/new") {
+                stdout.write(JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: frame.id,
+                  result: {
+                    sessionId: "s-disc",
+                    configOptions: [{
+                      id: "model",
+                      name: "Model",
+                      category: "model",
+                      type: "select",
+                      currentValue: "gemini-4-neon",
+                      options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+                    }],
+                  },
+                }) + "\n");
+              }
+            }
+          });
+          return child as unknown as AgyAcpChild;
+        },
+      });
+      return { models, seenProbeEnv, seenAcpEnv };
+    };
+
+    const direct = await runDiscovery({ proxy: "direct" }, { HTTPS_PROXY: "http://127.0.0.1:7890" });
+    expect(direct.models.map(m => m.id)).toEqual(["gemini-4-neon"]);
+    expect(direct.seenProbeEnv?.HTTPS_PROXY).toBeUndefined();
+    expect(direct.seenAcpEnv?.HTTPS_PROXY).toBeUndefined();
+
+    const explicit = await runDiscovery({ proxy: "http://proxy.example.test:8080", noProxy: ["internal.test"] }, {});
+    expect(explicit.models.map(m => m.id)).toEqual(["gemini-4-neon"]);
+    expect(explicit.seenProbeEnv?.HTTPS_PROXY).toBeUndefined();
+    expect(explicit.seenAcpEnv?.HTTPS_PROXY).toBe("http://proxy.example.test:8080/");
+    expect(explicit.seenAcpEnv?.NO_PROXY).toBe("internal.test,127.0.0.1,localhost,::1");
+  });
 });
 
 describe("ACP output streaming", () => {

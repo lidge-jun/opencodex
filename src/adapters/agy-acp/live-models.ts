@@ -1,14 +1,23 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { OcxProviderConfig } from "../../types";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
 import { classifyFrame, initializeFrame, methodNotFoundFrame, permissionCancelledFrame, sessionNewFrame, setConfigOptionFrame } from "./acp";
-import { probeAgyVersion, readAgyExecutable, resolveAgyBinary } from "./binary";
+import { probeAgyVersion, readAgyExecutable, resolveAgyBinary, type AgyVersionProbe } from "./binary";
 import { currentSelection, findSelector, isGeminiValue, matchValue, normalizeLabel, parseConfigOptions, proveModel, readThoughtLevels, type AgyThoughtLevels } from "./options";
-import { createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild } from "./process";
+import { createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "./process";
 import { launchForProfile } from "./profiles";
 
 const run = promisify(execFile);
 type DiscoveredModel = { id: string; agyThoughtLevels: AgyThoughtLevels };
+export type AgyDiscoveryProviderEgress = Pick<OcxProviderConfig, "proxy" | "noProxy">;
+export interface AgyDiscoveryDeps {
+  resolveBinary?: () => string | undefined;
+  probeVersion?: (binary: string, env: Record<string, string>, cwd: string) => Promise<AgyVersionProbe>;
+  spawn?: AgyAcpSpawn;
+  reap?: (child: AgyAcpChild) => Promise<void>;
+  hostEnv?: NodeJS.ProcessEnv;
+}
 const flights = new Map<string, Promise<DiscoveredModel[]>>();
 
 /** Publish only IDs that the adapter can subsequently request from this selector. */
@@ -104,34 +113,56 @@ function readCatalog(child: AgyAcpChild, cwd: string): Promise<DiscoveredModel[]
   });
 }
 
-async function probe(configDir: string, name: string): Promise<DiscoveredModel[]> {
-  const binary = resolveAgyBinary();
+async function probe(
+  configDir: string,
+  name: string,
+  provider?: AgyDiscoveryProviderEgress,
+  deps: AgyDiscoveryDeps = {},
+): Promise<DiscoveredModel[]> {
+  const binary = (deps.resolveBinary ?? resolveAgyBinary)();
   const executable = binary && readAgyExecutable(binary);
   if (!executable) return [];
   const workspace = await createTurnWorkspace(configDir);
   let child: AgyAcpChild | undefined;
   try {
-    const env = agyAcpProbeEnv(workspace);
-    const version = await probeAgyVersion(executable.path, async path => (await run(path, ["--version"], {
-      cwd: workspace.dir, env, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true,
-    })).stdout);
+    const env = agyAcpProbeEnv(workspace, deps.hostEnv);
+    const version = deps.probeVersion
+      ? await deps.probeVersion(executable.path, env, workspace.dir)
+      : await probeAgyVersion(executable.path, async path => (await run(path, ["--version"], {
+        cwd: workspace.dir, env, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true,
+      })).stdout);
     if (!version.ok || readAgyExecutable(binary)?.identity !== executable.identity) return [];
     const profile = launchForProfile(name, version.version);
-    child = defaultAgyAcpSpawn(executable.path, ["acp", "--sandbox", ...profile.args], {
-      cwd: workspace.dir, env: { ...agyAcpNetworkEnv(workspace), ...profile.env },
+    const networkEnv = agyAcpNetworkEnv(workspace, provider, deps.hostEnv);
+    child = (deps.spawn ?? defaultAgyAcpSpawn)(executable.path, ["acp", "--sandbox", ...profile.args], {
+      cwd: workspace.dir, env: { ...networkEnv, ...profile.env },
     });
     return await readCatalog(child, workspace.dir);
   } finally {
-    if (child?.pid !== undefined) await reapProcessTree(child, { graceMs: 1000, reapTimeoutMs: 5000 });
+    if (child?.pid !== undefined) {
+      if (deps.reap) await deps.reap(child);
+      else await reapProcessTree(child, { graceMs: 1000, reapTimeoutMs: 5000 });
+    }
     await workspace.remove();
   }
 }
 
-export function discoverAgyModels(configDir: string, selection: { name: string; authority: string }): Promise<DiscoveredModel[]> {
+export function discoverAgyModels(
+  configDir: string,
+  selection: { name: string; authority: string },
+  provider?: AgyDiscoveryProviderEgress,
+  deps?: AgyDiscoveryDeps,
+): Promise<DiscoveredModel[]> {
   const { name, authority } = selection;
-  const pending = flights.get(authority);
+  if (deps) return probe(configDir, name, provider, deps).catch(() => []);
+  const flightKey = JSON.stringify([
+    authority,
+    provider?.proxy === undefined ? "inherit" : provider.proxy,
+    provider?.noProxy ?? null,
+  ]);
+  const pending = flights.get(flightKey);
   if (pending) return pending;
-  const flight = probe(configDir, name).catch(() => []).finally(() => flights.delete(authority));
-  flights.set(authority, flight);
+  const flight = probe(configDir, name, provider).catch(() => []).finally(() => flights.delete(flightKey));
+  flights.set(flightKey, flight);
   return flight;
 }
