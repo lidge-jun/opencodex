@@ -10,10 +10,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { dropProviderShadowFollowTargets, rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
 import { prepareResponsesRequest } from "../../src/server/responses/request-prepare";
-import type { HandleResponsesOptions, ResponsesDispatchers } from "../../src/server/responses/core-options";
+import type { HandleResponsesOptions } from "../../src/server/responses/core-options";
 import {
   bridgedConversationScope,
   captureShadowConversation,
@@ -21,7 +22,9 @@ import {
   localShadowFollowScope,
   refreshConversationProvider,
   rememberConversationProvider,
+  resolveConversationRoutingContext,
   resetShadowFollowConversationForTests,
+  shadowCallTargetModel,
   SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES,
   SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON,
 } from "../../src/server/responses/shadow-follow-conversation";
@@ -89,11 +92,18 @@ async function withTempHome<T>(run: () => Promise<T>): Promise<T> {
 
 type FixtureCaller = Pick<HandleResponsesOptions, "admission" | "replayPrincipal" | "inboundTransport" | "shadowFollowLocalScope">;
 
-async function prepare(
-  config: OcxConfig, model: string, thread: string,
-  caller: FixtureCaller,
-  handleComboResponses: ResponsesDispatchers["handleComboResponses"] = () => Promise.reject(new Error("unexpected combo dispatch")),
-) {
+/** The peer and transport decisions are synchronous; exercise them before routing starts any other work. */
+function peerTurn(config: OcxConfig, caller: FixtureCaller) {
+  const req = new Request("http://localhost/v1/responses", { headers: { "session-id": "fixture-session", "thread-id": "fixture-thread" } });
+  return resolveConversationRoutingContext(req, config, caller).shadowConversation;
+}
+
+function peerTarget(config: OcxConfig, caller: FixtureCaller) {
+  return shadowCallTargetModel(config, peerTurn(config, caller), model => routeModel(config, model));
+}
+
+/** Route one named request of conversation `thread` and report where it would go. */
+async function route(config: OcxConfig, model: string, thread: string) {
   return withTempHome(async () => {
     const logCtx: RequestLogContext = { model: "", provider: "" };
     const prepared = await prepareResponsesRequest({
@@ -104,25 +114,19 @@ async function prepare(
       }),
       config,
       logCtx,
-      options: { ...caller, translatorBudget: createTestTranslatorBudget() },
+      options: { admission: fixtureAdmission, translatorBudget: createTestTranslatorBudget() },
     }, { pendingHostAdmissionLease: null, authCtx: { kind: "main", accountId: null } } as never, {
       handleResponses: () => Promise.reject(new Error("unexpected recursion")),
-      handleComboResponses,
+      handleComboResponses: () => Promise.reject(new Error("unexpected combo dispatch")),
     });
-    return { prepared, logCtx };
+    if (prepared instanceof Response) throw new Error(`expected a prepared request, got HTTP ${prepared.status}`);
+    return {
+      provider: prepared.route.providerName,
+      model: prepared.route.modelId,
+      reason: prepared.route.routeReason,
+      rewrittenFrom: logCtx.shadowCallRewrittenFrom,
+    };
   });
-}
-
-/** Route one request of conversation `thread` and report where it would go. */
-async function route(config: OcxConfig, model: string, thread: string, caller: FixtureCaller = { admission: fixtureAdmission }) {
-  const { prepared, logCtx } = await prepare(config, model, thread, caller);
-  if (prepared instanceof Response) throw new Error(`expected a prepared request, got HTTP ${prepared.status}`);
-  return {
-    provider: prepared.route.providerName,
-    model: prepared.route.modelId,
-    reason: prepared.route.routeReason,
-    rewrittenFrom: logCtx.shadowCallRewrittenFrom,
-  };
 }
 
 describe("shadow calls follow the conversation's provider (#9096)", () => {
@@ -141,57 +145,53 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
     expect(await route(config, "gpt-6-luna", "t1")).toMatchObject({ provider: "other", model: "other-helper" });
   });
 
-  test("callers retain their own followed provider for the same conversation label", async () => {
+  test("named remote callers retain their own followed provider for the same conversation label", () => runWithRequestPeer({ local: false }, () => {
     const config = followConfig({ alt: "alt/alt-helper", other: "other/other-helper" });
     const callerA = { admission: fixtureAdmission };
     const callerB = { admission: { ...fixtureAdmission, contextPrincipalId: "fixture-b" } };
-    await route(config, "alt/alt-main", "project", callerA);
-    await route(config, "other/other-main", "project", callerB);
+    rememberConversationProvider(peerTurn(config, callerA), "alt");
+    rememberConversationProvider(peerTurn(config, callerB), "other");
     const forwardedA = { replayPrincipal: { clientPrincipalId: principal } };
-    expect((await route(config, "gpt-6-luna", "project", forwardedA)).model).toBe("alt-helper");
-    expect((await route(config, "gpt-6-luna", "project", callerB)).model).toBe("other-helper");
-  });
+    expect(peerTarget(config, forwardedA)).toBe("alt/alt-helper");
+    expect(peerTarget(config, callerB)).toBe("other/other-helper");
+  }));
 
-  test("trusted local turns follow their provider; missing or empty replay ownership uses the fixed model", async () => {
+  test("trusted local turns follow their provider; missing or empty replay ownership uses the fixed model", () => runWithRequestPeer({ local: true }, () => {
     const config = followConfig({ alt: "alt/alt-helper" });
     const local = { admission: { kind: "loopback", source: "loopback" } } as const;
-    await route(config, "alt/alt-main", "local", local);
-    expect((await route(config, "gpt-6-luna", "local", local)).model).toBe("alt-helper");
-    expect((await route(config, "gpt-6-luna", "local", {})).model).toBe("grok-4.5");
+    rememberConversationProvider(peerTurn(config, local), "alt");
+    expect(peerTarget(config, local)).toBe("alt/alt-helper");
+    expect(peerTarget(config, {})).toBe("xai/grok-4.5");
     const keyless = { ...local, replayPrincipal: { clientPrincipalId: undefined } };
-    expect((await route(config, "gpt-6-luna", "local", keyless)).model).toBe("grok-4.5");
-  });
+    expect(peerTarget(config, keyless)).toBe("xai/grok-4.5");
+  }));
 
-  test("a WebSocket helper uses only the local scope captured at handshake", async () => {
+  test("a WebSocket helper uses only the local scope captured at handshake", () => runWithRequestPeer({ local: true }, () => {
     const config = followConfig({ alt: "alt/alt-helper" });
     const admission = { kind: "loopback", source: "loopback" } as const;
-    await route(config, "alt/alt-main", "socket", { admission });
+    rememberConversationProvider(peerTurn(config, { admission }), "alt");
     const socket = { admission, inboundTransport: "websocket" } as const;
     const localScope = localShadowFollowScope(new Headers());
     expect(localScope).toBeDefined();
     expect(localShadowFollowScope(new Headers({ "x-opencodex-api-key": "unrecognized-fixture" }))).toBeUndefined();
-    expect((await route(config, "gpt-6-luna", "socket", socket)).model).toBe("grok-4.5");
-    expect((await route(config, "gpt-6-luna", "socket", { ...socket, shadowFollowLocalScope: localScope })).model).toBe("alt-helper");
-  });
+    expect(peerTarget(config, socket)).toBe("xai/grok-4.5");
+    expect(peerTarget(config, { ...socket, shadowFollowLocalScope: localScope })).toBe("alt/alt-helper");
+  }));
 
-  test("a local combo passes its captured scope to an explicitly keyless child", async () => {
+  test("a local combo passes its captured scope to an explicitly keyless child", () => runWithRequestPeer({ local: true }, () => {
     const config = followConfig({ alt: "alt/alt-helper" });
-    config.combos = { pair: { strategy: "failover", targets: [{ provider: "alt", model: "alt-main" }] } };
     const admission = { kind: "loopback", source: "loopback" } as const;
-    let forwarded: FixtureCaller | undefined;
-    const { prepared } = await prepare(config, "combo/pair", "combo", { admission }, async (_req, _body, combo, _cfg, _log, child) => {
-      expect(combo).toBe("pair");
-      forwarded = { admission: child.admission, shadowFollowLocalScope: child.shadowFollowLocalScope, replayPrincipal: { clientPrincipalId: undefined } };
-      return new Response(null, { status: 204 });
-    });
-    expect(prepared).toBeInstanceOf(Response);
-    expect(forwarded?.shadowFollowLocalScope).toBe(localShadowFollowScope(new Headers()));
-    if (!forwarded) throw new Error("missing combo handoff");
-    await route(config, "alt/alt-main", "combo", forwarded);
-    expect((await route(config, "gpt-6-luna", "combo", { admission })).model).toBe("alt-helper");
-  });
+    const parent = resolveConversationRoutingContext(new Request("http://localhost/v1/responses"), config, { admission });
+    expect(parent.shadowLocalScope).toBeDefined();
+    const prepare = readFileSync(repoPath("src/server/responses/request-prepare.ts"), "utf8");
+    const dispatch = prepare.match(/return requestDispatchers\.handleComboResponses\([\s\S]*?\n\s*\}\);/);
+    expect(dispatch?.[0]).toContain("...(shadowLocalScope ? { shadowFollowLocalScope: shadowLocalScope } : {})");
+    const child = { admission, replayPrincipal: { clientPrincipalId: undefined }, shadowFollowLocalScope: parent.shadowLocalScope };
+    rememberConversationProvider(peerTurn(config, child), "alt");
+    expect(peerTarget(config, { admission })).toBe("alt/alt-helper");
+  }));
 
-  test("translated callers carry the original local or named scope alongside replay ownership", () => {
+  test("translated callers carry the original local or named scope alongside replay ownership", () => runWithRequestPeer({ local: true }, () => {
     const req = new Request("http://localhost/");
     const config = followConfig({ alt: "alt/alt-helper" });
     const local = { kind: "loopback", source: "loopback" } as const;
@@ -200,6 +200,25 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
     });
     expect(bridgedConversationScope(req, config, fixtureAdmission)).toEqual({ replayPrincipal: { clientPrincipalId: principal } });
     expect(bridgedConversationScope(req, config)).toEqual({ replayPrincipal: { clientPrincipalId: undefined } });
+  }));
+
+  test("local routing requires a confirmed local peer even when a child carries its parent's scope", () => {
+    const config = followConfig({ alt: "alt/alt-helper" });
+    const admission = { kind: "loopback", source: "loopback" } as const;
+    const headers = new Headers();
+    const shadowFollowLocalScope = runWithRequestPeer({ local: true }, () => {
+      rememberConversationProvider(peerTurn(config, { admission }), "alt");
+      return localShadowFollowScope(headers);
+    });
+    expect(shadowFollowLocalScope).toBeDefined();
+    for (const peer of [undefined, { local: false }]) {
+      runWithRequestPeer(peer, () => {
+        expect(localShadowFollowScope(headers)).toBeUndefined();
+        expect(peerTarget(config, { admission })).toBe("xai/grok-4.5");
+        const forwarded = { admission, replayPrincipal: { clientPrincipalId: undefined }, shadowFollowLocalScope };
+        expect(peerTarget(config, forwarded)).toBe("xai/grok-4.5");
+      });
+    }
   });
 
   test("a conversation without a recorded turn keeps the fixed target", async () => {

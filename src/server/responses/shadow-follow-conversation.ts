@@ -1,4 +1,5 @@
 import { codexConversationHeaders, codexLineageScopeKey } from "../../codex/lineage";
+import { currentRequestIsLocal } from "../../lib/request-peer-scope";
 import type { RouteResult } from "../../router";
 import type { OcxConfig } from "../../types";
 import { resolveContextPrincipal, type DataPlaneAdmission } from "../auth-cors";
@@ -51,7 +52,7 @@ const sessionByThread = new Map<string, string>();
 
 /** Called only for an admitted, unidentified loopback origin, before any header filtering. */
 export function localShadowFollowScope(headers: Headers): string | undefined {
-  if (headers.has("x-opencodex-api-key") || headers.has("x-api-key")) return undefined;
+  if (!currentRequestIsLocal() || headers.has("x-opencodex-api-key") || headers.has("x-api-key")) return undefined;
   return codexLineageScopeKey(headers);
 }
 
@@ -68,7 +69,7 @@ export function resolveConversationRoutingContext(req: Request, config: OcxConfi
   const replayPrincipal = options.replayPrincipal
     ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
   let shadowLocalScope: string | undefined;
-  if (config.shadowCallIntercept?.followConversation && options.admission?.kind === "loopback" && !replayPrincipal) {
+  if (config.shadowCallIntercept?.followConversation && options.admission?.kind === "loopback" && !replayPrincipal && currentRequestIsLocal()) {
     shadowLocalScope = options.shadowFollowLocalScope;
     if (!shadowLocalScope && !options.replayPrincipal && options.inboundTransport !== "websocket") {
       shadowLocalScope = localShadowFollowScope(req.headers);
