@@ -1,5 +1,8 @@
 import { parseStrictSemver } from "../lib/strict-semver";
 
+/** Where the desktop app's Debian package installs the CLI (DEB_CLI_PATH in src/update/deb-ownership.ts). */
+export const CHILD_DEB_CLI_PATH = "/usr/bin/ocx";
+
 /**
  * The Home's own copy of the Child's update.orchestrated/1 contract (src/update/orchestrated-plan.ts,
  * orchestrated-outcome.mjs, orchestrated-admission.mjs, orchestrated-entry.ts). Pure and strict: a document with another
@@ -139,6 +142,9 @@ export function classifyChildUpdatePlan(plan: ChildUpdatePlan, ctx: { homeVersio
   if (plan.canApply) return row(installer, "orchestrated", null);
   if (plan.reason === "desktop-app-owned") return row("desktop-app", ctx.desktopUpdateRequest ? "desktop-request" : "owner-action", "desktop-app-owned");
   if (plan.reason === "mise-managed") return row("mise", "owner-action", "mise-managed");
+  // The desktop app's Debian package installs the CLI here; the plan cannot say so without breaking older
+  // Homes, which accept only the installers they know, so the Home reads it from the path.
+  if (plan.reason === "installer-unknown" && plan.cliPath === CHILD_DEB_CLI_PATH) return row("standalone", "owner-action", "deb-managed");
   if (plan.reason === "source-checkout") return row("source", "owner-action", "source-checkout");
   if (plan.reason === "installer-unknown") return row("unknown", "owner-action", "installer-unknown");
   return row(installer, "none", `refused:${plan.reason ?? "plan-unavailable"}`);

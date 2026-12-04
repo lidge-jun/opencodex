@@ -89,7 +89,9 @@ describe("staleness", () => {
 
   test("a live owner is never broken, however old", () => {
     const path = lockPath();
-    writeFileSync(path, JSON.stringify({ ...ownEvidence(ownerDefaults), token: "old", pid: 1, acquiredAt: 0 }), "utf8");
+    // A record without a creation identity: pid 1 is some other live process, which an identified record
+    // naming this process's start would rightly not be (prompt-lock-owner-holder.test.ts).
+    writeFileSync(path, JSON.stringify({ ...ownEvidence(ownerDefaults), startTime: undefined, ownerScope: undefined, token: "old", pid: 1, acquiredAt: 0 }), "utf8");
     expect(tryAcquire(path, alive)).toEqual({ ok: false, error: "locked" });
   });
 
