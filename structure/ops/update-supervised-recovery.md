@@ -67,6 +67,7 @@ The worker prepares its latest stored job snapshot, directory and serialized pay
 the success-write adapter in `src/update/job.ts`; publishing `succeeded` without an authorizer
 refuses even when reached through an ordinary job-store helper.
 For a Windows npm or pnpm dashboard update, the Node launcher attaches a per-invocation marker to a checked pre-update stop refusal. The marker carries only a recognized `serviceStopReason` from its own failed `ocx stop --json` child. The worker renders fixed guidance for a matching marker and keeps raw stop and installer output out of the job record.
+The package updater requests the [Windows process snapshot allowance](windows-checked-stop.md#part-a-and-part-b) only for its own pre-replacement stop.
 The adapter carries the same synchronous gate through the atomic writer's
 `validateBeforeRename` hook, after temp preparation and before every native rename attempt,
 including Windows retries. Runtime PID termination similarly authorizes each actual signal:

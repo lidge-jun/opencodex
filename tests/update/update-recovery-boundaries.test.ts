@@ -259,7 +259,7 @@ test("production Node full stop refuses lost service permission before Windows w
       observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
       releaseUpdateLease() {}, console: { log() {}, warn: (line: string) => warnings.push(line), error() {} },
       process: { platform: "win32", execPath: "fixture", exit: (code: number) => { exits.push(code); throw code; } },
-      launcher: "fixture", mutationChildEnvironment: () => ({}),
+      launcher: "fixture", mutationChildEnvironment: () => ({ OCX_OWNERSHIP_MUTATION_LEASE_TOKEN: "fixture-lease" }),
       resolveServiceState: () => ({ kind: changed === "same" ? "state" : "none", state: {} }),
       currentCodexHome: () => "", serviceCodexHomeMatchesInstall: () => true,
       currentOpenCodexHome: () => "", servicePathMatchesInstall: () => true,
@@ -267,7 +267,8 @@ test("production Node full stop refuses lost service permission before Windows w
       // synchronously at the first await, so a lost permission must refuse before it.
       runWindowsServiceStopPartA: async () => { wrappers++; return { outcome: "absent" }; },
       serviceStopOutcomeFromWindows: () => "absent",
-      spawnSync: () => {
+      spawnSync: (_command: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
+        expect(options.env).toMatchObject({ OCX_OWNERSHIP_MUTATION_LEASE_TOKEN: "fixture-lease", OCX_WINDOWS_UPDATE_STOP: "1" });
         stops++;
         const js = new Bun.Transpiler({ loader: "ts" }).transformSync(guard + childStop);
         updateSourceFunction("deps", `with (deps) { ${js}; return stopServiceIfInstalledDetailed(); }`)(deps);

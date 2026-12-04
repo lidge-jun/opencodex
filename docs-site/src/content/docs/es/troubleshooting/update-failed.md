@@ -30,6 +30,8 @@ ocx status
 En instalaciones de Windows con npm o pnpm, el panel puede indicar por qué se detuvo la actualización antes de reemplazar el paquete. El servicio puede informar que se denegó el acceso, que no se pudo leer su estado o el de un proceso, que no se pudo verificar el propietario del proceso de servicio o que faltó tiempo para confirmar la parada. Ejecuta `ocx stop` con la misma cuenta de Windows. Cuando confirme la parada, ejecuta `ocx update`.
 Para otros fallos, ejecuta `ocx update` en un terminal para ver los detalles. El panel oculta la salida original del instalador porque puede contener rutas locales.
 
+Si una actualización con npm o pnpm necesita una lista de procesos actualizada para una tarea programada de Windows registrada, la consulta una sola vez. El límite habitual de cinco segundos puede ampliarse a diez si queda tiempo suficiente para detener la tarea y verificar el resultado. Al ejecutar `ocx stop` directamente, el límite sigue siendo de cinco segundos.
+
 <a id="finish-the-update"></a>
 
 ## Finalizar la actualización
