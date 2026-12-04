@@ -26,11 +26,13 @@ import { createUpdatePlanToken } from "./orchestrated-token.mjs";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { probeSpawn, probeSpawnSync } from "./mutation-guard.mjs";
+import { debPackageOwning } from "./deb-ownership";
 
 type Request = Extract<OrchestratedUpdateArgs, { ok: true }>;
 type DetectedInstaller = PlanInputs["installer"] | "standalone";
 export interface OrchestratedPlanDeps {
-  install(): { installer: DetectedInstaller; cliRoot: string; desktopPath: boolean };
+  /** `debPackage`: the Debian package owning a standalone executable (src/update/deb-ownership.ts). */
+  install(): { installer: DetectedInstaller; cliRoot: string; desktopPath: boolean; debPackage?: string | null };
   currentVersion(): string;
   identity(): Promise<ServingIdentity>;
   ownership(identity: ServingIdentity): { runtimeOwner: PlanInputs["runtimeOwner"]; permits: boolean };
@@ -54,7 +56,8 @@ const defaultDeps: OrchestratedPlanDeps = {
   install() {
     const installer = detectInstallOwnership().installer;
     const path = installer === "standalone" ? process.execPath : resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-    return { installer, cliRoot: realpathSync.native(path), desktopPath: /(?:[\\/]\.opencodex-desktop[\\/]|\.app[\\/]Contents[\\/])/i.test(path) };
+    return { installer, cliRoot: realpathSync.native(path), desktopPath: /(?:[\\/]\.opencodex-desktop[\\/]|\.app[\\/]Contents[\\/])/i.test(path),
+      ...(installer === "standalone" ? { debPackage: debPackageOwning(path) } : {}) };
   },
   currentVersion: packageVersion,
   async identity() {
@@ -134,7 +137,8 @@ export async function observeOrchestratedPlan(request: Request, deps: Orchestrat
   try { updateInFlight = deps.inFlight(); } catch { /* indeterminate means in flight */ }
   try { identity = await deps.identity(); } catch { unavailable = true; }
   try { const owner = deps.ownership(identity); runtimeOwner = owner.runtimeOwner; permits = owner.permits; } catch { runtimeOwner = "unknown"; }
-  const installer = install.installer === "standalone" ? (install.desktopPath || runtimeOwner === "desktop-app" ? "desktop-app" : "unknown") : install.installer;
+  const installer = install.installer === "standalone"
+    ? (install.desktopPath || runtimeOwner === "desktop-app" ? "desktop-app" : install.debPackage ? "deb" : "unknown") : install.installer;
   try {
     const selector = request.version ?? request.tag ?? defaultUpdateTag(currentVersion);
     const resolved = deps.target(selector, installer);

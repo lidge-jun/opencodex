@@ -340,6 +340,8 @@ describe("update runner", () => {
     ["GOAT", plan({ installKind: "goat", updateRoute: "owner-action", updateReason: "goat" }), { state: "owner-action", reason: "goat" }],
     ["launcher-node-missing", plan({ installKind: "npm", updateRoute: "owner-action", updateReason: "launcher-node-missing" }),
       { state: "owner-action", reason: "launcher-node-missing", hint: LAUNCHER_HINT }],
+    ["deb-managed", plan({ installKind: "standalone", updateRoute: "owner-action", updateReason: "deb-managed" }),
+      { state: "owner-action", reason: "deb-managed", hint: "This Child's ocx is installed by a Debian package, which needs root to update: on the Child, download OpenCodex-2.100.0-linux-amd64.deb from the OpenCodex release page and run sudo apt install ./OpenCodex-2.100.0-linux-amd64.deb" }],
     ["desktop request", plan({ installKind: "desktop-app", updateRoute: "desktop-request", updateReason: "desktop-app-owned" }), { state: "owner-action", reason: "desktop-app" }],
     ["update in flight", plan({ updateInFlight: true }), { state: "busy", reason: "update-in-flight" }],
   ] as const)("%s sends no apply", async (_name, classification, expected) => {

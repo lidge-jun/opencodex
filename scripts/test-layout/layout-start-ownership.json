@@ -17,5 +17,6 @@
   "journal-owner-holder.test.ts": "codex-integration",
   "service-startup-refusal-report.test.ts": "service",
   "proxy-liveness-nonloopback-bind-proof.test.ts": "server",
+  "update-deb-ownership.test.ts": "update",
   "system-restart-ownership.test.ts": "server"
 }
