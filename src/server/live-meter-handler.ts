@@ -7,9 +7,7 @@
  * The body carries numbers, model and provider names and reason codes only. A `conversation`
  * filter narrows the rows but is never echoed, and neither is any stored conversation digest.
  */
-import { CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { readCatalog, readCodexCatalogPath } from "../codex/catalog";
-import { ANTHROPIC_INSTANCE_IDS } from "../providers/anthropic-instance-id";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { routedSlug } from "../providers/slug-codec";
 import { liveMeterFromEntry, selectLiveMeterEntries, type LiveMeter, type MeterClientFamily } from "../usage/live-meter";
@@ -69,6 +67,11 @@ const ALIAS_COMPATIBLE_REASONS = new Set([
   "explicit-provider-namespace",
 ]);
 
+/**
+ * Qualified candidates for `requestedAlias`, offered only when the route trace confirms the alias
+ * chose this exact provider and model; anything unverified fails closed. `provider` is the row's
+ * own provider evidence (`aliasEvidenceProviderOf`), never the trace being verified.
+ */
 function aliasCandidatesForRoute(
   provider: string | undefined,
   model: string | undefined,
@@ -107,9 +110,10 @@ function candidatesForRoute(
   aliasEvidenceProvider: string | undefined = provider,
 ): string[] {
   const out: string[] = [];
+  const aliasCandidates = () => aliasCandidatesForRoute(aliasEvidenceProvider, model, alias, routeDecision);
   if (isNativeCatalogProvider(provider)) {
     if (model) out.push(model);
-    out.push(...aliasCandidatesForRoute(aliasEvidenceProvider, model, alias, routeDecision));
+    out.push(...aliasCandidates());
     return out;
   }
   if (model && provider) {
@@ -120,111 +124,34 @@ function candidatesForRoute(
       if (model.includes("/")) out.push(`${provider}/${model}`);
     }
   }
-  out.push(...aliasCandidatesForRoute(aliasEvidenceProvider, model, alias, routeDecision));
+  out.push(...aliasCandidates());
   return out;
 }
 
-/**
- * Native pool providers that log an account as exactly `<base>-<label>`, each with the persisted
- * row field that carries that same `p<hex6>` label. Closed list: any other base is never folded.
- *
- * - `openai`: `formatCodexProviderForLog` (src/codex/routing.ts) writes `openai-<label>` and
- *   `codexAuthContextLogLabel` (src/codex/account-label.ts) writes the same label to
- *   `accountLogLabel`; only Codex pool accounts carry `p<hex6>`, other OAuth / API-key accounts
- *   carry `o…` / `k…`.
- * - `anthropic` / `anthropic2`: `formatAnthropicProviderForLog` (src/oauth/anthropic-routing.ts,
- *   called from src/server/responses/request-transport.ts) writes `<instance>-<label>`; the row
- *   keeps that label as `accountTag` (`anthropicAccountTagField`, src/providers/label.ts), and
- *   `stampOAuthAccountLabel` never writes an `accountLogLabel` for these instances.
- */
-const POOL_ACCOUNT_BASES: ReadonlyArray<readonly [base: string, label: "accountLogLabel" | "accountTag"]> = [
-  [OPENAI_CODEX_PROVIDER_ID, "accountLogLabel"],
-  ...ANTHROPIC_INSTANCE_IDS.map(instance => [instance, "accountTag"] as const),
-];
-
-type ProvenProviderFields = "provider" | "canonicalProvider" | "accountLogLabel" | "accountTag";
-
-/**
- * Canonical provider the row itself proves, without the route trace. `canonicalProvider` is not
- * persisted by the usage ledger, so a restart-hydrated pool-account row is recognised from its own
- * fields instead: its provider is exactly `<base>-<label>` for a base in `POOL_ACCOUNT_BASES`,
- * with that base's label field holding the same `p<hex6>` label.
- */
-function provenProviderOf(entry: Pick<RequestLogEntry, ProvenProviderFields>): string | undefined {
-  if (entry.canonicalProvider) return entry.canonicalProvider;
-  for (const [base, field] of POOL_ACCOUNT_BASES) {
-    const label = entry[field];
-    if (label && CODEX_ACCOUNT_LOG_LABEL_RE.test(label) && entry.provider === `${base}-${label}`) return base;
-  }
-  return undefined;
-}
-
-/**
- * The selector to verify as `requestedAlias`. The usage ledger drops `requestedAlias` but keeps the
- * row's own `requestedModel`; a restart-hydrated row may offer it only when it is exactly the
- * `<provider>/<model>` namespace selector of the provider and model the row itself records. It
- * still goes through the same trace verification as a live alias.
- */
-function aliasToVerifyOf(
-  entry: Pick<RequestLogEntry, ProvenProviderFields | "model" | "requestedAlias" | "requestedModel">,
+function canonicalProviderOf(
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "routeDecision">,
 ): string | undefined {
-  if (entry.requestedAlias) return entry.requestedAlias;
-  const provider = aliasEvidenceProviderOf(entry);
-  return provider && entry.model && entry.requestedModel === `${provider}/${entry.model}`
-    ? entry.requestedModel
-    : undefined;
+  return entry.canonicalProvider
+    ?? (entry.routeDecision?.routeKind !== "combo" ? entry.routeDecision?.selected.provider : undefined)
+    ?? entry.provider;
 }
 
 /**
  * Provider the row itself attests for judging `requestedAlias`. It never reads the route trace:
  * the trace is the claim being verified, so it cannot vouch for itself.
  */
-function aliasEvidenceProviderOf(
-  entry: Pick<RequestLogEntry, ProvenProviderFields>,
-): string | undefined {
-  return provenProviderOf(entry) ?? entry.provider;
-}
-
-/** Route kinds whose trace is built from the final route, so `selected` names the serving provider. */
-const SERVING_TRACE_KINDS = new Set(["native", "default-provider", "explicit-provider", "explicit-account"]);
-
-/**
- * Provider for the plain catalog lookup of the served model: the row's serving provider, with the
- * trace's selected provider standing in only where the trace proves it is that same destination.
- *
- * - The provider the row itself proves (`provenProviderOf`) always wins.
- * - Rows that carry `requestedAlias`, or whose trace says an alias or provider namespace chose the
- *   route, use the alias evidence provider, so an unverified trace never steers any of their lookups.
- * - Native, default-provider, explicit-provider and explicit-account traces (redirects included)
- *   are built from the final route and name the serving provider.
- * - A policy trace records the initial pick and a fallback may serve elsewhere, so it is never used.
- * - Combo and trace-less rows use the row's provider.
- */
-function lookupProviderOf(
-  entry: Pick<RequestLogEntry, ProvenProviderFields | "requestedAlias" | "routeDecision">,
-): string | undefined {
-  const proven = provenProviderOf(entry);
-  if (proven) return proven;
-  const trace = entry.routeDecision;
-  const selected = trace?.selected;
-  if (entry.requestedAlias || (selected && ALIAS_COMPATIBLE_REASONS.has(selected.reason))) return entry.provider;
-  if (trace && selected?.provider && SERVING_TRACE_KINDS.has(trace.routeKind)) return selected.provider;
-  return entry.provider;
+function aliasEvidenceProviderOf(entry: Pick<RequestLogEntry, "provider" | "canonicalProvider">): string | undefined {
+  return entry.canonicalProvider ?? entry.provider;
 }
 
 /**
- * A row folded only through `accountTag` still offers its own unfolded `<provider>/<model>` first.
- * That tag is derived from the provider name itself, so a configured provider whose name merely
- * matches the pool format keeps its own window; a real pool account, which has no catalog entry of
- * its own, falls through to the folded instance. `accountLogLabel` is written independently of the
- * name (src/server/responses/request-prepare.ts), so the `openai` fold needs no such guard.
+ * Whether the trace's selection is itself the `requestedAlias` claim being verified (the alias or
+ * provider namespace chose the route). Such a trace cannot steer the row's own lookup either;
+ * every other row keeps the trace-based lookup.
  */
-function ownSlugBeforeFold(entry: Pick<RequestLogEntry, ProvenProviderFields | "model">): string[] {
-  if (entry.canonicalProvider || !entry.provider || !entry.model) return [];
-  const tagFolded = POOL_ACCOUNT_BASES.some(([base, field]) => (
-    field === "accountTag" && entry.accountTag && entry.provider === `${base}-${entry.accountTag}`
-  ));
-  return tagFolded && provenProviderOf(entry) !== entry.provider ? [`${entry.provider}/${entry.model}`] : [];
+function aliasClaimedByTrace(entry: Pick<RequestLogEntry, "requestedAlias" | "routeDecision">): boolean {
+  const reason = entry.routeDecision?.selected.reason;
+  return Boolean(entry.requestedAlias && reason && ALIAS_COMPATIBLE_REASONS.has(reason));
 }
 
 function dedupeCandidates(raw: string[]): string[] {
@@ -241,10 +168,7 @@ function dedupeCandidates(raw: string[]): string[] {
 
 /** Ordered catalog slug candidates for a request row without matching routed models against bare native ids. */
 export function catalogLimitCandidates(
-  entry: Pick<
-    RequestLogEntry,
-    ProvenProviderFields | "model" | "requestedAlias" | "requestedModel" | "routeDecision" | "attempts"
-  >,
+  entry: Pick<RequestLogEntry, "provider" | "canonicalProvider" | "model" | "requestedAlias" | "routeDecision" | "attempts">,
 ): string[] {
   const lastAttempt = entry.attempts?.at(-1);
   const raw = entry.provider === "combo"
@@ -257,16 +181,13 @@ export function catalogLimitCandidates(
         )
         : []),
     ]
-    : [
-      ...ownSlugBeforeFold(entry),
-      ...candidatesForRoute(
-        lookupProviderOf(entry),
-        entry.model,
-        aliasToVerifyOf(entry),
-        entry.routeDecision,
-        aliasEvidenceProviderOf(entry),
-      ),
-    ];
+    : candidatesForRoute(
+      aliasClaimedByTrace(entry) ? aliasEvidenceProviderOf(entry) : canonicalProviderOf(entry),
+      entry.model,
+      entry.requestedAlias,
+      entry.routeDecision,
+      aliasEvidenceProviderOf(entry),
+    );
   return dedupeCandidates(raw);
 }
 
