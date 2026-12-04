@@ -65,7 +65,7 @@ import {
   shouldInterceptShadowCall,
 } from "../../lib/shadow-call";
 import { sanitizeLogMetadataString } from "../../lib/redact";
-import { markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, shadowCallTargetModel } from "./shadow-follow-conversation";
+import { captureShadowConversation, localShadowFollowScope, markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, shadowCallTargetModel } from "./shadow-follow-conversation";
 import {
   hasUnreadableEncryptedAgentTask,
   sanitizeEncryptedContentInPlace,
@@ -392,7 +392,17 @@ export async function prepareResponsesRequest(
   // per-turn provenance; WS frames must not inherit the handshake's classification.
   const threadSpawn = isThreadSpawnRequest(req.headers);
   const preserveShadowModel = shadowCallPreservesSelectedModel(body, req.headers, options.inboundTransport);
-  const shadowTargetModel = shadowCallTargetModel(config, req.headers, modelId => previewRouteModel(config, modelId));
+  const replayPrincipal = options.replayPrincipal
+    ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
+  let shadowLocalScope: string | undefined;
+  if (config.shadowCallIntercept?.followConversation && options.admission?.kind === "loopback" && !replayPrincipal) {
+    shadowLocalScope = options.shadowFollowLocalScope;
+    if (!shadowLocalScope && !options.replayPrincipal && options.inboundTransport !== "websocket") {
+      shadowLocalScope = localShadowFollowScope(req.headers);
+    }
+  }
+  const shadowConversation = captureShadowConversation(config, req.headers, replayPrincipal, shadowLocalScope);
+  const shadowTargetModel = shadowCallTargetModel(config, shadowConversation, modelId => previewRouteModel(config, modelId));
   if (!concreteSelection && !options.compactionRoutingOverride && !options.internalDecisionCall && !preserveShadowModel && !memoryModelApplies && body && typeof body === "object" && !Array.isArray(body)) {
     const shadowIntercept = config.shadowCallIntercept;
     const rawShadowModel = (body as { model?: unknown }).model;
@@ -445,6 +455,7 @@ export async function prepareResponsesRequest(
     restoreDirectRequestConversation(options, body, logCtx);
     return requestDispatchers.handleComboResponses(req, body, comboId, config, logCtx, {
       ...options,
+      ...(shadowLocalScope ? { shadowFollowLocalScope: shadowLocalScope } : {}),
       // Concrete combo child selectors no longer match the shadow source model. Carry the
       // interception decision explicitly so provider-specific helper isolation still applies.
       shadowCallIntercepted,
@@ -464,8 +475,6 @@ export async function prepareResponsesRequest(
   // parent all present the same parent id. `codexConversationIdentity` already reads this header
   // for the same reason, and a surface that must tell siblings apart needs it too (#5033).
   const inboundOwnThreadId = req.headers.get("thread-id")?.trim() || undefined;
-  const replayPrincipal = options.replayPrincipal
-    ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
   const strictReplay = options.plaintextV2Decision ?? isPlaintextV2AgentMessagesEnabled(config);
   const { replayOwnerKey, replayConnectionScope } = selectResponseReplayOwner(strictReplay, replayPrincipal, inboundOwnThreadId, options);
   const replayThreadId = strictReplay ? inboundOwnThreadId : inboundClientThreadId;
@@ -998,7 +1007,7 @@ export async function prepareResponsesRequest(
     if (parsed._compactionRequest === true || options.compactionRoutingOverride) parsed._cursorIsolateConversation = true;
     route = memoryRoute ?? shadowRoute ?? resolveRoute(options.policyFallbackCandidate
       ? `${options.policyFallbackCandidate.provider}/${options.policyFallbackCandidate.model}` : parsed.modelId);
-    if (!shadowRoute && !memoryRoute && !options.shadowCallIntercepted && !options.memoryModelPhase && !options.compactionRoutingOverride && !options.internalDecisionCall && (preserveShadowModel || !isShadowSourceModel(parsed.modelId, _sci?.sourceModels))) rememberConversationProvider(config, req.headers, route.providerName);
+    if (!shadowRoute && !memoryRoute && !options.shadowCallIntercepted && !options.memoryModelPhase && !options.compactionRoutingOverride && !options.internalDecisionCall && (preserveShadowModel || !isShadowSourceModel(parsed.modelId, _sci?.sourceModels))) rememberConversationProvider(shadowConversation, route.providerName);
     // A copy, since final normalization rewrites the route in place.
     if (options.comboChildRoute) Object.assign(options.comboChildRoute, { route: { ...route }, identity: comboToolLoopRouteIdentity(route) });
     // Selection-free hard-lock preflight grants no hop. Enforce the actual ranked destination
@@ -1277,7 +1286,7 @@ export async function prepareResponsesRequest(
     if (fallback?.to && (fallback.pinned || !slugsEquivalent(fallback.to, route.modelId))) {
       try {
         route = captureInboundRoutePolicy(routeSelector(fallback.to));
-        refreshConversationProvider(config, req.headers, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
+        refreshConversationProvider(shadowConversation, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
         leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
         credentialDomainWasRewritten = true;
         logCtx.routeDecision = route.routeDecision;
@@ -1523,7 +1532,7 @@ export async function prepareResponsesRequest(
           if (fallback?.to && (fallback.pinned || !slugsEquivalent(fallback.to, route.modelId))) {
             try {
               route = captureInboundRoutePolicy(routeSelector(fallback.to));
-              refreshConversationProvider(config, req.headers, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
+              refreshConversationProvider(shadowConversation, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
               leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
               credentialDomainWasRewritten = true;
               logCtx.routeDecision = route.routeDecision;

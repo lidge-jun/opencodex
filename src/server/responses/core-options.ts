@@ -177,6 +177,8 @@ export interface HandleResponsesOptions {
    * holder with no principal preserves keyless replay; never populate it from client data.
    */
   replayPrincipal?: Readonly<{ clientPrincipalId: string | undefined }>;
+  /** Local shadow history scope captured before WS or combo headers change. Grants no replay or data-plane authority. */
+  shadowFollowLocalScope?: string;
   /**
    * Internal connection-owned replay scope minted by the /v1/responses WebSocket upgrade for an
    * unidentified loopback caller (src/responses/state/connection-scope.ts). Memory-only, bound to
