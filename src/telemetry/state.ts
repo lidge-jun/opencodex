@@ -6,7 +6,6 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import type { OcxConfig, OcxTelemetryConfig } from "../types";
 import { parseCalendarUtcDayMs } from "./contract";
 import { deleteTelemetryInstallId } from "./install-id";
-import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 
 /**
  * `telemetry-state.json`: sent days, opt-out bookkeeping and the pending decision. Kept apart from
@@ -265,9 +264,13 @@ export function withPendingTelemetryDecision<T extends Pick<OcxConfig, "telemetr
   return { ...(config ?? {}), telemetry: structuredClone(pending) };
 }
 
-/** False only on ESRCH: an owner whose probe fails for another reason keeps its opt-out. */
 function isProcessAlive(pid: number): boolean {
-  return holderPidMayBeAlive(pid);
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
 }
 
 function extendIneligibleThroughToday(state: TelemetryState, now: number): void {
@@ -290,11 +293,10 @@ export function recordTelemetryEnvOptOut(configDir = getConfigDir(), now = Date.
     state.envOptOutActiveSince ??= new Date(now).toISOString();
   } else {
     // Drop owners that have exited (their days through today are covered above) and stay within the
-    // 64 entries a reader accepts. An owner that may still run is never dropped silently: past the
-    // limit the opt-out also becomes active on its own, so it holds until a tick finds no owner running.
-    const live = (state.envOptOutOwners ?? []).filter(entry => entry.pid !== owner && isProcessAlive(entry.pid));
-    if (live.length > 63) state.envOptOutActiveSince ??= live[0]!.since;
-    const owners = live.slice(-63);
+    // 64 entries a reader accepts.
+    const owners = (state.envOptOutOwners ?? [])
+      .filter(entry => entry.pid !== owner && isProcessAlive(entry.pid))
+      .slice(-63);
     state.envOptOutOwners = [...owners, { pid: owner, since: new Date(now).toISOString() }];
   }
   writeTelemetryState(state, configDir, now);

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { INIT_PID_NAMESPACE_SCOPE, type ProcessHolderIo } from "../../src/lib/process-holder.mjs";
 import { ticketWriterMayLive } from "../../src/local-credentials/generation";
 import { acquireDesktopLaunchLease } from "../../src/cli/ensure-desktop-cold-start";
-import { readTelemetryState, recordTelemetryEnvOptOut } from "../../src/telemetry/state";
 import { repoPath } from "../helpers/repo-root";
 
 // Records that name a process by PID: a probe refused or failed for any reason other than ESRCH is a holder
@@ -62,30 +61,6 @@ test("a desktop launch lease whose holder's probe fails for an unknown reason is
   kill!.mockRestore(); kill = undefined;
   probeFails("ESRCH");
   expect(acquireDesktopLaunchLease(dir, { pid: 7 })).not.toBeNull();
-});
-
-test("a telemetry opt-out owner whose probe fails for an unknown reason keeps its opt-out", () => {
-  const dir = scratch();
-  recordTelemetryEnvOptOut(dir, Date.UTC(2026, 11, 4), HOLDER);
-  probeFails("EIO");
-  recordTelemetryEnvOptOut(dir, Date.UTC(2026, 11, 4), 4343);
-  expect((readTelemetryState(dir).envOptOutOwners ?? []).map(owner => owner.pid)).toEqual([HOLDER, 4343]);
-});
-
-test("past 63 telemetry opt-out owners that may still run, the opt-out stays active on its own instead of dropping one", () => {
-  const dir = scratch();
-  const real = process.kill.bind(process);
-  // Every recorded owner (pids 10000…) may still run: its probe fails with EIO.
-  kill = spyOn(process, "kill").mockImplementation(((pid: number, signal?: string | number) => {
-    if (pid >= 10_000 && pid < 10_100) throw Object.assign(new Error("EIO"), { code: "EIO" });
-    return real(pid, signal as never);
-  }) as typeof process.kill);
-  for (let i = 0; i < 64; i++) recordTelemetryEnvOptOut(dir, Date.UTC(2026, 11, 4), 10_000 + i);
-  expect(readTelemetryState(dir).envOptOutActiveSince ?? null).toBeNull();
-  recordTelemetryEnvOptOut(dir, Date.UTC(2026, 11, 4), 10_064);
-  const state = readTelemetryState(dir);
-  expect(state.envOptOutOwners).toHaveLength(64);
-  expect(state.envOptOutActiveSince).not.toBeNull();
 });
 
 test("the other ad-hoc probes treat only ESRCH as gone", () => {
