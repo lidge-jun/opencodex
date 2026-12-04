@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  INIT_PID_NAMESPACE_SCOPE, holderPidMayBeAlive, observeRecordedHolder, provableOwnerScope, samePidSpace, selfHolderIdentity,
+  INIT_PID_NAMESPACE_SCOPE, UNPROVABLE_OWNER_SCOPE, holderPidMayBeAlive, observeRecordedHolder, provableOwnerScope, samePidSpace, selfHolderIdentity,
   type ProcessHolderIo,
 } from "../../src/lib/process-holder.mjs";
 import { isProcessAlive } from "../../src/lib/process-control";
@@ -89,22 +89,28 @@ test("an owner stamps its own creation identity and scope, matching the startup 
   expect(samePidSpace(HERE, HERE)).toBe(true);
 });
 
-test("a scope no reader could recognise is never stamped, so the record keeps the ESRCH rule", () => {
+test("a scope no reader could recognise is never stamped; the record gets the unprovable marker instead", () => {
   const unverifiable = { host: "u".repeat(32), network: "n".repeat(32) };
   expect(provableOwnerScope(unverifiable, "linux")).toBeUndefined();
   expect(provableOwnerScope({ host: "u".repeat(32) }, "darwin")).toEqual({ host: "u".repeat(32) });
   expect(provableOwnerScope(HERE, "linux")).toBe(HERE);
-  expect(selfHolderIdentity({ platform: "linux", ownScope: unverifiable, readProcFile: () => undefined })).toEqual({});
+  expect(selfHolderIdentity({ platform: "linux", ownScope: unverifiable, readProcFile: () => undefined })).toEqual({ ownerScope: UNPROVABLE_OWNER_SCOPE });
+  // A container's own PID namespace without a readable boot cannot match even its writer.
+  const bootless = { host: "h".repeat(32), container: "c".repeat(32), pidNamespace: "p".repeat(32) };
+  expect(samePidSpace(bootless, bootless)).toBe(false);
+  expect(provableOwnerScope(bootless, "linux")).toBeUndefined();
+  expect(selfHolderIdentity({ platform: "linux", ownScope: bootless, readProcFile: () => undefined })).toEqual({ ownerScope: UNPROVABLE_OWNER_SCOPE });
 });
 
-test("two Linux processes that cannot read their own boot, network or PID namespace stamp no scope at all", () => {
-  // Each falls back to its own random host digest; stamping it would make the record one no later
-  // process could ever match, so a crashed owner's lock would stay forever.
+test("an owner that cannot prove its PID space keeps its hold: ESRCH seen elsewhere never releases it", () => {
+  // Each falls back to its own random host digest. Neither is stamped as a scope; both records carry the
+  // marker, which no reader matches, so an ESRCH that may come from another PID namespace releases nothing.
   const first = { host: "1".repeat(32) }, second = { host: "2".repeat(32) };
   expect(samePidSpace(first, second)).toBe(false);
   expect(provableOwnerScope(first, "linux")).toBeUndefined();
-  expect(selfHolderIdentity({ platform: "linux", ownScope: first, readProcFile: () => undefined })).toEqual({});
-  expect(selfHolderIdentity({ platform: "linux", ownScope: second, readProcFile: () => `${BOOT_A}\n` })).toEqual({});
-  // Without a scope the record stays on the ESRCH rule: an owner that is gone releases it.
-  expect(observeRecordedHolder({ pid: 4242 }, linux({}, fails("ESRCH")))).toBe("gone");
+  const record = { pid: 4242, ...selfHolderIdentity({ platform: "linux", ownScope: first, readProcFile: () => undefined }) };
+  expect(record.ownerScope).toEqual(UNPROVABLE_OWNER_SCOPE);
+  expect(observeRecordedHolder(record, { ...linux({}, fails("ESRCH")), ownScope: second })).toBe("unknown");
+  expect(observeRecordedHolder(record, linux({}, fails("ESRCH")))).toBe("unknown");
+  expect(observeRecordedHolder(record, linux({}, fails("EPERM")))).toBe("alive");
 });

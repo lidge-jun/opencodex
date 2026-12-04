@@ -20,8 +20,12 @@ test("a fill lock records its owner's identity within the 256-byte reader limit,
   expect(Buffer.byteLength(text)).toBeLessThanOrEqual(256);
   expect(text.split("\n")[0]).toBe(`${process.pid}.0123456789abcdef`);
   expect(parseFillLock(text, NOW)?.identity).toEqual({ startTime: `linux:${BOOT}:700`, ownerScope: { host: HERE.host, boot: HERE.boot, pidNamespace: HERE.pidNamespace } });
-  // An unprovable scope writes the older form.
-  expect(fillLockRecord("1.ab", io(() => true, { ownScope: { host: "x".repeat(32), network: "n".repeat(32) } }))).toBe("1.ab\n");
+  // An owner whose PID space cannot be proven writes a marker this reader never releases, not the older form.
+  const unprovable = fillLockRecord("1.ab", io(() => true, { ownScope: { host: "x".repeat(32), network: "n".repeat(32) } }));
+  expect(unprovable).toBe('1.ab\n{"u":1}\n');
+  const held = parseFillLock(unprovable, NOW - 5 * HOUR)!;
+  expect(held.identity).toBeNull();
+  expect(fillLockHolderKeeps(held, NOW, io(fails("ESRCH")))).toBe(true);
 });
 
 test("an identified holder keeps the lock past an hour while it lives or cannot be signalled", () => {

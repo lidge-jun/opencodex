@@ -125,18 +125,17 @@ function writeRecord(path: string, record: DesktopRestartLockRecord): void {
 
 export type DesktopRestartLockAcquisition =
   | { acquired: true; record: DesktopRestartLockRecord }
-  | { acquired: false; heldBy: number };
+  | { acquired: false; heldBy: number; reason?: "identity_unavailable" };
 
 /**
- * A record naming `pid` with that process's own identity and scope. A scoped record without a readable
- * creation identity never names a process by its number (`namesSelf`) and is released only by ESRCH in
- * its own PID space. Only where the scope itself is not provable is the record written in the older form.
+ * A record naming `pid` with that process's own creation identity and scope, or null when either cannot
+ * be established. A process the lock cannot identify could never prove it holds the lock (`namesSelf`),
+ * so it is never written as an owner; the older PID-only form is never written.
  */
-function recordFor(pid: number, now: number, io: DesktopRestartLockIo): DesktopRestartLockRecord {
+function recordFor(pid: number, now: number, io: DesktopRestartLockIo): DesktopRestartLockRecord | null {
   const startTime = startIdentityOf(pid, io.holder);
   const scope = provableOwnerScope(io.holder?.ownScope ?? ownerScope(), io.holder?.platform ?? process.platform);
-  if (!scope) return { ownerPid: pid, createdAtMs: now };
-  return { ownerPid: pid, createdAtMs: now, ...(startTime ? { startTime } : {}), ownerScope: scope };
+  return startTime && scope ? { ownerPid: pid, createdAtMs: now, startTime, ownerScope: scope } : null;
 }
 
 /**
@@ -145,8 +144,8 @@ function recordFor(pid: number, now: number, io: DesktopRestartLockIo): DesktopR
  * it may come from another PID namespace sharing this home.
  */
 function namesSelf(record: DesktopRestartLockRecord, self: number, io: DesktopRestartLockIo): boolean {
-  if (record.ownerPid !== self) return false;
-  if (record.ownerScope === undefined) return true;
+  // An older record carries no identity, so its number alone never names this process; it is bounded by age.
+  if (record.ownerPid !== self || record.ownerScope === undefined) return false;
   if (!samePidSpace(record.ownerScope, io.holder?.ownScope ?? ownerScope())) return false;
   return record.startTime !== undefined && record.startTime === startIdentityOf(self, io.holder);
 }
@@ -172,6 +171,9 @@ export function acquireDesktopRestartLock(
   const path = io.lockPath ?? defaultLockPath();
   const now = io.now ?? Date.now;
   const self = io.pid ?? process.pid;
+  // Without its own identity this process could neither release nor hand on a lock it took.
+  const record = recordFor(self, now(), io);
+  if (!record) return { acquired: false, heldBy: 0, reason: "identity_unavailable" };
 
   const existing = readRecord(path);
   if (existing) {
@@ -188,7 +190,6 @@ export function acquireDesktopRestartLock(
     }
   }
 
-  const record = recordFor(self, now(), io);
   if (tryCreateExclusive(path, record)) return { acquired: true, record };
 
   const winner = readRecord(path);
@@ -235,7 +236,7 @@ export function transferDesktopRestartLock(
   const record = recordFor(toPid, now(), io);
   // A helper the lock cannot identify could never prove it holds the lock, and a later process given
   // its number must not inherit it: refuse, and the helper stays a no-op (handoff.ts).
-  if (record.ownerScope !== undefined && record.startTime === undefined) return false;
+  if (!record) return false;
   try {
     writeRecord(path, record);
     return true;

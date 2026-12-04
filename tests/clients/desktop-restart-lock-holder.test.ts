@@ -79,9 +79,19 @@ test("a helper whose identity cannot be read is never handed the lock, and a sco
   expect(acquireDesktopRestartLock(agedScopedOnly)).toEqual({ acquired: false, heldBy: HOLDER });
 });
 
-test("a Linux holder that cannot read its own PID namespace writes the older form, released by ESRCH", () => {
+test("a process that cannot prove its own identity takes no lock at all, and never writes the older form", () => {
   const io = setup();
   const blind = { ...io, holder: { ...io.holder!, ownScope: { host: "u".repeat(32) } } };
-  expect(acquireDesktopRestartLock(blind)).toMatchObject({ acquired: true });
-  expect(read(blind)).toEqual({ ownerPid: SELF, createdAtMs: NOW });
+  expect(acquireDesktopRestartLock(blind)).toEqual({ acquired: false, heldBy: 0, reason: "identity_unavailable" });
+  expect(() => readFileSync(io.lockPath!)).toThrow();
+  const noStart = { ...io, holder: { ...io.holder!, readProcFile: () => undefined } };
+  expect(acquireDesktopRestartLock(noStart)).toEqual({ acquired: false, heldBy: 0, reason: "identity_unavailable" });
+});
+
+test("an older record naming this PID is not taken as reentrant; its age bound still releases it", () => {
+  const recent = setup({ ownerPid: SELF, createdAtMs: NOW - 1_000 }, () => true);
+  expect(acquireDesktopRestartLock(recent)).toEqual({ acquired: false, heldBy: SELF });
+  const aged = setup({ ownerPid: SELF, createdAtMs: NOW - 3_600_000 }, () => true);
+  expect(acquireDesktopRestartLock(aged)).toMatchObject({ acquired: true });
+  expect(read(aged)).toMatchObject({ ownerPid: SELF, startTime: `linux:${BOOT}:300`, ownerScope: HERE });
 });

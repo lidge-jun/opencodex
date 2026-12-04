@@ -19,6 +19,7 @@ export interface RecordedHolder {
 export type HolderObservation = "alive" | "gone" | "unknown";
 
 export declare const INIT_PID_NAMESPACE_SCOPE: string;
+export declare const UNPROVABLE_OWNER_SCOPE: Readonly<{ unprovable: true }>;
 export declare function rootOverlayUpperdirFromMountinfo(mountinfo: string): string | undefined;
 export declare function computeOwnerScope(): RuntimeOwnerScope;
 export declare function ownerScope(): RuntimeOwnerScope;
@@ -26,7 +27,7 @@ export declare function samePidSpace(recorded: unknown, own: RuntimeOwnerScope):
 export declare function provableOwnerScope(own?: RuntimeOwnerScope, platform?: NodeJS.Platform): RuntimeOwnerScope | undefined;
 export declare function startIdentityOf(pid: number, io?: ProcessHolderIo): string | undefined;
 export declare function selfStartIdentity(io?: ProcessHolderIo): string | undefined;
-export declare function selfHolderIdentity(io?: ProcessHolderIo): { startTime?: string; ownerScope?: RuntimeOwnerScope };
+export declare function selfHolderIdentity(io?: ProcessHolderIo): { startTime?: string; ownerScope: RuntimeOwnerScope | Readonly<{ unprovable: true }> };
 export declare function startIdentityDiffers(pid: number, recordedStart: unknown, io?: ProcessHolderIo): boolean;
 export declare function observeRecordedHolder(holder: RecordedHolder, io?: ProcessHolderIo): HolderObservation;
 export declare function holderPidMayBeAlive(pid: number, io?: Pick<ProcessHolderIo, "kill">): boolean;

@@ -158,27 +158,34 @@ export function selfStartIdentity(io = {}) {
 }
 
 /**
- * `own` when a later reader can recognise it as its own PID space, else undefined. Elsewhere than Linux the
- * host scope always qualifies. On Linux only a scope with a PID namespace does: the per-process
- * "unverifiable" fallback (no readable boot, network or container evidence) and a scope without a readable
- * PID namespace match no reader, so a record stamped with one could never be released by anyone.
+ * The scope an owner stamps when its own PID space cannot be proven. It matches no reader, so a record
+ * carrying it is never released by ESRCH or a differing identity: it is held until its owner removes it,
+ * or until someone removes the file by hand. It is distinct from an absent scope, which only records
+ * written before owner identities existed have.
+ */
+export const UNPROVABLE_OWNER_SCOPE = Object.freeze({ unprovable: true });
+
+/**
+ * `own` when a later reader can recognise it as its own PID space, else undefined. The scope must match
+ * itself under {@link samePidSpace}, and on Linux it must carry a PID namespace: the per-process
+ * "unverifiable" fallback (no readable boot, network or container evidence), a scope without a readable PID
+ * namespace, and a non-initial PID namespace without a readable boot match no reader.
  */
 export function provableOwnerScope(own = ownerScope(), platform = process.platform) {
-  if (platform !== "linux") return own;
-  return own.pidNamespace === undefined ? undefined : own;
+  if (platform === "linux" && own.pidNamespace === undefined) return undefined;
+  return samePidSpace(own, own) ? own : undefined;
 }
 
 /**
  * The fields an owner stamps into its record so a later reader can tell its PID's next holder apart:
  * its scope when provable, with its creation identity when readable. A scoped record without a creation
- * identity is released only by ESRCH in its own PID space. Empty when the scope is not provable, which
- * leaves the record on the ESRCH-only rule: in an environment that cannot read its own PID namespace no
- * local evidence can tell PID spaces apart, and a scope nobody can match would make every crashed owner's
- * record permanent.
+ * identity is released only by ESRCH in its own PID space. When the scope is not provable the record gets
+ * {@link UNPROVABLE_OWNER_SCOPE}: no local evidence can then tell PID spaces apart, so the hold is kept
+ * rather than released on an ESRCH that may come from another PID namespace sharing the home.
  */
 export function selfHolderIdentity(io = {}) {
   const scope = provableOwnerScope(io.ownScope ?? ownerScope(), io.platform ?? process.platform);
-  if (!scope) return {};
+  if (!scope) return { ownerScope: UNPROVABLE_OWNER_SCOPE };
   const startTime = selfStartIdentity(io);
   return { ...(startTime ? { startTime } : {}), ownerScope: scope };
 }

@@ -293,16 +293,18 @@ const STALE_LOCK_MS = 60 * 60 * 1000;
 /**
  * The owner identity line: the creation identity and the parts of the owner scope a PID-space comparison
  * reads, kept compact because a reader rejects a lock file over 256 bytes. Older readers read only the
- * first line's "<pid>.<nonce>".
+ * first line's "<pid>.<nonce>". An owner whose PID space cannot be proven writes `{"u":1}`, which this
+ * reader never releases (parseIdentity: null), rather than the older form that age would release.
  */
 function identityLine(holderIo) {
   const { startTime, ownerScope } = selfHolderIdentity(holderIo);
-  if (!ownerScope) return "";
+  const unprovable = '{"u":1}\n';
+  if (typeof ownerScope.host !== "string") return unprovable;
   const line = JSON.stringify({
     ...(startTime ? { s: startTime } : {}), h: ownerScope.host,
     ...(ownerScope.boot ? { b: ownerScope.boot } : {}), ...(ownerScope.pidNamespace ? { p: ownerScope.pidNamespace } : {}),
   });
-  return line.length <= 200 ? line + "\n" : "";
+  return line.length <= 200 ? line + "\n" : unprovable;
 }
 
 /** undefined: an older lock without the line; null: a line that cannot be read, which never releases. */

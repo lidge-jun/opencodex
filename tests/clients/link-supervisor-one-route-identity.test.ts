@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createLinkSupervisor } from "../../src/link/supervisor";
 import type { SshChild, SshRunner } from "../../src/link/ssh-runner";
 import type { LinkStore } from "../../src/link/store";
-import { INIT_PID_NAMESPACE_SCOPE } from "../../src/lib/process-holder.mjs";
+import { INIT_PID_NAMESPACE_SCOPE, UNPROVABLE_OWNER_SCOPE } from "../../src/lib/process-holder.mjs";
 
 const HERE = { host: "h".repeat(32), boot: "b".repeat(32), network: "n".repeat(32), pidNamespace: INIT_PID_NAMESPACE_SCOPE };
 const BOOT_A = "0a1b2c3d-1111-4222-8333-444455556666";
@@ -31,7 +31,8 @@ function runner() {
 }
 
 function start(pidfile: Record<string, unknown>, startTime: (pid: number) => number | null,
-  startIdentity: (pid: number) => string | undefined = () => undefined, processAlive?: (pid: number) => boolean | null) {
+  startIdentity: (pid: number) => string | undefined = () => undefined, processAlive?: (pid: number) => boolean | null,
+  ownerScope: Record<string, unknown> = HERE) {
   const fake = runner();
   const signalled: number[] = [];
   const written: Array<Record<string, unknown>> = [];
@@ -44,7 +45,7 @@ function start(pidfile: Record<string, unknown>, startTime: (pid: number) => num
     readProcessArgv: () => ["ssh", "-N"],
     readProcessStartTime: startTime,
     readProcessStartIdentity: startIdentity,
-    ownerScope: HERE,
+    ownerScope: ownerScope as never,
     ...(processAlive ? { processAlive } : {}),
     killProcess: pid => { signalled.push(pid); },
   });
@@ -127,4 +128,21 @@ test("a spawn whose child identity cannot be read still records its scope, so th
   expect(written).toMatchObject({ linkId: LINK.id, pid: 700, startTime: 4321, ownerScope: HERE });
   expect(written.startIdentity).toBeUndefined();
   await stop(run);
+});
+
+test("a supervisor that cannot prove its PID space writes the unprovable marker, which another supervisor never drops", async () => {
+  const blind = { host: "u".repeat(32) };
+  const run = start({ version: 1, linkId: "lnk_other", pid: 1, argv: [] }, pid => (pid >= 700 ? 4321 : null),
+    pid => (pid >= 700 ? `linux:${BOOT_A}:4321` : undefined), undefined, blind);
+  const written = run.written.at(-1)!;
+  expect(written).toMatchObject({ linkId: LINK.id, pid: 700, ownerScope: UNPROVABLE_OWNER_SCOPE });
+  expect(written.startIdentity).toBeUndefined();
+  await stop(run);
+  // Read back by any supervisor, the record's PID being unused there releases nothing.
+  for (const reader of [HERE, blind]) {
+    const later = start(scoped({ ownerScope: { ...UNPROVABLE_OWNER_SCOPE } }), () => null, () => undefined, () => false, reader);
+    expect(later.signalled).toEqual([]);
+    expect(later.removed).toEqual([]);
+    await stop(later);
+  }
 });

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import type { RuntimeOwnerScope } from "../config/process-state";
-import { ownerScope as currentOwnerScope, provableOwnerScope, samePidSpace, startIdentityOf } from "../lib/process-holder.mjs";
+import { ownerScope as currentOwnerScope, provableOwnerScope, samePidSpace, startIdentityOf, UNPROVABLE_OWNER_SCOPE } from "../lib/process-holder.mjs";
 import { linkDir, linkKnownHostsPath, linkStorePath } from "./paths";
 import { buildTunnelArgv } from "./ssh-argv";
 import { nextLinkConnectionGeneration } from "./relay-auth";
@@ -265,8 +265,14 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   const spawnIdentity = (pid: number): Pick<Pidfile, "startTime" | "startIdentity" | "ownerScope"> => {
     const startTime = readProcessStartTime(pid);
     const startIdentity = readProcessStartIdentity(pid);
+    // Every new pidfile carries a scope. Where this PID space cannot be proven it is the unprovable marker,
+    // which no reader matches: such a pidfile is never signalled or dropped by another process, only removed
+    // by its own supervisor or by hand.
     const scope = provableOwnerScope(ownScope, platform);
-    return { ...(startTime === null ? {} : { startTime }), ...(scope ? { ownerScope: scope, ...(startIdentity ? { startIdentity } : {}) } : {}) };
+    return {
+      ...(startTime === null ? {} : { startTime }),
+      ...(scope ? { ownerScope: scope, ...(startIdentity ? { startIdentity } : {}) } : { ownerScope: { ...UNPROVABLE_OWNER_SCOPE } }),
+    };
   };
   const killProcess = deps.killProcess ?? defaultKillProcess;
   const processAlive = deps.processAlive ?? defaultProcessAlive;
