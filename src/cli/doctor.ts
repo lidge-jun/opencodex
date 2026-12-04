@@ -1758,6 +1758,9 @@ export async function runDoctor(args: string[] = []): Promise<void> {
 
   // Adjacent to the section above because both read Codex's config.toml, and an operator
   // debugging "Codex config" wants the pinned model checked in the same place.
+  // Observed once, before the first section that would recommend `ocx start`, so no line recommends a refused start.
+  const startupRefusal = live || doctorConfig.runtimeRole === "client" ? null : (await (await import("./startup-refusal-status"))
+    .observeStandingStartupRefusal(() => ({ port: doctorConfig.port, hostname: doctorConfig.hostname })))?.message ?? null;
   console.log("\nCodex default model exposure");
   const defaultModelExposure = await collectDefaultModelExposure({ live });
   if (defaultModelExposure.status === "not_exposed") {
@@ -1767,7 +1770,9 @@ export async function runDoctor(args: string[] = []): Promise<void> {
     // Not `!!`: nothing is known to be wrong. The one thing this must never do is report an
     // unread set as a broken pin.
     console.log(`  --     ${defaultModelExposure.detail}`);
-    console.log(`         Action: ${defaultModelExposure.action}`);
+    console.log(`         Action: ${startupRefusal
+      ? "Run 'ocx sync' to write the Codex catalog, then re-run 'ocx doctor'; starting the proxy is refused (see Hints)"
+      : defaultModelExposure.action}`);
   } else {
     console.log(`  ok     ${defaultModelExposure.detail}`);
   }
@@ -1871,8 +1876,7 @@ export async function runDoctor(args: string[] = []): Promise<void> {
       port: doctorConfig.port,
       hostname: doctorConfig.hostname,
     }),
-    startupRefusal: live || doctorConfig.runtimeRole === "client" ? null : (await (await import("./startup-refusal-status"))
-      .observeStandingStartupRefusal(() => ({ port: doctorConfig.port, hostname: doctorConfig.hostname })))?.message,
+    startupRefusal,
   });
   if (proxyDown) hints.push(proxyDown);
   for (const row of providerApiKeys) {
