@@ -1,7 +1,27 @@
 import type { ServiceChildOwnershipDecision } from "../service/service-child-ownership";
-import { removePidIfValueIs } from "../config/process-state";
+import { getPidPath, getRuntimePortPath, removePidIfValueIs } from "../config/process-state";
 import { observeProxyLiveness, START_OWNERSHIP_LIVENESS, type LiveProxy, type ProxyLivenessUnknownReason } from "../server/proxy-liveness";
 import { hasLiveStartupJournalOwner, markCrossHomeSibling, reconcileStartupJournal } from "./cross-home-owner";
+
+const REFUSAL_DETAIL = {
+  "endpoint-unverified": "A listener on the proxy's port did not answer clearly; startup can proceed once it answers as OpenCodex or the port is free.",
+  "pid-probe-failed": "The PID in the runtime record belongs to a process this user cannot inspect.",
+  "pid-identity-unverified": "The PID in the runtime record is running and could not be shown to be another program.",
+  "probe-budget-exhausted": "The ownership checks ran out of time.",
+} satisfies Record<ProxyLivenessUnknownReason, string>;
+
+/**
+ * One line, because the service log is read line by line (src/service/health.ts). A PID that cannot be
+ * shown to be foreign does not change by itself, so those reasons name the files to remove (#9230).
+ */
+export function startupOwnershipRefusal(reason?: ProxyLivenessUnknownReason): string {
+  const refused = "Proxy ownership is unverified; startup refused. PID record and recovery journal were preserved.";
+  if (!reason) return `${refused} Retry when the owner can be verified.`;
+  const recovery = reason === "pid-probe-failed" || reason === "pid-identity-unverified"
+    ? `If no OpenCodex proxy is running for this home, delete ${getRuntimePortPath()} and ${getPidPath()}, then start again.`
+    : "Retry when the owner can be verified.";
+  return `${refused} ${REFUSAL_DETAIL[reason]} ${recovery} (Check: ${reason})`;
+}
 
 /** Called only under the ownership lease; a negative early probe grants no mutation authority. */
 export async function recoverStartJournalAfterOwnerRecheck(
@@ -13,7 +33,7 @@ export async function recoverStartJournalAfterOwnerRecheck(
   owner.live = observation.live;
   if (owner.live) return sibling;
   if (observation.kind !== "absent") {
-    throw new Error("Proxy ownership is unverified; startup refused. PID record and recovery journal were preserved. Retry when the owner can be verified." + (reason ? ` (Check: ${reason})` : ""));
+    throw new Error(startupOwnershipRefusal(reason));
   }
   if (!sibling) sibling = await markCrossHomeSibling();
   if (!sibling && observation.loopbackBindProven && hasLiveStartupJournalOwner()) {

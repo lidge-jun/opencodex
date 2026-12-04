@@ -275,6 +275,40 @@ describe("runResolve", () => {
     }
   });
 
+  test("resolve answers unknown wherever start refuses, even with every endpoint dead (#9230)", async () => {
+    // A stale record naming a PID this user cannot inspect: both endpoints refuse, yet start
+    // refuses on the PID. resolve used to prove only the endpoints and answer absent-proven.
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: async onUnknown => { onUnknown("pid-probe-failed"); return { kind: "unknown", live: null }; },
+      readRuntime: () => ({ port: 10100, hostname: "127.0.0.1" }),
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(errors.join("\n")).toContain("pid-probe-failed");
+    // A proven absence still resolves through the same observation.
+    const absent: string[] = [];
+    expect(await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "absent", live: null }),
+      readRuntime: () => null,
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => absent.push(value) },
+    })).toBe(0);
+    expect((JSON.parse(absent[0]!) as { liveness: { status: string } }).liveness.status).toBe("absent-proven");
+  });
+
   test("absence requires every endpoint dead, not just the configured one", async () => {
     // The runtime record can point at a live port while the configured port refuses;
     // answering from the configured port alone would shadow-start over the record.
@@ -378,9 +412,10 @@ describe("runResolve", () => {
 
   test("the production default probes with the ownership-safe budget", () => {
     // Source oracle: the verdict feeds the shell's launch decision, so it borrows the
-    // start path's START_OWNERSHIP_LIVENESS budget instead of the 750ms single probe.
+    // start path's START_OWNERSHIP_LIVENESS budget instead of the 750ms single probe, and
+    // the start path's own tri-state observation (#9230).
     const src = readFileSync(repoPath("src", "cli", "resolve.ts"), "utf8");
-    expect(src).toContain("findLiveProxy(START_OWNERSHIP_LIVENESS)");
+    expect(src).toContain("observeProxyLiveness(START_OWNERSHIP_LIVENESS, onUnknown)");
   });
 
   test("the default output is two human lines, never JSON", async () => {

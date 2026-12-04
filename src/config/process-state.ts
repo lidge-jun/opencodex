@@ -69,12 +69,17 @@ export function hasPublishedOwnershipRecords(): boolean {
  * Elsewhere the PID space is the whole machine and the host name suffices. Linux evidence that
  * cannot be read yields a per-process value that matches no other lifetime, so the self-record
  * proof fails closed.
+ *
+ * `pidNamespace` is the PID namespace, which neither of the others identifies: a host-network container
+ * shares the host's network namespace but numbers its own processes. It decides whether a recorded PID
+ * can be compared with the process holding that number here ({@link sameRuntimePidSpace}).
  */
 export interface RuntimeOwnerScope {
   host: string;
   boot?: string;
   network?: string;
   container?: string;
+  pidNamespace?: string;
 }
 
 let cachedRuntimeOwnerScope: RuntimeOwnerScope | undefined;
@@ -87,6 +92,13 @@ export function runtimeOwnerScope(): RuntimeOwnerScope {
 function scopeDigest(...parts: string[]): string {
   return createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 32);
 }
+
+/**
+ * The initial PID namespace, which the kernel numbers with the fixed inode PROC_PID_INIT_INO
+ * (0xEFFFFFFC) on every boot and machine, so equal values across boots both mean "the host itself".
+ * Every other namespace inode is allocated dynamically and repeats across boots and machines.
+ */
+export const INIT_PID_NAMESPACE_SCOPE = scopeDigest("pid", "pid:[4026531836]");
 
 /**
  * The `upperdir` of the overlay mounted at `/` when it names a randomly identified writable layer
@@ -116,6 +128,7 @@ function computeRuntimeOwnerScope(): RuntimeOwnerScope {
   if (process.platform !== "linux") return { host: scopeDigest(process.platform, hostname()) };
   const boot = readOptional(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
   const network = readOptional(() => readlinkSync("/proc/self/ns/net"));
+  const pidNamespace = readOptional(() => readlinkSync("/proc/self/ns/pid"));
   const container = readOptional(() => rootOverlayUpperdirFromMountinfo(readFileSync("/proc/self/mountinfo", "utf8")) ?? "");
   const scope: RuntimeOwnerScope = { host: scopeDigest("linux", hostname()) };
   if (boot && /^[0-9a-f-]{36}$/.test(boot) && network && /^net:\[\d+\]$/.test(network)) {
@@ -124,6 +137,7 @@ function computeRuntimeOwnerScope(): RuntimeOwnerScope {
   }
   if (container) scope.container = scopeDigest("container", container);
   if (!scope.network && !scope.container) return { host: scopeDigest("unverifiable", randomUUID()) };
+  if (pidNamespace && /^pid:\[\d+\]$/.test(pidNamespace)) scope.pidNamespace = scopeDigest("pid", pidNamespace);
   return scope;
 }
 
@@ -140,6 +154,30 @@ export function sameRuntimeOwnerScope(recorded: unknown, own: RuntimeOwnerScope)
   }
   return (own.network !== undefined && record.network === own.network && own.boot !== undefined && record.boot === own.boot)
     || (own.container !== undefined && record.container === own.container);
+}
+
+/**
+ * Whether a recorded owner scope proves the record's PID was issued in the PID space this process
+ * inspects, so evidence about the process now at that number speaks about the recorded owner (#9230).
+ *
+ * Elsewhere the PID space is the whole machine, and the host suffices. On Linux the PID namespace must
+ * match, and within the same boot unless it is the initial namespace: other namespace inodes repeat
+ * across boots and machines, while within one boot an equal inode is either the same namespace or one
+ * that replaced a namespace already gone, together with every process in it. A network namespace or
+ * container layer alone is not enough: a host-network container shares the host's network namespace,
+ * and a RollingUpdate's old pod is PID 1 in its own PID namespace just like this one (#8552). Records
+ * written before the field existed, and absent, malformed or partial scopes, are "no".
+ */
+export function sameRuntimePidSpace(recorded: unknown, own: RuntimeOwnerScope): boolean {
+  if (!recorded || typeof recorded !== "object" || Array.isArray(recorded)) return false;
+  const record = recorded as Record<string, unknown>;
+  if (typeof record.host !== "string" || record.host !== own.host) return false;
+  if (own.network === undefined && own.container === undefined) {
+    return record.boot === undefined && record.network === undefined && record.container === undefined
+      && record.pidNamespace === undefined;
+  }
+  if (own.pidNamespace === undefined || record.pidNamespace !== own.pidNamespace) return false;
+  return own.pidNamespace === INIT_PID_NAMESPACE_SCOPE || (own.boot !== undefined && record.boot === own.boot);
 }
 
 export function writePid(pid: number): void {
