@@ -290,10 +290,11 @@ export function recordTelemetryEnvOptOut(configDir = getConfigDir(), now = Date.
     state.envOptOutActiveSince ??= new Date(now).toISOString();
   } else {
     // Drop owners that have exited (their days through today are covered above) and stay within the
-    // 64 entries a reader accepts.
-    const owners = (state.envOptOutOwners ?? [])
-      .filter(entry => entry.pid !== owner && isProcessAlive(entry.pid))
-      .slice(-63);
+    // 64 entries a reader accepts. An owner that may still run is never dropped silently: past the
+    // limit the opt-out also becomes active on its own, so it holds until a tick finds no owner running.
+    const live = (state.envOptOutOwners ?? []).filter(entry => entry.pid !== owner && isProcessAlive(entry.pid));
+    if (live.length > 63) state.envOptOutActiveSince ??= live[0]!.since;
+    const owners = live.slice(-63);
     state.envOptOutOwners = [...owners, { pid: owner, since: new Date(now).toISOString() }];
   }
   writeTelemetryState(state, configDir, now);

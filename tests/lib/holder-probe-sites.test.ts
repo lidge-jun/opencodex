@@ -45,6 +45,7 @@ test("a credential ticket that records its writer's identity no longer blocks on
   expect(ticketWriterMayLive({ id: "t", pid: HOLDER, startTime: `linux:${BOOT}:900`, ownerScope: { ...HERE, pidNamespace: "p".repeat(32) } }, io(fails("ESRCH")))).toBe(true);
   expect(ticketWriterMayLive({ id: "t", pid: HOLDER }, io(fails("ESRCH")))).toBe(false);
   expect(ticketWriterMayLive({ id: "t", pid: HOLDER }, io(fails("EPERM")))).toBe(true);
+  expect(ticketWriterMayLive({ id: "t", pid: 4_000_000_000 }, io(fails("ESRCH")))).toBe(true);
 });
 
 test("the claim that refuses a runtime start reads tickets through that rule, and new tickets record their writer", () => {
@@ -69,6 +70,22 @@ test("a telemetry opt-out owner whose probe fails for an unknown reason keeps it
   probeFails("EIO");
   recordTelemetryEnvOptOut(dir, Date.UTC(2026, 11, 4), 4343);
   expect((readTelemetryState(dir).envOptOutOwners ?? []).map(owner => owner.pid)).toEqual([HOLDER, 4343]);
+});
+
+test("past 63 telemetry opt-out owners that may still run, the opt-out stays active on its own instead of dropping one", () => {
+  const dir = scratch();
+  const real = process.kill.bind(process);
+  // Every recorded owner (pids 10000…) may still run: its probe fails with EIO.
+  kill = spyOn(process, "kill").mockImplementation(((pid: number, signal?: string | number) => {
+    if (pid >= 10_000 && pid < 10_100) throw Object.assign(new Error("EIO"), { code: "EIO" });
+    return real(pid, signal as never);
+  }) as typeof process.kill);
+  for (let i = 0; i < 64; i++) recordTelemetryEnvOptOut(dir, Date.UTC(2026, 11, 4), 10_000 + i);
+  expect(readTelemetryState(dir).envOptOutActiveSince ?? null).toBeNull();
+  recordTelemetryEnvOptOut(dir, Date.UTC(2026, 11, 4), 10_064);
+  const state = readTelemetryState(dir);
+  expect(state.envOptOutOwners).toHaveLength(64);
+  expect(state.envOptOutActiveSince).not.toBeNull();
 });
 
 test("the other ad-hoc probes treat only ESRCH as gone", () => {

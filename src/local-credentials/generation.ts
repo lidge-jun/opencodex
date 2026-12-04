@@ -64,6 +64,9 @@ export function processAlive(pid: number): boolean {
  * older ticket keeps the ESRCH rule.
  */
 export function ticketWriterMayLive(ticket: Ticket, io?: ProcessHolderIo): boolean {
+  // A PID no process can hold names nothing to wait for, but a ticket carrying one is not ours to drop:
+  // it was never written by this code, so it keeps the start refused as before.
+  if (ticket.pid > 0x7fffffff) return true;
   if (ticket.ownerScope === undefined) return holderPidMayBeAlive(ticket.pid, io);
   return observeRecordedHolder(ticket, io) !== "gone";
 }
