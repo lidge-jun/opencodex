@@ -23,7 +23,7 @@ export declare function rootOverlayUpperdirFromMountinfo(mountinfo: string): str
 export declare function computeOwnerScope(): RuntimeOwnerScope;
 export declare function ownerScope(): RuntimeOwnerScope;
 export declare function samePidSpace(recorded: unknown, own: RuntimeOwnerScope): boolean;
-export declare function provableOwnerScope(own?: RuntimeOwnerScope): RuntimeOwnerScope | undefined;
+export declare function provableOwnerScope(own?: RuntimeOwnerScope, platform?: NodeJS.Platform): RuntimeOwnerScope | undefined;
 export declare function startIdentityOf(pid: number, io?: ProcessHolderIo): string | undefined;
 export declare function selfStartIdentity(io?: ProcessHolderIo): string | undefined;
 export declare function selfHolderIdentity(io?: ProcessHolderIo): { startTime?: string; ownerScope?: RuntimeOwnerScope };

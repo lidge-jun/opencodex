@@ -91,8 +91,20 @@ test("an owner stamps its own creation identity and scope, matching the startup 
 
 test("a scope no reader could recognise is never stamped, so the record keeps the ESRCH rule", () => {
   const unverifiable = { host: "u".repeat(32), network: "n".repeat(32) };
-  expect(provableOwnerScope(unverifiable)).toBeUndefined();
-  expect(provableOwnerScope({ host: "u".repeat(32) })).toEqual({ host: "u".repeat(32) });
-  expect(provableOwnerScope(HERE)).toBe(HERE);
+  expect(provableOwnerScope(unverifiable, "linux")).toBeUndefined();
+  expect(provableOwnerScope({ host: "u".repeat(32) }, "darwin")).toEqual({ host: "u".repeat(32) });
+  expect(provableOwnerScope(HERE, "linux")).toBe(HERE);
   expect(selfHolderIdentity({ platform: "linux", ownScope: unverifiable, readProcFile: () => undefined })).toEqual({});
+});
+
+test("two Linux processes that cannot read their own boot, network or PID namespace stamp no scope at all", () => {
+  // Each falls back to its own random host digest; stamping it would make the record one no later
+  // process could ever match, so a crashed owner's lock would stay forever.
+  const first = { host: "1".repeat(32) }, second = { host: "2".repeat(32) };
+  expect(samePidSpace(first, second)).toBe(false);
+  expect(provableOwnerScope(first, "linux")).toBeUndefined();
+  expect(selfHolderIdentity({ platform: "linux", ownScope: first, readProcFile: () => undefined })).toEqual({});
+  expect(selfHolderIdentity({ platform: "linux", ownScope: second, readProcFile: () => `${BOOT_A}\n` })).toEqual({});
+  // Without a scope the record stays on the ESRCH rule: an owner that is gone releases it.
+  expect(observeRecordedHolder({ pid: 4242 }, linux({}, fails("ESRCH")))).toBe("gone");
 });

@@ -265,8 +265,8 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   const spawnIdentity = (pid: number): Pick<Pidfile, "startTime" | "startIdentity" | "ownerScope"> => {
     const startTime = readProcessStartTime(pid);
     const startIdentity = readProcessStartIdentity(pid);
-    const scope = provableOwnerScope(ownScope);
-    return { ...(startTime === null ? {} : { startTime }), ...(startIdentity && scope ? { startIdentity, ownerScope: scope } : {}) };
+    const scope = provableOwnerScope(ownScope, platform);
+    return { ...(startTime === null ? {} : { startTime }), ...(scope ? { ownerScope: scope, ...(startIdentity ? { startIdentity } : {}) } : {}) };
   };
   const killProcess = deps.killProcess ?? defaultKillProcess;
   const processAlive = deps.processAlive ?? defaultProcessAlive;
@@ -419,6 +419,9 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
    */
   const processIdentity = (ref: ProcessRef): "same" | "gone" | "different" | "unreadable" => {
     if (ref.ownerScope !== undefined && !samePidSpace(ref.ownerScope, ownScope)) return "unreadable";
+    // A scoped pidfile without a creation identity is never matched by pid, argv or ticks: only ESRCH
+    // in its own PID space releases it, and nothing is signalled.
+    if (ref.ownerScope !== undefined && ref.startIdentity === undefined) return processAlive(ref.pid) === false ? "gone" : "unreadable";
     const actualArgv = readProcessArgv(ref.pid);
     if (ref.startIdentity !== undefined) {
       const actualStart = readProcessStartIdentity(ref.pid);
@@ -501,9 +504,12 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     return processAlive(watched.pid) === false;
   };
 
-  const sameFile = (file: Pidfile, seen: OrphanWatch["file"]): boolean =>
-    file.pid === seen.pid && sameArgv(file.argv, seen.argv) && file.startTime === seen.startTime
-    && file.startIdentity === seen.startIdentity;
+  /** Pid, argv and every recorded identity field, owner scope included: any difference is another process. */
+  const sameProcess = (left: ProcessRef, right: ProcessRef): boolean =>
+    left.pid === right.pid && sameArgv(left.argv, right.argv) && left.startTime === right.startTime
+    && left.startIdentity === right.startIdentity && JSON.stringify(left.ownerScope ?? null) === JSON.stringify(right.ownerScope ?? null);
+
+  const sameFile = (file: Pidfile, seen: OrphanWatch["file"]): boolean => sameProcess(file, seen);
 
   /** A watch belongs to one record instance; it never acts for a removed, replaced or one-route link. */
   const watchCurrent = (linkId: string, watch: OrphanWatch): boolean => {
@@ -523,8 +529,9 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // the watched processes; the link stays blocked until every one of them is gone.
         for (const watched of watch.processes) delete watched.signal;
         watch.file = fileIdentity(file);
-        // Identity is pid, argv and start time together: a replacement that reuses an old pid is a new process.
-        if (!watch.processes.some(watched => watched.pid === file.pid && sameArgv(watched.argv, file.argv) && watched.startTime === file.startTime)) {
+        // Identity is pid, argv, start time, creation identity and scope together: a replacement that
+        // reuses an old pid is a new process.
+        if (!watch.processes.some(watched => sameProcess(watched, file))) {
           watch.processes.push(refOf(file));
         }
       }

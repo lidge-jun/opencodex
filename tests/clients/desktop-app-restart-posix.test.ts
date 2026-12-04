@@ -311,8 +311,10 @@ describe.skipIf(process.platform === "win32")("darwin signals stay inside the su
 
 describe("the restart singleton lock", () => {
   const alive = new Set<number>([1001, 1002, 2001]);
+  // Synthetic owners need a creation identity: the lock names a process by its identity, never by its number.
+  const holder = { platform: "darwin" as const, ownScope: { host: "f".repeat(32) }, readDarwinStart: (p: number) => `darwin:${1_700_000_000 + p}:0` };
   const io = (lockPath: string, pid: number) => ({
-    lockPath, pid, isAlive: (p: number) => alive.has(p), now: () => 1_000_000,
+    lockPath, pid, isAlive: (p: number) => alive.has(p), now: () => 1_000_000, holder,
   });
 
   test("a second caller is refused rather than queued", () => {

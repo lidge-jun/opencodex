@@ -128,14 +128,15 @@ export type DesktopRestartLockAcquisition =
   | { acquired: false; heldBy: number };
 
 /**
- * A record naming `pid` with that process's own identity and scope. When either cannot be read the
- * record is written in the older form (PID and age only), never as a scoped record that a bare PID
- * could later match.
+ * A record naming `pid` with that process's own identity and scope. A scoped record without a readable
+ * creation identity never names a process by its number (`namesSelf`) and is released only by ESRCH in
+ * its own PID space. Only where the scope itself is not provable is the record written in the older form.
  */
 function recordFor(pid: number, now: number, io: DesktopRestartLockIo): DesktopRestartLockRecord {
   const startTime = startIdentityOf(pid, io.holder);
-  const scope = provableOwnerScope(io.holder?.ownScope ?? ownerScope());
-  return startTime && scope ? { ownerPid: pid, createdAtMs: now, startTime, ownerScope: scope } : { ownerPid: pid, createdAtMs: now };
+  const scope = provableOwnerScope(io.holder?.ownScope ?? ownerScope(), io.holder?.platform ?? process.platform);
+  if (!scope) return { ownerPid: pid, createdAtMs: now };
+  return { ownerPid: pid, createdAtMs: now, ...(startTime ? { startTime } : {}), ownerScope: scope };
 }
 
 /**
@@ -231,8 +232,12 @@ export function transferDesktopRestartLock(
   const self = io.pid ?? process.pid;
   const existing = readRecord(path);
   if (!existing || !namesSelf(existing, self, io)) return false;
+  const record = recordFor(toPid, now(), io);
+  // A helper the lock cannot identify could never prove it holds the lock, and a later process given
+  // its number must not inherit it: refuse, and the helper stays a no-op (handoff.ts).
+  if (record.ownerScope !== undefined && record.startTime === undefined) return false;
   try {
-    writeRecord(path, recordFor(toPid, now(), io));
+    writeRecord(path, record);
     return true;
   } catch {
     return false;

@@ -66,12 +66,22 @@ test("acquire and transfer record the holder's own identity", () => {
   expect(() => readFileSync(io.lockPath!)).toThrow();
 });
 
-test("a holder whose identity cannot be read gets an older-form record, never a scoped PID-only one", () => {
+test("a helper whose identity cannot be read is never handed the lock, and a scoped record never names a process by number", () => {
   const io = setup();
   expect(acquireDesktopRestartLock(io)).toMatchObject({ acquired: true });
-  expect(transferDesktopRestartLock(7777, io)).toBe(true);
-  expect(read(io)).toEqual({ ownerPid: 7777, createdAtMs: NOW });
+  expect(transferDesktopRestartLock(7777, io)).toBe(false);
+  expect(read(io)).toMatchObject({ ownerPid: SELF, startTime: `linux:${BOOT}:300`, ownerScope: HERE });
   // A scoped record without a creation identity never names a process by its number alone.
   const scopedOnly = setup({ ownerPid: SELF, createdAtMs: NOW - 1_000, ownerScope: HERE }, () => true);
   expect(acquireDesktopRestartLock(scopedOnly)).toEqual({ acquired: false, heldBy: SELF });
+  // Nor is it evicted by age while that PID lives: only ESRCH in its own PID space releases it.
+  const agedScopedOnly = setup({ ownerPid: HOLDER, createdAtMs: NOW - 3_600_000, ownerScope: HERE });
+  expect(acquireDesktopRestartLock(agedScopedOnly)).toEqual({ acquired: false, heldBy: HOLDER });
+});
+
+test("a Linux holder that cannot read its own PID namespace writes the older form, released by ESRCH", () => {
+  const io = setup();
+  const blind = { ...io, holder: { ...io.holder!, ownScope: { host: "u".repeat(32) } } };
+  expect(acquireDesktopRestartLock(blind)).toMatchObject({ acquired: true });
+  expect(read(blind)).toEqual({ ownerPid: SELF, createdAtMs: NOW });
 });

@@ -158,23 +158,26 @@ export function selfStartIdentity(io = {}) {
 }
 
 /**
- * `own` when a later reader can recognise it as its own PID space, else undefined. A Linux scope without
- * a PID namespace (unreadable procfs, or the per-process "unverifiable" fallback) matches no reader, so a
- * record stamped with it could never be released; such a record is written without a scope instead and
- * keeps the ESRCH-only rule.
+ * `own` when a later reader can recognise it as its own PID space, else undefined. Elsewhere than Linux the
+ * host scope always qualifies. On Linux only a scope with a PID namespace does: the per-process
+ * "unverifiable" fallback (no readable boot, network or container evidence) and a scope without a readable
+ * PID namespace match no reader, so a record stamped with one could never be released by anyone.
  */
-export function provableOwnerScope(own = ownerScope()) {
-  if (own.network === undefined && own.container === undefined) return own;
+export function provableOwnerScope(own = ownerScope(), platform = process.platform) {
+  if (platform !== "linux") return own;
   return own.pidNamespace === undefined ? undefined : own;
 }
 
 /**
  * The fields an owner stamps into its record so a later reader can tell its PID's next holder apart:
- * its scope when provable, with its creation identity when readable. Empty when the scope is not
- * provable, which leaves the record on the ESRCH-only rule.
+ * its scope when provable, with its creation identity when readable. A scoped record without a creation
+ * identity is released only by ESRCH in its own PID space. Empty when the scope is not provable, which
+ * leaves the record on the ESRCH-only rule: in an environment that cannot read its own PID namespace no
+ * local evidence can tell PID spaces apart, and a scope nobody can match would make every crashed owner's
+ * record permanent.
  */
 export function selfHolderIdentity(io = {}) {
-  const scope = provableOwnerScope(io.ownScope ?? ownerScope());
+  const scope = provableOwnerScope(io.ownScope ?? ownerScope(), io.platform ?? process.platform);
   if (!scope) return {};
   const startTime = selfStartIdentity(io);
   return { ...(startTime ? { startTime } : {}), ownerScope: scope };

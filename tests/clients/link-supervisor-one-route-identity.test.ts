@@ -31,7 +31,7 @@ function runner() {
 }
 
 function start(pidfile: Record<string, unknown>, startTime: (pid: number) => number | null,
-  startIdentity: (pid: number) => string | undefined = () => undefined) {
+  startIdentity: (pid: number) => string | undefined = () => undefined, processAlive?: (pid: number) => boolean | null) {
   const fake = runner();
   const signalled: number[] = [];
   const written: Array<Record<string, unknown>> = [];
@@ -45,6 +45,7 @@ function start(pidfile: Record<string, unknown>, startTime: (pid: number) => num
     readProcessStartTime: startTime,
     readProcessStartIdentity: startIdentity,
     ownerScope: HERE,
+    ...(processAlive ? { processAlive } : {}),
     killProcess: pid => { signalled.push(pid); },
   });
   supervisor.start();
@@ -103,5 +104,27 @@ test("the recorded process, identified by boot-qualified identity in its own PID
   const run = start(scoped({ startIdentity: `linux:${BOOT_A}:500`, ownerScope: HERE }), () => 500,
     pid => (pid === 99 ? `linux:${BOOT_A}:500` : undefined));
   expect(run.signalled).toEqual([99]);
+  await stop(run);
+});
+
+test("a scoped pidfile without a creation identity is never matched by pid, argv and tick: kept while its pid lives", async () => {
+  const run = start(scoped({ ownerScope: HERE }), () => 500, () => `linux:${BOOT_A}:500`, () => true);
+  expect(run.signalled).toEqual([]);
+  expect(run.removed).toEqual([]);
+  await stop(run);
+});
+
+test("a scoped pidfile without a creation identity is dropped once its pid is gone in its own PID space", async () => {
+  const run = start(scoped({ ownerScope: HERE }), () => null, () => undefined, () => false);
+  expect(run.signalled).toEqual([]);
+  expect(run.removed).toHaveLength(1);
+  await stop(run);
+});
+
+test("a spawn whose child identity cannot be read still records its scope, so the pidfile never falls back to tick matching", async () => {
+  const run = start({ version: 1, linkId: "lnk_other", pid: 1, argv: [] }, pid => (pid >= 700 ? 4321 : null));
+  const written = run.written.at(-1)!;
+  expect(written).toMatchObject({ linkId: LINK.id, pid: 700, startTime: 4321, ownerScope: HERE });
+  expect(written.startIdentity).toBeUndefined();
   await stop(run);
 });
