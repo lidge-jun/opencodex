@@ -14,6 +14,8 @@
   "link-route-supervisor-replacement-identity.test.ts": "clients",
   "owner-lock-holder.test.ts": "service",
   "update-marker-holder.test.ts": "update",
+  "prompt-lock-owner-holder.test.ts": "codex-integration",
+  "client-link-tunnel-owner-holder.test.ts": "clients",
   "link-child-binary-cache-fill-holder.test.ts": "clients",
   "lab-ledger-lock-holder.test.ts": "lab",
   "journal-owner-holder.test.ts": "codex-integration",
