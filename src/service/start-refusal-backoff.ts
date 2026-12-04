@@ -26,13 +26,15 @@ export const SERVICE_REFUSAL_BACKOFF = {
 } as const;
 
 /**
- * Every startup ownership refusal (src/cli/start-owner-fence.ts, src/cli/client-start-fence.ts) starts with
- * this text; the service health report reads the same line from the log (src/service/health.ts).
+ * Start refusals that only a person or a changed condition clears: every ownership refusal (the start
+ * fences in src/cli/start-owner-fence.ts and src/cli/client-start-fence.ts, read by the service health
+ * report too, src/service/health.ts) and every client-state refusal (clientStartupRefusalMessage in
+ * src/client/state.ts: an interrupted disconnect, an unsafe rotation, invalid or mismatched state).
  */
-const OWNERSHIP_REFUSAL = /^Proxy ownership is unverified; (?:client )?startup refused/;
+const PACED_REFUSAL = /^(?:Proxy ownership is unverified; (?:client )?startup refused|client startup refused: )/;
 
-export function isStartupOwnershipRefusal(error: unknown): error is Error {
-  return error instanceof Error && OWNERSHIP_REFUSAL.test(error.message);
+export function isPacedStartRefusal(error: unknown): error is Error {
+  return error instanceof Error && PACED_REFUSAL.test(error.message);
 }
 
 interface RefusalState { count: number; lastAt: number }
@@ -67,14 +69,17 @@ export function serviceRefusalDelayMs(previous: RefusalState | null, now: number
 }
 
 /**
- * Wait before a refused service start exits. The count is kept beside the service log; an unreadable or
- * unwritable count waits as for a first refusal, so pacing never stops a start from being re-checked.
+ * Wait before a refused service start exits. The count is kept beside the service log. A count that cannot
+ * be written waits the longest step: without a record the next start could not slow down, and the loop
+ * this exists to stop would return.
  */
 export async function waitBeforeServiceRefusalExit(io: ServiceRefusalBackoffIo = {}): Promise<number> {
   const path = io.path ?? serviceRefusalStatePath();
   const now = (io.now ?? Date.now)();
-  const { delayMs, next } = serviceRefusalDelayMs(readState(path), now);
-  try { atomicWriteFile(path, `${JSON.stringify(next)}\n`); } catch { /* paced as a first refusal next time */ }
+  const paced = serviceRefusalDelayMs(readState(path), now);
+  const { next } = paced;
+  let delayMs = paced.delayMs;
+  try { atomicWriteFile(path, `${JSON.stringify(next)}\n`); } catch { delayMs = SERVICE_REFUSAL_BACKOFF.maxMs; }
   (io.log ?? (line => console.error(line)))(
     `Service start refused; waiting ${Math.round(delayMs / 1000)}s before exiting so the service manager retries at that pace (attempt ${next.count}).`,
   );

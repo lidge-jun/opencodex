@@ -99,6 +99,12 @@ function desiredStateRefusal(desired: Extract<HomeIntegrationResult, { ok: false
     : `Codex desired state was not saved (${desired.reason}).`;
 }
 
+/** A service manager restarts a refused start within seconds; as a service, pace it (src/service/start-refusal-backoff.ts). */
+async function paceServiceStartRefusal(deps: CliDispatchDeps): Promise<void> {
+  if (!process.env.OCX_SERVICE) return;
+  await (deps.waitBeforeServiceRefusalExit ?? (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit)();
+}
+
 const commandRunners: Record<string, CommandRunner> = {
   init: async () => {
     const { runInit } = await import("./init");
@@ -112,18 +118,15 @@ const commandRunners: Record<string, CommandRunner> = {
     await reconcileClientJournalBeforeLifecycle(clientState);
     if (clientState.kind === "invalid" || clientState.kind === "mismatched") {
       console.error(`Client state is ${clientState.kind}: ${clientState.reason}`);
+      await paceServiceStartRefusal(deps);
       return 1;
     }
     try {
       await deps.handleStart();
     } catch (error) {
-      const pacing = await import("../service/start-refusal-backoff");
-      if (!pacing.isStartupOwnershipRefusal(error)) throw error;
+      if (!(await import("../service/start-refusal-backoff")).isPacedStartRefusal(error)) throw error;
       console.error(`❌ ${error.message}`);
-      // A service manager restarts a failed start within seconds; pace it (src/service/start-refusal-backoff.ts).
-      if (process.env.OCX_SERVICE) {
-        await (deps.waitBeforeServiceRefusalExit ?? pacing.waitBeforeServiceRefusalExit)();
-      }
+      await paceServiceStartRefusal(deps);
       return 1;
     }
     return Number(process.exitCode ?? 0);
