@@ -121,7 +121,7 @@ import {
 import { applyConfiguredHeadersLast, fetchOllamaShowEnrichment, ollamaShowEnrichable } from "../../providers/ollama-show";
 import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { createAdmissionGate, ResourceAdmissionError, type AdmissionMetrics } from "../../lib/admission";
-import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, shouldExposeRoutedModel } from "./parsing";
+import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, isOpenAiResponsesCatalogModel, shouldExposeRoutedModel } from "./parsing";
 import type { CatalogModel } from "./parsing";
 import { disabledNativeSlugs, hasComboTargets, hasNativeOpenAiCapabilityMetadata, NATIVE_GPT56_MAX_INPUT_TOKENS, nativeContextLimits, nativeOpenAiCapabilityDisplayName, nativeDefaultReasoningEffort, nativeInputModalities, nativeOpenAiAutoCompactTokenLimit, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, nativeOpenAiMaxOutputTokens, nativeOpenAiSlugs, nativeParallelToolCalls, nativeReasoningEfforts } from "./metadata";
 import { deriveComboCatalogModel, normalizedOpenAiApiSignature, openAiApiCollisionWarnings, replaceLastComboCatalogOmissions, warnUncataloguedComboOnce } from "./aggregation";
@@ -274,7 +274,10 @@ async function fetchProviderModelsUncached(
     ...(prov.models ?? []),
     ...(prov.retainModels ?? []),
   ])];
-  const configured: CatalogModel[] = configuredIds.map(id => applyProviderConfigHints(
+  // Keep the canonical API's registry fallback separate from rows actually observed on this key.
+  const apiRegistryIds = captured.policy.trustedOpenAiApi.models;
+  const fallbackIds = apiRegistryIds ? configuredIds.filter(id => apiRegistryIds.includes(id)) : configuredIds;
+  const configured: CatalogModel[] = fallbackIds.map(id => applyProviderConfigHints(
     name, prov, { id, provider: name }, contextCap, metadataModelIdCaseFold,
     captured.effectiveAlias, metadataConfigDir, false,
   ));
@@ -1006,7 +1009,7 @@ async function fetchProviderModelsUncached(
         `[opencodex] Provider model discovery for "${name}" skipped ${skippedInvalidRows} invalid of ${extracted.rawCount} rows (modelDiscovery.skipInvalidRows) [status=${res.status}, urlClass=${urlClass}].`,
       );
     }
-    const items = extracted.items;
+    const items = apiRegistryIds ? extracted.items.filter(item => isOpenAiResponsesCatalogModel(item.id)) : extracted.items;
     // Ollama Cloud enrichment: /v1/models carries no per-model context or capability metadata,
     // so a newly announced id would otherwise publish generic defaults. /api/show fills that
     // per model, fail-soft, bounded, and cached with this gather's result. Explicit configured
