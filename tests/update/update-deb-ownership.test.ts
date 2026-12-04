@@ -41,6 +41,8 @@ test("anything ambiguous or unproven is not a Debian install", () => {
   no({ "/usr/bin/ocx": owned("open-codex: /usr/bin/ocx\n") }, { platform: "darwin" });
   no({ "/usr/bin/ocx": owned("open-codex: /usr/bin/ocx\n") }, { exists: () => false });
   no({ "/usr/bin/ocx": null });
+  // Exit 2 is a failed query, not an unowned path: the other path's owner alone does not count.
+  no({ "/usr/bin/ocx": { status: 2, stdout: "" }, "/usr/lib/OpenCodex/ocx": owned("open-codex: /usr/lib/OpenCodex/ocx\n") }, { realpath: () => "/usr/lib/OpenCodex/ocx" });
   no({}, { query: () => { throw new Error("timeout"); } });
   expect(debPackageOwning("relative/ocx", io({ "relative/ocx": owned("open-codex: relative/ocx\n") }).io)).toBeNull();
 });
@@ -70,4 +72,6 @@ test("a Home reads a Child CLI at /usr/bin/ocx with an unknown installer as the 
   expect(debChildUpdateHint("2.100.14")).toContain("sudo apt install ./OpenCodex-2.100.14-linux-amd64.deb");
   // A Home stores at most 256 characters of a hint; the command must survive whole for any version.
   expect(debChildUpdateHint("2.100.14-preview.123").length).toBeLessThanOrEqual(256);
+  const longest = `${"9".repeat(60)}.0.0-${"a".repeat(62)}`;
+  expect(debChildUpdateHint(longest).slice(0, 256)).toContain(`sudo apt install ./OpenCodex-${longest}-linux-amd64.deb`);
 });

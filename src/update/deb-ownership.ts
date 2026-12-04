@@ -35,7 +35,9 @@ function ownerOf(path: string, query: NonNullable<DebOwnershipIo["query"]>): str
   let result: { status: number | null; stdout: string } | null;
   try { result = query(["-S", "--", path]); } catch { return "ambiguous"; }
   if (!result) return "ambiguous";
-  if (result.status !== 0) return null;
+  // dpkg-query exits 1 for a path no package owns; any other failure is not an answer.
+  if (result.status === 1) return null;
+  if (result.status !== 0) return "ambiguous";
   const owners = new Set<string>();
   for (const raw of result.stdout.split("\n")) {
     const line = raw.trim();
@@ -91,5 +93,5 @@ export function debUpdateHint(pkg: string, arch: string = process.arch): string 
 export function debChildUpdateHint(version: string): string {
   const asset = debReleaseAsset(version);
   // Command first: a Home keeps at most 256 characters of a job hint (src/link/child-ops-engine.ts).
-  return `On the Child, download ${asset} from the OpenCodex release page and run: sudo apt install ./${asset} (root; the desktop app's Debian package owns ${DEB_CLI_PATH}; x86-64 only)`;
+  return `On the Child, run sudo apt install ./${asset} with that file from the OpenCodex release page (root; the desktop app's Debian package owns ${DEB_CLI_PATH}; x86-64 only)`;
 }
