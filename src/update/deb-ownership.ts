@@ -43,11 +43,11 @@ function ownerOf(path: string, query: NonNullable<DebOwnershipIo["query"]>): str
     const line = raw.trim();
     if (!line) continue;
     if (line.startsWith("diversion by ")) return "ambiguous";
-    const match = OWNER_LINE.exec(line);
+    const match = line.match(OWNER_LINE);
     if (!match || match[2] !== path) continue;
     const packages = match[1]!.split(", ");
     if (packages.length !== 1) return "ambiguous";
-    const name = PACKAGE.exec(packages[0]!)?.[1];
+    const name = packages[0]!.match(PACKAGE)?.[1];
     if (!name) return "ambiguous";
     owners.add(name);
   }

@@ -172,6 +172,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { guardedStopWindowsChecked } from \"./guarded-runtime-ops\";"
   ],
   "src/update/job.ts": [
+    "import { debPackageOwning, debUpdateHint } from \"./deb-ownership\";",
     "import { guardedRun, guardedSpawnSync, materializeMutationData } from \"./mutation-guard.mjs\";",
     "import { probeSpawn, probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { existsSync, mkdirSync, readFileSync } from \"node:fs\";",
@@ -263,6 +264,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { dirname } from "node:path";',
     // Signal-zero liveness of an earlier recorded supervisor.
     'import { probeProcessAlive } from "./mutation-guard.mjs";',
+    // Read-only: the installer supervisor's creation identity, and judging an earlier one by it.
+    'import { observeRecordedHolder, startIdentityOf } from "../lib/process-holder.mjs";',
     // Refuses the real home under test.
     'import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";',
   ],
@@ -282,6 +285,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { fileURLToPath } from "node:url";',
     // Read-only construction of the supervisor entry path.
     'import { dirname, join } from "node:path";',
+    // Read-only: the installer's creation identity, recorded beside its PID in the marker.
+    'import { startIdentityOf } from "../lib/process-holder.mjs";',
   ],
   // Admission mutex and home checks precede update mutation.
   "src/update/sync-update-mutex.mjs": [
@@ -295,6 +300,12 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { serviceStateFilesFor } from "../service/install-state-contract.mjs";',
     // Pre-mutation test-home assertion and read-only test detection.
     'import { assertNotRealHomeUnderTest, isTestHomeGuardArmed } from "./test-home-guard.mjs";',
+    // Read-only: judges a recorded worker or installer by its creation identity before any signal-zero answer.
+    'import { observeRecordedHolder } from "../lib/process-holder.mjs";',
+  ],
+  // Read-only Debian package ownership: a fixed /usr/bin/dpkg-query, no shell; it names a command and installs nothing.
+  "src/update/deb-ownership.ts": [
+    'import { spawnSync } from "node:child_process";',
   ],
   // Pre-mutation admission mutex and read-only inspection re-export.
   "src/update/sync-update-mutex.ts": ['export * from "./sync-update-mutex.mjs";'],
@@ -332,7 +343,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { currentVersion, defaultUpdateTag, detectInstall, detectInstallOwnership, miseUpdateCommand, type Channel, type Installer } from \"./index\";",
     "import { isSourceBuildVersion, readVersionCache, REFRESH_INTERVAL_MS, writeFreshVersionCache } from \"./notify\";",
     "import { latestVersionAsync } from \"./async-check\";",
-    "import { managedReleaseDirectory } from \"./managed-release\";"
+    "import { managedReleaseDirectory } from \"./managed-release\";",
+    "import { debPackageOwning } from \"./deb-ownership\";"
   ],
   "src/update/registry-integrity.mjs": [],
   "src/update/restart-ownership.ts": [
@@ -409,6 +421,8 @@ const baseDeferredImports: readonly string[] = [
   "src/update/index.ts:runUpdateWithSession:{ serviceReinstallArgs } = await import(\"../service\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedReclaimListenPort: reclaimListenPort } = await import(\"./guarded-port-reclaim\")",
   "src/update/index.ts:runUpdateWithSession:{ isServiceViable } = await import(\"../service\")",
+  // Read-only: names the Debian package update command for a standalone install that dpkg owns.
+  "src/update/index.ts:runUpdateWithSession:deb = await import(\"./deb-ownership\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedStartWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/job-update-tray.ts:defaultWorkerTrayHandoff:{ getWindowsTrayStatus, guardedStartWindowsTray, guardedStopWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/job.ts:restartAfterUpdate:{ serviceReinstallArgs } = await import(\"../service\")"
