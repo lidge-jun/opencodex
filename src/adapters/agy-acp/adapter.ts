@@ -536,8 +536,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         deferredPromptOutcome = { kind: "done", stopReason: terminal.stopReason, usage };
         return; // The captured call settles after this batch of frames.
       }
-      if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
       if (!terminal.stopReason && quotaBanner.finishAsQuotaExhausted()) return finish(quotaExhausted());
+      if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
       finish({ type: "done", ...(usage ? { usage } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}) });
     }
 
@@ -556,8 +556,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         deferredPromptOutcome = undefined;
         if (!deferred) return;
         if (deferred.kind === "cancelled") return fail("agy_acp_cancelled");
-        if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
         if (!deferred.stopReason && quotaBanner.finishAsQuotaExhausted()) return finish(quotaExhausted());
+        if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
         finish({ type: "done", ...(deferred.usage ? { usage: deferred.usage } : {}), ...(deferred.stopReason ? { stopReason: deferred.stopReason } : {}) });
       });
     }

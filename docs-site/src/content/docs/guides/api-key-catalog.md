@@ -980,8 +980,10 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
   Because each ACP turn opens a fresh CLI session, `agy` stores per-turn conversation databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
-  `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex never modifies
-  CLI-owned data; reclaim disk space directly with `agy conversations clean --older-than 7d --dry-run` (or prefix
+  `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex does not
+  automatically prune the CLI's per-turn conversation databases; preview candidates with
+  `agy conversations clean --older-than 7d --dry-run`, then review the list and rerun
+  `agy conversations clean --older-than 7d` without `--dry-run` and confirm to delete them (prefix
   `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` for a named account).
 
 ## A6API credit quota
