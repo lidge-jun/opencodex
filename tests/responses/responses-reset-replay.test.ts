@@ -595,6 +595,27 @@ describe("selfContainedResponsesBody", () => {
       })).toBe(true);
     }
   });
+
+  test("accepts nameless client tool declarations and still refuses hosted shell", () => {
+    for (const type of ["local_shell", "computer_use", "computer_use_preview"]) {
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        tools: [...clientTurn.tools, { type }],
+      })).toBe(true);
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        input: [...clientTurn.input, { type: "additional_tools", tools: [{ type }] }],
+      })).toBe(true);
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        tools: [...clientTurn.tools, { type }],
+      }, { namelessClientTools: false })).toBe(false);
+    }
+    expect(selfContainedResponsesBody({
+      ...clientTurn,
+      tools: [...clientTurn.tools, { type: "shell" }],
+    })).toBe(false);
+  });
 });
 
 describe("selfContainedChatBody", () => {

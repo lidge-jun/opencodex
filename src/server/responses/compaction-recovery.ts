@@ -79,7 +79,7 @@ function portableBody(body: Record<string, unknown>): boolean {
   // ciphertext it cannot read (#9185).
   if (body.input.some(item => record(item) && (item.type === "agent_message" || item.type === "configuration_update"))) return false;
   const input = body.input.filter(item => !record(item) || item.type !== "compaction_trigger");
-  return selfContainedResponsesBody({ ...body, store: false, input });
+  return selfContainedResponsesBody({ ...body, store: false, input }, { namelessClientTools: false });
 }
 
 function routed(route: RouteResult, kind: "compaction-v1" | "compaction-v2"): boolean {
