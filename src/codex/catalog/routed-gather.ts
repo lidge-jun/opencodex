@@ -935,9 +935,22 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
     console.warn(`[opencodex] replacing conflicting live OpenAI API metadata for ${trusted.provider}/${trusted.id} with trusted registry metadata`);
   }
 
+  // The registry is metadata and the fallback when discovery does not return a row.
+  // It is not a membership list: a model the live API returned stays, even when this
+  // build has no curated limits for it. Known ids still take the trusted row above.
+  const trustedIds = new Set(policy.models);
+  const seenLive = new Set<string>();
+  const liveOnly: CatalogModel[] = [];
+  for (const model of models) {
+    if (model.provider !== OPENAI_API_PROVIDER_ID || trustedIds.has(model.id) || seenLive.has(model.id)) continue;
+    seenLive.add(model.id);
+    liveOnly.push(model);
+  }
+
   return [
     ...models.filter(model => model.provider !== OPENAI_API_PROVIDER_ID),
     ...trustedRows,
+    ...liveOnly,
   ];
 }
 
