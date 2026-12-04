@@ -84,6 +84,7 @@ export interface WindowsPartARequest {
 export interface WindowsPartBRequest {
   port: number;
   remainingMs: number;
+  schedulerInstall?: boolean;
   /** The final enumeration; the guarded path wraps it to share the table it read. */
   snapshot?: (timeoutMs: number) => Promise<readonly WindowsStopProcessEntry[] | null>;
 }
@@ -220,7 +221,7 @@ export function windowsStopReason(result: WindowsCheckedStopResult | null | unde
 export function describeWindowsPartA(result: WindowsCheckedStopResult): string {
   switch (result.reason) {
     case "access-denied":
-      return "The Windows service stop was denied for this account; run the stop from an elevated terminal.";
+      return "The Windows service stop was denied for this account (" + result.detail + "). Check the account's access to the named operation.";
     case "unbound-wrapper":
       return "A service wrapper of this home is running but could not be tied to the service; end the wscript.exe/cmd.exe running the opencodex service script, then retry.";
     case "unverified-budget":
@@ -314,8 +315,8 @@ export function windowsServiceStopPort(): number {
 /** Part B with the live dependencies (or the test hook). */
 export async function confirmWindowsServiceStop(request: WindowsPartBRequest): Promise<WindowsStopConfirmResult> {
   if (hooks?.partB) return hooks.partB(request);
-  return confirmWindowsStopFreed(windowsStopConfirmLiveDeps(request.port, request.remainingMs,
-    request.snapshot ? { snapshot: request.snapshot } : {}));
+  return confirmWindowsStopFreed({ ...windowsStopConfirmLiveDeps(request.port, request.remainingMs,
+    request.snapshot ? { snapshot: request.snapshot } : {}), schedulerInstall: request.schedulerInstall });
 }
 
 /** One operator-facing line for a Part B result other than freed. */

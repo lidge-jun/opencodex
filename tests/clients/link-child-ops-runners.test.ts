@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_HINT, POST_UPDATE_SYNC_RETRY_MS, postUpdateSyncHint, runObserveItem, syncSkipHint, runRestartCodexItem, runSyncItem, runUpdateItem,
   UNCERTAIN_RECOVERY_WINDOW_MS } from "../../src/link/child-ops-runners";
+import { debChildUpdateHint } from "../../src/update/deb-ownership";
 import type { ChildOpsEnv, ChildRestart, ChildTrigger, ItemRunner } from "../../src/link/child-ops-types";
 import type { ChildObservation } from "../../src/link/child-observations";
 import type { ObserveOutcome } from "../../src/link/child-observe";
@@ -340,6 +341,8 @@ describe("update runner", () => {
     ["GOAT", plan({ installKind: "goat", updateRoute: "owner-action", updateReason: "goat" }), { state: "owner-action", reason: "goat" }],
     ["launcher-node-missing", plan({ installKind: "npm", updateRoute: "owner-action", updateReason: "launcher-node-missing" }),
       { state: "owner-action", reason: "launcher-node-missing", hint: LAUNCHER_HINT }],
+    ["deb-managed", plan({ installKind: "standalone", updateRoute: "owner-action", updateReason: "deb-managed" }),
+      { state: "owner-action", reason: "deb-managed", hint: debChildUpdateHint("2.100.0") }],
     ["desktop request", plan({ installKind: "desktop-app", updateRoute: "desktop-request", updateReason: "desktop-app-owned" }), { state: "owner-action", reason: "desktop-app" }],
     ["update in flight", plan({ updateInFlight: true }), { state: "busy", reason: "update-in-flight" }],
   ] as const)("%s sends no apply", async (_name, classification, expected) => {

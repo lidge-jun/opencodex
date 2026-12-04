@@ -1,6 +1,6 @@
 import { ToolEnvelopeEchoFilter, stripToolEnvelopeEcho } from "../lib/tool-envelope-echo-filter";
 import { responsesCompletionError } from "../lib/errors";
-import { isTranslatorBudgetExceededError } from "../lib/translator-budget";
+import { isTranslatorBudgetExceededError, type TranslatorBudget } from "../lib/translator-budget";
 import { replaceSseDataPayload, sseDataPayload, type SseBlockRewrite } from "./sse-payload-rewrite";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -52,19 +52,10 @@ type TextState = {
   delivered: string;
   /** Raw upstream text already accepted for this output part, before echo stripping. */
   seen: string;
-  lastDeltaBlock: string;
-  lastDeltaEvent: Record<string, unknown>;
+  textBytes: number;
+  flushTemplate: string;
+  templateBytes: number;
 };
-
-/**
- * xAI's OAuth Responses stream repeats the current answer as each output_text delta, or sends
- * the text so far. A delta that begins with the raw text already seen contributes only its
- * unseen suffix. A delta that does not is a real increment and is kept whole, so a later copy
- * of an earlier sentence still survives once other text has been seen.
- */
-function novelUpstreamDelta(seen: string, delta: string): string {
-  return seen.length > 0 && delta.startsWith(seen) ? delta.slice(seen.length) : delta;
-}
 
 export type GrokUpstreamEnvelopeEchoOptions = {
   /**
@@ -77,21 +68,38 @@ export type GrokUpstreamEnvelopeEchoOptions = {
 
 /** Keep xAI text deltas, done events, terminal snapshots and replay state in agreement. */
 export function createGrokUpstreamEnvelopeEchoBlockRewrite(
+  budget: TranslatorBudget,
   onCompletedResponse?: (response: Record<string, unknown>) => void,
   options?: GrokUpstreamEnvelopeEchoOptions,
 ): SseBlockRewrite {
   const collapseCumulativeDeltas = options?.collapseCumulativeDeltas === true;
   const states = new Map<string, TextState>();
+  const scope = { kind: "retained_collectors" } as const;
+  let retainedBytes = 0;
+  const adjustRetainedBytes = (delta: number) => {
+    if (delta > 0) budget.chargeRetained(delta, scope);
+    if (delta < 0) budget.releaseRetained(-delta, scope);
+    retainedBytes += delta;
+  };
+  const dispose = () => {
+    states.clear();
+    adjustRetainedBytes(-retainedBytes);
+  };
   let errorCompletionSeen = false;
   const key = (output: unknown, content: unknown): string =>
     `${typeof output === "number" ? output : 0}:${typeof content === "number" ? content : 0}`;
   const flush = (state: TextState): string[] => {
     const suffix = state.filter.finish();
+    const template = state.flushTemplate;
+    state.flushTemplate = "";
+    adjustRetainedBytes(-state.templateBytes);
+    state.templateBytes = 0;
     if (!suffix) return [];
     state.delivered += suffix;
-    return [replaceSseDataPayload(state.lastDeltaBlock, JSON.stringify({ ...state.lastDeltaEvent, delta: suffix }))];
+    const event = JSON.parse(sseDataPayload(template)!);
+    return [replaceSseDataPayload(template, JSON.stringify({ ...event, delta: suffix }))];
   };
-  return (block) => {
+  const rewrite: SseBlockRewrite = (block) => {
     const payload = sseDataPayload(block);
     if (payload === null) return [block];
     if (payload === "[DONE]") return [...[...states.values()].flatMap(flush), block];
@@ -103,16 +111,35 @@ export function createGrokUpstreamEnvelopeEchoBlockRewrite(
       const id = key(event.output_index, event.content_index);
       let state = states.get(id);
       if (!state) {
-        state = { filter: new ToolEnvelopeEchoFilter(), delivered: "", seen: "", lastDeltaBlock: "", lastDeltaEvent: event };
+        adjustRetainedBytes(Buffer.byteLength(id));
+        state = { filter: new ToolEnvelopeEchoFilter(), delivered: "", seen: "", textBytes: 0, flushTemplate: "", templateBytes: 0 };
         states.set(id, state);
       }
-      const novel = collapseCumulativeDeltas ? novelUpstreamDelta(state.seen, event.delta) : event.delta;
+      if (state.filter.matched) return [];
+      const snapshot = collapseCumulativeDeltas && event.delta.startsWith(state.seen);
+      const novel = snapshot ? event.delta.slice(state.seen.length) : event.delta;
       if (collapseCumulativeDeltas && novel.length === 0) return [];
-      state.seen += novel;
-      state.lastDeltaBlock = block;
-      state.lastDeltaEvent = event;
+      // Input lives in the filter or delivered text. Only cumulative streams also need a raw cursor.
+      const bytes = Buffer.byteLength(novel) * (collapseCumulativeDeltas ? 2 : 1);
+      adjustRetainedBytes(bytes);
+      state.textBytes += bytes;
       const delta = state.filter.feed(novel);
       state.delivered += delta;
+      if (state.filter.matched) {
+        state.seen = "";
+        const deliveredBytes = Buffer.byteLength(state.delivered);
+        adjustRetainedBytes(deliveredBytes - state.textBytes);
+        state.textBytes = deliveredBytes;
+      } else if (collapseCumulativeDeltas) {
+        // Keep the newest full snapshot directly so its suffix cannot pin older snapshots.
+        state.seen = snapshot ? event.delta : state.seen + novel;
+      }
+      // Only an unfinished line needs the frame again. Its text is already held by the filter.
+      const template = state.filter.hasPendingText ? replaceSseDataPayload(block, JSON.stringify({ ...event, delta: "" })) : "";
+      const templateBytes = Buffer.byteLength(template);
+      adjustRetainedBytes(templateBytes - state.templateBytes);
+      state.flushTemplate = template;
+      state.templateBytes = templateBytes;
       if (!delta) return [];
       return [replaceSseDataPayload(block, JSON.stringify({ ...event, delta }))];
     }
@@ -149,4 +176,5 @@ export function createGrokUpstreamEnvelopeEchoBlockRewrite(
     }
     return [block];
   };
+  return Object.assign(rewrite, { dispose });
 }

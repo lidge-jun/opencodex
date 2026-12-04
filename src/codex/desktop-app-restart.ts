@@ -89,6 +89,7 @@ export type DesktopAppRestartReason =
   | "no_targets"
   | "self_ancestry"
   | "restart_in_flight"
+  | "restart_identity_unavailable"
   | "handoff_started"
   | "relaunch_context_failed"
   | "selection_mutation_busy"
@@ -269,7 +270,9 @@ export function restartCodexDesktopApp(io: DesktopAppRestartIo = {}): DesktopApp
   let lockHeld = false;
   try {
     const acquisition = acquireDesktopRestartLock(io.lock);
-    if (!acquisition.acquired) return skipped("restart_in_flight");
+    if (!acquisition.acquired) {
+      return skipped(acquisition.reason === "identity_unavailable" ? "restart_identity_unavailable" : "restart_in_flight");
+    }
     lockHeld = true;
     const install = adapter.discover(exec);
     if (!install) return skipped("package_discovery_failed");

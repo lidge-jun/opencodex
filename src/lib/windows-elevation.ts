@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import { dlopen, ptr, type Pointer } from "bun:ffi";
 import { isTestHomeGuardArmed } from "./test-home-guard";
+import { decodeWindowsTextBytes } from "./windows-text";
 
 type ElevationSpawn = (
   command: string,
@@ -456,7 +457,11 @@ export function toFreshWindowsSchedulerCreateError(error: unknown, args: string[
     // A non-forced create can exit 1 on a name collision. Require a denial from
     // the child rather than its command line (the XML path can contain arbitrary text).
     const child = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
-    if (schedulerExitStatus(child) === 5
+    const status = schedulerExitStatus(child);
+    // Korean schtasks can write CP949 even in an English session. Match only its complete denial.
+    const koreanDenial = status === 1 && Buffer.isBuffer(child.stderr) && child.stderr.length <= 128
+      && decodeWindowsTextBytes(child.stderr, { locale: "ko-KR" }) === "오류: 액세스가 거부되었습니다.";
+    if (status === 5 || koreanDenial
       || [child.stderr, child.stdout].some(output => output && windowsAccessDeniedText(String(output)))) {
       return new WindowsSchtasksError("create", "access-denied", "Windows denied access to create the Task Scheduler task.", null);
     }

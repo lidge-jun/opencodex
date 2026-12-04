@@ -16,7 +16,7 @@
  * Adding a client: add an entry here, then run `bun run docs:clients`.
  */
 
-export type MatrixProtocol = "responses" | "chat-completions" | "anthropic-messages" | "openai-compatible";
+export type MatrixProtocol = "responses" | "chat-completions" | "anthropic-messages" | "openai-compatible" | "gemini-compatible";
 
 export interface ProtocolField {
   /** Dotted path into the built config; `*` matches any key or array index. */
@@ -253,3 +253,22 @@ export const NATIVE_CLIENT_METADATA: Readonly<Record<string, NativeClientMetadat
 };
 
 
+
+/** Gateway connectors own a separate connect/restore workflow, not an export or managed file integration. */
+export const GATEWAY_CLIENT_METADATA: Readonly<Record<string, NativeClientMetadata>> = {
+  antigravity: {
+    label: "Antigravity (desktop)",
+    protocols: ["openai-compatible"],
+    anchors: [{ file: "src/integrations/gateway-clients/antigravity.ts", text: 'wireProtocol: "openai"' }],
+    test: { file: "tests/clients/gateway-clients.test.ts", title: "connect then disconnect restores a user file byte for byte, and re-connect is idempotent", mentions: ["GATEWAY_CLIENTS.antigravity"] },
+  },
+  agy: {
+    label: "agy (CLI)",
+    protocols: ["gemini-compatible"],
+    anchors: [
+      { file: "src/integrations/gateway-clients/agy.ts", text: "AGY_LLM_GATEWAY_WIRE_PROTOCOL='genai'" },
+      { file: "src/integrations/gateway-clients/agy.ts", text: "$env:AGY_LLM_GATEWAY_WIRE_PROTOCOL = 'genai'" },
+    ],
+    test: { file: "tests/clients/gateway-clients.test.ts", title: "zsh profile created when none exists, then removed with its file on disconnect", mentions: ["GATEWAY_CLIENTS.agy"] },
+  },
+};

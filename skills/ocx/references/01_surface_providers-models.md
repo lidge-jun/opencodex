@@ -756,7 +756,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx models shadow set`
 
-Usage: `ocx models shadow set [model|-] [--enabled <on|off>] [--json]`
+Usage: `ocx models shadow set [model|-] [--enabled <on|off>] [--follow-conversation <provider=model,...|off>] [--json]`
 
 Set the shadow-call model or enabled state.
 
@@ -769,9 +769,11 @@ State-changing: yes. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--enabled` | string | on or off; takes a value. |
+| `--follow-conversation` | string | provider=model pairs, or off; takes a value. |
 | `--json` | boolean | Emit the settings receipt. |
 
-- At least a model or --enabled is required; - clears the model with an empty string. Enabling shadow calls can cause subsequent inference calls.
+- At least a model, --enabled or --follow-conversation is required; - clears the model with an empty string. Enabling shadow calls can cause subsequent inference calls.
+- --follow-conversation sends a helper call to the model mapped to the provider of its conversation's last ordinary turn; unknown conversations keep the fixed model.
 
 ### `ocx models auto-review status`
 

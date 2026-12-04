@@ -4,15 +4,12 @@ import { loadConfig } from "../config";
 import { readRuntimePort } from "../config/process-state";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import { configuredAdminToken } from "./admin-secrets";
+import { holderPidMayBeAlive } from "./process-holder.mjs";
 import { PROXY_STOP_EXIT_GRACE_MS } from "./shutdown-budget";
 
+/** False only when the kernel reports the PID does not exist; a refused signal (EPERM) is a live process. */
 export function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  return holderPidMayBeAlive(pid);
 }
 
 export function waitForExit(pid: number, timeoutMs: number): boolean {

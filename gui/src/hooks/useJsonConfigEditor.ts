@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { deepEqualJson, threeWayMergeJson } from "../provider-workspace/provider-draft-merge";
 import { captureApiTarget, targetFetch } from "../api";
+import { withoutProviderConfigDtoDerivedFields } from "../../../src/lib/provider-editor-dto-fields";
 
 export interface Config {
   port: number;
@@ -8,32 +9,18 @@ export interface Config {
   providers: Record<string, Record<string, unknown> & { adapter: string; baseUrl: string; hasApiKey?: boolean; hasHeaders?: boolean; xaiResponsesOptInState?: boolean | "mixed" }>;
 }
 
-const PROVIDER_EDITOR_DERIVED_FIELDS = [
-  "hasApiKey",
-  "hasHeaders",
-  "vertexCredentialKind",
-  "vertexCredentialVerified",
-  "xaiResponsesOptInState",
-  "initialModelSelection",
-] as const;
-
 type ProviderEditorConfig = {
   defaultProvider: string;
   providers: Record<string, Record<string, unknown>>;
 };
 
-const PROVIDER_EDITOR_DERIVED_FIELD_SET = new Set<string>(PROVIDER_EDITOR_DERIVED_FIELDS);
-
 function projectProviderEditorConfig(config: Config): ProviderEditorConfig {
   return {
     defaultProvider: config.defaultProvider,
-    providers: Object.fromEntries(Object.entries(config.providers).map(([name, provider]) => {
-      const projected: Record<string, unknown> = {};
-      for (const [field, value] of Object.entries(provider)) {
-        if (!PROVIDER_EDITOR_DERIVED_FIELD_SET.has(field)) projected[field] = structuredClone(value);
-      }
-      return [name, projected];
-    })),
+    // Display-only fields (credential presence, OAuth recognition, the canonical ChatGPT forward
+    // check, ...) come from one shared list: PUT /api/providers rejects any it cannot store.
+    providers: Object.fromEntries(Object.entries(config.providers).map(([name, provider]) =>
+      [name, structuredClone(withoutProviderConfigDtoDerivedFields(provider))])),
   };
 }
 

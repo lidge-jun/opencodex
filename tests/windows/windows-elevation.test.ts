@@ -139,6 +139,8 @@ describe("windows elevation helpers", () => {
     const args = buildWindowsSchtasksCreateArgsForXml("staged task.xml", false);
     for (const result of [
       { status: 1, stderr: Buffer.from("ERROR: Access is denied.") },
+      // Captured from Korean schtasks in a Windows session reporting en-US.
+      { status: 1, stderr: Buffer.from("bfc0b7f93a20bed7bcbcbdbab0a120b0c5baceb5c7befabdc0b4cfb4d92e0d0d0a", "hex") },
       { status: 1, stdout: "FEHLER: Zugriff verweigert" },
       { status: 5, stderr: "" },
     ]) {
@@ -170,6 +172,8 @@ describe("windows elevation helpers", () => {
       for (const failure of [
         Object.assign(new Error(`Command failed: schtasks ${args.join(" ")}`), { status: 1, stderr: "" }),
         Object.assign(new Error("Command failed"), { status: 1, stderr: "The specified task already exists." }),
+        Object.assign(new Error("Command failed"), { status: 1, stderr: Buffer.from("오류: 액세스가 거부되었습니다. (task.xml)") }),
+        Object.assign(new Error("Command failed"), { status: 2, stderr: Buffer.from("오류: 액세스가 거부되었습니다.") }),
         new Error("Access is denied."),
         "Access is denied.",
       ]) {

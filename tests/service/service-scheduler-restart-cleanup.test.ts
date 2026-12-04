@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { repairService, type RepairServiceDeps } from "../../src/service/repair";
 import { buildWindowsTaskXml } from "../../src/service/windows-taskxml";
 import { snapshotWindowsSchedulerAssets } from "../../src/service/windows-ops";
-import { windowsLauncherVbsPath, windowsServiceScriptPath, windowsTaskXmlPath } from "../../src/service/state";
+import { preferredWindowsLauncherPath, windowsLauncherPaths, windowsLauncherVbsPath, windowsServiceScriptPath, windowsTaskXmlPath } from "../../src/service/state";
 import * as disconnectedCleanup from "../../src/service/disconnected-client-restart";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { stopProxyForServiceRestart, type HeldRestartReceipt } from "../../src/service/restart-proxy-stop";
@@ -122,6 +122,25 @@ test("unrecognized scheduler registration refuses before wrapper cleanup", async
   });
 });
 
+test("repair recognizes the other canonical launcher and preserves its registration if migration fails", async () => {
+  await scenario(async (deps, effects) => {
+    delete deps.schedulerLauncher;
+    const preferred = preferredWindowsLauncherPath();
+    const [vbs, js] = windowsLauncherPaths();
+    const original = buildWindowsTaskXml("fixture.cmd", preferred === vbs ? js : vbs, undefined, sid);
+    deps.readSchedulerXml = () => original;
+    deps.snapshotSchedulerAssets = () => () => {};
+    let captured: string | undefined;
+    deps.reregisterScheduler = async (_nonce, existing) => {
+      captured = existing;
+      throw new Error("fixture registration failed");
+    };
+    await expect(repairService(deps)).rejects.toThrow("fixture registration failed");
+    expect(captured).toBe(original);
+    expect(effects).toEqual(["stop", "tracked", "wrappers", "verify-stopped", "assets", "start"]);
+  });
+});
+
 test("ownership changing during awaited stop verification refuses replacement", async () => {
   await scenario(async (deps, effects) => {
     let revision = 0;
@@ -168,17 +187,19 @@ test("the asset snapshot restores changed bytes and removes an asset that did no
   const previousHome = process.env.OPENCODEX_HOME;
   const configHome = mkdtempSync(join(tmpdir(), "ocx-scheduler-assets-"));
   process.env.OPENCODEX_HOME = configHome;
-  const script = windowsServiceScriptPath(), vbs = windowsLauncherVbsPath(), xml = windowsTaskXmlPath();
+  const script = windowsServiceScriptPath(), [vbs, js] = windowsLauncherPaths(), xml = windowsTaskXmlPath();
   mkdirSync(dirname(script), { recursive: true });
   writeFileSync(script, "@echo old\r\n", "utf8");
   writeFileSync(vbs, "\uFEFFold vbs", "utf16le");
   try {
     const restore = snapshotWindowsSchedulerAssets();
     writeFileSync(script, "@echo new\r\n", "utf8");
+    writeFileSync(js, "\uFEFFnew launcher", "utf16le");
     writeFileSync(xml, "\uFEFF<Task/>", "utf16le");
     restore();
     expect(readFileSync(script, "utf8")).toBe("@echo old\r\n");
     expect(readFileSync(vbs, "utf16le")).toBe("\uFEFFold vbs");
+    expect(existsSync(js)).toBe(false);
     expect(existsSync(xml)).toBe(false);
   } finally {
     if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
@@ -190,11 +211,13 @@ test("the asset snapshot restores changed bytes and removes an asset that did no
 test.each([
   { kind: "script", bytes: Buffer.from([0x40, 0x80, 0x0d, 0x0a]) },
   { kind: "launcher", bytes: Buffer.from([0xff, 0xfe, 0x41]) },
-])("the asset snapshot restores the original $kind byte for byte, even bytes its encoding cannot round-trip", ({ kind, bytes }) => {
+  { kind: "js", bytes: Buffer.from([0xff, 0xfe, 0x42]) },
+] as const)("the asset snapshot restores the original $kind byte for byte, even bytes its encoding cannot round-trip", ({ kind, bytes }) => {
   const previousHome = process.env.OPENCODEX_HOME;
   const configHome = mkdtempSync(join(tmpdir(), "ocx-scheduler-asset-bytes-"));
   process.env.OPENCODEX_HOME = configHome;
-  const path = kind === "script" ? windowsServiceScriptPath() : windowsLauncherVbsPath();
+  const paths = { script: windowsServiceScriptPath(), launcher: windowsLauncherVbsPath(), js: windowsLauncherPaths()[1] };
+  const path = paths[kind];
   mkdirSync(dirname(path), { recursive: true });
   // A lone 0x80 is not UTF-8 and an odd byte count is not UTF-16LE: decoding either and writing the
   // text back changed what the registered task runs.
