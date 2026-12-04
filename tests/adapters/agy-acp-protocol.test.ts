@@ -403,4 +403,47 @@ describe("ACP model discovery", () => {
     expect(catalogIds([])).toEqual([]);
     expect(catalogIds([{ ...option, options: choices }, { ...option, id: "second", options: choices }])).toEqual([]);
   });
+
+  test("readAgyCatalog tolerates startup banners, non-first defaults and notification-delivered config updates", async () => {
+    const { readAgyCatalog } = await import("../../src/adapters/agy-acp/live-models");
+    const optionsFor = (val: string) => [{
+      id: "model", name: "Model", category: "model", type: "select", currentValue: val,
+      options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }, { value: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }],
+    }];
+    const frame = (body: object) => JSON.stringify({ jsonrpc: "2.0", ...body }) + "\n";
+    const fakeChild = (reply: (req: { id: number; method: string; params: { value: string } }) => string) => {
+      const stdout = Object.assign(new EventEmitter(), { setEncoding: () => stdout });
+      const stderr = Object.assign(new EventEmitter(), { resume: () => stderr });
+      const stdin = Object.assign(new EventEmitter(), {
+        write(chunk: string) { stdout.emit("data", reply(JSON.parse(chunk))); return true; },
+      });
+      return Object.assign(new EventEmitter(), { pid: 1, stdin, stdout, stderr }) as unknown as AgyAcpChild;
+    };
+    // Acknowledges set_config_option with an empty result and reports the switch in a later notification.
+    const agy = (switches: boolean) => {
+      let current = "claude-sonnet-5-5";
+      return fakeChild(req => {
+        if (req.method === "initialize") return "Antigravity ACP ready\n" + frame({ id: req.id, result: { protocolVersion: 1 } });
+        if (req.method === "session/new") return frame({ id: req.id, result: { sessionId: "s1", configOptions: optionsFor(current) } });
+        if (switches) current = req.params.value;
+        return frame({ id: req.id, result: {} })
+          + frame({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "config_option_update", configOptions: optionsFor(current) } } });
+      });
+    };
+
+    expect(await readAgyCatalog(agy(true), "/tmp")).toEqual({
+      ok: true,
+      models: [
+        { id: "gemini-4-neon", agyThoughtLevels: { efforts: [], current: undefined } },
+        { id: "claude-sonnet-5-5", agyThoughtLevels: { efforts: [], current: undefined } },
+      ],
+    });
+    expect(await readAgyCatalog(agy(false), "/tmp"))
+      .toEqual({ ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." });
+
+    const auth = fakeChild(req => JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "SECRET_CHILD_DETAIL" } }));
+    const authRes = readAgyCatalog(auth, "/tmp");
+    auth.emit("close");
+    expect(await authRes).toEqual({ ok: false, reason: "provider", error: "Sign in first with `agy acp --login`." });
+  });
 });
