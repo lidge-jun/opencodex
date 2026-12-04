@@ -18,7 +18,7 @@ import { observeAnthropicFamilyQuota } from "../../src/oauth/anthropic-model-quo
 import { getAccountSet, mergeAccountCredential, saveCredential, setAccountPaused } from "../../src/oauth/store";
 import type { ProviderAccount } from "../../src/oauth/types";
 import { setCachedProviderAccountQuotaForTests } from "../../src/providers/quota/account-cache";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
 const originalHome = process.env.OPENCODEX_HOME;
 let home: string;
@@ -38,7 +38,7 @@ beforeEach(() => {
   readSpy = spyOn(fs, "readFileSync");
 });
 
-afterEach(() => {
+afterEach(async () => {
   readSpy?.mockRestore();
   readSpy = undefined;
   clearAllAnthropicAccountPoolState();
@@ -47,7 +47,7 @@ afterEach(() => {
   quotaAccounts = [];
   if (originalHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = originalHome;
-  removeTreeWithRetry(home);
+  await removeTreeAfterBackgroundWork(home);
 });
 
 function seedTenAccounts(now: number): string[] {

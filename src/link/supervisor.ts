@@ -68,6 +68,23 @@ export interface LinkSupervisor {
   stop(): Promise<void>;
 }
 
+export interface LinkSupervisorBookkeepingForTests {
+  states: string[];
+  connectionNames: string[];
+  generations: string[];
+  linkRevisions: string[];
+  holds: string[];
+  reconnects: string[];
+}
+
+const supervisorBookkeepingForTests = new WeakMap<LinkSupervisor, () => LinkSupervisorBookkeepingForTests>();
+
+export function inspectLinkSupervisorBookkeepingForTests(
+  supervisor: LinkSupervisor,
+): LinkSupervisorBookkeepingForTests | null {
+  return supervisorBookkeepingForTests.get(supervisor)?.() ?? null;
+}
+
 interface WatchedProcess {
   pid: number;
   argv: readonly string[];
@@ -974,7 +991,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     return release;
   };
 
-  return {
+  const supervisor: LinkSupervisor = {
     start() {
       if (lifecycleFlight) return;
       begin();
@@ -1238,6 +1255,15 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       try { await deps.flushDiagnostics?.(); } catch { /* best effort */ }
     },
   };
+  supervisorBookkeepingForTests.set(supervisor, () => ({
+    states: [...states.keys()],
+    connectionNames: [...connectionNames.keys()],
+    generations: [...generations.keys()],
+    linkRevisions: [...linkRevisions.keys()],
+    holds: [...holds.keys()],
+    reconnects: [...reconnects.keys()],
+  }));
+  return supervisor;
 }
 
 export type { Pidfile };

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLinkSupervisor } from "../../src/link/supervisor";
+import { createLinkSupervisor, inspectLinkSupervisorBookkeepingForTests } from "../../src/link/supervisor";
 import type { SshChild, SshRunner } from "../../src/link/ssh-runner";
 import type { LinkRecord, LinkStore } from "../../src/link/store";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -27,7 +27,7 @@ function makeHubLink(id: string, port = 19100): LinkRecord {
 
 const tempDirs: string[] = [];
 
-function createFixtureSupervisor() {
+function createFixtureSupervisor(options: { manualKillExit?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ocx-link-churn-"));
   tempDirs.push(dir);
   let store: LinkStore = { version: 1, listenerPort: 19001, links: [] };
@@ -36,6 +36,7 @@ function createFixtureSupervisor() {
     child: SshChild;
     resolveExit: (code: number) => void;
     stderrControl: { resolve: (text: string) => void };
+    killed: { promise: Promise<void>; resolve: (value: void) => void };
   }> = [];
 
   const runner: SshRunner = {
@@ -43,17 +44,21 @@ function createFixtureSupervisor() {
     spawnTunnel(argv) {
       const exit = deferred<number>();
       const stderrDeferred = deferred<string>();
+      const killed = deferred<void>();
       const child: SshChild = {
         pid: 5000 + spawned.length,
         argv: [...argv],
         exited: exit.promise,
         stderr: stderrDeferred.promise,
         kill: () => {
-          exit.resolve(143);
-          stderrDeferred.resolve("");
+          killed.resolve();
+          if (!options.manualKillExit) {
+            exit.resolve(143);
+            stderrDeferred.resolve("");
+          }
         },
       };
-      spawned.push({ argv: [...argv], child, resolveExit: exit.resolve, stderrControl: stderrDeferred });
+      spawned.push({ argv: [...argv], child, resolveExit: exit.resolve, stderrControl: stderrDeferred, killed });
       return child;
     },
   };
@@ -164,12 +169,29 @@ describe("LinkSupervisor churn eviction", () => {
     await supervisor.reload();
     expect(supervisor.connectionGeneration(tempId)).toBeDefined();
 
-    const releaseHold = supervisor.holdLink(tempId);
+    const releaseHold = supervisor.holdLink!(tempId);
     await supervisor.stopLink(tempId);
     await supervisor.reconnect(tempId);
     setLinks([]);
     await supervisor.reload();
+    // While the hold is active, retired tunnel state is gone but its fence remains.
+    expect(inspectLinkSupervisorBookkeepingForTests(supervisor)).toEqual({
+      states: [],
+      connectionNames: [],
+      generations: [tempId],
+      linkRevisions: [tempId],
+      holds: [tempId],
+      reconnects: [],
+    });
     releaseHold();
+    expect(inspectLinkSupervisorBookkeepingForTests(supervisor)).toEqual({
+      states: [],
+      connectionNames: [],
+      generations: [],
+      linkRevisions: [],
+      holds: [],
+      reconnects: [],
+    });
 
     // Churn through distinct removed link IDs and keep only one live link.
     for (let i = 0; i < 300; i++) {
@@ -185,6 +207,56 @@ describe("LinkSupervisor churn eviction", () => {
     expect(status[0]?.linkId).toBe(survivor);
     expect(supervisor.connectionGeneration("lnk_churn_0")).toBeUndefined();
     expect(supervisor.connectionGeneration(survivor)).toBeDefined();
+    expect(inspectLinkSupervisorBookkeepingForTests(supervisor)).toEqual({
+      states: [survivor],
+      connectionNames: [survivor],
+      generations: [survivor],
+      linkRevisions: [],
+      holds: [],
+      reconnects: [],
+    });
+
+    setLinks([]);
+    await supervisor.reload();
+    expect(inspectLinkSupervisorBookkeepingForTests(supervisor)).toEqual({
+      states: [],
+      connectionNames: [],
+      generations: [],
+      linkRevisions: [],
+      holds: [],
+      reconnects: [],
+    });
+
+    await supervisor.stop();
+  });
+
+  test("retains generation fence while reconnect drains and prunes once removed", async () => {
+    const { supervisor, spawned, setLinks } = createFixtureSupervisor({ manualKillExit: true });
+    const linkId = "lnk_reconnecting";
+    setLinks([makeHubLink(linkId)]);
+    await supervisor.ensureStarted();
+    const first = spawned[0]!;
+
+    const reconnectPromise = supervisor.reconnect(linkId);
+    await first.killed.promise;
+    expect(inspectLinkSupervisorBookkeepingForTests(supervisor)).toMatchObject({
+      generations: [linkId],
+      reconnects: [linkId],
+    });
+
+    setLinks([]);
+    first.resolveExit(143);
+    first.stderrControl.resolve("");
+    expect(await reconnectPromise).toBe(false);
+    await supervisor.reload();
+    expect(inspectLinkSupervisorBookkeepingForTests(supervisor)).toEqual({
+      states: [],
+      connectionNames: [],
+      generations: [],
+      linkRevisions: [],
+      holds: [],
+      reconnects: [],
+    });
 
     await supervisor.stop();
   });

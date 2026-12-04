@@ -17,7 +17,7 @@ import {
   resetCatalogSnapshotCacheForTests,
 } from "../../src/codex/catalog";
 import { multiAgentGuidanceText } from "../../src/server/responses";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
 const savedEnv = {
   OPENCODEX_HOME: process.env.OPENCODEX_HOME,
@@ -72,7 +72,7 @@ beforeEach(() => {
   readSpy = spyOn(fs, "readFileSync");
 });
 
-afterEach(() => {
+afterEach(async () => {
   readSpy?.mockRestore();
   readSpy = undefined;
   resetTomlReadCacheForTests();
@@ -81,7 +81,7 @@ afterEach(() => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  removeTreeWithRetry(tmpRoot);
+  await removeTreeAfterBackgroundWork(tmpRoot);
 });
 
 describe("Codex Responses hot-path TOML and catalog caching", () => {
