@@ -55,7 +55,7 @@ test("a holder PID may be alive unless the kernel says it does not exist", () =>
   for (const code of ["EPERM", "EIO", "EINVAL"]) expect(holderPidMayBeAlive(4242, { kill: fails(code) })).toBe(true);
   expect(holderPidMayBeAlive(4242, { kill: () => true })).toBe(true);
   let calls = 0;
-  for (const pid of [0, -4242, Number.NaN]) expect(holderPidMayBeAlive(pid, { kill: () => { calls++; return true; } })).toBe(false);
+  for (const pid of [0, -4242, Number.NaN, 4_000_000_000]) expect(holderPidMayBeAlive(pid, { kill: () => { calls++; return true; } })).toBe(false);
   expect(calls).toBe(0);
 });
 

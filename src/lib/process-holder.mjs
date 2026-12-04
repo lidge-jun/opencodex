@@ -253,10 +253,11 @@ export function observeRecordedHolder(holder, io = {}) {
 /**
  * The kernel's word alone, for a bare PID with no recorded identity: false only for a valid PID the kernel
  * reports does not exist (ESRCH). EPERM and every other error may be a live process. A PID that is not a
- * positive integer names no single process and is never signalled (0 and negatives address groups).
+ * positive integer names no single process and is never signalled (0 and negatives address groups), and
+ * one beyond the 32-bit range no process can hold, which kill(2) cannot even be asked about.
  */
 export function holderPidMayBeAlive(pid, io = {}) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
   try {
     (io.kill ?? process.kill.bind(process))(pid, 0);
     return true;
