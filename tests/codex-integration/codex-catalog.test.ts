@@ -6871,14 +6871,14 @@ describe("OpenAI API trusted catalog augmentation", () => {
     expect(buildCatalogEntries(nativeTemplate(), [], blocked).find(row => row.slug === "openai-apikey/gpt-6-astra")?.service_tiers).toBeUndefined();
   });
 
-  test("rebuilds the exact registry rows after partial/conflicting successful discovery", () => {
+  test("rebuilds known rows from the registry and keeps live models it does not list", () => {
     const rows = augmentRoutedModelsWithRegistryOpenAiApiRows([
       { provider: "openai-apikey", id: "gpt-5.6-sol", contextWindow: 1, maxInputTokens: 1, inputModalities: ["text"], reasoningEfforts: ["low"], owned_by: "live" },
       { provider: "openai-apikey", id: "unrelated-live-model", contextWindow: 999 },
       { provider: "openai", id: "gpt-5.6-sol", contextWindow: 372_000 },
     ], openAiApiCatalogConfig());
 
-    expect(rows.filter(row => row.provider === "openai-apikey").map(row => row.id)).toEqual(exactIds);
+    expect(rows.filter(row => row.provider === "openai-apikey").map(row => row.id)).toEqual([...exactIds, "unrelated-live-model"]);
     expect(rows.find(row => row.provider === "openai-apikey" && row.id === "gpt-5.6-sol")).toMatchObject({
       contextWindow: 1_050_000,
       maxInputTokens: 922_000,
@@ -6889,7 +6889,7 @@ describe("OpenAI API trusted catalog augmentation", () => {
     expect(rows.find(row => row.provider === "openai" && row.id === "gpt-5.6-sol")?.contextWindow).toBe(372_000);
   });
 
-  test("actual live discovery path reconnects omitted rows and removes unrelated models", async () => {
+  test("actual live discovery path reconnects omitted rows and keeps models the registry does not list", async () => {
     const calls: string[] = [];
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     globalThis.fetch = async input => {
@@ -6910,8 +6910,7 @@ describe("OpenAI API trusted catalog augmentation", () => {
       const rows = await gatherRoutedModels(openAiApiCatalogConfig({ liveModels: true, allowPrivateNetwork: true }));
       const apiRows = rows.filter(row => row.provider === "openai-apikey");
       expect(calls).toEqual(["https://api.openai.com/v1/models"]);
-      expect(apiRows.map(row => row.id)).toEqual([...exactIds].sort());
-      expect(apiRows.some(row => row.id === "unrelated-live-model")).toBe(false);
+      expect(apiRows.map(row => row.id)).toEqual([...exactIds, "unrelated-live-model"].sort());
       for (const row of apiRows.filter(row => row.id.startsWith("gpt-5.6"))) {
         expect(row).toMatchObject({
           contextWindow: 1_050_000,
