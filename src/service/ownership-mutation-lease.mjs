@@ -73,15 +73,19 @@ function leasePath(statePaths) {
 /** The same path used by acquisition, for conservative read-only inspection. */
 export function ownershipMutationLeasePath(statePaths) { return leasePath(statePaths); }
 
+/**
+ * Owner files are `v2-…` from this version on: the record carries its holder's identity, and older readers,
+ * which parse only `v1-`, never reclaim it by a PID-only rule. `v1-` records are an older writer's.
+ */
 function ownerName(record) {
-  return `v1-${record.pid}-${record.processInstance}-${record.token}.json`;
+  return `v${record.version}-${record.pid}-${record.processInstance}-${record.token}.json`;
 }
 
 function parseOwnerName(name) {
-  const match = /^v1-([1-9][0-9]*)-[0-9a-f-]+-[0-9a-f-]+[.]json$/i.exec(name);
+  const match = /^v([12])-([1-9][0-9]*)-[0-9a-f-]+-[0-9a-f-]+[.]json$/i.exec(name);
   if (!match) return null;
-  const pid = Number(match[1]);
-  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  const pid = Number(match[2]);
+  return Number.isSafeInteger(pid) && pid > 0 ? { version: Number(match[1]), pid } : null;
 }
 
 function readOwner(path) {
@@ -94,12 +98,13 @@ function readOwner(path) {
     const owner = lstatSync(ownerPath);
     if (!owner.isFile() || owner.size > 4096) return null;
     const record = JSON.parse(readFileSync(ownerPath, "utf8"));
-    if (record?.version !== 1 || !Number.isSafeInteger(record.pid) || record.pid <= 0
+    if ((record?.version !== 1 && record?.version !== 2) || !Number.isSafeInteger(record.pid) || record.pid <= 0
       || typeof record.processInstance !== "string" || !record.processInstance
       || typeof record.token !== "string" || !record.token
       || (record.startTime !== undefined && !isText(record.startTime))
       || (record.delegateStartTime !== undefined && !isText(record.delegateStartTime))
       || (record.ownerScope !== undefined && !isScope(record.ownerScope))
+      || (record.version === 2) !== (record.ownerScope !== undefined)
       || !Number.isFinite(record.createdAt) || entries[0] !== ownerName(record)) return null;
     const currentLock = lstatSync(path);
     const currentOwner = lstatSync(ownerPath);
@@ -119,6 +124,11 @@ function sameOwner(left, right) {
     && left.ownerSize === right.ownerSize;
 }
 
+/**
+ * A lease directory without one complete owner record. Published whole from this version on, such a
+ * directory comes from an older writer, which keeps the older rule; a `v2-` owner file that cannot be
+ * read keeps the lease (`identified`).
+ */
 function readIncompleteOwner(path) {
   try {
     const lock = lstatSync(path);
@@ -126,11 +136,12 @@ function readIncompleteOwner(path) {
     const entries = readdirSync(path);
     if (entries.length === 0) return { path, ownerPath: null, pid: null, mtimeMs: lock.mtimeMs };
     if (entries.length !== 1) return null;
-    const pid = parseOwnerName(entries[0]);
-    if (!pid) return null;
+    const parsed = parseOwnerName(entries[0]);
+    if (!parsed) return null;
     const ownerPath = join(path, entries[0]);
     const owner = lstatSync(ownerPath);
-    return owner.isFile() ? { path, ownerPath, pid, mtimeMs: owner.mtimeMs } : null;
+    if (!owner.isFile()) return null;
+    return { path, ownerPath, pid: parsed.pid, mtimeMs: owner.mtimeMs, ...(parsed.version === 2 ? { identified: true } : {}) };
   } catch { return null; }
 }
 
@@ -165,7 +176,8 @@ function leaseHolder(path, now, options, image) {
   const since = observed ? Math.max(observed.record.createdAt, observed.mtimeMs) : incomplete?.mtimeMs ?? null;
   const delegate = observed?.record.delegatePid;
   const delegateValid = delegate === undefined || (Number.isSafeInteger(delegate) && delegate > 0);
-  const holderAlive = pid === null ? null : observed ? ownerMayLive(observed.record, options) : holderMayLive(pid, undefined, undefined, options);
+  const holderAlive = pid === null || incomplete?.identified ? null
+    : observed ? ownerMayLive(observed.record, options) : holderMayLive(pid, undefined, undefined, options);
   const live = !delegateValid ? null : holderAlive === null ? null : holderAlive || (delegate !== undefined && delegateMayLive(observed.record, options));
   return {
     path,
@@ -249,6 +261,7 @@ function reclaim(path, now, options) {
   const observed = readOwner(path);
   const incomplete = observed ? null : readIncompleteOwner(path);
   if (!observed && !incomplete) return false;
+  if (incomplete?.identified) return false;
   const createdAt = observed ? Math.max(observed.record.createdAt, observed.mtimeMs) : incomplete.mtimeMs;
   const pid = observed?.record.pid ?? incomplete.pid;
   const delegate = observed?.record.delegatePid;
@@ -305,7 +318,7 @@ export function acquireOwnershipMutationLease(
   if (!existsSync(dirname(path))) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   for (;;) {
     const record = {
-      version: 1, pid: process.pid, processInstance: PROCESS_INSTANCE, token: randomUUID(), createdAt: now(),
+      version: 2, pid: process.pid, processInstance: PROCESS_INSTANCE, token: randomUUID(), createdAt: now(),
       ...(options.holderKind ? { holderKind: options.holderKind } : {}), ...selfHolderIdentity(options.holder),
     };
     const ownerPath = join(path, ownerName(record));
@@ -314,7 +327,9 @@ export function acquireOwnershipMutationLease(
       published = publishOwnerDirectory(path, ownerName(record), `${JSON.stringify(record)}\n`);
       if (!published) throw Object.assign(new Error("ownership mutation lease is held"), { code: "EEXIST" });
       const snapshot = readOwner(path);
-      if (!snapshot || snapshot.record.token !== record.token) throw new Error("ownership mutation lease could not be verified");
+      // An older writer can enter a directory published over its own empty mkdir (rename replaces an
+      // empty directory): neither record then verifies, and both back off as for a held lease.
+      if (!snapshot || snapshot.record.token !== record.token) throw Object.assign(new Error("ownership mutation lease could not be verified"), { code: "EEXIST" });
       const generation = {};
       held.set(path, { depth: 1, snapshot, delegated: false, generation });
       return createLeaseHandle(path, generation, record.token, options);

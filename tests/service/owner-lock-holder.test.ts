@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withServiceStateLocks } from "../../src/service/state-lock";
 import { acquireOwnershipMutationLease, inspectOwnershipMutationLease } from "../../src/service/ownership-mutation-lease.mjs";
 import { INIT_PID_NAMESPACE_SCOPE, UNPROVABLE_OWNER_SCOPE, type ProcessHolderIo } from "../../src/lib/process-holder.mjs";
+import { publishOwnerDirectory } from "../../src/lib/owner-directory.mjs";
 
 // Recorded holders of the service state lock and the ownership mutation lease, judged with injected
 // process IO: a holder is gone only on ESRCH or a differing creation identity in a proven PID space.
@@ -33,19 +34,21 @@ function statePath(): string {
   roots.push(root);
   return join(root, "service-state.json");
 }
-function holdLock(lockPath: string, fields: Record<string, unknown>): void {
+/** A held lock: `v2` with its holder's identity (this version's format), `v1` without (an older writer's). */
+function holdLock(lockPath: string, fields: Record<string, unknown>, body?: string): void {
+  const version = fields.ownerScope === undefined ? 1 : 2;
   mkdirSync(lockPath, { recursive: true });
-  writeFileSync(join(lockPath, `v1-${HOLDER}-${INSTANCE}-${TOKEN}.json`), JSON.stringify({
-    version: 1, pid: HOLDER, processInstance: INSTANCE, token: TOKEN, createdAt: 1, ...fields,
+  writeFileSync(join(lockPath, `v${version}-${HOLDER}-${INSTANCE}-${TOKEN}.json`), body ?? JSON.stringify({
+    version, pid: HOLDER, processInstance: INSTANCE, token: TOKEN, createdAt: 1, ...fields,
   }));
 }
 const identified = (start: number, scope: object = HERE) => ({ startTime: `linux:${BOOT}:${start}`, ownerScope: scope });
 
-function stateLockTaken(fields: Record<string, unknown>, kill: ProcessHolderIo["kill"], holder = io(kill)): boolean {
+function stateLockTaken(fields: Record<string, unknown>, kill: ProcessHolderIo["kill"], body?: string): boolean {
   const path = statePath();
-  holdLock(`${path}.lock`, fields);
+  holdLock(`${path}.lock`, fields, body);
   try {
-    withServiceStateLocks([path], () => {}, { waitMs: 0, hooks: { now: LATER, sleep: () => {}, holder } });
+    withServiceStateLocks([path], () => {}, { waitMs: 0, hooks: { now: LATER, sleep: () => {}, holder: io(kill) } });
     return true;
   } catch (error) {
     expect(String(error)).toContain("another process owns the service state lock");
@@ -53,11 +56,11 @@ function stateLockTaken(fields: Record<string, unknown>, kill: ProcessHolderIo["
   }
 }
 
-function leaseTaken(fields: Record<string, unknown>, kill: ProcessHolderIo["kill"], holder = io(kill)): boolean {
+function leaseTaken(fields: Record<string, unknown>, kill: ProcessHolderIo["kill"], body?: string): boolean {
   const path = statePath();
-  holdLock(`${path}.mutation.lock`, fields);
+  holdLock(`${path}.mutation.lock`, fields, body);
   try {
-    acquireOwnershipMutationLease([path], { waitMs: 0, now: LATER, sleep: () => {}, holder, isolated: true }).release();
+    acquireOwnershipMutationLease([path], { waitMs: 0, now: LATER, sleep: () => {}, holder: io(kill), isolated: true }).release();
     return true;
   } catch (error) {
     expect((error as { code?: string }).code).toBe("OWNERSHIP_MUTATION_LEASE_BUSY");
@@ -85,9 +88,13 @@ for (const [name, taken] of [["service state lock", stateLockTaken], ["ownership
     expect(taken({}, fails("EPERM"))).toBe(false);
     expect(taken({}, fails("EIO"))).toBe(false);
   });
+
+  test(`${name}: an identified owner file that cannot be read keeps it, even when its PID is unused`, () => {
+    expect(taken({ ownerScope: HERE }, fails("ESRCH"), "{not json")).toBe(false);
+  });
 }
 
-test("the state lock records its holder's identity and appears whole: one owner file, no staging left", () => {
+test("the state lock records its holder's identity in a v2 owner file older readers do not parse, and appears whole", () => {
   const path = statePath();
   let seen: string[] = [];
   let record: Record<string, unknown> = {};
@@ -96,7 +103,10 @@ test("the state lock records its holder's identity and appears whole: one owner 
     record = JSON.parse(readFileSync(join(`${path}.lock`, seen[0]!), "utf8"));
   }, { hooks: { holder: io(() => true) } });
   expect(seen).toHaveLength(1);
-  expect(record).toMatchObject({ pid: process.pid, startTime: `linux:${BOOT}:300`, ownerScope: HERE });
+  expect(seen[0]).toMatch(/^v2-/);
+  // The owner-file pattern every older reader uses to find a holder it may reclaim.
+  expect(/^v1-([1-9][0-9]*)-[0-9a-f-]+-[0-9a-f-]+[.]json$/i.test(seen[0]!)).toBe(false);
+  expect(record).toMatchObject({ version: 2, pid: process.pid, startTime: `linux:${BOOT}:300`, ownerScope: HERE });
   expect(existsSync(`${path}.lock`)).toBe(false);
   expect(readdirSync(join(path, "..")).filter(name => name.includes("staging"))).toEqual([]);
 });
@@ -114,7 +124,8 @@ test("the lease records its holder's and delegate's identities; a live delegate 
   lease.addDelegate(DELEGATE);
   const lockPath = `${path}.mutation.lock`;
   const record = JSON.parse(readFileSync(join(lockPath, readdirSync(lockPath)[0]!), "utf8")) as Record<string, unknown>;
-  expect(record).toMatchObject({ pid: process.pid, startTime: `linux:${BOOT}:300`, ownerScope: HERE, delegatePid: DELEGATE, delegateStartTime: `linux:${BOOT}:1200` });
+  expect(record).toMatchObject({ version: 2, pid: process.pid, startTime: `linux:${BOOT}:300`, ownerScope: HERE, delegatePid: DELEGATE, delegateStartTime: `linux:${BOOT}:1200` });
+  expect(readdirSync(lockPath)[0]).toMatch(/^v2-/);
   lease.release();
   // A recorded lease whose holder is gone, judged by its delegate.
   const delegateLive = { ...identified(500), delegatePid: DELEGATE, delegateStartTime: `linux:${BOOT}:1200` };
@@ -122,4 +133,18 @@ test("the lease records its holder's and delegate's identities; a live delegate 
   expect(leaseTaken({ ...delegateLive, delegateStartTime: `linux:${BOOT}:1100` }, fails("EPERM"))).toBe(true);
   const holder = inspectOwnershipMutationLease([path], { holder: io(fails("EPERM")) });
   expect(holder).toBeNull();
+});
+
+test("a staging directory abandoned for an hour is removed by the next publication; a recent one is left", () => {
+  const path = join(statePath(), "..", "x.lock");
+  const stale = `${path}.11111111-2222-4333-8444-555555555555.staging`;
+  const recent = `${path}.66666666-7777-4888-8999-aaaaaaaaaaaa.staging`;
+  for (const dir of [stale, recent]) { mkdirSync(dir); writeFileSync(join(dir, "v2-1-a-b.json"), "{}"); }
+  const hourAgo = (Date.now() - 2 * 3_600_000) / 1000;
+  utimesSync(stale, hourAgo, hourAgo);
+  expect(publishOwnerDirectory(path, "v2-2-c-d.json", "{}\n")).toBe(true);
+  expect(existsSync(stale)).toBe(false);
+  expect(existsSync(recent)).toBe(true);
+  expect(readdirSync(path)).toEqual(["v2-2-c-d.json"]);
+  expect(publishOwnerDirectory(path, "v2-3-e-f.json", "{}\n")).toBe(false);
 });

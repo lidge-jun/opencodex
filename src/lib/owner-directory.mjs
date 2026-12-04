@@ -10,14 +10,43 @@
  * Plain ESM: the ownership mutation lease also runs under Node during an npm update.
  */
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+
+/** A staging directory older than this was left by a writer that died before publishing; nobody reads it. */
+const STAGING_ABANDONED_MS = 60 * 60 * 1000;
+const STAGING_NAME = /^\.?[^/]*\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.staging$/;
+
+/**
+ * Remove `path`'s abandoned staging directories. A staging directory is private to its writer and never a
+ * lock: removing a live writer's (one stalled for an hour) only makes its rename fail, so it publishes
+ * nothing. Best effort; anything unexpected (a symlink, a nested directory) is left alone.
+ */
+function sweepAbandonedStaging(path, now) {
+  const prefix = `${basename(path)}.`;
+  let names;
+  try { names = readdirSync(dirname(path)); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !STAGING_NAME.test(name)) continue;
+    const staging = join(dirname(path), name);
+    try {
+      const stat = lstatSync(staging);
+      if (!stat.isDirectory() || now - stat.mtimeMs < STAGING_ABANDONED_MS) continue;
+      for (const entry of readdirSync(staging)) {
+        const file = join(staging, entry);
+        if (lstatSync(file).isFile()) unlinkSync(file);
+      }
+      rmdirSync(staging);
+    } catch { /* another sweeper, or not ours to remove */ }
+  }
+}
 
 /**
  * Publish `path` holding the single file `ownerName` with `content`. True when published; false when a lock
  * directory is already there. Other failures throw, leaving nothing behind at `path`.
  */
-export function publishOwnerDirectory(path, ownerName, content) {
+export function publishOwnerDirectory(path, ownerName, content, now = Date.now()) {
+  sweepAbandonedStaging(path, now);
   const staging = `${path}.${randomUUID()}.staging`;
   mkdirSync(staging, { mode: 0o700 });
   try {

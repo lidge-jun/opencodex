@@ -21,7 +21,11 @@ const SERVICE_STATE_LOCK_STALE_MS = 30_000;
 const PROCESS_INSTANCE = randomUUID();
 
 interface ServiceStateLockRecord {
-  readonly version: 1;
+  /**
+   * 2 from this version on: the record carries its holder's identity, and its owner file is named
+   * `v2-…`, which older readers do not parse and so never reclaim by a PID-only rule. 1: an older record.
+   */
+  readonly version: 1 | 2;
   readonly pid: number;
   readonly processInstance: string;
   readonly token: string;
@@ -88,14 +92,14 @@ function sameIdentity(
 }
 
 function ownerFileName(record: ServiceStateLockRecord): string {
-  return `v1-${record.pid}-${record.processInstance}-${record.token}.json`;
+  return `v${record.version}-${record.pid}-${record.processInstance}-${record.token}.json`;
 }
 
-function parseOwnerFileName(name: string): { pid: number; pathToken: string } | null {
-  const match = /^v1-([1-9][0-9]*)-([0-9a-f-]+)-([0-9a-f-]+)[.]json$/i.exec(name);
+function parseOwnerFileName(name: string): { version: 1 | 2; pid: number; pathToken: string } | null {
+  const match = /^v([12])-([1-9][0-9]*)-([0-9a-f-]+)-([0-9a-f-]+)[.]json$/i.exec(name);
   if (!match) return null;
-  const pid = Number(match[1]);
-  return Number.isSafeInteger(pid) && pid > 0 ? { pid, pathToken: `${match[2]}-${match[3]}` } : null;
+  const pid = Number(match[2]);
+  return Number.isSafeInteger(pid) && pid > 0 ? { version: match[1] === "2" ? 2 : 1, pid, pathToken: `${match[3]}-${match[4]}` } : null;
 }
 
 function readLockSnapshot(lockPath: string): ServiceStateLockSnapshot | null {
@@ -114,11 +118,12 @@ function readLockSnapshot(lockPath: string): ServiceStateLockSnapshot | null {
     const ownerIdentity = lstatSync(ownerPath, { bigint: true });
     if (!ownerIdentity.isFile() || ownerIdentity.size > 4096) return null;
     const value = JSON.parse(readFileSync(ownerPath, "utf8")) as Partial<ServiceStateLockRecord>;
-    if (value.version !== 1 || !Number.isSafeInteger(value.pid) || (value.pid ?? 0) <= 0
+    if ((value.version !== 1 && value.version !== 2) || !Number.isSafeInteger(value.pid) || (value.pid ?? 0) <= 0
       || typeof value.processInstance !== "string" || value.processInstance.length === 0
       || typeof value.token !== "string" || value.token.length === 0
       || (value.startTime !== undefined && (typeof value.startTime !== "string" || value.startTime.length === 0 || value.startTime.length > 80))
       || (value.ownerScope !== undefined && (typeof value.ownerScope !== "object" || value.ownerScope === null || Array.isArray(value.ownerScope)))
+      || (value.version === 2) !== (value.ownerScope !== undefined)
       || typeof value.createdAt !== "number" || !Number.isFinite(value.createdAt)) return null;
     const record = value as ServiceStateLockRecord;
     if (entries[0] !== ownerFileName(record)) return null;
@@ -142,7 +147,12 @@ function sameLock(left: ServiceStateLockSnapshot, right: ServiceStateLockSnapsho
     && left.ownerIdentity.size === right.ownerIdentity.size;
 }
 
-function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pid: number | null; mtimeMs: number } | null {
+/**
+ * A lock directory without one complete owner record. Published whole from this version on, such a
+ * directory comes from an older writer, which keeps the older rule; a `v2-` owner file that cannot be
+ * read keeps the lock (`identified`).
+ */
+function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pid: number | null; mtimeMs: number; identified?: true } | null {
   try {
     const lock = lstatSync(lockPath);
     if (!lock.isDirectory()) return null;
@@ -153,7 +163,8 @@ function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pi
     if (!parsed) return null;
     const ownerPath = join(lockPath, entries[0]!);
     const owner = lstatSync(ownerPath);
-    return owner.isFile() ? { ownerPath, pid: parsed.pid, mtimeMs: owner.mtimeMs } : null;
+    if (!owner.isFile()) return null;
+    return { ownerPath, pid: parsed.pid, mtimeMs: owner.mtimeMs, ...(parsed.version === 2 ? { identified: true as const } : {}) };
   } catch {
     return null;
   }
@@ -164,6 +175,7 @@ function reclaimStaleLock(lockPath: string, hooks: ServiceStateLockHooks): boole
   const snapshot = readLockSnapshot(lockPath);
   const incomplete = snapshot ? null : parsedIncompleteOwner(lockPath);
   if (!snapshot && !incomplete) return false;
+  if (incomplete?.identified) return false;
   const ownerPath = snapshot?.ownerPath ?? incomplete!.ownerPath;
   const createdAt = snapshot ? Math.max(snapshot.record.createdAt, snapshot.mtimeMs) : incomplete!.mtimeMs;
   if (now() - createdAt <= SERVICE_STATE_LOCK_STALE_MS) return false;
@@ -194,7 +206,7 @@ function acquireOne(lockPath: string, hooks: ServiceStateLockHooks, waitMs: numb
   if (!existsSync(dirname(lockPath))) mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
   for (;;) {
     const record: ServiceStateLockRecord = {
-      version: 1,
+      version: 2,
       pid: process.pid,
       processInstance: PROCESS_INSTANCE,
       token: randomUUID(),
@@ -207,7 +219,9 @@ function acquireOne(lockPath: string, hooks: ServiceStateLockHooks, waitMs: numb
       published = publishOwnerDirectory(lockPath, ownerFileName(record), `${JSON.stringify(record)}\n`);
       if (!published) throw Object.assign(new Error("service state lock is held"), { code: "EEXIST" });
       const snapshot = readLockSnapshot(lockPath);
-      if (!snapshot || snapshot.record.token !== record.token) throw new Error("service state lock ownership could not be verified");
+      // An older writer can enter a directory published over its own empty mkdir (rename replaces an
+      // empty directory): neither record then verifies, and both back off as for a held lock.
+      if (!snapshot || snapshot.record.token !== record.token) throw Object.assign(new Error("service state lock ownership could not be verified"), { code: "EEXIST" });
       heldLocks.set(lockPath, { depth: 1, snapshot });
       return snapshot;
     } catch (error) {
