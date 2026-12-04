@@ -38,25 +38,11 @@ refusal is permanent, and the record already carried the evidence to clear it:
 
 ## Findings
 
-### Recorded PIDs trusted across lifetimes (investigation 3a)
+### Other recorded PIDs (investigation 3a)
 
-| Record | Liveness rule | EPERM | Incarnation evidence | Consequence of reuse |
-|---|---|---|---|---|
-| `ocx.pid` + `runtime-port.json` (startup fence) | kill-0, then command line | unknown, before identity (proxy-liveness.ts:677-684) | `startTime`, `ownerScope` present, unused | **refusal forever** (this PR) |
-| `ocx.pid` cheap read (`readAlivePid`) | kill-0 | alive (process-state.ts:419-429) | none | discovery only; identity gate follows |
-| `update-orchestrated.json` | kill-0 on owner and installer pid/group (src/update/sync-update-mutex.mjs:147-206) | unknown, fences update and sync | `startedAt` (wall clock), not compared | update/sync blocked while reused pid lives |
-| `service-state.json` lock (src/service/state-lock.ts:64,152) | age + kill-0 | alive | nonce per lock, not per process | lock held while reused pid lives |
-| ownership mutation lease (src/service/ownership-mutation-lease.mjs:223,282) | age + kill-0 | alive | token, not process incarnation | start/service/update mutations refused while reused pid lives |
-| codex shim restore lock (src/codex/shim-restore-lock.ts:114-143) | age + `isProcessAlive` | **dead** (src/lib/process-control.ts:9) | none | reuse blocks reclaim; EPERM on a live owner allows overlap |
-| Codex prompt/config lock (src/codex/prompt-lock-owner.ts:91-109) | kill-0 vetoes before start-time check | alive | `processStart` present, checked after the veto | lock held while reused pid lives |
-| desktop restart lock (src/codex/desktop-app/lock.ts:128-152) | kill-0 or 5 min age | dead | none | bounded by age |
-| Remote Link `client-tunnel.pid` (src/client/link-tunnel.ts:251,443-478) | argv + start time for the child; kill-0 only for `ownerPid` | alive | child start time | orphan cleanup suppressed while reused `ownerPid` lives |
-| Remote Link per-link pid (src/link/supervisor.ts:206,344,689) | multi-route: argv + start; one-route: argv only | alive | start time on multi-route only | one-route path can match a different process with the same argv |
-| child binary fill lock, Lab ledger lock, legacy evidence lock | kill-0 + token, some age ceilings | alive | token | ledger lock held while reused pid lives; others age-bounded |
-| startup journal owner (src/cli/cross-home-owner.ts:122-133) | kill-0, **no** command-line reader | may be live | none | refusal while reused pid lives, only after a loopback bind proof |
-
-SQLite-backed locks (catalog write serialization, client lifecycle lock) are released by the OS and are not
-affected.
+Investigation 3a inventoried every other record and lock that trusts a PID across process lifetimes. Findings
+about paths this PR does not change stay out of the tree under the security-notes rule in AGENTS.md; they are
+held in maintainer scratch notes and will be written up here once fixed.
 
 ### Startup state machine (3b)
 
@@ -164,15 +150,11 @@ a Windows host; a host where neither read works keeps the refusal, the safe outc
 
 ## Follow-ups, in priority order
 
-1. Journal owner check (src/cli/cross-home-owner.ts:122-133): give it the same identity evidence. It refuses only
-   after a loopback bind proof, so it did not fire here, but a reused pid holds it forever.
-2. Ownership mutation lease, service state lock, `update-orchestrated.json`, Lab ledger lock: record a creation
-   identity beside the pid and release on mismatch; treat EPERM consistently.
-3. Restart storm: a distinct exit status for an ownership refusal plus systemd `RestartSteps`/`RestartMaxDelaySec`
+1. Other records and locks that trust a PID across lifetimes (investigation 3a): kept in maintainer scratch notes
+   until fixed.
+2. Restart storm: a distinct exit status for an ownership refusal plus systemd `RestartSteps`/`RestartMaxDelaySec`
    (ignored on systemd < 254), a launchd throttle and Windows wrapper backoff.
-4. `ocx status` and `ocx doctor`: run the ownership observation when the proxy is down and name a refusal.
-5. Installer detection for deb/rpm installs (dpkg ownership of the resolved binary) and owner guidance in Home.
-6. Home link status: show the child's proxy readiness separately from the tunnel.
-7. Codex shim restore lock and desktop restart lock: EPERM is treated as dead; Remote Link one-route pid has no
-   start time.
-8. Windows: validate the CIM creation-time read against a SYSTEM svchost on a real host.
+3. `ocx status` and `ocx doctor`: run the ownership observation when the proxy is down and name a refusal.
+4. Installer detection for deb/rpm installs (dpkg ownership of the resolved binary) and owner guidance in Home.
+5. Home link status: show the child's proxy readiness separately from the tunnel.
+6. Windows: validate the CIM creation-time read against a SYSTEM svchost on a real host.

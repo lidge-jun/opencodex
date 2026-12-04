@@ -206,7 +206,8 @@ export function startupRefusalLoggedSince(mark: ServiceLogMark): string | undefi
     const lines = buffer.subarray(0, read).toString("utf8").split(/\r?\n/);
     for (let index = lines.length - 1; index >= 0; index--) {
       const refusal = STARTUP_REFUSAL.exec(lines[index]!)?.[0];
-      if (refusal) return refusal.slice(0, 600);
+      // Bounded, but long enough to keep both record paths and the reason: a path can be 4 KiB.
+      if (refusal) return refusal.slice(0, 16 * 1024);
     }
     return undefined;
   } catch {

@@ -245,6 +245,20 @@ test("a live OpenCodex owner is still found and never released", async () => {
 });
 
 test("the record's creation identity applies only to the pid the record names", async () => {
+  // ocx.pid names a live OpenCodex process 4242; the record names 1777 with a stale creation identity.
+  kill = spyOn(process, "kill").mockImplementation(((pid: number) => {
+    if (pid === RECORDED_PID) throw Object.assign(new Error("probe"), { code: "ESRCH" });
+    return true;
+  }) as typeof process.kill);
+  const files: Record<string, string> = { "/proc/sys/kernel/random/boot_id": `${BOOT_B}\n` };
+  expect(await observe(io({ startTime: `linux:${BOOT_A}:900` }, { readProcFile: path => files[path] }, {
+    readPidFn: () => 4242, readCommandLineFn: pid => pid === 4242 ? "/usr/bin/ocx start" : undefined,
+  }))).toEqual({ kind: "unknown", reasons: ["pid-identity-unverified"] });
+  kill.mockRestore();
+  kill = undefined;
+});
+
+test("recordedPidIsForeign compares a creation identity only when one is passed", async () => {
   killFails("EPERM");
   // ocx.pid names a different, signalable pid; the record's start time says nothing about it.
   const files: Record<string, string> = { "/proc/sys/kernel/random/boot_id": BOOT_B };
