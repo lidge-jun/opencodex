@@ -45,6 +45,9 @@ test("a credential ticket that records its writer's identity no longer blocks on
   expect(ticketWriterMayLive({ id: "t", pid: HOLDER }, io(fails("ESRCH")))).toBe(false);
   expect(ticketWriterMayLive({ id: "t", pid: HOLDER }, io(fails("EPERM")))).toBe(true);
   expect(ticketWriterMayLive({ id: "t", pid: 4_000_000_000 }, io(fails("ESRCH")))).toBe(true);
+  // A writer that could not prove its PID space: the older rule, so a crash cannot refuse every later start.
+  expect(ticketWriterMayLive({ id: "t", pid: HOLDER, ownerScope: { unprovable: true } }, io(fails("ESRCH")))).toBe(false);
+  expect(ticketWriterMayLive({ id: "t", pid: HOLDER, ownerScope: { unprovable: true } }, io(fails("EPERM")))).toBe(true);
 });
 
 test("the claim that refuses a runtime start reads tickets through that rule, and new tickets record their writer", () => {

@@ -7,7 +7,9 @@ import { withCredentialPublicationFence, withCredentialPublicationFenceAsync } f
 import { configuredOsStoreAccounts } from "./references";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { acquireCredentialObservationLease, credentialObservationLeaseAlive, sweepDeadCredentialObservationLeases } from "./observation-lease";
-import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
+import {
+  holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, UNPROVABLE_OWNER_SCOPE, type ProcessHolderIo,
+} from "../lib/process-holder.mjs";
 
 /**
  * Durable coordination for the local-credential attestation in `ocx status --json`.
@@ -61,13 +63,16 @@ export function processAlive(pid: number): boolean {
 /**
  * Whether a pending ticket's writer may still run. A ticket that records its writer's identity is gone only
  * on positive evidence, so a PID reused by another process no longer blocks the next runtime start; an
- * older ticket keeps the ESRCH rule.
+ * older ticket, or one from a writer that could not prove its PID space, keeps the ESRCH rule: holding such
+ * a ticket after a crash would refuse every later runtime start.
  */
 export function ticketWriterMayLive(ticket: Ticket, io?: ProcessHolderIo): boolean {
   // A PID no process can hold names nothing to wait for, but a ticket carrying one is not ours to drop:
   // it was never written by this code, so it keeps the start refused as before.
   if (ticket.pid > 0x7fffffff) return true;
-  if (ticket.ownerScope === undefined) return holderPidMayBeAlive(ticket.pid, io);
+  const unprovable = ticket.ownerScope !== undefined
+    && (ticket.ownerScope as { unprovable?: unknown }).unprovable === UNPROVABLE_OWNER_SCOPE.unprovable;
+  if (ticket.ownerScope === undefined || unprovable) return holderPidMayBeAlive(ticket.pid, io);
   return observeRecordedHolder(ticket, io) !== "gone";
 }
 export function readCredentialGeneration(home = getConfigDir()): CredentialGeneration | undefined {
