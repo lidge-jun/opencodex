@@ -428,6 +428,12 @@ restart the proxy using the intended current installation; for a background serv
 or resolve `PATH` to the intended installation. These diagnostics do not repair the service or
 change whether requests are allowed.
 
+While no proxy answers, status and `ocx doctor` also check whether `ocx start` would be refused because
+proxy ownership cannot be verified, the same read-only check the start runs, bounded to one second. If so,
+the proxy line and doctor's hint show the start error's text with its recovery step, and `--json` reports
+`proxy.startupRefusal: { reason, message }` (otherwise `null`). It describes the current state, not an earlier
+failure; a check that only runs out of time reports nothing, and a connected client is not checked.
+
 If an update restart reports a blank hostname in the runtime record, it leaves the proxy running.
 Use `ocx status` and `ocx service status` as clues, not proof of ownership or the actual bind.
 Once ownership is verified, for a service use the owning installation's `ocx service restart`;
