@@ -68,4 +68,6 @@ test("a Home reads a Child CLI at /usr/bin/ocx with an unknown installer as the 
   expect(plan("/usr/bin/ocx")).toMatchObject({ installKind: "standalone", updateRoute: "owner-action", updateReason: "deb-managed" });
   expect(plan("/usr/local/bin/ocx")).toMatchObject({ installKind: "unknown", updateRoute: "owner-action", updateReason: "installer-unknown" });
   expect(debChildUpdateHint("2.100.14")).toContain("sudo apt install ./OpenCodex-2.100.14-linux-amd64.deb");
+  // A Home stores at most 256 characters of a hint; the command must survive whole for any version.
+  expect(debChildUpdateHint("2.100.14-preview.123").length).toBeLessThanOrEqual(256);
 });

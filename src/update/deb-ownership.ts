@@ -90,5 +90,6 @@ export function debUpdateHint(pkg: string, arch: string = process.arch): string 
  */
 export function debChildUpdateHint(version: string): string {
   const asset = debReleaseAsset(version);
-  return `This Child's ocx is ${DEB_CLI_PATH}, where the desktop app's Debian package installs it; that package needs root to update. On the Child, download ${asset} (x86-64) from the OpenCodex release page and run sudo apt install ./${asset}`;
+  // Command first: a Home keeps at most 256 characters of a job hint (src/link/child-ops-engine.ts).
+  return `On the Child, download ${asset} from the OpenCodex release page and run: sudo apt install ./${asset} (root; the desktop app's Debian package owns ${DEB_CLI_PATH}; x86-64 only)`;
 }
