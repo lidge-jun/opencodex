@@ -2,6 +2,7 @@ import { codexConversationHeaders, codexLineageScopeKey } from "../../codex/line
 import type { RouteResult } from "../../router";
 import type { OcxConfig } from "../../types";
 import { resolveContextPrincipal, type DataPlaneAdmission } from "../auth-cors";
+import type { HandleResponsesOptions } from "./core-options";
 import { resolveChosenTarget } from "./shadow-target-availability";
 
 /**
@@ -60,6 +61,20 @@ export function bridgedConversationScope(req: Request, config: OcxConfig, admiss
   const localScope = !clientPrincipalId && admission?.kind === "loopback" && config.shadowCallIntercept?.followConversation
     ? localShadowFollowScope(req.headers) : undefined;
   return { replayPrincipal: { clientPrincipalId }, ...(localScope ? { shadowFollowLocalScope: localScope } : {}) };
+}
+
+/** Resolve ownership before routing changes the model or a combo changes the request headers. */
+export function resolveConversationRoutingContext(req: Request, config: OcxConfig, options: HandleResponsesOptions) {
+  const replayPrincipal = options.replayPrincipal
+    ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
+  let shadowLocalScope: string | undefined;
+  if (config.shadowCallIntercept?.followConversation && options.admission?.kind === "loopback" && !replayPrincipal) {
+    shadowLocalScope = options.shadowFollowLocalScope;
+    if (!shadowLocalScope && !options.replayPrincipal && options.inboundTransport !== "websocket") {
+      shadowLocalScope = localShadowFollowScope(req.headers);
+    }
+  }
+  return { replayPrincipal, shadowLocalScope, shadowConversation: captureShadowConversation(config, req.headers, replayPrincipal, shadowLocalScope) };
 }
 
 /** Capture once, so a delayed reroute refers to the original caller and conversation. */

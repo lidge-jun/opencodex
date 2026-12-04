@@ -65,7 +65,7 @@ import {
   shouldInterceptShadowCall,
 } from "../../lib/shadow-call";
 import { sanitizeLogMetadataString } from "../../lib/redact";
-import { captureShadowConversation, localShadowFollowScope, markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, shadowCallTargetModel } from "./shadow-follow-conversation";
+import { markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, resolveConversationRoutingContext, shadowCallTargetModel } from "./shadow-follow-conversation";
 import {
   hasUnreadableEncryptedAgentTask,
   sanitizeEncryptedContentInPlace,
@@ -392,16 +392,7 @@ export async function prepareResponsesRequest(
   // per-turn provenance; WS frames must not inherit the handshake's classification.
   const threadSpawn = isThreadSpawnRequest(req.headers);
   const preserveShadowModel = shadowCallPreservesSelectedModel(body, req.headers, options.inboundTransport);
-  const replayPrincipal = options.replayPrincipal
-    ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
-  let shadowLocalScope: string | undefined;
-  if (config.shadowCallIntercept?.followConversation && options.admission?.kind === "loopback" && !replayPrincipal) {
-    shadowLocalScope = options.shadowFollowLocalScope;
-    if (!shadowLocalScope && !options.replayPrincipal && options.inboundTransport !== "websocket") {
-      shadowLocalScope = localShadowFollowScope(req.headers);
-    }
-  }
-  const shadowConversation = captureShadowConversation(config, req.headers, replayPrincipal, shadowLocalScope);
+  const { replayPrincipal, shadowLocalScope, shadowConversation } = resolveConversationRoutingContext(req, config, options);
   const shadowTargetModel = shadowCallTargetModel(config, shadowConversation, modelId => previewRouteModel(config, modelId));
   if (!concreteSelection && !options.compactionRoutingOverride && !options.internalDecisionCall && !preserveShadowModel && !memoryModelApplies && body && typeof body === "object" && !Array.isArray(body)) {
     const shadowIntercept = config.shadowCallIntercept;
