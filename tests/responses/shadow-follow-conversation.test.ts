@@ -178,17 +178,33 @@ describe("shadow calls follow the conversation's provider (#9096)", () => {
     expect(peerTarget(config, { ...socket, shadowFollowLocalScope: localScope })).toBe("alt/alt-helper");
   }));
 
-  test("a local combo passes its captured scope to an explicitly keyless child", () => runWithRequestPeer({ local: true }, () => {
+  test("a local combo passes its captured scope to an explicitly keyless child", async () => withTempHome(async () => {
     const config = followConfig({ alt: "alt/alt-helper" });
+    config.combos = { pair: { strategy: "failover", targets: [{ provider: "alt", model: "alt-main" }] } };
     const admission = { kind: "loopback", source: "loopback" } as const;
-    const parent = resolveConversationRoutingContext(new Request("http://localhost/v1/responses"), config, { admission });
-    expect(parent.shadowLocalScope).toBeDefined();
-    const prepare = readFileSync(repoPath("src/server/responses/request-prepare.ts"), "utf8");
-    const dispatch = prepare.match(/return requestDispatchers\.handleComboResponses\([\s\S]*?\n\s*\}\);/);
-    expect(dispatch?.[0]).toContain("...(shadowLocalScope ? { shadowFollowLocalScope: shadowLocalScope } : {})");
-    const child = { admission, replayPrincipal: { clientPrincipalId: undefined }, shadowFollowLocalScope: parent.shadowLocalScope };
-    rememberConversationProvider(peerTurn(config, child), "alt");
-    expect(peerTarget(config, { admission })).toBe("alt/alt-helper");
+    // Register the budget's onTestFinished cleanup in the test context, before entering the peer scope.
+    const translatorBudget = createTestTranslatorBudget();
+    const req = new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json", "session-id": "fixture-session", "thread-id": "fixture-thread" },
+      body: JSON.stringify({ model: "combo/pair", input: "hi", stream: false }),
+    });
+    const response = await runWithRequestPeer({ local: true }, () => prepareResponsesRequest({
+      req, config, logCtx: { model: "", provider: "" }, options: { admission, translatorBudget },
+    }, { pendingHostAdmissionLease: null, authCtx: { kind: "main", accountId: null } } as never, {
+      handleResponses: () => Promise.reject(new Error("unexpected recursion")),
+      async handleComboResponses(_req, _body, combo, _config, _log, childOptions) {
+        const expectedScope = localShadowFollowScope(req.headers);
+        const child = { ...childOptions, replayPrincipal: { clientPrincipalId: undefined } };
+        rememberConversationProvider(peerTurn(config, child), "alt");
+        return Response.json({
+          combo, captured: expectedScope !== undefined && childOptions.shadowFollowLocalScope === expectedScope,
+          helperModel: peerTarget(config, { admission }),
+        });
+      },
+    }));
+    if (!(response instanceof Response)) throw new Error("expected an early combo dispatch");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ combo: "pair", captured: true, helperModel: "alt/alt-helper" });
   }));
 
   test("translated callers carry the original local or named scope alongside replay ownership", () => runWithRequestPeer({ local: true }, () => {
