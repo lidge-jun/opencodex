@@ -137,6 +137,40 @@ describe("frames", () => {
     expect(omittedOutput).not.toContain("[result id=b]");
   });
 
+  test("retains paired results for a priority assistant reply and rejects prefixes that leave no room under the byte ceiling", () => {
+    // CodeRabbit trigger: priority priorReply (text + call a) + 20KB result + large latestUser.
+    const priorityCall = {
+      context: {
+        messages: [
+          {
+            role: "assistant",
+            content: [
+              { type: "text", text: "PROPOSAL_" + "p".repeat(95_000) },
+              { type: "toolCall", id: "a", name: "exec", arguments: {} },
+            ],
+          },
+          { role: "toolResult", toolCallId: "a", content: "RES_HEAD\n" + "r".repeat(20_000) + "\nRES_TAIL" },
+          { role: "user", content: "LATEST_" + "u".repeat(95_000) },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+    const priorityOutput = buildAcpPrompt(priorityCall, false);
+    expect(Buffer.byteLength(priorityOutput, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(priorityOutput).toContain("[call exec id=a]");
+    expect(priorityOutput).toContain("[result id=a]\nRES_HEAD");
+    expect(priorityOutput).toContain("RES_TAIL");
+
+    // Oversized fallback prefix (> 175,904 bytes) must never push prefix + body past MAX_ACP_PROMPT_BYTES.
+    const hugePrefix = "p".repeat(MAX_ACP_PROMPT_BYTES - 500);
+    const smallPrompt = { context: { messages: [{ role: "user", content: "x".repeat(5_000) }] } } as unknown as OcxParsedRequest;
+    const tightBlocks = acpPromptBlocks(smallPrompt, false, hugePrefix);
+    const tightCombined = tightBlocks.map(block => block.type === "text" ? block.text : "").join("");
+    expect(Buffer.byteLength(tightCombined, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+
+    const overflowingPrefix = "p".repeat(MAX_ACP_PROMPT_BYTES);
+    expect(() => acpPromptBlocks(smallPrompt, false, overflowingPrefix)).toThrow();
+  });
+
   test("terminal table: only end_turn, max_tokens and refusal finish", () => {
     expect(acpTerminal("end_turn", false)).toEqual({ kind: "done" });
     expect(acpTerminal("max_tokens", false)).toEqual({ kind: "done", stopReason: "max_tokens" });

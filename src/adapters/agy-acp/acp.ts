@@ -263,13 +263,9 @@ export function buildAcpPrompt(
   const final = messages.at(-1);
   const pairedCall = final?.role === "toolResult" ? messages.findLastIndex(m =>
     m.role === "assistant" && m.content.some(p => p.type === "toolCall" && p.id === final.toolCallId)) : -1;
-  const pairedCallIds = pairedCall >= 0 && messages[pairedCall]!.role === "assistant"
-    ? new Set(messages[pairedCall]!.content.filter((p): p is OcxToolCall => p.type === "toolCall").map(c => c.id))
-    : undefined;
   for (const [index, message] of messages.entries()) {
     const priority = index === latestUser || index === priorUser || index === priorReply
-      || index === pairedCall || index === messages.length - 1
-      || (pairedCall >= 0 && index > pairedCall && message.role === "toolResult" && pairedCallIds!.has(message.toolCallId));
+      || index === pairedCall || index === messages.length - 1;
     if (message.role === "toolResult") {
       const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
       const status = message.isError ? " error" : "";
@@ -291,6 +287,13 @@ export function buildAcpPrompt(
     add(fence(label, text), priority, callIds ? { callIds } : {});
   }
   if (!blocks.length) return "(empty)";
+  // Every priority assistant turn carrying tool calls keeps all of its paired results as priority too.
+  for (const [i, block] of blocks.entries()) {
+    if (!block.priority || !block.callIds?.length) continue;
+    for (const resultIndex of resultBlocksByCallBlock.get(i) ?? []) {
+      blocks[resultIndex]!.priority = true;
+    }
+  }
   const totalBytes = blocks.reduce((sum, block, index) => sum + block.bytes + (index > 0 ? 2 : 0), 0);
   if (totalBytes <= budgetBytes) return blocks.map(block => block.text).join("\n\n");
 
@@ -424,11 +427,15 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
   const pattern = new RegExp(marker + "(\\d+)" + marker, "g");
   const prefixText = prefix ? prefix + "\n\n" : "";
   const prefixBytes = Buffer.byteLength(prefixText, "utf8");
+  const bodyBudget = MAX_ACP_PROMPT_BYTES - prefixBytes;
+  if (bodyBudget < 1) {
+    throw new UnsupportedAcpMedia("The ACP prompt exceeds the replay budget.");
+  }
   const text = buildAcpPrompt(
     { ...parsed, context: { ...parsed.context, messages } },
     includeSystem,
     images.length ? pattern : undefined,
-    Math.max(4_096, MAX_ACP_PROMPT_BYTES - prefixBytes),
+    bodyBudget,
   );
   const blocks: AcpPromptBlock[] = [];
   if (prefixText) blocks.push({ type: "text", text: prefixText });
