@@ -64,7 +64,7 @@ test.skipIf(!initRefused || process.platform === "win32")("ocx status --json and
     writeFileSync(join(home, "config.json"), JSON.stringify({ port, codexAutoStart: false }));
     writeFileSync(join(home, "runtime-port.json"), JSON.stringify({ pid: 1, port, hostname: "127.0.0.1" }));
     const run = (args: string[]) => spawnSync(process.execPath, [repoPath("src/cli/index.ts"), ...args], {
-      cwd: repoPath(), env: { ...process.env, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex") }, encoding: "utf8",
+      cwd: repoPath(), env: { ...process.env, HOME: home, USERPROFILE: home, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex") }, encoding: "utf8",
     });
     const json = run(["status", "--json"]);
     expect(json.stderr).toBe("");

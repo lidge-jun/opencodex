@@ -79,13 +79,15 @@ test("spawns the client tunnel with the exact local forward argv and writes a pr
       knownHostsFile: join(configDir, "link", "known_hosts"),
     }));
     const pidfile = clientTunnelPidfilePath(configDir);
-    expect(JSON.parse(readFileSync(pidfile, "utf8"))).toEqual({
+    expect(JSON.parse(readFileSync(pidfile, "utf8"))).toMatchObject({
       version: 1,
       linkId: sidecar().linkId,
       pid: fake.children[0]!.child.pid,
       argv: fake.children[0]!.child.argv,
       ownerPid: process.pid,
       startTime: "fixture-start",
+      // The owner's own identity (tests/clients/client-link-tunnel-owner-holder.test.ts).
+      ownerScope: expect.any(Object),
     });
     if (process.platform !== "win32") expect(statSync(pidfile).mode & 0o777).toBe(0o600);
     fake.children[0]!.resolve(0);
