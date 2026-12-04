@@ -54,6 +54,8 @@ export interface CliDispatchDeps {
   /** Spawn a detached proxy child (stdio ignore, unref'd, provenance env). */
   spawnDetached: (argv: readonly string[]) => void;
   handleStart: () => Promise<void>;
+  /** Test seam: the pacing a refused service start waits out (src/service/start-refusal-backoff.ts). */
+  waitBeforeServiceRefusalExit?: () => Promise<unknown>;
   handleStop: (approval?: StopApproval) => Promise<StopOutcome>;
   inspectDesktopSupervision?: typeof inspectDesktopSupervision;
   handleEnsure: (options?: { existingIsSuccess?: boolean }) => Promise<boolean>;
@@ -112,7 +114,18 @@ const commandRunners: Record<string, CommandRunner> = {
       console.error(`Client state is ${clientState.kind}: ${clientState.reason}`);
       return 1;
     }
-    await deps.handleStart();
+    try {
+      await deps.handleStart();
+    } catch (error) {
+      const pacing = await import("../service/start-refusal-backoff");
+      if (!pacing.isStartupOwnershipRefusal(error)) throw error;
+      console.error(`❌ ${error.message}`);
+      // A service manager restarts a failed start within seconds; pace it (src/service/start-refusal-backoff.ts).
+      if (process.env.OCX_SERVICE) {
+        await (deps.waitBeforeServiceRefusalExit ?? pacing.waitBeforeServiceRefusalExit)();
+      }
+      return 1;
+    }
     return Number(process.exitCode ?? 0);
   },
   stop: async deps => {
