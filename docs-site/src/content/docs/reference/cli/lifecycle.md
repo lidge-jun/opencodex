@@ -69,11 +69,15 @@ manager approval leaves the process running and reports an ownership refusal.
 When startup is refused because proxy ownership is unverified, the error names the reason. For the
 two PID reasons (`pid-probe-failed`, `pid-identity-unverified`) it also names the recovery: if no
 OpenCodex proxy is running for this home, delete `runtime-port.json` and `ocx.pid` in
-`$OPENCODEX_HOME`, then start again. A runtime record written by a current version carries its
-owner's process creation time and PID namespace, so a recorded PID that another process reuses later
-(after a reboot, for example) is recognised and startup proceeds by itself. A record written by
-2.100.13 or earlier has no PID namespace: if its PID is reused, startup can keep refusing until you
-remove the two files once as above, and the record written next uses the new format. On Windows the
+`$OPENCODEX_HOME` (`~/.opencodex` when it is unset), then start again. A runtime record written by
+a current version carries its owner's process creation time and PID namespace, so on macOS, Windows
+and a Linux host's own PID namespace a recorded PID that another process reuses later (after a reboot,
+for example) is recognised and startup proceeds by itself. A container's own PID namespace is compared
+only within one boot: after a reboot, a reused PID there is recognised only when its readable command
+line shows a program other than OpenCodex, and startup still refuses when the command line is
+unreadable or the process belongs to another user; remove the two files once as above. A record
+written by 2.100.13 or earlier has no PID namespace: if its PID is reused, startup can keep refusing
+until you remove the two files once, and the record written next uses the new format. On Windows the
 creation time comes from the process handle, or from CIM when the handle cannot be opened; CI
 exercises the handle path on Windows runners, and the CIM path has not been checked on a real host.
 
