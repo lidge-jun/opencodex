@@ -19,8 +19,14 @@ import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../.
 export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
 /** Hard ceiling on total stdout bytes consumed for one turn. */
 export const MAX_ACP_TOTAL_BYTES = 64 * 1024 * 1024;
-/** Ceiling on the flattened conversation handed to one ACP prompt. */
-export const MAX_ACP_PROMPT_CHARS = 200_000;
+/**
+ * Hard ceiling on UTF-8 bytes across all text blocks handed to one ACP prompt.
+ * Stays below Antigravity CLI's ~211 KB `<USER_REQUEST>` tail-truncation threshold so multi-byte
+ * CJK history and client-tool prefixes never slice off the latest user request or tool output.
+ */
+export const MAX_ACP_PROMPT_BYTES = 180_000;
+/** Character-unit alias matching {@link MAX_ACP_PROMPT_BYTES} for single-byte ASCII callers. */
+export const MAX_ACP_PROMPT_CHARS = MAX_ACP_PROMPT_BYTES;
 /** Hard ceiling on base64-encoded bytes for one inline ACP image block. */
 export const MAX_ACP_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024;
 /** Hard ceiling on aggregate base64-encoded bytes across all inline ACP image blocks in one prompt. */
@@ -41,9 +47,39 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
   };
 }
 
-export function sessionNewFrame(id: JsonRpcId, cwd: string, systemPrompt?: string, mcpServers: readonly object[] = []): Frame {
+export type AcpSystemPromptMode = "session" | "antigravity_meta";
+
+/** Detect whether the ACP server accepts session-level system instructions on `session/new`. */
+export function detectAcpSystemPromptMode(agentCapabilities: unknown): AcpSystemPromptMode | undefined {
+  if (!agentCapabilities || typeof agentCapabilities !== "object") return undefined;
+  const caps = agentCapabilities as {
+    sessionCapabilities?: { systemPrompt?: unknown };
+    _meta?: { antigravity?: { systemPrompt?: { append?: unknown } } };
+  };
+  if (caps.sessionCapabilities?.systemPrompt && typeof caps.sessionCapabilities.systemPrompt === "object") {
+    return "session";
+  }
+  if (caps._meta?.antigravity?.systemPrompt?.append === true) {
+    return "antigravity_meta";
+  }
+  return undefined;
+}
+
+export function sessionNewFrame(
+  id: JsonRpcId,
+  cwd: string,
+  systemPrompt?: string,
+  mcpServers: readonly object[] = [],
+  systemPromptMode: AcpSystemPromptMode = "session",
+): Frame {
   const params: Frame = { cwd, mcpServers };
-  if (systemPrompt) params.systemPrompt = { mode: "append", content: [{ type: "text", text: systemPrompt }] };
+  if (systemPrompt) {
+    if (systemPromptMode === "antigravity_meta") {
+      params._meta = { antigravity: { systemPrompt: { append: systemPrompt } } };
+    } else {
+      params.systemPrompt = { mode: "append", content: [{ type: "text", text: systemPrompt }] };
+    }
+  }
   return { jsonrpc: "2.0", id, method: "session/new", params };
 }
 
@@ -107,16 +143,56 @@ export function acpSystemText(parsed: OcxParsedRequest): string {
   return parsed.context.systemPrompt?.filter(line => line.trim().length > 0).join("\n") ?? "";
 }
 
-/** Keep both ends of a priority block and preserve image placeholders as indivisible units. */
-function clipPromptBlock(text: string, limit: number, imagePattern?: RegExp): string {
-  if (text.length <= limit) return text;
+const MIN_CLIPPED_BLOCK_BYTES = 256;
+
+function utf8CodePointBytes(cp: number): number {
+  return cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+}
+
+function utf8PrefixEnd(text: string, maxBytes: number): number {
+  if (maxBytes <= 0) return 0;
+  let used = 0;
+  let index = 0;
+  while (index < text.length) {
+    const cp = text.codePointAt(index)!;
+    const step = cp > 0xffff ? 2 : 1;
+    const next = used + utf8CodePointBytes(cp);
+    if (next > maxBytes) break;
+    used = next;
+    index += step;
+  }
+  return index;
+}
+
+function utf8SuffixStart(text: string, maxBytes: number): number {
+  if (maxBytes <= 0) return text.length;
+  let used = 0;
+  let index = text.length;
+  while (index > 0) {
+    const low = text.charCodeAt(index - 1);
+    const isPair = low >= 0xdc00 && low <= 0xdfff && index >= 2
+      && text.charCodeAt(index - 2) >= 0xd800 && text.charCodeAt(index - 2) <= 0xdbff;
+    const step = isPair ? 2 : 1;
+    const cp = isPair ? text.codePointAt(index - 2)! : low;
+    const next = used + utf8CodePointBytes(cp);
+    if (next > maxBytes) break;
+    used = next;
+    index -= step;
+  }
+  return index;
+}
+
+/** Keep both ends of a block within `limitBytes` UTF-8 bytes and preserve image placeholders as indivisible units. */
+function clipPromptBlock(text: string, limitBytes: number, imagePattern?: RegExp): string {
+  if (Buffer.byteLength(text, "utf8") <= limitBytes) return text;
   const cut = "\n[...truncated...]\n";
   const images = imagePattern ? Array.from(text.matchAll(imagePattern)) : [];
-  const imageChars = images.reduce((sum, image) => sum + image[0].length, 0);
-  const half = Math.floor((limit - cut.length - imageChars) / 2);
-  if (half < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
-  let left = half;
-  let right = text.length - half;
+  const imageBytes = images.reduce((sum, image) => sum + image[0].length, 0);
+  const halfBytes = Math.floor((limitBytes - cut.length - imageBytes) / 2);
+  if (halfBytes < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
+  let left = utf8PrefixEnd(text, halfBytes);
+  let right = utf8SuffixStart(text, halfBytes);
+  if (left > right) right = left;
   const middle: string[] = [];
   for (const image of images) {
     const start = image.index;
@@ -129,16 +205,54 @@ function clipPromptBlock(text: string, limit: number, imagePattern?: RegExp): st
   return text.slice(0, left) + cut + middle.join("") + text.slice(right);
 }
 
+function tryClipBoundaryBlock(text: string, limitBytes: number, imagePattern?: RegExp): string | undefined {
+  if (limitBytes < MIN_CLIPPED_BLOCK_BYTES) return undefined;
+  try {
+    return clipPromptBlock(text, limitBytes, imagePattern);
+  } catch (error) {
+    if (error instanceof UnsupportedAcpMedia) return undefined;
+    throw error;
+  }
+}
+
 /**
  * Flatten the conversation into the single text block one ACP prompt carries. ACP has no
  * multi-message history on session/prompt. System text is included only when the CLI did not
- * advertise `sessionCapabilities.systemPrompt` (then it travels on session/new instead, never both).
+ * advertise session-level system prompt support (then it travels on session/new instead, never both).
  */
-export function buildAcpPrompt(parsed: OcxParsedRequest, includeSystem: boolean, imagePattern?: RegExp): string {
+export function buildAcpPrompt(
+  parsed: OcxParsedRequest,
+  includeSystem: boolean,
+  imagePattern?: RegExp,
+  budgetBytes = MAX_ACP_PROMPT_BYTES,
+): string {
   const messages = parsed.context.messages;
   const latestUser = messages.findLastIndex(message => message.role === "user");
-  const blocks: { text: string; priority: boolean }[] = [];
-  const add = (text: string, priority = false) => blocks.push({ text, priority });
+  interface PromptBlock {
+    text: string;
+    bytes: number;
+    priority: boolean;
+    callIds?: readonly string[];
+    toolCallId?: string;
+  }
+  const blocks: PromptBlock[] = [];
+  const latestCallBlock = new Map<string, number>();
+  const pairedCallOfResult = new Map<number, number>();
+  const resultBlocksByCallBlock = new Map<number, number[]>();
+  const add = (text: string, priority = false, meta: { callIds?: readonly string[]; toolCallId?: string } = {}) => {
+    const index = blocks.push({ text, bytes: Buffer.byteLength(text, "utf8"), priority, ...meta }) - 1;
+    if (meta.callIds?.length) {
+      resultBlocksByCallBlock.set(index, []);
+      for (const id of meta.callIds) latestCallBlock.set(id, index);
+    }
+    if (meta.toolCallId !== undefined) {
+      const callIndex = latestCallBlock.get(meta.toolCallId);
+      if (callIndex !== undefined) {
+        pairedCallOfResult.set(index, callIndex);
+        resultBlocksByCallBlock.get(callIndex)!.push(index);
+      }
+    }
+  };
   const system = includeSystem ? acpSystemText(parsed) : "";
   if (system) add(fence("System", system), true);
 
@@ -155,43 +269,86 @@ export function buildAcpPrompt(parsed: OcxParsedRequest, includeSystem: boolean,
     if (message.role === "toolResult") {
       const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
       const status = message.isError ? " error" : "";
-      add(fence("Tool", `[result${status} id=${message.toolCallId}]\n${body}`), priority);
+      add(fence("Tool", `[result${status} id=${message.toolCallId}]\n${body}`), priority, { toolCallId: message.toolCallId });
       continue;
     }
     const parts = typeof message.content === "string" ? [] : message.content;
     let text = typeof message.content === "string" ? message.content
       : parts.map(p => p.type === "text" ? p.text : "").filter(Boolean).join("\n");
+    let callIds: string[] | undefined;
     if (message.role === "assistant") {
-      const calls = message.content.filter((p): p is OcxToolCall => p.type === "toolCall")
-        .map(c => `[call ${c.name} id=${c.id}]\n${JSON.stringify(c.arguments ?? {})}`);
+      const toolCalls = message.content.filter((p): p is OcxToolCall => p.type === "toolCall");
+      if (toolCalls.length) callIds = toolCalls.map(c => c.id);
+      const calls = toolCalls.map(c => `[call ${c.name} id=${c.id}]\n${JSON.stringify(c.arguments ?? {})}`);
       text = [text, ...calls].filter(Boolean).join("\n\n");
     }
     if (!text.trim()) continue;
     const label = message.role === "assistant" ? "Assistant" : message.role === "developer" ? "System" : "User";
-    add(fence(label, text), priority);
+    add(fence(label, text), priority, callIds ? { callIds } : {});
   }
   if (!blocks.length) return "(empty)";
-  const joined = blocks.map(block => block.text).join("\n\n");
-  if (joined.length <= MAX_ACP_PROMPT_CHARS) return joined;
+  const totalBytes = blocks.reduce((sum, block, index) => sum + block.bytes + (index > 0 ? 2 : 0), 0);
+  if (totalBytes <= budgetBytes) return blocks.map(block => block.text).join("\n\n");
 
   // Keep the decision, approved scope, paired call and outcome in order under pressure.
   // Reserve space for both ends of each anchor (a command result often ends with its exit status).
   const header = "[truncated]\n";
-  let remaining = MAX_ACP_PROMPT_CHARS - header.length;
+  let remaining = budgetBytes - Buffer.byteLength(header, "utf8");
   const count = Math.max(1, blocks.filter(b => b.priority).length);
   const allowance = Math.floor(remaining / count) - 2;
+  if (allowance < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
   const kept = new Map<number, string>();
+  const keep = (index: number, text: string) => {
+    kept.set(index, text);
+    remaining -= Buffer.byteLength(text, "utf8") + 2;
+  };
   for (const [i, block] of blocks.entries()) {
     if (!block.priority) continue;
-    const text = clipPromptBlock(block.text, allowance, imagePattern);
-    kept.set(i, text);
-    remaining -= text.length + 2;
+    keep(i, clipPromptBlock(block.text, allowance, imagePattern));
   }
+  // Fill strictly from newest backwards without skipping recent turns or leaving orphan tool calls.
   for (let i = blocks.length - 1; i >= 0; i--) {
+    if (kept.has(i)) continue;
     const block = blocks[i]!;
-    if (block.priority || block.text.length + 2 > remaining) continue;
-    kept.set(i, block.text);
-    remaining -= block.text.length + 2;
+    if (block.toolCallId !== undefined) {
+      const callIndex = pairedCallOfResult.get(i);
+      const needCall = callIndex !== undefined && !kept.has(callIndex) ? blocks[callIndex]! : undefined;
+      const callReserve = needCall ? needCall.bytes + 2 : 0;
+      if (block.bytes + 2 + callReserve <= remaining) {
+        if (needCall && callIndex !== undefined) keep(callIndex, needCall.text);
+        keep(i, block.text);
+        continue;
+      }
+      if (needCall && callIndex !== undefined) {
+        const callBudget = Math.min(needCall.bytes, Math.floor(remaining / 2) - 2);
+        const clippedCall = needCall.bytes <= callBudget
+          ? needCall.text
+          : tryClipBoundaryBlock(needCall.text, callBudget, imagePattern);
+        if (clippedCall !== undefined) {
+          const callBytes = Buffer.byteLength(clippedCall, "utf8") + 2;
+          const clippedResult = tryClipBoundaryBlock(block.text, remaining - callBytes - 2, imagePattern);
+          if (clippedResult !== undefined) {
+            keep(callIndex, clippedCall);
+            keep(i, clippedResult);
+          }
+        }
+      } else {
+        const clippedResult = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern);
+        if (clippedResult !== undefined) keep(i, clippedResult);
+      }
+      break;
+    }
+    if (block.callIds?.length) {
+      const results = resultBlocksByCallBlock.get(i) ?? [];
+      if (!results.length || results.some(resultIndex => !kept.has(resultIndex))) break;
+    }
+    if (block.bytes + 2 <= remaining) {
+      keep(i, block.text);
+      continue;
+    }
+    const clipped = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern);
+    if (clipped !== undefined) keep(i, clipped);
+    break;
   }
   return header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
 }
@@ -242,9 +399,16 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     return { ...message, content };
   });
   const pattern = new RegExp(marker + "(\\d+)" + marker, "g");
-  const text = buildAcpPrompt({ ...parsed, context: { ...parsed.context, messages } }, includeSystem, images.length ? pattern : undefined);
+  const prefixText = prefix ? prefix + "\n\n" : "";
+  const prefixBytes = Buffer.byteLength(prefixText, "utf8");
+  const text = buildAcpPrompt(
+    { ...parsed, context: { ...parsed.context, messages } },
+    includeSystem,
+    images.length ? pattern : undefined,
+    Math.max(4_096, MAX_ACP_PROMPT_BYTES - prefixBytes),
+  );
   const blocks: AcpPromptBlock[] = [];
-  if (prefix) blocks.push({ type: "text", text: prefix + "\n\n" });
+  if (prefixText) blocks.push({ type: "text", text: prefixText });
   let offset = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > offset) blocks.push({ type: "text", text: text.slice(offset, match.index) });
