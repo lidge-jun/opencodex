@@ -1088,8 +1088,8 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
     },
   };
   const proxyUp = Boolean(live) || Boolean(pid && health.ok);
-  // Stale records already proved their process gone with the port refusing: a start recovers them.
-  const startupRefusal = proxyUp || staleProcessState ? null : await (await import("./startup-refusal-status"))
+  // The standalone start fence's refusal; a connected client starts through its own fence (client-start-fence.ts).
+  const startupRefusal = proxyUp || config.runtimeRole === "client" ? null : await (await import("./startup-refusal-status"))
     .observeStandingStartupRefusal(() => ({ port: config.port, hostname: config.hostname }));
   const proxyLabel = startupRefusal ? `not running; startup is refused. ${startupRefusal.message}` : live
     ? `running (PID ${live.pid ?? pid ?? "unknown"})`

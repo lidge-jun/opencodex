@@ -1871,7 +1871,7 @@ export async function runDoctor(args: string[] = []): Promise<void> {
       port: doctorConfig.port,
       hostname: doctorConfig.hostname,
     }),
-    startupRefusal: live ? null : (await (await import("./startup-refusal-status"))
+    startupRefusal: live || doctorConfig.runtimeRole === "client" ? null : (await (await import("./startup-refusal-status"))
       .observeStandingStartupRefusal(() => ({ port: doctorConfig.port, hostname: doctorConfig.hostname })))?.message,
   });
   if (proxyDown) hints.push(proxyDown);
