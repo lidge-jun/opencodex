@@ -265,17 +265,11 @@ export async function stopTrackedProxyIfRunning(io: TrackedProxyStopIo = {}): Pr
   const pid = readPid();
   const trackedKillPid = verifiedKillTarget(pid);
   if (trackedKillPid !== null && isProcessAlive(trackedKillPid)) {
-    try {
-      if (io.stop) await io.stop(trackedKillPid, null);
-      else await stopProxy(trackedKillPid, io);
-      stopped = true;
-    } catch (error) {
-      // A signal this user may not send (EPERM) reaches another user's process: the PID was reused,
-      // so the tracked proxy is gone and its records are stale. Any other failure still propagates.
-      if ((error as NodeJS.ErrnoException)?.code !== "EPERM") throw error;
-    }
+    if (io.stop) await io.stop(trackedKillPid, null);
+    else await stopProxy(trackedKillPid, io);
     removePid(trackedKillPid);
     removeRuntimePort(trackedKillPid);
+    stopped = true;
   } else if (pid) {
     removePid(pid);
     removeRuntimePort(pid);
