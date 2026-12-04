@@ -142,6 +142,52 @@ export function readRootTomlString(content: string, key: string): string | null 
   return null;
 }
 
+const TOML_READ_CACHE_MAX = 8;
+const tomlReadCache = new Map<string, { fingerprint: string; text: string }>();
+
+function statFingerprint(filePath: string): string | null {
+  try {
+    const st = statSync(filePath, { bigint: true });
+    return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Read a small TOML file once per unchanged stat fingerprint (bounded to 8 paths). */
+export function readCachedTomlText(configPath: string): string | null {
+  const fingerprint = statFingerprint(configPath);
+  if (fingerprint === null) {
+    tomlReadCache.delete(configPath);
+    return null;
+  }
+  const cached = tomlReadCache.get(configPath);
+  if (cached && cached.fingerprint === fingerprint) return cached.text;
+  try {
+    const text = readFileSync(configPath, "utf8");
+    if (!tomlReadCache.has(configPath) && tomlReadCache.size >= TOML_READ_CACHE_MAX) {
+      const oldest = tomlReadCache.keys().next().value;
+      if (oldest !== undefined) tomlReadCache.delete(oldest);
+    }
+    tomlReadCache.set(configPath, { fingerprint, text });
+    return text;
+  } catch {
+    tomlReadCache.delete(configPath);
+    return null;
+  }
+}
+
+/** Read a root TOML string key through the stat-fingerprinted TOML read cache. */
+export function readCachedRootTomlString(configPath: string, key: string): string | null {
+  const text = readCachedTomlText(configPath);
+  return text === null ? null : readRootTomlString(text, key);
+}
+
+/** Test-only seam to clear cached TOML file contents between isolated runs. */
+export function resetTomlReadCacheForTests(): void {
+  tomlReadCache.clear();
+}
+
 export function resolveCodexConfigPath(path: string): string {
   return isAbsolute(path) ? path : join(CODEX_HOME, path);
 }
@@ -244,7 +290,9 @@ export function codexCatalogBindingForPath(configPath: string, catalogPath: stri
 export function readCodexCatalogBinding(configPath?: string, configText?: string): string | null {
   try {
     configPath ??= activeCodexConfigPath();
-    const binding = readRootTomlString(configText ?? readFileSync(configPath, "utf8"), "model_catalog_json");
+    const text = configText ?? readCachedTomlText(configPath);
+    if (text === null) return null;
+    const binding = readRootTomlString(text, "model_catalog_json");
     return binding ? resolveCodexCatalogPath(configPath, binding) : null;
   } catch { return null; }
 }

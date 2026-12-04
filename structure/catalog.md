@@ -7,7 +7,7 @@ Explicit Codex CLI installation observation supplies no selected-runtime proof t
 
 Native steering follows [the shared WebSocket contract](transports/streaming-health.md#experimental-native-mid-turn-steering); this surface's defaults remain unchanged.
 
-Catalog discovery remains separate from the Responses final-route [core module ownership](transports/responses.md#core-module-ownership).
+Catalog discovery remains separate from the Responses final-route [core module ownership](transports/responses.md#core-module-ownership). The Responses roster and effort readers share frozen catalog snapshots. File identity, size, and nanosecond modification and change times govern reuse of the catalog and Codex TOML text. The roster applies request-owned context overrides to copies of catalog rows.
 
 The configuration-only [plaintext V2 contract](subagents.md#plaintext-v2-agent-messages)
 is scoped to canonical ChatGPT Responses forwarding; other source-area behavior described here is unchanged. CLI installation inspection reason codes, including Windows deferral, follow the [runtime inspection contract](runtime.md#lifecycle).

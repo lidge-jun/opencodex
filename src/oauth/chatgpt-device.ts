@@ -1,5 +1,6 @@
 import type { OAuthController, OAuthCredentials } from "./types";
 import { CHATGPT_CLIENT_ID, CHATGPT_TOKEN_URL, credsFromToken } from "./chatgpt-shared";
+import { cancelResponseBodyBestEffort } from "../lib/upstream-retry";
 
 /**
  * OpenAI deviceauth (device-code) grant for the ChatGPT/Codex provider.
@@ -101,7 +102,10 @@ async function requestUserCode(signal?: AbortSignal): Promise<DeviceUserCode> {
     body: JSON.stringify({ client_id: CHATGPT_CLIENT_ID }),
     signal: deviceFetchSignal(signal),
   });
-  if (!response.ok) throw deviceError("request", response.status);
+  if (!response.ok) {
+    cancelResponseBodyBestEffort(response);
+    throw deviceError("request", response.status);
+  }
   const payload = (await response.json()) as Record<string, unknown>;
   const deviceAuthId = nonEmptyString(payload.device_auth_id);
   // Upstream accepts both spellings, so a response using the alias must not be
@@ -139,6 +143,7 @@ async function pollForGrant(
       signal: deviceFetchSignal(signal),
     });
     if (response.status === 403 || response.status === 404) {
+      cancelResponseBodyBestEffort(response);
       // Cap the wait at the time actually left. Sleeping a full interval past
       // the deadline is how a 15-minute grant turns into a 20-minute wait.
       const remaining = deadline - Date.now();
@@ -146,11 +151,17 @@ async function pollForGrant(
       await sleep(Math.min(device.intervalMs, remaining), signal);
       continue;
     }
-    if (!response.ok) throw deviceError("poll", response.status);
+    if (!response.ok) {
+      cancelResponseBodyBestEffort(response);
+      throw deviceError("poll", response.status);
+    }
     // The deadline is checked again here, not only at the top of the loop: a
     // single poll can itself outlive the grant, and accepting a code that
     // expired mid-flight just moves the failure to the token exchange.
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline) {
+      cancelResponseBodyBestEffort(response);
+      break;
+    }
     const payload = (await response.json()) as Record<string, unknown>;
     const authorizationCode = nonEmptyString(payload.authorization_code);
     const codeVerifier = nonEmptyString(payload.code_verifier);
@@ -175,7 +186,10 @@ async function exchangeGrantRaw(grant: DeviceGrant, signal?: AbortSignal): Promi
     }).toString(),
     signal: deviceFetchSignal(signal),
   });
-  if (!response.ok) throw deviceError("token exchange", response.status);
+  if (!response.ok) {
+    cancelResponseBodyBestEffort(response);
+    throw deviceError("token exchange", response.status);
+  }
   return (await response.json()) as Record<string, unknown>;
 }
 

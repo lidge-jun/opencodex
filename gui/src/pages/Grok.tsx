@@ -3,7 +3,7 @@ import { EmptyState, Notice, Switch } from "../ui";
 import { IconChevron } from "../icons";
 import { useT, type TKey } from "../i18n/shared";
 import { readJsonOrThrow } from "../fetch-json";
-import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
+import { useSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
 import { setClientResourceData } from "../client-resource";
 import { DataSurfaceSkeleton } from "../components/data-surface";
@@ -65,7 +65,7 @@ function formatContext(value: number | undefined, t: TFn): string {
 export default function Grok({ apiBase, active = true }: { apiBase: string; active?: boolean }) {
   const t = useT();
   const cacheKey = `ocx.grok.status.v1:${apiBase}`;
-  const cachedEntry = readSessionListCacheEntry<GrokStatus>(cacheKey);
+  const cachedEntry = useSessionListCacheEntry<GrokStatus>(cacheKey, active);
   const cached = cachedEntry?.data ?? null;
   // Local edits are an OVERLAY on the server's selection rather than a copy of it. Copying meant
   // reconciling in an effect, which both fought the switches mid-interaction and tripped the

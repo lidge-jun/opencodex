@@ -15,6 +15,7 @@ import { normalizeOAuthPlan } from "./plan";
 import type { OAuthController, OAuthCredentials } from "./types";
 import { antigravityUserAgent, ANTIGRAVITY_IDE_VERSION } from "../adapters/client-fingerprint";
 import { AntigravityProjectDiscoveryError } from "./antigravity-discovery-diagnostics";
+import { cancelResponseBodyBestEffort } from "../lib/upstream-retry";
 
 const CLIENT_ID = process.env.GOOGLE_ANTIGRAVITY_CLIENT_ID
   || "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
@@ -83,6 +84,7 @@ async function postToken(body: Record<string, string>, signal?: AbortSignal): Pr
     signal: requestSignal(signal),
   });
   if (!response.ok) {
+    cancelResponseBodyBestEffort(response);
     // Status only — the body can carry grant/account details.
     throw new Error(`Antigravity token request failed: ${response.status}`);
   }
@@ -110,6 +112,7 @@ async function loadCodeAssistProject(accessToken: string, signal?: AbortSignal, 
     signal: requestSignal(signal),
   });
   if (!response.ok) {
+    cancelResponseBodyBestEffort(response);
     diagnostics?.observe("loadCodeAssist", response.status, undefined);
     return undefined;
   }
@@ -153,6 +156,7 @@ async function onboardProject(accessToken: string, signal?: AbortSignal, tierId 
       signal: requestSignal(signal),
     });
     if (!response.ok) {
+      cancelResponseBodyBestEffort(response);
       diagnostics?.observe("onboardUser", response.status, undefined);
       // Transient (429/5xx): keep polling within the attempt budget. Hard 4xx: give up now.
       if (response.status === 429 || response.status >= 500) {
@@ -304,7 +308,10 @@ export async function validateAntigravityImportCredential(
     headers: { Accept: "application/json", Authorization: `Bearer ${credential.access}` },
     signal: requestSignal(signal),
   });
-  if (!response.ok) throw new Error(`Antigravity identity request failed: ${response.status}`);
+  if (!response.ok) {
+    cancelResponseBodyBestEffort(response);
+    throw new Error(`Antigravity identity request failed: ${response.status}`);
+  }
   const body = (await response.json().catch(() => undefined)) as { email?: unknown; id?: unknown } | undefined;
   if (typeof body?.email !== "string" || body.email.length === 0) {
     throw new Error("Antigravity identity response did not include an email");
