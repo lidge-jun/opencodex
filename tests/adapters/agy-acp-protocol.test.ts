@@ -83,6 +83,60 @@ describe("frames", () => {
     expect(output).toContain("LATEST_USER");
   });
 
+  test("budgets parallel tool calls and all of their results as one atomic group", () => {
+    // Remaining budget (~1,970 bytes) can keep the call block intact and clip both results together.
+    const clippedTogether = {
+      context: {
+        messages: [
+          { role: "user", content: "U1_" + "x".repeat(88_900) },
+          {
+            role: "assistant",
+            content: [
+              { type: "toolCall", id: "a", name: "exec", arguments: {} },
+              { type: "toolCall", id: "b", name: "exec", arguments: {} },
+            ],
+          },
+          { role: "toolResult", toolCallId: "a", content: "HEAD_A\n" + "a".repeat(10_000) + "\nTAIL_A" },
+          { role: "toolResult", toolCallId: "b", content: "HEAD_B\n" + "b".repeat(1_700) + "\nTAIL_B" },
+          { role: "user", content: "U2_" + "y".repeat(88_900) },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+    const clippedOutput = buildAcpPrompt(clippedTogether, false);
+    expect(Buffer.byteLength(clippedOutput, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(clippedOutput).toContain("[call exec id=a]");
+    expect(clippedOutput).toContain("[call exec id=b]");
+    expect(clippedOutput).toContain("[result id=a]\nHEAD_A");
+    expect(clippedOutput).toContain("TAIL_A");
+    expect(clippedOutput).toContain("[result id=b]\nHEAD_B");
+    expect(clippedOutput).toContain("TAIL_B");
+
+    // When remaining budget (~450 bytes) cannot retain every result even clipped, omit the whole group atomically.
+    const omittedTogether = {
+      context: {
+        messages: [
+          { role: "user", content: "U1_" + "x".repeat(89_750) },
+          {
+            role: "assistant",
+            content: [
+              { type: "toolCall", id: "a", name: "exec", arguments: {} },
+              { type: "toolCall", id: "b", name: "exec", arguments: {} },
+            ],
+          },
+          { role: "toolResult", toolCallId: "a", content: "a".repeat(10_000) },
+          { role: "toolResult", toolCallId: "b", content: "b".repeat(200) },
+          { role: "user", content: "U2_" + "y".repeat(89_750) },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+    const omittedOutput = buildAcpPrompt(omittedTogether, false);
+    expect(Buffer.byteLength(omittedOutput, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(omittedOutput).not.toContain("[call exec id=a]");
+    expect(omittedOutput).not.toContain("[call exec id=b]");
+    expect(omittedOutput).not.toContain("[result id=a]");
+    expect(omittedOutput).not.toContain("[result id=b]");
+  });
+
   test("terminal table: only end_turn, max_tokens and refusal finish", () => {
     expect(acpTerminal("end_turn", false)).toEqual({ kind: "done" });
     expect(acpTerminal("max_tokens", false)).toEqual({ kind: "done", stopReason: "max_tokens" });

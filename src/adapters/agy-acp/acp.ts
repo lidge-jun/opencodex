@@ -263,9 +263,13 @@ export function buildAcpPrompt(
   const final = messages.at(-1);
   const pairedCall = final?.role === "toolResult" ? messages.findLastIndex(m =>
     m.role === "assistant" && m.content.some(p => p.type === "toolCall" && p.id === final.toolCallId)) : -1;
+  const pairedCallIds = pairedCall >= 0 && messages[pairedCall]!.role === "assistant"
+    ? new Set(messages[pairedCall]!.content.filter((p): p is OcxToolCall => p.type === "toolCall").map(c => c.id))
+    : undefined;
   for (const [index, message] of messages.entries()) {
     const priority = index === latestUser || index === priorUser || index === priorReply
-      || index === pairedCall || index === messages.length - 1;
+      || index === pairedCall || index === messages.length - 1
+      || (pairedCall >= 0 && index > pairedCall && message.role === "toolResult" && pairedCallIds!.has(message.toolCallId));
     if (message.role === "toolResult") {
       const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
       const status = message.isError ? " error" : "";
@@ -312,30 +316,49 @@ export function buildAcpPrompt(
     const block = blocks[i]!;
     if (block.toolCallId !== undefined) {
       const callIndex = pairedCallOfResult.get(i);
-      const needCall = callIndex !== undefined && !kept.has(callIndex) ? blocks[callIndex]! : undefined;
-      const callReserve = needCall ? needCall.bytes + 2 : 0;
-      if (block.bytes + 2 + callReserve <= remaining) {
-        if (needCall && callIndex !== undefined) keep(callIndex, needCall.text);
+      if (callIndex !== undefined) {
+        const group = [callIndex, ...(resultBlocksByCallBlock.get(callIndex) ?? [])];
+        const unkeptGroup = group.filter(index => !kept.has(index));
+        const fullBytes = unkeptGroup.reduce((sum, index) => sum + blocks[index]!.bytes + 2, 0);
+        if (fullBytes <= remaining) {
+          for (const index of unkeptGroup) keep(index, blocks[index]!.text);
+          continue;
+        }
+        // Budget the whole call + results group atomically: retain every member (clipping only
+        // oversized members) or omit the whole group so no call is left without its results.
+        const sorted = [...unkeptGroup].sort((a, b) => blocks[a]!.bytes - blocks[b]!.bytes);
+        let leftover = remaining;
+        let pending = sorted.length;
+        const staged = new Map<number, string>();
+        let allFit = true;
+        for (const index of sorted) {
+          const candidate = blocks[index]!;
+          const share = Math.floor(leftover / pending) - 2;
+          if (candidate.bytes <= share) {
+            staged.set(index, candidate.text);
+            leftover -= candidate.bytes + 2;
+          } else {
+            const clipped = tryClipBoundaryBlock(candidate.text, share, imagePattern);
+            if (clipped === undefined) {
+              allFit = false;
+              break;
+            }
+            staged.set(index, clipped);
+            leftover -= Buffer.byteLength(clipped, "utf8") + 2;
+          }
+          pending--;
+        }
+        if (allFit) {
+          for (const [index, text] of staged) keep(index, text);
+        }
+        break;
+      }
+      if (block.bytes + 2 <= remaining) {
         keep(i, block.text);
         continue;
       }
-      if (needCall && callIndex !== undefined) {
-        const callBudget = Math.min(needCall.bytes, Math.floor(remaining / 2) - 2);
-        const clippedCall = needCall.bytes <= callBudget
-          ? needCall.text
-          : tryClipBoundaryBlock(needCall.text, callBudget, imagePattern);
-        if (clippedCall !== undefined) {
-          const callBytes = Buffer.byteLength(clippedCall, "utf8") + 2;
-          const clippedResult = tryClipBoundaryBlock(block.text, remaining - callBytes - 2, imagePattern);
-          if (clippedResult !== undefined) {
-            keep(callIndex, clippedCall);
-            keep(i, clippedResult);
-          }
-        }
-      } else {
-        const clippedResult = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern);
-        if (clippedResult !== undefined) keep(i, clippedResult);
-      }
+      const clippedResult = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern);
+      if (clippedResult !== undefined) keep(i, clippedResult);
       break;
     }
     if (block.callIds?.length) {
