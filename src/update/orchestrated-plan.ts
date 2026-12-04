@@ -3,9 +3,9 @@ import { createUpdatePlanToken } from "./orchestrated-token.mjs";
 import type { ServingIdentity } from "./orchestrated-identity";
 
 export const ORCHESTRATED_MUTATION_BOUND_MS = 900_000;
-type Installer = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "deb" | "source" | "unknown";
+type Installer = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "source" | "unknown";
 type RuntimeOwner = "service" | "desktop-app" | "unmanaged" | "none" | "unknown";
-type Reason = "desktop-app-owned" | "source-checkout" | "mise-managed" | "deb-managed" | "installer-unknown" | "plan-unavailable" | "serving-install-unknown" | "cli-not-serving-install" | "runtime-ownership-refused" | "target-unresolved" | "downgrade-refused" | "up-to-date";
+type Reason = "desktop-app-owned" | "source-checkout" | "mise-managed" | "installer-unknown" | "plan-unavailable" | "serving-install-unknown" | "cli-not-serving-install" | "runtime-ownership-refused" | "target-unresolved" | "downgrade-refused" | "up-to-date";
 
 export interface PlanInputs {
   currentVersion: string;
@@ -28,7 +28,6 @@ export function buildOrchestratedPlan(input: PlanInputs) {
   if (input.installer === "desktop-app") reason = "desktop-app-owned";
   else if (input.installer === "source") reason = "source-checkout";
   else if (input.installer === "mise") reason = "mise-managed";
-  else if (input.installer === "deb") reason = "deb-managed";
   else if (input.installer === "unknown") reason = "installer-unknown";
   else if (input.identity.kind === "unknown") reason = "serving-install-unknown";
   else if (input.identity.kind === "mismatch") reason = "cli-not-serving-install";

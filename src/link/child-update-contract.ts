@@ -1,5 +1,8 @@
 import { parseStrictSemver } from "../lib/strict-semver";
 
+/** Where the desktop app's Debian package installs the CLI (DEB_CLI_PATH in src/update/deb-ownership.ts). */
+export const CHILD_DEB_CLI_PATH = "/usr/bin/ocx";
+
 /**
  * The Home's own copy of the Child's update.orchestrated/1 contract (src/update/orchestrated-plan.ts,
  * orchestrated-outcome.mjs, orchestrated-admission.mjs, orchestrated-entry.ts). Pure and strict: a document with another
@@ -8,9 +11,9 @@ import { parseStrictSemver } from "../lib/strict-semver";
 export const UPDATE_PLAN_SCHEMA = "ocx.update.plan/1";
 export const UPDATE_RESULT_SCHEMA = "ocx.update.result/1";
 export const UPDATE_OUTPUT_MAX_BYTES = 65_536;
-export type PlanInstaller = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "deb" | "source" | "unknown";
+export type PlanInstaller = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "source" | "unknown";
 export type PlanRuntimeOwner = "service" | "desktop-app" | "unmanaged" | "none" | "unknown";
-export type PlanReason = "desktop-app-owned" | "source-checkout" | "mise-managed" | "deb-managed" | "installer-unknown" | "plan-unavailable"
+export type PlanReason = "desktop-app-owned" | "source-checkout" | "mise-managed" | "installer-unknown" | "plan-unavailable"
   | "serving-install-unknown" | "cli-not-serving-install" | "runtime-ownership-refused" | "target-unresolved" | "downgrade-refused" | "up-to-date";
 export interface ChildUpdatePlan {
   schema: typeof UPDATE_PLAN_SCHEMA; currentVersion: string; targetVersion: string | null; installer: PlanInstaller;
@@ -31,9 +34,9 @@ export interface PlanClassification {
 export type ApplyState = "succeeded" | "up-to-date" | "busy" | "refused" | "failed" | "uncertain" | "owner-action" | "unsupported";
 export interface UpdateApplyVerdict { state: ApplyState; reason: string | null; fromVersion?: string; toVersion?: string; suppressTarget: boolean; reobserve: boolean }
 
-export const PLAN_INSTALLERS: ReadonlySet<string> = new Set<PlanInstaller>(["npm", "pnpm", "bun", "mise", "desktop-app", "deb", "source", "unknown"]);
+export const PLAN_INSTALLERS: ReadonlySet<string> = new Set<PlanInstaller>(["npm", "pnpm", "bun", "mise", "desktop-app", "source", "unknown"]);
 export const PLAN_RUNTIME_OWNERS: ReadonlySet<string> = new Set<PlanRuntimeOwner>(["service", "desktop-app", "unmanaged", "none", "unknown"]);
-const PLAN_REASONS: ReadonlySet<string> = new Set<PlanReason>(["desktop-app-owned", "source-checkout", "mise-managed", "deb-managed", "installer-unknown",
+const PLAN_REASONS: ReadonlySet<string> = new Set<PlanReason>(["desktop-app-owned", "source-checkout", "mise-managed", "installer-unknown",
   "plan-unavailable", "serving-install-unknown", "cli-not-serving-install", "runtime-ownership-refused", "target-unresolved", "downgrade-refused", "up-to-date"]);
 const PLAN_KEYS = ["schema", "currentVersion", "targetVersion", "installer", "runtimeOwner", "servingPath", "cliPath", "canApply",
   "restartRequired", "planToken", "updateInFlight", "mutationBoundMs"] as const;
@@ -125,8 +128,7 @@ export function classifyChildUpdatePlan(plan: ChildUpdatePlan, ctx: { homeVersio
     targetVersion: plan.targetVersion, runtimeOwner: plan.runtimeOwner, planToken: plan.planToken, updateInFlight: plan.updateInFlight,
     mutationBoundMs: plan.mutationBoundMs,
   });
-  // A Debian package ships the standalone executable; its own route is the owner-action row below.
-  const installer: InstallKind = plan.installer === "deb" ? "standalone" : plan.installer;
+  const installer: InstallKind = plan.installer;
   const path = plan.cliPath ?? plan.servingPath ?? "";
   if (plan.installer === "unknown" && GOAT_PATHS.some(marker => path.includes(marker))) return row("goat", "owner-action", "goat");
   if (plan.reason === "up-to-date") return row(installer, "none", "up-to-date");
@@ -140,7 +142,9 @@ export function classifyChildUpdatePlan(plan: ChildUpdatePlan, ctx: { homeVersio
   if (plan.canApply) return row(installer, "orchestrated", null);
   if (plan.reason === "desktop-app-owned") return row("desktop-app", ctx.desktopUpdateRequest ? "desktop-request" : "owner-action", "desktop-app-owned");
   if (plan.reason === "mise-managed") return row("mise", "owner-action", "mise-managed");
-  if (plan.reason === "deb-managed") return row("standalone", "owner-action", "deb-managed");
+  // The desktop app's Debian package installs the CLI here; the plan cannot say so without breaking older
+  // Homes, which accept only the installers they know, so the Home reads it from the path.
+  if (plan.reason === "installer-unknown" && plan.cliPath === CHILD_DEB_CLI_PATH) return row("standalone", "owner-action", "deb-managed");
   if (plan.reason === "source-checkout") return row("source", "owner-action", "source-checkout");
   if (plan.reason === "installer-unknown") return row("unknown", "owner-action", "installer-unknown");
   return row(installer, "none", `refused:${plan.reason ?? "plan-unavailable"}`);

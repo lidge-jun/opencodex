@@ -1421,15 +1421,15 @@ ocx update --yes --json [--version <version>] [--expect-plan <token>] [--not-aft
 Plan emits one `ocx.update.plan/1` JSON object: `currentVersion`, `targetVersion`,
 `installer`, `runtimeOwner`, `servingPath`, `cliPath`, `canApply`, optional `reason`,
 `restartRequired`, `planToken`, `updateInFlight`, and `mutationBoundMs`. A plan is
-read-only. Reasons are `desktop-app-owned`, `source-checkout`, `mise-managed`, `deb-managed`,
+read-only. Reasons are `desktop-app-owned`, `source-checkout`, `mise-managed`,
 `installer-unknown`, `plan-unavailable`, `serving-install-unknown`,
 `cli-not-serving-install`, `runtime-ownership-refused`, `target-unresolved`,
 `downgrade-refused`, and `up-to-date`. `desktop-app-owned` directs updates to the
-Desktop app. `deb-managed` (installer `deb`) means a Debian package owns the executable,
-as the Linux desktop package owns `/usr/bin/ocx`: update it with that package, which needs root
-(`sudo apt install ./OpenCodex-<version>-linux-amd64.deb`); `ocx update` prints the same command
-and a Home's `ocx link update` reports it as an owner action. Uncertain serving identity refuses
-rather than guessing. Run `ocx start`
+Desktop app; uncertain serving identity refuses rather than guessing. A CLI that a Debian
+package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
+`ocx update` names the package update instead, which needs root
+(`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), and a Home's `ocx link update`
+reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command. Run `ocx start`
 or `ocx stop` to settle a stale runtime record before planning again.
 
 Apply emits one `ocx.update.result/1` object with `applied`, `fromVersion`,

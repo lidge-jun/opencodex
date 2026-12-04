@@ -5,7 +5,7 @@ export type Outcome = ({ phase: "preflight" | "mutating" | "overrun" }
 export interface OutcomeInput {
   fromVersion: string;
   toVersion: string | null;
-  installer: "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "deb" | "source" | "unknown";
+  installer: "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "source" | "unknown";
   childExited: boolean;
   childExitCode: number | null;
   outcome: Outcome | null;

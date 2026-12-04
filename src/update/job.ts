@@ -468,7 +468,7 @@ export function checkForUpdate(
   const updateAvailable = !!latest && isNewer(latest, current, channel);
   let reason: string | undefined;
   const debPackage = installer === "standalone" ? deps.debPackage?.() ?? null : null;
-  let command = installer === "standalone" ? (debPackage ? debUpdateHint(debPackage, null) : STANDALONE_UPDATE_HINT) : managedRelease ? "" : installer === "source"
+  let command = installer === "standalone" ? (debPackage ? debUpdateHint(debPackage) : STANDALONE_UPDATE_HINT) : managedRelease ? "" : installer === "source"
     ? manualSourceCommand()
     : installer === "mise"
       ? (ownership && deps.miseUpdateCommand?.(ownership)) ?? ""

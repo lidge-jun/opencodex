@@ -26,7 +26,6 @@ describe("oracle: every plan buildOrchestratedPlan can emit parses", () => {
     ["desktop-app-owned", { installer: "desktop-app" }, { installKind: "desktop-app", updateRoute: "owner-action", updateReason: "desktop-app-owned" }],
     ["source-checkout", { installer: "source" }, { installKind: "source", updateRoute: "owner-action", updateReason: "source-checkout" }],
     ["mise-managed", { installer: "mise" }, { installKind: "mise", updateRoute: "owner-action", updateReason: "mise-managed" }],
-    ["deb-managed", { installer: "deb" }, { installKind: "standalone", updateRoute: "owner-action", updateReason: "deb-managed" }],
     ["installer-unknown", { installer: "unknown" }, { installKind: "unknown", updateRoute: "owner-action", updateReason: "installer-unknown" }],
     ["serving-install-unknown", { identity: { kind: "unknown" } }, { installKind: "bun", updateRoute: "none", updateReason: "refused:serving-install-unknown" }],
     ["cli-not-serving-install", { identity: { kind: "mismatch" } }, { installKind: "bun", updateRoute: "none", updateReason: "refused:cli-not-serving-install" }],

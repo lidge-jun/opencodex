@@ -516,8 +516,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
 
   if (installer === "standalone") {
     // A Debian package owns the desktop app's /usr/bin/ocx: name the package update, which needs root.
-    const debPackage = (await import("./deb-ownership")).debPackageOwning(process.execPath);
-    console.error(debPackage ? (await import("./deb-ownership")).debUpdateHint(debPackage, null) : STANDALONE_UPDATE_HINT);
+    const deb = await import("./deb-ownership");
+    const debPackage = deb.debPackageOwning(process.execPath);
+    console.error(debPackage ? deb.debUpdateHint(debPackage) : STANDALONE_UPDATE_HINT);
     process.exitCode = 1;
     return;
   }
