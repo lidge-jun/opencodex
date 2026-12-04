@@ -93,7 +93,7 @@ interface Pidfile {
   linkId: string;
   pid: number;
   argv: string[];
-  /** Multi-route tunnels only: the process start time (/proc/<pid>/stat field 22) written right after spawn. */
+  /** The process start time (/proc/<pid>/stat field 22) written right after spawn, when readable. */
   startTime?: number;
 }
 
@@ -346,6 +346,20 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       // macOS deliberately has no exact argv source here. A ps rendering is not an identity proof.
       if (platform !== "linux") {
         orphanUnverified.add(record.id);
+        continue;
+      }
+      // A pidfile with a start time is signalled only when pid, argv and start time all still name its
+      // process; a pid now naming another one (or gone) only drops the pidfile. A pidfile from an older
+      // version carries no start time and keeps the argv match it was written for.
+      if (pidfile.startTime !== undefined) {
+        const identity = processIdentity(pidfile.pid, pidfile.argv, pidfile.startTime);
+        if (identity === "same") {
+          try { killProcess(pidfile.pid); } finally { dropStalePidfile(record.id); }
+        } else if (identity === "gone" || identity === "different") {
+          dropStalePidfile(record.id);
+        } else {
+          orphanUnverified.add(record.id);
+        }
         continue;
       }
       const actualArgv = readProcessArgv(pidfile.pid);
@@ -686,7 +700,8 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       setEvent(record.id, { type: "spawn", now: now() });
       // Watched before the pidfile write can fail, so a child whose write failed still has its exit seen.
       watchExit(record.id, child, generation);
-      writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv });
+      const startTime = readProcessStartTime(child.pid);
+      writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...(startTime === null ? {} : { startTime }) });
     } catch {
       failAttempt(record.id, prior, "forward", "spawn_failed");
     }

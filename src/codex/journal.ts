@@ -10,6 +10,7 @@ import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
 import { ConfigWriteContentChanged, configWriteLockFailureMessage, withConfigWriteLockHeld } from "./config-write-lock";
 import type { LockHandle } from "./config-write-lock";
 import { CODEX_HOME, CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, resolveCodexCatalogPath } from "./paths";
+import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "./subagent-defaults";
 import { appendInjectedRootHistory, captureJournalConfigFields, ownedJournalCatalogBinding, parseInjectedRootHistory, restoreJournalConfigFields, snapshotDisconnectRecovery, type InjectedRootHistory, type InjectedRootKey, type JournalConfigFields } from "./journal-config-restore";
 
@@ -755,14 +756,9 @@ export function reconcileJournal(options: ReconcileJournalOptions = {}): boolean
     return true;
   }
   const pid = owner?.kind === "process" ? owner.pid : journal.pid;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "EPERM") {
-      return false;
-    }
-  }
+  // Only ESRCH proves the owner gone; EPERM or any other probe failure may be a live owner. A journal
+  // that names no valid PID has no owner to wait for, as before.
+  if (Number.isSafeInteger(pid) && pid > 0 && holderPidMayBeAlive(pid)) return false;
   if (options.adoptUpdateHandover) {
     // The original baseline and injected-state hashes stay as written; only ownership moves.
     // Published like every other journal write, so a replaced Codex home is refused rather

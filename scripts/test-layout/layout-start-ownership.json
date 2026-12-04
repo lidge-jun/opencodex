@@ -6,6 +6,10 @@
   "proxy-liveness-bind-scope.test.ts": "server",
   "proxy-liveness-self-pid-record.test.ts": "server",
   "proxy-liveness-recorded-pid-reuse.test.ts": "server",
+  "process-holder.test.ts": "lib",
+  "shim-restore-lock-holder.test.ts": "codex-integration",
+  "desktop-restart-lock-holder.test.ts": "clients",
+  "link-supervisor-one-route-identity.test.ts": "clients",
   "service-startup-refusal-report.test.ts": "service",
   "proxy-liveness-nonloopback-bind-proof.test.ts": "server",
   "system-restart-ownership.test.ts": "server"

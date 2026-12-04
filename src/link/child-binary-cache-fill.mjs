@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 import { detectInstallFromPath } from "../update/install-detection.mjs";
 
 /**
@@ -286,7 +287,8 @@ const FILL_LOCK = ".fill.lock";
 const STALE_LOCK_MS = 60 * 60 * 1000;
 
 function processAlive(pid) {
-  try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
+  // Only ESRCH proves the holder gone; any other probe failure may be a live process.
+  return holderPidMayBeAlive(pid);
 }
 
 function readLock(path) {

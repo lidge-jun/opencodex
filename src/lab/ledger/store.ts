@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
+import { holderPidMayBeAlive } from "../../lib/process-holder.mjs";
 import { jcsStringify } from "../digest";
 import { MAX_SERIALIZED_EVENT_BYTES } from "../constants";
 import type { LabEvent, LedgerCorruption, ReplayResult } from "../events/types";
@@ -65,15 +66,8 @@ function readLedgerLockMeta(lockPath: string): LedgerLockMeta | null {
 
 /** Return true when the lock holder process is still running. */
 function isLockHolderAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ESRCH") return false;
-    if (code === "EPERM") return true;
-    return false;
-  }
+  // Only ESRCH proves the holder gone; any other probe failure may be a live process.
+  return holderPidMayBeAlive(pid);
 }
 
 /** Return true when a ledger lock file has dead metadata and can be recovered. */
