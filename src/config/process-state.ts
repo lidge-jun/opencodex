@@ -1,7 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, unlinkSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { isLocalAttestationSecret } from "../lib/local-management-attestation";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
@@ -10,6 +8,7 @@ import {
   resolveTrustedWindowsSystemDirectory,
 } from "../lib/windows-elevation";
 import { atomicWriteFile } from "./atomic-write";
+import { INIT_PID_NAMESPACE_SCOPE, ownerScope, rootOverlayUpperdirFromMountinfo, samePidSpace } from "../lib/process-holder.mjs";
 import { readWindowsProcessCommandLineNative } from "./windows-process-command-line";
 import { getConfigDir, hardenConfigDir } from "./paths";
 import { registerOwnHome, unregisterOwnerRegistryHome } from "./owner-registry";
@@ -82,64 +81,11 @@ export interface RuntimeOwnerScope {
   pidNamespace?: string;
 }
 
-let cachedRuntimeOwnerScope: RuntimeOwnerScope | undefined;
-
 export function runtimeOwnerScope(): RuntimeOwnerScope {
-  cachedRuntimeOwnerScope ??= computeRuntimeOwnerScope();
-  return cachedRuntimeOwnerScope;
+  return ownerScope();
 }
 
-function scopeDigest(...parts: string[]): string {
-  return createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 32);
-}
-
-/**
- * The initial PID namespace, which the kernel numbers with the fixed inode PROC_PID_INIT_INO
- * (0xEFFFFFFC) on every boot and machine, so equal values across boots both mean "the host itself".
- * Every other namespace inode is allocated dynamically and repeats across boots and machines.
- */
-export const INIT_PID_NAMESPACE_SCOPE = scopeDigest("pid", "pid:[4026531836]");
-
-/**
- * The `upperdir` of the overlay mounted at `/` when it names a randomly identified writable layer
- * (a `/<64 hex>/` path segment): a container's own layer, unique across machines. The last root
- * mount wins, as it is the one visible. Any other root filesystem (bare host, btrfs/zfs/vfs drivers,
- * fuse-overlayfs, an overlay host root, containerd's sequence-numbered snapshots) yields nothing.
- */
-export function rootOverlayUpperdirFromMountinfo(mountinfo: string): string | undefined {
-  let upperdir: string | undefined;
-  for (const line of mountinfo.split("\n")) {
-    const separator = line.indexOf(" - ");
-    if (separator < 0) continue;
-    const fields = line.slice(0, separator).split(" ");
-    if (fields[4] !== "/") continue;
-    const [fstype, , superOptions = ""] = line.slice(separator + 3).split(" ");
-    const match = fstype === "overlay" ? /(?:^|,)upperdir=([^,]+)/.exec(superOptions) : null;
-    upperdir = match && /\/[0-9a-f]{64}\//.test(match[1]) ? match[1] : undefined;
-  }
-  return upperdir;
-}
-
-function readOptional(read: () => string): string | undefined {
-  try { return read(); } catch { return undefined; }
-}
-
-function computeRuntimeOwnerScope(): RuntimeOwnerScope {
-  if (process.platform !== "linux") return { host: scopeDigest(process.platform, hostname()) };
-  const boot = readOptional(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
-  const network = readOptional(() => readlinkSync("/proc/self/ns/net"));
-  const pidNamespace = readOptional(() => readlinkSync("/proc/self/ns/pid"));
-  const container = readOptional(() => rootOverlayUpperdirFromMountinfo(readFileSync("/proc/self/mountinfo", "utf8")) ?? "");
-  const scope: RuntimeOwnerScope = { host: scopeDigest("linux", hostname()) };
-  if (boot && /^[0-9a-f-]{36}$/.test(boot) && network && /^net:\[\d+\]$/.test(network)) {
-    scope.boot = scopeDigest("boot", boot);
-    scope.network = scopeDigest("net", network);
-  }
-  if (container) scope.container = scopeDigest("container", container);
-  if (!scope.network && !scope.container) return { host: scopeDigest("unverifiable", randomUUID()) };
-  if (pidNamespace && /^pid:\[\d+\]$/.test(pidNamespace)) scope.pidNamespace = scopeDigest("pid", pidNamespace);
-  return scope;
-}
+export { INIT_PID_NAMESPACE_SCOPE, rootOverlayUpperdirFromMountinfo };
 
 /**
  * Whether a recorded owner scope proves the record was written where this process runs. Only an
@@ -169,15 +115,7 @@ export function sameRuntimeOwnerScope(recorded: unknown, own: RuntimeOwnerScope)
  * written before the field existed, and absent, malformed or partial scopes, are "no".
  */
 export function sameRuntimePidSpace(recorded: unknown, own: RuntimeOwnerScope): boolean {
-  if (!recorded || typeof recorded !== "object" || Array.isArray(recorded)) return false;
-  const record = recorded as Record<string, unknown>;
-  if (typeof record.host !== "string" || record.host !== own.host) return false;
-  if (own.network === undefined && own.container === undefined) {
-    return record.boot === undefined && record.network === undefined && record.container === undefined
-      && record.pidNamespace === undefined;
-  }
-  if (own.pidNamespace === undefined || record.pidNamespace !== own.pidNamespace) return false;
-  return own.pidNamespace === INIT_PID_NAMESPACE_SCOPE || (own.boot !== undefined && record.boot === own.boot);
+  return samePidSpace(recorded, own);
 }
 
 export function writePid(pid: number): void {
