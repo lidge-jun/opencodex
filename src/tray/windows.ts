@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -439,8 +440,9 @@ function readHeartbeat(): { pid: number; hostPid?: number; timestamp: number } |
   }
 }
 
+/** False only on ESRCH: a refused or failed probe is not an exited tray. */
 function processAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch { return false; }
+  return holderPidMayBeAlive(pid);
 }
 
 function heartbeatProcessAlive(heartbeat = readHeartbeat()): boolean {

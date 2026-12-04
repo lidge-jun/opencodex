@@ -76,6 +76,7 @@ import {
 import { USAGE_CODEX_CLIENT_LABELS, type UsageSourceFilter } from "./source-filter";
 import { usageAttributions } from "./summary";
 import type { UsageTimeWindow } from "./time-range";
+import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 
 /**
  * Bumped to 5 when the candidate indexes moved `byte_offset` ahead of every other ordered column.
@@ -831,16 +832,11 @@ function discardGeneration(db: Database, generation: string): void {
   db.query("DELETE FROM usage_filter_index_generations WHERE generation = ?").run(generation);
 }
 
-/** Whether the process that staged a generation is still running. EPERM means it exists. */
+/** Whether the process that staged a generation may still run: false only on ESRCH. */
 function processAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (pid === process.pid) return true;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return errorCode(error) === "EPERM";
-  }
+  return holderPidMayBeAlive(pid);
 }
 
 /**
