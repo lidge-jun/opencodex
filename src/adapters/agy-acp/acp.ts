@@ -134,8 +134,12 @@ export function classifyFrame(frame: unknown): ClassifiedFrame {
 }
 
 /** Fence a block label so a message body cannot forge one. */
+function fenceBody(body: string): string {
+  return body.replace(/^\[(System|User|Assistant|Tool)\]/gm, " $&");
+}
+
 function fence(label: string, body: string): string {
-  return `[${label}]\n${body.replace(/^\[(System|User|Assistant|Tool)\]/gm, " $&")}`;
+  return `[${label}]\n${fenceBody(body)}`;
 }
 
 /** The system text of a parsed request, or "" when there is none. */
@@ -205,10 +209,81 @@ function clipPromptBlock(text: string, limitBytes: number, imagePattern?: RegExp
   return text.slice(0, left) + cut + middle.join("") + text.slice(right);
 }
 
-function tryClipBoundaryBlock(text: string, limitBytes: number, imagePattern?: RegExp): string | undefined {
+interface AssistantCallSection {
+  header: string;
+  args: string;
+}
+
+interface AssistantCallParts {
+  prose: string;
+  calls: readonly AssistantCallSection[];
+}
+
+/**
+ * Clip an assistant block carrying tool calls while keeping every `[call ... id=...]` header
+ * intact so paired `[result id=...]` blocks never lose their matching call header in the middle cut.
+ */
+function clipAssistantCallBlock(
+  parts: AssistantCallParts,
+  limitBytes: number,
+  imagePattern?: RegExp,
+): string | undefined {
+  const prefixBytes = Buffer.byteLength("[Assistant]\n", "utf8");
+  const callCount = parts.calls.length;
+  const headerBytes = parts.calls.reduce((sum, call) => sum + Buffer.byteLength(call.header, "utf8") + 1, 0);
+  const minArgsBytes = parts.calls.reduce((sum, call) => sum + Math.min(Buffer.byteLength(call.args, "utf8"), 5), 0);
+  const minCallsBytes = prefixBytes + 2 * Math.max(0, callCount - 1) + headerBytes + minArgsBytes;
+  if (minCallsBytes > limitBytes) return undefined;
+
+  const includeProse = parts.prose.length > 0 && limitBytes >= minCallsBytes + 2 + 25;
+  const sectionCount = (includeProse ? 1 : 0) + callCount;
+  const fixedBytes = prefixBytes + 2 * Math.max(0, sectionCount - 1) + headerBytes;
+  const entries: { key: number; text: string; bytes: number; fallback: string }[] = [];
+  if (includeProse) {
+    entries.push({ key: -1, text: parts.prose, bytes: Buffer.byteLength(parts.prose, "utf8"), fallback: "[...]" });
+  }
+  for (const [idx, call] of parts.calls.entries()) {
+    entries.push({ key: idx, text: call.args, bytes: Buffer.byteLength(call.args, "utf8"), fallback: "{...}" });
+  }
+  entries.sort((a, b) => a.bytes - b.bytes);
+
+  let bodyRemaining = limitBytes - fixedBytes;
+  let pending = entries.length;
+  const chosen = new Map<number, string>();
+  for (const entry of entries) {
+    const share = Math.floor(bodyRemaining / pending);
+    let value: string;
+    if (entry.bytes <= share) {
+      value = entry.text;
+    } else if (share >= 21) {
+      value = clipPromptBlock(entry.text, share, imagePattern);
+    } else {
+      value = entry.fallback;
+    }
+    chosen.set(entry.key, value);
+    bodyRemaining -= Buffer.byteLength(value, "utf8");
+    pending--;
+  }
+
+  const sections: string[] = [];
+  if (includeProse) sections.push(chosen.get(-1)!);
+  for (let idx = 0; idx < callCount; idx++) {
+    sections.push(`${parts.calls[idx]!.header}\n${chosen.get(idx)!}`);
+  }
+  return "[Assistant]\n" + sections.join("\n\n");
+}
+
+function tryClipBoundaryBlock(
+  text: string,
+  limitBytes: number,
+  imagePattern?: RegExp,
+  assistantCalls?: AssistantCallParts,
+): string | undefined {
   if (limitBytes < MIN_CLIPPED_BLOCK_BYTES) return undefined;
   try {
-    return clipPromptBlock(text, limitBytes, imagePattern);
+    return assistantCalls
+      ? clipAssistantCallBlock(assistantCalls, limitBytes, imagePattern)
+      : clipPromptBlock(text, limitBytes, imagePattern);
   } catch (error) {
     if (error instanceof UnsupportedAcpMedia) return undefined;
     throw error;
@@ -233,13 +308,18 @@ export function buildAcpPrompt(
     bytes: number;
     priority: boolean;
     callIds?: readonly string[];
+    assistantCalls?: AssistantCallParts;
     toolCallId?: string;
   }
   const blocks: PromptBlock[] = [];
   const latestCallBlock = new Map<string, number>();
   const pairedCallOfResult = new Map<number, number>();
   const resultBlocksByCallBlock = new Map<number, number[]>();
-  const add = (text: string, priority = false, meta: { callIds?: readonly string[]; toolCallId?: string } = {}) => {
+  const add = (
+    text: string,
+    priority = false,
+    meta: { callIds?: readonly string[]; assistantCalls?: AssistantCallParts; toolCallId?: string } = {},
+  ) => {
     const index = blocks.push({ text, bytes: Buffer.byteLength(text, "utf8"), priority, ...meta }) - 1;
     if (meta.callIds?.length) {
       resultBlocksByCallBlock.set(index, []);
@@ -276,15 +356,25 @@ export function buildAcpPrompt(
     let text = typeof message.content === "string" ? message.content
       : parts.map(p => p.type === "text" ? p.text : "").filter(Boolean).join("\n");
     let callIds: string[] | undefined;
+    let assistantCalls: AssistantCallParts | undefined;
     if (message.role === "assistant") {
       const toolCalls = message.content.filter((p): p is OcxToolCall => p.type === "toolCall");
-      if (toolCalls.length) callIds = toolCalls.map(c => c.id);
+      if (toolCalls.length) {
+        callIds = toolCalls.map(c => c.id);
+        assistantCalls = {
+          prose: text ? fenceBody(text) : "",
+          calls: toolCalls.map(c => ({
+            header: `[call ${c.name} id=${c.id}]`,
+            args: fenceBody(JSON.stringify(c.arguments ?? {})),
+          })),
+        };
+      }
       const calls = toolCalls.map(c => `[call ${c.name} id=${c.id}]\n${JSON.stringify(c.arguments ?? {})}`);
       text = [text, ...calls].filter(Boolean).join("\n\n");
     }
     if (!text.trim()) continue;
     const label = message.role === "assistant" ? "Assistant" : message.role === "developer" ? "System" : "User";
-    add(fence(label, text), priority, callIds ? { callIds } : {});
+    add(fence(label, text), priority, callIds ? { callIds, assistantCalls } : {});
   }
   if (!blocks.length) return "(empty)";
   // Every priority assistant turn carrying tool calls keeps all of its paired results as priority too.
@@ -311,7 +401,15 @@ export function buildAcpPrompt(
   };
   for (const [i, block] of blocks.entries()) {
     if (!block.priority) continue;
-    keep(i, clipPromptBlock(block.text, allowance, imagePattern));
+    if (block.bytes <= allowance) {
+      keep(i, block.text);
+    } else if (block.assistantCalls) {
+      const clipped = clipAssistantCallBlock(block.assistantCalls, allowance, imagePattern);
+      if (clipped === undefined) throw new UnsupportedAcpMedia("The ACP prompt exceeds the replay budget.");
+      keep(i, clipped);
+    } else {
+      keep(i, clipPromptBlock(block.text, allowance, imagePattern));
+    }
   }
   // Fill strictly from newest backwards without skipping recent turns or leaving orphan tool calls.
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -341,7 +439,7 @@ export function buildAcpPrompt(
             staged.set(index, candidate.text);
             leftover -= candidate.bytes + 2;
           } else {
-            const clipped = tryClipBoundaryBlock(candidate.text, share, imagePattern);
+            const clipped = tryClipBoundaryBlock(candidate.text, share, imagePattern, candidate.assistantCalls);
             if (clipped === undefined) {
               allFit = false;
               break;
@@ -372,7 +470,7 @@ export function buildAcpPrompt(
       keep(i, block.text);
       continue;
     }
-    const clipped = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern);
+    const clipped = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern, block.assistantCalls);
     if (clipped !== undefined) keep(i, clipped);
     break;
   }

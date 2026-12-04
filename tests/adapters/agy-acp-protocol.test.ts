@@ -171,6 +171,33 @@ describe("frames", () => {
     expect(() => acpPromptBlocks(smallPrompt, false, overflowingPrefix)).toThrow();
   });
 
+  test("preserves serialized call headers when clipping an assistant turn with large prose and call arguments", () => {
+    const hugeArgsCall = {
+      context: {
+        messages: [
+          {
+            role: "assistant",
+            content: [
+              { type: "text", text: "PROSE_HEAD_" + "p".repeat(95_000) + "_PROSE_TAIL" },
+              { type: "toolCall", id: "a", name: "exec", arguments: { payload: "ARG_HEAD_" + "g".repeat(40_000) + "_ARG_TAIL" } },
+              { type: "toolCall", id: "b", name: "stat", arguments: { path: "README.md" } },
+            ],
+          },
+          { role: "toolResult", toolCallId: "a", content: "RES_A_" + "r".repeat(20_000) + "_END_A" },
+          { role: "toolResult", toolCallId: "b", content: "RES_B_OK" },
+          { role: "user", content: "LATEST_" + "u".repeat(95_000) },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+    const output = buildAcpPrompt(hugeArgsCall, false);
+    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(output).toContain("PROSE_HEAD_");
+    expect(output).toContain("[call exec id=a]\n");
+    expect(output).toContain("[call stat id=b]\n{\"path\":\"README.md\"}");
+    expect(output).toContain("[result id=a]\nRES_A_");
+    expect(output).toContain("[result id=b]\nRES_B_OK");
+  });
+
   test("terminal table: only end_turn, max_tokens and refusal finish", () => {
     expect(acpTerminal("end_turn", false)).toEqual({ kind: "done" });
     expect(acpTerminal("max_tokens", false)).toEqual({ kind: "done", stopReason: "max_tokens" });
