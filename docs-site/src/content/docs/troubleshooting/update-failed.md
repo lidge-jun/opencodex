@@ -43,6 +43,11 @@ in the same Windows account. Once it confirms the stop, run `ocx update`.
 For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
 installer output because it can contain local paths.
 
+When an npm or pnpm update needs a fresh process list for a registered Windows scheduled task,
+it reads the list once. The usual five-second allowance can grow to ten seconds if the stop
+deadline leaves enough time to stop the task and verify the result. An ordinary `ocx stop`
+keeps the five-second limit.
+
 ## Finish the update
 
 ### If npm staging times out

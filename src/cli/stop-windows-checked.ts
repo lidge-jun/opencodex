@@ -105,9 +105,9 @@ export async function stopServiceForOcxStop(io: {
   begin(true);
   if (!windows()) return stopServiceIfInstalledDetailed();
   state.port = windowsServiceStopPort();
-  const report = await stopServiceIfInstalledReport({
-    admission: windowsStopAdmission({ orphanDiscovery: readPid() === null, inheritedReceipts: io.inheritedReceipts }),
-  }, state.platform);
+  const admission = windowsStopAdmission({ orphanDiscovery: readPid() === null, inheritedReceipts: io.inheritedReceipts });
+  admission.preUpdate = process.env.OCX_WINDOWS_UPDATE_STOP === "1";
+  const report = await stopServiceIfInstalledReport({ admission }, state.platform);
   state.result = report.windows;
   annotate(io.receiptNonce());
   return report.outcome;
