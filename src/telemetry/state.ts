@@ -6,6 +6,7 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import type { OcxConfig, OcxTelemetryConfig } from "../types";
 import { parseCalendarUtcDayMs } from "./contract";
 import { deleteTelemetryInstallId } from "./install-id";
+import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 
 /**
  * `telemetry-state.json`: sent days, opt-out bookkeeping and the pending decision. Kept apart from
@@ -264,13 +265,9 @@ export function withPendingTelemetryDecision<T extends Pick<OcxConfig, "telemetr
   return { ...(config ?? {}), telemetry: structuredClone(pending) };
 }
 
+/** False only on ESRCH: an owner whose probe fails for another reason keeps its opt-out. */
 function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "EPERM";
-  }
+  return holderPidMayBeAlive(pid);
 }
 
 function extendIneligibleThroughToday(state: TelemetryState, now: number): void {

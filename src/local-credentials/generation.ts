@@ -7,6 +7,7 @@ import { withCredentialPublicationFence, withCredentialPublicationFenceAsync } f
 import { configuredOsStoreAccounts } from "./references";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { acquireCredentialObservationLease, credentialObservationLeaseAlive, sweepDeadCredentialObservationLeases } from "./observation-lease";
+import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 
 /**
  * Durable coordination for the local-credential attestation in `ocx status --json`.
@@ -17,7 +18,8 @@ import { acquireCredentialObservationLease, credentialObservationLeaseAlive, swe
  * instrumented credential write advances the sequence, so `lc1:<epoch>:<sequence>` changes even
  * when the final count is unchanged.
  */
-type Ticket = { id: string; pid: number };
+/** `startTime`/`ownerScope`: the writer's identity (src/lib/process-holder.mjs); absent in older tickets. */
+type Ticket = { id: string; pid: number; startTime?: string; ownerScope?: object };
 type Coverage = { owner: string; pid: number; vector: string };
 export type CredentialGeneration = {
   version: 1;
@@ -53,8 +55,17 @@ function exists(path: string): boolean {
   try { lstatSync(path); return true; } catch (error) { if (missing(error)) return false; throw error; }
 }
 export function processAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException)?.code !== "ESRCH"; }
+  return holderPidMayBeAlive(pid);
+}
+
+/**
+ * Whether a pending ticket's writer may still run. A ticket that records its writer's identity is gone only
+ * on positive evidence, so a PID reused by another process no longer blocks the next runtime start; an
+ * older ticket keeps the ESRCH rule.
+ */
+export function ticketWriterMayLive(ticket: Ticket, io?: ProcessHolderIo): boolean {
+  if (ticket.ownerScope === undefined) return holderPidMayBeAlive(ticket.pid, io);
+  return observeRecordedHolder(ticket, io) !== "gone";
 }
 export function readCredentialGeneration(home = getConfigDir()): CredentialGeneration | undefined {
   try {
@@ -67,7 +78,9 @@ export function readCredentialGeneration(home = getConfigDir()): CredentialGener
       || !Number.isSafeInteger(s.sequence) || s.sequence < 0
       || !Array.isArray(s.pending) || s.pending.length > 1024
       || !s.pending.every(t => t && typeof t.id === "string" && uuid.test(t.id)
-        && Number.isSafeInteger(t.pid) && t.pid > 0)
+        && Number.isSafeInteger(t.pid) && t.pid > 0
+        && (t.startTime === undefined || (typeof t.startTime === "string" && t.startTime.length > 0 && t.startTime.length <= 80))
+        && (t.ownerScope === undefined || (typeof t.ownerScope === "object" && t.ownerScope !== null && !Array.isArray(t.ownerScope))))
       || new Set(s.pending.map(t => t.id)).size !== s.pending.length
       || !accountList(s.keyAccounts)) return undefined;
     if (s.absentAccounts === undefined) s.absentAccounts = [];
@@ -127,7 +140,7 @@ function begin(home: string, accounts: readonly string[], references: readonly s
   if (accounts.length === 0 && references.length === 0 && !exists(pathFor(home))) return null;
   const state = loadForWrite(home);
   if (state.pending.length >= 1024) throw new Error("Too many pending credential publications");
-  const ticket = { id: randomUUID(), pid: process.pid };
+  const ticket: Ticket = { id: randomUUID(), pid: process.pid, ...selfHolderIdentity() };
   state.pending.push(ticket);
   register(state, accounts, references);
   advance(state);
@@ -196,7 +209,7 @@ export function claimCredentialObservation(home: string, scan: (accounts: readon
   return withCredentialPublicationFence(home, () => {
     const state = loadForWrite(home);
     if (observationAlive(state, home)) throw new Error("Credential observer already running");
-    if (state.pending.some(t => processAlive(t.pid))) throw new Error("Credential publication still running");
+    if (state.pending.some(t => ticketWriterMayLive(t))) throw new Error("Credential publication still running");
     state.pending = [];
     state.epoch = randomUUID();
     state.sequence = 0;

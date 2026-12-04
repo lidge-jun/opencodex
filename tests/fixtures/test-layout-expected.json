@@ -1342,6 +1342,7 @@
   "journal-owner-holder.test.ts": "codex-integration",
   "service-startup-refusal-report.test.ts": "service",
   "proxy-liveness-nonloopback-bind-proof.test.ts": "server",
+  "holder-probe-sites.test.ts": "lib",
   "system-restart-ownership.test.ts": "server",
   "proxy-liveness.test.ts": "server", "readyz-features.test.ts": "server", "served-by-header.test.ts": "server", "qoder-adapter.test.ts": "providers",
   "qoder-live-models.test.ts": "providers", "qoder-discovery-timeout.test.ts": "providers", "qoder-mcp-server.test.ts": "providers", "qoder-scaffold-guard.test.ts": "providers",
