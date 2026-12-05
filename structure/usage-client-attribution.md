@@ -8,7 +8,8 @@ request-header signatures without retaining the header values. HTTP request cont
 `src/server/request-log.ts` projection and `src/usage/log.ts` normalization. Older rows without
 the field remain absent, while invalid present values become `unknown`. Combo child adoption
 cannot replace the inbound label. The label is caller-supplied evidence, not an authorization
-decision. New direct log writes without a valid client record `unknown`; reading an older row
+decision. Exact OpenViking `originator` values identify VLM, planner and VikingBot requests.
+New direct log writes without a valid client record `unknown`; reading an older row
 without the field still preserves its absence. The live log detaches mutable caller rows so a
 later caller mutation cannot replace a recorded client with raw text; frozen normalized rows with
 only data properties can retain their identity. Client values and [bounded failure details](data-planes/error-detail.md#proxy-owned-error-detail) are

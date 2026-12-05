@@ -598,6 +598,8 @@ preserves the existing output. Exact `--provider`/`--model` still scope the
 underlying report. Search does not broaden selected-key or connected-client
 self scope and is never sent as a new Hub API query parameter.
 
+OpenViking clients can send the `originator` HTTP header with `openviking-vlm`, `openviking-planner`, or `vikingbot`. The `apps` array in `ocx usage --json` reports usage for each label.
+
 `ocx usage --top 25` (also `ocx observe usage --top 25`) sets the human model table limit to an integer from 1 to 1000. The default is 10, or 100 with `--search`; the limit applies after search filtering. It changes local display only: report totals, provider/account rows and API parameters stay unchanged. With `--json`, a valid `--top` is ignored; JSON retains its existing full report or 100-row search view. Invalid limits return exit 2 before fetching.
 
 ### Saved companion usage totals

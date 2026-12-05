@@ -14,7 +14,7 @@ import { matchesFacetWindow, matchesSource, noStore, sourceQuery, SOURCE_CLIENTS
 type Facets = { sourceFilter: unknown; window: { since: number; until: number; timeZone: string }; apps: Record<Exclude<SourceClient, "hermes">, number> & { hermes?: number };
   devices: { device: SourceDevice; requests: number }[]; legacyUnclassifiedRequests: number; usageIncomplete: boolean; unavailableConfiguredKeys?: number };
 type Inventory = { apiKeyId: string; alias: string | null }[];
-const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", other: "", unknown: "" };
+const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot", other: "", unknown: "" };
 const sameDevice = (a: SourceDevice, b: SourceDevice) => a.kind === b.kind && (a.kind !== "key" || (b.kind === "key" && a.id === b.id));
 const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 const defaultDevices: SourceDevice[] = [{ kind: "all" }, { kind: "no-key" }, { kind: "unconfigured" }];

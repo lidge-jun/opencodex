@@ -32,6 +32,28 @@ describe("usage client attribution", () => {
     expect(accumulator.summarize("30d", now).apps.some(row => row.client === "grok")).toBe(false);
   });
 
+  test("records OpenViking role markers as separately filterable usage apps", () => {
+    const now = Date.now();
+    const labels = ["openviking-vlm", "openviking-planner", "vikingbot"] as const;
+    const entries = labels.map(originator => ({
+      timestamp: now, requestId: originator, provider: "fixture", model: "test",
+      status: 200, durationMs: 10, usageStatus: "reported" as const,
+      usage: { inputTokens: 10, outputTokens: 5 },
+      client: classifyUsageClient(new Headers({ originator, "user-agent": "AsyncOpenAI/Python 2.1.0" })),
+    }));
+    expect(summarizeUsage(entries, "30d", now).apps.map(row => row.client).sort()).toEqual([...labels].sort());
+    for (const client of labels) {
+      const source = parseUsageSource(new URLSearchParams({ client, device: "all" }));
+      expect(source.kind).toBe("filtered");
+      if (source.kind !== "filtered") throw new Error("expected source filter");
+      const accumulator = createUsageSummaryAccumulator({ filter: { sourceFilter: source.filter } });
+      for (const entry of entries) accumulator.add(entry);
+      expect(accumulator.summarize("30d", now).apps).toMatchObject([{ client, requests: 1, totalTokens: 15 }]);
+    }
+    expect(classifyUsageClient(new Headers({ originator: "openviking-arbitrary" }))).toBe("unknown");
+    expect(classifyUsageClient(new Headers({ originator: "openviking-vlm", "user-agent": "codex_cli_rs/0.154.0" }))).toBe("unknown");
+  });
+
   test("app totals follow projected combo attempts and inclusive custom bounds", () => {
     const now = Date.now();
     const combo = { timestamp: now, requestId: "combo", provider: "combo", model: "combo", client: "claude_code" as const,

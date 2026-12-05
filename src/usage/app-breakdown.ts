@@ -1,8 +1,8 @@
-import { normalizeRecordedClient } from "./client";
+import { normalizeRecordedClient, OPENVIKING_USAGE_CLIENTS } from "./client";
 
 /** Closed report categories; an absent historical client is kept distinct. */
 const LEGACY_USAGE_APPS = ["codex", "claude_code", "claude_desktop", "grok", "opencode", "aside", "other", "unknown", "unclassified"] as const;
-const EXTENDED_USAGE_APPS = ["hermes"] as const;
+const EXTENDED_USAGE_APPS = ["hermes", ...OPENVIKING_USAGE_CLIENTS] as const;
 export const USAGE_APPS = [...LEGACY_USAGE_APPS, ...EXTENDED_USAGE_APPS] as const;
 
 const USAGE_APP_ACCEPT_PREFIX = "application/json; ocx-apps=";
