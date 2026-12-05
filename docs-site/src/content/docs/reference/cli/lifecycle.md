@@ -1471,9 +1471,9 @@ Orchestrated apply exits 0 when verified or already up to date, 10 on refusal,
 the runtime when required), 12 when the outcome is unverified or still running,
 and 64 for invalid usage. `rolledBack` is true only when an actual installer
 rollback and its verification succeeded. A plan command emits its plan with exit 0;
-the `canApply` and `reason` fields describe eligibility. A non-zero apply also writes one line to stderr,
+the `canApply` and `reason` fields describe eligibility. An apply that exits 10, 11 or 12 also writes one line to stderr,
 `opencodex: update refused|failed|unverified (<code>): <reason>`, matching its exit code and the
-`error` code; stdout carries only the JSON result.
+`error` code; stdout carries only the JSON result. Invalid usage (64) prints the usage line instead.
 
 Compiled standalone installs, including the Windows MSI Desktop bundle, are updated through **Check for Updates…** in OpenCodex Desktop, by `ocx update --desktop` on a Windows Desktop installation (below), or by reinstalling the standalone binary from [GitHub Releases](https://github.com/lidge-jun/opencodex/releases). `ocx system update check` reports `installer: "standalone"`, `canUpdate: false`, and `reason: "standalone_install"` with that guidance. `ocx update` without `--desktop` exits unsuccessfully with the same hint; it does not run a package-manager update for the compiled executable. When a Debian package owns the executable (the Linux desktop package's `/usr/bin/ocx`), both name the package update instead (above). A genuine source checkout still reports `installer: "source"` and `reason: "source_checkout"`.
 

@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
 import { orchestratedUpdateStderrLine } from "../../src/update/orchestrated-stderr.mjs";
 
+// Other launcher diagnostics may share stderr; exactly one line carries the reason.
+const reasonLines = (stderr: string) => stderr.split("\n").filter(line => line.startsWith("opencodex: update "));
+
 test("every non-zero orchestrated apply exit has one stderr line naming its code", () => {
   expect(orchestratedUpdateStderrLine(0, { applied: true } as never)).toBeNull();
   expect(orchestratedUpdateStderrLine(64, { error: "usage" })).toBeNull();
@@ -27,6 +30,16 @@ test("a refused apply prints the JSON result on stdout and the reason on stderr"
   mkdirSync(home); mkdirSync(codex);
   writeFileSync(join(home, "config.json"), JSON.stringify({ port: 1 }));
   try {
+    const plan = Bun.spawn([process.execPath, repoPath("src/cli/index.ts"), "update", "--plan", "--json"], {
+      cwd: root, stdout: "pipe", stderr: "pipe",
+      env: { ...process.env, HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: codex,
+        CODEX_SQLITE_HOME: codex, CLAUDE_CONFIG_DIR: join(root, "claude"), OCX_REAL_HOME: process.env.OCX_REAL_HOME ?? homedir(), OCX_TEST_HOME_GUARD: "1" },
+    });
+    const [planOut, planErr, planCode] = await Promise.all([new Response(plan.stdout).text(), new Response(plan.stderr).text(), plan.exited]);
+    // A plan describes eligibility in its JSON and exits 0; it names no reason on stderr.
+    expect(planCode).toBe(0);
+    expect(JSON.parse(planOut)).toMatchObject({ canApply: false, reason: "source-checkout" });
+    expect(reasonLines(planErr)).toEqual([]);
     const proc = Bun.spawn([process.execPath, repoPath("src/cli/index.ts"), "update", "--yes", "--json", "--version", "99.0.0"], {
       cwd: root, stdout: "pipe", stderr: "pipe",
       env: { ...process.env, HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: codex,
@@ -36,7 +49,7 @@ test("a refused apply prints the JSON result on stdout and the reason on stderr"
     expect(code).toBe(10);
     expect(stdout.trim().split("\n")).toHaveLength(1);
     expect(JSON.parse(stdout)).toMatchObject({ schema: "ocx.update.result/1", applied: false, installer: "source", error: "source-checkout" });
-    expect(stderr).toContain("opencodex: update refused (source-checkout): this is a source checkout");
+    expect(reasonLines(stderr)).toEqual(["opencodex: update refused (source-checkout): this is a source checkout; update it with git pull and bun install. Nothing was changed."]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 30000);
 
@@ -63,6 +76,6 @@ test.skipIf(process.platform === "win32")("the Node launcher's npm apply refusal
     });
     expect(run.status).toBe(10);
     expect(JSON.parse(run.stdout)).toMatchObject({ schema: "ocx.update.result/1", applied: false, installer: "npm", error: "target-unresolved" });
-    expect(run.stderr).toContain("opencodex: update refused (target-unresolved): the requested version could not be resolved");
+    expect(reasonLines(run.stderr)).toEqual(["opencodex: update refused (target-unresolved): the requested version could not be resolved (it is not published, or the registry or package manager is unavailable). Nothing was changed."]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 90000);
