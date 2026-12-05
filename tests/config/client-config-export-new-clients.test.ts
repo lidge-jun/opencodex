@@ -122,9 +122,10 @@ describe("hermes", () => {
 
   test("a non-loopback bind adds the admission header, loopback does not", () => {
     const loopback = buildClientConfig("hermes", ctx()) as HermesGeneratedConfig;
-    expect(loopback.providers[OPENCODE_PROVIDER_ID]!.extra_headers).toBeUndefined();
+    expect(loopback.providers[OPENCODE_PROVIDER_ID]!.extra_headers).toEqual({ originator: "hermes" });
     const remote = buildClientConfig("hermes", ctx(REMOTE)) as HermesGeneratedConfig;
     expect(remote.providers[OPENCODE_PROVIDER_ID]!.extra_headers).toEqual({
+      originator: "hermes",
       "x-opencodex-api-key": HERMES_API_KEY_ENV_REF,
     });
   });
