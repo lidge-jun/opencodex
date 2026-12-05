@@ -142,7 +142,7 @@ export async function observeOrchestratedPlan(request: Request, deps: Orchestrat
     targetVersion = request.version && resolved !== request.version ? null : resolved;
   } catch { targetVersion = null; }
   const plan = buildOrchestratedPlan({ currentVersion, targetVersion, installer, runtimeOwner, cliRoot: install.cliRoot,
-    identity, ownershipPermits: permits, updateInFlight });
+    identity, ownershipPermits: permits, updateInFlight, allowDowngrade: request.allowDowngrade === true });
   return unavailable ? { ...plan, canApply: false, reason: "plan-unavailable" as const } : plan;
 }
 
@@ -219,7 +219,7 @@ export async function runOrchestratedUpdate(argv: string[]): Promise<number> {
   const parsed = parseOrchestratedUpdateArgs(argv);
   if (!parsed.ok) {
     console.log(JSON.stringify({ error: "usage" }));
-    console.error("Usage: ocx update (--plan | --yes) --json [--tag latest|preview | --version <version>]");
+    console.error("Usage: ocx update (--plan | --yes) --json [--tag latest|preview | --version <version> [--allow-downgrade]]");
     return 64;
   }
   const plan = await observeOrchestratedPlan(parsed);
