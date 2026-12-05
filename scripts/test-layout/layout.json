@@ -1913,6 +1913,8 @@
     "web-search-recovery-kind.test.ts": "web-search",
     "chat-legacy-functions-combo.test.ts": "responses",
     "web-search-backend-union.test.ts": "web-search",
+    "keenable-executor.test.ts": "web-search",
+    "management-keenable-backend.test.ts": "server",
     "web-search-bridge-replay.test.ts": "web-search",
     "web-search-sidecar-replay.test.ts": "web-search",
     "web-search-candidates.test.ts": "web-search",

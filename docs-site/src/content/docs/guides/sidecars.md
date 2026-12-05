@@ -35,6 +35,7 @@ a missing credential produces no sidecar plan and the request takes the normal r
 | `xai` | Grok hosted `web_search` (+ opt-in `x_search`) on `api.x.ai` Responses | Stored Grok OAuth (`ocx login xai`) | `webSearchSidecar.xSearch` enables X search with `allowedXHandles`/`excludedXHandles` (max 20, mutually exclusive) and ISO `fromDate`/`toDate`. Default model `grok-4.6`. |
 | `gemini` | `google_search` grounding on the Antigravity transport | Stored Antigravity OAuth with a discovered project (`ocx login google-antigravity`) | Default model `gemini-3.8-flash`; reasoning selects the matching tier. |
 | `exa` | Exa Search API (non-LLM result digest) | `webSearchSidecar.exaApiKey` | The key is write-only through the management API (never echoed, redacted from logs). No sidecar model applies. |
+| `keenable` | Keenable Search API (non-LLM result digest, opt-in) | Optional `webSearchSidecar.keenableApiKey` | Keyless by default: without a key the request goes to the public endpoint with an `X-Keenable-Title: opencodex` header; with a key it goes to the keyed endpoint with `X-API-Key`. The key is write-only through the management API (never echoed, redacted from logs). Keenable is an additional third-party outbound destination, selected only when `webSearchSidecar.backend` is `keenable`; the default backend stays `openai`. Responses above the sidecar byte cap return no results plus an error. No sidecar model applies. |
 
 ## Web-search sidecar
 

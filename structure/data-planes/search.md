@@ -38,7 +38,7 @@ checked against that resolved provider/model before dispatch.
 
 Other requests relay verbatim through a configured ChatGPT forward provider. When no
 forward candidate exists, an explicitly configured `webSearchSidecar.backend` of `anthropic`,
-`xai`, `gemini`, or `exa` serves the request instead, spending only that backend's own
+`xai`, `gemini`, `exa`, or `keenable` serves the request instead, spending only that backend's own
 credential: `src/web-search/alpha-search.ts` runs the query through that backend's executor and
 answers `{ encrypted_output: null, output, results }`. An unset or `openai` backend and a sidecar
 disabled by `enabled: false` keep the ChatGPT-auth 400. A named backend whose credential is
