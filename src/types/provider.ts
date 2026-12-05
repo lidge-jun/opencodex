@@ -260,6 +260,8 @@ export interface AttemptTierOutcome {
   callerFastSuppressedByConfig?: boolean;
   confirmation: "confirmed" | "assumed" | "downgraded" | "unknown";
   responseServiceTier?: string;
+  /** The Fast wire was serialized for the official Anthropic Messages endpoint. */
+  firstPartyAnthropicFast?: true;
   /** False retains the raw echo as evidence only, including during cost estimation. */
   responseTierAuthoritative?: boolean;
 }

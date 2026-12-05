@@ -718,6 +718,8 @@ function normalizeAttemptTierOutcome(raw: unknown): AttemptTierOutcome | null {
       ? { responseTierAuthoritative: outcome.responseTierAuthoritative }
       : {}),
     ...(responseServiceTier ? { responseServiceTier } : {}),
+    ...(outcome.firstPartyAnthropicFast === true && outcome.wireKind === "anthropic-speed" && wireValue === "fast"
+      ? { firstPartyAnthropicFast: true as const } : {}),
   };
 }
 
