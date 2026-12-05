@@ -105,7 +105,9 @@ import type {
 } from "../convergence-types";
 import type { CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, GatherFlightCapture, ModelsAuthResolverFactory } from "./gather-capture";
 import { applyProviderConfigHints, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
-import { resolveComboCatalogMember } from "./combo-member";
+import { comboMemberSpeed, resolveComboCatalogMember } from "./combo-member";
+import { comboHasSpeedPolicy } from "../../combos/speed";
+import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { captureGatherFlight, captureTrustedOpenAiApiPolicy, gatherFlightKey, keyedGatherBytesIdentity, withCanonicalOpenAiForwardAuthDefault } from "./gather-capture";
 import { fetchProviderModelsWithAuth, observedModelsAuthResolver, refreshingModelsAuthResolver } from "./provider-models";
 
@@ -342,6 +344,7 @@ async function gatherRoutedModelsUncached(
   const resolveAuth = capture.authResolver;
   const ttlMs = config.modelCacheTtlMs ?? DEFAULT_MODEL_CACHE_TTL_MS;
   const visionSidecarEnabled = config.visionSidecar?.enabled !== false;
+  const nativeUltraFastEnabled = ultraFastTierEnabled(config);
   // Persisted provider entries can predate newer registry fields (noVisionModels,
   // modelInputModalities, ...). The ROUTER merges registry seeds at request time
   // (routedProviderConfig), so the proxy behaves correctly — the catalog listing must see the
@@ -351,6 +354,18 @@ async function gatherRoutedModelsUncached(
   const activeProviders = capture.providers;
   // Use admission-time provider clones for sidecar advertisement, custom rows and combo members.
   const enrichedByName = new Map(activeProviders.map(provider => [provider.name, provider.provider]));
+  const combos = (onlyProvider === undefined ? listComboIds(config) : []).flatMap(id => {
+    const combo = getCombo(config, id);
+    return combo ? [{ id, combo }] : [];
+  });
+  // Capture concrete speed policy before discovery yields. Concurrent edits can change the
+  // next flight's alias/redirect resolution, and must not change this flight's declarations.
+  const fastPolicyAuthorities = new Map(activeProviders.map(provider => [provider.name, provider.fastPolicyAuthority]));
+  const comboSpeeds = new Map<string, ReturnType<typeof comboMemberSpeed>>();
+  for (const { combo } of combos) for (const target of combo.targets) {
+    const key = targetKey(target);
+    if (!comboSpeeds.has(key)) comboSpeeds.set(key, comboMemberSpeed(target, config, fastPolicyAuthorities, nativeUltraFastEnabled));
+  }
   const providerResults = await Promise.all(
     activeProviders.map(provider => fetchProviderModelsWithAuth(
       provider,
@@ -427,12 +442,11 @@ async function gatherRoutedModelsUncached(
   } else {
     const disabled = disabledNativeSlugs(config);
     const openaiContextCap = nativeContextLimits(config);
-    const requiredNativeComboTargets = new Set(listComboIds(config).flatMap(id => {
-      const combo = getCombo(config, id);
-      return combo?.targets.flatMap(target => (
+    const requiredNativeComboTargets = new Set(combos.flatMap(({ combo }) =>
+      combo.targets.flatMap(target => (
         target.provider === "openai" ? [target.model] : []
-      )) ?? [];
-    }));
+      ))
+    ));
     for (const slug of nativeOpenAiSlugs()) {
       // A bare native disable key hides the native row, not a combo that targets it.
       // Keep synthetic native metadata available to those combos.
@@ -499,9 +513,7 @@ async function gatherRoutedModelsUncached(
       ...(custom.codexToolMode !== undefined ? { codexToolMode: custom.codexToolMode } : {}),
     });
   }
-  for (const id of onlyProvider === undefined ? listComboIds(config) : []) {
-    const combo = getCombo(config, id);
-    if (!combo) continue;
+  for (const { id, combo } of combos) {
     const comboNativeLimits = nativeContextLimits(config);
     const nativeContextWindow = combo.nativeAlias && combo.alias
       ? nativeOpenAiContextWindow(combo.alias, comboNativeLimits)
@@ -526,6 +538,7 @@ async function gatherRoutedModelsUncached(
         reasoningEfforts: nativeReasoningEfforts(combo.alias),
       }
       : undefined;
+    const hasSpeedPolicy = comboHasSpeedPolicy(combo.targets);
     const members = combo.targets
       .map(target => resolveComboCatalogMember(
         target,
@@ -537,7 +550,16 @@ async function gatherRoutedModelsUncached(
         metadataConfigDirByProvider.get(target.provider),
         visionSidecarEnabled,
       ))
-      .filter((member): member is CatalogModel => member !== undefined);
+      .filter((member): member is CatalogModel => member !== undefined)
+      .map(member => {
+        const speed = comboSpeeds.get(targetKey({ provider: member.provider, model: member.id }));
+        const allowed = speed && !(hasSpeedPolicy && speed.changedProvider);
+        return {
+          ...member,
+          supportsServiceTier: allowed ? speed.supportsServiceTier : false,
+          supportsUltraFastTier: allowed ? speed.supportsUltraFastTier : false,
+        };
+      });
     const derived = deriveComboCatalogModel(id, combo, members);
     if (derived) {
       const nativeDefault = combo.nativeAlias && combo.alias

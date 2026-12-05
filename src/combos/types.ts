@@ -7,7 +7,8 @@ import {
 } from "./jev-session-pin-config";
 import { isCodexReasoningEffort, isDeclaredReasoningEffort } from "../reasoning-effort";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../codex/catalog/native-models";
-import type { OcxComboCapabilityPolicy, OcxComboConfig, OcxComboCooldownWaitPolicy, OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboJevEffortMode, OcxComboOnUnservable, OcxComboReasoningEffortMode, OcxComboStrategy, OcxComboTarget, OcxProviderConfig } from "../types";
+import { isComboSpeedTiers } from "../types/combo-speed-tier";
+import type { OcxComboCapabilityPolicy, OcxComboConfig, OcxComboCooldownWaitPolicy, OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboJevEffortMode, OcxComboOnUnservable, OcxComboReasoningEffortMode, OcxComboSpeedTier, OcxComboStrategy, OcxComboTarget, OcxProviderConfig } from "../types";
 import { COMBO_NAMESPACE, isValidComboId, resolveComboId, targetKey } from "./identifiers";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
@@ -19,6 +20,7 @@ import {
 export const COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS = 0;
 export const COMBO_DEFAULT_COOLDOWN_REPROBE_INTERVAL_MS = 300_000;
 export const JEV_MAX_CANDIDATE_FIELD_CHARS = 512;
+export { isComboSpeedTiers } from "../types/combo-speed-tier";
 export {
   JEV_DECISION_TIMEOUT_DEFAULT_MS,
   JEV_DECISION_TIMEOUT_MAX_MS,
@@ -50,6 +52,7 @@ export interface NormalizedComboTarget {
   /** Pay-per-use target; requires key consent or loopback-only operator consent. */
   metered: boolean;
   reasoningEfforts?: OcxComboDefaultEffort[];
+  speedTiers?: OcxComboSpeedTier[];
   /** Optional JEV decision description. */
   modelProfile?: string;
 }
@@ -527,6 +530,12 @@ export function comboConfigIssues(
         }
       }
     }
+    if (target.speedTiers !== undefined && !isComboSpeedTiers(target.speedTiers)) {
+      issues.push({
+        path: ["targets", i, "speedTiers"],
+        message: `targets[${i}].speedTiers must be an array containing only unique fast or ultrafast values`,
+      });
+    }
     if (target.lastResort !== undefined && typeof target.lastResort !== "boolean") {
       issues.push({
         path: ["targets", i, "lastResort"],
@@ -628,6 +637,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
       ...(target.reasoningEfforts !== undefined
         ? { reasoningEfforts: [...target.reasoningEfforts] }
         : {}),
+      ...(target.speedTiers !== undefined ? { speedTiers: [...target.speedTiers] } : {}),
       ...(typeof target.modelProfile === "string" && target.modelProfile.trim()
         ? { modelProfile: target.modelProfile.trim() }
         : {}),

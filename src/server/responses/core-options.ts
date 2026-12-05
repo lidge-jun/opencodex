@@ -2,7 +2,7 @@ import type { ClientFacingModelLabel } from "../../lib/error-destination";
 import type { HostedAdvisorSelection } from "../../claude/inbound-content-options";
 import type { CodexAccountModelRefusal } from "../../combos/failover";
 import type { NativeResponseControl } from "./native-response-control";
-import type { AdapterEvent, OcxUsage, OcxProviderContinuationState, OcxConfig, OcxProviderConfig, OcxVisionSidecarConfig } from "../../types";
+import type { AdapterEvent, OcxUsage, OcxProviderContinuationState, OcxComboSpeedTier, OcxConfig, OcxProviderConfig, OcxVisionSidecarConfig } from "../../types";
 import type { RouteResult } from "../../router";
 import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget";
 import type { CodexAuthPolicyConfig, CodexAuthContext } from "../../codex/auth-context";
@@ -284,6 +284,8 @@ export interface HandleResponsesOptions {
   callerDirectAuth?: CallerDirectAuth | null;
   /** Internal recursion guard; callers outside this module must not set it. */
   comboAttempt?: boolean;
+  /** Explicit speeds the selected Combo target permits for this concrete attempt. */
+  comboSpeedTiers?: readonly OcxComboSpeedTier[];
   /**
    * Filled by a Combo bridge child with the route it settled on and that route's identity, so the Combo loop
    * checks paid consent and a pinned continuation's route against the destination the child sends to.

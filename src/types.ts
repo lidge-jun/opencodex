@@ -103,6 +103,7 @@ export type {
   OcxComboDefaultEffort,
   OcxComboDefaultEffortMode,
   OcxComboReasoningEffortMode,
+  OcxComboSpeedTier,
   OcxComboTarget,
   OcxComboConfig,
   OcxRoutingUnknownEvidenceMode,

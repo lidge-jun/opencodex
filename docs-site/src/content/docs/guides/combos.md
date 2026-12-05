@@ -190,6 +190,31 @@ is operationally equivalent and label the picker row honestly. Removing the comb
 native routing and catalog identity on the next sync.
 :::
 
+## Fast and Ultrafast in Codex
+
+In the current dashboard, open **Models → Combos**, turn on **Set speeds per target**, and check
+**Fast** or **Ultrafast** on each target where you want to allow those speeds. Leave both unchecked
+for Standard. For example, you can allow Ultrafast on your subscription target and use Standard
+on an API fallback.
+
+Codex offers a speed when at least one target is allowed to use it and supports it. The Combo keeps
+its routing strategy and uses Standard when the selected target has no permission for the
+requested speed. A redirect to a different provider also uses Standard when target speeds are set.
+Ultrafast requires either an `ultrafast → ultrafast` mapping on the routed provider or a supported
+native Codex target with `ultraFastTier` enabled. The provider and account determine access.
+
+Turn off **Set speeds per target** to restore automatic behavior. In that mode Codex offers
+speeds shared by every target. The same rules apply to aliases and both capability policies.
+
+In config, the management API, and the CLI's `--targets-file` input, set `speedTiers` on a target
+to allow `"fast"`, `"ultrafast"`, or both. Once a target declares `speedTiers`, targets with an
+empty or omitted list use Standard. Omit the field from every target to restore automatic behavior.
+
+Leave OpenCodex's global Fast mode on **Auto** to use the speed selected in Codex. If Codex still
+shows the old menu, refresh the catalog and restart Codex. JEV Combos offer speed choices only
+in `jevEffortMode: "client"`.
+[Provider setup and catalog refresh](/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
+
 ## Choose a strategy
 
 ### Failover: ordered primary and backups
