@@ -151,8 +151,6 @@ Las claves de visibilidad permanecen inequívocas:
 Un alias nativo se hace cargo intencionalmente de un ID de modelo de primera persona. Utilizarlo solo cuando el objetivo es operacionalmente equivalente y etiqueta la fila del selector honestamente. Eliminar el combo restaura la normalidad enrutado nativo e identidad de catálogo en la siguiente sincronización.
 :::
 
-<a id="choose-a-strategy"></a>
-
 <a id="fast-and-ultrafast-in-codex"></a>
 
 ## Fast y Ultrafast en Codex
@@ -182,6 +180,8 @@ Deja el modo Fast global de OpenCodex en **Auto** para que se aplique la velocid
 Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. Los combos JEV
 ofrecen opciones de velocidad solo en el modo `jevEffortMode: "client"`.
 [Configuración del proveedor y actualización del catálogo](/es/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
+
+<a id="choose-a-strategy"></a>
 
 ## Elige una estrategia
 

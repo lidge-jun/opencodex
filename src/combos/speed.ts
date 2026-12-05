@@ -45,7 +45,6 @@ export function comboBlocksSpeedTier(
     if (callerTier === ultrafast) requested = "ultrafast";
     else if (callerTier === priority) requested = "priority";
   }
-  if (requested && !allowed.includes(requested === "priority" ? "fast" : requested)) return true;
   const effective = fastMode === true ? "priority" : requested;
   if (!effective) return false;
   if (fastMode === false || !allowed.includes(effective === "priority" ? "fast" : effective)) return true;
