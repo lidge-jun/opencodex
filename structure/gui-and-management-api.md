@@ -373,7 +373,7 @@ path that owns it. Provider request-pacing settings expose independent provider 
 
 ### Fast selector rows setting
 
-The Models Dashboard loads `fastRows` only from a strict boolean settings response. It optimistically
+The provider list also reports the existing Fast opt-in for renamed key providers at the official Anthropic endpoint. The Models Dashboard loads `fastRows` only from a strict boolean settings response. It optimistically
 updates the switch, then trusts the successful PUT echo; if the response is lost or malformed after
 persistence, it reads settings again and refreshes the displayed catalog. The copy still directs the
 operator to refresh the integration or client catalog when an external picker has not regenerated.
