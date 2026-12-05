@@ -35,22 +35,27 @@ const npmRoot = "/home/me/.npm-global/lib/node_modules/@bitkyc08/opencodex";
 const dirsFor = (entries: Record<string, Entry>, packageRoot = npmRoot, execPath = "/usr/bin/node") =>
   ownPackageManagerDirs({ packageRoot, execPath, platform: "linux", trust: fakeFs(entries) });
 
-test("the install's own npm prefix and the running Node are appended when every hop is the user's or root's", () => {
+// The layout cases below are POSIX paths; on Windows node:path would rewrite them to drive paths.
+const posix = test.skipIf(process.platform === "win32");
+
+test("the own-prefix lookup adds nothing outside Linux", () => {
+  for (const platform of ["darwin", "win32"] as const) {
+    expect(ownPackageManagerDirs({ packageRoot: "/opt/node/lib/node_modules/@bitkyc08/opencodex", execPath: "/usr/bin/node", platform })).toEqual([]);
+  }
+});
+
+posix("the install's own npm prefix and the running Node are appended when every hop is the user's or root's", () => {
   expect(dirsFor(base)).toEqual(["/home/me/.npm-global/bin", "/usr/bin"]);
   // A Bun global install looks in its own BUN_INSTALL/bin.
   expect(dirsFor({ ...base, "/home/me/.bun": dir(), "/home/me/.bun/bin": dir(), "/home/me/.bun/bin/bun": file() },
     "/home/me/.bun/install/global/node_modules/@bitkyc08/opencodex")).toEqual(["/home/me/.bun/bin", "/usr/bin"]);
-  // macOS ACLs can grant write access stat does not show, and Windows has its own npm resolution.
-  for (const platform of ["darwin", "win32"] as const) {
-    expect(ownPackageManagerDirs({ packageRoot: npmRoot, execPath: "/usr/bin/node", platform, trust: fakeFs(base) })).toEqual([]);
-  }
   // No owning layout (a source checkout, a pnpm store, a bare node_modules) adds nothing, not even Node.
   for (const packageRoot of ["/src/opencodex", "/w/node_modules/@bitkyc08/opencodex", "/p/global/5/.pnpm/x/node_modules/@bitkyc08/opencodex"]) {
     expect(dirsFor(base, packageRoot)).toEqual([]);
   }
 });
 
-test("a directory reached through a link appends its canonical form, and only through owned hops", () => {
+posix("a directory reached through a link appends its canonical form, and only through owned hops", () => {
   const linked = { ...base, "/home/me/.npm-global/bin": link("/home/me/real-bin"), "/home/me/real-bin": dir() };
   expect(dirsFor(linked)).toEqual(["/home/me/real-bin", "/usr/bin"]);
   // Review round 2: a link another user owns, even in sticky /tmp, can be swapped after the check.
@@ -63,7 +68,7 @@ test("a directory reached through a link appends its canonical form, and only th
   expect(dirsFor({ ...base, "/home/me": dir(OTHER) })).toEqual([]);
 });
 
-test("a looked-up tool in a trusted directory must itself resolve through trusted hops", () => {
+posix("a looked-up tool in a trusted directory must itself resolve through trusted hops", () => {
   // Review round 2: a trusted bin whose npm links into a tree another user controls.
   expect(dirsFor({ ...base, "/home/me/.npm-global/bin/npm": link("/home/other/bin/npm") })).toEqual([]);
   expect(dirsFor({ ...base, "/home/me/.npm-global/bin/node": link("/tmp/node"), "/tmp/node": file(OTHER) })).toEqual([]);
@@ -102,7 +107,7 @@ test.skipIf(process.platform === "win32")("the checked path agrees with the kern
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("own directories are appended after the caller's PATH and never reorder it", () => {
+posix("own directories are appended after the caller's PATH and never reorder it", () => {
   expect(appendOwnPackageManagerPath(["/a", "/opt/node/bin"].join(delimiter), ["/opt/node/bin", "/x/bin"])).toBe(["/a", "/opt/node/bin", "/x/bin"].join(delimiter));
   // An empty PATH entry searches the current directory; appending keeps it first.
   expect(appendOwnPackageManagerPath("", ["/x/bin"])).toBe(["", "/x/bin"].join(delimiter));
