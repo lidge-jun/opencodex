@@ -38,7 +38,7 @@ function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: Com
       continue;
     }
     const target = { ...theirs, clientKey: mine.clientKey ?? theirs.clientKey };
-    for (const field of ["weight", "reasoningEfforts", "modelProfile", "metered"] as const) {
+    for (const field of ["weight", "reasoningEfforts", "speedTiers", "modelProfile", "metered"] as const) {
       const prior = comparable(before[field], field);
       const myValue = comparable(mine[field], field);
       const theirValue = comparable(theirs[field], field);

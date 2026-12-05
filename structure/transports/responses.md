@@ -276,7 +276,7 @@ The catalog and request path share this decision: a routed row publishes `servic
 `service_tier`. Both `openai-responses` and `openai-chat` use the resolved provider/model capability
 for catalog publication, routing evidence, and fingerprints. Canonical Fast injection additionally
 requires a compatible FastWire mapping on the final adapter and an eligible policy. Setting
-`fastMode: false` drops it. On classified Chat routes, `chatServiceTier` separately authorizes
+`fastMode: false` drops it. Combos also apply their [per-target speed policy](responses-combo-boundaries.md#per-target-speed). On classified Chat routes, `chatServiceTier` separately authorizes
 foreign caller values; an exact-model `true` does not grant that forwarding permission. On
 unclassified Chat routes it gates every caller tier because no canonical Fast capability has been
 validated. An object-form registry wire default may also set `forwardCallerServiceTier: false` to

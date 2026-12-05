@@ -907,7 +907,7 @@ export async function prepareResponsesRequest(
     // Fast-only keys authorize the same billed lane that final normalization serializes.
     assertRouteAllowedByScope(admissionScope, inboundSelector, {
       providerName: candidate.providerName,
-      modelId: previewXaiOauthWireModel(parsed, candidate, config, inboundWire),
+      modelId: previewXaiOauthWireModel(parsed, candidate, config, inboundWire, options.comboSpeedTiers),
     });
     if (candidate.combo) {
       const quotaOnly = config.combos?.[candidate.combo.comboId]?.quotaOnlyFallback === true;
@@ -1695,6 +1695,7 @@ export async function prepareResponsesRequest(
     inboundTransport: options.inboundTransport,
     claudeGoAffinity: options.claudeGoAffinity,
     droidDefaultEffort: options.droidDefaultEffort,
+    comboSpeedTiers: options.comboSpeedTiers,
   });
   try {
     assertPolicyNormalizedRoute(policyScope, admittedPolicyRoute, route);

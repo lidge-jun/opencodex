@@ -1,4 +1,4 @@
-import { JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
+import { isComboSpeedTiers, JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
 import { isCodexReasoningEffort } from "../reasoning-effort";
 import { readJsonInput } from "./json-input";
 import { CliUsageError, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
@@ -13,7 +13,7 @@ type ComboInput = {
   quotaOnlyFallback?: boolean;
   preserveFallbackModel?: boolean;
 };
-const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "modelProfile", "lastResort", "metered"]);
+const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "speedTiers", "modelProfile", "lastResort", "metered"]);
 
 export function parseComboTargets(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value) || value.length === 0) throw new CliUsageError("Targets input must be a nonempty array");
@@ -36,6 +36,9 @@ export function parseComboTargets(value: unknown): Array<Record<string, unknown>
       || target.reasoningEfforts.some((effort: unknown) => typeof effort !== "string" || !isCodexReasoningEffort(effort))
       || new Set(target.reasoningEfforts).size !== target.reasoningEfforts.length)) {
       throw new CliUsageError("Target reasoningEfforts must contain unique low, medium, high, xhigh, max or ultra values");
+    }
+    if (Object.hasOwn(target, "speedTiers") && !isComboSpeedTiers(target.speedTiers)) {
+      throw new CliUsageError("Target speedTiers must be an array containing only unique fast or ultrafast values");
     }
     if (Object.hasOwn(target, "modelProfile") && (typeof target.modelProfile !== "string"
       || !target.modelProfile.trim() || target.modelProfile.length > JEV_MAX_CANDIDATE_FIELD_CHARS

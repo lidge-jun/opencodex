@@ -392,10 +392,10 @@ in its speed menu. Standard remains the default.
 
 Only an eligible `service-tier` wire with an explicit `ultrafast → ultrafast` mapping adds
 this choice to routed rows; ordinary Fast support or a GPT-like name is insufficient.
-That routed mapping does not apply to native/account rows or combo aliases. Removing the
-mapping or disabling that model's service-tier support removes the generated routed choice
+Removing the mapping or disabling that model's service-tier support removes the generated routed choice
 from both the catalog and cache on the next successful sync.
 The active declaration also controls the Ultra Fast choice when Codex loads its model list over HTTP.
+[Fast and Ultrafast for Combos](/guides/combos/#fast-and-ultrafast-in-codex)
 
 For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers from the
 same exact persisted row; generated routed tiers are not treated as operator-supplied.
