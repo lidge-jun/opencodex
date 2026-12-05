@@ -100,6 +100,17 @@ export async function handleSearch(
     }
   }
 
+  // The standalone endpoint cannot infer which native provider owns an unnamed search.
+  // Do not silently send it to a different provider when native search was requested.
+  if (config.webSearchSidecar?.useProviderSearch === true) {
+    let forward = false;
+    if (typeof model === "string" && model.trim()) {
+      try { forward = previewRouteModel(config, model).provider.authMode === "forward"; } catch { /* refused below */ }
+    }
+    if (!forward) return formatErrorResponse(400, "invalid_request_error",
+      "Provider-native search must run through the selected conversation model; this standalone request cannot identify a compatible provider.");
+  }
+
   try { validateForwardAdmissionCredential(req.headers, config); }
   catch (err) {
     if (err instanceof ForwardAdmissionCredentialError) return formatErrorResponse(401, "authentication_error", err.message);
@@ -142,7 +153,7 @@ export async function handleSearch(
       "Luna Reserve compatibility is only available as a conversation model, not the standalone search relay. Choose another search model.");
   }
   const candidates = listOpenAiForwardSidecarCandidates(config);
-  if (candidates.length === 0) {
+  if (candidates.length === 0 || (config.webSearchSidecar?.enabled !== false && config.webSearchSidecar?.useProviderSearch !== true && config.webSearchSidecar?.backend === "routed")) {
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }
 

@@ -308,7 +308,7 @@ describe("the Responses passthrough adapter", () => {
     } as OcxProviderConfig;
   }
 
-  function outboundInput(provider: OcxProviderConfig, cellId: string, compact = false): Record<string, unknown>[] {
+  function outboundInput(provider: OcxProviderConfig, cellId: string, compact = false, routedSearch = false): Record<string, unknown>[] {
     const request = createResponsesPassthroughAdapter(provider).buildRequest({
       modelId: "glm-4.7",
       context: { messages: [] },
@@ -317,6 +317,7 @@ describe("the Responses passthrough adapter", () => {
       _rawBody: nextTurnBody(cellId),
       _compactionRequest: compact,
       _reasoningReplayScope: replayScope(),
+      _restoreRoutedSearchHistory: routedSearch,
     }, { headers: new Headers() });
     return (JSON.parse(request.body) as { input: Record<string, unknown>[] }).input;
   }
@@ -327,6 +328,20 @@ describe("the Responses passthrough adapter", () => {
     expect(input.some(item => item.type === "web_search_call")).toBe(false);
     expect(input[1]).toMatchObject({ type: "function_call", call_id: "call_1", name: "web_search" });
     expect(input[2]).toMatchObject({ type: "function_call_output", call_id: "call_1", output: "opencodex 2.50.0 shipped" });
+  });
+
+  test("a routed sidecar restores the previous search result without a per-provider bridge", async () => {
+    const cellId = await runBridgedMixedLeg(GATEWAY_BASE_URL);
+    const input = outboundInput(providerFixture(false), cellId, false, true);
+    expect(input.some(item => item.type === "web_search_call")).toBe(false);
+    expect(input[1]).toMatchObject({ type: "function_call", call_id: "call_1", name: "web_search" });
+    expect(input[2]).toMatchObject({ type: "function_call_output", call_id: "call_1", output: "opencodex 2.50.0 shipped" });
+  });
+
+  test("routed history restoration does not grant a forwarded provider access", async () => {
+    const cellId = await runBridgedMixedLeg(GATEWAY_BASE_URL);
+    const input = outboundInput({ ...providerFixture(false), authMode: "forward" }, cellId, false, true);
+    expect(input.some(item => item.type === "web_search_call" && item.id === cellId)).toBe(true);
   });
 
   test("portable compaction keeps bridge-restored results instead of replacing them with metadata", async () => {

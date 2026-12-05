@@ -140,6 +140,20 @@ test("unset Claude overrides inherit the global sidecar backend and model", () =
   });
 });
 
+test("a Claude-specific search model overrides the global provider-native choice", () => {
+  const config: OcxConfig = {
+    port: 10100, defaultProvider: "routed", providers: { routed, forward },
+    webSearchSidecar: { backend: "openai", model: "global-search", useProviderSearch: true },
+    claudeCode: { webSearchSidecar: { model: "claude-search" } },
+  };
+  const effective = buildClaudeReplayConfig(config);
+  expect(effective.webSearchSidecar?.useProviderSearch).toBe(false);
+  expect(planWebSearch(effective, request, false, routed, "text-model", openAiSidecar)?.settings.model).toBe("claude-search");
+  expect(config.webSearchSidecar?.useProviderSearch).toBe(true);
+  config.claudeCode = { webSearchSidecar: { enabled: true } };
+  expect(buildClaudeReplayConfig(config).webSearchSidecar?.useProviderSearch).toBe(true);
+});
+
 test("live policy eligibility remains separate from Claude helper override snapshots", () => {
   const authSpy = spyOn(sidecarAuth, "resolveSidecarAuth").mockReturnValue({ isCodexAuth: true, isAnthropicAuth: false });
   try {

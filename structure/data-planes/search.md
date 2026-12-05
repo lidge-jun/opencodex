@@ -23,6 +23,19 @@ the same scanner consumes synthetic `web_search` and `advisor` calls in worker o
 types remain internal, real client tools retain terminal ownership, and the shared Advisor bounds
 apply without spending the web-search allowance. RunTurn search remains preflight-only for Advisor.
 
+An explicit `webSearchSidecar.useProviderSearch` keeps search on the conversation provider and
+suppresses global and per-provider search bridges. A standalone `/v1/alpha/search` request in
+this mode must name a compatible forward model (or Devin); otherwise it fails without selecting an
+unrelated provider. The Dashboard keeps this mode distinct from the `enabled: false` master switch.
+
+For a key-auth native Responses model, an explicitly selected different `routed` search model
+lowers hosted search to a proxy-owned function before the first send. The passthrough bridge runs
+the selected search provider, returns a hosted cell to the client, and continues with the main
+model. It rechecks caller scope and the selected credential at each physical search send, preserves
+the first-leg continuation binding, and refuses unsupported non-streaming/native-control turns.
+Same-owner cached search results are restored on later turns; without replay authority, historical
+cells become bounded untrusted metadata instead of granting one local caller another's data.
+
 ## Serving the relay without ChatGPT auth
 
 `POST /v1/alpha/search` first resolves a non-empty body `model` with `previewRouteModel()`. A route whose
@@ -36,7 +49,10 @@ search query but no model id, and its decoded results return in the normal
 `{ encrypted_output: null, output, results }` envelope. A configured key's destination scope is
 checked against that resolved provider/model before dispatch.
 
-Other requests relay verbatim through a configured ChatGPT forward provider. When no
+Other requests relay verbatim through a configured ChatGPT forward provider. An explicitly
+enabled `routed` web-search sidecar instead uses its named keyed Responses provider for the
+standalone search, even when a forward provider is configured; the admission scope is checked
+against the actual provider and bare deployment model. When no
 forward candidate exists, an explicitly configured `webSearchSidecar.backend` of `anthropic`,
 `xai`, `gemini`, or `exa` serves the request instead, spending only that backend's own
 credential: `src/web-search/alpha-search.ts` runs the query through that backend's executor and
@@ -44,8 +60,8 @@ answers `{ encrypted_output: null, output, results }`. An unset or `openai` back
 disabled by `enabled: false` keep the ChatGPT-auth 400. A named backend whose credential is
 missing is refused as well, but the message names that backend and the credential it could not
 find instead of asking for ChatGPT auth, and the request reaches no other backend. A backend that
-fails answers with its own diagnostic. The fallback never runs while a forward candidate exists,
-so the verbatim relay stays the path for a ChatGPT deployment.
+fails answers with its own diagnostic. Other fallback backends do not override a configured
+forward candidate, so the verbatim relay stays the default for a ChatGPT deployment.
 
 A configured key's scope covers both branches, each against what it actually reaches. An
 account-qualified selector is judged against its resolved route; an unqualified one against the

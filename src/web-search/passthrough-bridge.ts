@@ -375,7 +375,7 @@ export type PassthroughWebSearchBridgeExecutor = (
 ) => Promise<SidecarOutcome>;
 
 export interface PassthroughWebSearchBridgeStreamOptions {
-  plan: PassthroughWebSearchBridgePlan;
+  plan: Pick<PassthroughWebSearchBridgePlan, "maxSearches">;
   /** The already-open first upstream leg, obtained through the normal core send path. */
   firstLeg: ReadableStream<Uint8Array>;
   /** The exact outbound body that produced the first leg; continuation legs extend it. */
@@ -899,7 +899,7 @@ export function sidecarSettingsForBridge(
   };
 }
 
-async function executeBridgeQueries(
+export async function executeBridgeQueries(
   queries: string[],
   runOne: (query: string, signal?: AbortSignal) => Promise<SidecarOutcome>,
   signal?: AbortSignal,

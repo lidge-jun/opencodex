@@ -21,13 +21,14 @@ import { AUTH_SLOT_MODELS, type SidecarAuthState } from "../sidecar/auth";
 import type { SidecarCandidate } from "../sidecar/candidates";
 import { getAccountSet } from "../oauth/store";
 import type { WebSearchBackendId } from "./index";
+import { isEligibleRoutedWebSearchProvider } from "./sidecar-providers";
 
 export interface WebSearchBackendDescriptor {
   backend: WebSearchBackendId;
   /** Liveness signal for this backend (auth presence for the shipped two). */
   isActive(auth: SidecarAuthState, config: OcxConfig): boolean;
   /** Which candidate rows this backend's executor can actually run. */
-  eligibleModel(candidate: SidecarCandidate, auth: SidecarAuthState): boolean;
+  eligibleModel(candidate: SidecarCandidate, auth: SidecarAuthState, config: OcxConfig): boolean;
 }
 
 export const WEB_SEARCH_BACKENDS: readonly WebSearchBackendDescriptor[] = [
@@ -86,6 +87,18 @@ export const WEB_SEARCH_BACKENDS: readonly WebSearchBackendDescriptor[] = [
     isActive: (_auth, config) => !!config.webSearchSidecar?.exaApiKey,
     eligibleModel: () => false,
   },
+  {
+    backend: "routed",
+    // Probe = at least one eligible keyed openai-responses provider with a resolvable key
+    // (auth presence, the same pre-flight stance as the other backends). The persisted
+    // namespaced model names the exact target; planWebSearch resolves it and fails closed
+    // when it does not match an eligible provider.
+    isActive: (_auth, config) => Object.values(config.providers).some(isEligibleRoutedWebSearchProvider),
+    // Any picker-visible row of an eligible provider. The picker OPTION value is
+    // provider-NAMESPACED ("provider/model") so the persisted setting names its own
+    // target — the same option shape vision's routed backend uses.
+    eligibleModel: (candidate, _auth, config) => isEligibleRoutedWebSearchProvider(config.providers[candidate.provider]),
+  },
 ];
 
 /**
@@ -99,7 +112,7 @@ export function webSearchSidecarCandidates(
   all: readonly SidecarCandidate[],
 ): SidecarCandidate[] {
   const active = WEB_SEARCH_BACKENDS.filter(descriptor => descriptor.isActive(auth, config));
-  return all.filter(candidate => active.some(descriptor => descriptor.eligibleModel(candidate, auth)));
+  return all.filter(candidate => active.some(descriptor => descriptor.eligibleModel(candidate, auth, config)));
 }
 
 /** True when the id is one of the fixed auth-slot models (#2188 write-gate exception). */

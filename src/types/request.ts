@@ -144,6 +144,8 @@ export interface OcxParsedRequest {
   _cursorClientThreadId?: string;
   /** Conversation/provider/account/model-bound namespace for reasoning replay state. */
   _reasoningReplayScope?: OcxReasoningReplayScopeRef;
+  /** Internal permission to restore same-owner search results produced by the routed sidecar. */
+  _restoreRoutedSearchHistory?: boolean;
   /** Trusted configuration snapshot; never read from the client's request body. */
   _nativeReasoningRetention?: Readonly<{ modelSwitch: boolean; accountSwitch: boolean }>;
   /**

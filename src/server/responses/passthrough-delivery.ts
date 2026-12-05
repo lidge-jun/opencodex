@@ -22,6 +22,7 @@ import type { ResponsesTransport } from "./request-transport";
 import type { ResponsesSidecarAuth } from "./request-sidecar-auth";
 import type { ResponsesEffects } from "./response-effects";
 import type { PassthroughExchange } from "./passthrough-dispatch";
+import { createRoutedPassthroughSearchExecutor } from "../../web-search/passthrough-routed";
 import type { AuxiliaryModelSend } from "../../lib/request-execution-budget";
 import {
   sanitizePassthroughHeaders,
@@ -428,6 +429,7 @@ export async function deliverPassthroughResponse(
     | "codexSafetyBufferingOptions"
     | "upstream"
     | "request"
+    | "routedSearchPlan"
     | "connectMs"
     | "imageGenCallAliases"
     | "selfNamedNamespaceScrubAuthorization"
@@ -705,6 +707,10 @@ export async function deliverPassthroughResponse(
       })));
     }
 
+    if (nativeExchange.routedSearchPlan && (!isEventStream || !upstreamResponse.body)) {
+      void upstreamResponse.body?.cancel().catch(() => {});
+      return formatErrorResponse(502, "upstream_error", "The selected search sidecar requires a streaming upstream response.");
+    }
     if (options.nativeControl && isNativeControlResponse(upstreamResponse) && upstreamResponse.body) {
       // A native chain carries several response terminals. Ordinary SSE repair,
       // cancellation-on-terminal and local previous-response replay are single-response
@@ -751,12 +757,16 @@ export async function deliverPassthroughResponse(
         openAiSidecar,
         route.providerName,
       );
-      const webSearchBridgePlan = planPassthroughWebSearchBridge(parsed, route.provider, {
+      const configuredWebSearchBridgePlan = config.webSearchSidecar?.useProviderSearch === true ? undefined : planPassthroughWebSearchBridge(parsed, route.provider, {
         providerName: route.providerName,
         isPassthrough: true,
         stream: parsed.stream === true,
         auth: webSearchBridgeAuth,
       });
+      const routedSearchPlan = nativeExchange.routedSearchPlan;
+      const webSearchBridgePlan = routedSearchPlan
+        ? { maxSearches: routedSearchPlan.maxSearches }
+        : configuredWebSearchBridgePlan;
       // Capture the binding that actually served the first leg, after its permitted reselection.
       const webSearchBridgeBinding = requestBindings.get(nativeExchange.request);
       // #8206: an explicit stallTimeoutSec bounds silence on the native upstream body for every
@@ -830,7 +840,9 @@ export async function deliverPassthroughResponse(
               guardedContinuation,
             );
           },
-          execute: createPassthroughWebSearchBridgeExecutor(webSearchBridgePlan, {
+          execute: routedSearchPlan
+            ? createRoutedPassthroughSearchExecutor(routedSearchPlan, config, options.admission, dispatchSidecarSend)
+            : createPassthroughWebSearchBridgeExecutor(configuredWebSearchBridgePlan!, {
             dispatchSidecarSend,
             providerApiKey: route.provider.apiKey ?? "",
             auth: webSearchBridgeAuth,

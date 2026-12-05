@@ -579,7 +579,7 @@ export function cancelReaderWithoutWaiting(
  * the final output[]. A terminal failure, a safety bound, or EOF before a terminal event surfaces as
  * `error` even when partial answer text was decoded.
  */
-export async function parseSidecarSSE(response: Response): Promise<WebSearchResult> {
+export async function parseSidecarSSE(response: Response, options?: { requireWebSearch?: boolean }): Promise<WebSearchResult> {
   if (!response.body) return { text: "", sources: [], error: "sidecar stream returned no response body" };
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -588,6 +588,7 @@ export async function parseSidecarSSE(response: Response): Promise<WebSearchResu
   const seen = new Set<string>();
   const partLookup: PartLookup = new Map();
   let nextPartOrder = 0;
+  let sawWebSearch = false;
   // Holder object — fields are mutated inside the closure, so they can't live as narrowed locals.
   const acc: {
     parts: Map<string, StreamedPart>;
@@ -655,6 +656,8 @@ export async function parseSidecarSSE(response: Response): Promise<WebSearchResu
     }
     const data = parsed as Record<string, unknown>;
     const type = typeof data.type === "string" ? data.type : undefined;
+    const item = data.item as { type?: unknown; status?: unknown } | undefined;
+    if (type === "response.web_search_call.completed" || (item?.type === "web_search_call" && item.status === "completed")) sawWebSearch = true;
     if (type === "response.output_text.delta" && typeof data.delta === "string") {
       if (acceptDecodedChars(data.delta.length)) streamedPart(data).delta += data.delta;
     } else if (type === "response.output_text.done" && typeof data.text === "string") {
@@ -664,6 +667,7 @@ export async function parseSidecarSSE(response: Response): Promise<WebSearchResu
       acc.terminalEvent = true;
       const resp = data.response as { output?: OutputItem[] } | undefined;
       if (Array.isArray(resp?.output)) {
+        if (resp.output.some(entry => entry?.type === "web_search_call" && (entry as { status?: unknown }).status === "completed")) sawWebSearch = true;
         const final = fromOutputArray(resp.output, new Set<string>());
         if (acceptDecodedChars(final.text.length)) acc.final = final;
       }
@@ -761,5 +765,6 @@ export async function parseSidecarSSE(response: Response): Promise<WebSearchResu
   const finalText = stripped ? body : (typeof text === "string" ? text : "");
   const error = acc.error ?? (!acc.terminalEvent ? "sidecar stream ended before terminal event" : null);
   if (error) return { text: finalText, sources, error };
+  if (options?.requireWebSearch && !sawWebSearch) return { text: "", sources: [], error: "provider did not execute web search" };
   return { text: finalText, sources };
 }
