@@ -153,6 +153,36 @@ Un alias nativo se hace cargo intencionalmente de un ID de modelo de primera per
 
 <a id="choose-a-strategy"></a>
 
+<a id="fast-and-ultrafast-in-codex"></a>
+
+## Fast y Ultrafast en Codex
+
+En el panel actual, abre **Modelos → Combos**, activa **Configurar velocidades por destino** y marca
+**Rápido** o **Ultrarrápido** en cada destino donde quieras permitir esos modos. Deja ambas casillas
+sin marcar para usar el modo Estándar. Por ejemplo, puedes permitir Ultrafast en el destino de
+suscripción y usar el modo Estándar en un destino de respaldo por API.
+
+Codex ofrece una velocidad cuando al menos un destino la permite y es compatible con ella. El combo
+mantiene su estrategia de enrutamiento y usa el modo Estándar si el destino elegido no tiene permiso
+para usar la velocidad solicitada. Si has configurado velocidades por destino, un redireccionamiento
+a otro proveedor también usa el modo Estándar. Ultrafast requiere una asignación `ultrafast → ultrafast` en el proveedor o un
+destino nativo de Codex compatible con `ultraFastTier` habilitado. El proveedor y la cuenta determinan
+el acceso.
+
+Desactiva **Configurar velocidades por destino** para volver al modo automático. En este modo,
+Codex ofrece las velocidades que comparten todos los destinos. Las mismas reglas se aplican a
+los alias y a ambas políticas de capacidades.
+
+En la configuración, en la API de administración y en el archivo que recibe `--targets-file`, usa
+`speedTiers` en cada destino para permitir `"fast"`, `"ultrafast"` o ambos. Si algún destino declara
+`speedTiers`, los destinos con una lista vacía u omitida usan el modo Estándar. Omite el campo de
+todos los destinos para recuperar el comportamiento automático.
+
+Deja el modo Fast global de OpenCodex en **Auto** para que se aplique la velocidad elegida en Codex.
+Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. Los combos JEV
+ofrecen opciones de velocidad solo en el modo `jevEffortMode: "client"`.
+[Configuración del proveedor y actualización del catálogo](/es/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
+
 ## Elige una estrategia
 
 <a id="failover-ordered-primary-and-backups"></a>

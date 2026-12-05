@@ -6,6 +6,8 @@ import {
   COMBO_STRATEGIES,
   COMBO_STRATEGY_LABEL_KEYS,
   newComboTarget,
+  retargetComboTarget,
+  withTargetSpeedRules,
 } from "../combo-workspace-data";
 import { IconArrowDown, IconArrowUp, IconGrip, IconPlus, IconTrash } from "../icons";
 import { navigateHash } from "../hash-routing";
@@ -194,6 +196,7 @@ export function TargetEditor({
 }) {
   const t = useT();
   const provs = enabledProviders(providers);
+  const targetSpeedRules = targets.some(target => target.speedTiers !== undefined);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const failOpenIndex = strategy === "jev"
@@ -213,11 +216,7 @@ export function TargetEditor({
   };
 
   const replaceModel = (index: number, patch: Pick<ComboTarget, "provider" | "model">) => {
-    onChange(targets.map((row, i) => {
-      if (i !== index) return row;
-      const { reasoningEfforts: _reasoningEfforts, modelProfile: _modelProfile, ...rest } = row;
-      return { ...rest, ...patch };
-    }));
+    onChange(targets.map((row, i) => i === index ? retargetComboTarget(row, patch) : row));
   };
 
   const reorder = (from: number, to: number) => {
@@ -378,7 +377,7 @@ export function TargetEditor({
                 type="button"
                 className="btn btn-ghost btn-sm"
                 disabled={targets.length <= 1}
-                onClick={() => onChange(targets.filter((_, i) => i !== index))}
+                onClick={() => onChange(withTargetSpeedRules(targets.filter((_, i) => i !== index), targetSpeedRules))}
                 aria-label={t("common.remove")}
               >
                 <IconTrash width={14} height={14} />

@@ -38,6 +38,7 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
+import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCodexCatalog } from "./bundled";
@@ -138,7 +139,7 @@ export function catalogEntryEfforts(entry: RawEntry): string[] {
 
 export const ROUTED_REASONING_LEVELS = [...CODEX_REASONING_LEVELS];
 
-export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel): void {
+export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel, exactCombo = false): void {
   if (!model) return;
   applyClientReasoningCapabilities(entry, model);
   if (model.agyThoughtLevels) {
@@ -197,6 +198,7 @@ export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel)
   if (typeof model.supportsReasoningSummaries === "boolean") {
     entry.supports_reasoning_summaries = model.supportsReasoningSummaries;
   }
+  if (exactCombo) clearComboServiceTiers(entry);
   if (model.supportsServiceTier === true) {
     const eligibleRoutedFlex = model.supportsFlexTier === true
       && model.provider !== COMBO_NAMESPACE && model.nativeAlias !== true;
@@ -207,13 +209,17 @@ export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel)
     entry.service_tiers = [{
       id: "priority",
       name: "Fast",
-      description: model.fastTierDescription ?? nativeFast?.description ?? "1.5x speed, increased usage",
+      description: exactCombo ? "Increased speed and usage" : model.fastTierDescription ?? nativeFast?.description ?? "1.5x speed, increased usage",
     }, ...(eligibleRoutedFlex ? [{
       id: "flex",
       name: "Flex",
       description: "Capacity-dependent processing; availability and latency may vary",
     }] : [])];
     entry.additional_speed_tiers = eligibleRoutedFlex ? ["fast", "flex"] : ["fast"];
+  }
+  if (exactCombo && model.supportsUltraFastTier === true) {
+    entry.default_service_tier = null;
+    applyConfiguredUltraFast(entry, undefined, true, false);
   }
   stampCapabilityProvenance(entry, model);
 }

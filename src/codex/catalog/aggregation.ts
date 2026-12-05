@@ -29,6 +29,7 @@ import {
   targetKey,
 } from "../../combos";
 import type { NormalizedComboConfig } from "../../combos/types";
+import { comboHasSpeedPolicy } from "../../combos/speed";
 import { comboAdvertisesEffortUnion, unionEfforts, unionStrings } from "../../combos/capability-policy";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { redactSecretString } from "../../lib/redact";
@@ -127,6 +128,28 @@ function comboInputModalities(combo: NormalizedComboConfig, members: readonly Ca
     : intersectStrings(lists);
 }
 
+function comboSpeedCapabilities(
+  combo: NormalizedComboConfig,
+  members: readonly CatalogModel[],
+  decisionOwnsEffort: boolean,
+): Pick<CatalogModel, "supportsServiceTier" | "supportsUltraFastTier"> {
+  if (decisionOwnsEffort) return { supportsServiceTier: false };
+  if (comboHasSpeedPolicy(combo.targets)) {
+    const supportsServiceTier = combo.targets.some((target, index) =>
+      target.speedTiers?.includes("fast") && members[index]?.supportsServiceTier === true);
+    const supportsUltraFastTier = combo.targets.some((target, index) =>
+      target.speedTiers?.includes("ultrafast") && members[index]?.supportsUltraFastTier === true);
+    return { supportsServiceTier, ...(supportsUltraFastTier ? { supportsUltraFastTier: true } : {}) };
+  }
+  if (members.every(member => member.supportsServiceTier === true)) {
+    return {
+      supportsServiceTier: true,
+      ...(members.every(member => member.supportsUltraFastTier === true) ? { supportsUltraFastTier: true } : {}),
+    };
+  }
+  return members.some(member => member.supportsServiceTier === false) ? { supportsServiceTier: false } : {};
+}
+
 export function deriveComboCatalogModel(
   id: string,
   combo: NormalizedComboConfig,
@@ -212,11 +235,7 @@ export function deriveComboCatalogModel(
     ...(members.every(member => member.parallelToolCalls === true)
       ? { parallelToolCalls: true }
       : {}),
-    ...(members.every(member => member.supportsServiceTier === true)
-      ? { supportsServiceTier: true }
-      : members.some(member => member.supportsServiceTier === false)
-        ? { supportsServiceTier: false }
-        : {}),
+    ...comboSpeedCapabilities(combo, members, decisionOwnsEffort),
     ...(members.some(member => member.supportsReasoningSummaries === false) ? { supportsReasoningSummaries: false } : {}),
     // A combo is only as capable as its least capable member. One member that cannot honour
     // text.verbosity is enough to make the control a no-op for the whole combo, so the

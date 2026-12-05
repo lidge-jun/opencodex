@@ -491,6 +491,26 @@ describe("native Chat candidates in a combo", () => {
     });
   });
 
+  test("Chat's native Combo lane sends its approved tier on the primary and standard on fallback", async () => {
+    const primary = upstream(() => Response.json({ error: { message: "fixture rate limit", code: "rate_limit_exceeded" } }, { status: 429 }));
+    const backup = upstream(() => twoChoiceCompletion());
+    const tierSupport = { supportsServiceTier: true, chatServiceTier: true };
+    const config = comboConfig({
+      a: provider("openai-chat", primary.baseUrl, tierSupport),
+      b: provider("openai-chat", backup.baseUrl, tierSupport),
+    }, [
+      { provider: "a", model: "m1" },
+      { provider: "b", model: "m2" },
+    ], NATIVE_ON);
+    config.combos!.pair!.targets[0]!.speedTiers = ["fast"];
+    const { response, text } = await send(config, { stream: false, service_tier: "priority" });
+    expect(response.status, text).toBe(200);
+    expect(JSON.parse(text).choices).toHaveLength(2);
+    expect(primary.bodies.map(body => body.service_tier)).toEqual(["priority"]);
+    expect(backup.bodies).toHaveLength(1);
+    expect(backup.bodies[0]).not.toHaveProperty("service_tier");
+  });
+
   test("Chat reasoning intent survives an empty-ladder first target and reaches failover", async () => {
     const a = upstream(() => Response.json({ error: { message: "fixture outage" } }, { status: 503 }));
     const b = upstream(() => responsesStream("reasoned fallback"));

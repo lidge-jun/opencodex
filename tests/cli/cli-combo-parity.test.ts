@@ -84,8 +84,12 @@ describe("combo extension input", () => {
     await expect(prepareComboInput(["--targets-file", "unread-path", "--image-input", "bad"]))
       .rejects.toThrow("--image-input must be");
   });
-  test("target files retain ordering, raw slashes, false, effort set and profile", async () => {
-    const targets = [{ ...target, lastResort: false, weight: 3, reasoningEfforts: ["ultra", "low"], modelProfile: "Code\nreview\tprofile" }, { provider: "second", model: "raw" }];
+  test("target files retain ordering, raw slashes, effort and speed settings, and profile", async () => {
+    const targets = [
+      { ...target, lastResort: false, weight: 3, reasoningEfforts: ["ultra", "low"], speedTiers: ["fast", "ultrafast"], modelProfile: "Code\nreview\tprofile" },
+      { provider: "second", model: "raw", speedTiers: [] },
+      { provider: "third", model: "raw" },
+    ];
     expect(await prepareComboInput(["--targets-file", file(targets)])).toEqual({ targets });
   });
   test("explicit piped JSON input uses the bounded shared reader", async () => {
@@ -98,6 +102,8 @@ describe("combo extension input", () => {
     [{ ...target, weight: "2" }], [{ ...target, lastResort: "false" }], [{ ...target, lastResort: null }],
     [{ ...target, reasoningEfforts: [] }], [{ ...target, reasoningEfforts: ["high", "high"] }],
     [{ ...target, reasoningEfforts: ["none"] }], [{ ...target, reasoningEfforts: ["minimal"] }],
+    [{ ...target, speedTiers: "fast" }], [{ ...target, speedTiers: ["fast", "fast"] }],
+    [{ ...target, speedTiers: ["priority"] }], [{ ...target, speedTiers: null }],
     [{ ...target, reasoningEfforts: "high" }], [{ ...target, modelProfile: " " }],
     [{ ...target, modelProfile: "x".repeat(513) }], [{ ...target, modelProfile: "bad\u0001" }],
   ].entries()) {
