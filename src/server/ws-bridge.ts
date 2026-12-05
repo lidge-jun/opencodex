@@ -48,6 +48,8 @@ export interface WsData {
   admission?: DataPlaneAdmission;
   /** Local-only loopback replay identity; revalidated each turn without retaining its secret. */
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"];
+  /** Original loopback shadow scope, when the handshake had no named caller. */
+  shadowFollowLocalScope?: string;
   /**
    * Server-minted connection replay scope for an unidentified loopback socket
    * (src/responses/state/connection-scope.ts): opaque, memory-only, bound to the

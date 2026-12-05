@@ -1,14 +1,16 @@
-import { codexConversationIdentity } from "../../codex/lineage";
+import { codexConversationHeaders, codexLineageScopeKey } from "../../codex/lineage";
+import { currentRequestIsLocal } from "../../lib/request-peer-scope";
 import type { RouteResult } from "../../router";
 import type { OcxConfig } from "../../types";
+import { resolveContextPrincipal, type DataPlaneAdmission } from "../auth-cors";
+import type { HandleResponsesOptions } from "./core-options";
 import { resolveChosenTarget } from "./shadow-target-availability";
 
 /**
  * Shadow calls that follow their conversation's provider (#9096).
  *
  * Codex sends title, summary and other helper calls with the same `thread-id`/`session-id`
- * headers as the conversation's ordinary turns, so `codexConversationIdentity` gives both the
- * same conversation key. With `shadowCallIntercept.followConversation` configured, the proxy
+ * headers as the conversation's ordinary turns. Within the caller's scope, the proxy
  * remembers which provider the last ordinary turn of each conversation was routed to (whether or
  * not that turn later succeeds) and sends an
  * intercepted helper call to the helper model the operator mapped to that provider.
@@ -27,28 +29,78 @@ export const SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON = "shadow-follow-conversati
  * later reroute of the same turn may update the record only while that request still owns it.
  *
  * The conversation key is shared by a whole agent tree (one Codex session), so a turn records
- * under two keys: its own thread within the session, and the session as a whole. A helper call
+ * under its own thread within the session and the session as a whole. A helper call
  * follows its own thread's record first, so a sub-agent turn on another provider never moves the
  * provider its parent's helper calls follow; only a helper call whose thread has no ordinary turn
  * on record falls back to the session's latest turn. A parent-only request (no `thread-id`)
  * belongs to its parent's thread.
  */
-const providerByConversation = new Map<string, { providerName: string; owner: Headers }>();
-
-function recordKeys(headers: Headers): { thread: string; session: string } | undefined {
-  const identity = codexConversationIdentity(headers);
-  if (!identity) return undefined;
-  return { thread: `thread:${identity.conversationKey}\0${identity.recordThreadId}`, session: `session:${identity.conversationKey}` };
+interface ShadowConversation {
+  thread: string;
+  session: string;
+  threadIndex: string;
+  owner: symbol;
 }
 
-function setRecord(key: string, providerName: string, owner: Headers): void {
+interface ProviderRecord {
+  providerName: string;
+  owner: symbol;
+}
+
+const providerByConversation = new Map<string, ProviderRecord>();
+const sessionByThread = new Map<string, string>();
+
+/** Called only for an admitted, unidentified loopback origin, before any header filtering. */
+export function localShadowFollowScope(headers: Headers): string | undefined {
+  if (!currentRequestIsLocal() || headers.has("x-opencodex-api-key") || headers.has("x-api-key")) return undefined;
+  return codexLineageScopeKey(headers);
+}
+
+/** A translated request can have a different bearer. Capture both decisions on its original ingress. */
+export function bridgedConversationScope(req: Request, config: OcxConfig, admission?: DataPlaneAdmission) {
+  const clientPrincipalId = resolveContextPrincipal(req, config, admission);
+  const localScope = !clientPrincipalId && admission?.kind === "loopback" && config.shadowCallIntercept?.followConversation
+    ? localShadowFollowScope(req.headers) : undefined;
+  return { replayPrincipal: { clientPrincipalId }, ...(localScope ? { shadowFollowLocalScope: localScope } : {}) };
+}
+
+/** Resolve ownership before routing changes the model or a combo changes the request headers. */
+export function resolveConversationRoutingContext(req: Request, config: OcxConfig, options: HandleResponsesOptions) {
+  const replayPrincipal = options.replayPrincipal
+    ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
+  let shadowLocalScope: string | undefined;
+  if (config.shadowCallIntercept?.followConversation && options.admission?.kind === "loopback" && !replayPrincipal && currentRequestIsLocal()) {
+    shadowLocalScope = options.shadowFollowLocalScope;
+    if (!shadowLocalScope && !options.replayPrincipal && options.inboundTransport !== "websocket") {
+      shadowLocalScope = localShadowFollowScope(req.headers);
+    }
+  }
+  return { replayPrincipal, shadowLocalScope, shadowConversation: captureShadowConversation(config, req.headers, replayPrincipal, shadowLocalScope) };
+}
+
+/** Capture once, so a delayed reroute refers to the original caller and conversation. */
+export function captureShadowConversation(
+  config: OcxConfig, headers: Headers, principal: string | undefined, localScope?: string,
+): ShadowConversation | undefined {
+  if (!followTargets(config) || (!principal && !localScope)) return undefined;
+  const { threadId, sessionId, parentThreadId } = codexConversationHeaders(headers);
+  const ownThread = threadId ?? parentThreadId;
+  if (!ownThread || (!sessionId && !parentThreadId)) return undefined;
+  const scope = principal ? `principal:${principal}` : `loopback:${localScope}`;
+  const threadIndex = (id: string) => JSON.stringify([scope, "last-session", id]);
+  // An omitted session can be recovered only from this caller's own ordinary turns.
+  const session = sessionId ? JSON.stringify([scope, "session", sessionId])
+    : sessionByThread.get(threadIndex(parentThreadId!)) ?? JSON.stringify([scope, "parent", parentThreadId]);
+  return { session, thread: JSON.stringify([session, ownThread]), threadIndex: threadIndex(ownThread), owner: Symbol() };
+}
+
+function setBounded<T>(map: Map<string, T>, key: string, value: T, limit: number): void {
   // Re-inserting moves the key to the end, so eviction drops the least recently used record.
-  providerByConversation.delete(key);
-  providerByConversation.set(key, { providerName, owner });
-  // Each conversation holds a session record plus one per thread, so the bound counts both.
-  if (providerByConversation.size > SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES * 2) {
-    const oldest = providerByConversation.keys().next().value;
-    if (oldest !== undefined) providerByConversation.delete(oldest);
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
   }
 }
 
@@ -58,12 +110,12 @@ function followTargets(config: OcxConfig): Record<string, string> | undefined {
 }
 
 /** Record the provider an ordinary (non-helper) turn of this conversation was routed to. */
-export function rememberConversationProvider(config: OcxConfig, headers: Headers, providerName: string): void {
-  if (!followTargets(config)) return;
-  const keys = recordKeys(headers);
-  if (!keys) return;
-  setRecord(keys.session, providerName, headers);
-  setRecord(keys.thread, providerName, headers);
+export function rememberConversationProvider(conversation: ShadowConversation | undefined, providerName: string): void {
+  if (!conversation) return;
+  const { session, thread, threadIndex, owner } = conversation;
+  const record = { providerName, owner };
+  for (const key of [session, thread]) setBounded(providerByConversation, key, record, SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES * 2);
+  setBounded(sessionByThread, threadIndex, session, SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES);
 }
 
 /**
@@ -72,12 +124,14 @@ export function rememberConversationProvider(config: OcxConfig, headers: Headers
  * cancelled request never serves its fallback, and a newer turn of the same conversation that
  * recorded meanwhile keeps its record: a refresh only rewrites the record this request wrote.
  */
-export function refreshConversationProvider(config: OcxConfig, headers: Headers, providerName: string, cancelled = false): void {
-  if (cancelled || !followTargets(config)) return;
-  const keys = recordKeys(headers);
-  if (!keys) return;
-  for (const key of [keys.session, keys.thread]) {
-    if (providerByConversation.get(key)?.owner === headers) setRecord(key, providerName, headers);
+export function refreshConversationProvider(conversation: ShadowConversation | undefined, providerName: string, cancelled = false): void {
+  if (cancelled || !conversation) return;
+  const { session, thread, owner } = conversation;
+  const record = { providerName, owner };
+  for (const key of [session, thread]) {
+    if (providerByConversation.get(key)?.owner === owner) {
+      setBounded(providerByConversation, key, record, SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES * 2);
+    }
   }
 }
 
@@ -87,15 +141,12 @@ export function refreshConversationProvider(config: OcxConfig, headers: Headers,
  */
 export function followedShadowCallTarget(
   config: OcxConfig,
-  headers: Headers,
+  conversation: ShadowConversation | undefined,
   resolve: (model: string) => RouteResult,
 ): string | undefined {
   const targets = followTargets(config);
-  if (!targets) return undefined;
-  const keys = recordKeys(headers);
-  const providerName = keys
-    ? (providerByConversation.get(keys.thread) ?? providerByConversation.get(keys.session))?.providerName
-    : undefined;
+  if (!targets || !conversation) return undefined;
+  const providerName = (providerByConversation.get(conversation.thread) ?? providerByConversation.get(conversation.session))?.providerName;
   if (!providerName || !Object.hasOwn(targets, providerName)) return undefined;
   const model = targets[providerName]!;
   try {
@@ -111,12 +162,12 @@ export function followedShadowCallTarget(
  */
 export function shadowCallTargetModel(
   config: OcxConfig,
-  headers: Headers,
+  conversation: ShadowConversation | undefined,
   resolve: (model: string) => RouteResult,
 ): string | undefined {
   const fixed = config.shadowCallIntercept?.model;
   if (!fixed) return undefined;
-  return followedShadowCallTarget(config, headers, resolve) ?? fixed;
+  return followedShadowCallTarget(config, conversation, resolve) ?? fixed;
 }
 
 /**
@@ -139,4 +190,5 @@ export function markFollowedShadowRoute(route: RouteResult, targetModel: string,
 /** Test hook: forget every recorded conversation. */
 export function resetShadowFollowConversationForTests(): void {
   providerByConversation.clear();
+  sessionByThread.clear();
 }

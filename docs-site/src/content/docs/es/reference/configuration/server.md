@@ -759,8 +759,9 @@ Consulta [Combos](/es/guides/combos/) para la elegibilidad de los objetivos y el
 ### Seguir al proveedor de la conversación
 
 `followConversation` asigna un modelo auxiliar a cada id de proveedor. Con este mapa, una llamada
-auxiliar interceptada va al modelo asignado al proveedor al que se enrutó el último turno ordinario de la
-misma conversación de Codex, identificada por las cabeceras `thread-id` y `session-id`. Un turno
+auxiliar interceptada usa el proveedor del último turno ordinario de la conversación de ese cliente.
+Cada cliente autenticado tiene sus propios registros de hilo y sesión. Las llamadas locales de
+confianza pueden usar un registro local. Si la solicitud carece de un ámbito válido, se usa el modelo auxiliar fijo. Un turno
 fija el proveedor en cuanto se enruta, así que un turno que luego falla o se cancela también lo cambia. Cada
 hilo de subagente guarda su propio registro, así que un turno de un subagente en otro proveedor no cambia
 el proveedor que siguen las llamadas auxiliares de su padre. Una

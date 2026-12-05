@@ -6,6 +6,7 @@ import {
   type ServeOptionsContext,
 } from "./serve-contract";
 import { modelAliasIdPromoter } from "./model-alias-id";
+import { localShadowFollowScope } from "../responses/shadow-follow-conversation";
 import { isLinkManagementPath } from "../../link/management-routes";
 import { takeRouteProof } from "../../link/route-proof";
 import {
@@ -227,7 +228,7 @@ import { withGrokSessionIdentity } from "../../grok/session-identity";
 import { withCallerSessionIdentity } from "../caller-session-identity";
 import { agentAssertionUnsupportedResponse, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
 import { runTurnStateCallerScope } from "../turn-state-handles";
-import { classifyRequestPeer, runWithRequestPeer } from "../../lib/request-peer-scope";
+import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../lib/request-peer-scope";
 
 export {
   claudeInterceptRouteAllowed,
@@ -587,9 +588,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const replayPrincipal = resolveFilteredReplayPrincipal(req, config, admission, forwardHeaders);
         // An unidentified loopback caller gets a server-minted replay scope bound to this
         // socket and its handshake thread; a keyed caller keeps the durable principal path.
-        const replayScope = admission.kind === "loopback" && resolveContextPrincipal(req, config, admission) === undefined
-          ? mintConnectionReplayScope(req.headers.get("thread-id") ?? undefined)
-          : undefined;
+        const unidentifiedLoopback = admission.kind === "loopback" && resolveContextPrincipal(req, config, admission) === undefined;
+        const replayScope = unidentifiedLoopback ? mintConnectionReplayScope(req.headers.get("thread-id") ?? undefined) : undefined;
+        const shadowFollowLocalScope = unidentifiedLoopback ? localShadowFollowScope(req.headers) : undefined;
         // Upgrade on the server that RECEIVED this request, not the captured `server`
         // binding. They are the same object for the public listener, but the
         // unauthenticated loopback listener (#1102) is a second Bun.serve, and handing its
@@ -601,7 +602,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             websocketLease,
             sessionLaneIdFromRequest(req.headers),
             classifyUsageClient(req.headers), replayPrincipal, replayScope,
-          ), peerLocal: classifyRequestPeer(ingress, requestServer.requestIP?.(req)?.address, config.dashboardTrustedProxy, req.headers).local },
+          ), shadowFollowLocalScope, peerLocal: currentRequestIsLocal() },
         })) return undefined as unknown as Response;
         releaseConnectionReplayScope(replayScope);
         websocketLease.release();
