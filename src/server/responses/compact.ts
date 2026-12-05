@@ -805,7 +805,11 @@ export async function handleResponsesCompact(
   } else {
     logCtx.resolvedModel = route.modelId;
   }
-  if (compactFastRow) {
+  if (compactFastRow && route.combo) {
+    // Combo compaction replays through the Responses dispatcher. Keep Fast intent canonical
+    // until each child can apply its own speed permissions and provider wire mapping.
+    (raw as Record<string, unknown>).service_tier = "priority";
+  } else if (compactFastRow) {
     // Resolved AFTER the virtual-model rewrite above, and against `route.modelId`, which is
     // now the WIRE model: `resolveOpenAiCompactModel` maps an alias like `gpt-5.6-sol-pro`
     // onto a different wire id, and capability overrides are keyed by exact model id, so

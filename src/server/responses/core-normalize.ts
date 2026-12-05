@@ -22,7 +22,7 @@ import { shouldPreparePlaintextV2AgentMessages } from "../../responses/plaintext
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { hasValidatedActiveReasoningEffort } from "../../responses/parser";
 import { responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
-import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
+import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { applyOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { renameRoutedIdentityInContext } from "../../adapters/identity";
 import {
@@ -45,6 +45,8 @@ import type { ResolvedFastPolicy } from "../../providers/fastwire";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { applyXaiOauthFastModel, xaiOauthFastModelForDecision } from "../../providers/xai-fast-model";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../../combos/speed";
+import { ultraFastTierEnabled } from "../../config/feature-flags";
+import { NATIVE_ULTRAFAST_MODELS } from "../../codex/catalog/native-ultrafast";
 
 /** Preview the billed xAI lane without mutating request state or resolving credentials. */
 export function previewXaiOauthWireModel(
@@ -63,7 +65,7 @@ export function previewXaiOauthWireModel(
   );
   const callerTier = parsed.options.serviceTier;
   const allowed = allowedSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
-  const decision = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, policy.fastWire)
+  const decision = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, policy)
     ? { kind: "drop" as const }
     : decideTier(policy, config.fastMode, callerTier);
   return xaiOauthFastModelForDecision(
@@ -287,7 +289,12 @@ export async function applyFinalRouteRequestNormalization(args: {
   const modelServiceTierSupport = serviceTierSupportFromPolicy(fastPolicy);
   const callerTier = parsed.options.serviceTier;
   const allowed = args.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
-  const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy.fastWire);
+  const nativeUltraFast = allowed !== undefined && route.providerName === OPENAI_CODEX_PROVIDER_ID
+    && isCanonicalOpenAiForwardProvider(route.provider)
+    ? ultraFastTierEnabled(config) && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
+      && tierValueAfterDecision(decideTier(fastPolicy, undefined, "ultrafast"), "ultrafast") === "ultrafast"
+    : undefined;
+  const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy, nativeUltraFast);
   // Preserve the caller's requested tier for observation even when the target runs at standard speed.
   parsed.options.tierObservation = tierObservationContext(
     fastPolicy,
