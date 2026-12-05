@@ -3,7 +3,10 @@
 The [scoped Hub management relay](remote-link.md#hub-transport-relay) uses the same enrolled-key usage projection as `GET /v1/usage`, including post-read authorization and omission of account breakdowns and ledger-wide window metadata.
 
 `src/usage/client.ts` defines the closed client-attribution roster and recognizes bounded
-request-header signatures without retaining the header values. HTTP request contexts in
+request-header signatures without retaining the header values. An `unknown` client may also carry a
+bounded product name (`clientName`) taken from the first header token; a token the shared secret
+redactor would mask, or one with a long mixed letters-and-digits run, is credential-shaped and is
+never kept as a name. HTTP request contexts in
 `src/server/index/` and the Responses WebSocket handshake carry that observational label through
 `src/server/request-log.ts` projection and `src/usage/log.ts` normalization. Older rows without
 the field remain absent, while invalid present values become `unknown`. Combo child adoption
