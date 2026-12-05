@@ -8,7 +8,7 @@
  * native slugs plus catalog-visible routes), so both paths install the same registry.
  */
 import type { OcxConfig } from "../types";
-import { buildDesktop3pRegistry, desktop3pRegistrySize } from "./desktop-3p";
+import { buildDesktop3pRegistry, desktop3pRegistryCoversProfile, desktop3pRegistrySize } from "./desktop-3p";
 
 let pending: Promise<boolean> | null = null;
 let lastUnproductiveAt = -Infinity;
@@ -32,7 +32,7 @@ export function initDesktop3pRegistry(config: OcxConfig): Promise<boolean> {
         desktopNativeCandidates: desktopVisibleNativeSlugs(config),
       });
       buildDesktop3pRegistry(inputs.nativeSlugs, inputs.routedModels, config.claudeCode?.desktopProfile, inputs.nativeContextCap);
-      if (desktop3pRegistrySize() === 0) lastUnproductiveAt = Date.now();
+      if (!desktop3pRegistryCoversProfile(config.claudeCode?.desktopProfile)) lastUnproductiveAt = Date.now();
       return true;
     } catch {
       lastUnproductiveAt = Date.now();
@@ -56,7 +56,11 @@ export async function ensureDesktop3pRegistry(readConfig: () => OcxConfig, now: 
     await pending;
     return;
   }
-  if (desktop3pRegistrySize() > 0) return;
+  let config: OcxConfig | undefined;
+  if (desktop3pRegistrySize() > 0) {
+    config = readConfig();
+    if (desktop3pRegistryCoversProfile(config.claudeCode?.desktopProfile)) return;
+  }
   if (now() - lastUnproductiveAt < DESKTOP_3P_REGISTRY_RETRY_MS) return;
-  await initDesktop3pRegistry(readConfig());
+  await initDesktop3pRegistry(config ?? readConfig());
 }

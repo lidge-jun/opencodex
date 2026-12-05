@@ -10,6 +10,7 @@ import { join, posix, win32 } from "node:path";
 import {
   atomicReplaceDesktopConfig,
   buildDesktop3pRegistry,
+  desktop3pRegistryCoversProfile,
   deriveDesktop3pCode,
   desktop3pAlias,
   generateDesktop3pConfig,
@@ -25,7 +26,7 @@ import {
   type Desktop3pModelEntry,
 } from "../../src/claude/desktop-3p";
 import { assertDesktopLibraryTextSize, MAX_DESKTOP_PROFILE_FILE_BYTES } from "../../src/claude/desktop-3p-library";
-import { moveDesktopRoute, reconcileDesktopProfile, setDesktopFamilyDefault } from "../../src/claude/desktop-profile";
+import { desktopProfileWireAlias, moveDesktopRoute, reconcileDesktopProfile, setDesktopFamilyDefault } from "../../src/claude/desktop-profile";
 import { resolveInboundModel } from "../../src/claude/inbound";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -449,6 +450,35 @@ describe("Claude Desktop 3P models", () => {
       expect(warning.mock.calls.flat().join(" ")).toContain("conflicts with a real Anthropic model");
     } finally {
       warning.mockRestore();
+      buildDesktop3pRegistry([], []);
+    }
+  });
+
+  test("detects a partial profile registry without guessing the missing route", () => {
+    const profile = {
+      version: 1 as const,
+      assignments: {
+        "provider-a/model-a": { family: "opus" as const, alias: "claude-opus-4-8-20260102" },
+        "provider-b/model-b": { family: "opus" as const, alias: "claude-opus-4-8-20260103" },
+      },
+      defaults: { opus: "provider-a/model-a", fable: null, sonnet: null, haiku: null },
+    };
+    const aliasA = desktopProfileWireAlias(profile.assignments["provider-a/model-a"].alias);
+    const aliasB = desktopProfileWireAlias(profile.assignments["provider-b/model-b"].alias);
+    try {
+      buildDesktop3pRegistry([], [{ provider: "provider-b", id: "model-b" }], profile);
+      expect(desktop3pRegistryCoversProfile(profile)).toBe(false);
+      expect(resolveDesktop3pAlias(aliasA)).toBeNull();
+      expect(resolveDesktop3pAlias(aliasB)).toBe("provider-b/model-b");
+
+      buildDesktop3pRegistry([], [
+        { provider: "provider-a", id: "model-a" },
+        { provider: "provider-b", id: "model-b" },
+      ], profile);
+      expect(desktop3pRegistryCoversProfile(profile)).toBe(true);
+      expect(resolveDesktop3pAlias(aliasA)).toBe("provider-a/model-a");
+      expect(resolveDesktop3pAlias(aliasB)).toBe("provider-b/model-b");
+    } finally {
       buildDesktop3pRegistry([], []);
     }
   });

@@ -21,6 +21,7 @@ import {
   reconcileDesktopProfile,
   renderDesktopProfile,
   validDateAlias,
+  desktopProfileWireAlias,
   legacyDesktopProfileWireAlias,
   type DesktopProfileModel,
 } from "./desktop-profile";
@@ -379,6 +380,20 @@ export function resolveDesktop3pAlias(alias: string): string | null {
 /** Number of decodable aliases in the installed registry (0 before the first build). */
 export function desktop3pRegistrySize(): number {
   return desktop3pRegistry.size;
+}
+
+/**
+ * A nonempty registry can still be incomplete after a partial discovery response.
+ * Profile assignments whose routes are no longer present can remain in config, so
+ * callers should treat a false result as a reason to retry discovery, not as proof
+ * that any particular missing alias belongs to another route.
+ */
+export function desktop3pRegistryCoversProfile(profile?: OcxClaudeDesktopProfile): boolean {
+  if (!profile) return desktop3pRegistry.size > 0;
+  return Object.entries(profile.assignments).every(([route, assignment]) => {
+    if (route.startsWith("anthropic/claude-")) return true;
+    return desktop3pRegistry.has(desktopProfileWireAlias(assignment.alias));
+  });
 }
 
 /** Exact registered and identity-preserving catalog IDs precede synthetic syntax. */
