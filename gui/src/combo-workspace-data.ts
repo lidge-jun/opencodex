@@ -510,7 +510,9 @@ function targetReasoningEffortsEqual(a: ComboTarget, b: ComboTarget): boolean {
 
 function targetSpeedTiersEqual(a: ComboTarget, b: ComboTarget): boolean {
   if (a.speedTiers === undefined || b.speedTiers === undefined) return a.speedTiers === b.speedTiers;
-  return a.speedTiers.length === b.speedTiers.length && a.speedTiers.every(tier => b.speedTiers!.includes(tier));
+  if (a.speedTiers.length !== b.speedTiers.length) return false;
+  const savedTiers = new Set(b.speedTiers);
+  return a.speedTiers.every(tier => savedTiers.has(tier));
 }
 
 export function draftEquals(a: ComboItem, b: ComboItem): boolean {
