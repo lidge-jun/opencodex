@@ -243,6 +243,17 @@ ignores Anthropic credentials that only a project dotenv introduced. A value you
 your shell still wins, in every auth mode. To use an API key deliberately, export it
 (`export ANTHROPIC_API_KEY=...`) rather than leaving it in a project file.
 
+The same holds for every other variable a project dotenv introduces, such as a `PORT` or a
+database URL kept for the project's own tooling. Claude Code launched directly never loads a
+project dotenv, so `ocx claude` keeps those values out of both the routed and the native
+session; OpenCodex can still read them for its own config interpolation. Export a variable in
+your shell when the agent session should see it. For per-project Claude Code settings, use the `env` block in the project's
+`.claude/settings.json`, which Claude Code applies itself.
+The filtering relies on the variable-name list the published `ocx` launcher hands to the
+Bun runtime. A direct `bun src/cli/index.ts` launch, or an environment too large to list (on
+Windows, close to the 32,767-character environment block limit), leaves project dotenv values
+in place, and `OCX_*` names are never filtered.
+
 ### Native fallback when Claude routing is off
 
 `ocx claude` used to exit with an error when Claude routing was disabled. It now launches the
