@@ -29,14 +29,16 @@ export function routeComboSpeedTiers(
   return combo && targetSpeedTiersForCombo(combo.targets, pick.target, changedProvider);
 }
 
-/** Use the provider wire only to recognize alternative spellings of a caller's speed request. */
+/** A scoped target needs both permission and a wire that can honor an accelerated tier. */
 export function comboBlocksSpeedTier(
   allowed: readonly OcxComboSpeedTier[] | undefined,
   fastMode: boolean | undefined,
   callerTier: string | undefined,
-  wire?: ResolvedFastPolicy["fastWire"],
+  policy?: ResolvedFastPolicy,
+  nativeUltraFast?: boolean,
 ): boolean {
   if (allowed === undefined) return false;
+  const wire = policy?.fastWire;
   let requested = canonicalFastTierMarker(callerTier);
   if (requested === undefined && callerTier !== undefined && wire?.kind === "service-tier") {
     const { ultrafast, priority } = wire.canonicalToWire;
@@ -44,5 +46,11 @@ export function comboBlocksSpeedTier(
     else if (callerTier === priority) requested = "priority";
   }
   if (requested && !allowed.includes(requested === "priority" ? "fast" : requested)) return true;
-  return fastMode === true && !allowed.includes("fast");
+  const effective = fastMode === true ? "priority" : requested;
+  if (!effective) return false;
+  if (fastMode === false || !allowed.includes(effective === "priority" ? "fast" : effective)) return true;
+  if (!policy) return false;
+  if (policy.eligibility !== "eligible") return true;
+  return effective === "ultrafast"
+    && (wire?.kind !== "service-tier" || !(nativeUltraFast ?? wire.canonicalToWire.ultrafast === "ultrafast"));
 }

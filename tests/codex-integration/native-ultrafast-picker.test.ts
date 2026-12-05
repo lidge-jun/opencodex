@@ -292,7 +292,12 @@ describe("an Ultrafast request on the native route", () => {
     fastMode: boolean | undefined,
     callerTier: string | undefined,
     model = "gpt-6.1-sol",
-    permissions?: { subscription: OcxComboSpeedTier[]; backup?: OcxComboSpeedTier[]; redirectSubscription?: boolean },
+    permissions?: {
+      subscription: OcxComboSpeedTier[];
+      backup?: OcxComboSpeedTier[];
+      redirectSubscription?: boolean;
+      unclassifiedBackup?: boolean;
+    },
   ): Promise<unknown> {
     const token = `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1_000) + 86_400 })).toString("base64url")}.signature`;
     writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: token, account_id: "ultrafast-main" } }));
@@ -319,7 +324,7 @@ describe("an Ultrafast request on the native route", () => {
     if (permissions) {
       config.providers.backup = {
         adapter: "openai-responses", baseUrl: "https://backup.invalid/v1", authMode: "key", apiKey: "fixture-api-key",
-        supportsServiceTier: true,
+        supportsServiceTier: permissions.unclassifiedBackup ? undefined : true,
         fastWire: { kind: "service-tier", canonicalToWire: { priority: "priority", ultrafast: "ultrafast" }, foreignCallerTiers: "verbatim" },
       };
       config.combos!.fast!.targets = [
@@ -378,6 +383,13 @@ describe("an Ultrafast request on the native route", () => {
   test("preserves Ultrafast when only the API target allows it", async () => {
     const sends = await outboundTier(undefined, "ultrafast", "work/fast", { subscription: ["fast"], backup: ["ultrafast"] });
     expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: undefined }, { model: "api-model", tier: "ultrafast" }]);
+  });
+
+  test("a permitted but unclassified API target sends Standard", async () => {
+    const sends = await outboundTier(undefined, "ultrafast", "work/fast", {
+      subscription: ["ultrafast"], backup: ["ultrafast"], unclassifiedBackup: true,
+    });
+    expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: "ultrafast" }, { model: "api-model", tier: undefined }]);
   });
 
   test("a cross-provider redirect cannot carry the subscription target's speed permission", async () => {

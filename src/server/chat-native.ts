@@ -407,7 +407,7 @@ export async function runNativeChatAttempt(
     const fastPolicy = fastPolicyForModel(activeProvider, route.modelId, route.providerName, "chat");
     const allowed = execution.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
     const callerTier = typeof execution.chatBody.service_tier === "string" ? execution.chatBody.service_tier : undefined;
-    const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy.fastWire);
+    const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy);
     const chatBody = blocked ? { ...execution.chatBody } : execution.chatBody;
     if (blocked) delete chatBody.service_tier;
     const request = buildOpenAIChatPassthroughRequest(
