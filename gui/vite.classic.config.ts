@@ -28,6 +28,8 @@ function packageVersion(): string {
   }
 }
 const version = packageVersion()
+const PURE_I18N_DATA_RE =
+  /\/src\/i18n\/(?:catalogs|lab-translations|lab-en-overrides|en|de|fr|ko|zh|zh-TW|ru|ja|tr|vi|pt|es|[^/]+-(?:copy|labels|translations)|v2-pages\/[^/]+)\.ts$/
 
 const inside = (root: string, path: string) => {
   const rel = relative(root, path)
@@ -66,6 +68,11 @@ export default defineConfig({
     outDir: join(GUI, 'dist', 'classic'),
     emptyOutDir: true,
     chunkSizeWarningLimit: 4096,
+    rolldownOptions: {
+      treeshake: {
+        moduleSideEffects: (id) => !PURE_I18N_DATA_RE.test(id.replaceAll('\\', '/')),
+      },
+    },
   },
   resolve: { alias: { '@': SRC } },
 })

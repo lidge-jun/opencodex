@@ -1,11 +1,13 @@
-import { catalogValue, type Locale } from "./i18n/catalogs";
+import { getLoadedCatalog, LOCALE_UPTIME_UNITS, type Locale } from "./i18n/loader";
 
 export function formatUptime(seconds: number, locale: Locale): string {
   const totalSeconds = Math.max(0, Math.floor(seconds));
-  const day = catalogValue(locale, "uptime.day");
-  const hour = catalogValue(locale, "uptime.hour");
-  const minute = catalogValue(locale, "uptime.minute");
-  const second = catalogValue(locale, "uptime.second");
+  const loaded = getLoadedCatalog(locale);
+  const units = LOCALE_UPTIME_UNITS[locale];
+  const day = loaded?.["uptime.day"] ?? units.day;
+  const hour = loaded?.["uptime.hour"] ?? units.hour;
+  const minute = loaded?.["uptime.minute"] ?? units.minute;
+  const second = loaded?.["uptime.second"] ?? units.second;
 
   if (totalSeconds < 5 * 60) return `${totalSeconds}${second}`;
 
