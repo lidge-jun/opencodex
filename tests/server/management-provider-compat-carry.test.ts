@@ -541,7 +541,7 @@ describe("PATCH and POST validate the settings they name", () => {
     await withServer({ openai: { adapter: "openai-responses", authMode: "forward",
       baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "direct" } }, async url => {
       const path = "/api/providers?name=openai";
-      const policy = { attempts: 6 };
+      const policy = { attempts: 6, overloadBackoff: "extended" };
       expect((await send(url, path, "PATCH", { transientRetryOn5xx: policy })).status).toBe(200);
       expect(loadConfig().providers.openai?.transientRetryOn5xx).toEqual(policy);
       const rows = await (await fetch(new URL("/api/providers", url))).json() as Array<Record<string, unknown>>;
@@ -549,10 +549,13 @@ describe("PATCH and POST validate the settings they name", () => {
       for (const invalid of [
         { attempts: 0 }, { attempts: 11 }, { attempts: 1.5 },
         { enabled: "true", attempts: 3 }, { attempts: 3, surprise: true },
+        { attempts: 6, overloadBackoff: "unknown" }, { attempts: 6, overloadBackoff: null },
       ]) {
         expect((await send(url, path, "PATCH", { transientRetryOn5xx: invalid })).status).toBe(400);
         expect(loadConfig().providers.openai?.transientRetryOn5xx).toEqual(policy);
       }
+      expect((await send(url, path, "PATCH", { transientRetryOn5xx: { attempts: 6 } })).status).toBe(200);
+      expect(loadConfig().providers.openai?.transientRetryOn5xx).toEqual({ attempts: 6 });
       expect((await send(url, path, "PATCH", { transientRetryOn5xx: null })).status).toBe(200);
       expect(loadConfig().providers.openai?.transientRetryOn5xx).toBeUndefined();
     });

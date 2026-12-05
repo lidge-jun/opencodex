@@ -51,6 +51,7 @@ class FakeWebSocket {
   url: string;
   headers: Headers;
   sent: string[] = [];
+  readonly openedAt = performance.now();
   closed = false;
   listeners = new Map<string, Listener[]>();
 
@@ -280,7 +281,7 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
       const config = poolConfig();
       const provider = config.providers.openai!;
       provider.codexAccountMode = mode;
-      if (mode === "direct") provider.transientRetryOn5xx = { attempts: 3 };
+      if (mode === "direct") provider.transientRetryOn5xx = { attempts: 3, overloadBackoff: "extended" };
       FakeWebSocket.plan = [step, "ok"];
 
       const { response, body } = await send(config);
@@ -357,6 +358,18 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
     for (const socket of FakeWebSocket.instances) {
       expect(JSON.parse(socket.sent[0]!).model).toBe("gpt-5.5");
     }
+  });
+
+  test("main waits longer for an authoritative pre-output WebSocket overload when opted in", async () => {
+    const config = poolConfig([]);
+    config.providers.openai!.codexAccountMode = "direct";
+    config.providers.openai!.transientRetryOn5xx = { attempts: 2, overloadBackoff: "extended" };
+    FakeWebSocket.plan = ["heartbeat-bare-then-refuse", "ok"];
+    const { body } = await send(config);
+    expect(body).toContain("response.completed");
+    expect(sockets()).toEqual(["Bearer caller-access", "Bearer caller-access"]);
+    const [first, retry] = FakeWebSocket.instances;
+    expect(retry!.openedAt - first!.openedAt).toBeGreaterThanOrEqual(1_590);
   });
 
   test.each([

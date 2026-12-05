@@ -344,7 +344,7 @@ export function isOpenCodeGoDestination(
 const DEFAULT_TRANSIENT_RETRY = {
   enabled: true,
   attempts: 3,
-} as const satisfies Required<TransientRetryPolicy>;
+} as const satisfies ResolvedTransientRetryPolicy;
 
 /**
  * Default used when a provider opts in with a bare `retryOnReset: {}`: one replacement for
@@ -751,8 +751,11 @@ export function rateLimitRetryPolicyFor(
   return null;
 }
 
+type ResolvedTransientRetryPolicy = Required<Pick<TransientRetryPolicy, "enabled" | "attempts">>
+  & Pick<TransientRetryPolicy, "overloadBackoff">;
+
 /** Configured total sends for key-auth OpenAI adapters and explicitly opted-in ChatGPT subscriptions. */
-export function transientRetryPolicyFor(provider: OcxProviderConfig): Required<TransientRetryPolicy> | null {
+export function transientRetryPolicyFor(provider: OcxProviderConfig): ResolvedTransientRetryPolicy | null {
   const policy = provider.transientRetryOn5xx;
   if (!policy || policy.enabled === false) {
     return null;
@@ -772,6 +775,8 @@ export function transientRetryPolicyFor(provider: OcxProviderConfig): Required<T
   return {
     enabled: policy.enabled ?? DEFAULT_TRANSIENT_RETRY.enabled,
     attempts: policy.attempts ?? DEFAULT_TRANSIENT_RETRY.attempts,
+    ...(policy.overloadBackoff === "extended" && policy.attempts !== undefined && isCanonicalOpenAiForwardProvider(provider)
+      ? { overloadBackoff: policy.overloadBackoff } : {}),
   };
 }
 
