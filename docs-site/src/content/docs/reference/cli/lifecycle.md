@@ -1448,10 +1448,11 @@ read-only. Reasons are `desktop-app-owned`, `source-checkout`, `mise-managed`,
 `installer-unknown`, `plan-unavailable`, `serving-install-unknown`,
 `cli-not-serving-install`, `runtime-ownership-refused`, `target-unresolved`,
 `downgrade-refused`, and `up-to-date`. `desktop-app-owned` directs updates to the
-Desktop app; uncertain serving identity refuses rather than guessing. A `--version` older
-than the installed one plans as `downgrade-refused` unless `--allow-downgrade` is also
-given; the flag requires `--version`, never goes below `2.97.0` (the first release with
-this contract), and changes no other refusal. A version that is not
+Desktop app; uncertain serving identity refuses rather than guessing. When no earlier
+refusal applies (for example `desktop-app-owned`), a `--version` older than the installed
+one plans as `downgrade-refused` unless `--allow-downgrade` is also given; the flag requires `--version`, never goes below `2.97.0` (the first release with
+this contract), and changes no other refusal. Releases before the one that added the flag reject it
+as invalid usage (64), so pass it only when the target is older than the installed version. A version that is not
 published plans as `target-unresolved`. A CLI that a Debian
 package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
 `ocx update` names the package update instead, which needs root
