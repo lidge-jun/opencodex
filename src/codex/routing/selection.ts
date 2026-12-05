@@ -1,5 +1,5 @@
 import { getEffectiveCodexAutoSwitchThreshold } from "../account-auto-switch";
-import { codexAccountUsesCreditsAfterLimit, isCodexAccountHeldForCredits } from "../account-credit-use";
+import { codexAccountUsesCreditsAfterLimit, isCodexAccountHeldForCredits, isCodexUsageLimitReached } from "../account-credit-use";
 import { isCodexAccountPaused } from "../account-pause";
 import { pinnedCodexAccountId } from "../account-priority";
 import { codexSelectionPriorityLookup } from "../account-preservation";
@@ -86,6 +86,27 @@ export function isCodexAccountPlanExcluded(
   if (!excluded) return false;
   const plan = codexPlanKey(getPoolAccountPlan(config, accountId));
   return plan !== undefined && excluded.has(plan);
+}
+
+export function eligibleCodexPoolAccountIdsForModel(config: OcxConfig, options: {
+  entitledAccountIds?: ReadonlySet<string>;
+  excludeAccountIds?: ReadonlySet<string>;
+  ultraFastModelId?: string;
+  ultraFastModelsByAccount?: ReadonlyMap<string, ReadonlySet<string>>;
+}): ReadonlySet<string> | undefined {
+  const { entitledAccountIds, excludeAccountIds, ultraFastModelId, ultraFastModelsByAccount } = options;
+  if (!ultraFastModelId) {
+    return entitledAccountIds && new Set([...entitledAccountIds].filter(id => !excludeAccountIds?.has(id)));
+  }
+  const eligible = new Set<string>();
+  for (const [id, models] of ultraFastModelsByAccount ?? []) {
+    if (excludeAccountIds?.has(id) || !models.has(ultraFastModelId)
+      || (entitledAccountIds && !entitledAccountIds.has(id))
+      || (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(id))
+      || isCodexUsageLimitReached(getAccountQuota(id), getPoolAccountPlan(config, id), Date.now())) continue;
+    eligible.add(id);
+  }
+  return eligible;
 }
 
 /**
