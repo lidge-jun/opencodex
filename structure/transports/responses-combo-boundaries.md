@@ -14,7 +14,7 @@ With target `speedTiers` configured, every Combo attempt applies the selected ta
 speeds from `src/combos/`. An omitted or empty list within such a Combo means standard speed.
 The Responses normalizer and native Chat path remove an accelerated caller tier before
 serialization when the target forbids it or its final wire lacks confirmed support. A globally
-forced Fast tier follows the same permission and capability checks. Native Messages also drops a
+forced Fast tier replaces caller intent before the permission and capability checks. Native Messages also drops a
 disallowed accelerated caller tier. The xAI wire preview uses the same decision as
 normalization, and router-collapsed Combo selections keep the selected target's policy. A
 cross-provider redirect uses standard speed when the Combo has explicit permissions. A later

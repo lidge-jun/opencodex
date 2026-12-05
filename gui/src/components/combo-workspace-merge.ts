@@ -2,6 +2,7 @@ import type { ComboItem, ComboTarget } from "../combo-workspace-data";
 
 function comparable(value: unknown, key: string): string | undefined {
   if (["allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered"].includes(key)) return JSON.stringify(Boolean(value));
+  if (key === "speedTiers" && Array.isArray(value)) return JSON.stringify(value.toSorted());
   return JSON.stringify(value);
 }
 
@@ -9,8 +10,8 @@ const identity = (target: ComboTarget) => !target.provider.trim() || !target.mod
   ? JSON.stringify(["draft", target.clientKey, null])
   : JSON.stringify([target.provider.trim(), target.model.trim()]);
 const targetValue = (target: ComboTarget) => {
-  const { clientKey: _clientKey, ...rest } = target;
-  return JSON.stringify({ ...rest, metered: Boolean(target.metered) });
+  const { clientKey: _clientKey, speedTiers, ...rest } = target;
+  return JSON.stringify({ ...rest, metered: Boolean(target.metered), speedTiers: speedTiers?.toSorted() });
 };
 
 function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: ComboTarget[]) {

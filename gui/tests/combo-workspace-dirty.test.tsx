@@ -622,6 +622,19 @@ test("divergent target reorders conflict while one-sided reorders merge", () => 
   expect(remoteOnly.merged.targets.map(t => t.model)).toEqual(["a", "c", "b"]);
 });
 
+test("remote speed edits and target removal merge over a local speed-tier reorder", () => {
+  const saved: ComboItem = { ...combos[0]!, targets: [{ ...combos[0]!.targets[0]!, speedTiers: ["fast", "ultrafast"] }] };
+  const reordered: ComboItem = { ...saved, targets: [{ ...saved.targets[0]!, speedTiers: ["ultrafast", "fast"] }] };
+  expect(draftEquals(saved, reordered)).toBe(true);
+
+  const updated: ComboItem = { ...saved, targets: [{ ...saved.targets[0]!, speedTiers: ["fast"] }] };
+  expect(mergeComboDraft(saved, reordered, updated)).toEqual({ merged: updated, conflicts: [] });
+
+  const removed: ComboItem = { ...saved, targets: [] };
+  expect(mergeComboDraft(saved, reordered, removed)).toEqual({ merged: removed, conflicts: [] });
+  expect(reordered.targets[0]!.speedTiers).toEqual(["ultrafast", "fast"]);
+});
+
 test("reconciliation preserves multiple unsaved blank target rows in place", () => {
   const configured = { provider: "openai", model: "a", clientKey: "saved" };
   const blank1 = { provider: "", model: "", clientKey: "new-1" };

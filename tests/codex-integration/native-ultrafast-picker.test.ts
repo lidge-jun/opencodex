@@ -380,6 +380,13 @@ describe("an Ultrafast request on the native route", () => {
     expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: "priority" }, { model: "api-model", tier: undefined }]);
   });
 
+  test("forced Fast uses the effective tier's permission when the caller asks for Ultrafast", async () => {
+    const sends = await outboundTier(true, "ultrafast", "work/fast", {
+      subscription: ["fast"], backup: ["ultrafast"],
+    });
+    expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: "priority" }, { model: "api-model", tier: undefined }]);
+  });
+
   test("preserves Ultrafast when only the API target allows it", async () => {
     const sends = await outboundTier(undefined, "ultrafast", "work/fast", { subscription: ["fast"], backup: ["ultrafast"] });
     expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: undefined }, { model: "api-model", tier: "ultrafast" }]);
