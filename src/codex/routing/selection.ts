@@ -216,6 +216,9 @@ export function getEligiblePoolAccounts(
   skipFailoverReadyCandidates = false,
 ): readonly string[] {
   const excludedPlans = excludedCodexPoolPlanKeys(config);
+  // Exact-refusal routing must exclude failed alternatives before strategy and priority selection.
+  const excludeFailedCandidates = skipFailoverReadyCandidates
+    || (selectionOptions?.observedDeniedModelAccountIds?.size ?? 0) > 0;
   const ids = (config.codexAccounts ?? [])
     .filter(account => isSelectableCodexPoolAccount(account)
       && account.id !== excludeId
@@ -223,7 +226,7 @@ export function getEligiblePoolAccounts(
       && !isCodexAccountPlanExcluded(config, account.id, excludedPlans)
       && !isCodexAccountHeldAtUsageLimit(config, account.id, now, selectionOptions)
       && !isAccountNeedsReauth(account.id)
-      && (!skipFailoverReadyCandidates || !shouldFailover(config, account.id, now)))
+      && (!excludeFailedCandidates || !shouldFailover(config, account.id, now)))
     .filter(account => getCodexQuotaHealthSnapshot(account.id, quotaScope, now) === null)
     .filter(account => !isCodexAccountSoftAvoided(account.id, now))
     .filter(account => !failureWindowSteersNewThreads(config, account.id, now))
@@ -247,7 +250,7 @@ export function getEligiblePoolAccounts(
     && !isCodexQuotaAvoided(MAIN_CODEX_ACCOUNT_ID, quotaScope, now)
     && !isCodexPoolRefreshCooling(MAIN_CODEX_ACCOUNT_ID, now)
     && !isCodexAccountHeldAtUsageLimit(config, MAIN_CODEX_ACCOUNT_ID, now, selectionOptions)
-    && (!skipFailoverReadyCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
+    && (!excludeFailedCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
     && isCodexAccountUsable(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions)
   ) {
     ids.unshift(MAIN_CODEX_ACCOUNT_ID);
@@ -261,7 +264,10 @@ export function getEligiblePoolAccounts(
   // is selected. Both steps narrow an already-eligible list and neither can empty it.
   const pinned = pinnedCodexAccountId(config);
   return selectPriorityTier(
-    withoutModelDeniedAccounts(ids, selectionOptions?.deniedModelAccountIds, pinned),
+    withoutModelDeniedAccounts(
+      withoutModelDeniedAccounts(ids, selectionOptions?.observedDeniedModelAccountIds, pinned),
+      selectionOptions?.deniedModelAccountIds, pinned,
+    ),
     codexSelectionPriorityLookup(config),
     id => hasCodexQuotaHeadroom(config, id, selectionOptions, now),
     pinned,
@@ -810,9 +816,28 @@ export function preferModelEntitledAccount(
   if (pinnedCodexAccountId(config) === active) return active;
   // The eligible list restores denied members when filtering would empty it, so re-filter here:
   // moving from one denied account to another buys nothing and costs the warm prefix.
-  const entitled = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions)
-    .filter(id => !denied.has(id));
+  const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions);
+  let entitled = candidates.filter(id => !denied.has(id));
+  // Roster absence is weaker than an exact refusal. If every candidate has some negative
+  // evidence, still try an otherwise eligible account that has not itself refused.
+  if (entitled.length === 0 && selectionOptions?.observedDeniedModelAccountIds?.has(active)) {
+    entitled = candidates.filter(id => !selectionOptions.observedDeniedModelAccountIds?.has(id));
+  }
   return pickLowestUsageAmong(config, entitled, selectionOptions, now) ?? active;
+}
+
+/** A confirmed model refusal can release affinity, subject to explicit pins and upload scope. */
+export function modelRefusalAffinityReplacement(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+): string | null {
+  if (!selectionOptions?.observedDeniedModelAccountIds?.has(accountId)
+    || selectionOptions.retainAccountForUploadedFiles === true) return null;
+  const replacement = preferModelEntitledAccount(config, accountId, now, quotaScope, selectionOptions);
+  return replacement === accountId ? null : replacement;
 }
 
 /**

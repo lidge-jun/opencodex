@@ -19,6 +19,7 @@ import { forgetCodexFailureWindow } from "./routing/failure-window";
 import { clearThreadAccountMapForAccount } from "./routing/thread-affinity";
 
 import { clearCodexPoolRefreshFailure } from "./pool-refresh-backoff";
+import { forgetObservedCodexModelDenialsForAccount } from "./observed-model-denials";
 import { invalidateCodexWebSocketsForAccount } from "./websocket-registry";
 import { clearMainAccountCredentialPresence, clearMainAccountInfoCache, observeMainQuotaCredential, observeMainQuotaIdentity, type MainQuotaWriter } from "./main-account-cache";
 import { extractAccountId, extractAccountIdClaims } from "../oauth/chatgpt";
@@ -68,6 +69,7 @@ export function purgeCodexAccountRuntimeState(accountId: string): void {
 }
 
 function purgeMainCodexAccountRuntimeState(): void {
+  forgetObservedCodexModelDenialsForAccount(MAIN_CODEX_ACCOUNT_ID);
   purgeCodexAccountRuntimeState(MAIN_CODEX_ACCOUNT_ID);
   setMainAccountPlan(null);
   invalidateCodexWebSocketsForAccount(MAIN_CODEX_ACCOUNT_ID);

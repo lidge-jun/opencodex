@@ -28,6 +28,8 @@ export interface CodexAccountUsabilityOptions {
    * flagships were deliberately taken out of.
    */
   deniedModelAccountIds?: ReadonlySet<string>;
+  /** Exact upstream refusals, a stronger preference than roster absence. */
+  observedDeniedModelAccountIds?: ReadonlySet<string>;
   /**
    * This request's conversation carries live uploaded-file references (#4778).
    *
