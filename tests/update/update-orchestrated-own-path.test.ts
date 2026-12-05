@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { realpathSync as kernelRealpath } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs, trustedCanonicalPath } from "../../src/update/own-tool-path.mjs";
@@ -124,6 +124,9 @@ test.skipIf(process.platform !== "linux")("an npm install plans and applies a pi
   const log = join(root, "npm.log"), cache = join(root, "cache");
   mkdirSync(home); mkdirSync(empty); mkdirSync(cache); mkdirSync(join(root, "bin")); mkdirSync(pkg, { recursive: true });
   try {
+    // A runner's umask (often 002) makes new directories group-writable, which the lookup refuses
+    // by design; the prefix must look like a real one: owned and writable only by its owner.
+    for (const path of [root, join(root, "bin"), join(root, "lib")]) chmodSync(path, 0o755);
     cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
     cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
@@ -134,7 +137,10 @@ test.skipIf(process.platform !== "linux")("an npm install plans and applies a pi
     const node = spawnSync(executable, ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
     // The fake npm lives only in the install's own prefix and starts through env, as the real npm does;
     // Node itself is outside the prefix and PATH, as when an orchestrator runs ocx by absolute path.
-    writeFileSync(join(root, "bin", "npm"), `#!/usr/bin/env node\nconst fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify(a)+'\\n');\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':'2.1.0');\nelse if(a[0]==='install'){const s=a[a.indexOf('--prefix')+1],d=p.join(s,'lib/node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));}\nelse process.exit(90);\n`);
+    // Where this host's Node directory does not pass the ownership check, the lookup rightly skips
+    // it, so the fixture names Node absolutely there and still proves the prefix lookup.
+    const shebang = trustedCanonicalPath(dirname(node), { kind: "directory" }) ? "/usr/bin/env node" : node;
+    writeFileSync(join(root, "bin", "npm"), `#!${shebang}\nconst fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify(a)+'\\n');\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':'2.1.0');\nelse if(a[0]==='install'){const s=a[a.indexOf('--prefix')+1],d=p.join(s,'lib/node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));}\nelse process.exit(90);\n`);
     chmodSync(join(root, "bin", "npm"), 0o755);
     const env = { HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: join(root, "codex"),
       OCX_TEST_HOME_GUARD: "1", OCX_REAL_HOME: process.env.OCX_REAL_HOME ?? homedir(), OCX_NO_DESKTOP_HANDOFF: "1",
