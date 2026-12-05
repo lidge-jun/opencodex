@@ -33,6 +33,7 @@ import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, p
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "./process";
 import { selectedLaunch } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
+import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
 import { stageClientTools } from "./client-tools";
 import { agyAcpPolicyRefusal } from "./policy";
 
@@ -73,6 +74,16 @@ function emitVersionFailure(version: Exclude<AgyVersionProbe, { ok: true }>, emi
 
 function invalidRequest(code: string, message: string): ErrorEvent {
   return { type: "error", status: 400, errorType: "invalid_request_error", code, message };
+}
+
+function quotaExhausted(): ErrorEvent {
+  return {
+    type: "error",
+    status: 429,
+    errorType: "rate_limit_error",
+    code: AGY_ACP_QUOTA_EXHAUSTED_CODE,
+    message: AGY_ACP_QUOTA_EXHAUSTED_MESSAGE,
+  };
 }
 
 export interface AgyAcpDeps {
@@ -301,6 +312,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let buffer = "";
     let totalBytes = 0;
     const output = new AcpTurnOutput(emitOutput);
+    const quotaBanner = new AcpQuotaBannerGate(text => output.push("text_delta", text));
     let resolveTurn!: () => void;
     let rejectTurn!: (error: unknown) => void;
     const finished = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
@@ -333,6 +345,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       try { stdout?.destroy(); } catch { /* already closed */ }
       void reaped.finally(() => {
         if (!aborted && !incoming.abortSignal?.aborted && terminal) {
+          if (terminal.type !== "error" || terminal.code !== AGY_ACP_QUOTA_EXHAUSTED_CODE) {
+            quotaBanner.flush();
+          }
           output.flush();
         }
       }).then(() => {
@@ -521,6 +536,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         deferredPromptOutcome = { kind: "done", stopReason: terminal.stopReason, usage };
         return; // The captured call settles after this batch of frames.
       }
+      if (!terminal.stopReason && quotaBanner.finishAsQuotaExhausted()) return finish(quotaExhausted());
       if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
       finish({ type: "done", ...(usage ? { usage } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}) });
     }
@@ -540,6 +556,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         deferredPromptOutcome = undefined;
         if (!deferred) return;
         if (deferred.kind === "cancelled") return fail("agy_acp_cancelled");
+        if (!deferred.stopReason && quotaBanner.finishAsQuotaExhausted()) return finish(quotaExhausted());
         if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
         finish({ type: "done", ...(deferred.usage ? { usage: deferred.usage } : {}), ...(deferred.stopReason ? { stopReason: deferred.stopReason } : {}) });
       });
@@ -566,6 +583,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         permissionCancelledCalls.add(captured.id);
       }
       if (pendingTool) return true;
+      quotaBanner.onNonTextActivity();
       pendingTool = captured;
       schedulePendingToolSettle();
       return true;
@@ -607,7 +625,12 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           emit(event);
           continue;
         }
-        if (!output.push(event.type, event.type === "text_delta" ? event.text : event.thinking)) emit({ type: "heartbeat" });
+        if (event.type === "text_delta") {
+          if (!quotaBanner.pushText(event.text)) emit({ type: "heartbeat" });
+          continue;
+        }
+        quotaBanner.onNonTextActivity();
+        if (!output.push("thinking_delta", event.thinking)) emit({ type: "heartbeat" });
       }
     }
 

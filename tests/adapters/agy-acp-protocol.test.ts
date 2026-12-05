@@ -404,3 +404,40 @@ describe("ACP model discovery", () => {
     expect(catalogIds([{ ...option, options: choices }, { ...option, id: "second", options: choices }])).toEqual([]);
   });
 });
+
+describe("ACP quota banner gate", () => {
+  test("classifies a standalone agy quota warning split across frames without releasing child text", async () => {
+    const { AcpQuotaBannerGate } = await import("../../src/adapters/agy-acp/quota-banner");
+    const emitted: string[] = [];
+    const gate = new AcpQuotaBannerGate(text => { emitted.push(text); return true; });
+    expect(gate.pushText("\n")).toBe(false);
+    expect(gate.pushText("⚠ Individual quota reached. ")).toBe(false);
+    expect(gate.pushText("Please upgrade your subscription to increase your limits. Resets in 4h55m3s.\n")).toBe(false);
+    expect(emitted).toEqual([]);
+    expect(gate.finishAsQuotaExhausted()).toBe(true);
+    gate.flush();
+    expect(emitted).toEqual([]);
+  });
+
+  test("streams normal prose immediately and never misclassifies multi-line or non-quota warnings", async () => {
+    const { AcpQuotaBannerGate } = await import("../../src/adapters/agy-acp/quota-banner");
+    const prose: string[] = [];
+    const proseGate = new AcpQuotaBannerGate(text => { prose.push(text); return true; });
+    expect(proseGate.pushText("Hello world")).toBe(true);
+    expect(prose).toEqual(["Hello world"]);
+    expect(proseGate.finishAsQuotaExhausted()).toBe(false);
+
+    const multiline: string[] = [];
+    const multiGate = new AcpQuotaBannerGate(text => { multiline.push(text); return true; });
+    expect(multiGate.pushText("\n⚠ Individual quota reached.\n")).toBe(false);
+    expect(multiGate.pushText("Here is how to handle that error.")).toBe(true);
+    expect(multiline.join("")).toBe("\n⚠ Individual quota reached.\nHere is how to handle that error.");
+    expect(multiGate.finishAsQuotaExhausted()).toBe(false);
+
+    const warning: string[] = [];
+    const warnGate = new AcpQuotaBannerGate(text => { warning.push(text); return true; });
+    expect(warnGate.pushText("\n⚠ Remember to back up your config.\n")).toBe(false);
+    expect(warnGate.finishAsQuotaExhausted()).toBe(false);
+    expect(warning.join("")).toBe("\n⚠ Remember to back up your config.\n");
+  });
+});
