@@ -32,6 +32,14 @@ when the submitted base rates equal the old baseline. Unrelated saves still adop
 the replacement row, so a base-rate edit never silently drops a Flat or Custom policy; its receipt
 must echo the same policy, with absent and `automatic` treated as equal.
 
+## Anthropic Fast on renamed routes
+
+The adapter records a marker when it serializes `speed: "fast"` for the official Anthropic
+Messages endpoint. Request and attempt estimates use that marker with confirmed Fast to look up
+the existing Anthropic multiplier, including after a configuration rename or change.
+The destination fallback leaves user price overrides intact. Standard, assumed Fast, and
+third-party routes retain their previous rates.
+
 ## Ultrafast
 
 `ULTRAFAST_PRICING_RULES` in `src/usage/expected-prices.ts` records OpenAI's published Ultrafast

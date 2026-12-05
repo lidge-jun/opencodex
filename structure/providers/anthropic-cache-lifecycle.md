@@ -22,6 +22,9 @@ send. The transport checks both again after pacing and plugin rewrites.
 `src/adapters/anthropic.ts` rejects a build carrying compacted history for a
 different continuation owner.
 
+Fast serialization for the official Messages endpoint records destination evidence for the
+[renamed-route pricing rule](../pricing.md#anthropic-fast-on-renamed-routes).
+
 `src/server/responses/image-context-recovery.ts` releases the refused body before
 the same owner's recovery sends acquire pacing. It allows one billable summary
 with tools and reasoning disabled and one smaller resend. The summary's wire
