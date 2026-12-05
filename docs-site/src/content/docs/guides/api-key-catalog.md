@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 114 built-in presets: 92 key-based, 18 OAuth, three local, and one default
+opencodex ships 115 built-in presets: 93 key-based, 18 OAuth, three local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -105,6 +105,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | AI/ML API | `https://api.aimlapi.com/v1` |
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
+| Atlara | `https://api.atlara.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -280,6 +281,21 @@ with zero data retention. `glm-5.3` and `glm-5.3-fast` are text only, so images 
 vision sidecar. `reasoning_effort` is sent as `low`, `medium` or `high`; higher levels are sent as
 `high`. AbliteratedLLM's [terms](https://abliteratedllm.dev/terms) and
 [privacy policy](https://abliteratedllm.dev/privacy) apply to requests sent to this service.
+
+**Atlara** is a local-first, OpenAI-compatible API for open models, operated by Saara Inc., doing
+business as Atlara: the [Atlara](https://atlara.ai) desktop app runs open models on your own computer,
+and `https://api.atlara.ai/v1` serves them in the cloud. Create an API key at
+[cloud.atlara.ai](https://cloud.atlara.ai), then select **Atlara** in `ocx init` or the dashboard's
+**Add provider** picker, or run `ocx provider add atlara`, and give it the key directly or as the
+reference `${ATLARA_API_KEY}`. The preset sends every client through
+[Chat Completions](https://cloud.atlara.ai/docs) and seeds Atlara's curated chat models, all with tool
+calling: `DeepSeek-V4.1-Flash` (the default), `NVIDIA-Nemotron-3-Ultra-550B-A55B`, `GLM-5.3`,
+`deepseek/deepseek-v4-pro`, `moonshotai/kimi-k3.1-pro`, `qwen3.5:122b`, `gemma4:26b` and
+`meta-llama/llama-4-maverick`. Live discovery is off because `GET /v1/models` also lists embedding,
+image and audio models; it still validates the key (401 without a valid one). Context windows and
+image input come from the public [model catalogue](https://api.atlara.ai/v1/model-catalogue).
+Atlara's [terms](https://atlara.ai/terms) and [privacy policy](https://atlara.ai/privacy) apply to
+requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values
