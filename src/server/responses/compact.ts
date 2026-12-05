@@ -1,4 +1,5 @@
-import { clientFacingModelLabel, type ClientFacingModelLabel } from "../../lib/error-destination";
+import { assertModelNotDenied, ModelDeniedError, modelDeniedResponse, projectModelDeniedLog } from "../../lib/denied-models";
+import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLabel } from "../../lib/error-destination";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -139,7 +140,6 @@ import {
 } from "../../codex/upstream-host-health";
 import {
   ForwardAdmissionCredentialError,
-  contextPrincipalIdOf,
   hasForwardableCodexBearer,
   resolveContextPrincipal,
   validateForwardAdmissionCredential,
@@ -244,94 +244,15 @@ import { affinityLaneFromRequest, linkRequestSessionLane, reasoningReplayConvers
 import { recallComboForLane } from "./combo-session-recall";
 import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
+import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffRoute } from "./compact-handoff-route";
 
 export { COMPACT_RESPONSE_MAX_BYTES } from "./compact-response-body";
-
-const COMPACT_HANDOFF_ROUTE_TTL_MS = 24 * 60 * 60_000;
-const COMPACT_HANDOFF_ROUTE_MAX_ENTRIES = 2_048;
-const COMPACT_HANDOFF_MODEL_MAX_LENGTH = 512;
-
-interface CompactHandoffRoute {
-  model: string;
-  lastUsedAt: number;
-}
-
-/**
- * The Codex client does not send its newly selected model on an automatic
- * previous-model compact request. Keep the last route that demonstrably compacted
- * this same thread so a quota-blocked previous model has one safe fallback target.
- */
-const compactHandoffRoutes = new Map<string, CompactHandoffRoute>();
-
-export function clearCompactHandoffRoutesForTests(): void {
-  compactHandoffRoutes.clear();
-}
-
-function pruneCompactHandoffRoutes(now: number): void {
-  for (const [key, entry] of compactHandoffRoutes) {
-    if (now - entry.lastUsedAt > COMPACT_HANDOFF_ROUTE_TTL_MS) compactHandoffRoutes.delete(key);
-  }
-  while (compactHandoffRoutes.size > COMPACT_HANDOFF_ROUTE_MAX_ENTRIES) {
-    const oldest = compactHandoffRoutes.keys().next().value;
-    if (typeof oldest !== "string") return;
-    compactHandoffRoutes.delete(oldest);
-  }
-}
-
-/**
- * The handoff map is process-global, so a caller-controlled lane header alone
- * cannot be the key: two authenticated clients sending the same lane header
- * would share one fallback route. Namespace the lane by the admitted principal.
- * A loopback or missing admission has no authenticated identity to bind this
- * cross-request state to, so it is ineligible rather than trusted.
- */
-function compactHandoffRouteKey(req: Request, admission: DataPlaneAdmission | undefined): string | null {
-  const lane = sessionLaneIdFromRequest(req.headers);
-  if (!lane || !admission || admission.kind === "loopback") return null;
-  // Fail closed rather than substituting a weaker identity. `keyId` survives a
-  // rotation and every identity-less environment admission would collapse into
-  // one bucket, which is the collision this key exists to prevent. Production
-  // admission always mints `contextPrincipalId` for configured and environment
-  // holders, so no real authenticated caller loses the route.
-  const principal = contextPrincipalIdOf(admission);
-  if (!principal) return null;
-  return `${principal}\u0000${lane}`;
-}
-
-function rememberCompactHandoffRoute(
-  req: Request,
-  admission: DataPlaneAdmission | undefined,
-  model: string,
-  now = Date.now(),
-): void {
-  const key = compactHandoffRouteKey(req, admission);
-  if (!key || model.length > COMPACT_HANDOFF_MODEL_MAX_LENGTH) return;
-  pruneCompactHandoffRoutes(now);
-  compactHandoffRoutes.delete(key);
-  compactHandoffRoutes.set(key, { model, lastUsedAt: now });
-  pruneCompactHandoffRoutes(now);
-}
-
-function forgetCompactHandoffRoute(req: Request, admission?: DataPlaneAdmission): void {
-  const key = compactHandoffRouteKey(req, admission);
-  if (key) compactHandoffRoutes.delete(key);
-}
-
-function compactHandoffRoute(
-  req: Request,
-  admission: DataPlaneAdmission | undefined,
-  previousModel: string,
-  now = Date.now(),
-): string | null {
-  const key = compactHandoffRouteKey(req, admission);
-  if (!key) return null;
-  pruneCompactHandoffRoutes(now);
-  const entry = compactHandoffRoutes.get(key);
-  if (!entry || entry.model === previousModel) return null;
-  compactHandoffRoutes.delete(key);
-  compactHandoffRoutes.set(key, { ...entry, lastUsedAt: now });
-  return entry.model;
-}
+export {
+  clearCompactHandoffRoutesForTests,
+  compactHandoffRoute,
+  forgetCompactHandoffRoute,
+  rememberCompactHandoffRoute,
+} from "./compact-handoff-route";
 
 export interface HandleResponsesCompactOptions {
   clientModelLabel?: ClientFacingModelLabel;
@@ -756,6 +677,7 @@ export async function handleResponsesCompact(
     });
   } catch (err) {
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
+    if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(clientModelLabel)));
     if (err instanceof NoEligiblePolicyCandidateError) {
       // Persist the evaluation trace (per-candidate exclusions + the
       // no-eligible reason) so a failed compact policy request stays
@@ -804,6 +726,15 @@ export async function handleResponsesCompact(
     logCtx.wireModel = virtual.wireModelId;
   } else {
     logCtx.resolvedModel = route.modelId;
+  }
+  try {
+    assertModelNotDenied(config.deniedModels, clientFacingModelText(clientModelLabel), {
+      providerName: route.providerName,
+      modelId: accountGatedCompactWireModel ?? route.modelId,
+    });
+  } catch (err) {
+    if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx));
+    throw err;
   }
   if (compactFastRow) {
     // Resolved AFTER the virtual-model rewrite above, and against `route.modelId`, which is
