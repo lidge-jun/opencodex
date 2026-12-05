@@ -72,7 +72,7 @@ function parsed(overrides: Partial<OcxParsedRequest> = {}, reasoning?: string): 
 interface Harness { events: AdapterEvent[]; sent: Frame[]; spawned: number; probed: number; args: string[]; env: Record<string, string>; cwd: string; removed: boolean }
 
 /** The default agent: answers every phase; `onFrame` may intercept a frame first. */
-function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: Frame[] }) => boolean | void, options: { initial?: Frame[]; systemPrompt?: boolean; image?: boolean; stopReason?: string } = {}) {
+function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: Frame[] }) => boolean | void, options: { initial?: Frame[]; systemPrompt?: boolean | "antigravity_meta"; image?: boolean; stopReason?: string } = {}) {
   return (child: FakeChild, sent: Frame[]) => {
     const state = { config: options.initial ?? [modelOption("gemini-3.8-flash", OFFERED), thoughtOption("high")] };
     const encode = (frame: Frame) => `${JSON.stringify(frame)}\n`;
@@ -98,7 +98,14 @@ function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: Frame[]
         buffer = buffer.slice(index + 1);
         sent.push(frame);
         if (onFrame?.(frame, api, state)) continue;
-        if (frame.method === "initialize") api.reply(frame.id, { protocolVersion: 1, agentCapabilities: { ...(options.systemPrompt ? { sessionCapabilities: { systemPrompt: {} } } : {}), ...(options.image ? { promptCapabilities: { image: true } } : {}) } });
+        if (frame.method === "initialize") api.reply(frame.id, {
+          protocolVersion: 1,
+          agentCapabilities: {
+            ...(options.systemPrompt === true ? { sessionCapabilities: { systemPrompt: {} } } : {}),
+            ...(options.systemPrompt === "antigravity_meta" ? { _meta: { antigravity: { systemPrompt: { append: true } } } } : {}),
+            ...(options.image ? { promptCapabilities: { image: true } } : {}),
+          },
+        });
         else if (frame.method === "session/new") api.reply(frame.id, { sessionId: "s1", configOptions: state.config });
         else if (frame.method === "session/set_config_option") {
           state.config = state.config.map(option => option.id === frame.params.configId ? { ...option, currentValue: frame.params.value } : option);
@@ -1378,6 +1385,23 @@ describe("host tools and multimodal replay", () => {
       return true;
     }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
     expect(result.events.some(event => event.type === "tool_call_start")).toBe(false);
+    expect(terminal(result)).toMatchObject([{ type: "done" }]);
+  });
+
+  test("forwards system and client-tool instructions via _meta.antigravity.systemPrompt.append without repeating them in session/prompt", async () => {
+    const request = withTool();
+    const result = await run(script(undefined, { systemPrompt: "antigravity_meta" }), {
+      parsed: request,
+      deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") },
+    });
+    const sessionNew = result.sent.find(frame => frame.method === "session/new")!;
+    expect(sessionNew.params.systemPrompt).toBeUndefined();
+    expect(sessionNew.params._meta?.antigravity?.systemPrompt?.append).toContain("be brief");
+    expect(sessionNew.params._meta?.antigravity?.systemPrompt?.append).toContain("callable MCP names");
+    const promptText = result.sent.find(frame => frame.method === "session/prompt")!.params.prompt
+      .map((block: Frame) => block.text ?? "").join("");
+    expect(promptText).not.toContain("be brief");
+    expect(promptText).not.toContain("callable MCP names");
     expect(terminal(result)).toMatchObject([{ type: "done" }]);
   });
 });
