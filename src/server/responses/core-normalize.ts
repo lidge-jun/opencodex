@@ -308,6 +308,7 @@ export async function applyFinalRouteRequestNormalization(args: {
 
   {
     const guidance = await multiAgentGuidanceText(parsed, {
+      config,
       multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
       codexAccountNamespace: route.codexAccountNamespace,
       injectionModel: config.injectionModel,

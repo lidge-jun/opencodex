@@ -6,7 +6,7 @@ export { findSupportedNativeTemplate } from "./native-template";
 import { isCodexControlPlaneModel } from "../control-plane-models";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { atomicWriteFile, getConfigDir, loadConfig, ultraFastTierEnabled, websocketsEnabled } from "../../config";
 import {
@@ -302,6 +302,48 @@ export function readCatalog(path: string): RawCatalog | null {
     if (!existsSync(path)) return null;
     return parseCatalogJson(readFileSync(path, "utf-8"));
   } catch { return null; }
+}
+
+const CATALOG_SNAPSHOT_CACHE_MAX = 4;
+type CatalogSnapshot = Readonly<{ models?: readonly Readonly<RawEntry>[]; [key: string]: unknown }>;
+const catalogSnapshotCache = new Map<string, { fingerprint: string; catalog: CatalogSnapshot }>();
+
+/**
+ * Read a frozen Codex catalog once per unchanged stat fingerprint (bounded to 4 paths).
+ */
+export function readCatalogSnapshot(path: string): CatalogSnapshot | null {
+  try {
+    const st = statSync(path, { bigint: true });
+    const fingerprint = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+    const cached = catalogSnapshotCache.get(path);
+    if (cached && cached.fingerprint === fingerprint) return cached.catalog;
+    const catalog = parseCatalogJson(readFileSync(path, "utf-8"));
+    if (!catalog) {
+      catalogSnapshotCache.delete(path);
+      return null;
+    }
+    const pending: object[] = [catalog];
+    while (pending.length > 0) {
+      const value = Object.freeze(pending.pop()!);
+      for (const field of Object.values(value)) {
+        if (field !== null && typeof field === "object") pending.push(field);
+      }
+    }
+    if (!catalogSnapshotCache.has(path) && catalogSnapshotCache.size >= CATALOG_SNAPSHOT_CACHE_MAX) {
+      const oldest = catalogSnapshotCache.keys().next().value;
+      if (oldest !== undefined) catalogSnapshotCache.delete(oldest);
+    }
+    catalogSnapshotCache.set(path, { fingerprint, catalog });
+    return catalog;
+  } catch {
+    catalogSnapshotCache.delete(path);
+    return null;
+  }
+}
+
+/** Test-only seam to drop cached parsed catalog snapshots between isolated runs. */
+export function resetCatalogSnapshotCacheForTests(): void {
+  catalogSnapshotCache.clear();
 }
 
 export function findNativeTemplate(catalog: RawCatalog | null): RawEntry | null {

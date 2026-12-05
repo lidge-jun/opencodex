@@ -6,7 +6,7 @@ import { IconChevron } from "../icons";
 import { EmptyState, Notice, Select } from "../ui";
 import { LOCALES, useI18n, type TFn, type TKey } from "../i18n/shared";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
-import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
+import { useSessionListCacheEntry, writeSessionListCacheEntry, type SessionListEntry } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import ClaudeFirstPartyBindings from "../components/ClaudeFirstPartyBindings";
@@ -239,18 +239,11 @@ function responseVisibility(data: DesktopResponse | null | undefined): DesktopVi
   return isDesktopVisibility(data?.visibility) ? normalizeVisibility(data.visibility) : null;
 }
 
-function readDesktopCache(cacheKey: string): CachedDesktop | null {
-  return readSessionListCacheEntry<CachedDesktop>(cacheKey)?.data ?? null;
-}
-
-function readDesktopCachedAt(cacheKey: string): number | null {
-  return readSessionListCacheEntry<CachedDesktop>(cacheKey)?.cachedAt ?? null;
-}
-
-function seedDesktop(cacheKey: string) {
-  const cached = readDesktopCache(cacheKey);
+function seedDesktop(entry: SessionListEntry<CachedDesktop> | null) {
+  const cached = entry?.data ?? null;
   return {
     held: cached,
+    cachedAt: entry?.cachedAt ?? null,
     data: cached?.data ?? null,
     profile: cached?.profile ?? null,
     savedProfile: cached?.profile ? cloneProfile(cached.profile) : null,
@@ -273,7 +266,8 @@ export default function ClaudeDesktop({
   const localeTag = LOCALES.find(l => l.code === locale)?.htmlLang;
   const cacheKey = `ocx.claude-desktop.v1:${apiBase}`;
   const resourceKey = `claude-desktop:${apiBase}`;
-  const cached = useMemo(() => seedDesktop(cacheKey), [cacheKey]);
+  const cachedEntry = useSessionListCacheEntry<CachedDesktop>(cacheKey, active);
+  const cached = useMemo(() => seedDesktop(cachedEntry), [cachedEntry]);
   const [draftProfile, setProfile] = useState<DesktopProfile | null>(() => cached.profile);
   const [savedDraftProfile, setSavedProfile] = useState<DesktopProfile | null>(() => cached.savedProfile);
   const [draftDestinations, setDestinations] = useState<Record<string, Family>>(() => cached.destinations);
@@ -341,7 +335,7 @@ export default function ClaudeDesktop({
       isEmpty: () => false,
       enabled: active,
       initialData: cached.held ?? undefined,
-      initialDataCachedAt: readDesktopCachedAt(cacheKey),
+      initialDataCachedAt: cached.cachedAt,
       staleAfterMs: 60_000,
     },
   );
@@ -385,10 +379,11 @@ export default function ClaudeDesktop({
   // profile editor, which keeps its drafts intact across Code/Desktop tab switches.
   const statusCacheKey = `ocx.claude-desktop.status.v1:${apiBase}`;
   const statusResourceKey = `claude-desktop-status:${apiBase}`;
-  const cachedStatusEntry = readSessionListCacheEntry<DesktopStatus>(statusCacheKey);
-  const cachedStatus = cachedStatusEntry && isDesktopStatus(cachedStatusEntry.data)
-    ? cachedStatusEntry.data
-    : null;
+  const cachedStatusEntry = useSessionListCacheEntry<DesktopStatus>(statusCacheKey, active);
+  const cachedStatus = useMemo(
+    () => cachedStatusEntry && isDesktopStatus(cachedStatusEntry.data) ? cachedStatusEntry.data : null,
+    [cachedStatusEntry],
+  );
   const statusResource = useDataSurface<DesktopStatus>(
     statusResourceKey,
     [apiBase],

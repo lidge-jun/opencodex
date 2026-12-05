@@ -494,8 +494,8 @@ export function retryBackoffDelayMs(attempt: number, opts: RetryBackoffOptions):
 
 export function cancelResponseBodyBestEffort(res: Response): void {
   try {
-    const cancellation = res.body?.cancel();
-    if (cancellation) void cancellation.catch(() => {});
+    const body = res.body;
+    if (body && !body.locked) void body.cancel().catch(() => {});
   } catch {
     // Cancellation is cleanup only; retries must not wait for or fail because of it.
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useI18n, type TFn, type Locale } from "../i18n/shared";
 import { EmptyState, Select } from "../ui";
 import { IconRefresh } from "../icons";
@@ -622,7 +622,10 @@ function AutoCleanupPolicyPanel({
   onDone: () => void;
 }) {
   const cacheKey = `ocx.storage.cleanup-policy.v1:${apiBase}`;
-  const cached = readSessionListCache<CachedCleanupPolicy>(cacheKey);
+  const cached = useMemo(
+    () => readSessionListCache<CachedCleanupPolicy>(cacheKey),
+    [cacheKey],
+  );
   const hasCacheRef = useRef(Boolean(cached));
   const [policy, setPolicy] = useState<CleanupPolicy | null>(() => cached?.policy ?? null);
   const [loading, setLoading] = useState(() => !cached);
@@ -1306,7 +1309,7 @@ function StorageCleanupCard({
           aria-hidden={tab !== "policy"}
           {...(tab !== "policy" ? { inert: true } : {})}
         >
-          <AutoCleanupPolicyPanel apiBase={apiBase} locale={locale} t={t} onDone={onDone} />
+          <AutoCleanupPolicyPanel key={apiBase} apiBase={apiBase} locale={locale} t={t} onDone={onDone} />
           <aside className="storage-cleanup-manual" aria-labelledby="storage-cleanup-manual-title">
             <h4 id="storage-cleanup-manual-title" className="storage-cleanup-manual__title">{t("storage.cleanup.title")}</h4>
             {archivedCount > 0
@@ -1345,7 +1348,10 @@ function StorageCleanupCard({
 export default function Storage({ apiBase }: { apiBase: string }) {
   const { t, locale } = useI18n();
   const storageCacheKey = `ocx.storage.report.v1:${apiBase}`;
-  const cachedReport = readSessionListCache<StorageReport>(storageCacheKey);
+  const cachedReport = useMemo(
+    () => readSessionListCache<StorageReport>(storageCacheKey),
+    [storageCacheKey],
+  );
   const [scanStatus, setScanStatus] = useState<string | null>(null);
   const [trashReloadToken, setTrashReloadToken] = useState(0);
   const manualRefreshRef = useRef(false);

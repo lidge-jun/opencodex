@@ -11,7 +11,7 @@ import {
   type ExternalModelRow,
   type GatewayInboundProtocol,
 } from "../api-access-models";
-import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
+import { useSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { createBoundedFetch } from "../bounded-fetch";
 import { invalidateClientResource } from "../client-resource";
 import { useDataSurface } from "../data-surface";
@@ -140,9 +140,13 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
   // A cache entry is arbitrary parsed JSON. Trusting it would reintroduce exactly
   // what the network path refuses: an empty matrix rendering as an authoritative
   // "no rules" table, or a row without `usage` throwing on first render.
-  const cachedKeysEntry = readSessionListCacheEntry<CachedKeysShape>(keysCacheKey);
-  const cachedModelsEntry = readSessionListCacheEntry<ExternalModelRow[]>(modelsCacheKey);
-  const cachedKeys = validCachedKeys(cachedKeysEntry?.data ?? null);
+  const cachedKeysEntry = useSessionListCacheEntry<CachedKeysShape>(keysCacheKey, active);
+  const cachedModelsEntry = useSessionListCacheEntry<ExternalModelRow[]>(modelsCacheKey, active);
+  const cachedKeys = useMemo(
+    () => validCachedKeys(cachedKeysEntry?.data ?? null),
+    [cachedKeysEntry],
+  );
+  const [latestKeys, setLatestKeys] = useState<{ apiBase: string; data: CachedKeysShape } | null>(null);
   const cachedModels = cachedModelsEntry?.data ?? null;
   const currentApiBase = useRef(apiBase);
   useLayoutEffect(() => { currentApiBase.current = apiBase; }, [apiBase]);
@@ -200,8 +204,11 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       ...readUsageMetadata(data),
       authMatrix: data.authMatrix,
     };
-    // Prefixes only — never the secret key material.
-    if (!signal.aborted) writeSessionListCacheEntry(keysCacheKey, next);
+    if (!signal.aborted) {
+      // Prefixes only — never the secret key material.
+      writeSessionListCacheEntry(keysCacheKey, next);
+      if (currentApiBase.current === apiBase) setLatestKeys({ apiBase, data: next });
+    }
     return next;
   }, [apiBase, keysCacheKey, t]);
 
@@ -255,7 +262,8 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
   );
   const keysState = keysResource.state;
   const modelsState = modelsResource.state;
-  const keysData = keysState.data ?? cachedKeys;
+  // A successful mutation can refresh inventory after the active subscription is gone.
+  const keysData = keysState.data ?? (!active && latestKeys?.apiBase === apiBase ? latestKeys.data : cachedKeys);
   const models = modelsState.data ?? cachedModels ?? EMPTY_MODELS;
   const keys = keysData?.keys ?? [];
   const endpoints = keysData?.endpoints ?? seedEndpointsFromApiBase(apiBase);

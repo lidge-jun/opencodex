@@ -35,7 +35,7 @@ import { redactSecretString, redactUserPath } from "../../lib/redact";
 import upstreamModelsSnapshot from "../data/upstream-models.json";
 
 
-import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
+import { generatedModelMetadata, readCatalogSnapshot, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
@@ -104,7 +104,7 @@ export interface CatalogModelLadder {
 export function catalogModelLadders(slugs: readonly string[]): Map<string, CatalogModelLadder> {
   const out = new Map<string, CatalogModelLadder>();
   if (slugs.length === 0) return out;
-  const catalog = readCatalog(readCodexCatalogPath());
+  const catalog = readCatalogSnapshot(readCodexCatalogPath());
   if (!catalog) return out;
   for (const entry of catalog.models ?? []) {
     if (typeof entry.slug !== "string") continue;
