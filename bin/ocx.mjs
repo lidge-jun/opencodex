@@ -54,6 +54,7 @@ import { createLegacyUpdateSession, createOrchestratedChildSession, decodeOrches
 import { matchesOrchestratedPnpmOwner } from "../src/update/orchestrated-pnpm.mjs";
 import { createUpdatePlanToken } from "../src/update/orchestrated-token.mjs";
 import { applyNodeOrchestratedUpdate } from "../src/update/orchestrated-node-driver.mjs";
+import { orchestratedUpdateStderrLine } from "../src/update/orchestrated-stderr.mjs";
 import {
   pnpmOwnerInvocation,
   resolvePnpmGlobalOwner,
@@ -1413,6 +1414,8 @@ if (orchestratedArgs?.ok && orchestratedArgs.mode === "apply" && process.env.OCX
     spawn: probeSpawn,
   });
   await new Promise(resolveOutput => process.stdout.write(`${JSON.stringify(result.result)}\n`, resolveOutput));
+  const reasonLine = orchestratedUpdateStderrLine(result.exitCode, result.result);
+  if (reasonLine) await new Promise(resolveOutput => process.stderr.write(`${reasonLine}\n`, resolveOutput));
   process.exit(result.exitCode);
 }
 const passiveCapabilities = process.argv[2] === "capabilities";

@@ -26,6 +26,7 @@ import { createUpdatePlanToken } from "./orchestrated-token.mjs";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { probeSpawn, probeSpawnSync } from "./mutation-guard.mjs";
+import { orchestratedUpdateStderrLine } from "./orchestrated-stderr.mjs";
 
 type Request = Extract<OrchestratedUpdateArgs, { ok: true }>;
 type DetectedInstaller = PlanInputs["installer"] | "standalone";
@@ -226,18 +227,20 @@ export async function runOrchestratedUpdate(argv: string[]): Promise<number> {
     console.log(JSON.stringify(plan));
     return 0;
   }
+  // stdout carries the one JSON result; a non-zero exit also names its reason on stderr.
+  const finish = (exitCode: number, result: object) => {
+    console.log(JSON.stringify(result));
+    const line = orchestratedUpdateStderrLine(exitCode, result as { error?: unknown });
+    if (line) console.error(line);
+    return exitCode;
+  };
   const admission = decideOrchestratedApply(plan, parsed, Date.now());
-  if (admission.kind === "done") {
-    console.log(JSON.stringify(admission.result));
-    return admission.exitCode;
-  }
+  if (admission.kind === "done") return finish(admission.exitCode, admission.result);
   if (plan.installer === "bun") {
     const result = await applyOrchestratedBun(plan, parsed, { home: getConfigDir(), identity: defaultDeps.identity,
       now: Date.now, spawn: (exe, args, options) => probeSpawn(exe, args, options) });
-    console.log(JSON.stringify(result.result));
-    return result.exitCode;
+    return finish(result.exitCode, result.result);
   }
-  console.log(JSON.stringify({ schema: "ocx.update.result/1", applied: false, fromVersion: plan.currentVersion,
-    toVersion: null, installer: plan.installer, restarted: false, healthy: false, rolledBack: false, error: plan.reason ?? "plan-unavailable" }));
-  return 10;
+  return finish(10, { schema: "ocx.update.result/1", applied: false, fromVersion: plan.currentVersion,
+    toVersion: null, installer: plan.installer, restarted: false, healthy: false, rolledBack: false, error: plan.reason ?? "plan-unavailable" });
 }
