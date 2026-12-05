@@ -1,4 +1,6 @@
-export const SOURCE_CLIENTS = ["all", "codex", "claude_code", "claude_desktop", "grok", "opencode", "aside", "other", "unknown"] as const;
+import { USAGE_SOURCE_CLIENTS } from "../../../../src/usage/source-filter";
+
+export const SOURCE_CLIENTS = USAGE_SOURCE_CLIENTS;
 export type SourceClient = typeof SOURCE_CLIENTS[number];
 export type SourceDevice = { kind: "all" | "no-key" | "unconfigured" } | { kind: "key"; id: string };
 export type SourceFilter = { client: SourceClient; device: SourceDevice };
