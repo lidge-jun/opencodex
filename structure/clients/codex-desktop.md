@@ -191,7 +191,9 @@ If both publication and temporary-file cleanup fail, the cleanup-required error 
 `usage-controller.ts`, `usage-activation.ts` and `usage-policy.ts` implement a maximum
 three-minute, explicitly confirmed account-UI trial after a fresh supported exhaustion
 snapshot. They cannot assert selected-provider isolation. Two usage gate booleans may
-change; quota windows, credits, spending limits and other responses remain original.
+change, and a plain `rate_limit_reached` value of `rate_limit_reached_type` becomes `null`,
+because Codex Desktop 26.1120 keeps Send disabled while that reason is present; quota windows,
+credits, spending limits and other responses remain original.
 An original available or protected usage record disarms Apply and advances its generation.
 Available credits, unlimited credits and active Luna Reserve are ineligible for correction even
 when the ordinary rate limit is exhausted. Their original snapshots disarm Apply too; unknown
@@ -218,6 +220,22 @@ They never establish a source PID, authoritative gate coverage or composer recov
 `sourceProcessVerified` and `composerRecoveryVerified` remain false. Invalid/foreign snapshots do
 not advance these counters. Conversation initialization and other non-WHAM endpoints retain
 their original response bytes, including `blocked_features` and `limits_progress`.
+
+The `routed-provider-capacity` activation scope is a standing alternative to that trial for an
+exhausted ChatGPT account whose user routes turns to other OpenCodex providers. It needs the same
+account-wide consent and identity check but no exhaustion observation, and it has no trial
+deadline. Each eligible record is corrected only while `routed-capacity.ts` finds a configured,
+enabled provider other than the native ChatGPT forward provider whose provider quota report is not
+exhausted; it reads the dashboard's provider quota reports, so a provider without quota evidence
+never counts. Otherwise the original record passes. The runtime rechecks capacity every 30 seconds
+and closes bound usage streams when it changes, so the app reads a matching snapshot. A failed
+capacity read is not a change. The watch is bound to the activation generation, so each routed
+activation starts from a fresh baseline even when observation and a new activation both happen
+between two ticks, and a read that finishes under another generation is discarded. Recovery,
+protected observations and later exhaustion do not end the policy; observation, Stop, an identity,
+package or routing change, and the certificate deadline do. The correction remains account-wide:
+GPT turns submitted while it is active still reach the exhausted account and fail upstream.
+`tests/clients/desktop-compatibility-routed-capacity.test.ts` covers the policy.
 
 `routing-binding.ts` records the server's actual bound data/companion ports. Shutdown
 unregisters only its matching owner. `routing-preflight.ts` verifies bounded native root
@@ -301,7 +319,9 @@ a failed cleanup retains ownership and reports `cleanup-required`, never a false
 current local GUI-session POST start/stop/observe/apply/launch with Desktop scope, explicit confirmation and
 separate account-wide consent for apply. That session is refused until it consumes a
 Desktop-purpose grant. No setting, login, quota, automatic startup or dashboard preference is
-changed by this API. The separate startup preference below never saves Apply.
+changed by this API. The separate startup preference below never saves the short trial.
+An `apply` body may name `scope: "routed-provider-capacity"` to start the standing policy; the
+default remains the short `account-ui-compatibility` trial.
 The status CLI verb remains deferred to this integration owner.
 
 ## Dashboard controls
@@ -342,6 +362,12 @@ warn without stopping the model proxy or installing trust.
 When the CLI supplies its readiness gate, observation waits for post-startup native configuration
 sync before loading its runtime. A failed sync or a two-minute pending limit leaves observation
 off with a generic diagnostic; shutdown cancels this optional wait without delaying proxy exit.
+
+`desktopCompatibility.routedProviderUnlock` is a separate opt-in boolean. When it is true and
+observation starts, startup activates the `routed-provider-capacity` policy with account-wide
+consent; a refusal or activation error leaves observation running and warns that only the policy
+did not start, with the refusal reason or a generic `activation-failed` code. It changes
+nothing when observation does not start, and the dashboard startup toggle preserves it.
 
 `service.ts` shares one runtime between startup and management. Server shutdown retains
 the asynchronous teardown, waits for in-flight startup, and prevents a late start after stop.

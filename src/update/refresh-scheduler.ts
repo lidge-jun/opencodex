@@ -3,6 +3,7 @@ import { currentVersion, defaultUpdateTag, detectInstall, detectInstallOwnership
 import { isSourceBuildVersion, readVersionCache, REFRESH_INTERVAL_MS, writeFreshVersionCache } from "./notify";
 import { latestVersionAsync } from "./async-check";
 import { managedReleaseDirectory } from "./managed-release";
+import { debPackageOwning } from "./deb-ownership";
 
 export const STALENESS_TICK_MS = 60 * 60 * 1000;
 export const RETRY_BASE_MS = 60_000;
@@ -140,6 +141,7 @@ export function createRefreshScheduler(deps: RefreshDeps = defaults) {
         managedReleaseDirectory: () => managedRelease,
         miseUpdateCommand: deps.guidance,
         latestVersion: () => latest,
+        ...(installer === "standalone" ? { debPackage: () => debPackageOwning(process.execPath) } : {}),
       });
     },
   };

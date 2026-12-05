@@ -107,7 +107,7 @@ function codexResponsesLiteSelected(headers: Record<string, string>, body: unkno
  * be applied here. Images go too: a summary needs no pixels, and a text-only
  * gateway would reject them.
  */
-function buildRoutedCompactionBody(body: unknown, responsesLite: boolean): unknown {
+function buildRoutedCompactionBody(body: unknown, responsesLite: boolean, prompt = COMPACT_PROMPT): unknown {
   if (!isPlainObject(body)) return body;
   // `text` goes with the tool fields: the summary must be prose, not schema-constrained JSON.
   const { tools: _tools, tool_choice: _toolChoice, parallel_tool_calls: _parallel, text: _text, ...rest } = body;
@@ -124,7 +124,7 @@ function buildRoutedCompactionBody(body: unknown, responsesLite: boolean): unkno
     ...(responsesLite ? { parallel_tool_calls: false } : {}),
     input: [
       ...(stripInputImagesDeep(kept) as unknown[]),
-      { type: "message", role: "user", content: [{ type: "input_text", text: COMPACT_PROMPT }] },
+      { type: "message", role: "user", content: [{ type: "input_text", text: prompt }] },
     ],
   };
 }
@@ -412,7 +412,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // sanitizers below can still run after it.
       outBody = normalizeResponsesCodeMode(outBody, parsed, provider);
       if (parsed._compactionRequest === true && (!supportsNativeResponsesCompactionTrigger(provider) || parsed._portableCompaction === true)) {
-        outBody = buildRoutedCompactionBody(outBody, new Headers(headers).get(CODEX_RESPONSES_LITE_HEADER) === "true");
+        outBody = buildRoutedCompactionBody(outBody, new Headers(headers).get(CODEX_RESPONSES_LITE_HEADER) === "true", parsed._routedCompactionPrompt);
       }
       // Run after routed compaction so nested input_image parts are replaced before a malformed
       // tool output is flattened to text and can no longer be inspected structurally.

@@ -27,7 +27,8 @@ ocx --version
 ocx status
 ```
 
-El trabajo del panel de control solo registra el estado de salida, ya que la propia salida del instalador puede contener rutas locales. La ejecución de `ocx update` en un terminal muestra el paso que falló y el siguiente paso a tomar.
+En instalaciones de Windows con npm o pnpm, el panel puede indicar por qué se detuvo la actualización antes de reemplazar el paquete. El servicio puede informar que se denegó el acceso, que no se pudo leer su estado o el de un proceso, que no se pudo verificar el propietario del proceso de servicio o que faltó tiempo para confirmar la parada. Ejecuta `ocx stop` con la misma cuenta de Windows. Cuando confirme la parada, ejecuta `ocx update`.
+Para otros fallos, ejecuta `ocx update` en un terminal para ver los detalles. El panel oculta la salida original del instalador porque puede contener rutas locales.
 
 <a id="finish-the-update"></a>
 

@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -147,6 +148,7 @@ export const zh: Record<TKey, string> = {
   ...connectionsCopy("zh"),
   ...modelsV2Copy("zh"),
   ...modelsOverallCopy("zh"),
+  ...shadowFollowCopy("zh"),
   ...accountsV2Copy("zh"),
   ...subagentsV2Copy("zh"),
   ...usageV2Copy("zh"),
@@ -696,6 +698,11 @@ export const zh: Record<TKey, string> = {
   "dash.visionOff": "关闭",
   "compactionRouting.title": "压缩路由",
   "compactionRouting.description": "选择 Codex 压缩请求使用的模型，以及它覆盖哪些触发方式。后续消息保留对话设置。",
+  "compactionRouting.additionalInstructions": "额外摘要指令",
+  "compactionRouting.additionalInstructionsHint": "仅用于 OpenCodex 生成的摘要，自动和手动压缩均适用，不影响原生压缩。此文本会发送给生成摘要的提供商，请勿输入密钥等敏感信息。",
+  "compactionRouting.builtInPrompts": "查看内置压缩提示词",
+  "compactionRouting.standardPrompt": "标准提示词",
+  "compactionRouting.cachePreservingPrompt": "Anthropic 提示词（保留缓存前缀）",
   "compactionRouting.model": "压缩模型",
   "compactionRouting.effort": "推理强度",
   "compactionRouting.triggers": "适用于",

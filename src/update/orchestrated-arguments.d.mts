@@ -3,6 +3,7 @@ export type OrchestratedUpdateArgs = { ok: false } | {
   mode: "plan" | "apply";
   tag?: "latest" | "preview";
   version?: string;
+  allowDowngrade?: true;
   expectPlan?: string;
   notAfter?: number;
 };

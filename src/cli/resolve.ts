@@ -40,11 +40,13 @@ import { getConfigDir } from "../config/paths";
 import { readRuntimePort } from "../config/process-state";
 import { packageVersion } from "../lib/package-version";
 import {
-  findLiveProxy,
+  observeProxyLiveness,
   probeEndpointLiveness,
   START_OWNERSHIP_LIVENESS,
   type EndpointLiveness,
   type LiveProxy,
+  type ProxyLivenessObservation,
+  type ProxyLivenessUnknownReason,
 } from "../server/proxy-liveness";
 import { endpointsToProve, everyEndpointProvenDownAsync, type ProbeEndpoint } from "./uninstall-plan";
 import {
@@ -168,6 +170,11 @@ export interface ResolveIo {
   configDir?: () => string;
   readDiagnostics?: () => ConfigDiagnostics;
   findLive?: () => Promise<LiveProxy | null>;
+  /**
+   * Tri-state ownership observation used when `findLive` is not injected; production default is the
+   * one `ocx start` refuses on, so resolve never answers absent where start would refuse (#9230).
+   */
+  observeLiveness?: (onUnknown: (reason: ProxyLivenessUnknownReason) => void) => Promise<ProxyLivenessObservation>;
   /** Runtime-port record reader; production default is readRuntimePort. */
   readRuntime?: () => { port?: number; hostname?: string } | null;
   /** Tri-state endpoint probe; production default runs in-process for compiled standalone binaries. */
@@ -279,7 +286,13 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
   const stderr = io.stderr ?? console;
   const configDir = io.configDir ?? getConfigDir;
   const readDiagnostics = io.readDiagnostics ?? readConfigDiagnostics;
-  const findLive = io.findLive ?? (() => findLiveProxy(START_OWNERSHIP_LIVENESS));
+  let unknownReason: ProxyLivenessUnknownReason | undefined;
+  const observeLiveness = io.observeLiveness ?? (onUnknown => observeProxyLiveness(START_OWNERSHIP_LIVENESS, onUnknown));
+  const findLive = io.findLive ?? (async () => {
+    const observation = await observeLiveness(reason => { unknownReason = reason; });
+    if (observation.kind === "unknown") unknownReason ??= "endpoint-unverified";
+    return observation.live;
+  });
   const readRuntime = io.readRuntime ?? readRuntimePort;
   const probeEndpoint = io.probeEndpoint ?? probeEndpointLiveness;
   const cliVersion = io.cliVersion ?? packageVersion;
@@ -313,6 +326,9 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     return fail("discovery_failed", `resolve failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!live) {
+    if (unknownReason !== undefined) {
+      return fail("liveness_unknown", `resolve: liveness is unknown (${unknownReason}); refusing to treat unknown as absent. ocx start refuses for the same reason.`);
+    }
     // findLiveProxy collapses "definitely nothing" and "could not tell" into the same
     // null. The launch decision keys on this verdict, so resolve owes the caller the
     // tri-state answer the updater already enforces: only EVERY candidate definitively

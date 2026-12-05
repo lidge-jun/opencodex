@@ -80,11 +80,15 @@ afterEach(() => {
 });
 
 describe("provider snapshot", () => {
-  test("projects the two editor roots and strips only four GUI decorations", async () => {
+  test("projects the two editor roots and strips every display-only field /api/config adds", async () => {
     const expected = editor();
     response = { ...expected, port: 10100, unexportedRoot: sentinel, providers: { alpha: {
       ...expected.providers.alpha, hasApiKey: true, hasHeaders: true,
       xaiResponsesOptInState: "mixed", initialModelSelection: { status: "pending" },
+      // An OAuth row and the canonical ChatGPT forward row carry these two; before they were
+      // stripped, snapshot failed closed for every config holding either kind of provider.
+      knownSubscriptionOAuth: true, canonicalOpenAiForward: true,
+      vertexCredentialKind: "marker", vertexCredentialVerified: false,
     } } };
     expect(await handleProviderBatchCommand("snapshot", ["--json"], deps())).toBe(0);
     expect(JSON.parse(stdout.join("\n"))).toEqual(expected);

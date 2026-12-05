@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -148,6 +149,7 @@ export const de: Record<TKey, string> = {
   ...connectionsCopy("de"),
   ...modelsV2Copy("de"),
   ...modelsOverallCopy("de"),
+  ...shadowFollowCopy("de"),
   ...accountsV2Copy("de"),
   ...subagentsV2Copy("de"),
   ...usageV2Copy("de"),
@@ -692,6 +694,11 @@ export const de: Record<TKey, string> = {
   "dash.visionOff": "Aus",
   "compactionRouting.title": "Komprimierungs-Routing",
   "compactionRouting.description": "Wähle ein Modell für Codex-Komprimierungsanfragen und welche Auslöser es abdeckt. Spätere Nachrichten behalten die Gesprächseinstellungen.",
+  "compactionRouting.additionalInstructions": "Zusätzliche Anweisungen für Zusammenfassungen",
+  "compactionRouting.additionalInstructionsHint": "Gilt nur für von OpenCodex erstellte Zusammenfassungen bei automatischer und manueller Komprimierung. Die native Komprimierung bleibt unverändert. Der Text wird an den Anbieter gesendet; keine geheimen Daten eingeben.",
+  "compactionRouting.builtInPrompts": "Integrierte Komprimierungs-Prompts anzeigen",
+  "compactionRouting.standardPrompt": "Standard-Prompt",
+  "compactionRouting.cachePreservingPrompt": "Anthropic-Prompt (Cache-Präfix bleibt erhalten)",
   "compactionRouting.model": "Komprimierungsmodell",
   "compactionRouting.effort": "Denkaufwand",
   "compactionRouting.triggers": "Gilt für",

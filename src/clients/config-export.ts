@@ -761,8 +761,10 @@ function opencodeProviderConnection(
     return options;
   }
   // OpenCode refuses an empty key before it sends anything, so an unset reference fails even
-  // against a listener that never reads one (#9069). Only a caller that selected the keyless
-  // listener may say so; everything else keeps the reference.
+  // against a listener that never reads one (#9069, #9293). Only a caller that resolved the
+  // destination from the serving process's own admission policy may say so (the managed
+  // integration and `/api/client-config`); a CLI export or launcher pairing a probed endpoint
+  // with saved config keeps the reference, because those two can describe different listeners.
   options.apiKey = keylessInference ? LOOPBACK_API_KEY_PLACEHOLDER : OPENCODE_API_KEY_ENV_REF;
   return options;
 }

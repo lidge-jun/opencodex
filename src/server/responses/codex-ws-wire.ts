@@ -10,6 +10,7 @@ import { isRateLimitOrQuotaFailureMessage, recognizedUpstreamError } from "../..
 import type { RequestFailureCause, RequestFailureStage } from "../../lib/request-failure-model";
 import { packageVersion } from "../../lib/package-version";
 import { registerProviderResponseProvenance } from "../../providers/request-pacing";
+import { markAuthoritativePreOutputRefusal } from "../../lib/upstream-retry";
 // If the 101 never arrives (network black hole), give SSE a chance well before
 // the caller's connect timeout (default 200s) would fire.
 export const UPGRADE_DEADLINE_MS = 10_000;
@@ -328,6 +329,7 @@ const preOutputRefusals = new WeakMap<Response, PreOutputRefusalRecord>();
  */
 export function markCodexWsPreOutputRefusal(projection: Response, restore: () => Response): void {
   preOutputRefusals.set(projection, { restore, outcomeRecorded: false });
+  markAuthoritativePreOutputRefusal(projection);
 }
 
 export function isCodexWsPreOutputRefusal(response: Response): boolean {

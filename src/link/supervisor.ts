@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
+import type { RuntimeOwnerScope } from "../config/process-state";
+import { ownerScope as currentOwnerScope, provableOwnerScope, samePidSpace, startIdentityOf, UNPROVABLE_OWNER_SCOPE } from "../lib/process-holder.mjs";
 import { linkDir, linkKnownHostsPath, linkStorePath } from "./paths";
 import { buildTunnelArgv } from "./ssh-argv";
 import { nextLinkConnectionGeneration } from "./relay-auth";
@@ -70,6 +72,8 @@ interface WatchedProcess {
   pid: number;
   argv: readonly string[];
   startTime?: number;
+  startIdentity?: string;
+  ownerScope?: object;
   /** Set while this supervisor is stopping the process it identified. */
   signal?: { at: number; killed: boolean };
 }
@@ -81,7 +85,7 @@ interface OrphanWatch {
    */
   instance: string;
   /** The pidfile content the watch last saw; only this file is ever removed by it. */
-  file: { pid: number; argv: readonly string[]; startTime?: number };
+  file: ProcessRef;
   /** Every process this pidfile has named since the watch began; the link stays blocked until all are gone. */
   processes: WatchedProcess[];
   /** Set once its record was replaced: it never signals or removes the pidfile, also when it ends. */
@@ -93,8 +97,26 @@ interface Pidfile {
   linkId: string;
   pid: number;
   argv: string[];
-  /** Multi-route tunnels only: the process start time (/proc/<pid>/stat field 22) written right after spawn. */
+  /** The process start time (/proc/<pid>/stat field 22) written right after spawn, when readable. */
   startTime?: number;
+  /**
+   * The ssh child's boot-qualified creation identity and this supervisor's owner scope
+   * (src/lib/process-holder.mjs), written right after spawn; absent in older pidfiles.
+   */
+  startIdentity?: string;
+  ownerScope?: object;
+}
+
+/** The process a pidfile or watch names, with whatever identity it recorded. */
+type ProcessRef = { pid: number; argv: readonly string[]; startTime?: number; startIdentity?: string; ownerScope?: object };
+
+function refOf(file: ProcessRef): ProcessRef {
+  return {
+    pid: file.pid, argv: file.argv,
+    ...(file.startTime === undefined ? {} : { startTime: file.startTime }),
+    ...(file.startIdentity === undefined ? {} : { startIdentity: file.startIdentity }),
+    ...(file.ownerScope === undefined ? {} : { ownerScope: file.ownerScope }),
+  };
 }
 
 export interface LinkSupervisorDeps {
@@ -107,6 +129,10 @@ export interface LinkSupervisorDeps {
   readProcessArgv?: (pid: number) => readonly string[] | null;
   /** Start time of a live process (Linux /proc/<pid>/stat field 22), null when unreadable or gone. */
   readProcessStartTime?: (pid: number) => number | null;
+  /** Boot-qualified creation identity of a process (`startIdentityOf`), undefined when unreadable. */
+  readProcessStartIdentity?: (pid: number) => string | undefined;
+  /** This supervisor's owner scope (`ownerScope` in src/lib/process-holder.mjs). */
+  ownerScope?: RuntimeOwnerScope;
   killProcess?: (pid: number, signal?: NodeJS.Signals) => void;
   /** false when the pid does not exist, true when it does, null when that cannot be told. */
   processAlive?: (pid: number) => boolean | null;
@@ -172,9 +198,13 @@ function parsePidfile(text: string): Pidfile | null {
       || !Number.isSafeInteger(body.pid) || body.pid < 1 || !Array.isArray(body.argv)
       || body.argv.some(value => typeof value !== "string")
       || (body.startTime !== undefined && (typeof body.startTime !== "number" || !Number.isSafeInteger(body.startTime) || body.startTime < 0))) return null;
+    if (body.startIdentity !== undefined && (typeof body.startIdentity !== "string" || body.startIdentity.length > 80)) return null;
+    if (body.ownerScope !== undefined && (typeof body.ownerScope !== "object" || body.ownerScope === null || Array.isArray(body.ownerScope))) return null;
     return {
       version: 1, linkId: body.linkId, pid: body.pid, argv: body.argv as string[],
       ...(typeof body.startTime === "number" ? { startTime: body.startTime } : {}),
+      ...(typeof body.startIdentity === "string" ? { startIdentity: body.startIdentity } : {}),
+      ...(body.ownerScope ? { ownerScope: body.ownerScope } : {}),
     };
   } catch {
     return null;
@@ -229,6 +259,21 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   const platform = deps.platform ?? process.platform;
   const readProcessArgv = deps.readProcessArgv ?? (platform === "linux" ? linuxProcessArgv : () => null);
   const readProcessStartTime = deps.readProcessStartTime ?? (platform === "linux" ? linuxProcessStartTime : () => null);
+  const readProcessStartIdentity = deps.readProcessStartIdentity ?? (platform === "linux" ? (pid: number) => startIdentityOf(pid) : () => undefined);
+  const ownScope = deps.ownerScope ?? currentOwnerScope();
+  /** Identity fields for a just-spawned child's pidfile. */
+  const spawnIdentity = (pid: number): Pick<Pidfile, "startTime" | "startIdentity" | "ownerScope"> => {
+    const startTime = readProcessStartTime(pid);
+    const startIdentity = readProcessStartIdentity(pid);
+    // Every new pidfile carries a scope. Where this PID space cannot be proven it is the unprovable marker,
+    // which no reader matches: such a pidfile is never signalled or dropped by another process, only removed
+    // by its own supervisor or by hand.
+    const scope = provableOwnerScope(ownScope, platform);
+    return {
+      ...(startTime === null ? {} : { startTime }),
+      ...(scope ? { ownerScope: scope, ...(startIdentity ? { startIdentity } : {}) } : { ownerScope: { ...UNPROVABLE_OWNER_SCOPE } }),
+    };
+  };
   const killProcess = deps.killProcess ?? defaultKillProcess;
   const processAlive = deps.processAlive ?? defaultProcessAlive;
   const loadPidfile = deps.readPidfile ?? ((path: string): Pidfile | null => {
@@ -348,6 +393,20 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         orphanUnverified.add(record.id);
         continue;
       }
+      // A pidfile with a recorded identity is signalled only when pid, argv and creation identity all
+      // still name its process in its own PID space; a pid now naming another one (or gone) only drops
+      // the pidfile. A pidfile from an older version keeps the argv match it was written for.
+      if (identified(pidfile)) {
+        const identity = processIdentity(pidfile);
+        if (identity === "same") {
+          try { killProcess(pidfile.pid); } finally { dropStalePidfile(record.id); }
+        } else if (identity === "gone" || identity === "different") {
+          dropStalePidfile(record.id);
+        } else {
+          orphanUnverified.add(record.id);
+        }
+        continue;
+      }
       const actualArgv = readProcessArgv(pidfile.pid);
       if (actualArgv && sameArgv(actualArgv, pidfile.argv)) {
         try { killProcess(pidfile.pid); } finally { dropStalePidfile(record.id); }
@@ -358,16 +417,32 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   };
 
   /**
-   * The pidfile's own process, identified by pid, exact argv and start time. "gone" and "different"
-   * both mean the recorded process has exited (a different one may reuse the pid); "unreadable" means
-   * a live pid whose identity could not be read, which never counts as gone.
+   * The pidfile's own process, identified by pid, exact argv and creation identity. "gone" and
+   * "different" both mean the recorded process has exited (a different one may reuse the pid);
+   * "unreadable" means a live pid whose identity could not be read, which never counts as gone. A
+   * pidfile that states its PID space is judged only in that space: elsewhere its PID names nothing
+   * here, so the answer is "unreadable" whatever this PID space holds.
    */
-  const processIdentity = (pid: number, argv: readonly string[], startTime: number): "same" | "gone" | "different" | "unreadable" => {
-    const actualArgv = readProcessArgv(pid);
-    const actualStart = readProcessStartTime(pid);
-    if (actualArgv === null || actualStart === null) return processAlive(pid) === false ? "gone" : "unreadable";
-    return sameArgv(actualArgv, argv) && actualStart === startTime ? "same" : "different";
+  const processIdentity = (ref: ProcessRef): "same" | "gone" | "different" | "unreadable" => {
+    if (ref.ownerScope !== undefined && !samePidSpace(ref.ownerScope, ownScope)) return "unreadable";
+    // A scoped pidfile without a creation identity is never matched by pid, argv or ticks: only ESRCH
+    // in its own PID space releases it, and nothing is signalled.
+    if (ref.ownerScope !== undefined && ref.startIdentity === undefined) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+    const actualArgv = readProcessArgv(ref.pid);
+    if (ref.startIdentity !== undefined) {
+      const actualStart = readProcessStartIdentity(ref.pid);
+      if (actualArgv === null || actualStart === undefined) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+      return sameArgv(actualArgv, ref.argv) && actualStart === ref.startIdentity ? "same" : "different";
+    }
+    if (ref.startTime === undefined) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+    const actualStart = readProcessStartTime(ref.pid);
+    if (actualArgv === null || actualStart === null) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+    return sameArgv(actualArgv, ref.argv) && actualStart === ref.startTime ? "same" : "different";
   };
+
+  /** Whether a pidfile or watch recorded anything beyond pid and argv to identify its process by. */
+  const identified = (ref: ProcessRef): boolean =>
+    ref.startTime !== undefined || ref.startIdentity !== undefined || ref.ownerScope !== undefined;
 
   /**
    * Remove a link's pidfile once its process is gone, or has been sent SIGTERM (an earlier one-route
@@ -392,10 +467,10 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
    * instance's watch only observes, as no watch acts for a replaced instance.
    */
   const reapMultiRouteOrphan = (record: LinkRecord, pidfile: Pidfile, act = true): void => {
-    const watched: WatchedProcess = { pid: pidfile.pid, argv: pidfile.argv, ...(pidfile.startTime === undefined ? {} : { startTime: pidfile.startTime }) };
+    const watched: WatchedProcess = refOf(pidfile);
     if (processGone(watched)) { if (act) dropStalePidfile(record.id); return; }
     orphanUnverified.add(record.id);
-    const identity = platform === "linux" && pidfile.startTime !== undefined ? processIdentity(pidfile.pid, pidfile.argv, pidfile.startTime) : "unreadable";
+    const identity = platform === "linux" && identified(pidfile) ? processIdentity(pidfile) : "unreadable";
     if (act && identity === "same") {
       killProcess(pidfile.pid, "SIGTERM");
       watched.signal = { at: now(), killed: false };
@@ -424,19 +499,23 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     if (!orphanWatches.has(record.id)) orphanUnverified.delete(record.id);
   };
 
-  const fileIdentity = (pidfile: Pidfile): OrphanWatch["file"] => ({ pid: pidfile.pid, argv: pidfile.argv, ...(pidfile.startTime === undefined ? {} : { startTime: pidfile.startTime }) });
+  const fileIdentity = (pidfile: Pidfile): OrphanWatch["file"] => refOf(pidfile);
 
-  /** True when the process has exited (or, with a recorded start time on Linux, its pid names another one). */
+  /** True when the process has exited (or, with a recorded identity on Linux, its pid names another one). */
   const processGone = (watched: WatchedProcess): boolean => {
-    if (watched.startTime !== undefined && platform === "linux") {
-      const identity = processIdentity(watched.pid, watched.argv, watched.startTime);
+    if (identified(watched) && platform === "linux") {
+      const identity = processIdentity(watched);
       return identity === "gone" || identity === "different";
     }
     return processAlive(watched.pid) === false;
   };
 
-  const sameFile = (file: Pidfile, seen: OrphanWatch["file"]): boolean =>
-    file.pid === seen.pid && sameArgv(file.argv, seen.argv) && file.startTime === seen.startTime;
+  /** Pid, argv and every recorded identity field, owner scope included: any difference is another process. */
+  const sameProcess = (left: ProcessRef, right: ProcessRef): boolean =>
+    left.pid === right.pid && sameArgv(left.argv, right.argv) && left.startTime === right.startTime
+    && left.startIdentity === right.startIdentity && JSON.stringify(left.ownerScope ?? null) === JSON.stringify(right.ownerScope ?? null);
+
+  const sameFile = (file: Pidfile, seen: OrphanWatch["file"]): boolean => sameProcess(file, seen);
 
   /** A watch belongs to one record instance; it never acts for a removed, replaced or one-route link. */
   const watchCurrent = (linkId: string, watch: OrphanWatch): boolean => {
@@ -456,9 +535,10 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // the watched processes; the link stays blocked until every one of them is gone.
         for (const watched of watch.processes) delete watched.signal;
         watch.file = fileIdentity(file);
-        // Identity is pid, argv and start time together: a replacement that reuses an old pid is a new process.
-        if (!watch.processes.some(watched => watched.pid === file.pid && sameArgv(watched.argv, file.argv) && watched.startTime === file.startTime)) {
-          watch.processes.push({ pid: file.pid, argv: file.argv, ...(file.startTime === undefined ? {} : { startTime: file.startTime }) });
+        // Identity is pid, argv, start time, creation identity and scope together: a replacement that
+        // reuses an old pid is a new process.
+        if (!watch.processes.some(watched => sameProcess(watched, file))) {
+          watch.processes.push(refOf(file));
         }
       }
       watch.processes = watch.processes.filter(watched => !processGone(watched));
@@ -481,8 +561,8 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       }
       for (const watched of watch.processes) {
         const signal = watched.signal;
-        if (!signal || watched.startTime === undefined || watch.observeOnly) continue;
-        if (file === null || processIdentity(watched.pid, watched.argv, watched.startTime) !== "same") {
+        if (!signal || !identified(watched) || watch.observeOnly) continue;
+        if (file === null || processIdentity(watched) !== "same") {
           // Cannot tell it is ours any more: no further signal; the watch goes on.
           delete watched.signal;
         } else if (!signal.killed && current - signal.at >= 2_000) {
@@ -620,8 +700,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       // Owned and watched before anything else can fail, so a failed pidfile write never leaves an untracked tunnel.
       watchExit(record.id, child, generation);
       try {
-        const startTime = readProcessStartTime(child.pid);
-        writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...(startTime === null ? {} : { startTime }) });
+        writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
       } catch {
         forwardReleases.delete(record.id);
         return { child, generation: connection, setupFailed: true };
@@ -686,7 +765,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       setEvent(record.id, { type: "spawn", now: now() });
       // Watched before the pidfile write can fail, so a child whose write failed still has its exit seen.
       watchExit(record.id, child, generation);
-      writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv });
+      writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
     } catch {
       failAttempt(record.id, prior, "forward", "spawn_failed");
     }

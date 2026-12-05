@@ -7,6 +7,8 @@ import { basename, join } from "node:path";
 import { buildWindowsTaskXml, setQuerySchtasksForTests } from "../../src/service";
 import { parseServiceArgs, planServiceCommand, serviceCommand } from "../../src/service/cli";
 import { maybeAutoRestoreCodexShim, skipsCodexShimAutoRestore } from "../../src/cli/codex-shim-autorestore";
+import { setTrustedWindowsSystemDirectoryResolverForTests } from "../../src/lib/windows-elevation";
+import { winswDir, winswExePath } from "../../src/lib/winsw";
 import { repoPath } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import {
@@ -148,6 +150,27 @@ describe("service status JSON shape per platform branch", () => {
     });
   });
 
+  test("unreadable scheduler assets stay unverified; missing assets are stale", () => {
+    const launcher = join(tmpdir(), "opencodex-service-launcher.js");
+    const inputs = {
+      schedulerXml: buildWindowsTaskXml(undefined, launcher, undefined, TEST_SID),
+      schedulerExpectedUserId: TEST_SID,
+      schedulerLauncher: launcher,
+      nativeStatus: "nonexistent" as const,
+      recordedBackend: "scheduler" as const,
+      staleBakedPaths: false,
+      nativeRepairAssetsOnly: false,
+      diagnostics: "logs: test",
+    };
+    const unreadable = deriveWindowsServiceDiagnostic({ ...inputs, schedulerAssetsPresent: null });
+    expect(unreadable).toMatchObject({ installed: true, stale: false, startable: false, viable: false });
+    expect(unreadable.summary).toContain("could not verify the Task Scheduler launcher");
+    expect(unreadable.summary).not.toContain("repair");
+    const missing = deriveWindowsServiceDiagnostic({ ...inputs, schedulerAssetsPresent: false });
+    expect(missing).toMatchObject({ installed: true, stale: true, startable: false, viable: false });
+    expect(missing.summary).toContain("stale or missing");
+  });
+
   test("nothing registered: backend none, no serving probe", async () => {
     let probed = false;
     const diag = deriveSystemdServiceDiagnostic({
@@ -270,6 +293,7 @@ function recordSubprocesses(): { calls: Spawned[]; restore: () => void } {
     spyOn(childProcess, "execFileSync").mockImplementation(((file: unknown, args: unknown) => {
       const call = describeCall(file, args);
       calls.push(call);
+      if (call === "opencodex-proxy-native.exe status") return "Started";
       // sc.exe proves absence only with ERROR_SERVICE_DOES_NOT_EXIST (1060).
       if (windowsDoubles.scmAbsent && /^sc(?:\.exe)? query\b/i.test(call)) {
         throw Object.assign(new Error("[SC] OpenService FAILED 1060"), { status: 1060 });
@@ -299,6 +323,8 @@ describe("service status --json is passive", () => {
 
   beforeEach(() => {
     process.env.OPENCODEX_HOME = mkdtempSync(join(tmpdir(), "ocx-service-status-json-"));
+    // The simulated Windows host has its own System32, including when CI runs on Linux.
+    setTrustedWindowsSystemDirectoryResolverForTests(() => join(process.env.OPENCODEX_HOME!, "System32"));
     windowsDoubles.schedulerRegistered = true;
     windowsDoubles.scmAbsent = false;
     const recorder = recordSubprocesses();
@@ -315,6 +341,7 @@ describe("service status --json is passive", () => {
 
   afterEach(() => {
     setQuerySchtasksForTests(null);
+    setTrustedWindowsSystemDirectoryResolverForTests(null);
     restore();
     const scratch = process.env.OPENCODEX_HOME!;
     for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
@@ -349,6 +376,34 @@ describe("service status --json is passive", () => {
       expect(unexpectedCalls(calls, platform)).toEqual([]);
     });
   }
+
+  test("native status does not probe the Scheduler launcher without a registered task", async () => {
+    windowsDoubles.schedulerRegistered = false;
+    fs.mkdirSync(winswDir());
+    writeFileSync(winswExePath(), "");
+    let lookups = 0;
+    setTrustedWindowsSystemDirectoryResolverForTests(() => {
+      lookups++;
+      throw Object.assign(new Error("unreadable System32"), { code: "EACCES" });
+    });
+    const diag = await withRegistration("win32", true, async () => diagnoseService());
+    expect(diag).toMatchObject({ backend: "native", installed: true, running: true });
+    expect(lookups).toBe(0);
+    expect(calls).toContain("opencodex-proxy-native.exe status");
+  });
+
+  test("a registered task reports unreadable launcher evidence and still observes the SCM", async () => {
+    windowsDoubles.scmAbsent = true;
+    const launcher = join(process.env.OPENCODEX_HOME!, "opencodex-service-launcher.vbs");
+    setQuerySchtasksForTests(() => buildWindowsTaskXml(undefined, launcher, undefined, TEST_SID));
+    setTrustedWindowsSystemDirectoryResolverForTests(() => {
+      throw Object.assign(new Error("unreadable System32"), { code: "EACCES" });
+    });
+    const diag = await withRegistration("win32", true, async () => diagnoseService());
+    expect(diag).toMatchObject({ backend: "scheduler", installed: true, startable: false, viable: false });
+    expect(diag.summary).toContain("could not verify the Task Scheduler launcher");
+    expect(calls.some(call => /^sc(?:\.exe)? query\b/i.test(call))).toBe(true);
+  });
 
   test("the CLI verb answers before platformOps and spawns nothing that mutates", async () => {
     const lines: string[] = [];

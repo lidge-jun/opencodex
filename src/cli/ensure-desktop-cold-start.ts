@@ -42,6 +42,7 @@ import { basename, dirname, join, posix, win32 } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { resolveServiceOwnership } from "../service/state";
 import { inspectDesktopRecovery, type DesktopRecoveryEvidence } from "../service/desktop-recovery";
+import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 
 export type DesktopProcessState = "running" | "absent" | "unknown";
 export type DesktopOwnershipState = "desktop" | "other" | "unknown";
@@ -312,9 +313,9 @@ export function launchDesktopApp(options: {
   } catch { return false; }
 }
 
+/** False only on ESRCH: a lease holder whose probe fails for any other reason keeps its lease. */
 function processAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException | null)?.code === "EPERM"; }
+  return holderPidMayBeAlive(pid);
 }
 
 function readHolder(path: string): number | null {

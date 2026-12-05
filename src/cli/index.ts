@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import "../lib/process-holder-native";
 import { serviceStayOutExitCode } from "../service/windows-wrapper-exit";
 import { isSupervisedServiceChild, serviceChildOwnershipDecisionForClassifiedChild } from "../service/service-child-ownership";
 import { withoutSupervisorMarkers } from "../lib/supervisor-markers";
@@ -1779,7 +1780,7 @@ async function handleStatus() {
         console.log("     No background service was available to restart it.");
       }
     }
-    console.log(installed
+    if (!status.json.proxy.startupRefusal) console.log(installed
       ? "     Restart with 'ocx start', or refresh the installed service: 'ocx service repair'."
       : "     Restart with 'ocx start', or install the persistent service: 'ocx service install'.");
     // Restarting is only half the choice. A user who cannot sign in to Codex at all needs the

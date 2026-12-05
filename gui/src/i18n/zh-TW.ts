@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -145,6 +146,7 @@ export const zhTW: Record<TKey, string> = {
   ...connectionsCopy("zh-TW"),
   ...modelsV2Copy("zh-TW"),
   ...modelsOverallCopy("zh-TW"),
+  ...shadowFollowCopy("zh-TW"),
   ...accountsV2Copy("zh-TW"),
   ...subagentsV2Copy("zh-TW"),
   ...usageV2Copy("zh-TW"),
@@ -572,6 +574,11 @@ export const zhTW: Record<TKey, string> = {
   "dash.visionOff": "關閉",
   "compactionRouting.title": "壓縮路由",
   "compactionRouting.description": "選擇 Codex 壓縮請求使用的模型，以及它涵蓋哪些觸發方式。後續訊息保留對話設定。",
+  "compactionRouting.additionalInstructions": "額外摘要指令",
+  "compactionRouting.additionalInstructionsHint": "僅用於 OpenCodex 產生的摘要，自動和手動壓縮皆適用，不影響原生壓縮。此文字會傳送給產生摘要的供應商，請勿輸入金鑰等敏感資訊。",
+  "compactionRouting.builtInPrompts": "查看內建壓縮提示詞",
+  "compactionRouting.standardPrompt": "標準提示詞",
+  "compactionRouting.cachePreservingPrompt": "Anthropic 提示詞（保留快取前綴）",
   "compactionRouting.model": "壓縮模型",
   "compactionRouting.effort": "推理強度",
   "compactionRouting.triggers": "適用於",

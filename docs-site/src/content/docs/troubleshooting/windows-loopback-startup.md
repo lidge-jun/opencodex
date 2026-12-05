@@ -27,6 +27,17 @@ the proxy. If startup still reports an ownership conflict, check what owns the
 reported port and retry after that owner has stopped or recovered. Keep the PID
 record and recovery journal for the next ownership check.
 
+During `ocx service install --scheduler`, a process-list or task-end timeout
+includes the time budget. This can happen while Windows PowerShell starts or
+Windows gathers ownership information. A Windows access denial is reported
+separately. Check the named operation and the Windows account running the
+installer before changing permissions.
+
+Some Windows images omit the optional VBScript component. On those images a
+fresh Task Scheduler installation uses a JScript launcher for the same hidden
+service wrapper. It runs under the signed-in user's existing permissions.
+This requires Windows Script Host and the JScript engine to be available.
+
 If the error includes `pid-probe-failed`, Windows may have reused a recorded
 PID for a process OpenCodex cannot query. A closed port does not prove
 process identity. Do not terminate a process based on the recorded PID alone,

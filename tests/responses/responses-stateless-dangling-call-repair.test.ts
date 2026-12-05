@@ -2,13 +2,14 @@
  * Stateless Responses wire repair for orphaned tool CALLS.
  *
  * DeepSeek's official Responses route is stateless and strict: a `function_call`,
- * `local_shell_call`, or `custom_tool_call` item with no matching output item in the same
+ * `local_shell_call`, `shell_call`, or `custom_tool_call` item with no matching output item in the same
  * body 400s with "No tool output found for tool call <call_id>". A Codex thread can reach
  * that state when an interrupted tool turn records the call but not its late-arriving
  * result. ocx already repaired orphaned OUTPUTS (output without call); these tests pin the
  * mirrored repair: synthesize an honest placeholder output right after the orphaned call.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { repairOrphanedInputItems } from "../../src/adapters/openai-responses/tool-output-recovery";
 import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { handleResponses } from "../../src/server/responses/core";
@@ -83,6 +84,81 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(input[0]).toMatchObject({ type: "local_shell_call", call_id: "call_dangling_sh" });
     expect(input[1]).toMatchObject({ type: "function_call_output", call_id: "call_dangling_sh" });
     expect(String((input[1] as { output: unknown }).output)).toContain("no tool result was recorded");
+  });
+
+  test("synthesizes a function_call_output after a dangling shell_call", async () => {
+    const { body } = await drive([
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input[0]).toMatchObject({ type: "shell_call", call_id: "hosted-shell" });
+    expect(input[1]).toMatchObject({ type: "function_call_output", call_id: "hosted-shell" });
+    expect(String((input[1] as { output: unknown }).output)).toContain("no tool result was recorded");
+    expect(input).toHaveLength(2);
+  });
+
+  test("keeps a shell_call_output instead of synthesizing a second result", async () => {
+    const { body } = await drive([
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type)).toEqual(["shell_call", "shell_call_output"]);
+    expect(input[1]).toMatchObject({ call_id: "hosted-shell", output: "ok" });
+  });
+
+  test("lowers an orphaned shell_call_output to a labeled user message with its text", async () => {
+    const { body } = await drive([
+      { type: "shell_call_output", call_id: "gone-shell", output: [
+        { stdout: "listing", stderr: "", outcome: { type: "exit", exit_code: 0 } },
+      ] },
+      { type: "message", role: "user", content: [{ type: "input_text", text: "next" }] },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.some(item => item.type === "shell_call_output")).toBe(false);
+    expect(input[0]).toMatchObject({ type: "message", role: "user" });
+    expect(JSON.stringify(input[0])).toContain("[tool output for gone-shell]\\nlisting\\n[exit 0]");
+  });
+
+  test("a dangling shell placeholder does not block function-call adjacency", async () => {
+    const { body } = await drive([
+      { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "thinking" }] },
+      { type: "function_call", id: "fc_a", call_id: "call_a", name: "exec_command", arguments: "{}" },
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "message", role: "developer", content: [{ type: "input_text", text: "hook" }] },
+      { type: "function_call_output", call_id: "call_a", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type === "message" || item.type === "reasoning" ? item.type : `${item.type}:${item.call_id}`)).toEqual([
+      "reasoning",
+      "function_call:call_a",
+      "function_call_output:call_a",
+      "shell_call:hosted-shell",
+      "function_call_output:hosted-shell",
+      "message",
+    ]);
+  });
+
+  test("keeps a hosted shell output in call order inside a repaired batch", () => {
+    const repaired = repairOrphanedInputItems({
+      input: [
+        { type: "function_call", call_id: "call_f", name: "exec_command", arguments: "{}" },
+        { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+        { type: "function_call", call_id: "call_g", name: "exec_command", arguments: "{}" },
+        { type: "shell_call_output", call_id: "hosted-shell", output: "pwd-out" },
+        { type: "function_call_output", call_id: "call_g", output: "G" },
+      ],
+    }, false, true, true) as { input: Array<Record<string, unknown>> };
+    expect(repaired.input.map(item => `${item.type}:${item.call_id}`)).toEqual([
+      "function_call:call_f",
+      "shell_call:hosted-shell",
+      "function_call:call_g",
+      "function_call_output:call_f",
+      "shell_call_output:hosted-shell",
+      "function_call_output:call_g",
+    ]);
+    expect(repaired.input[4]).toMatchObject({ output: "pwd-out" });
+    expect(String(repaired.input[3]?.output)).toContain("no tool result was recorded");
   });
 
   test("synthesizes a custom_tool_call_output after a dangling custom_tool_call", async () => {

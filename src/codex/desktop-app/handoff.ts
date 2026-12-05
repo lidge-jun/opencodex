@@ -26,6 +26,7 @@
  * Design: devlog/_fin/260913_cross_platform_desktop_app_restart/020_phase2_detached_self_handoff.md
  */
 import { spawn } from "node:child_process";
+import { holderPidMayBeAlive } from "../../lib/process-holder.mjs";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { getConfigDir } from "../../config/paths";
@@ -189,13 +190,9 @@ export function isOwnPlanPath(planPath: string, io: HandoffIo = {}): boolean {
   return /^desktop-restart-handoff-\d+-[a-z0-9]+\.json$/.test(basename(resolvedPlan));
 }
 
+/** False only on ESRCH: a caller whose probe is refused or fails is still waited for. */
 function defaultIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  return holderPidMayBeAlive(pid);
 }
 
 function defaultSleep(ms: number): void {

@@ -9,6 +9,7 @@ import { RESTART_SKIPPED, type ChildJob, type ChildJobItem, type ChildOpsEnv, ty
   type ItemRunner } from "./child-ops-types";
 import { withoutCarriedFields } from "./child-observations";
 import { pinnedSyncRanNothing, RESTART_RESULT_UNKNOWN, syncThenRestart } from "./sync-then-restart";
+import { debChildUpdateHint } from "../update/deb-ownership";
 
 export const SYNC_TIMEOUT_MS = 180_000;
 /** The --not-after window, counted on the Child's clock from the plan probe (M9). */
@@ -235,7 +236,8 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
     ? { state: "up-to-date", reason: null, ...(plan.installedVersion ? { fromVersion: plan.installedVersion, toVersion: plan.installedVersion } : {}) }
     : { state: "refused", reason: plan.updateReason ?? "plan-unavailable", ...versions };
   if (plan.updateRoute === "owner-action" || plan.updateRoute === "replant") return { state: "owner-action", reason: plan.updateReason,
-    ...(plan.updateReason === "launcher-node-missing" ? { hint: LAUNCHER_HINT } : {}), ...versions };
+    ...(plan.updateReason === "launcher-node-missing" ? { hint: LAUNCHER_HINT } : plan.updateReason === "deb-managed" ? { hint: debChildUpdateHint(target) } : {}),
+    ...versions };
   if (plan.updateInFlight) return { state: "busy", reason: "update-in-flight", ...versions };
   const suppressed = env.readObservation(record.id)?.suppressedTarget ?? null;
   if (job.trigger === "auto") {

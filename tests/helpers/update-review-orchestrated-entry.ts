@@ -33,6 +33,7 @@ export const orchestratedEntryReview: UpdateReviewTable = {
       "import { selfLaunchArgv } from \"../lib/self-launch-argv\";", // read-only: construct self-launch arguments
       "import { proxyIdentityAt } from \"../server/proxy-liveness\";", // read-only: probe proxy health and identity
       "import { probeSpawn, probeSpawnSync } from \"./mutation-guard.mjs\";", // bounded registry probe adapter and the ordinary update-child launcher
+      "import { orchestratedUpdateStderrLine } from \"./orchestrated-stderr.mjs\";", // read-only: name a non-zero apply result on stderr
       "export { decideOrchestratedApply } from \"./orchestrated-admission.mjs\";", // read-only: decide admission from plan
     ],
     "src/update/orchestrated-identity.ts": [

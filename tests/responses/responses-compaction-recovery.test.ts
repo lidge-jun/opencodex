@@ -222,6 +222,19 @@ describe("routed compaction emergency integration", () => {
     expect(JSON.stringify(calls.map(call => call.parsed.context.messages))).not.toContain("Exact preserved option reasoning.");
   });
 
+  test("v2 recovery forwards normalized additional instructions once to both source and emergency models", async () => {
+    const config = settings();
+    config.compactionAdditionalInstructions = "Keep exact error codes.\r\nList open blockers.";
+    const response = await handleResponses(request(body(false)), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    for (const call of calls) {
+      const promptText = call.parsed.context.messages.map(m => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
+      expect(promptText.split("Keep exact error codes.\nList open blockers.").length - 1).toBe(1);
+      expect(promptText).not.toContain("\r");
+    }
+  });
+
   test("routed v1 returns replacement history retaining original user text once", async () => {
     const response = await handleResponsesCompact(request(body(false, false), "responses/compact"), settings(), { model: "", provider: "" });
     expect(response.status).toBe(200);

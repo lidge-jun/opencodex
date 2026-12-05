@@ -1,6 +1,6 @@
 import { WINDOWS_WRAPPER_PROTOCOL_ENV, WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE } from "./windows-wrapper-exit";
 import { readFileSync } from "node:fs";
-import { TASK, windowsServiceScriptPath, windowsLauncherVbsPath, windowsTaskXmlPath } from "./state";
+import { TASK, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsTaskXmlPath } from "./state";
 import { windowsWscript } from "./windows-wscript";
 import { join } from "node:path";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../lib/bun-runtime";
@@ -234,7 +234,7 @@ const WINDOWS_SESSION_RECOVERY_STATE_CHANGES = [
 
 export function buildWindowsTaskXml(
   script = windowsServiceScriptPath(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   attemptNonce?: string,
   sessionTriggerUserId = cachedCurrentWindowsIdentity()?.sid,
 ): string {
@@ -320,7 +320,7 @@ export function resolvedWindowsTaskSid(): string {
 /** Render the exact UTF-16 task document published by production registration paths. */
 export function buildWindowsTaskXmlDocument(
   script = windowsServiceScriptPath(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   attemptNonce?: string,
   sessionTriggerUserId = resolvedWindowsTaskSid(),
 ): string {
@@ -576,7 +576,7 @@ function windowsTaskLogonScopeMatches(triggers: string, expectedUserId: Expected
 function windowsTaskRegistrationBaseHealthy(
   xml: string,
   wscript = windowsWscript(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   { allowLossyPaths = true, allowDisabled = false }: { allowLossyPaths?: boolean; allowDisabled?: boolean } = {},
 ): boolean {
   const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
@@ -614,7 +614,7 @@ function windowsTaskRegistrationBaseHealthy(
 export function windowsTaskRegistrationHealthy(
   xml: string,
   wscript = windowsWscript(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   expectedUserId: ExpectedWindowsTaskUserId | null = cachedWindowsTaskUserIds(),
 ): boolean {
   const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
@@ -635,7 +635,7 @@ export function windowsTaskRegistrationHealthy(
 export function windowsTaskRegistrationRefreshableLegacy(
   xml: string,
   wscript = windowsWscript(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
 ): boolean {
   const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
   const triggers = taskXmlSection(scrubbed, "Triggers");
@@ -672,7 +672,7 @@ export interface WindowsSchedulerXmlState {
 export function readWindowsSchedulerXmlState(
   xml: string,
   wscript?: string,
-  launcher?: string,
+  launcher?: string | null,
   expectedUserId: ExpectedWindowsTaskUserId | null = cachedWindowsTaskUserIds(),
 ): WindowsSchedulerXmlState {
   const installed = xml.length > 0;
@@ -683,7 +683,7 @@ export function readWindowsSchedulerXmlState(
   return {
     installed: true,
     enabled: !hasData && taskXmlOptionalValueEquals(settings, "Enabled", "true"),
-    registrationHealthy: windowsTaskRegistrationHealthy(xml, wscript, launcher, expectedUserId),
+    registrationHealthy: launcher !== null && windowsTaskRegistrationHealthy(xml, wscript, launcher, expectedUserId),
   };
 }
 

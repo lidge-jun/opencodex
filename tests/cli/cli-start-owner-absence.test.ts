@@ -50,7 +50,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
       import * as liveness from ${JSON.stringify(repoPath("src/server/proxy-liveness.ts"))};
       import { readAlivePid, readPidFileValue, removePidIfValueIs } from ${JSON.stringify(repoPath("src/config/process-state.ts"))};
       import { reconcileStartupJournal, markCrossHomeSibling } from ${JSON.stringify(repoPath("src/cli/cross-home-owner.ts"))};
-      import { recoverStartStateUnderOwnershipLease } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
+      import { recoverStartStateUnderOwnershipLease, startupOwnershipRefusal } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
       import { decideStartWithLiveOwner } from ${JSON.stringify(repoPath("src/cli/dispatch.ts"))};
       const events = [], messages = [];
       let probes = 0, attempts = 0, leased = false;
@@ -80,7 +80,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
         readPidFileValue, readRuntimePort: () => ({ pid, port: 10100 }),
         removePidIfValueIs: value => { events.push("pid-remove"); removePidIfValueIs(value); },
         acquireOwnershipMutationLease: () => { leased = true; events.push("lease"); return { release() { leased = false; events.push("release"); } }; },
-        recoverStartStateUnderOwnershipLease, decideStartWithLiveOwner,
+        recoverStartStateUnderOwnershipLease, decideStartWithLiveOwner, startupOwnershipRefusal,
         serviceStatePaths: () => ({}), serviceChildOwnershipDecisionForClassifiedChild: () => ({ kind: "proceed" }),
         isSupervisedServiceChild: () => scenario === "supervised", serviceStayOutExitCode: () => 0,
         forgetUpdateTeardownHandover() {}, updateRestartChild: null,
@@ -152,7 +152,7 @@ test.each(["refused port", "Windows connect timeout", "Windows sibling discovery
   writeFileSync(script, `
     import { writeFileSync } from "node:fs";
     import { readAlivePid, removePidIfValueIs } from ${JSON.stringify(repoPath("src/config/process-state.ts"))};
-    import { recoverStartJournalAfterOwnerRecheck, recoverStartStateUnderOwnershipLease } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
+    import { recoverStartJournalAfterOwnerRecheck, recoverStartStateUnderOwnershipLease, startupOwnershipRefusal } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
     import { observeProxyLiveness, START_OWNERSHIP_LIVENESS } from ${JSON.stringify(repoPath("src/server/proxy-liveness.ts"))};
     import { localConnectTimeoutFetch } from ${JSON.stringify(repoPath("tests/helpers/local-connect-timeout.ts"))};
     import { hasLiveStartupJournalOwner, markCrossHomeSibling, reconcileStartupJournal } from ${JSON.stringify(repoPath("src/cli/cross-home-owner.ts"))};
@@ -169,11 +169,11 @@ test.each(["refused port", "Windows connect timeout", "Windows sibling discovery
     const timeoutIo = { platform: "win32", timeoutMs: 100, sleepFn: async () => {},
       fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused") };
     const recover = scenario === "refused port" ? recoverStartJournalAfterOwnerRecheck : new Function(
-      "observeProxyLiveness", "START_OWNERSHIP_LIVENESS", "removePidIfValueIs", "markCrossHomeSibling", "reconcileStartupJournal", "hasLiveStartupJournalOwner",
+      "observeProxyLiveness", "START_OWNERSHIP_LIVENESS", "removePidIfValueIs", "markCrossHomeSibling", "reconcileStartupJournal", "hasLiveStartupJournalOwner", "startupOwnershipRefusal",
       ${JSON.stringify(executable)} + "; return recoverStartJournalAfterOwnerRecheck;"
     )(budget => observeProxyLiveness({ ...budget, ...timeoutIo }), START_OWNERSHIP_LIVENESS, removePidIfValueIs,
       () => markCrossHomeSibling({ io: { ...timeoutIo,
-        ...(scenario === "Windows sibling discovery refusal" ? { bindProofFn: async () => false } : {}) } }), reconcileStartupJournal, hasLiveStartupJournalOwner);
+        ...(scenario === "Windows sibling discovery refusal" ? { bindProofFn: async () => false } : {}) } }), reconcileStartupJournal, hasLiveStartupJournalOwner, startupOwnershipRefusal);
     if (scenario === "Windows sibling discovery refusal") {
       writeFileSync(${JSON.stringify(join(root, "grok", "config.toml"))},
         '# >>> opencodex managed block — do not edit (removed by \`ocx stop\`) >>>\\n[model_providers.opencodex]\\nbase_url = "http://127.0.0.1:' + port + '/v1"\\n# <<< opencodex managed block <<<\\n');

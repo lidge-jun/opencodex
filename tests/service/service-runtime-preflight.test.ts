@@ -241,13 +241,17 @@ describe("service selected-runtime admission", () => {
     process.env[BUN_RUNTIME_PATH_ENV] = runtime.path;
     process.env[BUN_RUNTIME_SOURCE_ENV] = runtime.source;
     let selections = 0;
+    let extensionSelections = 0;
     const state = join(home, "state.json");
     await installFreshWindowsSchedulerSafely({
       platform: "win32", configDir: () => home, selectRuntime: () => { selections++; return durableBunRuntime(); },
+      selectLauncherExtension: () => ++extensionSelections === 1 ? "js" : "vbs",
       assertRuntimeWritable: () => {},
-      stageRegistrationXml: () => "stage", register: async () => {}, removeStagedXml: () => {}, recordOwnership: () => true,
+      stageRegistrationXml: (_nonce, extension) => { expect(extension).toBe("js"); return "stage"; },
+      register: async () => {}, removeStagedXml: () => {}, recordOwnership: () => true,
       prepare: async () => { process.env[BUN_RUNTIME_SOURCE_ENV] = "process"; }, removeNativeService: () => {},
-      publishAssets: selected => {
+      publishAssets: (selected, extension) => {
+        expect(extension).toBe("js");
         expect(durableBunRuntime().source).toBe("process");
         expect(selected).toEqual(runtime);
         expect(buildWindowsServiceScript(cliEntry(selected), 12345, [])).toContain('set "OCX_BUN_RUNTIME_SOURCE=override"');
@@ -256,6 +260,7 @@ describe("service selected-runtime admission", () => {
       writeState: selected => writeServiceInstallState("scheduler", undefined, { paths: [state] }, selected),
     });
     expect(selections).toBe(1);
+    expect(extensionSelections).toBe(1);
     expect(JSON.parse(readFileSync(state, "utf8"))).toMatchObject({ bunPath: runtime.path, backend: "scheduler" });
     // A distinct selected path also survives the state writer's default selector.
     const distinct = { ...runtime, path: join(home, "selected.exe") };

@@ -87,7 +87,9 @@ import {
   spendSchema,
   chatgptDesktopSchema,
   chatgptDesktopConfigIssue,
+  compactionAdditionalInstructionsSchema,
   compactionRoutingSchema,
+  MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS,
   reasoningRetentionSchema,
   skillsConfigSchema,
   telemetryConfigSchema,
@@ -775,8 +777,17 @@ export function telemetryConfigError(value: unknown): string | null {
 
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
   const chatgptDesktop = rawConfigRecord(value)?.chatgptDesktop;
-  if (chatgptDesktop !== undefined && !chatgptDesktopSchema.safeParse(chatgptDesktop).success) {
-    return { ok: false, error: "schema_invalid: chatgptDesktop: requires an optional boolean appServerShim and no other fields" };
+  if (chatgptDesktop !== undefined) {
+    const parsedDesktop = chatgptDesktopSchema.safeParse(chatgptDesktop);
+    if (!parsedDesktop.success) {
+      const issue = parsedDesktop.error.issues[0];
+      const field = issue?.path.join(".");
+      return { ok: false, error: redactSecretString("schema_invalid: chatgptDesktop" + (field ? "." + field : "") + ": " + (issue?.message ?? "invalid configuration")) };
+    }
+  }
+  const additionalInstructions = rawConfigRecord(value)?.compactionAdditionalInstructions;
+  if (additionalInstructions !== undefined && !compactionAdditionalInstructionsSchema.safeParse(additionalInstructions).success) {
+    return { ok: false, error: `schema_invalid: compactionAdditionalInstructions: requires a string of at most ${MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS} characters` };
   }
   const compactionRouting = rawConfigRecord(value)?.compactionRouting;
   const reasoningRetention = rawConfigRecord(value)?.reasoningRetention;

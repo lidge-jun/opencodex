@@ -4,9 +4,10 @@
  * bun scripts/generate-client-support-matrix.ts          # write every locale page
  * bun scripts/generate-client-support-matrix.ts --check  # exit 1 when a committed page is stale
  *
- * Rows come from three registries: the export roster (EXPORT_CLIENT_IDS / EXPORT_CLIENTS), the
+ * Rows come from four registries: the export roster (EXPORT_CLIENT_IDS / EXPORT_CLIENTS), the
  * managed file integrations (INTEGRATION_CLIENTS) and the native owners (the
- * NativeIntegrationClientId union, parsed from its declaration). Curated facts live in
+ * NativeIntegrationClientId union, parsed from its declaration), and the gateway clients
+ * (GATEWAY_CLIENT_IDS). Curated facts live in
  * scripts/client-support-matrix/metadata.ts and are re-checked against the code here, so a stale
  * claim fails generation instead of shipping. Rendering is pure; I/O stays in the CLI entry point.
  */
@@ -15,11 +16,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXPORT_CLIENT_IDS } from "../src/clients/client-ids";
 import { EXPORT_CLIENTS, buildClientConfigText, type ExportContext, type ExportModel } from "../src/clients/config-export";
+import { GATEWAY_CLIENT_IDS } from "../src/integrations/gateway-clients";
 import { INTEGRATION_CLIENTS } from "../src/integrations/registry";
+import { isGeminiGenerationPath } from "../src/server/gemini-native-paths";
 import { CONFIGURABLE_JSON_BODY_ROUTES } from "../src/server/inbound-body-admission";
 import type { OcxConfig } from "../src/types";
 import {
   EXPORT_CLIENT_METADATA,
+  GATEWAY_CLIENT_METADATA,
   NATIVE_CLIENT_METADATA,
   type ExportClientMetadata,
   type MatrixProtocol,
@@ -41,12 +45,15 @@ const PROTOCOL_NAMES: Record<Exclude<MatrixProtocol, "openai-compatible">, strin
   responses: "Responses",
   "chat-completions": "Chat Completions",
   "anthropic-messages": "Anthropic Messages",
+  "gemini-compatible": "Gemini-compatible (GenAI)",
 };
-/** Inbound endpoint per protocol; each must be a route the proxy admits. */
+/** Inbound endpoints by protocol; each must be a route the proxy admits. */
 const ENDPOINTS: ReadonlyArray<{ protocol: Exclude<MatrixProtocol, "openai-compatible">; route: string }> = [
   { protocol: "responses", route: "/v1/responses" },
   { protocol: "chat-completions", route: "/v1/chat/completions" },
   { protocol: "anthropic-messages", route: "/v1/messages" },
+  { protocol: "gemini-compatible", route: "/v1beta/models/{model}:generateContent" },
+  { protocol: "gemini-compatible", route: "/v1beta/models/{model}:streamGenerateContent" },
 ];
 
 // Fixture catalog for protocol checks: one routed model, one native OpenAI model and one model on a
@@ -83,6 +90,8 @@ export interface MatrixInputs {
   readRepoFile: (path: string) => string | undefined;
   exportMetadata: Readonly<Record<string, ExportClientMetadata>>;
   nativeMetadata: Readonly<Record<string, NativeClientMetadata>>;
+  gatewayIds: readonly string[];
+  gatewayMetadata: Readonly<Record<string, NativeClientMetadata>>;
   /** Text of the runtime results file; undefined when the file is missing. */
   runtimeResultsText: string | undefined;
 }
@@ -104,6 +113,8 @@ export function defaultInputs(): MatrixInputs {
     },
     exportMetadata: EXPORT_CLIENT_METADATA,
     nativeMetadata: NATIVE_CLIENT_METADATA,
+    gatewayIds: GATEWAY_CLIENT_IDS,
+    gatewayMetadata: GATEWAY_CLIENT_METADATA,
     runtimeResultsText: readRuntimeResultsText(),
   };
 }
@@ -115,6 +126,7 @@ export interface MatrixRow {
   label: string;
   native: boolean;
   configExport?: string;
+  gateway?: true;
   managed: boolean;
   protocols: ProtocolCell[];
   curated: boolean;
@@ -263,6 +275,16 @@ export function checkTestReference(owner: string, ref: TestReference, readRepoFi
   }
 }
 
+function checkCuratedClient(id: string, meta: NativeClientMetadata, inputs: MatrixInputs, problems: string[]): void {
+  for (const anchor of meta.anchors) {
+    const source = inputs.readRepoFile(anchor.file);
+    if (source === undefined || !withoutComments(source).includes(anchor.text)) {
+      problems.push(`${id}: reviewed code ${JSON.stringify(anchor.text)} is no longer in ${anchor.file}; re-review the curated protocol`);
+    }
+  }
+  if (meta.test) checkTestReference(id, meta.test, inputs.readRepoFile, problems);
+}
+
 export function collectRows(inputs: MatrixInputs = defaultInputs()): MatrixRow[] {
   const problems: string[] = [];
   const exportIds = [...inputs.exportIds];
@@ -290,20 +312,14 @@ export function collectRows(inputs: MatrixInputs = defaultInputs()): MatrixRow[]
   }
 
   for (const { route } of ENDPOINTS) {
-    if (!inputs.inboundRoutes.has(route)) problems.push(`inbound route ${route} is no longer admitted; update ENDPOINTS`);
+    if (!inputs.inboundRoutes.has(route) && !isGeminiGenerationPath(route)) problems.push(`inbound route ${route} is no longer admitted; update ENDPOINTS`);
   }
 
   const rows: MatrixRow[] = [];
   // Metadata order is the display order; the parsed union decides membership.
   for (const id of Object.keys(inputs.nativeMetadata).filter(id => nativeIds.includes(id))) {
     const meta = inputs.nativeMetadata[id]!;
-    for (const anchor of meta.anchors) {
-      const source = inputs.readRepoFile(anchor.file);
-      if (source === undefined || !withoutComments(source).includes(anchor.text)) {
-        problems.push(`${id}: reviewed code ${JSON.stringify(anchor.text)} is no longer in ${anchor.file}; re-review the curated protocol`);
-      }
-    }
-    if (meta.test) checkTestReference(id, meta.test, inputs.readRepoFile, problems);
+    checkCuratedClient(id, meta, inputs, problems);
     rows.push({ id, label: meta.label, native: true, managed: false, protocols: meta.protocols.map(protocol => ({ protocol })), curated: true, test: meta.test, notes: ["native"], guide: meta.guide });
   }
 
@@ -338,6 +354,25 @@ export function collectRows(inputs: MatrixInputs = defaultInputs()): MatrixRow[]
     rows.push({ id, label: meta.label, native: false, configExport: spec.format.toUpperCase(), managed: integration !== undefined, protocols, curated: meta.clientSelected !== undefined, test: meta.test, notes, guide: meta.guide });
   }
 
+  const documentedIds = new Set(rows.map(row => row.id));
+  for (const id of Object.keys(inputs.gatewayMetadata)) {
+    if (!inputs.gatewayIds.includes(id)) problems.push(`${id}: gateway metadata for a client that is no longer in GATEWAY_CLIENT_IDS; remove it`);
+  }
+  for (const id of inputs.gatewayIds) {
+    if (documentedIds.has(id)) {
+      problems.push(`${id}: gateway client id also appears in another client row`);
+      continue;
+    }
+    documentedIds.add(id);
+    const meta = Object.hasOwn(inputs.gatewayMetadata, id) ? inputs.gatewayMetadata[id] : undefined;
+    if (!meta) {
+      problems.push(`${id}: gateway client without metadata; add it to GATEWAY_CLIENT_METADATA`);
+      continue;
+    }
+    checkCuratedClient(id, meta, inputs, problems);
+    rows.push({ id, label: meta.label, gateway: true, native: false, managed: false, protocols: meta.protocols.map(protocol => ({ protocol })), curated: true, test: meta.test, notes: [] });
+  }
+
   const runtime = parseRuntimeResults(inputs.runtimeResultsText, new Set(rows.map(row => row.id)), RUNTIME_RESULTS_FILE);
   problems.push(...runtime.problems);
   const selected = selectRuntimeResults(runtime.results);
@@ -364,6 +399,10 @@ function protocolText(entry: ProtocolCell, strings: Strings): string {
 }
 
 /** Validated fields carry no Markdown-breaking characters, so they are rendered as written. */
+function levelText(row: MatrixRow, s: Strings): string {
+  return row.test ? `test-covered ([${s.testLink}](${REPO_BLOB}${row.test.file}))` : "implemented";
+}
+
 function runtimeCell(entry: SelectedRuntimeResult | undefined, s: Strings): string {
   if (!entry) return "—";
   const r = entry.result;
@@ -396,12 +435,21 @@ export function renderPage(rows: readonly MatrixRow[], locale: MatrixLocale): st
     `| ${c.client} | ${c.native} | ${c.configExport} | ${c.managed} | ${c.protocol} | ${c.level} | ${c.runtime} | ${c.notes} |`,
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
-  for (const row of rows) {
+  for (const row of rows.filter(row => !row.gateway)) {
     const protocol = row.protocols.map(entry => protocolText(entry, s)).join("; ") + (row.curated ? ` (${s.curated})` : "");
-    const level = row.test ? `test-covered ([${s.testLink}](${REPO_BLOB}${row.test.file}))` : "implemented";
+    const level = levelText(row, s);
     const separator = locale === "zh-cn" || locale === "zh-tw" || locale === "ja" ? "" : " ";
     const notes = row.notes.map(key => s.notes[key]).join(separator) + (row.guide ? ` [${s.guideLink}](${localePrefix(locale)}${row.guide}/)` : "");
     lines.push(`| ${cell(row.label)} | ${row.native ? s.yes : "—"} | ${row.configExport ?? "—"} | ${row.managed ? s.yes : "—"} | ${cell(protocol)} | ${level} | ${runtimeCell(row.runtime, s)} | ${cell(notes)} |`);
+  }
+  const gatewayRows = rows.filter(row => row.gateway);
+  if (gatewayRows.length > 0) {
+    lines.push("", `## ${s.gatewayHeading}`, "", s.gatewayIntro, "",
+      `| ${c.client} | ${c.protocol} | ${c.level} | ${c.runtime} | ${s.gatewaySetup} |`, "| --- | --- | --- | --- | --- |");
+    for (const row of gatewayRows) {
+      const protocol = row.protocols.map(entry => protocolText(entry, s)).join("; ") + ` (${s.curated})`;
+      lines.push(`| ${cell(row.label)} | ${cell(protocol)} | ${levelText(row, s)} | ${runtimeCell(row.runtime, s)} | \`ocx connect ${row.id}\` |`);
+    }
   }
   lines.push("", `## ${s.endpointsHeading}`, "", s.endpointsIntro, "");
   for (const { protocol, route } of ENDPOINTS) lines.push(`- \`POST ${route}\`: ${PROTOCOL_NAMES[protocol]}`);

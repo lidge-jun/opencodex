@@ -99,9 +99,11 @@ export function buildClaudeAgentDefs(
     // main-session auto-context predicate (a 372K route marked [1m] would be
     // accounted at 1M with no compaction safety net in the subagent).
     const model = withSubagentContextMarker(alias, windows, accountsAt200k(config));
-    const bare = alias.toLowerCase();
-    if (coveredModels.has(bare)) return;
-    coveredModels.add(bare);
+    // Keyed by name and route: a repeated entry is one agent, but two spellings of one combo
+    // (`combo/old` and its alias) keep the distinct agents users already reference.
+    const covered = `${name}\n${alias.toLowerCase()}`;
+    if (coveredModels.has(covered)) return;
+    coveredModels.add(covered);
     let unique = name;
     for (let i = 2; usedNames.has(unique); i++) unique = `${name}-${i}`;
     usedNames.add(unique);

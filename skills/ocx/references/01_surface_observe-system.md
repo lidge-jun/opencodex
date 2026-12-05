@@ -25,6 +25,7 @@ Drives no management route.
 | `--json` | boolean | Emit a versioned plan or result. |
 | `--tag` | string | Select latest or preview for the legacy update or plan. |
 | `--version` | string | Select an exact version for a plan or apply. |
+| `--allow-downgrade` | boolean | With --version, permit a version older than the installed one (not below 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
 | `--not-after` | string | Refuse mutation after this Unix millisecond deadline. |
 | `--desktop` | boolean | Update a Windows Desktop installation headlessly (signature-verified MSI). |
