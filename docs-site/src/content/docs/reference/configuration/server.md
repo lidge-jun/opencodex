@@ -143,7 +143,7 @@ surfaces inside the stream as before. `stallTimeoutSec` is unrelated to this win
 
 An ordinary HTTP send has a third case. When the connection dies before any response header
 arrives, the proxy cannot tell whether the model already processed the request, so it refuses
-to send it again and answers HTTP 429 with `upstream_reset_replay_refused`. The status is
+to send it again and by default answers HTTP 429 with `upstream_reset_replay_refused`. The status is
 deliberate: a 5xx here is an instruction to most clients, including Codex, to send the whole
 turn again, which is the duplicate the refusal exists to prevent. No `Retry-After` is
 attached, and the response carries `x-should-retry: false`, which the official OpenAI and
@@ -160,9 +160,9 @@ duplicate a turn.
 That terminal policy is the default. Set the top-level `replayRefusalRetryable` to `true`
 to answer the same refusal with HTTP 502 and `x-should-retry: true` instead. This is for
 clients such as Codex that retry 5xx but never 429; the upstream turn may already have run,
-so the option accepts a possible duplicate inference and billing. The default remains
-429/false, and deterministic contract errors keep their non-retryable headers regardless of
-this setting. Restart the proxy to apply.
+so the option accepts a possible duplicate inference and billing. An explicit retry veto on
+that response or a completed `upstream_response_refused` always returns 429/false. Deterministic
+contract errors keep their non-retryable headers. Restart the proxy to apply.
 
 Native ChatGPT Responses and compact HTTP requests whose serialized JSON strings are at least
 1 MiB in UTF-8 use byte-buffer uploads to avoid Bun resetting a large string upload before response

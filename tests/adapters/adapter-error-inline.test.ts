@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter as createOpenAIChatAdapterProduction } from "../../src/adapters/openai-chat";
+import { createAnthropicAdapter } from "../../src/adapters/anthropic";
 import { createGoogleAdapter as createGoogleAdapterProduction } from "../../src/adapters/google";
 import { adapterFailureFromMessage, bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
 import { adapterFailureFromEvent } from "../../src/bridge/internal";
@@ -115,6 +116,28 @@ async function collectSse(stream: ReadableStream<Uint8Array>): Promise<{ event?:
 }
 
 describe("inline error envelope in a 200 stream (F1)", () => {
+  test.each([
+    { scenario: "bare reset", code: "upstream_reset_replay_refused", retryable: undefined, expected: undefined },
+    { scenario: "explicit reset veto", code: "upstream_reset_replay_refused", retryable: false, expected: false },
+    { scenario: "refused completed response", code: "upstream_response_refused", retryable: undefined, expected: false },
+  ] as const)("both adapters preserve usage and retry evidence for $scenario", async ({ code, retryable, expected }) => {
+    const anthropic = withTestTranslatorBudget(createAnthropicAdapter({ ...provider, adapter: "anthropic" }));
+    const chat = createOpenAIChatAdapter(provider);
+    for (const [adapter, usage] of [
+      [anthropic, { input_tokens: 3, output_tokens: 2 }],
+      [chat, { prompt_tokens: 3, completion_tokens: 2 }],
+    ] as const) {
+      const body = { type: "error", error: { code, message: "connection ended" }, retryable, usage };
+      const streamed = await collect(adapter.parseStream(new Response(`data: ${JSON.stringify(body)}\n\n`)));
+      const buffered = await adapter.parseResponse!(Response.json(body));
+      for (const events of [streamed, buffered]) {
+        const error = events.find(event => event.type === "error");
+        expect(error).toMatchObject({ code, usage: { inputTokens: 3, outputTokens: 2 } });
+        expect(error?.retryable).toBe(expected);
+      }
+    }
+  });
+
   test("openai-chat yields a terminal error, not silent truncation", async () => {
     const adapter = createOpenAIChatAdapter(provider);
     const response = new Response([
