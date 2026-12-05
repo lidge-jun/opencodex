@@ -1237,6 +1237,12 @@ export async function executeComboResponses(
       ...(logCtx.conversationId ? { conversationId: logCtx.conversationId, conversationIdIsHermesFallback: logCtx.conversationIdIsHermesFallback } : {}),
       ...(logCtx.affinityLane ? { affinityLane: logCtx.affinityLane } : {}),
       ...(logCtx.surface ? { surface: logCtx.surface } : {}),
+      ...(logCtx.contextBreakdown ? { contextBreakdown: logCtx.contextBreakdown } : {}),
+      ...(typeof targetRoute.staticPolicy.model.contextWindow === "number"
+        && Number.isFinite(targetRoute.staticPolicy.model.contextWindow)
+        && targetRoute.staticPolicy.model.contextWindow > 0
+        ? { contextWindow: targetRoute.staticPolicy.model.contextWindow }
+        : {}),
     };
     // A link turn's child reads its upstream only as the client drains, as the parent would (#8601).
     bindLinkTurnChild(logCtx, childLog);
@@ -1613,6 +1619,8 @@ export async function executeComboResponses(
         activeAttempt: attempt,
         activeAttemptStartedAt: segmentStartedAt(),
         resolvedModel: childLog.resolvedModel ?? childLog.model,
+        contextBreakdown: logCtx.contextBreakdown,
+        contextWindow: childLog.contextWindow,
       });
       carryLocalFailureState(childLog, logCtx);
       options.onCodexAuthContextResolved?.(resolvedAuth);
