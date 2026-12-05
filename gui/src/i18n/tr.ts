@@ -3129,6 +3129,18 @@ export const tr: Record<TKey, string> = {
   "codexAuth.creditGranted": "Verildiği tarih {date}",
   "codexAuth.creditExpires": "Son kullanma {date} ({days}gün kaldı)",
   "codexAuth.creditNoExpiry": "Son kullanma tarihi yok",
+  "codexAuth.resetCreditChoose": "Kullanılacak krediyi seçin",
+  "codexAuth.resetCreditPickHint": "İlk sona erecek kredi seçili. Onun yerine başka birini kullanmak için seçin.",
+  "codexAuth.resetCreditServerPicks": "Hangi kredinin kullanılacağını OpenAI seçer.",
+  "codexAuth.resetCreditGone": "Seçilen kredi artık kullanılamıyor. Başka bir kredi seçin.",
+  "codexAuth.resetCreditConfirmWhich": "Kredi #{n} kullanılır",
+  "codexAuth.resetCreditDetailsFailed": "Kredi ayrıntıları yüklenemedi.",
+  "codexAuth.resetCreditNoOperationId": "Bu tarayıcı istek kimliği oluşturamıyor, bu yüzden burada kredi seçilemez.",
+  "codexAuth.resetSelectedUnsupported": "Proxy HTTP {status} ile yanıt verdi, bu yüzden seçilen kredinin kullanılıp kullanılmadığı bilinmiyor. Eski bir OpenCodex kredi seçmeyi desteklemiyor olabilir; güncelleyip aynı isteği yeniden deneyin.",
+  "codexAuth.resetCreditUnknown": "OpenCodex seçilen kredinin kullanılıp kullanılmadığını doğrulayamadı. Yeniden denemek aynı kredi için aynı isteği gönderir, bu yüzden ikinci bir kredi harcanamaz.",
+  "codexAuth.resetCreditHeldWhich": "Daha önce seçilen kredi bekleniyor",
+  "codexAuth.resetCreditRetrySame": "Aynı isteği yeniden dene",
+  "codexAuth.resetCreditConflict": "Bu hesap için başka bir sıfırlama kredisi isteği henüz sonuçlanmadı, bu yüzden hiçbir şey harcanmadı. Önce o isteği yeniden deneyin.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} Grok sıfırlama kuponu",

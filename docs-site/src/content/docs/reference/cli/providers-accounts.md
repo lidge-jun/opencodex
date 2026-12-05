@@ -696,7 +696,7 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
+reset-credits <id|main> [--consume --yes [--credit-id <credit-id>]]  Inspect or consume Codex reset credits.
 grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
@@ -1278,6 +1278,14 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 Inspect Codex reset credits for an account. Consuming a credit is destructive and requires both
 `--consume` and `--yes`.
+
+To spend one particular credit, pass its ID from the inspection output with
+`--consume --yes --credit-id <credit-id>`. Without `--credit-id`, the server chooses which credit
+to spend. `--credit-id` is valid only with a confirmed consume; an empty or malformed value is
+refused before any request is sent. A proxy too old to support choosing a credit answers with an
+error, and the CLI does not fall back to a consume that would let that proxy pick the credit.
+`--credit-id` does not replace `--operation-id <uuid>`, which still identifies retries of the same
+redemption.
 
 After a confirmed `reset`, fresh usage can recover the same account's eligible existing
 shared reset-derived cooldown. Paused accounts, accounts needing reauthentication and

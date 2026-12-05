@@ -14,6 +14,7 @@ import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBody } from "../../lib/bound
 import { cancelBodyOnAbort, signalWithTimeout } from "../../lib/abort";
 import { hasLegacyMainCodexPoolAccount, isValidCodexAccountId } from "../account-id";
 import { markManualResetCreditOperationAmbiguous, openManualResetCreditOperation, settleManualResetCreditOperation } from "../reset-credit-operation-ledger";
+import { isCodexResetCreditId } from "../reset-credit-recovery";
 import type { AdmissionLease } from "../../lib/admission";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { jsonResponse, nativeMainProfileBusyResponse, withNativeMainCredentialClaim, isNativeMainClaimUnavailable } from "./http";
@@ -95,6 +96,8 @@ async function withResetCreditAuth<T>(
 }
 
 type ResetCreditRowDto = {
+  /** Upstream opaque credit id, present only when it passes `isCodexResetCreditId`. */
+  id?: string;
   granted_at: string;
   expires_at: string | null;
   reset_type?: string;
@@ -111,6 +114,7 @@ function safeResetCreditsDto(input: unknown): { credits: ResetCreditRowDto[]; av
     const credit = raw as Record<string, unknown>;
     if (typeof credit.granted_at !== "string") return [];
     const row: ResetCreditRowDto = {
+      ...(isCodexResetCreditId(credit.id) ? { id: credit.id } : {}),
       granted_at: credit.granted_at,
       expires_at: typeof credit.expires_at === "string" ? credit.expires_at : null,
     };
@@ -339,7 +343,16 @@ export async function inspectResetCredits(config: OcxConfig, accountId: string, 
   return result.ok ? result.value : result.response;
 }
 
-export async function consumeResetCredits(config: OcxConfig, accountId: string, requestedOperationId: string | undefined): Promise<Response> {
+/**
+ * `creditId` is the caller's validated selector, forwarded as upstream `credit_id`; absent,
+ * upstream chooses the credit and the request body stays the legacy `{redeem_request_id}`.
+ */
+export async function consumeResetCredits(
+  config: OcxConfig,
+  accountId: string,
+  requestedOperationId: string | undefined,
+  creditId?: string,
+): Promise<Response> {
   const operation = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
     // The ledger keys manual operations by the *physical* ChatGPT account, which is
     // only known after the auth wrapper resolves credentials. Open here, not earlier.
@@ -349,6 +362,7 @@ export async function consumeResetCredits(config: OcxConfig, accountId: string, 
         accountId,
         chatgptAccountId: auth.chatgptAccountId,
         operationId: requestedOperationId,
+        ...(creditId === undefined ? {} : { creditId }),
       } as const;
     let idempotencyKey: string;
     if (identity) {
@@ -364,6 +378,18 @@ export async function consumeResetCredits(config: OcxConfig, accountId: string, 
         return jsonResponse({
           error: "operation_id_owned_by_another_account",
           code: "identity_mismatch",
+        }, 409);
+      }
+      // The operation id, or the unresolved operation a new id would join, belongs to a
+      // different target (another credit, or upstream's choice). Neither its recorded
+      // outcome nor its durable id may stand in for this request.
+      if (opened.kind === "target-mismatch") {
+        return jsonResponse({ error: "operation_id_bound_to_another_target", code: "target_mismatch" }, 409);
+      }
+      if (opened.kind === "target-conflict") {
+        return jsonResponse({
+          error: "reset_credit_operation_unresolved_for_another_target",
+          code: "target_conflict",
         }, 409);
       }
       if (opened.kind !== "execute") {
@@ -398,7 +424,10 @@ export async function consumeResetCredits(config: OcxConfig, accountId: string, 
               "ChatGPT-Account-Id": auth.chatgptAccountId,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ redeem_request_id: idempotencyKey }),
+            body: JSON.stringify({
+              redeem_request_id: idempotencyKey,
+              ...(creditId === undefined ? {} : { credit_id: creditId }),
+            }),
             signal: AbortSignal.timeout(10_000),
           },
         );

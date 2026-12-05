@@ -3194,6 +3194,18 @@ export const en = {
   "codexAuth.creditGranted": "Granted {date}",
   "codexAuth.creditExpires": "Expires {date} ({days}d left)",
   "codexAuth.creditNoExpiry": "No expiry",
+  "codexAuth.resetCreditChoose": "Choose a credit to use",
+  "codexAuth.resetCreditPickHint": "The credit that expires first is selected. Pick another to use it instead.",
+  "codexAuth.resetCreditServerPicks": "OpenAI chooses which credit is used.",
+  "codexAuth.resetCreditGone": "The chosen credit is no longer available. Choose another credit.",
+  "codexAuth.resetCreditConfirmWhich": "Uses credit #{n}",
+  "codexAuth.resetCreditDetailsFailed": "Credit details could not be loaded.",
+  "codexAuth.resetCreditNoOperationId": "This browser cannot generate a request ID, so a credit cannot be chosen here.",
+  "codexAuth.resetSelectedUnsupported": "The proxy answered HTTP {status}, so it is unknown whether the chosen credit was used. An older OpenCodex may not support choosing a credit; update it, then retry the same request.",
+  "codexAuth.resetCreditUnknown": "OpenCodex could not confirm whether the chosen credit was used. Retrying sends the same request for the same credit, so it cannot spend a second one.",
+  "codexAuth.resetCreditHeldWhich": "Waiting on the credit chosen earlier",
+  "codexAuth.resetCreditRetrySame": "Retry same request",
+  "codexAuth.resetCreditConflict": "Another reset-credit request for this account is still unresolved, so nothing was spent. Retry that request first.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} Grok reset coupon(s)",

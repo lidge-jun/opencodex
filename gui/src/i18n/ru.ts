@@ -3101,6 +3101,18 @@ export const ru: Record<TKey, string> = {
   "codexAuth.creditGranted": "Начислен {date}",
   "codexAuth.creditExpires": "Истекает {date} (осталось {days} дн.)",
   "codexAuth.creditNoExpiry": "Без срока действия",
+  "codexAuth.resetCreditChoose": "Выберите кредит",
+  "codexAuth.resetCreditPickHint": "Выбран кредит, который истекает первым. Выберите другой, чтобы использовать его.",
+  "codexAuth.resetCreditServerPicks": "Какой кредит использовать, решает OpenAI.",
+  "codexAuth.resetCreditGone": "Выбранный кредит больше недоступен. Выберите другой кредит.",
+  "codexAuth.resetCreditConfirmWhich": "Используется кредит №{n}",
+  "codexAuth.resetCreditDetailsFailed": "Не удалось загрузить сведения о кредитах.",
+  "codexAuth.resetCreditNoOperationId": "Этот браузер не может создать ID запроса, поэтому выбрать кредит здесь нельзя.",
+  "codexAuth.resetSelectedUnsupported": "Прокси ответил HTTP {status}, поэтому неизвестно, был ли использован выбранный кредит. Старая версия OpenCodex может не поддерживать выбор кредита; обновите её и повторите тот же запрос.",
+  "codexAuth.resetCreditUnknown": "OpenCodex не смог подтвердить, был ли использован выбранный кредит. Повтор отправляет тот же запрос для того же кредита, поэтому второй кредит не будет потрачен.",
+  "codexAuth.resetCreditHeldWhich": "Ожидается результат по ранее выбранному кредиту",
+  "codexAuth.resetCreditRetrySame": "Повторить тот же запрос",
+  "codexAuth.resetCreditConflict": "Другой запрос кредита сброса для этого аккаунта ещё не завершён, поэтому ничего не потрачено. Сначала повторите тот запрос.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "Купонов сброса Grok: {count}",
