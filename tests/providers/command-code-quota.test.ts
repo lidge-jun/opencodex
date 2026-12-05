@@ -456,6 +456,47 @@ describe("Command Code provider quota", () => {
     expect(JSON.stringify(result)).not.toContain("command-code-access");
   });
 
+  test("probes a key-auth Command Code provider registered under a custom name", async () => {
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seen.push(url);
+      const body = url.includes("/alpha/billing/credits")
+        ? { credits: { monthlyCredits: 10 }, windowLimits: { weekly: { cap: 35, used: 7 } } }
+        : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const base = commandCodeConfig();
+    const config = {
+      ...base,
+      defaultProvider: "commandcodeAPI",
+      providers: { commandcodeAPI: base.providers.commandcode },
+    } as OcxConfig;
+
+    const result = await fetchProviderQuotaReports(config, true);
+
+    expect(result.reports).toHaveLength(1);
+    expect(result.reports[0]?.provider).toBe("commandcodeAPI");
+    expect(result.reports[0]?.source).toBe("command-code:credits");
+    expect(result.reports[0]?.quota.weeklyPercent).toBe(20);
+    expect(seen.every(url => url.startsWith("https://api.commandcode.ai/alpha/"))).toBe(true);
+  });
+
+  test("does not probe quota for a custom-named provider on a noncanonical destination", async () => {
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const base = commandCodeConfig("https://commandcode.example.invalid/provider/v1");
+    const config = { ...base, providers: { commandcodeAPI: base.providers.commandcode } } as OcxConfig;
+
+    const result = await fetchProviderQuotaReports(config, true);
+
+    expect(fetchCalls).toBe(0);
+    expect(result.reports).toEqual([]);
+  });
+
   test("does not probe quota for a noncanonical Command Code destination", async () => {
     let fetchCalls = 0;
     globalThis.fetch = (async () => {

@@ -1587,7 +1587,9 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
       return bearer ? fetchKimiQuota(id, config, bearer) : null;
     };
   }
-  if (name === "commandcode" && isCanonicalCommandCodeBaseUrl(provider.baseUrl)) {
+  // The canonical-URL guard alone decides eligibility: a key-auth provider registered under any
+  // name (e.g. a second Command Code account) still probes, and a lookalike host dispatches nothing.
+  if (isCanonicalCommandCodeBaseUrl(provider.baseUrl)) {
     return async (id, config) => {
       const bearer = await resolveCommandCodeQuotaBearer(config);
       return bearer ? fetchCommandCodeQuota(id, config, bearer) : null;
