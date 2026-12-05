@@ -289,7 +289,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     const { stdin, stdout, stderr } = child;
     let modelSetterPending = false;
     let prompting = false;
-    let usage: OcxUsage | undefined;
+    let provisionalUsage: OcxUsage | undefined;
+    let promptReplyUsage: OcxUsage | undefined;
     let pendingTool: ReturnType<typeof tools.capture>;
     let pendingToolSettleScheduled = false;
     const permissionCancelledCalls = new Set<string>();
@@ -506,7 +507,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         return sendPrompt();
       }
       // prompt
-      usage = mapAcpUsage(r.usage) ?? usage;
+      promptReplyUsage = mapAcpUsage(r.usage) ?? promptReplyUsage;
+      const finalUsage = promptReplyUsage ?? provisionalUsage;
       const terminal = acpTerminal(r.stopReason, incoming.abortSignal?.aborted === true);
       if (terminal.kind === "aborted") return finish(undefined, true);
       if (terminal.kind === "error") {
@@ -517,13 +519,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         }
         return fail(terminal.code);
       }
-      if (terminal.kind === "refusal") return finish({ type: "incomplete", reason: "content_filter", retryable: false, usage });
+      if (terminal.kind === "refusal") return finish({ type: "incomplete", reason: "content_filter", retryable: false, usage: finalUsage });
       if (pendingTool) {
-        deferredPromptOutcome = { kind: "done", stopReason: terminal.stopReason, usage };
+        deferredPromptOutcome = { kind: "done", stopReason: terminal.stopReason, usage: promptReplyUsage };
         return; // The captured call settles after this batch of frames.
       }
       if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
-      finish({ type: "done", ...(usage ? { usage } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}) });
+      finish({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}) });
     }
 
     function schedulePendingToolSettle(): void {
@@ -534,7 +536,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (settled || incoming.abortSignal?.aborted) return;
         if (pendingTool) {
           if (!checkSelectedModel() || !checkSelectedThinking()) return;
-          finish({ type: "done", stopReason: "tool_use", endTurn: false, usage });
+          const toolUsage = provisionalUsage ?? promptReplyUsage;
+          finish({ type: "done", stopReason: "tool_use", endTurn: false, usage: toolUsage });
           return;
         }
         const deferred = deferredPromptOutcome;
@@ -542,7 +545,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (!deferred) return;
         if (deferred.kind === "cancelled") return fail("agy_acp_cancelled");
         if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
-        finish({ type: "done", ...(deferred.usage ? { usage: deferred.usage } : {}), ...(deferred.stopReason ? { stopReason: deferred.stopReason } : {}) });
+        const finalUsage = deferred.usage ?? provisionalUsage;
+        finish({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}), ...(deferred.stopReason ? { stopReason: deferred.stopReason } : {}) });
       });
     }
 
@@ -602,8 +606,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }
       if (!prompting) return;
       if (update.sessionUpdate === "usage_update") {
-        const nextUsage = mapAcpUsageUpdate(update, usage);
-        if (nextUsage) usage = nextUsage;
+        const nextUsage = mapAcpUsageUpdate(update, provisionalUsage);
+        if (nextUsage) provisionalUsage = nextUsage;
         emit({ type: "heartbeat" });
         return;
       }
