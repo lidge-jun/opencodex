@@ -4,7 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import Usage from "../src/pages/Usage";
-import { matchesFacetWindow } from "../src/components/v2-usage/usage-source";
+import { matchesFacetWindow, type SourceClient } from "../src/components/v2-usage/usage-source";
 import { isUsageReport } from "../src/components/v2-usage/usage-validation";
 import { configureApiTargets, installApiAuthFetch, installApiSessionFromHtml, logoutApiSession, resetApiAuthFetchForTests, SESSION_UNAVAILABLE_EVENT, usageSessionSnapshot } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
@@ -17,7 +17,10 @@ let host: HTMLElement;
 let calls: { url: string; init?: RequestInit }[];
 const originalFetch = globalThis.fetch;
 let serial = 0;
-const counts = { all: 90, codex: 30, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, aside: 5, other: 6, unknown: 12 };
+const counts: Record<SourceClient, number> = {
+  all: 90, codex: 30, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, aside: 5,
+  "openviking-vlm": 0, "openviking-planner": 0, vikingbot: 0, other: 6, unknown: 12,
+};
 function echo(url: string) {
   const query = new URL(url).searchParams;
   return { client: query.get("client"), device: query.get("device") === "key" ? { kind: "key", id: query.get("apiKeyId") } : { kind: query.get("device") } };
