@@ -12,6 +12,12 @@ const NAME_PATTERN = /^claude-[a-z0-9-]+$/;
 const MAX_LABEL_CHARS = 80;
 /** Bracket capability markers must already have been normalized away by displayModelId. */
 const FORBIDDEN_LABEL_CHARS = /[[\]]/;
+const CONTROL_LABEL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+export function isDesktop3pLabelValid(label: string): boolean {
+  return label.trim().length > 0 && label.length <= MAX_LABEL_CHARS
+    && !FORBIDDEN_LABEL_CHARS.test(label) && !CONTROL_LABEL_CHARS.test(label);
+}
 
 export function assertDesktop3pModelsValid(models: readonly Desktop3pModelEntry[]): void {
   const seen = new Set<string>();
@@ -30,6 +36,9 @@ export function assertDesktop3pModelsValid(models: readonly Desktop3pModelEntry[
     }
     if (model.labelOverride.length > MAX_LABEL_CHARS) {
       throw new Error(`Desktop 3P label exceeds ${MAX_LABEL_CHARS} chars: ${model.labelOverride}`);
+    }
+    if (!isDesktop3pLabelValid(model.labelOverride)) {
+      throw new Error(`Desktop 3P label is blank or contains control characters: ${model.labelOverride}`);
     }
   }
 }
