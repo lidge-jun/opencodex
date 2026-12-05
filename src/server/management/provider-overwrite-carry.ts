@@ -7,6 +7,7 @@ import {
 import { providerTimeoutOverrideConfigError } from "../../config/schema/leaf-validators";
 import type { OcxProviderConfig } from "../../types";
 import { providerModelDiscoveryConfigError } from "../../providers/model-discovery-config";
+import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
 
 const TIMEOUT_OVERRIDE_FIELDS = ["connectTimeoutMs", "stallTimeoutSec"] as const;
 
@@ -229,8 +230,17 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
 export function applyProviderCompatPatchFields(
   rawBody: Record<string, unknown>,
   next: OcxProviderConfig,
+  name: string,
 ): { touched: boolean } | { error: string } {
   let touched = false;
+  if (Object.hasOwn(rawBody, "codexDaybreakModel")) {
+    const value = rawBody.codexDaybreakModel;
+    if (name !== "openai") return { error: "codexDaybreakModel requires the canonical openai provider" };
+    if (value === null) delete next.codexDaybreakModel;
+    else if (isConcreteCodexDaybreakModelId(value)) next.codexDaybreakModel = value;
+    else return { error: "codexDaybreakModel must be a concrete GPT model ID or null" };
+    touched = true;
+  }
   for (const field of REASONING_LIST_FIELDS) {
     if (!Object.hasOwn(rawBody, field)) continue;
     const value = rawBody[field];

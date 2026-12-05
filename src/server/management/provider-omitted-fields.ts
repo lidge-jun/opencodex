@@ -10,6 +10,10 @@ export function preserveOmittedLiveProviderFields(
   submitted: object,
   live: OcxProviderConfig | undefined,
 ): void {
+  if (!Object.hasOwn(submitted, "codexDaybreakModel")) {
+    if (live?.codexDaybreakModel === undefined) delete candidate.codexDaybreakModel;
+    else candidate.codexDaybreakModel = live.codexDaybreakModel;
+  }
   if (!Object.hasOwn(submitted, "accountAutoPause")) {
     const livePolicy = live?.accountAutoPause;
     if (livePolicy === undefined) delete candidate.accountAutoPause;

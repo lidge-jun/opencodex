@@ -62,6 +62,12 @@ export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
     details: ["Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation."],
   },
   {
+    command: ["provider", "daybreak-models"], summary: "List concrete models confirmed for Daybreak Blue by eligible Codex login accounts.",
+    usage: "ocx provider daybreak-models [--json]",
+    routes: [{ method: "GET", path: "/api/providers/daybreak-models" }], mutates: false, json: "payload",
+    flags: [{ name: "--json", value: "boolean", summary: "Emit the confirmed model IDs as JSON." }],
+  },
+  {
     command: ["provider", "presets"], summary: "Read provider presets from the running proxy.",
     usage: "ocx provider presets [--json]", routes: [{ method: "GET", path: "/api/provider-presets" }], mutates: false, json: "payload",
     flags: [{ name: "--json", value: "boolean", summary: "Emit the preset payload." }],

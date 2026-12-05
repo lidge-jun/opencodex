@@ -92,6 +92,8 @@ the tested runtime and `not_sent`/`queued`/`unknown` receipts. Without `--host`,
 
 ### `ocx provider`
 
+Run `ocx provider daybreak-models` to list concrete models confirmed for Daybreak Blue on eligible Codex login accounts. Add `--json` to read the model IDs from the running proxy as `{"models":[...]}`.
+
 `ocx provider`, `ocx help provider`, `ocx provider help`, `ocx provider --help`, and
 `ocx provider -h` show the same provider help, with command syntax, examples, preset/custom
 guidance, and declared topic pointers. Successful help prints to standard output and exits 0.

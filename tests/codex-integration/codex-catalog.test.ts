@@ -3,7 +3,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexAccountGatedCanonicalWireModel } from "../../src/server/responses/core";
+import { isCodexDaybreakAlias } from "../../src/server/responses/core";
 import type { BundledCatalogDeps } from "../../src/codex/catalog/bundled";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/native-models";
 import { isGpt56NativeSlug } from "../../src/codex/catalog/effort";
@@ -3896,7 +3896,7 @@ describe("Codex catalog routed normalization", () => {
     } as never)).toBe(false);
 
     // Never rewritten to another model on the wire: the leaked slug IS the API id.
-    expect(codexAccountGatedCanonicalWireModel(NATIVE_GPT6_ASTRA_MODEL)).toBeUndefined();
+    expect(isCodexDaybreakAlias(NATIVE_GPT6_ASTRA_MODEL)).toBeFalse();
   });
 
   test("configured ChatGPT-forward Daybreak gets Sol native metadata without API-key crossover", async () => {

@@ -378,8 +378,8 @@ describe("upstream refusal as per-account model denial evidence", () => {
 /**
  * The detector that decides whether a 400 IS that refusal.
  *
- * It gained the wire model because `applyCodexAccountGatedWireNormalization` rewrites Daybreak
- * to `gpt-5.6-sol` before dispatch, so upstream names Sol while `route.modelId` is still
+ * It gained the wire model because `prepareCodexDaybreakWire` resolves Daybreak to the
+ * credential's confirmed model before dispatch, so upstream may name Sol while `route.modelId` is still
  * Daybreak. Comparing against the route model alone made the match fail for the only model that
  * is still account-gated, which disabled both its alternate-account retry and the eight-rung
  * same-account ladder that exists specifically for it.

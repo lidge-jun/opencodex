@@ -21,6 +21,7 @@ import { planAnthropicServerTools } from "../../src/adapters/anthropic/advisor-t
 import { videoWireFor } from "../../src/images/video-wire";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 import { loadConfig, saveConfig } from "../../src/config";
+import * as modelEntitlements from "../../src/codex/model-entitlements";
 import * as destinationPolicy from "../../src/lib/destination-policy";
 import { parseRequest } from "../../src/responses/parser";
 import { clearReasoningReplayCacheForTests } from "../../src/responses/reasoning-replay-cache";
@@ -534,6 +535,34 @@ describe("PATCH and POST validate the settings they name", () => {
       });
       expect(good.status).toBe(200);
       expect(loadConfig().providers.relay?.unsupportedHostedToolsWithClientTools).toEqual(["web_search_preview"]);
+    });
+  });
+
+  test("Daybreak model selection persists on Codex login and clears to automatic", async () => {
+    const login = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "direct" } as const;
+    await withServer({ openai: login, relay: { adapter: "openai-responses", baseUrl: BASE_URL } }, async url => {
+      const path = "/api/providers?name=openai";
+      const update = (model: unknown) => send(url, path, "PATCH", { codexDaybreakModel: model });
+      expect((await update("gpt-6-sol")).status).toBe(200);
+      const refresh = spyOn(modelEntitlements, "ensureCodexEntitlementFreshness").mockResolvedValue(undefined);
+      try {
+        const rows = await (await fetch(new URL("/api/providers", url))).json() as Array<Record<string, unknown>>;
+        expect(rows.find(row => row.name === "openai")).toMatchObject({ codexDaybreakModel: "gpt-6-sol", supportsCodexDaybreakModelSelection: true });
+        expect(rows.find(row => row.name === "relay")).not.toHaveProperty("supportsCodexDaybreakModelSelection");
+        expect(refresh).not.toHaveBeenCalled();
+        const choices = await fetch(new URL("/api/providers/daybreak-models", url));
+        expect(choices.status).toBe(200);
+        expect(await choices.json()).toEqual({ models: [] });
+        expect(refresh.mock.calls.map(([config]) => config.codexAccounts)).toEqual([[]]);
+      } finally {
+        refresh.mockRestore();
+      }
+      expect((await send(url, "/api/providers", "POST", { name: "openai", provider: login })).status).toBe(200);
+      for (const invalid of ["gpt-daybreak-blue-latest", "other/gpt-6-sol", "", 6]) expect((await update(invalid)).status).toBe(400);
+      expect((await send(url, "/api/providers?name=relay", "PATCH", { codexDaybreakModel: "gpt-6-sol" })).status).toBe(400);
+      expect(loadConfig().providers.openai?.codexDaybreakModel).toBe("gpt-6-sol");
+      expect((await update(null)).status).toBe(200);
+      expect(loadConfig().providers.openai?.codexDaybreakModel).toBeUndefined();
     });
   });
 

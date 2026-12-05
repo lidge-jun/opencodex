@@ -119,6 +119,7 @@ ocx models provider openrouter on
 | `vercelGatewayRouting?` | `VercelGatewayRouting` | 預設 Vercel AI Gateway `order`、`only` 與 `sort`（`"cost"` \| `"ttft"` \| `"tps"`）偏好；僅對規範 Vercel AI Gateway 搭配 `openai-chat` 有效。 |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` | 認證模式（預設 `key`）。OAuth／訂閱憑證儲存在 `config.json` 之外；`local` 僅限其 registry 項目允許的供應商。 |
 | `codexAccountMode?` | `"pool" \| "direct"` | 僅規範 `openai`；預設為池。Direct 繞過池狀態。 |
+| `codexDaybreakModel?` | `string` | 僅可在內建的 Codex 登入供應商上設定 `providers.openai.codexDaybreakModel`。API 會拒絕為其他供應商儲存此欄位。載入設定檔時，OpenCodex 會忽略其他供應商下的此欄位並顯示警告。 Codex 登入時供 Daybreak Blue 使用的具體模型。省略時會選擇目前帳號確認支援 Blue 的最新模型。指定的模型無法使用時，請求會在生成前停止。 手動編輯檔案時，格式錯誤的模型 ID 會觸發警告並改用自動選擇。介面和 API 會拒絕儲存無效值。 代理會要求 `access_programs.cyber=daybreak_blue`。 |
 | `refreshPolicy?` | `"proactive" \| "lazy-only" \| "disabled"` | 覆寫此 OAuth 供應商的 Token Guardian 政策。 |
 | `reasoningEfforts?` | `string[]` | 供應商範圍的 Codex reasoning 標籤，用於廣告與發送。 |
 | `modelReasoningEfforts?` | `Record<string, string[]>` | Per-model 標籤。空清單隱藏 effort 控制。 |

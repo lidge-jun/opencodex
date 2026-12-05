@@ -13,7 +13,8 @@ import { RequestPacingQueueOverloadError } from "../../src/providers/request-pac
 import { fetchWithTransientRetry, isNonReplayableResponse, markResponseNonReplayable } from "../../src/lib/upstream-retry";
 import { shouldRetryCodexPoolAccountQuota } from "../../src/server/responses/core-codex-account";
 import type { OcxConfig } from "../../src/types";
-import { beginRequestAttempt, noteAttemptSend, type RequestLogContext } from "../../src/server/request-log";
+import { addFinalRequestLog, applyResponseLogMetadata, beginRequestAttempt, noteAttemptSend, type RequestLogContext } from "../../src/server/request-log";
+import { readUsageEntries } from "../../src/usage/log";
 import type { RouteDecisionTraceV1 } from "../../src/routing/trace";
 import { clearFallbackEventsForTests, recentFallbackEvents } from "../../src/routing/fallback-policy";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
@@ -477,6 +478,42 @@ describe("policy candidate fallback", () => {
     ]);
     expect(snapshots[1]).toBe(snapshots[0]);
   });
+  test.each(["standard", "undeclared", "skipped"] as const)("Daybreak evidence follows the retained policy response (%s)", async fallback => {
+    const trace = policyTrace();
+    trace.candidates[2]!.eligible = false;
+    const log: RequestLogContext = { model: "model-a", provider: "provider-a" };
+    const original = Response.json({ error: { message: "retry next candidate" } }, { status: 503 });
+    let calls = 0;
+    const response = await handleResponsesWithPolicyFallback(request(), fixtureConfig(), log, {}, {
+      runCore: async (req, _config, context, options) => {
+        options.onRequestBodyParsed?.(await req.json());
+        context.routeDecision = trace;
+        if (++calls === 1) {
+          context.daybreakProgramOutcome = "unconfirmed";
+          return original;
+        }
+        if (fallback === "skipped") return policyCandidateRefusalResponse(new PolicyCandidateUnavailableError())!;
+        context.provider = "provider-b";
+        context.model = "model-b";
+        const payload = { object: "response", status: "completed", ...(fallback === "standard" ? { access_programs: { cyber: "standard" } } : {}) };
+        applyResponseLogMetadata(context, payload);
+        return Response.json(payload);
+      },
+    });
+    expect(calls).toBe(2);
+    expect(response.status).toBe(fallback === "skipped" ? 503 : 200);
+    const requestId = `daybreak-fallback-${fallback}`;
+    addFinalRequestLog(requestId, Date.now(), log, response.status);
+    const row = readUsageEntries().find(entry => entry.requestId === requestId);
+    if (fallback === "skipped") {
+      expect(response).toBe(original);
+      expect(row).toMatchObject({ provider: "provider-a", daybreakProgramOutcome: "unconfirmed" });
+    } else {
+      expect(row).toMatchObject({ provider: "provider-b", model: "model-b" });
+      expect(row).not.toHaveProperty("daybreakProgramOutcome");
+    }
+  });
+
   test("a policy hop does not persist the previous candidate's cache-affinity outcome", async () => {
     const log: RequestLogContext = { model: "", provider: "" };
     let calls = 0;
