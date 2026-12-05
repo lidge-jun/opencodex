@@ -810,7 +810,8 @@ already read.
 | --- | --- | --- |
 | `GET /api/providers` | List redacted provider configuration and discovery state | — |
 | `POST /api/providers` | Add or replace one validated provider and optionally make it default | 400 invalid/dangerous destination or config; 409 namespace collision |
-| `PATCH /api/providers?name=...` | Update allowed provider fields (including a merged `headers` block), enabled/default state, or OpenAI account mode | 400 invalid field or transition; 404 unknown provider |
+| `PATCH /api/providers?name=...` | Update allowed provider fields (including a merged `headers` block and merged `modelOpenRouterRouting` entries), enabled/default state, or OpenAI account mode | 400 invalid field or transition; 404 unknown provider |
+| `GET /api/providers/openrouter-endpoints?name=...&model=...` | List the OpenRouter endpoints that serve one model (tag, provider, quantization, input/cache-read/output USD per million tokens, context, uptime) for a canonical OpenRouter provider. Read-only; sends no credential | 400 `not_openrouter` or `invalid_model`; 404 unknown provider or `model_not_found`; 502/504 upstream failure |
 | `DELETE /api/providers?name=...` | Delete a provider, reassigning the default when possible | 404 unknown provider; 409 `last_provider`; 409 `provider_has_dependent_combos` |
 | `POST /api/providers/test?name=...` | Perform a bounded live provider connectivity/model-discovery probe | 404 unknown provider; failures are normally returned as `ok: false` evidence |
 | `GET /api/provider-quotas` | Read provider quota reports; `refresh=1` forces refresh | — |
@@ -826,6 +827,16 @@ accepts only a boolean or `null` to clear this setting; omission preserves it. A
 also preserves an omitted setting, including the latest stored `false`; an explicit submitted
 boolean wins. See [Context windows on custom providers](/reference/configuration/providers/#context-windows-on-custom-providers)
 for its default-off, custom-provider-only behavior.
+
+Provider PATCH also accepts `openRouterRouting` (an object, or `null` to clear it) and
+`modelOpenRouterRouting`, which merges per model: an entry replaces that model's rule, a `null`
+entry removes it, and `null` for the whole map removes every model rule. The merged row must still be
+a canonical OpenRouter provider on `openai-chat`, so a PATCH that adds routing to a row saved with
+`openai-responses` sends `"adapter": "openai-chat"` in the same body. Endpoint tags such as
+`sail-research/fp4` or `deepinfra/fp8/flex` select one endpoint of a provider;
+`GET /api/providers/openrouter-endpoints` lists them for one model with their per-million prices. See
+[OpenRouter provider routing](/reference/configuration/providers/#openrouter-provider-routing) for
+the preference shape.
 
 When Antigravity's quota-summary endpoint has no usable response, quota reports may also include
 per-model Cloud Code Assist usage windows when the model-discovery response provides them. These

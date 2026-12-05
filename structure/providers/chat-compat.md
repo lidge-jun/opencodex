@@ -301,6 +301,18 @@ lookalike hosts, and custom proxy paths fail validation. A model override replac
 merges the provider-wide default, keeping precedence deterministic. With no preference configured,
 the request body is byte-for-byte unchanged in this area and OpenRouter retains its default routing.
 
+Operators edit both fields from the dashboard Settings panel or `PATCH /api/providers`, which merges
+`modelOpenRouterRouting` per model and treats `null` as removal; the merged row still passes the
+destination and adapter validation above, so a legacy `openai-responses` row must move to `openai-chat`
+in the same PATCH. The canonical check and the preference type live in the dependency-free
+`src/providers/openrouter-routing-contract.ts`, which the dashboard bundle imports directly;
+`openrouter-routing.ts` re-exports the check for existing callers.
+The dashboard panel (`gui/src/components/provider-workspace/OpenRouterRoutingPanel.tsx`) lists one
+model's endpoints through `GET /api/providers/openrouter-endpoints`, which fetches OpenRouter's public
+`/models/{id}/endpoints` without a credential, and saves one rule per PATCH outside the settings draft.
+The dashboard must not import `src/types/provider.ts`: its inline adapter type imports pull the server
+tree into the GUI type check, which is why the preference type lives in the contract module.
+
 ## Serialized tool-call content
 
 Some Chat gateways expose one model-produced call twice: as a complete
