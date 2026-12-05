@@ -372,6 +372,25 @@ describe("redactSecretString", () => {
     }
   });
 
+  test("keenableApiKey is masked as an object key (including nested) and in string framings", () => {
+    const canary = "keen-canary-1234567890";
+    expect(redactSecrets({ keenableApiKey: canary })).toEqual({ keenableApiKey: REDACTED_SECRET });
+    const nested = redactSecrets({ webSearchSidecar: { backend: "keenable", keenableApiKey: canary } }) as {
+      webSearchSidecar: { backend: string; keenableApiKey: string };
+    };
+    expect(nested.webSearchSidecar.keenableApiKey).toBe(REDACTED_SECRET);
+    expect(nested.webSearchSidecar.backend).toBe("keenable");
+    for (const input of [
+      `{"keenableApiKey":"${canary}"}`,
+      `keenableApiKey: ${canary}`,
+      `keenableApiKey=${canary}&model=x`,
+    ]) {
+      const redacted = redactSecretString(input);
+      expect(redacted).toContain(REDACTED_SECRET);
+      expect(redacted).not.toContain(canary);
+    }
+  });
+
   test("XML credentials are covered by tag name, identifying attribute, and attribute value", () => {
     // A qualifying tag keeps only its NAME and masks to end of line. Using the
     // closing tag as the stopping point was the same early-termination mistake

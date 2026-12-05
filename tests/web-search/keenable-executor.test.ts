@@ -8,6 +8,7 @@ import {
 import { resolveSidecarBackend } from "../../src/web-search/sidecar-providers";
 import { WEB_SEARCH_BACKENDS } from "../../src/web-search/backends";
 import { planWebSearch } from "../../src/web-search/index";
+import { MAX_SIDECAR_RESPONSE_BYTES } from "../../src/web-search/parse";
 import type { OcxConfig } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
@@ -70,6 +71,18 @@ describe("keenable web-search backend", () => {
     expect(outcome.error).toContain("HTTP 401");
     expect(outcome.error).not.toContain(secret);
     expect(outcome.error).toContain("[redacted-keenable-key]");
+  });
+
+  it("returns empty results plus an error when the body exceeds the read cap", async () => {
+    globalThis.fetch = (async () => new Response("x".repeat(MAX_SIDECAR_RESPONSE_BYTES + 1024), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as typeof fetch;
+
+    const outcome = await runKeenableWebSearch("oversized", undefined, defaultSettings);
+    expect(outcome.sources).toEqual([]);
+    expect(outcome.text).toBe("");
+    expect(outcome.error).toContain("exceeded byte bound");
   });
 
   it("handles malformed or empty payloads", () => {

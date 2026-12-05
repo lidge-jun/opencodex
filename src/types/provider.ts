@@ -148,6 +148,7 @@ export const PROVIDER_WEB_SEARCH_BRIDGE_BACKENDS = [
   "xai",
   "gemini",
   "exa",
+  "keenable",
 ] as const;
 
 export type ProviderWebSearchBridgeBackend = typeof PROVIDER_WEB_SEARCH_BRIDGE_BACKENDS[number];

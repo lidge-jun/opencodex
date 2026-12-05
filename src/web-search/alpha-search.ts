@@ -366,7 +366,7 @@ export async function handleAlphaSearchSidecarFallback(
     admission,
     typeof requestedModel === "string" && requestedModel.trim() ? requestedModel : undefined,
     {
-      providerName: resolved.backend === "exa" ? resolved.backend : resolved.providerName,
+      providerName: resolved.backend === "exa" || resolved.backend === "keenable" ? resolved.backend : resolved.providerName,
       modelId: settings.model,
     },
   );
