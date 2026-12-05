@@ -15,6 +15,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { createUpdatePlanToken } from "../src/update/orchestrated-token.mjs";',
     // The orchestration driver starts an independently admitted update child.
     'import { applyNodeOrchestratedUpdate } from "../src/update/orchestrated-node-driver.mjs";',
+    'import { orchestratedUpdateStderrLine } from "../src/update/orchestrated-stderr.mjs";',
     // Package supervisor spawn is guarded by package authorization.
     'import { runPosixInstallerSync } from "../src/update/posix-install-supervisor.mjs";',
     "import { guardedRun, guardedSpawn, guardedSpawnSync, guardedExit, probeProcessAlive, relayOwnSignal } from \"../src/update/mutation-guard.mjs\";",
@@ -395,6 +396,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from \"node:path\";",
     "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";"
   ],
+  "src/update/orchestrated-stderr.mjs": [],
   "src/update/tray-update-plan.mjs": [],
   "src/update/update-failure-guidance.mjs": [
     "import { pnpmGlobalCommandArgs } from \"./pnpm-global-install.mjs\";"
