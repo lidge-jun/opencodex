@@ -9,6 +9,7 @@ if (process.env.AGY_FAKE_ARGS_FILE) appendFileSync(process.env.AGY_FAKE_ARGS_FIL
 if (args[0] === "--version") {
   const file = process.env.AGY_FAKE_VERSION_FILE;
   const version = file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { stdout: "1.5.3\n", exitCode: 0 };
+  if (version.stderr) process.stderr.write(version.stderr);
   process.stdout.write(version.stdout);
   process.exit(version.exitCode);
 }
