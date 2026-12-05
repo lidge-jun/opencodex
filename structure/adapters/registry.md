@@ -129,6 +129,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   If directory removal fails after reaping, cleanup reports a fixed error and keeps its ACL bookkeeping.
   A completed Windows version probe can supply its version when the exited leader prevents taskkill from confirming
   cleanup. A POSIX probe requires group cleanup confirmation before supplying a version.
+  `mapAcpUsage` and `mapAcpUsageUpdate` in `src/adapters/agy-acp/acp.ts` map ACP prompt usage (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and mid-turn `usage_update` snapshots (`used`/`usage`) onto `OcxUsage`, so tool-use turns keep mid-turn context counts and final prompt replies supersede provisional updates.
   The terminal event is published after cleanup settles. Coverage:
   `tests/adapters/agy-acp-adapter.test.ts`, `tests/adapters/agy-acp-protocol.test.ts`,
   `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,

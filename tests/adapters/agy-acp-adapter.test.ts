@@ -649,6 +649,93 @@ describe("agy acp turn", () => {
     expect(output === "[REDACTED]\nAuthorization: Bearer [REDACTED]\nfinished.").toBe(true);
   });
 
+  test("preserves cached/thought usage from prompt replies and mid-turn usage_update on captured tool calls", async () => {
+    const endTurn = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "usage_update", used: 10_000, size: 1_000_000 });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
+      api.reply(frame.id, {
+        stopReason: "end_turn",
+        usage: { inputTokens: 10_000, outputTokens: 240, cachedReadTokens: 7_500, cachedWriteTokens: 200, thoughtTokens: 90 },
+      });
+      return true;
+    }));
+    expect(terminal(endTurn)).toEqual([{
+      type: "done",
+      usage: {
+        inputTokens: 10_000,
+        outputTokens: 240,
+        cachedInputTokens: 7_500,
+        cacheReadInputTokens: 7_500,
+        cacheCreationInputTokens: 200,
+        reasoningOutputTokens: 90,
+      },
+    }]);
+
+    const toolReq = parsed();
+    toolReq.context.tools = [{ name: "read_fixture", description: "Read fixture", parameters: { type: "object", properties: {} } }];
+    const toolTurn = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "usage_update", used: 14_200, size: 1_000_000 });
+      api.notify({
+        sessionUpdate: "tool_call",
+        toolCallId: "local-usage-1",
+        name: "mcp_opencodex_read_fixture",
+        rawInput: {},
+      });
+      return true;
+    }), { parsed: toolReq, deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(toolTurn)).toEqual([expect.objectContaining({
+      type: "done",
+      stopReason: "tool_use",
+      usage: { inputTokens: 14_200, outputTokens: 0, contextTotalTokens: 14_200 },
+    })]);
+  });
+
+  test("same-batch usage_update, captured tool call, and prompt reply preserve mid-turn usage on tool_use and reply usage on deferred completion", async () => {
+    const makeToolReq = () => {
+      const req = parsed();
+      req.context.tools = [{ name: "read_fixture", description: "Read fixture", parameters: { type: "object", properties: {} } }];
+      return req;
+    };
+    const toolCall = {
+      sessionUpdate: "tool_call",
+      toolCallId: "local-batch-usage-1",
+      name: "mcp_opencodex_read_fixture",
+      rawInput: {},
+    };
+
+    const settledTool = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.batch([
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 14_200, size: 1_000_000 } } },
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: toolCall } },
+        { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn", usage: { inputTokens: 14_000, outputTokens: 200 } } },
+      ]);
+      return true;
+    }), { parsed: makeToolReq(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(settledTool)).toEqual([expect.objectContaining({
+      type: "done",
+      stopReason: "tool_use",
+      usage: { inputTokens: 14_200, outputTokens: 0, contextTotalTokens: 14_200 },
+    })]);
+
+    const deferredReply = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.batch([
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 14_200, size: 1_000_000 } } },
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: toolCall } },
+        { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn", usage: { inputTokens: 14_000, outputTokens: 200 } } },
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: toolCall.toolCallId, status: "failed" } } },
+      ]);
+      return true;
+    }), { parsed: makeToolReq(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(deferredReply)).toEqual([{
+      type: "done",
+      usage: { inputTokens: 14_000, outputTokens: 200 },
+    }]);
+  });
+
   test.each(["embedded", "standalone"])("redaction retains lexical context at the drain boundary (%s)", async mode => {
     const prefix = "x".repeat(511) + (mode === "embedded" ? "_" : " ");
     const key = "sk-" + "m".repeat(20);
