@@ -1,3 +1,4 @@
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { loadConfig } from "../config";
 import { resolveServiceListenPort } from "./definition";
 import { proxyIdentityAt } from "../server/proxy-liveness";
@@ -162,6 +163,60 @@ const SERVICE_OPERATION_NOUN = {
   restarted: "restart",
 } as const;
 
+const REFUSAL_SCAN_BYTES = 256 * 1024;
+const STARTUP_REFUSAL = /Proxy ownership is unverified; startup refused\..*$/;
+
+/** Where the service log ended before a service operation; `file` is null when it did not exist. */
+export interface ServiceLogMark {
+  path: string;
+  file: { dev: number; ino: number; size: number } | null;
+}
+
+/** Take this before asking the manager to act, so a refusal from its first start is after the mark. */
+export function markServiceLog(path: string = serviceLogPath()): ServiceLogMark {
+  try {
+    const info = statSync(path);
+    return { path, file: { dev: info.dev, ino: info.ino, size: info.size } };
+  } catch {
+    return { path, file: null };
+  }
+}
+
+/**
+ * The latest startup ownership refusal the service wrote to its log after `mark` (#9230). Only bytes
+ * written after the mark are read: past its offset in the same file, or from the start of a file that
+ * replaced it, appeared after it, or was truncated below it (rotation keeps the inode and truncates).
+ * Anything logged before the operation is never reported. At most the last 256 KiB are scanned.
+ */
+export function startupRefusalLoggedSince(mark: ServiceLogMark): string | undefined {
+  let fd: number | undefined;
+  try {
+    // One descriptor for both the identity and the bytes, so a replacement cannot fall in between.
+    // A rotation that truncates and then regrows past the mark within one wait would hide a refusal;
+    // rotation needs more than 20 MiB (SERVICE_LOG_MAX_BYTES), which no wait writes.
+    fd = openSync(mark.path, "r");
+    const info = fstatSync(fd);
+    const sameFile = mark.file !== null && info.dev === mark.file.dev && info.ino === mark.file.ino
+      && info.size >= mark.file.size;
+    const from = Math.max(sameFile ? mark.file!.size : 0, info.size - REFUSAL_SCAN_BYTES);
+    const size = info.size;
+    if (size <= from) return undefined;
+    const buffer = Buffer.alloc(size - from);
+    const read = readSync(fd, buffer, 0, buffer.length, from);
+    const lines = buffer.subarray(0, read).toString("utf8").split(/\r?\n/);
+    for (let index = lines.length - 1; index >= 0; index--) {
+      const refusal = STARTUP_REFUSAL.exec(lines[index]!)?.[0];
+      // Bounded, but long enough to keep both record paths and the reason: a path can be 4 KiB.
+      if (refusal) return refusal.slice(0, 16 * 1024);
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* best-effort */ }
+  }
+}
+
 /**
  * Print the outcome of `install` / `start` / `repair` in terms of what the user cares
  * about — is it serving? — instead of whether the manager accepted the registration.
@@ -180,10 +235,13 @@ const SERVICE_OPERATION_NOUN = {
  */
 export async function reportServiceServing(
   verb: "installed" | "started" | "repaired" | "restarted",
-  deps: Parameters<typeof confirmServiceServing>[0] = {},
+  deps: Parameters<typeof confirmServiceServing>[0] & { logMark?: ServiceLogMark } = {},
   precedingFailure?: unknown,
 ): Promise<void> {
   const healthBudgetMs = deps.timeoutMs ?? serviceInstallHealthMs();
+  // Callers mark the log before the manager acts; marking here is the late fallback.
+  const logMark = deps.logMark ?? markServiceLog();
+  const logPath = logMark.path;
   // Timed here rather than reported from the budget. confirmServiceServing knocks once
   // more after a grace sleep whenever it waited at all, so the real wait is the budget
   // plus that grace — and printing the budget states a number the run did not spend.
@@ -201,6 +259,8 @@ export async function reportServiceServing(
   const operation = SERVICE_OPERATION_NOUN[verb];
   const replacing = replacedPid(deps.replacing);
   const staleRuntimePid = serving.ok ? undefined : serving.staleRuntimePid;
+  const refusal = serving.ok ? undefined : startupRefusalLoggedSince(logMark);
+  const refusalLine = refusal === undefined ? "" : `   Startup refused: ${refusal}\n`;
   if (failureDetail !== null) {
     // Serving or not, the operation did not complete, so neither branch may print a
     // checkmark. What differs is whether anything is answering, which is the fact the
@@ -234,7 +294,8 @@ export async function reportServiceServing(
           + `   Log:       ${serviceLogPath()}`
         : `❌ Service ${operation} failed: ${failureDetail}\n`
           + `   No proxy answered on port ${serving.port} after ${Math.round(waitedMs / 1000)}s either.\n`
-          + `   Log:       ${serviceLogPath()}\n`
+          + refusalLine
+          + `   Log:       ${logPath}\n`
           + `   Meanwhile: ocx start   (serves in the foreground)`,
     );
     process.exitCode = 1;
@@ -256,8 +317,10 @@ export async function reportServiceServing(
   console.error(
     `⚠️  Service ${verb}, but no proxy answered on port ${serving.port} after `
     + `${Math.round(waitedMs / 1000)}s.\n`
-    + `   The manager registered the job; that is not the same as serving.\n`
-    + `   Log:       ${serviceLogPath()}\n`
+    + (refusal === undefined
+      ? `   The manager registered the job; that is not the same as serving.\n`
+      : refusalLine)
+    + `   Log:       ${logPath}\n`
     + `   Meanwhile: ocx start   (serves in the foreground)`,
   );
   process.exitCode = 1;

@@ -137,6 +137,7 @@ import {
   type RequestLogContext,
 } from "./request-log";
 import { recordKeyAttemptFailure } from "./request-log-key-failure";
+import { recordObservedServedModel } from "../usage/log";
 import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
@@ -276,7 +277,11 @@ function observeNativeMessagesChunks(
 const MODEL_ECHO_SCAN_BYTES = 64 * 1024;
 
 /** The `message_start` frame with `message.model` set to `model`, or undefined for any other frame. */
-function messageStartWithModel(frame: string, model: string): { text: string; canonicalError: boolean } | undefined {
+function messageStartWithModel(
+  frame: string,
+  model: string,
+  observeUpstreamModel?: (upstreamModel: unknown) => void,
+): { text: string; canonicalError: boolean } | undefined {
   const lines = frame.split(/\r\n|\r|\n/);
   const data = lines
     .map(line => sseFieldValue(line, "data"))
@@ -286,6 +291,8 @@ function messageStartWithModel(frame: string, model: string): { text: string; ca
   let parsed: unknown;
   try { parsed = JSON.parse(data); } catch { return undefined; }
   if (!isRec(parsed) || parsed.type !== "message_start" || !isRec(parsed.message)) return undefined;
+  // The upstream's own model is read before the client's selector overwrites it.
+  observeUpstreamModel?.(parsed.message.model);
   parsed.message.model = model;
   const replacement = `data: ${JSON.stringify(parsed)}`;
   // Keep the original canonical framing for error-tagged starts. The final filter
@@ -311,7 +318,12 @@ function messageStartWithModel(frame: string, model: string): { text: string; ca
  * (`responsesSseToAnthropicSse` is given the requested model). Works on bytes: frames before and
  * including `message_start` are split on the blank line, and everything after is relayed as is.
  */
-export function echoRequestedModel(body: ReadableStream<Uint8Array>, model: string, frames: MessagesSseFrameContext): ReadableStream<Uint8Array> {
+export function echoRequestedModel(
+  body: ReadableStream<Uint8Array>,
+  model: string,
+  frames: MessagesSseFrameContext,
+  observeUpstreamModel?: (upstreamModel: unknown) => void,
+): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -389,7 +401,7 @@ export function echoRequestedModel(body: ReadableStream<Uint8Array>, model: stri
           start = end;
           index = end;
           const decoded = decoder.decode(frame);
-          const rewritten = messageStartWithModel(decoded, model);
+          const rewritten = messageStartWithModel(decoded, model, observeUpstreamModel);
           // A bare CR completes the frame now. A later LF belongs to that same delimiter.
           if (endsOnCr) {
             if (end - carried === value.byteLength) {
@@ -1144,7 +1156,8 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       ? restoreOAuthToolNamesInSse(observed, activeRequest.oauthToolNames, translatorBudget)
       : observed;
     const frames = new MessagesSseFrameContext();
-    const echoed = echoRequestedModel(renamed, options.echoModel ?? requestedModel, frames);
+    const echoed = echoRequestedModel(renamed, options.echoModel ?? requestedModel, frames,
+      upstreamModel => recordObservedServedModel(logCtx, upstreamModel));
     let toolRefusal: string | undefined;
     const source = clientDeclaredEmptyToolCatalog
       ? guardNativeMessagesEmptyToolCatalog(echoed, translatorBudget, message => {
@@ -1320,6 +1333,8 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     }
     throw error;
   }
+  // Record the upstream's own model before the client's selector replaces it below.
+  recordObservedServedModel(logCtx, message.model);
   // The client's selector, not the wire id, as the translated lane answers.
   message.model = options.echoModel ?? requestedModel;
   const serialized = JSON.stringify(message);

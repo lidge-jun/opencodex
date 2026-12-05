@@ -9,8 +9,12 @@ these clients are configured through Google's gateway settings, not through a pr
 
 | Id | What it is | Where the gateway setting lives |
 | --- | --- | --- |
-| `antigravity` | The desktop app (2.15 and newer) | the `gateway` block and `models.defaultModelId` in `~/.antigravity/settings.json` |
+| `antigravity` | The desktop app (2.15 and newer) | the `gateway` block and `models.defaultModelId` in `~/.gemini/config/config.json` for 2.30+ and `~/.antigravity/settings.json` for 2.15–2.29 |
 | `agy` | The command-line client (1.2.15 and newer) | a marked shell function in the bash, zsh and PowerShell profiles, exporting `AGY_LLM_GATEWAY_*` for `agy` only |
+
+Each desktop version reads only its own settings file, and app upgrades leave gateway configuration
+at its existing path. The connector in `src/integrations/gateway-clients/antigravity.ts` writes both
+paths for fresh installs, upgrades and downgrades without detecting the app version.
 
 The `agy` connector edits shell profiles. On Windows it uses existing PowerShell 7 and Windows
 PowerShell profiles, or creates the PowerShell 7 profile if neither exists. It also uses an existing
@@ -35,10 +39,19 @@ and the applied or pending SHA-256 in `<config dir>/gateway-clients/<id>.json`. 
 owner-only permissions, including a protected ACL on Windows. Client files use ordinary atomic
 replacement with inherited ACLs on Windows and retain their existing mode on POSIX.
 
-The named restore destination must match the Antigravity settings path or a fixed agy profile
-candidate under the user's home. Connectors explicitly resolve client symlinks and read regular files
-up to 4 MiB. The named file's parent must resolve to its expected directory. The resolved file must
-match the exact settings path or a fixed agy path for the same shell family under the canonical home.
+The Antigravity stash uses `version` 1 with a `files` array of per-file records. The connector also
+accepts the older flat version-1 record for `~/.antigravity/settings.json`. Reconnect adds the modern file's record while
+preserving the original legacy restore data. Connect preflights both settings files before writing
+either one. Disconnect preflights and restores only recorded files, restoring each independently
+and retiring each completed record. Partial write or restore failures keep the recovery data needed
+for a retry.
+
+The named restore destination must match one of the two Antigravity settings paths or a fixed agy
+profile candidate under the user's home. Connectors explicitly resolve client symlinks and read
+regular files up to 4 MiB. Each Antigravity settings file must resolve to its own exact path under
+the canonical home, and its parent must resolve to the corresponding `.gemini/config` or
+`.antigravity` directory. An agy file must resolve to a fixed profile path for the same shell family
+under the canonical home, and its parent must resolve to its expected directory.
 Multiple agy profiles resolving to one file are updated once. The check runs before staging and again
 before replacement or removal. New restore records also pin the resolved destination. If the file or its
 resolved destination changes before replacement, the write is refused. Connect and disconnect use the
@@ -85,12 +98,23 @@ and preserves unknown entries inside it.
 
 ## Which setting wins
 
+Status lists `~/.gemini/config/config.json` first and `~/.antigravity/settings.json` second. It reports
+`connected` only when both files match the OpenCodex gateway. Incomplete wiring is `drifted`.
+
 Antigravity resolves the gateway as `admin_settings.json` over `AGY_LLM_GATEWAY_*` variables over the user
 settings file. Status reports an organisation `admin_settings.json` that sets `gateway` and an
 `AGY_LLM_GATEWAY_URL` in the OpenCodex process environment as `overrides` without echoing a
 credential. An override set only in the Antigravity process is invisible to OpenCodex.
 
 ## Surfaces
+
+Route → Clients includes a separate read-only Gateway clients section. It links both clients to
+Route → Antigravity, and reads the gateway status route (no file writes, bulk disable or install
+counts). Missing, malformed or failed status is unknown, and so are an unreadable `admin_settings.json` and a
+disconnected client whose settings file cannot be parsed unless a confirmed override applies. A confirmed override takes priority over an unknown or connection badge.
+The exception is `env-gateway` on a connected agy: its shell function sets those variables itself.
+The badges describe configuration, not whether the app is installed or running. They use the
+Route card state styling, while the text distinguishes an override from ordinary drift.
 
 `src/server/management/gateway-client-routes.ts` serves `GET /api/gateway-clients` and
 `POST /api/gateway-clients/{id}/connect|disconnect`; `handleIntegrationRoutes` in

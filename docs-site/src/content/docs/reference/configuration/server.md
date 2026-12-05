@@ -63,7 +63,7 @@ passthrough, including native WebSocket output, retain their existing stop behav
 | `resetCreditAutoRedeem?` | `{ enabled?: boolean; leadTimeMinutes?: number }` | off | Opt-in: redeem the main Codex account's soonest-expiring reset credit `leadTimeMinutes` (1–60, default 10) before it expires. Every attempt re-reads the upstream credit list first and skips when the credit is gone (for example, redeemed by hand); the `redeem_request_id` is journaled in `$OPENCODEX_HOME/reset-credit-auto-redeem.json` before the call so a crash replays the same idempotent request instead of spending a second credit. Servers sharing this configuration directory coordinate reservations and settlements so one process does not replace another's request record. Logs carry a hashed account key only. |
 | `syncResumeHistory?` | `boolean` | `true` | Reversible Codex App history compatibility. Original metadata is backed up and restored by `ocx stop` / `ocx restore`. |
 | `spendPoolAliases?` | `Record<string, string>` | unset | Explicit historical salted pool-alias to canonical provider mappings. Keep this key at the top level, outside `spend`. See [Historical pool continuity](#historical-pool-continuity). |
-| `shadowCallIntercept?` | `{ enabled?: boolean; model?: string; sourceModels?: string[] }` | off | Redirect recognized Codex helper/shadow calls to a chosen model while preserving the request's configured reasoning effort. The default source prefixes are `gpt-6-luna` and `gpt-5.6-luna`. The dashboard exposes one toggle per source and keeps both Terra generations (`gpt-6.1-terra` and `gpt-5.6-terra`) and the retired `gpt-5.4-mini` helper off until selected. At least one source must stay enabled; disable the main switch to stop all shadow calls. |
+| `shadowCallIntercept?` | `{ enabled?: boolean; model?: string; sourceModels?: string[]; followConversation?: Record<string, string> }` | off | Redirect recognized Codex helper/shadow calls to a chosen model while preserving the request's configured reasoning effort. The default source prefixes are `gpt-6-luna` and `gpt-5.6-luna`. The dashboard exposes one toggle per source and keeps both Terra generations (`gpt-6.1-terra` and `gpt-5.6-terra`) and the retired `gpt-5.4-mini` helper off until selected. At least one source must stay enabled; disable the main switch to stop all shadow calls. |
 | `memoryModels?` | `{ extract?: { model: string; reasoningEffort?: string }; consolidation?: { model: string; reasoningEffort?: string } }` | off | Route Codex's two memory phases to a chosen model, with an optional reasoning effort per phase. See [Memory routing](#memory-routing). |
 | `webSearchSidecar?` | `OcxWebSearchSidecarConfig` | on when usable | Web-search sidecar options. |
 | `visionSidecar?` | `OcxVisionSidecarConfig` | on when usable | Image-description sidecar options. |
@@ -865,6 +865,15 @@ sources. For selected sources, check individual models or provider-wide `provide
 then click **Save**. Select **Use conversation model** and save to remove the override. Changes
 apply to the next compaction request without restarting the proxy.
 
+To customize only the summaries OpenCodex generates, fill in **Additional summary instructions** or
+set the top-level `compactionAdditionalInstructions` string in `config.json` (up to 8,192 characters).
+**Show built-in compaction prompts** displays the actual standard prompt and the separate
+cache-preserving Anthropic variant. These prompts apply only when OpenCodex generates the summary,
+whether compaction is automatic or manual and whether or not a model override is set. Native
+compaction and client-authored local checkpoint prompts are not changed. Leaving this field blank or whitespace-only
+keeps the original prompt exactly. Additional instructions are sent to the summarizing provider, so
+do not include secrets.
+
 Set `compactionRouting` in OpenCodex `config.json` to override the model Codex's compaction
 requests use. The setting is disabled when omitted.
 
@@ -1119,6 +1128,58 @@ subject to configured memory routing. These rules apply to concrete and combo ta
     "enabled": true,
     "model": "gpt-5.5",
     "sourceModels": ["gpt-6-luna", "gpt-5.6-luna"]
+  }
+}
+```
+
+### Use a failover combo as the shadow target
+
+To give intercepted helper calls a backup, create a failover combo with your preferred route first.
+For example, if you have OpenAI and Anthropic subscription routes configured, create the combo and
+select it as the shadow target using the `combo/` prefix. Substitute model IDs from your configuration.
+
+```sh
+ocx combo set title-helpers --strategy failover --targets "openai/gpt-5.6-sol,anthropic/claude-haiku-5-5" --quota-only-fallback on
+ocx models shadow set combo/title-helpers --enabled on
+```
+
+In this example, the combo tries the next eligible target only after confirmed quota or billing
+exhaustion before output begins. If the provider temporarily throttles a request, the caller receives
+the rate-limit error. If the first target is already cooling down from a temporary throttle, the combo
+returns `503 Service Unavailable` without contacting any target. Set `--quota-only-fallback off` on
+the combo to allow fallback for other retryable failures before output begins.
+
+See [Combos](/guides/combos/) for target eligibility and [metered fallback consent](/guides/combos/#metered-fallback-consent).
+
+### Following the conversation's provider
+
+`followConversation` maps a provider id to a helper model. With it set, an intercepted helper call
+goes to the model mapped to the provider the last ordinary turn of the same Codex conversation was
+routed to, identified by the `thread-id` and `session-id` headers both requests carry. A turn sets
+the provider once it is routed, so a turn that later fails or is cancelled still moves it. Each
+sub-agent thread keeps its own record, so a sub-agent turn on another provider does not change the
+provider its parent's helper calls follow. A
+helper call in a conversation the proxy has not seen, in a conversation whose provider has no
+mapping, or whose mapped model does not resolve uses `model` exactly as before, including the
+`intercept_target_unavailable` refusal below. Mapping a provider to a source model such as
+`openai` → `gpt-6-luna` leaves that conversation's helper calls native. The record of each
+conversation's provider lives in memory only, holds at most 2048 conversations and starts empty
+after a restart. Set it with `PUT /api/shadow-call-settings` (`followConversation` object, or
+`null` to clear), `ocx models shadow set --follow-conversation <provider=model,...|off>`, or the
+**Follow the chat's provider** pickers under Shadow Call Intercept on the Models page. A helper call
+that went to a followed model shows the route reason `shadow-follow-conversation` in the request
+log. Renaming a provider moves its entry and the routes that name it; deleting a provider removes
+both.
+
+```json
+{
+  "shadowCallIntercept": {
+    "enabled": true,
+    "model": "gpt-5.5",
+    "followConversation": {
+      "anthropic": "anthropic/claude-haiku-5-5",
+      "openai": "gpt-6-luna"
+    }
   }
 }
 ```

@@ -137,6 +137,12 @@ export async function handleDesktopAppRestart(
         + "Wait for it to finish and check again.",
       );
       return result;
+    case "restart_identity_unavailable":
+      log.error(
+        "Could not read this process's own identity, which the desktop-app restart lock needs, so nothing was "
+        + "stopped. Quit and relaunch the desktop app manually to refresh the model picker.",
+      );
+      return result;
     case "relaunch_failed":
       log.error(
         "The Codex desktop app was stopped but could not be started again. Launch it manually.",

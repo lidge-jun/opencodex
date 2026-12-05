@@ -2,10 +2,15 @@ import { lstatSync, readFileSync, type BigIntStats, type Stats } from "node:fs";
 import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsRegExe } from "../lib/windows-elevation";
 import { hostname } from "node:os";
 
+import { ownerScope as currentOwnerScope, samePidSpace, selfHolderIdentity, startIdentityDiffers, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { LockFileBusy, lockFileOperation } from "./prompt-lock-io";
 
 export interface HostIdentity { hostname: string; machine: string }
-export interface OwnerEvidence { pid: number; host?: HostIdentity; processStart?: string }
+/**
+ * `startTime` and `ownerScope` are the owner's creation identity and PID space (src/lib/process-holder.mjs),
+ * written from this version on; `processStart` stays for older readers.
+ */
+export interface OwnerEvidence { pid: number; host?: HostIdentity; processStart?: string; startTime?: string; ownerScope?: object }
 export type LockStat = Stats | BigIntStats;
 export interface OwnerDeps {
   isProcessAlive: (pid: number) => boolean | undefined;
@@ -14,6 +19,8 @@ export interface OwnerDeps {
   lstat: (path: string) => LockStat;
   uid: () => number | undefined;
   platform: NodeJS.Platform;
+  /** Process identity readers (procfs, scope) for owners that record their identity. */
+  holder?: ProcessHolderIo;
 }
 
 function command(args: string[], timeoutMs: number): string | undefined {
@@ -104,15 +111,34 @@ export function ownEvidence(deps: OwnerDeps): OwnerEvidence {
   let host: HostIdentity | undefined, start: string | undefined;
   try { host = deps.hostIdentity(); } catch { /* hostless */ }
   try { start = deps.processStart(process.pid); } catch { /* unknown */ }
-  return { pid: process.pid, ...(host ? { host } : {}), ...(start ? { processStart: start } : {}) };
+  let identity: { startTime?: string; ownerScope?: object } = {};
+  try { identity = selfHolderIdentity(deps.holder); } catch { /* recorded without identity: the older rule */ }
+  return { pid: process.pid, ...(host ? { host } : {}), ...(start ? { processStart: start } : {}), ...identity };
 }
+
+/**
+ * An owner that records its identity is dead only on positive evidence: its PID unused (ESRCH) or naming a
+ * process with another creation identity, and only in the PID space the record proves. A live PID is no
+ * longer a veto by itself, so a PID reused by an unrelated process stops holding the lock.
+ */
+function identifiedOwnerState(record: OwnerEvidence & { ownerScope: object }, deps: OwnerDeps): "dead" | "live" {
+  const inPidSpace = samePidSpace(record.ownerScope, deps.holder?.ownScope ?? currentOwnerScope());
+  const alive = deps.isProcessAlive(record.pid);
+  if (alive === false) return inPidSpace ? "dead" : "live";
+  if (alive === undefined) return "live";
+  return inPidSpace && startIdentityDiffers(record.pid, record.startTime, deps.holder) ? "dead" : "live";
+}
+
 export function ownerState(record: OwnerEvidence | null, deps: OwnerDeps): "dead" | "live" | "unsafe" {
   let host: HostIdentity | undefined;
   try { host = deps.hostIdentity(); } catch { return "unsafe"; }
   if (!host || !record?.host || (record.processStart !== undefined && (typeof record.processStart !== "string" || !record.processStart))
+    || (record.startTime !== undefined && (typeof record.startTime !== "string" || !record.startTime || record.startTime.length > 80))
+    || (record.ownerScope !== undefined && (typeof record.ownerScope !== "object" || record.ownerScope === null || Array.isArray(record.ownerScope)))
     || !Number.isSafeInteger(record.pid) || record.pid <= 0
     || host.hostname !== record.host.hostname || host.machine !== record.host.machine) return "unsafe";
   try {
+    if (record.ownerScope !== undefined) return identifiedOwnerState(record as OwnerEvidence & { ownerScope: object }, deps);
     // Probe another PID's start only when liveness permits a takeover decision.
     if (deps.isProcessAlive(record.pid) !== false) return "live";
     const start = record.processStart === undefined ? undefined : deps.processStart(record.pid);

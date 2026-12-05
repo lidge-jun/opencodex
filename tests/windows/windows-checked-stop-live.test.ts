@@ -271,7 +271,7 @@ describe("capped command answers", () => {
     expect(approved).toBe(true);
     expect(await deps(result(0, "ended"), "invalid").endTask(2_000)).toBe("failed");
     expect(approved).toBe(false);
-    expect(await deps(result(0, "ended", "", true)).endTask(2_000)).toBe("failed");
+    expect(await deps(result(0, "ended", "", true)).endTask(2_000)).toBe("timed-out");
     expect(await deps(result(0, "denied")).endTask(2_000)).toBe("denied");
     expect(await deps(result(0, "unverified-registration"), proof, true).endTask(2_000)).toBe("unverified-registration");
     expect(approved).toBe(false);
@@ -578,10 +578,10 @@ function Get-FixtureProcess([int]$enginePid) {
     ["native-reused", "unverified-registration", ""],
     ["native-idle", "not-running", ""],
     ["native-queued", "unverified-registration", ""],
-    ["late-approval", "failed", ""],
-    ["deadline-before-first", "failed", ""],
-    ["deadline-between-stops", "failed", "42"],
-    ["idle-state-deadline", "failed", ""],
+    ["late-approval", "timed-out", ""],
+    ["deadline-before-first", "timed-out", ""],
+    ["deadline-between-stops", "timed-out", "42"],
+    ["idle-state-deadline", "timed-out", ""],
   ]) {
     const native = scenario!.startsWith("native-");
     const helper = fixtureHelper(native);

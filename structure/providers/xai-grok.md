@@ -28,7 +28,8 @@ tool-result repair), or a `previous_response_id` continuation whose history live
 merely starts with a result or error marker, such as `[Tool Result] shows the build passed.`, is an
 answer and reaches the client whole (`tests/adapters/tool-envelope-echo-whole-line.test.ts`). The same filter preserves leading prose and
 normalizes text-done events, completed snapshots, non-streaming JSON, and the stored
-continuation snapshot. It does not rotate an xAI upstream conversation.
+continuation snapshot. It does not rotate an xAI upstream conversation. Stream text and pending
+delta metadata share the request's translator budget until relay teardown. Only cumulative streams retain a raw snapshot cursor.
 The shared [pending-line bound](../transports/byte-accounting.md#stream-buffer-accounting) fails
 with `translation_buffer_limit` before a refused turn enters continuation state. Buffered JSON
 returns 502 instead of falling back to the original body; an SSE rewrite propagates the budget

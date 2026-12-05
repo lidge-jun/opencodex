@@ -48,7 +48,7 @@ for (const identity of scenario.startsWith("F3") || scenario.startsWith("F5") ? 
     writeFileSync(script, `
       import { writeFileSync } from "node:fs";
       import { observeProxyLiveness as observe, START_OWNERSHIP_LIVENESS } from ${JSON.stringify(repoPath("src/server/proxy-liveness.ts"))};
-      import { recoverStartJournalAfterOwnerRecheck as actual, recoverStartStateUnderOwnershipLease } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
+      import { recoverStartJournalAfterOwnerRecheck as actual, recoverStartStateUnderOwnershipLease, startupOwnershipRefusal } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
       import { readPidFileValue, removePidIfValueIs, readProcessCommandLine, verifyPidIdentity, setOcxStartProcessCacheForTests,
         setProcessCommandLineExecForTests, setProcessCommandLinePlatformForTests } from ${JSON.stringify(repoPath("src/config/process-state.ts"))};
       import { markCrossHomeSibling, reconcileStartupJournal } from ${JSON.stringify(repoPath("src/cli/cross-home-owner.ts"))};
@@ -80,10 +80,10 @@ for (const identity of scenario.startsWith("F3") || scenario.startsWith("F5") ? 
             Object.assign(new Error("refused"), { code: "ECONNREFUSED" }),
             Object.assign(new Error("untrusted-secret-detail"), { code: "ETIMEDOUT" }),
           ]), { code: "ECONNREFUSED" });
-          run = new Function("observeProxyLiveness", "START_OWNERSHIP_LIVENESS", "removePidIfValueIs", "markCrossHomeSibling", "reconcileStartupJournal",
+          run = new Function("observeProxyLiveness", "START_OWNERSHIP_LIVENESS", "removePidIfValueIs", "markCrossHomeSibling", "reconcileStartupJournal", "startupOwnershipRefusal",
             ${JSON.stringify(executable)} + "; return recoverStartJournalAfterOwnerRecheck;")(
             (budget, onUnknown) => observe({ ...budget, sleepFn: async () => {}, fetchFn: async () => { throw mixed; } }, onUnknown),
-            START_OWNERSHIP_LIVENESS, removePidIfValueIs, markCrossHomeSibling, reconcileStartupJournal);
+            START_OWNERSHIP_LIVENESS, removePidIfValueIs, markCrossHomeSibling, reconcileStartupJournal, startupOwnershipRefusal);
         }
         // Recovery consumes identity evidence; PowerShell cold-start latency is not its subject.
         // Exercise the real verifier/classifier with controlled readable and unreadable native IO.

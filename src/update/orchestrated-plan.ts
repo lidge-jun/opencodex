@@ -3,6 +3,13 @@ import { createUpdatePlanToken } from "./orchestrated-token.mjs";
 import type { ServingIdentity } from "./orchestrated-identity";
 
 export const ORCHESTRATED_MUTATION_BOUND_MS = 900_000;
+/**
+ * The oldest version an explicit downgrade may land on: the first release with update.orchestrated/1.
+ * Older releases could not be moved forward by an orchestrator again, and their package trees predate
+ * the post-install verification this contract relies on.
+ */
+export const ORCHESTRATED_DOWNGRADE_FLOOR = "2.97.0";
+const DOWNGRADE_FLOOR = parseStrictSemver(ORCHESTRATED_DOWNGRADE_FLOOR)!;
 type Installer = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "source" | "unknown";
 type RuntimeOwner = "service" | "desktop-app" | "unmanaged" | "none" | "unknown";
 type Reason = "desktop-app-owned" | "source-checkout" | "mise-managed" | "installer-unknown" | "plan-unavailable" | "serving-install-unknown" | "cli-not-serving-install" | "runtime-ownership-refused" | "target-unresolved" | "downgrade-refused" | "up-to-date";
@@ -16,6 +23,8 @@ export interface PlanInputs {
   identity: ServingIdentity;
   ownershipPermits: boolean;
   updateInFlight: boolean;
+  /** An explicit --allow-downgrade with an exact --version. */
+  allowDowngrade?: boolean;
 }
 
 /** Construct the public plan from already-observed facts, refusing every uncertain boundary. */
@@ -34,7 +43,8 @@ export function buildOrchestratedPlan(input: PlanInputs) {
   else if (live && servingRoot !== input.cliRoot) reason = "cli-not-serving-install";
   else if (!input.ownershipPermits || input.runtimeOwner === "unknown") reason = "runtime-ownership-refused";
   else if (!current || !target) reason = "target-unresolved";
-  else if (compareStrictSemver(target, current) < 0) reason = "downgrade-refused";
+  else if (compareStrictSemver(target, current) < 0 && (input.allowDowngrade !== true
+    || compareStrictSemver(target, DOWNGRADE_FLOOR) < 0)) reason = "downgrade-refused";
   else if (compareStrictSemver(target, current) === 0) reason = "up-to-date";
   const planToken = createUpdatePlanToken({
     currentVersion: input.currentVersion, targetVersion: input.targetVersion, installer: input.installer,

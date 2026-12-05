@@ -129,6 +129,10 @@ owns capture, capability authentication and child propagation.
 | Subagent model fallback, `src/codex/subagent-model-fallback.ts` | `applySubagentModelFallback`, before the spawn's model is rewritten; the caller in `src/server/responses/request-prepare.ts` returns the refusal | — | `unavailable`, 503 |
 | Main-account hard-lock fallback, `src/server/responses/main-hard-lock-routing.ts` | before the body is rewritten; `FallbackRefusedError` carries the refusal to `request-prepare.ts` | — | `hard_lock`, 429 |
 
+In a quota-only combo, a temporary cooldown on the first target ends selection with `503`
+(`combo_unavailable`) before the proactive hop guard or any upstream send. The guard handles
+`quota_exhausted` when selection advances to a later target after confirmed exhaustion.
+
 A refused hop never contacts its refused destination. Hard-lock pre-admission refuses before
 rewriting the body; its first combo dispatch or profile selection can refuse after that rewrite.
 

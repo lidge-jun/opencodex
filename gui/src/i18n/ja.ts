@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -147,6 +148,7 @@ export const ja: Record<TKey, string> = {
   ...connectionsCopy("ja"),
   ...modelsV2Copy("ja"),
   ...modelsOverallCopy("ja"),
+  ...shadowFollowCopy("ja"),
   ...accountsV2Copy("ja"),
   ...subagentsV2Copy("ja"),
   ...usageV2Copy("ja"),
@@ -701,6 +703,11 @@ export const ja: Record<TKey, string> = {
   "dash.visionOff": "オフ",
   "compactionRouting.title": "圧縮ルーティング",
   "compactionRouting.description": "Codex の圧縮リクエストに使うモデルと、その適用対象を選択します。以降のメッセージは会話の設定を維持します。",
+  "compactionRouting.additionalInstructions": "要約の追加指示",
+  "compactionRouting.additionalInstructionsHint": "OpenCodex が生成する自動・手動圧縮の要約にのみ適用されます。ネイティブ圧縮は変わりません。このテキストは要約を生成するプロバイダーに送信されるため、機密情報を入力しないでください。",
+  "compactionRouting.builtInPrompts": "組み込みの圧縮プロンプトを表示",
+  "compactionRouting.standardPrompt": "標準プロンプト",
+  "compactionRouting.cachePreservingPrompt": "Anthropic プロンプト（キャッシュ接頭辞を保持）",
   "compactionRouting.model": "圧縮モデル",
   "compactionRouting.effort": "推論の強度",
   "compactionRouting.triggers": "適用対象",

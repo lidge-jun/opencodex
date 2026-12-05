@@ -108,6 +108,18 @@ It is only consulted when the adapter the failed combo leg resolved is `kiro` (s
 credential generation and login identity, independently of quota observation time. A
 completed response from that same live credential clears an older verdict after disk
 hydration. Suspension is a process-local quarantine; rate refusals use a short cooldown.
+Usage parsing counts every pool the account can still spend (#9307): an `ACTIVE` bonus in
+`usageBreakdownList[].bonuses` that has not expired, and an active free trial, add to the routed
+monthly percentage, which stays below 100 while any of their credit remains. The `Bonus credits` and
+`Free trial` windows are emitted only below 100%, because quota routing treats each custom window as
+an independent limit. An
+account is exhausted only when its plan, active bonuses and an active free trial are all spent with
+overage disabled. A pooled request (`kiroPreferAccountFailover`) still retries its own account once
+on a burst 429 whose stated delay is at most 5 seconds; it waits that delay itself, outside the
+process-wide throttle gate, so requests on other accounts do not queue behind it. A monthly or overage refusal, a longer
+delay, or a second 429 hands off to rotation without that retry.
+`tests/providers/kiro/kiro-usage-bonus.test.ts` and `tests/providers/kiro/kiro-pooled-throttle.test.ts`
+cover both halves.
 Reactive account rotation is presence-driven even when a proactive preference switch is
 off. Pre-dispatch exclusion of an already refused account requires effective proactive
 preference with the provider override taking precedence over the global setting.

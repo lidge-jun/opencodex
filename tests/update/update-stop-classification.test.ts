@@ -6,7 +6,56 @@ import { join } from "node:path";
 import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../../src/update/stop-contract.mjs";
 import { probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
 import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
+import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardStopMarker, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
+
+describe("Windows dashboard pre-update stop reporting", () => {
+  const token = "a".repeat(32);
+  const report = { schema: "ocx-stop/1", exitCode: 1, ok: false, outcome: "failed", serviceStopReason: "evidence-unreadable" };
+  const failure = { status: 1, signal: null, stdout: JSON.stringify(report) };
+
+  test("only the worker launcher consumes the private argument", () => {
+    const argv = ["node", "launcher", "update", "--tag", "latest", "--update-worker-home", "same", "--update-worker-result"];
+    const requested = [...argv, DASHBOARD_STOP_ARG + token];
+    expect(takeDashboardStopToken([...requested], "linux")).toBeNull();
+    expect(takeDashboardStopToken([...argv.slice(0, -1), DASHBOARD_STOP_ARG + token], "win32")).toBeNull();
+    expect(takeDashboardStopToken([...argv, DASHBOARD_STOP_ARG + "invalid"], "win32")).toBeNull();
+    expect(takeDashboardStopToken(requested, "win32")).toBe(token);
+    expect(requested).toEqual(argv);
+  });
+
+  test("extracts only the four declared reasons from the failed stop", () => {
+    for (const reason of ["access-denied", "evidence-unreadable", "unbound-wrapper", "unverified-budget"]) {
+      const stdout = JSON.stringify({ ...report, serviceStopReason: reason, message: "private-message", detail: "private-detail" });
+      const marker = dashboardStopMarker(token, { ...failure, stdout });
+      expect(marker).not.toBeNull();
+      expect(marker).not.toContain("private");
+      expect(readDashboardStopReason(token, { ...failure, stdout: "launcher preamble\n" + marker + "\r\n" })).toBe(reason);
+      expect(dashboardStopFailureMessage(reason)).toContain("before package replacement");
+      expect(dashboardStopFailureMessage(reason)?.includes("--deadline-ms")).toBe(reason === "unverified-budget");
+    }
+    expect(dashboardStopFailureMessage("private-message")).toBeNull();
+    for (const extra of [{ schema: "other" }, { ok: true }, { outcome: "stopped" }, { exitCode: 0 },
+      { serviceStopReason: "timeout" }, { serviceStopReason: ["access-denied"] }, { message: "x".repeat(8192) }]) {
+      expect(dashboardStopMarker(token, { ...failure, stdout: JSON.stringify({ ...report, ...extra }) })).toBeNull();
+    }
+    expect(dashboardStopMarker(token, { ...failure, stdout: "vendor output\n" + failure.stdout })).toBeNull();
+  });
+
+  test("a vendor line, another attempt, and abnormal exits keep the generic failure", () => {
+    const marker = dashboardStopMarker(token, failure)!;
+    for (const stdout of [failure.stdout, marker.replace(token, "b".repeat(32)), "vendor: " + marker,
+      marker + "\nmore output", marker.replace("evidence-unreadable", "unknown")]) {
+      expect(readDashboardStopReason(token, { ...failure, stdout })).toBeNull();
+    }
+    for (const exit of [{ status: 0 }, { status: 79 }, { status: 80 }, { status: 81 }, { status: 2 },
+      { status: null, signal: "SIGTERM" }, { signal: "SIGTERM" }, { error: new Error("spawn failure") }]) {
+      expect(dashboardStopMarker(token, { ...failure, ...exit })).toBeNull();
+      expect(readDashboardStopReason(token, { ...failure, stdout: marker, ...exit })).toBeNull();
+    }
+    expect(readDashboardStopReason(null, { ...failure, stdout: marker })).toBeNull();
+  });
+});
 
 const repoRoot = resolveRepoRoot();
 const read = (rel: string): string => readFileSync(join(repoRoot, rel), "utf8");

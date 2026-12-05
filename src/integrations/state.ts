@@ -15,6 +15,7 @@ import { qoderLegacyCatalogCollision } from "../clients/config-export/qoder";
 import { resolveModelNames, type ExportModelNames } from "../clients/config-export/model-names";
 import { namedExportContext } from "../clients/config-export/alias-selectors";
 import type { ConfigFormat } from "../clients/config-export";
+import { shouldInjectApiAuthHeader } from "../codex/loopback-target";
 import type { OcxConfig } from "../types";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
 import { SNAPSHOT_RETENTION } from "./journal";
@@ -521,7 +522,8 @@ export function exportContextOf(input: {
   droidReasoningDefaults?: Record<string, string>;
   document?: unknown;
 }): { baseUrl: string; models: readonly ExportModel[]; config: OcxConfig; keylessInference?: boolean; droidReasoningDefaults?: Record<string, string>; document?: unknown } {
-  const keylessListener = input.config.unauthenticatedLoopbackListener?.enabled === true;
+  // No admission on this bind: the enabled keyless listener, or a plain loopback bind (#9293).
+  const keylessDestination = !shouldInjectApiAuthHeader(input.config);
   return {
     /*
      * Composed through the SAME helper `ocx export` uses. Interpolating the
@@ -535,8 +537,9 @@ export function exportContextOf(input: {
     baseUrl: opencodeProxyBaseUrl(input.port, input.config.hostname, input.config),
     models: input.models,
     config: input.config,
-    // `opencodeProxyBaseUrl` above dials the keyless listener whenever it is enabled.
-    ...(keylessListener ? { keylessInference: true } : {}),
+    // `opencodeProxyBaseUrl` above dials the keyless listener whenever it is enabled, and
+    // otherwise this loopback bind, which checks no admission key either.
+    ...(keylessDestination ? { keylessInference: true } : {}),
     ...(input.droidReasoningDefaults === undefined ? {} : { droidReasoningDefaults: input.droidReasoningDefaults }),
     // Forwarded only when the caller parsed a target: a client that resolves
     // between two document roots (Command Code) needs the bytes on disk.

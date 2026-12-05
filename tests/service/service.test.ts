@@ -7,6 +7,9 @@ import { pathToFileURL } from "node:url";
 import * as serviceModule from "../../src/service";
 import { saveConfig } from "../../src/config";
 import { windowsEnvIndirectBatchValue } from "../../src/lib/win-paths";
+import { writeWindowsSchedulerAssets } from "../../src/service/windows-ops";
+import { windowsLauncherPaths, windowsServiceScriptPath, windowsTaskXmlPath } from "../../src/service/state";
+import { buildWindowsLauncherJscript } from "../../src/service/windows-scheduler-launcher";
 import { assertServiceAuthEnvironment, assertServiceEnvironmentMatchesInstall, bakedServicePathsDiagnostic, confirmServiceServing, launchdListenPort, systemdListenPort, buildPlist, buildUnit, buildWindowsLauncherVbs, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsServiceScript, buildWindowsTaskXml as buildWindowsTaskXmlProduction, buildWindowsTaskXmlDocument, deriveWindowsServiceDiagnostic, deriveWindowsServiceDiagnosticForCurrentUser, expectedLaunchdCommand, installFreshWindowsSchedulerSafely, installServiceSafely, launchctlLoadFailed, launchdJobMatchesPlist, normalizeServiceSubcommand, parseServiceArgs, parseServiceInstallState, planServiceCommand, prepareServiceInstall, probeServiceInstallation, readWindowsSchedulerXmlState, registerFreshWindowsSchedulerTask, removeNativeWindowsServiceForScheduler, repairService, reportServiceServing, resolveServiceListenPort, runLaunchctl, selectServiceSubcommand, SERVICE_INSTALL_HEALTH_MS, SERVICE_INSTALL_HEALTH_WINDOWS_MS, serviceInstallHealthMs, serviceLogPath, serviceStartableFromTray, serviceStatusReport, serviceRetryCommand, serviceStatusSummary, stableLauncherEntry, systemdNeedsDaemonReload, systemdServiceInstallCleanupOps, uninstallSystemd, windowsListenPort, winswListenPort, startLaunchd, windowsTaskRegistrationHealthy as windowsTaskRegistrationHealthyProduction } from "../../src/service";
 import type { ServiceDiagnostic } from "../../src/service";
 import { definitionCarriesCredential, resolvedProxyEnv, writeServiceApiTokenFile, writeServiceDefinitionFile } from "../../src/service";
@@ -1164,12 +1167,24 @@ describe("Windows service task", () => {
     expect(vbs).toContain("C:\\Users\\한글사용자\\.opencodex\\opencodex-service.cmd");
   });
 
-  test("writes the launcher VBS with a UTF-16 BOM so non-ASCII paths survive WSH decoding", async () => {
-    const service = await Bun.file(new URL("../../src/service/windows-ops.ts", import.meta.url)).text();
+  test.each(["vbs", "js"] as const)("writes the %s launcher and its matching registration with UTF-16 BOMs", extension => {
+    process.env.OPENCODEX_HOME = join(TEST_DIR, "한글 사용자");
+    process.env.CODEX_HOME = join(TEST_DIR, "codex");
+    delete process.env.OPENCODEX_API_AUTH_TOKEN;
+    writeWindowsSchedulerAssets({ path: process.execPath, source: "process", overrideEnv: "OPENCODEX_BUN_PATH" }, extension);
+    const [vbs, js] = windowsLauncherPaths();
+    const path = extension === "js" ? js : vbs;
+    const contents = (extension === "js" ? buildWindowsLauncherJscript : buildWindowsLauncherVbs)(windowsServiceScriptPath());
+    expect(readFileSync(path, "utf16le")).toBe("\uFEFF" + contents);
+    expect(existsSync(extension === "js" ? vbs : js)).toBe(false);
+    const xml = readFileSync(windowsTaskXmlPath(), "utf16le");
+    expect(xml.charCodeAt(0)).toBe(0xFEFF);
+    expect(windowsTaskRegistrationHealthy(xml, undefined, path)).toBe(true);
+  });
 
-    expect(service).toContain('writeServiceAssetWithRetry(windowsLauncherVbsPath(), `\\uFEFF${buildWindowsLauncherVbs(script)}`, "utf16le")');
-    // Uninstall must clean the launcher asset alongside the script and task XML.
-    expect(service).toContain("if (existsSync(windowsLauncherVbsPath())) unlinkSync(windowsLauncherVbsPath());");
+  test("uninstall removes both scheduler launcher formats", async () => {
+    const service = await readText("src/service/windows-ops.ts");
+    expect(service).toContain("for (const path of windowsLauncherPaths()) if (existsSync(path)) unlinkSync(path);");
   });
 
   test("writes Task Scheduler XML with an exact SID and UTF-16 BOM", () => {

@@ -45,6 +45,7 @@ import {
   codexAccountNamespacesSchema,
   modelPinnedEffortsSchema,
   autoReviewOverrideSchema,
+  compactionAdditionalInstructionsSchema,
   compactionRoutingSchema,
   reasoningRetentionSchema,
   memoryModelSettingSchema,
@@ -243,6 +244,7 @@ export const configSchema = z.object({
   // stripped by load degradation so it cannot reject the providers that carry it.
   autoReviewOverride: autoReviewOverrideSchema.optional(),
   modelPinnedEfforts: modelPinnedEffortsSchema.optional(),
+  compactionAdditionalInstructions: compactionAdditionalInstructionsSchema.optional().catch(undefined),
   compactionRouting: compactionRoutingSchema.optional().catch(undefined),
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.

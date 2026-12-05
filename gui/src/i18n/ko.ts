@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -147,6 +148,7 @@ export const ko: Record<TKey, string> = {
   ...connectionsCopy("ko"),
   ...modelsV2Copy("ko"),
   ...modelsOverallCopy("ko"),
+  ...shadowFollowCopy("ko"),
   ...accountsV2Copy("ko"),
   ...subagentsV2Copy("ko"),
   ...usageV2Copy("ko"),
@@ -696,6 +698,11 @@ export const ko: Record<TKey, string> = {
   "dash.visionOff": "끔",
   "compactionRouting.title": "압축 라우팅",
   "compactionRouting.description": "Codex 압축 요청에 사용할 모델과 적용 대상을 선택하세요. 이후 메시지는 대화 설정을 유지합니다.",
+  "compactionRouting.additionalInstructions": "추가 요약 지침",
+  "compactionRouting.additionalInstructionsHint": "OpenCodex가 생성하는 자동 및 수동 압축 요약에만 적용됩니다. 네이티브 압축은 변경되지 않습니다. 이 텍스트는 요약을 생성하는 프로바이더에 전송되므로 비밀 정보를 입력하지 마세요.",
+  "compactionRouting.builtInPrompts": "기본 압축 프롬프트 보기",
+  "compactionRouting.standardPrompt": "표준 프롬프트",
+  "compactionRouting.cachePreservingPrompt": "Anthropic 프롬프트(캐시 접두사 유지)",
   "compactionRouting.model": "압축 모델",
   "compactionRouting.effort": "추론 수준",
   "compactionRouting.triggers": "적용 대상",

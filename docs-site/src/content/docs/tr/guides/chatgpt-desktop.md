@@ -51,7 +51,11 @@ uygundur. Normal `rate_limit_reached` işaretleri temizlenir. Bilinen kota bayra
 (`allowed`, `limit_reached` / `limitReached`, `ordinaryUsageAllowed`) yalnızca normal
 kota kanıtıyla açılır: temizlenmiş normal sınır türü veya %100 dolmuş pencere.
 Yükün açıklamadığı bir nedenle kapalı olan bayrak kapalı kalır. Çalışma alanı,
-kredi, bilinmeyen sınır türü ve harcama denetimi kısıtlamaları geçidi kapalı tutar.
+bilinmeyen sınır türü ve harcama denetimi kısıtlamaları geçidi kapalı tutar.
+`chatgptDesktop.spendCredits: true` iken kredi türleri
+(`workspace_member_credits_depleted`, `workspace_owner_usage_limit_reached`)
+normal kota gibi açılır; abonelik kotası bitince masaüstü krediden çekebilir.
+Bu kredileri OpenAI faturalandırır. Varsayılan, kredi sınırındaki composer'ı kilitli tutar.
 
 Gösterilen kullanım değişmez: yüzdeler, sıfırlanma zamanları, pencere süreleri,
 plan bilgileri ve diğer gösterim alanları alındığı gibi kalır. İlgisiz JSON-RPC

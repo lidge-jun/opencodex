@@ -8,6 +8,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { shadowFollowCopy } from "./shadow-follow-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -149,6 +150,7 @@ export const vi: Record<TKey, string> = {
   ...connectionsCopy("vi"),
   ...modelsV2Copy("vi"),
   ...modelsOverallCopy("vi"),
+  ...shadowFollowCopy("vi"),
   ...accountsV2Copy("vi"),
   ...subagentsV2Copy("vi"),
   ...usageV2Copy("vi"),
@@ -700,6 +702,11 @@ export const vi: Record<TKey, string> = {
   "dash.visionAdvancedPopover": "Cài đặt vision nâng cao",
   "compactionRouting.title": "Định tuyến nén",
   "compactionRouting.description": "Chọn model cho các yêu cầu nén của Codex và những trường hợp nó áp dụng. Các tin nhắn sau vẫn giữ thiết lập của cuộc trò chuyện.",
+  "compactionRouting.additionalInstructions": "Hướng dẫn bổ sung cho bản tóm tắt",
+  "compactionRouting.additionalInstructionsHint": "Chỉ áp dụng cho bản tóm tắt do OpenCodex tạo, cả khi nén tự động và thủ công. Không ảnh hưởng đến tính năng nén gốc. Văn bản này được gửi đến nhà cung cấp tạo bản tóm tắt; không nhập thông tin bí mật.",
+  "compactionRouting.builtInPrompts": "Hiển thị lời nhắc nén tích hợp",
+  "compactionRouting.standardPrompt": "Lời nhắc chuẩn",
+  "compactionRouting.cachePreservingPrompt": "Lời nhắc Anthropic (giữ nguyên tiền tố bộ nhớ đệm)",
   "compactionRouting.model": "Model nén",
   "compactionRouting.effort": "Mức suy luận",
   "compactionRouting.triggers": "Áp dụng cho",

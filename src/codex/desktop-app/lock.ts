@@ -27,29 +27,33 @@
 import { mkdirSync, openSync, closeSync, writeSync, readFileSync, unlinkSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { getConfigDir } from "../../config/paths";
+import {
+  observeRecordedHolder, ownerScope, provableOwnerScope, samePidSpace, startIdentityOf, type ProcessHolderIo,
+} from "../../lib/process-holder.mjs";
 
-/** A lock older than this is stale regardless of what its owner pid says. */
+/**
+ * A lock written by an older version (no owner identity) older than this is stale regardless of what
+ * its owner pid says. A lock that records its owner's identity is never evicted by age: that owner is
+ * released only by positive evidence that it is gone.
+ */
 const LOCK_MAX_AGE_MS = 5 * 60_000;
 
 export interface DesktopRestartLockRecord {
   ownerPid: number;
   createdAtMs: number;
+  /** The owner's creation identity and scope (src/lib/process-holder.mjs); absent in older records. */
+  startTime?: string;
+  ownerScope?: object;
 }
 
 export interface DesktopRestartLockIo {
   lockPath?: string;
+  /** Legacy test seam: when set, decides owner liveness by PID alone. */
   isAlive?: (pid: number) => boolean;
   now?: () => number;
   pid?: number;
-}
-
-function defaultIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  /** Process identity readers (kill, procfs, scope) for the owner observation. */
+  holder?: ProcessHolderIo;
 }
 
 function readRecord(path: string): DesktopRestartLockRecord | null {
@@ -61,7 +65,14 @@ function readRecord(path: string): DesktopRestartLockRecord | null {
     const createdAtMs = view.createdAtMs;
     if (typeof ownerPid !== "number" || !Number.isSafeInteger(ownerPid) || ownerPid <= 0) return null;
     if (typeof createdAtMs !== "number" || !Number.isFinite(createdAtMs)) return null;
-    return { ownerPid, createdAtMs };
+    const { startTime, ownerScope: scope } = view;
+    if (startTime !== undefined && (typeof startTime !== "string" || startTime.length > 80)) return null;
+    if (scope !== undefined && (typeof scope !== "object" || scope === null || Array.isArray(scope))) return null;
+    return {
+      ownerPid, createdAtMs,
+      ...(typeof startTime === "string" ? { startTime } : {}),
+      ...(scope ? { ownerScope: scope } : {}),
+    };
   } catch {
     // Unreadable or malformed: treat as absent so a corrupted file cannot wedge every
     // future restart. The staleness rules below still bound how long a real lock holds.
@@ -114,31 +125,61 @@ function writeRecord(path: string, record: DesktopRestartLockRecord): void {
 
 export type DesktopRestartLockAcquisition =
   | { acquired: true; record: DesktopRestartLockRecord }
-  | { acquired: false; heldBy: number };
+  | { acquired: false; heldBy: number; reason?: "identity_unavailable" };
+
+/**
+ * A record naming `pid` with that process's own creation identity and scope, or null when either cannot
+ * be established. A process the lock cannot identify could never prove it holds the lock (`namesSelf`),
+ * so it is never written as an owner; the older PID-only form is never written.
+ */
+function recordFor(pid: number, now: number, io: DesktopRestartLockIo): DesktopRestartLockRecord | null {
+  const startTime = startIdentityOf(pid, io.holder);
+  const scope = provableOwnerScope(io.holder?.ownScope ?? ownerScope(), io.holder?.platform ?? process.platform);
+  return startTime && scope ? { ownerPid: pid, createdAtMs: now, startTime, ownerScope: scope } : null;
+}
+
+/**
+ * Whether `record` names this very process: the same PID and, for a record that carries an identity, the
+ * same PID space and creation identity. A number alone is not enough when the record carries a scope:
+ * it may come from another PID namespace sharing this home.
+ */
+function namesSelf(record: DesktopRestartLockRecord, self: number, io: DesktopRestartLockIo): boolean {
+  // An older record carries no identity, so its number alone never names this process; it is bounded by age.
+  if (record.ownerPid !== self || record.ownerScope === undefined) return false;
+  if (!samePidSpace(record.ownerScope, io.holder?.ownScope ?? ownerScope())) return false;
+  return record.startTime !== undefined && record.startTime === startIdentityOf(self, io.holder);
+}
+
+function ownerGone(record: DesktopRestartLockRecord, io: DesktopRestartLockIo, now: number): boolean {
+  const gone = io.isAlive
+    ? !io.isAlive(record.ownerPid)
+    : observeRecordedHolder({ pid: record.ownerPid, startTime: record.startTime, ownerScope: record.ownerScope }, io.holder) === "gone";
+  return gone || (record.ownerScope === undefined && now - record.createdAtMs > LOCK_MAX_AGE_MS);
+}
 
 /**
  * Take the lock, or report who holds it.
  *
- * Staleness is decided by owner liveness first and age second. Both read liveness by
- * pid, so both inherit a small exposure: a recycled pid inside the window reads as
- * "still alive" and produces a false `restart_in_flight`. That fails in the safe
- * direction — a restart that did not happen, rather than one that happened to the
- * wrong process — and the age bound stops it lasting.
+ * Staleness needs positive evidence that the owner is gone: its PID unused, or naming another process
+ * by creation identity (#9230). A refused signal (EPERM) or an unreadable identity keeps the lock, which
+ * fails in the safe direction — a restart that did not happen, rather than two at once. Only a record
+ * from an older version, which carries no identity, is still bounded by age.
  */
 export function acquireDesktopRestartLock(
   io: DesktopRestartLockIo = {},
 ): DesktopRestartLockAcquisition {
   const path = io.lockPath ?? defaultLockPath();
-  const isAlive = io.isAlive ?? defaultIsAlive;
   const now = io.now ?? Date.now;
   const self = io.pid ?? process.pid;
+  // Without its own identity this process could neither release nor hand on a lock it took.
+  const record = recordFor(self, now(), io);
+  if (!record) return { acquired: false, heldBy: 0, reason: "identity_unavailable" };
 
   const existing = readRecord(path);
   if (existing) {
     // Own-pid reentrancy: a lock handed to us, or one we already hold.
-    if (existing.ownerPid === self) return { acquired: true, record: existing };
-    const stale = !isAlive(existing.ownerPid) || now() - existing.createdAtMs > LOCK_MAX_AGE_MS;
-    if (!stale) return { acquired: false, heldBy: existing.ownerPid };
+    if (namesSelf(existing, self, io)) return { acquired: true, record: existing };
+    if (!ownerGone(existing, io, now())) return { acquired: false, heldBy: existing.ownerPid };
     // Stale. Clear it and then compete for the exclusive create like anyone else rather
     // than writing straight over it: two processes can observe the same stale lock, and
     // only O_EXCL decides which of them actually gets it.
@@ -149,11 +190,10 @@ export function acquireDesktopRestartLock(
     }
   }
 
-  const record: DesktopRestartLockRecord = { ownerPid: self, createdAtMs: now() };
   if (tryCreateExclusive(path, record)) return { acquired: true, record };
 
   const winner = readRecord(path);
-  if (winner && winner.ownerPid === self) return { acquired: true, record: winner };
+  if (winner && namesSelf(winner, self, io)) return { acquired: true, record: winner };
   if (winner) {
     // Lost the race fairly. Reporting contention is the honest answer; retrying would be
     // the queue this deliberately avoids, and queueing rebuilds the same race one step
@@ -173,7 +213,7 @@ export function acquireDesktopRestartLock(
   }
   if (tryCreateExclusive(path, record)) return { acquired: true, record };
   const successor = readRecord(path);
-  if (successor && successor.ownerPid === self) return { acquired: true, record: successor };
+  if (successor && namesSelf(successor, self, io)) return { acquired: true, record: successor };
   return { acquired: false, heldBy: successor?.ownerPid ?? 0 };
 }
 
@@ -192,9 +232,13 @@ export function transferDesktopRestartLock(
   const now = io.now ?? Date.now;
   const self = io.pid ?? process.pid;
   const existing = readRecord(path);
-  if (!existing || existing.ownerPid !== self) return false;
+  if (!existing || !namesSelf(existing, self, io)) return false;
+  const record = recordFor(toPid, now(), io);
+  // A helper the lock cannot identify could never prove it holds the lock, and a later process given
+  // its number must not inherit it: refuse, and the helper stays a no-op (handoff.ts).
+  if (!record) return false;
   try {
-    writeRecord(path, { ownerPid: toPid, createdAtMs: now() });
+    writeRecord(path, record);
     return true;
   } catch {
     return false;
@@ -211,7 +255,7 @@ export function releaseDesktopRestartLock(io: DesktopRestartLockIo = {}): void {
   const path = io.lockPath ?? defaultLockPath();
   const self = io.pid ?? process.pid;
   const existing = readRecord(path);
-  if (!existing || existing.ownerPid !== self) return;
+  if (!existing || !namesSelf(existing, self, io)) return;
   try {
     unlinkSync(path);
   } catch {
