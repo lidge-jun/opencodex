@@ -37,7 +37,7 @@ type Step = "refuse" | "ok" | "output-then-refuse" | "refuse-then-abort" | "tran
   | "heartbeat-bare-then-refuse" | "heartbeat-then-abort" | "unsafe-created-then-refuse" | "unsafe-refusal"
   | "unsafe-extension-then-refuse" | "unsafe-extension-snapshot-then-refuse" | "unsafe-untyped-then-refuse"
   | "refusal-with-frame-output" | "refusal-with-snapshot-output" | "queued-with-frame-output"
-  | "failed-with-frame-output";
+  | "failed-with-frame-output" | "lane-bare-then-refuse" | "lane-mismatch-then-refuse";
 
 const partialOutput = [{ id: "msg_partial", type: "message", role: "assistant", status: "in_progress",
   content: [{ type: "output_text", text: "partial answer", annotations: [] }] }];
@@ -71,6 +71,15 @@ class FakeWebSocket {
     this.emit("open", {});
     if (step === "silent") return;
     const id = `resp_${FakeWebSocket.instances.indexOf(this)}`;
+    if (step === "lane-bare-then-refuse" || step === "lane-mismatch-then-refuse") {
+      const stream_id = "lane-" + id;
+      this.frame({ type: "response.created", stream_id, response: { id, status: "in_progress", output: [] } });
+      this.frame({ type: "response.heartbeat", stream_id, sequence_number: 2 });
+      this.frame({ type: "response.in_progress", stream_id, response: { id, status: "in_progress", output: [] } });
+      this.frame({ type: "error", stream_id: step === "lane-mismatch-then-refuse" ? "foreign" : stream_id,
+        error: { code: "server_is_overloaded", message: "Our servers are currently overloaded." } });
+      return;
+    }
     this.frame({ type: "response.created", response: { id, status: "in_progress", output: [] },
       ...(step === "unsafe-created-then-refuse" ? { replayUnsafe: true } : {}) });
     if (step === "heartbeat-then-refuse" || step === "heartbeat-output-then-refuse"
@@ -257,6 +266,35 @@ function failures(accountId: string): number {
 }
 
 describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", () => {
+  test.each([
+    [undefined, 10_000],
+    [{ enabled: true, holdMaxMs: 60_000 }, 60_000],
+    [{ enabled: false, holdMaxMs: 120_000 }, 10_000],
+  ] as const)("Pool hold policy %j", (policy, expectedMaxMs) => {
+    const provider = {
+      adapter: "openai-responses",
+      authMode: "forward",
+      transientRetryOn5xx: policy,
+    } as OcxConfig["providers"][string];
+    const hold = subscriptionPreOutputRefusalHold({ kind: "pool", accountId: "work" }, provider!, 200_000, false);
+    expect(hold).toEqual({ maxMs: expectedMaxMs, until: expect.any(Number) });
+  });
+
+  test.each([
+    ["lane-bare-then-refuse", 2, "response.completed"],
+    ["lane-mismatch-then-refuse", 1, "server_is_overloaded"],
+  ] as const)("direct main %s has %i physical sends", async (step, expected, terminal) => {
+    const config = poolConfig([]);
+    config.providers.openai!.codexAccountMode = "direct";
+    config.providers.openai!.transientRetryOn5xx = { enabled: true, attempts: 2 };
+    FakeWebSocket.plan = [step, "ok"];
+    const { response, body } = await send(config);
+    expect(response.status).toBe(200);
+    expect(body).toContain(terminal);
+    expect(FakeWebSocket.instances.flatMap(socket => socket.sent)).toHaveLength(expected);
+    expect(sockets()).toEqual(Array(expected).fill("Bearer caller-access"));
+  });
+
   test.each([undefined, {}, { enabled: false, attempts: 4 }])("main leaves the hold off with policy %j", async policy => {
     const config = poolConfig([]);
     const provider = config.providers.openai!;
@@ -402,6 +440,22 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
     expect(logCtx.activeAttempt?.recoveryKinds?.includes("transient-5xx") ?? false).toBe(retried);
     logCtx.spendTracker!.settle(undefined);
     expect(sharedSpendLedger().snapshot("pool", "openai")).toMatchObject({ reserved: 0, unresolved: attempts * 100 });
+  });
+
+  test.each([
+    { step: "lane-bare-then-refuse", attempts: 2, expected: 2, terminal: "response.completed" },
+    { step: "lane-mismatch-then-refuse", attempts: 2, expected: 1, terminal: "server_is_overloaded" },
+    { step: "lane-bare-then-refuse", attempts: 1, expected: 1, terminal: "server_is_overloaded" },
+  ] as const)("pool lane refusal uses $expected/$attempts physical sends", async ({ step, attempts, expected, terminal }) => {
+    const config = poolConfig([WORK]);
+    config.providers.openai!.transientRetryOn5xx = { enabled: true, attempts };
+    FakeWebSocket.plan = [step, "ok"];
+    const { response, body, logCtx } = await send(config);
+    expect(response.status).toBe(200);
+    expect(body).toContain(terminal);
+    expect(FakeWebSocket.instances.flatMap(socket => socket.sent)).toHaveLength(expected);
+    expect(sockets()).toEqual(Array(expected).fill("Bearer work-access"));
+    expect(logCtx.activeAttempt?.sendCount).toBe(expected);
   });
 
   test("the same account is retried first and serves the turn", async () => {

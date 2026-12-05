@@ -2106,6 +2106,7 @@ export const ru: Record<TKey, string> = {
   "pws.xaiChatOptInMixed": "Только одна модель использует Chat.",
   "pws.subscriptionRetries": "Повторы с той же моделью до начала ответа",
   "pws.subscriptionRetriesDefault": "По умолчанию (без повторов для основного аккаунта)",
+  "pws.subscriptionRetryHold": "Ожидание отказа до начала ответа (мс)",
   "pws.cursorTransport": "Транспорт Cursor",
   "pws.cursorTransportHttp2": "HTTP/2 (по умолчанию)",
   "pws.cursorTransportHttp1": "HTTP/1.1 (совместимость с прокси)",

@@ -36,6 +36,19 @@ test("ChatGPT settings display retries and save total sends including the first"
   }
 });
 
+test("ChatGPT settings preserve and patch the pre-output hold window", () => {
+  const saved = provider({ name: "openai", transientRetryOn5xx: { attempts: 3, holdMaxMs: 90_000 } });
+  const baseline = providerSettingsDraftFromItem(saved);
+  expect(baseline.subscriptionRetryHoldMs).toBe("90000");
+  const draft = { ...baseline, subscriptionRetryHoldMs: "60000" };
+  expect(providerSettingsDeltaPatch(draft, baseline, saved, saved.baseUrl).patch)
+    .toEqual({ transientRetryOn5xx: { attempts: 3, holdMaxMs: 60000 } });
+
+  const cleared = { ...baseline, subscriptionRetryHoldMs: "" };
+  expect(providerSettingsDeltaPatch(cleared, baseline, saved, saved.baseUrl).patch)
+    .toEqual({ transientRetryOn5xx: { attempts: 3 } });
+});
+
 test("ChatGPT drafts display the default until an enabled send total is configured", () => {
   for (const transientRetryOn5xx of [undefined, {}, { enabled: true }, { enabled: false, attempts: 4 }]) {
     const saved = provider({ name: "openai", transientRetryOn5xx });

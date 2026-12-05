@@ -3368,6 +3368,7 @@ export const ko: Record<TKey, string> = {
   "pws.xaiChatOptInMixed": "한 모델만 Chat을 사용합니다.",
   "pws.subscriptionRetries": "출력 전 같은 모델 재시도 횟수",
   "pws.subscriptionRetriesDefault": "기본값 (메인 계정 재시도 끔)",
+  "pws.subscriptionRetryHold": "출력 전 거부 대기 시간(ms)",
   "pws.cursorTransport": "Cursor 전송",
   "pws.cursorTransportHttp2": "HTTP/2 (기본값)",
   "pws.cursorTransportHttp1": "HTTP/1.1 (프록시 호환)",

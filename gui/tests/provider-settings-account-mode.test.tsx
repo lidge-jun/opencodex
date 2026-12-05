@@ -124,11 +124,15 @@ test("the ChatGPT settings picker saves the selected number of extra retries", a
   expect(select.getAttribute("role")).toBe("combobox");
   expect(select.textContent).toContain("Default (main retries off)");
   await chooseOption(select, "5");
+  const hold = container.querySelector<HTMLInputElement>('input[placeholder="10000"]')!;
+  hold.value = "90000";
+  hold.dispatchEvent(new Event("input", { bubbles: true }));
+  hold.dispatchEvent(new Event("change", { bubbles: true }));
   const saveButton = container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!;
   await act(async () => {
     saveButton.click();
   });
-  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 6 } }]);
+  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 6, holdMaxMs: 90000 } }]);
   await act(async () => {
     root.unmount();
   });

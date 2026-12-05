@@ -2014,6 +2014,7 @@ export const ja: Record<TKey, string> = {
   "pws.xaiChatOptInMixed": "片方のモデルのみ Chat を使用しています。",
   "pws.subscriptionRetries": "出力前に同じモデルで再試行する回数",
   "pws.subscriptionRetriesDefault": "既定（メインアカウントの再試行なし）",
+  "pws.subscriptionRetryHold": "出力前の拒否待機時間（ミリ秒）",
   "pws.cursorTransport": "Cursor トランスポート",
   "pws.cursorTransportHttp2": "HTTP/2（デフォルト）",
   "pws.cursorTransportHttp1": "HTTP/1.1（プロキシ互換）",
