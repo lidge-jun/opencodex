@@ -584,17 +584,23 @@ function applyPromptLengthPricing(
  */
 function applyPriorityMultiplier(
   cost4: Cost4,
-  provider: string,
+  price: MatchedPrice,
   modelId: string,
+  outcome: AttemptTierOutcome | undefined,
   serviceTier?: ServiceTierInput,
   contextTier?: ContextTierName,
   customThresholdApplied?: true,
 ): [Cost4, number] {
+  const { provider } = price;
   if (canonicalFastTierMarker(tierScalar(serviceTier)) !== "priority") return [cost4, 1];
   if (contextTier && findContextTier(provider, modelId)?.confirmedPriorityRelation !== "stack") return [cost4, 1];
   if (customThresholdApplied && isConfirmedFast(serviceTier)
     && findContextTier(provider, modelId)?.confirmedPriorityRelation === "lower-bound") return [cost4, 1];
-  const rule = findPriorityPricingRule(provider, modelId);
+  const officialAnthropicFast = price.source !== "user" && outcome?.firstPartyAnthropicFast === true
+    && outcome.wireKind === "anthropic-speed" && outcome.wireValue === "fast"
+    && outcome.canonical === "priority" && outcome.confirmation === "confirmed" && outcome.responseTierAuthoritative !== false;
+  const rule = findPriorityPricingRule(provider, modelId)
+    ?? (officialAnthropicFast ? findPriorityPricingRule("anthropic-apikey", modelId) : undefined);
   if (rule?.requiresResponseConfirmation && !isConfirmedFast(serviceTier)) return [cost4, 1];
   const multiplier = rule?.multiplier ?? 1;
   if (multiplier === 1) return [cost4, 1];
@@ -837,7 +843,7 @@ export function estimateAttemptCost(
   const requestPricedAt = typeof serviceTier === "object" && serviceTier.pricedAt !== undefined ? { pricedAt: serviceTier.pricedAt } : {};
   const [effectiveCost4, multiplier] = ultrafastPrices(price.provider, attempt.model, requestPricedAt, attempt.tierOutcome)
     ? [tieredCost4, 1] as const
-    : applyPriorityMultiplier(tieredCost4, price.provider, attempt.model, attemptServiceTier, contextTier, customThresholdApplied);
+    : applyPriorityMultiplier(tieredCost4, price, attempt.model, attempt.tierOutcome, attemptServiceTier, contextTier, customThresholdApplied);
   const ultrafast = applyUltrafastMultiplier(
     effectiveCost4, price.provider, attempt.model, requestPricedAt, attempt.tierOutcome, contextTier,
   );
@@ -1004,12 +1010,13 @@ export function estimateRequestCost(
   const tokens = normalizeCostTokens(input.usage);
   const price = resolveMatchedPrice(input.provider, input.model, overlays, userOverlays, input);
   if (!price) return null;
+  const outcome = typeof input.serviceTier === "object" ? input.serviceTier.tierOutcome : undefined;
   const [tieredCost4, contextTier, contextPriorityLowerBound, customThresholdApplied] = applyPromptLengthPricing(
     price.cost4, price.provider, input.model, input.usage.inputTokens, input.serviceTier, price.promptLengthPricing,
   );
   const [effectiveCost4, multiplier] = ultrafastPrices(price.provider, input.model, input.serviceTier, undefined)
     ? [tieredCost4, 1] as const
-    : applyPriorityMultiplier(tieredCost4, price.provider, input.model, input.serviceTier, contextTier, customThresholdApplied);
+    : applyPriorityMultiplier(tieredCost4, price, input.model, outcome, input.serviceTier, contextTier, customThresholdApplied);
   const ultrafast = applyUltrafastMultiplier(
     effectiveCost4, price.provider, input.model, input.serviceTier, undefined, contextTier,
   );
@@ -1019,7 +1026,7 @@ export function estimateRequestCost(
   // inherit the token-rate floor that the fallback path resolved on the way in.
   const priorityLowerBound = billed.billing === undefined && (contextPriorityLowerBound || ultrafast.lowerBound === true || isOpenRouterPriorityLowerBound(
     price.provider,
-    typeof input.serviceTier === "object" ? input.serviceTier.tierOutcome : undefined,
+    outcome,
   ));
   const serviceTierPricing = billed.billing === undefined ? ultrafast.pricing : undefined;
   return {

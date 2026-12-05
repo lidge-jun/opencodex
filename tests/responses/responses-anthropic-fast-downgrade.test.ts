@@ -20,6 +20,8 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import * as proxyEnv from "../../src/lib/proxy-env";
 import { createResponsesSendBudget } from "../../src/server/responses/request-send-budget";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
+import { estimateAttemptCost, estimateRequestCost, serviceTierContext } from "../../src/usage/cost";
+import { normalizedAttempts } from "../../src/usage/log";
 
 const originalFetch = globalThis.fetch;
 const originalHome = process.env.OPENCODEX_HOME;
@@ -67,11 +69,11 @@ function refusal(error: typeof CREDITS | typeof GENERIC): Response {
   return Response.json(error, { status: 429 });
 }
 
-function success(): Response {
+function success(speed?: "fast" | "standard"): Response {
   return Response.json({
     id: "msg-ok", type: "message", role: "assistant", model: "claude-opus-5-5",
     content: [{ type: "text", text: "ok" }], stop_reason: "end_turn",
-    usage: { input_tokens: 1, output_tokens: 1 },
+    usage: { input_tokens: 1, output_tokens: 1, speed },
   });
 }
 
@@ -121,6 +123,47 @@ function cleanupTestState(): void {
 afterEach(cleanupTestState);
 
 describe("Anthropic fast refusal in Responses dispatch", () => {
+  test.each([
+    { name: "confirmed Fast", speed: "fast", multiplier: 2 },
+    { name: "Standard", speed: "standard", multiplier: 1 },
+    { name: "unconfirmed Fast", speed: undefined, multiplier: 1 },
+    { name: "third-party Fast", speed: "fast", multiplier: 1, thirdParty: true },
+  ] as const)("a renamed Anthropic API route prices $name", async scenario => {
+    const { speed, multiplier } = scenario;
+    fakeUpstream(() => success(speed));
+    const cfg = config();
+    const provider = "my-claude";
+    const model = "claude-opus-5-5";
+    const configuredProvider = cfg.providers["anthropic-apikey"]!;
+    cfg.providers = { [provider]: "thirdParty" in scenario ? {
+      ...configuredProvider, baseUrl: "https://anthropic-compatible.example.test",
+      modelSupportsServiceTier: { [model]: true },
+      fastWire: { kind: "anthropic-speed", canonicalToWire: { priority: "fast" }, foreignCallerTiers: "drop" },
+    } : configuredProvider };
+    cfg.defaultProvider = provider;
+    const logCtx: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(request(undefined, `${provider}/${model}`), cfg, logCtx);
+    await response.text();
+    expect(response.status).toBe(200);
+    const input = { provider, model, adapter: "anthropic", usageStatus: "reported" as const,
+      usage: { inputTokens: 1, outputTokens: 1 } };
+    const attempt = { ...input, ordinal: 1, status: 200, durationMs: 1, sendCount: 1, tierOutcome: logCtx.activeAttempt!.tierOutcome! };
+    const [stored] = normalizedAttempts(JSON.parse(JSON.stringify([attempt])));
+    expect(stored?.tierOutcome?.confirmation).toBe(speed === "fast" ? "confirmed" : speed === "standard" ? "downgraded" : "assumed");
+    const standard = estimateRequestCost(input)!;
+    const tier = serviceTierContext({ tierOutcome: stored!.tierOutcome });
+    const expected = standard.cost.total * multiplier;
+    expect(estimateRequestCost({ ...input, serviceTier: tier })!.cost.total).toBeCloseTo(expected, 12);
+    expect(estimateAttemptCost(stored!)!.cost.total).toBeCloseTo(expected, 12);
+    expect(estimateAttemptCost({ ...stored!, tierOutcome: undefined }, undefined, tier)!.cost.total)
+      .toBeCloseTo(standard.cost.total, 12);
+    const override = {
+      provider, modelId: model, cost4: { input: 10, output: 20, cacheRead: 1, cacheWrite: 10 },
+      source: "test", verifiedAt: "user-configured", status: "verified" as const,
+    };
+    expect(estimateRequestCost({ ...input, serviceTier: tier }, undefined, [override])!.cost.total).toBeCloseTo(0.00003, 12);
+  });
+
   test.each([
     { name: "on", fastEnabled: true, fast: true },
     { name: "off", fastEnabled: false, fast: false },
