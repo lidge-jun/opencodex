@@ -245,6 +245,7 @@ export const CAPABILITIES: readonly Capability[] = [
       { name: "--json", value: "boolean", summary: "Emit a versioned plan or result." },
       { name: "--tag", value: "string", summary: "Select latest or preview for the legacy update or plan." },
       { name: "--version", value: "string", summary: "Select an exact version for a plan or apply." },
+      { name: "--allow-downgrade", value: "boolean", summary: "With --version, permit a version older than the installed one (not below 2.97.0)." },
       { name: "--expect-plan", value: "string", summary: "Require the apply plan to match this planToken." },
       { name: "--not-after", value: "string", summary: "Refuse mutation after this Unix millisecond deadline." },
       { name: "--desktop", value: "boolean", summary: "Update a Windows Desktop installation headlessly (signature-verified MSI)." },

@@ -1,7 +1,7 @@
 const CORE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
 export function isOrchestratedUpdateArgv(argv) {
-  return argv.some(arg => /^(--plan|--yes|--json|--expect-plan|--not-after|--orchestrated-expect|--orchestrated-result)(?:=|$)/.test(arg));
+  return argv.some(arg => /^(--plan|--yes|--json|--allow-downgrade|--expect-plan|--not-after|--orchestrated-expect|--orchestrated-result)(?:=|$)/.test(arg));
 }
 
 /**
@@ -36,7 +36,7 @@ function strictSemver(value) {
 /** Parse only the public orchestrated grammar; callers map an invalid result to exit 64. */
 export function parseOrchestratedUpdateArgs(argv) {
   const flags = new Map();
-  const switches = new Set(["--plan", "--yes", "--json"]);
+  const switches = new Set(["--plan", "--yes", "--json", "--allow-downgrade"]);
   const values = new Set(["--tag", "--version", "--expect-plan", "--not-after"]);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -54,11 +54,14 @@ export function parseOrchestratedUpdateArgs(argv) {
   const tag = flags.get("--tag"), version = flags.get("--version");
   if (tag !== undefined && tag !== "latest" && tag !== "preview") return { ok: false };
   if (version !== undefined && !strictSemver(version)) return { ok: false };
+  // A downgrade is only ever explicit: it names the exact version to land on.
+  const allowDowngrade = flags.has("--allow-downgrade");
+  if (allowDowngrade && version === undefined) return { ok: false };
   const expectPlan = flags.get("--expect-plan"), deadline = flags.get("--not-after");
   if (plan && (expectPlan !== undefined || deadline !== undefined)) return { ok: false };
   if (expectPlan !== undefined && !/^[A-Za-z0-9_-]{16,128}$/.test(expectPlan)) return { ok: false };
   if (deadline !== undefined && (!/^\d+$/.test(deadline) || !Number.isSafeInteger(Number(deadline)) || Number(deadline) <= 0)) return { ok: false };
   return { ok: true, mode: plan ? "plan" : "apply", ...(tag === undefined ? {} : { tag }),
-    ...(version === undefined ? {} : { version }), ...(expectPlan === undefined ? {} : { expectPlan }),
+    ...(version === undefined ? {} : { version }), ...(allowDowngrade ? { allowDowngrade: true } : {}), ...(expectPlan === undefined ? {} : { expectPlan }),
     ...(deadline === undefined ? {} : { notAfter: Number(deadline) }) };
 }
