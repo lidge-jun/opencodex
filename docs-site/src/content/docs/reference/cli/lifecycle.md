@@ -1480,6 +1480,16 @@ the `canApply` and `reason` fields describe eligibility. An apply that exits 10,
 `opencodex: update refused|failed|unverified (<code>): <reason>`, matching its exit code and the
 `error` code; stdout carries only the JSON result. Invalid usage (64) prints the usage line instead.
 
+An orchestrator can run the installed `ocx` by absolute path from a shell whose
+`PATH` has no npm or Bun. For npm and Bun global installs on Linux, plan
+and apply then also look for the package manager in the install's own prefix
+(`<prefix>/bin` for npm, `~/.bun/bin` for Bun), and for Node beside the Node running
+`ocx`, after every directory already on `PATH`. A directory is used only when every part of
+its path, and every link followed to reach it or the `npm`, `node` and `bun` in it, is
+owned by you or root and no other user can change it. pnpm installs, and every install on macOS
+(where access control lists can grant write access the file mode does not show) and Windows,
+still need the package manager on `PATH`.
+
 Compiled standalone installs, including the Windows MSI Desktop bundle, are updated through **Check for Updates…** in OpenCodex Desktop, by `ocx update --desktop` on a Windows Desktop installation (below), or by reinstalling the standalone binary from [GitHub Releases](https://github.com/lidge-jun/opencodex/releases). `ocx system update check` reports `installer: "standalone"`, `canUpdate: false`, and `reason: "standalone_install"` with that guidance. `ocx update` without `--desktop` exits unsuccessfully with the same hint; it does not run a package-manager update for the compiled executable. When a Debian package owns the executable (the Linux desktop package's `/usr/bin/ocx`), both name the package update instead (above). A genuine source checkout still reports `installer: "source"` and `reason: "source_checkout"`.
 
 If your host already uses an external updater, such as a systemd timer that deploys

@@ -42,6 +42,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { scopeTranspilerCacheToRuntime } from \"../src/lib/bun-transpiler-cache-scope.mjs\";",
     "import { findDesktopCli, findPathBun } from \"../src/lib/bun-path-runtime.mjs\";",
     "import { npmInvocation } from \"../src/update/npm-invocation.mjs\";",
+    "import { appendOwnPackageManagerPath, ownPackageManagerDirs } from \"../src/update/own-tool-path.mjs\";",
     // Both installer entry points authorize the package spawn.
     'import { runNpmInstall, runWindowsInstallerSync } from "../src/update/npm-install.mjs";',
     "import { pnpmInvocationForPath, resolvePnpmCommands } from \"../src/update/pnpm-invocation.mjs\";",
@@ -382,6 +383,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/update/supervised-recovery.mjs": [
     "import { guardedRun, guardedSpawnSync, UpdateMutationRefusedError } from \"./mutation-guard.mjs\";"
+  ],
+  "src/update/own-tool-path.mjs": [
+    "import { lstatSync, readlinkSync } from \"node:fs\";",
+    "import { delimiter, dirname, isAbsolute, join, resolve, sep } from \"node:path\";"
   ],
   "src/update/teardown-handover.ts": [
     "import { clearPendingTeardown, isPendingTeardownAbandoned, listPendingTeardowns, pendingTeardownPathFor, pendingTeardownsAreExactly, readPendingTeardown, } from \"../config/pending-teardown\";",
