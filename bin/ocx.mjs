@@ -45,6 +45,7 @@ import { isRealBunBinary } from "../src/lib/bun-binary-validator.mjs";
 import { scopeTranspilerCacheToRuntime } from "../src/lib/bun-transpiler-cache-scope.mjs";
 import { findDesktopCli, findPathBun } from "../src/lib/bun-path-runtime.mjs";
 import { npmInvocation } from "../src/update/npm-invocation.mjs";
+import { appendOwnPackageManagerPath, ownPackageManagerDirs } from "../src/update/own-tool-path.mjs";
 import { runNpmInstall, runWindowsInstallerSync } from "../src/update/npm-install.mjs";
 import { runPosixInstallerSync } from "../src/update/posix-install-supervisor.mjs";
 import { pnpmInvocationForPath, resolvePnpmCommands } from "../src/update/pnpm-invocation.mjs";
@@ -1350,6 +1351,15 @@ if (updateHelpRequested) {
 if (process.argv[2] === "update" && process.argv.slice(3).includes("--desktop")) {
   console.error("opencodex: 'ocx update --desktop' updates a Windows OpenCodex Desktop installation and must be run with that installation's ocx.exe. This ocx is a package installation; update it with 'ocx update'.");
   process.exit(64);
+}
+
+// An orchestrator or SSH command often starts ocx by absolute path in a shell whose PATH has no
+// npm or bun. An update still uses the package manager that owns this install: its own trusted
+// prefix bin, then the running Node for npm's env-node shebang, follow the caller's PATH.
+if (process.argv[2] === "update" && isNodeModulesInstall()) {
+  const ownPath = appendOwnPackageManagerPath(process.env.PATH,
+    ownPackageManagerDirs({ packageRoot: resolve(here, ".."), execPath: process.execPath }));
+  if (ownPath !== undefined) process.env.PATH = ownPath;
 }
 
 // This intercept precedes Desktop handoff, boot restore and install-capable Bun resolution.
