@@ -12,6 +12,7 @@ import {
   takeOptionWithSyntax,
   type RuntimeApiDeps,
 } from "./runtime-api";
+import { USAGE_APP_ACCEPT } from "../usage/app-breakdown";
 import { followLogs } from "./log-follow";
 import { handleLogFilterCommand } from "./log-view-filter";
 import { handleLogGetCommand, handleLogHistoryCommand } from "./log-history";
@@ -232,10 +233,11 @@ async function usage(argv: string[], deps: RuntimeApiDeps): Promise<void> {
       throw new Error("Client connection changed while reading usage; retry for the current connection");
     }
   } else {
-    if (apiKeyId === undefined) result = await runtimeRequest<UsageSummary>(`/api/usage${suffix}`, {}, deps);
+    const headers = { Accept: USAGE_APP_ACCEPT };
+    if (apiKeyId === undefined) result = await runtimeRequest<UsageSummary>(`/api/usage${suffix}`, { headers }, deps);
     else {
       try {
-        result = await runtimeRequest<UsageSummary & { filter?: UsageFilterEcho }>(`/api/usage${suffix}`, { redirect: "error", credentials: "omit" }, deps);
+        result = await runtimeRequest<UsageSummary & { filter?: UsageFilterEcho }>(`/api/usage${suffix}`, { headers, redirect: "error", credentials: "omit" }, deps);
       } catch (error) {
         if (error instanceof RuntimeApiError && error.code === "proxy_not_running") throw error;
         throw new Error("Key-scoped usage could not be read. Check runtime access and retry.");

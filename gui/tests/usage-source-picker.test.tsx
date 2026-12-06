@@ -17,7 +17,7 @@ let host: HTMLElement;
 let calls: { url: string; init?: RequestInit }[];
 const originalFetch = globalThis.fetch;
 let serial = 0;
-const counts = { all: 90, codex: 30, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, aside: 5, other: 6, unknown: 12 };
+const counts = { all: 90, codex: 30, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, hermes: 4, aside: 5, other: 6, unknown: 12 };
 function echo(url: string) {
   const query = new URL(url).searchParams;
   return { client: query.get("client"), device: query.get("device") === "key" ? { kind: "key", id: query.get("apiKeyId") } : { kind: query.get("device") } };
@@ -71,7 +71,7 @@ function radio(name: string) { return [...document.querySelectorAll<HTMLButtonEl
 test("monochrome client marks share dark-mode treatment while colored logos remain unchanged", async () => {
   await mount();
   await click(trigger());
-  for (const [name, mono] of [["Grok", true], ["OpenCode", true], ["Aside", true], ["Codex", false], ["Claude Code", false]] as const) {
+  for (const [name, mono] of [["Grok", true], ["OpenCode", true], ["Hermes Agent", true], ["Aside", true], ["Codex", false], ["Claude Code", false]] as const) {
     const icon = radio(name).querySelector("img");
     expect(icon).not.toBeNull();
     expect(icon!.classList.contains("usage-source-mark--mono")).toBe(mono);
@@ -105,6 +105,32 @@ test("selects app and device independently, searches, and restores focus on Esca
   expect(document.activeElement).toBe(trigger());
   expect(trigger().textContent).toContain("Laptop");
   expect(calls.filter(call => call.url.includes("source-facets")).every(call => { const params = new URL(call.url).searchParams; return !params.has("surface") && call.init?.cache === "no-store"; })).toBe(true);
+});
+
+test("filters usage by Hermes Agent", async () => {
+  await mount();
+  await click(trigger());
+  const hermes = radio("Hermes Agent");
+  expect(hermes.textContent).toContain("4");
+  expect(hermes.querySelector("img")?.getAttribute("src")).toBe("/provider-icons/hermes-agent.svg");
+  await click(hermes);
+  expect(radio("Hermes Agent").getAttribute("aria-checked")).toBe("true");
+  expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes("client=hermes&device=all"))).toBe(true);
+});
+
+test("keeps existing app counts when an older proxy omits the Hermes facet", async () => {
+  const defaultFetch = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (!url.includes("source-facets")) return defaultFetch(input, init);
+    const { hermes: _hermes, ...apps } = counts;
+    return response({ ...facets(url), apps });
+  }) as typeof fetch;
+  await mount();
+  await click(trigger());
+  expect(radio("Grok").textContent).toContain("3");
+  expect(radio("Hermes Agent").textContent).toContain("—");
+  expect(document.body.textContent).not.toContain("Counts unavailable or incomplete");
 });
 
 test("unverified clients explain that traffic may remain unknown", async () => {
