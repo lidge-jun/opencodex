@@ -123,13 +123,14 @@ test("keeps existing app counts when an older proxy omits the Hermes facet", asy
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
     if (!url.includes("source-facets")) return defaultFetch(input, init);
-    const { hermes: _hermes, ...apps } = counts;
+    const { hermes: _hermes, "openviking-vlm": _vlm, "openviking-planner": _planner, vikingbot: _bot, ...apps } = counts;
     return response({ ...facets(url), apps });
   }) as typeof fetch;
   await mount();
   await click(trigger());
   expect(radio("Grok").textContent).toContain("3");
   expect(radio("Hermes Agent").textContent).toContain("—");
+  expect(radio("VikingBot").textContent).toContain("—");
   expect(document.body.textContent).not.toContain("Counts unavailable or incomplete");
 });
 
