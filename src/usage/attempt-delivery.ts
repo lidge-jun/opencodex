@@ -60,6 +60,11 @@ const TERMINAL_EVENTS: ReadonlySet<string> = new Set([
 const SIDE_EFFECT_ITEM_TYPES: ReadonlySet<string> = new Set([
   "function_call",
   "custom_tool_call",
+  "local_shell_call",
+  "shell_call",
+  "computer_call",
+  "apply_patch_call",
+  "tool_search_call",
   "web_search_call",
 ]);
 

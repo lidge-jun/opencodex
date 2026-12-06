@@ -63,6 +63,20 @@ describe("attempt delivery summary", () => {
     expect(target.deliverySummary!.relayedEvents).toBe(3);
   });
 
+  test("client shell, computer, patch and tool-search calls are side effects once", () => {
+    for (const type of ["local_shell_call", "shell_call", "computer_call", "apply_patch_call", "tool_search_call"]) {
+      const target: AttemptDeliveryTarget = {};
+      const recorder = bindAttemptDeliveryRecorder({}, () => target);
+      recorder.noteRelayedEvent(classifyRelayedResponseEvent("response.output_item.added", {
+        item: { type, call_id: "call-1" },
+      }));
+      recorder.noteRelayedEvent(classifyRelayedResponseEvent("response.output_item.done", {
+        item: { type, call_id: "call-1" },
+      }));
+      expect(target.deliverySummary!.sideEffectEvents).toBe(1);
+    }
+  });
+
   test("framing and control frames are relayed events but not semantic or terminal ones", () => {
     for (const name of ["response.created", "response.heartbeat", "response.output_item.done"]) {
       const observation = classifyRelayedResponseEvent(name, {});
