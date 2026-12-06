@@ -438,6 +438,28 @@ describe("runResolve", () => {
     expect(errors[0]).toContain("ocx start");
   });
 
+  test("liveness_unknown from observeLiveness names endpoints and manual recovery without mocking findLive (#9340)", async () => {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100 }, source: "file", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "unknown", live: null }),
+      readRuntime: () => ({ port: 10100, hostname: "::1" }),
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(errors[0]).toContain("[::1]:10100");
+    expect(errors[0]).toContain("127.0.0.1:10100");
+    expect(errors[0]).toContain("endpoint-unverified");
+    expect(errors[0]).toContain("ocx start");
+  });
+
   test("the default output is two human lines, never JSON", async () => {
     const lines: string[] = [];
     const code = await runResolve({ json: false }, {

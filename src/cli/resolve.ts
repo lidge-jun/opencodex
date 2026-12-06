@@ -275,6 +275,14 @@ function reportHuman(json: ResolveJson, stdout: { log: (s: string) => void }): v
   }
 }
 
+function formatResolveEndpoints(endpoints: readonly { port: number; hostname?: string }[]): string {
+  return endpoints.map(endpoint => {
+    const host = endpoint.hostname ?? "127.0.0.1";
+    const formatted = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+    return `${formatted}:${endpoint.port}`;
+  }).join(", ");
+}
+
 /**
  * Run `ocx resolve` over injected I/O. Returns the exit code. The production defaults
  * read config through the diagnostics surface (which distinguishes missing, valid and
@@ -326,15 +334,16 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     return fail("discovery_failed", `resolve failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!live) {
+    const endpoints = endpointsToProve(readRuntime(), diagnostics.config);
+    const targets = formatResolveEndpoints(endpoints);
     if (unknownReason !== undefined) {
-      return fail("liveness_unknown", `resolve: liveness is unknown (${unknownReason}); refusing to treat unknown as absent. ocx start refuses for the same reason.`);
+      return fail("liveness_unknown", `resolve: liveness is unknown on ${targets} (${unknownReason}); refusing to treat unknown as absent. ocx start refuses for the same reason; verify no proxy is listening or start it manually with \`ocx start\`.`);
     }
     // findLiveProxy collapses "definitely nothing" and "could not tell" into the same
     // null. The launch decision keys on this verdict, so resolve owes the caller the
     // tri-state answer the updater already enforces: only EVERY candidate definitively
     // dead is absence. Anything else is unknown, and unknown exits 1 — it must never
     // authorise starting a second runtime.
-    const endpoints = endpointsToProve(readRuntime(), diagnostics.config);
     let provenDown = false;
     try {
       provenDown = await everyEndpointProvenDownAsync(endpoints, probeEndpoint);
@@ -343,11 +352,6 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
       provenDown = false;
     }
     if (!provenDown) {
-      const targets = endpoints.map(endpoint => {
-        const host = endpoint.hostname ?? "127.0.0.1";
-        const formatted = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-        return `${formatted}:${endpoint.port}`;
-      }).join(", ");
       return fail("liveness_unknown", `resolve: liveness is unknown on ${targets} (a probe timed out or a listener withheld /healthz); refusing to treat unknown as absent. Verify no proxy is listening or start it manually with \`ocx start\`.`);
     }
   }
