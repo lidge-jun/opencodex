@@ -22,6 +22,7 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { removeCredential } from "../../oauth/store";
+import { projectUsageApps, type UsageAppSummary } from "../../usage/app-breakdown";
 import { getFailureProjection } from "../../usage/failure-projection-cache";
 import { MAX_USAGE_CONFIGURED_KEYS, parseUsageSource, snapshotConfiguredKeyIds } from "../../usage/source-filter";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
@@ -245,6 +246,9 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
   }
 
   if (url.pathname === "/api/usage" && req.method === "GET") {
+    const usageAccept = req.headers.get("accept");
+    const usageReply = <T extends { apps?: readonly UsageAppSummary[] }>(body: T): Response =>
+      Response.json(projectUsageApps(body, usageAccept), { headers: { "cache-control": "no-store" } });
     const source = parseUsageSource(url.searchParams);
     if (source.kind === "invalid") return jsonResponse({ error: "invalid usage source filter" }, 400);
     const unconfigured = source.kind === "filtered" && source.filter.device.kind === "unconfigured";
@@ -341,7 +345,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         && now < cached.freshUntil
         && now < cached.expiresAt
         && observedSize >= cached.lastSeenSize) {
-        return jsonResponse(refreshedUsageSummary(cached.summary, range, now));
+        return usageReply(refreshedUsageSummary(cached.summary, range, now));
       }
       if (cached && !filterRequested) discardUsageSummaryCacheEntry(cacheKey);
       if (filterRequested) {
@@ -366,7 +370,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
           snapshotWindowStart: accumulator.snapshotWindow.start,
           snapshotWindowEnd: accumulator.snapshotWindow.end,
         };
-        return unconfigured ? Response.json(body, { headers: { "cache-control": "no-store" } }) : jsonResponse(body);
+        return usageReply(body);
       }
 
       const configuredApiKeyIds = (config.apiKeys ?? []).map(key => key.id);
@@ -400,7 +404,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         || currentTimeZone !== aggregate.timeZone) {
         // The aggregate is internally consistent, but an input changed after
         // its scan. Serve it uncached and let the next request rebuild.
-        return jsonResponse(requestedSummary);
+        return usageReply(requestedSummary);
       }
       // Derived from the canonical constants rather than re-listed: a subset
       // literal type-checks perfectly happily, so a range added to the union
@@ -430,7 +434,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
           });
         }
       }
-      return jsonResponse(requestedSummary);
+      return usageReply(requestedSummary);
     } catch {
       if (sessionGuard && sessionGuard(ctx, "dashboard")) return expiredUsageSession();
       // A missing ledger is handled as an empty installation by the reader. Reaching this catch

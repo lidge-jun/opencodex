@@ -110,6 +110,20 @@ test("selects app and device independently, searches, and restores focus on Esca
   expect(calls.filter(call => call.url.includes("source-facets")).every(call => { const params = new URL(call.url).searchParams; return !params.has("surface") && call.init?.cache === "no-store"; })).toBe(true);
 });
 
+test("keeps existing app counts when an older proxy omits OpenViking facets", async () => {
+  const defaultFetch = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (!url.includes("source-facets")) return defaultFetch(input, init);
+    const { "openviking-vlm": _vlm, "openviking-planner": _planner, vikingbot: _bot, ...apps } = counts;
+    return response({ ...facets(url), apps });
+  }) as typeof fetch;
+  await mount();
+  await click(trigger());
+  expect(radio("Grok").textContent).toContain("3");
+  expect(radio("VikingBot").textContent).toContain("—");
+});
+
 test("unverified clients explain that traffic may remain unknown", async () => {
   await mount();
   await click(trigger());

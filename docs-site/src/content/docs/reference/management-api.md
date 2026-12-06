@@ -480,7 +480,7 @@ records identify usage; provider quota percentages remain separate upstream obse
 
 For app and device attribution, `GET /api/usage` accepts both `client` and `device` together.
 `client` is `all`, `codex`, `claude_code`, `claude_desktop`, `grok`, `opencode`, `aside`,
-`other`, or `unknown`. `device` is `all`, `no-key`, `key`, or `unconfigured`; `key` requires exactly one
+`openviking-vlm`, `openviking-planner`, `vikingbot`, `other`, or `unknown`. `device` is `all`, `no-key`, `key`, or `unconfigured`; `key` requires exactly one
 case-sensitive `apiKeyId`. These filters require `surface=all` or an omitted surface and cannot
 be combined with the JEV or failure projections. Invalid or repeated source options return 400.
 The response echoes the applied `sourceFilter` and `legacyUnclassifiedRequests` so consumers can
@@ -496,7 +496,7 @@ parameters and provides counts for a captured 30-day window, the filter echo and
 status. App counts respect the chosen device; device counts respect the chosen app. Individual key
 counts are limited to configured keys. Its `legacyUnclassifiedRequests` is the unclassified subset
 of the Codex option for the chosen device, regardless of the selected app. This endpoint and
-`unconfigured` reports use `no-store`.
+usage reports use `no-store`.
 Configured IDs that cannot be selected exactly, such as IDs with surrounding whitespace, remain in
 the configured snapshot but are omitted from individual device choices and counted in
 `unavailableConfiguredKeys`; they are never silently trimmed or classified as unconfigured.
@@ -504,9 +504,13 @@ If a dashboard session expires during an authorized facets or `unconfigured` sca
 returns 401 instead of the 403 used for a credential that lacks the required dashboard scope.
 For bounded resource use they refuse snapshots with more than 1,024 configured keys, an ID over
 256 characters, or more than 65,536 total ID characters rather than silently truncating them.
+Readers can advertise support for the OpenViking labels in the app breakdown with
+`Accept: application/json; ocx-apps=openviking-vlm|openviking-planner|vikingbot`. Usage reports omit the optional `apps` field
+when any reported app is outside the reader's advertised roster and the original roster.
+
 Client labels are best-effort classifications of inbound headers, not authentication, and raw
 headers are not stored as client attribution. The current classifier recognizes documented Codex,
-Claude and OpenCode signatures; it does not yet identify Grok, Aside or other Chat API apps
+Claude and OpenCode signatures and the listed OpenViking originators; it does not yet identify Grok, Aside or other Chat API apps
 automatically, so their unrecognized requests remain `unknown`. The `/v1/usage` data-key endpoint accepts `client`
 and echoes its authenticated-key scope without exposing the key ID. A Remote Link management relay
 accepts new source filters only for its authenticated link key; source-filtered snapshot bounds
