@@ -7,7 +7,12 @@ import {
   parseResolveArgs,
   runResolve,
 } from "../../src/cli/resolve";
-import type { LiveProxy } from "../../src/server/proxy-liveness";
+import {
+  observeProxyLiveness,
+  probeEndpointLiveness,
+  START_OWNERSHIP_LIVENESS,
+  type LiveProxy,
+} from "../../src/server/proxy-liveness";
 import type { ConfigDiagnostics } from "../../src/config";
 import { repoPath } from "../helpers/repo-root";
 
@@ -460,24 +465,75 @@ describe("runResolve", () => {
     expect(errors[0]).toContain("ocx start");
   });
 
-  test("liveness_unknown with no runtime record includes implicit IPv6 loopback probe target while leaving non-loopback targets unchanged (#9340)", async () => {
+  test("liveness_unknown with no runtime record simulates IPv4 refusal + implicit IPv6 EACCES failed bind proof while leaving non-loopback targets unchanged (#9340)", async () => {
+    const ipv4RefusedIpv6Denied = (async (input: RequestInfo | URL) => {
+      if (new URL(String(input)).hostname === "[::1]") {
+        throw Object.assign(new Error("connect EACCES ::1:10100"), { code: "EACCES", syscall: "connect" });
+      }
+      throw Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:10100"), { code: "ECONNREFUSED", syscall: "connect" });
+    }) as typeof fetch;
+
+    const failedBinds: string[] = [];
     const defaultLines: string[] = [];
     const defaultErrors: string[] = [];
+    const windowsBaseIo = {
+      ...START_OWNERSHIP_LIVENESS,
+      timeoutMs: 10,
+      platform: "win32" as NodeJS.Platform,
+      readPidFn: () => null,
+      readRuntimeFn: () => null,
+      configFn: () => ({}),
+      loopbackAvailabilityFn: () => "available" as const,
+      sleepFn: async () => {},
+      fetchFn: ipv4RefusedIpv6Denied,
+    };
     const defaultCode = await runResolve({ json: true }, {
       configDir: () => "/h",
       readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
-      observeLiveness: async onUnknown => { onUnknown("endpoint-unverified"); return { kind: "unknown", live: null }; },
+      observeLiveness: onUnknown => observeProxyLiveness({
+        ...windowsBaseIo,
+        bindProofFn: async address => { failedBinds.push(address); return false; },
+      }, onUnknown),
       readRuntime: () => null,
-      probeEndpoint: () => "dead",
+      probeEndpoint: endpoint => probeEndpointLiveness(endpoint, {
+        ...windowsBaseIo,
+        bindProofFn: async () => false,
+      }),
       cliVersion: () => "1.2.3",
       ...ioOwnership(),
       stdout: { log: value => defaultLines.push(value) },
       stderr: { error: value => defaultErrors.push(value) },
     });
     expect(defaultCode).toBe(1);
+    expect(failedBinds).toContain("::1");
     expect(JSON.parse(defaultLines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
     expect(defaultErrors[0]).toContain("127.0.0.1:10100, [::1]:10100");
+    expect(defaultErrors[0]).toContain("endpoint-unverified");
     expect(defaultErrors[0]).toContain("ocx start");
+
+    // When the Windows literal + wildcard bind proof succeeds on ::1 and ::, the same
+    // no-runtime-record flow proves absence instead of refusing.
+    const provenBinds: string[] = [];
+    const provenLines: string[] = [];
+    const provenCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: onUnknown => observeProxyLiveness({
+        ...windowsBaseIo,
+        bindProofFn: async address => { provenBinds.push(address); return true; },
+      }, onUnknown),
+      readRuntime: () => null,
+      probeEndpoint: endpoint => probeEndpointLiveness(endpoint, {
+        ...windowsBaseIo,
+        bindProofFn: async address => { provenBinds.push(address); return true; },
+      }),
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => provenLines.push(value) },
+    });
+    expect(provenCode).toBe(0);
+    expect(provenBinds).toEqual(["::1", "::", "::1", "::"]);
+    expect((JSON.parse(provenLines[0]!) as { liveness: { status: string } }).liveness.status).toBe("absent-proven");
 
     const nonLoopbackErrors: string[] = [];
     const nonLoopbackCode = await runResolve({ json: true }, {

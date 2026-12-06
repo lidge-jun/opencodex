@@ -497,8 +497,10 @@ export async function probeEndpointLiveness(
  * listening can time out instead of being refused, which left `ocx resolve` unknown forever. Only
  * a connect-phase timeout on a specific address of a local interface qualifies, and only an
  * exclusive bind that succeeds (and is released at once) proves absence; EADDRINUSE or any other
- * bind error keeps the verdict unknown. Loopback and wildcard binds keep their refusal-only rule,
- * because a wildcard listener can share the port with a specific bind on some platforms.
+ * bind error keeps the verdict unknown. Loopback and wildcard binds are excluded from this
+ * single-address proof because a wildcard listener can share the port with a specific bind on some
+ * platforms (Windows loopback instead requires proveWindowsLoopbackVacant's literal-plus-wildcard
+ * exclusive bind check; non-Windows loopback and wildcard binds keep the refusal-only rule).
  */
 async function provenFreeByBind(
   probeHost: string,
