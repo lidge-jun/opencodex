@@ -94,12 +94,13 @@ describe("canonical OpenAI API discovery authority", () => {
       provider, id: live.id, owned_by: live.owned_by,
       contextWindow: live.context_length, maxOutputTokens: live.max_output_tokens,
     };
-    const expectedIds = [...registryIds, live.id].sort();
+    const expectedIds = [...registryIds, live.id, "gpt-retained-only"].sort();
     async function expectRoster(state: CatalogGatherProviderModelOutcome["state"], expectedFetches: number) {
       const rows = await gather(config, state);
       expect(fetches).toBe(expectedFetches);
       expect(rows.map(row => row.id).sort()).toEqual(expectedIds);
       expect(rows.find(row => row.id === live.id)).toMatchObject(expectedRow);
+      expect(rows.some(row => row.id === "gpt-configured-only")).toBe(false);
     }
 
     await expectRoster("authoritative", 1);
@@ -111,22 +112,26 @@ describe("canonical OpenAI API discovery authority", () => {
     expect(getStaleCached(provider)).toContainEqual(expect.objectContaining(expectedRow));
   });
 
-  test("cold OpenAI failure and intentional static mode return only registry rows with their own authority", async () => {
+  test("cold OpenAI failure and static mode keep explicit ids and registry metadata", async () => {
     let fetches = 0;
     globalThis.fetch = (async () => {
       fetches++;
       return new Response(null, { status: 503 });
     }) as typeof fetch;
 
-    const expectedIds = [...registryIds].sort();
+    const retained = "gpt-retained-only";
+    const configuredOnly = "gpt-configured-only";
+    const registryMetadata = { contextWindow: 1_050_000, maxInputTokens: 922_000 };
     const fallback = await gather(apiConfig(true), "degraded");
-    expect(fallback.map(row => row.id).sort()).toEqual(expectedIds);
+    expect(fallback.map(row => row.id).sort()).toEqual([...registryIds, configuredOnly, retained].sort());
+    expect(fallback.find(row => row.id === "gpt-6-astra")).toMatchObject(registryMetadata);
     expect(fetches).toBe(1);
     expect(getProviderDiscoveryStatus(provider)).toEqual({ status: "failed", reason: "http", httpStatus: 503 });
     expect(getStaleCached(provider)).toBeNull();
 
     const staticRows = await gather(apiConfig(false), "authoritative");
-    expect(staticRows.map(row => row.id).sort()).toEqual(expectedIds);
+    expect(staticRows.map(row => row.id).sort()).toEqual([...registryIds, configuredOnly, retained].sort());
+    expect(staticRows.find(row => row.id === "gpt-6-astra")).toMatchObject(registryMetadata);
     expect(fetches).toBe(1);
     expect(getProviderDiscoveryStatus(provider)).toBeUndefined();
     expect(getStaleCached(provider)).toBeNull();

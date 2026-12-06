@@ -274,10 +274,10 @@ async function fetchProviderModelsUncached(
     ...(prov.models ?? []),
     ...(prov.retainModels ?? []),
   ])];
-  // Keep the canonical API's registry fallback separate from rows actually observed on this key.
   const apiRegistryIds = captured.policy.trustedOpenAiApi.models;
-  const fallbackIds = apiRegistryIds ? configuredIds.filter(id => apiRegistryIds.includes(id)) : configuredIds;
-  const configured: CatalogModel[] = fallbackIds.map(id => applyProviderConfigHints(
+  // Registry membership limits the live rows below. An explicit models or retainModels id
+  // still has to reach the static catalog and the retained-row merge.
+  const configured: CatalogModel[] = configuredIds.map(id => applyProviderConfigHints(
     name, prov, { id, provider: name }, contextCap, metadataModelIdCaseFold,
     captured.effectiveAlias, metadataConfigDir, false,
   ));
