@@ -14,6 +14,10 @@ later caller mutation cannot replace a recorded client with raw text; frozen nor
 only data properties can retain their identity. Client values and [bounded failure details](data-planes/error-detail.md#proxy-owned-error-detail) are
 captured before error projection, and normalizing a new write also preserves any existing
 attempt-loss marker.
+Hermes exports set `extra_headers.originator` to `hermes` in the managed provider block.
+The classifier also accepts the native versioned `HermesAgent/` user agent. The dashboard shows
+the bounded `hermes` value as **Hermes Agent** in Usage and Logs.
+
 `tests/usage/usage-client-attribution.test.ts` and
 `tests/usage/request-log-normalization.test.ts` cover those boundaries.
 
