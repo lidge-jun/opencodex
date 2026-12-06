@@ -784,7 +784,7 @@ export function parseRequest(
         continue;
       }
 
-      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output") {
+      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output" || effectiveType === "local_shell_call_output") {
         if (effectiveType === "shell_call_output" && shellReplay === "text") {
           pendingReasoning.length = 0;
           const content = shellCallOutputContent((item as { output?: string | unknown[] }).output);

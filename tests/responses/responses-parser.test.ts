@@ -921,6 +921,24 @@ describe("codex-rs compat surface (260707)", () => {
     expect(result?.content).toBe("total 0");
   });
 
+  test("local_shell_call pairs with an explicit local_shell_call_output", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "local_shell_call", call_id: "sh1", status: "completed",
+        action: { type: "exec", command: ["ls", "-la"] } },
+      { type: "local_shell_call_output", call_id: "sh1", output: "total 0" },
+    ]});
+    const assistant = parsed.context.messages.find(m => m.role === "assistant");
+    const call = (assistant?.content as { type: string; id?: string; name?: string; arguments?: Record<string, unknown> }[])
+      .find(p => p.type === "toolCall");
+    expect(call?.id).toBe("sh1");
+    expect(call?.name).toBe("shell");
+    expect(call?.arguments).toEqual({ command: ["ls", "-la"] });
+    const result = parsed.context.messages.find(m => m.role === "toolResult");
+    expect(result?.toolCallId).toBe("sh1");
+    expect(result?.toolName).toBe("shell");
+    expect(result?.content).toBe("total 0");
+  });
+
   test("shell_call pairs with its shell_call_output", () => {
     const parsed = parseRequest({ ...base, tools: [{ type: "function", name: "shell", parameters: { type: "object" } }], input: [
       { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
