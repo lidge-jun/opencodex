@@ -460,10 +460,16 @@ export function isLocalInterfaceAddress(address: string): boolean {
 
 /**
  * Tri-state probe of one endpoint, the in-process counterpart of
- * `src/update/proxy-liveness-probe.mjs`. Only a connect-phase refusal or a clean 200 that is
- * not ours proves "dead"; a timeout, reset, non-200 or unreadable body leaves the question
- * open. Loopback endpoints are checked on both IPv4 and IPv6 because a listener may bind only
- * one family. Runs in-process because a compiled standalone binary cannot fork `execPath -e`.
+ * `src/update/proxy-liveness-probe.mjs`. A connect-phase refusal or a clean 200 that is not ours
+ * proves "dead"; a reset, non-200, unreadable body, or unproved timeout leaves the question open.
+ * Two narrow connect-phase bind proofs can also turn an otherwise-unknown probe "dead": (#8318) a
+ * connect-phase timeout on a specific non-loopback local-interface IP literal after an exclusive
+ * bind succeeds (`provenFreeByBind`), and (#9340) on Windows with `windowsLoopbackBindProof`
+ * enabled, a loopback connect-phase timeout or connect-phase `EACCES` after exclusive binds
+ * succeed on both the literal loopback address and the matching wildcard address
+ * (`proveWindowsLoopbackVacant`). Loopback endpoints are checked on both IPv4 and IPv6 because a
+ * listener may bind only one family. Runs in-process because a compiled standalone binary cannot
+ * fork `execPath -e`.
  */
 export async function probeEndpointLiveness(
   endpoint: { port: number; hostname?: string },
