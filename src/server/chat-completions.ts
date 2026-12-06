@@ -852,7 +852,13 @@ async function handleChatCompletionsWithBudget(
       });
     } catch (err) {
       if (isChatCompletionsStreamError(err)) {
-        return ownedChatErrorResponse(err.status, err.message, err.type, err.code, failureVerdictSink.contract, failureVerdictSink.proxyAuthored);
+        const response = ownedChatErrorResponse(err.status, err.message, err.type, err.code, failureVerdictSink.contract, failureVerdictSink.proxyAuthored);
+        if (isReplayRefusalCode(err.code)) {
+          const headers = new Headers(response.headers);
+          applyReplayRefusalClientHeaders(headers);
+          return retainReplayRefusal(new Response(response.body, { status: response.status, headers }));
+        }
+        return response;
       }
       return ownedChatErrorResponse(
         502,
@@ -889,6 +895,9 @@ async function handleChatCompletionsWithBudget(
       // Reporting that as the 502 below would invite the four resends the refusal prevents.
       classified.code = UPSTREAM_RESET_REPLAY_REFUSED_CODE;
       classified.type = "upstream_error";
+      logCtx.errorCode = UPSTREAM_RESET_REPLAY_REFUSED_CODE;
+      logCtx.causeHint = "transport-ambiguous";
+      logCtx.terminalSource = "synthetic";
     } else if (error?.code === "model_not_found") {
       // Same deliberate preserve as the non-OK path: structured code beats generic classify.
       classified.code = "model_not_found";

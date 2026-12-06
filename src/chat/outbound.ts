@@ -27,6 +27,13 @@ import {
   UNDECLARED_TOOL_CALL_ERROR_CODE,
 } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
+import {
+  applyReplayRefusalClientHeaders,
+  isReplayRefusalCode,
+  replayRefusedStatus,
+  retainReplayRefusal,
+  UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+} from "../lib/upstream-retry";
 import { normalizedClientExtraContent } from "../responses/provider-opaque-metadata";
 import { truncationReasonFor } from "../responses/truncated-stop-reason";
 import { createSseBlockBuffer, sseDataPayload } from "../server/sse-payload-rewrite";
@@ -197,6 +204,9 @@ function legacyChatCompletionsStreamErrorPayload(
   } else if (isCyberPolicyCode(details?.code) || classified.code === CYBER_POLICY_ERROR_CODE) {
     classified.code = CYBER_POLICY_ERROR_CODE;
     classified.type = cyberPolicyErrorType(details?.type);
+  } else if (isReplayRefusalCode(details?.code)) {
+    classified.code = UPSTREAM_RESET_REPLAY_REFUSED_CODE;
+    classified.type = "upstream_error";
   } else if (details?.code === UNDECLARED_TOOL_CALL_ERROR_CODE) {
     // The guard's deterministic refusal keeps its wire identity past classifyError's
     // generic 5xx remap — same code the buffered Chat error and the SSE frame carry.
@@ -225,6 +235,10 @@ export function chatCompletionsStreamErrorPayload(message: string, details?: Cha
   const legacy = legacyChatCompletionsStreamErrorPayload(message, details);
   const verdict = legacyFailureVerdict(legacy.payload);
   const error = legacy.payload.error as { message: string; type: string; code: string | null };
+  if (isReplayRefusalCode(error.code)) {
+    verdict.status = replayRefusedStatus();
+    verdict.type = "upstream_error";
+  }
   return { bounded: legacy.bounded, verdict, payload: details?.proxyAuthored ? legacy.payload : ownedChatErrorPayload({
     status: verdict.status, type: error.type, code: error.code, contract: details?.contract,
     evidence: { status: verdict.status, type: error.type, code: error.code ?? undefined, message },
@@ -830,6 +844,16 @@ export function responsesSseToChatCompletionsSse(
           case "response.failed": {
             const response = isRec(data.response) ? data.response : {};
             const failure = chatCompletionsFailedResponse(isRec(response.error) ? response.error : {});
+            if (isReplayRefusalCode(failure.details.code) && opts.proxyErrorContext) {
+              const logContext = opts.proxyErrorContext as {
+                errorCode?: string;
+                causeHint?: string;
+                terminalSource?: string;
+              };
+              logContext.errorCode = UPSTREAM_RESET_REPLAY_REFUSED_CODE;
+              logContext.causeHint = "transport-ambiguous";
+              logContext.terminalSource = "synthetic";
+            }
             fail(failure.message, { ...failure.details, proxyAuthored: hasProxyErrorMessage(opts.proxyErrorContext, failure.message, failure.details) },
               response.usage);
             break;
