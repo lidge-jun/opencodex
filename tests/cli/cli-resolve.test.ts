@@ -460,6 +460,43 @@ describe("runResolve", () => {
     expect(errors[0]).toContain("ocx start");
   });
 
+  test("liveness_unknown with no runtime record includes implicit IPv6 loopback probe target while leaving non-loopback targets unchanged (#9340)", async () => {
+    const defaultLines: string[] = [];
+    const defaultErrors: string[] = [];
+    const defaultCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: async onUnknown => { onUnknown("endpoint-unverified"); return { kind: "unknown", live: null }; },
+      readRuntime: () => null,
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => defaultLines.push(value) },
+      stderr: { error: value => defaultErrors.push(value) },
+    });
+    expect(defaultCode).toBe(1);
+    expect(JSON.parse(defaultLines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(defaultErrors[0]).toContain("127.0.0.1:10100, [::1]:10100");
+    expect(defaultErrors[0]).toContain("ocx start");
+
+    const nonLoopbackErrors: string[] = [];
+    const nonLoopbackCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100, hostname: "192.168.1.5" }, source: "file", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "unknown", live: null }),
+      readRuntime: () => null,
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: () => {} },
+      stderr: { error: value => nonLoopbackErrors.push(value) },
+    });
+    expect(nonLoopbackCode).toBe(1);
+    expect(nonLoopbackErrors[0]).toContain("192.168.1.5:10100");
+    expect(nonLoopbackErrors[0]).not.toContain("[::1]:10100");
+    expect(nonLoopbackErrors[0]).not.toContain("127.0.0.1:10100");
+  });
+
   test("the default output is two human lines, never JSON", async () => {
     const lines: string[] = [];
     const code = await runResolve({ json: false }, {

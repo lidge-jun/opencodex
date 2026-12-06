@@ -39,9 +39,11 @@ import { readConfigDiagnostics, type ConfigDiagnostics } from "../config";
 import { getConfigDir } from "../config/paths";
 import { readRuntimePort } from "../config/process-state";
 import { packageVersion } from "../lib/package-version";
+import { normalizeBindHostname } from "../server/bind-host";
 import {
   observeProxyLiveness,
   probeEndpointLiveness,
+  recoveryProbeHosts,
   START_OWNERSHIP_LIVENESS,
   type EndpointLiveness,
   type LiveProxy,
@@ -276,11 +278,18 @@ function reportHuman(json: ResolveJson, stdout: { log: (s: string) => void }): v
 }
 
 function formatResolveEndpoints(endpoints: readonly { port: number; hostname?: string }[]): string {
-  return endpoints.map(endpoint => {
-    const host = endpoint.hostname ?? "127.0.0.1";
-    const formatted = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-    return `${formatted}:${endpoint.port}`;
-  }).join(", ");
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  for (const endpoint of endpoints) {
+    for (const host of recoveryProbeHosts(normalizeBindHostname(endpoint.hostname))) {
+      const target = `${host}:${endpoint.port}`;
+      if (!seen.has(target)) {
+        seen.add(target);
+        targets.push(target);
+      }
+    }
+  }
+  return targets.join(", ");
 }
 
 /**

@@ -911,7 +911,7 @@ function recoveryLoopbackFamily(hostname: string): 4 | 6 | null {
   return /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(canonical) ? 4 : null;
 }
 
-function recoveryProbeHosts(hostname: string): string[] {
+export function recoveryProbeHosts(hostname: string): string[] {
   if (isWildcardHostname(hostname)) return ["127.0.0.1", "[::1]"];
   const family = recoveryLoopbackFamily(hostname);
   if (family) return [probeHostname(hostname), family === 6 ? "127.0.0.1" : "[::1]"];
