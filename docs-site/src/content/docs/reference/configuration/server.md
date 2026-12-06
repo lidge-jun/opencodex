@@ -143,7 +143,8 @@ surfaces inside the stream as before. `stallTimeoutSec` is unrelated to this win
 
 An ordinary HTTP send has a third case. When the connection dies before any response header
 arrives, the proxy cannot tell whether the model already processed the request, so it refuses
-to send it again and answers HTTP 429 with `upstream_reset_replay_refused`. The status is
+to send it again and answers HTTP 429 with `upstream_reset_replay_refused`. The error body
+carries type `upstream_error` (the refusal is not a provider rate-limit window). The status is
 deliberate: a 5xx here is an instruction to most clients, including Codex, to send the whole
 turn again, which is the duplicate the refusal exists to prevent. No `Retry-After` is
 attached, and the response carries `x-should-retry: false`, which the official OpenAI and
