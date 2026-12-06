@@ -506,7 +506,7 @@ For bounded resource use they refuse snapshots with more than 1,024 configured k
 256 characters, or more than 65,536 total ID characters rather than silently truncating them.
 Client labels are best-effort classifications of inbound headers, not authentication, and raw
 headers are not stored as client attribution. The current classifier recognizes documented Codex,
-Claude and OpenCode signatures; it does not yet identify Grok, Aside or other Chat API apps
+Claude, OpenCode and Hermes Agent signatures; it does not yet identify Grok, Aside or other Chat API apps
 automatically, so their unrecognized requests remain `unknown`. The `/v1/usage` data-key endpoint accepts `client`
 and echoes its authenticated-key scope without exposing the key ID. A Remote Link management relay
 accepts new source filters only for its authenticated link key; source-filtered snapshot bounds
