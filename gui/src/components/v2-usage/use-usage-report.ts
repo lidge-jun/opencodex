@@ -1,3 +1,4 @@
+import { USAGE_APP_ACCEPT } from "../../../../src/usage/app-breakdown";
 import { useCallback, useEffect } from "react";
 import { denyUsageSession, usageSessionSnapshot, USAGE_SOURCE_INVENTORY_CHANGED, sourceInventoryEventMatches } from "../../api";
 import { useDataSurface } from "../../data-surface";
@@ -20,7 +21,7 @@ export function useUsageReport(apiBase: string, range: Range, filter: SourceFilt
     const query = sourceQuery(requested);
     query.set("range", range); query.set("surface", "all");
     if (since !== undefined && until !== undefined) { query.set("since", String(since)); query.set("until", String(until)); }
-    const response = await fetch(`${apiBase}/api/usage?${query}`, { signal, ...(volatile ? { cache: "no-store" as const } : {}) });
+    const response = await fetch(`${apiBase}/api/usage?${query}`, { signal, headers: { Accept: USAGE_APP_ACCEPT }, ...(volatile ? { cache: "no-store" as const } : {}) });
     if (signal.aborted || usageSessionSnapshot().generation !== session.generation) throw new UsageWindowMismatchError();
     if (response.status === 401) { denyUsageSession(session.generation); throw new UsageWindowMismatchError(); }
     if (response.status === 403) throw new UsageAccessDeniedError();
