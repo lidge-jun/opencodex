@@ -10,14 +10,23 @@ export const USAGE_APP_ACCEPT = USAGE_APP_ACCEPT_PREFIX + EXTENDED_USAGE_APPS.jo
 const legacyAppNames = new Set<string>(LEGACY_USAGE_APPS);
 
 function advertisedUsageApps(accept: string | null): string[] {
-  if (!accept || accept.length > 512 || !accept.startsWith(USAGE_APP_ACCEPT_PREFIX)) return [];
-  return accept.slice(USAGE_APP_ACCEPT_PREFIX.length).split("|");
+  if (!accept || accept.length > 512) return [];
+  const parameterStart = accept.indexOf(";");
+  if (parameterStart === -1 || accept.slice(0, parameterStart).trim().toLowerCase() !== "application/json") return [];
+
+  // Match complete parameters so a semicolon inside a quoted value cannot start a new one.
+  const parameters = /;\s*([^=;\s]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;,\s"]+))\s*(?=;|$)/gy;
+  for (const [, name, quoted, token] of accept.slice(parameterStart).matchAll(parameters)) {
+    if (name?.toLowerCase() !== "ocx-apps") continue;
+    const labels = (quoted?.replace(/\\(.)/g, "$1") ?? token ?? "").split("|");
+    return EXTENDED_USAGE_APPS.filter(app => labels.includes(app));
+  }
+  return [];
 }
 
 /** Forward only the known app names in a usage reader's format advertisement. */
 export function relayUsageAppAccept(accept: string | null): string {
-  const advertised = advertisedUsageApps(accept);
-  const supported = EXTENDED_USAGE_APPS.filter(app => advertised.includes(app));
+  const supported = advertisedUsageApps(accept);
   return supported.length > 0 ? USAGE_APP_ACCEPT_PREFIX + supported.join("|") : "application/json";
 }
 
