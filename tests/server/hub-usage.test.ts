@@ -95,8 +95,18 @@ test("older clients keep their usage totals when another app is added to the ros
   expect(upgraded.apps).toContainEqual(expect.objectContaining({ client: "hermes", requests: 1 }));
   expect(upgraded.models).toEqual(legacy.models);
 
+  for (const accept of [
+    USAGE_APP_ACCEPT + "; charset=utf-8",
+    USAGE_APP_ACCEPT.replace("; ", '; profile="a;b"; '),
+  ]) {
+    const response = await fetch(new URL("/v1/usage?range=all", server.url), {
+      headers: { "x-opencodex-api-key": KEYS[0]!, accept },
+    });
+    expect((await response.json()).apps).toEqual(upgraded.apps);
+  }
+
   const siblingRoster = await fetch(new URL("/v1/usage?range=all", server.url), {
-    headers: { "x-opencodex-api-key": KEYS[0]!, accept: "application/json; ocx-apps=other-new-app" },
+    headers: { "x-opencodex-api-key": KEYS[0]!, accept: `application/json; profile="a; ${USAGE_APP_ACCEPT.split("; ")[1]}"; ocx-apps=other-new-app` },
   });
   expect(await siblingRoster.json()).not.toHaveProperty("apps");
 
