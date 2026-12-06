@@ -148,8 +148,8 @@ to send it again and answers HTTP 429 with `upstream_reset_replay_refused`. Dire
 `upstream_error` (the refusal is not a provider rate-limit window). Combo `/v1/responses`
 may format the same refusal as `rate_limit_error`. The `/v1/messages` Anthropic-shaped
 envelope also currently carries `rate_limit_error`, because that route maps HTTP 429 by
-status; here the type describes the response shape, not a provider rate-limit window. The
-status is deliberate: a 5xx here is an instruction to most clients, including Codex, to send
+status; here `rate_limit_error` is the wire type selected for that response, not evidence of
+provider throttling. The status is deliberate: a 5xx here is an instruction to most clients, including Codex, to send
 the whole turn again, which is the duplicate the refusal exists to prevent. No `Retry-After`
 is attached, and the response carries `x-should-retry: false`, which the official OpenAI and
 Anthropic SDKs read before their own status rules — without it those clients retry a 429 on

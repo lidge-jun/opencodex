@@ -888,6 +888,7 @@ async function handleChatCompletionsWithBudget(
       // The refusal can also arrive as a failed Responses envelope rather than a non-2xx.
       // Reporting that as the 502 below would invite the four resends the refusal prevents.
       classified.code = UPSTREAM_RESET_REPLAY_REFUSED_CODE;
+      classified.type = "upstream_error";
     } else if (error?.code === "model_not_found") {
       // Same deliberate preserve as the non-OK path: structured code beats generic classify.
       classified.code = "model_not_found";

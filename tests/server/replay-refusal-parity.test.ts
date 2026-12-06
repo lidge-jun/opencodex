@@ -180,6 +180,34 @@ test("every HTTP surface answers an ambiguous reset with one send and no client 
   }
 });
 
+test("translated Chat classifies failed Responses replay-refusal envelopes as upstream errors", async () => {
+  saveConfig(parityConfig());
+  const sends = countingUpstream(() => Response.json({
+    status: "failed",
+    error: {
+      type: "server_error",
+      code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+      message: "The upstream exchange did not complete reliably.",
+    },
+  }));
+  const server = startServer(0);
+  try {
+    const { response, attempts, json } = await sendWithClientRetries(
+      new URL("/v1/chat/completions", server.url),
+      { model: "bridged/model", ...CHAT_TURN },
+    );
+    expect({ sends: sends(), attempts }).toEqual({ sends: 1, attempts: 1 });
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(json.error).toMatchObject({
+      type: "upstream_error",
+      code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+    });
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe(REPLAY_REFUSAL_NO_RETRY_VALUE);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("translated Chat logs a replay refusal as a transport failure", async () => {
   saveConfig(parityConfig());
   const sends = countingUpstream(preHeaderReset);
