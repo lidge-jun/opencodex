@@ -250,6 +250,16 @@ Para una integración administrada existente, abra **Conectar → Hermes**, revi
 
 Si ya agregó exactamente `session_affinity_header: session-id` dentro del bloque administrado, Apply puede adoptarlo cuando todas las demás configuraciones administradas aún coincidan con el registro de propiedad. Esta es la estrecha excepción a la regla de conflicto anterior: otras ediciones, un nombre de encabezado diferente o un bloque sin un registro de propiedad coincidente aún requieren resolución de conflictos. La configuración y los comentarios YAML no relacionados permanecen intactos, y el flujo de trabajo de instantánea y restauración existente se aplica a la actualización.
 
+<a id="hermes-usage-attribution"></a>
+
+## Atribución del uso de Hermes
+
+El proveedor de Hermes exportado envía `extra_headers.originator: hermes` a OpenCodex.
+Si ya tienes una integración con el perfil predeterminado, revisa y aplica la actualización
+en **Conectar → Hermes**. Si usas un perfil con nombre, aplica el cambio en la página de ese perfil.
+Las solicitudes identificadas como **Hermes Agent** aparecen en el filtro y el desglose por aplicación
+de **Uso**, así como en los registros de solicitudes.
+
 <a id="hermes-profiles"></a>
 
 ## Perfiles de Hermes
