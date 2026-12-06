@@ -939,6 +939,15 @@ describe("codex-rs compat surface (260707)", () => {
     expect(result?.content).toBe("total 0");
   });
 
+  test("an orphan local_shell_call_output stays text instead of an unpaired tool result", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "local_shell_call_output", call_id: "gone-local", output: "{\"ok\":true}" },
+    ]});
+    expect(parsed.context.messages.some(message => message.role === "toolResult")).toBe(false);
+    expect(parsed.context.messages.find(message => message.role === "user")?.content)
+      .toBe("[tool output for gone-local]\n{\"ok\":true}");
+  });
+
   test("shell_call pairs with its shell_call_output", () => {
     const parsed = parseRequest({ ...base, tools: [{ type: "function", name: "shell", parameters: { type: "object" } }], input: [
       { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },

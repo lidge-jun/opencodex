@@ -130,6 +130,24 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(JSON.stringify(input[0])).toContain("[tool output for gone-shell]\\nlisting\\n[exit 0]");
   });
 
+  test("an orphan local_shell_call_output does not block another pair", async () => {
+    const { body } = await drive([
+      { type: "function_call", id: "fc_a", call_id: "call_a", name: "exec_command", arguments: "{}" },
+      { type: "local_shell_call_output", call_id: "gone-local", output: "{\"ok\":true}" },
+      { type: "message", role: "developer", content: [{ type: "input_text", text: "hook" }] },
+      { type: "function_call_output", call_id: "call_a", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type === "message" ? item.type : item.type + ":" + item.call_id)).toEqual([
+      "function_call:call_a",
+      "function_call_output:call_a",
+      "message",
+      "message",
+    ]);
+    expect(JSON.stringify(input)).toContain("[tool output for gone-local]\\n{\\\"ok\\\":true}");
+    expect(input.some(item => item.type === "local_shell_call_output")).toBe(false);
+  });
+
   test("a dangling shell placeholder does not block function-call adjacency", async () => {
     const { body } = await drive([
       { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "thinking" }] },

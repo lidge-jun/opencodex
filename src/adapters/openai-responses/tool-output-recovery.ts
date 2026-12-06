@@ -416,9 +416,10 @@ export function repairOrphanedInputItems(
   for (const item of input) {
     if (!isPlainObject(item)) { flushPendingSyntheticOutputs(); repaired.push(item); continue; }
     if (dropReasoning && item.type === "reasoning") { changed = true; continue; }
-    // A hosted shell result whose call is absent is the same orphan as a function output: keep its
-    // text as a labeled user message instead of leaving an unresolved reference upstream.
-    if (item.type === "shell_call_output" && repairOrphanOutputs) {
+    // A hosted shell result, or an explicit local shell result, whose call is absent is the same
+    // orphan as a function output. Keep its text as a labeled user message. Leaving the local
+    // shell item in place also makes adjacency normalization refuse every other pair.
+    if ((item.type === "shell_call_output" || item.type === "local_shell_call_output") && repairOrphanOutputs) {
       const callId = typeof item.call_id === "string" ? item.call_id : "";
       if (callId.length > 0 && !functionCallIds.has(callId)) {
         flushPendingSyntheticOutputs();
@@ -599,6 +600,8 @@ function toolOutputParts(output: ToolOutputContent): unknown[] {
  * ollama-native mapper uses since #6576), so no content is dropped and no call is fabricated.
  * String outputs stay strings when every piece is a string; otherwise all pieces become content
  * parts. Reused call ids, outputs without a call, and outputs before their call stay untouched.
+ * An explicit local_shell_call_output stays out of this merge: its output is a JSON string, and
+ * joining two of them is not valid JSON.
  */
 export function mergeRepeatedResponsesToolOutputs(body: unknown): unknown {
   if (!isPlainObject(body) || !Array.isArray(body.input)) return body;
@@ -615,7 +618,7 @@ export function mergeRepeatedResponsesToolOutputs(body: unknown): unknown {
     if (!isPlainObject(item) || typeof item.call_id !== "string" || item.call_id.length === 0) continue;
     if (item.type === "function_call" || item.type === "local_shell_call") record(calls, `function:${item.call_id}`, index);
     else if (item.type === "custom_tool_call") record(calls, `custom:${item.call_id}`, index);
-    else if (item.type === "function_call_output" || item.type === "local_shell_call_output") record(outputs, `function:${item.call_id}`, index);
+    else if (item.type === "function_call_output") record(outputs, `function:${item.call_id}`, index);
     else if (item.type === "custom_tool_call_output") record(outputs, `custom:${item.call_id}`, index);
   }
 
