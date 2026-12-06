@@ -77,7 +77,7 @@ async function sendWithClientRetries(
   url: URL,
   body: Record<string, unknown>,
   maxRetries = 2,
-): Promise<{ response: Response; attempts: number; json: { error?: { code?: string } } }> {
+): Promise<{ response: Response; attempts: number; json: { error?: { code?: string; type?: string } } }> {
   let attempts = 0;
   for (;;) {
     attempts += 1;
@@ -169,6 +169,9 @@ test("every HTTP surface answers an ambiguous reset with one send and no client 
         code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
       });
       // No wait to honour, and no automatic resend of a turn that may already have run.
+      if (surface.path === "/v1/chat/completions") {
+        expect(json.error?.type).toBe("upstream_error");
+      }
       expect(response.headers.get("Retry-After")).toBeNull();
       expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe(REPLAY_REFUSAL_NO_RETRY_VALUE);
     }

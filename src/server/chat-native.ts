@@ -807,6 +807,7 @@ export async function runNativeChatAttempt(
       // client is told the provider throttled the turn, when what happened is that this proxy
       // declined to send it a second time.
       classified.code = UPSTREAM_RESET_REPLAY_REFUSED_CODE;
+      classified.type = "upstream_error";
     } else if (upstreamCode === "model_not_found") {
       classified.code = "model_not_found";
       classified.type = "invalid_request_error";
