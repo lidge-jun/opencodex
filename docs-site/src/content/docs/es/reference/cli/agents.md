@@ -371,6 +371,8 @@ ocx usage --range 7d --search 'model-a' --json
 
 Una consulta en blanco explícita (`--search=`) selecciona la vista top-100; la omisión de la búsqueda conserva el resultado existente. Exacto `--provider` / `--model` todavía alcance el informe subyacente. La búsqueda no amplía el auto alcance de la clave seleccionada o del cliente conectado y nunca se envía como un nuevo parámetro de consulta de Hub API.
 
+Los clientes de OpenViking pueden enviar el encabezado HTTP `originator` con el valor `openviking-vlm`, `openviking-planner` o `vikingbot`. El arreglo `apps` de `ocx usage --json` muestra el uso de cada etiqueta.
+
 `ocx usage --top 25` (también `ocx observe usage --top 25`) establece el límite de la tabla del modelo humano a un número entero de 1 a 1000. El valor predeterminado es 10, o 100 con `--search`; el límite se aplica después del filtrado de búsqueda. Solo cambia la visualización local: los totales de los informes, las filas de proveedores/cuentas y los parámetros API permanecen sin cambios. Con `--json`, se ignora un `--top` válido; JSON conserva su informe completo existente o vista de búsqueda de 100 filas. Límites no válidos devuelven el código de salida 2 antes de buscar.
 
 <a id="saved-companion-usage-totals"></a>
