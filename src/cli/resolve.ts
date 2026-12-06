@@ -294,7 +294,7 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     return observation.live;
   });
   const readRuntime = io.readRuntime ?? readRuntimePort;
-  const probeEndpoint = io.probeEndpoint ?? probeEndpointLiveness;
+  const probeEndpoint = io.probeEndpoint ?? (endpoint => probeEndpointLiveness(endpoint, START_OWNERSHIP_LIVENESS));
   const cliVersion = io.cliVersion ?? packageVersion;
   const resolveOwnership = io.resolveOwnership ?? resolveServiceOwnership;
   const resolveState = io.resolveState ?? resolveServiceState;
@@ -334,15 +334,21 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     // tri-state answer the updater already enforces: only EVERY candidate definitively
     // dead is absence. Anything else is unknown, and unknown exits 1 — it must never
     // authorise starting a second runtime.
+    const endpoints = endpointsToProve(readRuntime(), diagnostics.config);
     let provenDown = false;
     try {
-      provenDown = await everyEndpointProvenDownAsync(endpointsToProve(readRuntime(), diagnostics.config), probeEndpoint);
+      provenDown = await everyEndpointProvenDownAsync(endpoints, probeEndpoint);
     } catch {
       // A probe that cannot run is not evidence of absence.
       provenDown = false;
     }
     if (!provenDown) {
-      return fail("liveness_unknown", "resolve: liveness is unknown (a probe timed out or a listener withheld /healthz); refusing to treat unknown as absent.");
+      const targets = endpoints.map(endpoint => {
+        const host = endpoint.hostname ?? "127.0.0.1";
+        const formatted = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+        return `${formatted}:${endpoint.port}`;
+      }).join(", ");
+      return fail("liveness_unknown", `resolve: liveness is unknown on ${targets} (a probe timed out or a listener withheld /healthz); refusing to treat unknown as absent. Verify no proxy is listening or start it manually with \`ocx start\`.`);
     }
   }
   let ownership: ServiceOwnershipResolution;

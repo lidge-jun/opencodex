@@ -413,9 +413,29 @@ describe("runResolve", () => {
   test("the production default probes with the ownership-safe budget", () => {
     // Source oracle: the verdict feeds the shell's launch decision, so it borrows the
     // start path's START_OWNERSHIP_LIVENESS budget instead of the 750ms single probe, and
-    // the start path's own tri-state observation (#9230).
+    // the start path's own tri-state observation (#9230, #9340).
     const src = readFileSync(repoPath("src", "cli", "resolve.ts"), "utf8");
     expect(src).toContain("observeProxyLiveness(START_OWNERSHIP_LIVENESS, onUnknown)");
+    expect(src).toContain("probeEndpointLiveness(endpoint, START_OWNERSHIP_LIVENESS)");
+  });
+
+  test("liveness_unknown names the unverified endpoint and suggests manual recovery (#9340)", async () => {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100 }, source: "file", error: null } as ConfigDiagnostics),
+      findLive: async () => null,
+      readRuntime: () => null,
+      probeEndpoint: () => "unknown",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(errors[0]).toContain("127.0.0.1:10100");
+    expect(errors[0]).toContain("ocx start");
   });
 
   test("the default output is two human lines, never JSON", async () => {

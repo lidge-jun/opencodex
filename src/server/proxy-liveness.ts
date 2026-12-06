@@ -425,13 +425,14 @@ export async function classifyHealthz(
   return (await classifyHealthzDetailed(url, fetchFn, timeoutMs)).verdict;
 }
 
-/** {@link classifyHealthz} plus whether an unknown verdict was a connect that timed out (#8318). */
+/** {@link classifyHealthz} plus whether an unknown verdict was a connect timeout (#8318) or connect EACCES (#9340). */
 async function classifyHealthzDetailed(
   url: string,
   fetchFn: LivenessFetch,
   timeoutMs: number,
-): Promise<{ verdict: EndpointLiveness; connectTimeout: boolean }> {
-  const answer = (verdict: EndpointLiveness, connectTimeout = false) => ({ verdict, connectTimeout });
+): Promise<{ verdict: EndpointLiveness; connectTimeout: boolean; connectAccessDenied: boolean }> {
+  const answer = (verdict: EndpointLiveness, connectTimeout = false, connectAccessDenied = false) =>
+    ({ verdict, connectTimeout, connectAccessDenied });
   try {
     const response = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (response.status !== 200) return answer("unknown");
@@ -439,7 +440,9 @@ async function classifyHealthzDetailed(
     if (body === undefined) return answer("unknown");
     return answer(isOpencodexHealthz(body) ? "live" : "dead");
   } catch (error) {
-    return isConnectionRefused(error) ? answer("dead") : answer("unknown", isConnectPhaseTimeout(error));
+    return isConnectionRefused(error)
+      ? answer("dead")
+      : answer("unknown", isConnectPhaseTimeout(error), isConnectAccessDenied(error));
   }
 }
 
@@ -464,7 +467,7 @@ export function isLocalInterfaceAddress(address: string): boolean {
  */
 export async function probeEndpointLiveness(
   endpoint: { port: number; hostname?: string },
-  io: Pick<LivenessIo, "fetchFn" | "timeoutMs" | "bindProofFn"> & {
+  io: Pick<LivenessIo, "fetchFn" | "timeoutMs" | "bindProofFn" | "windowsLoopbackBindProof" | "platform" | "signal" | "nowFn" | "deadlineAt"> & {
     /** Test seam for {@link isLocalInterfaceAddress}. */
     localAddressFn?: (address: string) => boolean;
   } = {},
@@ -474,13 +477,17 @@ export async function probeEndpointLiveness(
   const timeoutMs = io.timeoutMs ?? 1500;
   let sawUnknown = false;
   for (const hostname of loopbackProbeHosts(endpoint.hostname)) {
-    const { verdict, connectTimeout } = await classifyHealthzDetailed(
+    const { verdict, connectTimeout, connectAccessDenied } = await classifyHealthzDetailed(
       `http://${hostname}:${endpoint.port}/healthz`,
       fetchFn,
       timeoutMs,
     );
     if (verdict === "live") return "live";
-    if (verdict === "unknown" && !(connectTimeout && await provenFreeByBind(hostname, endpoint.port, io))) sawUnknown = true;
+    if (verdict === "unknown") {
+      const provenFree = (connectTimeout && await provenFreeByBind(hostname, endpoint.port, io))
+        || ((connectTimeout || connectAccessDenied) && await proveWindowsLoopbackVacant(hostname, endpoint.port, io) === true);
+      if (!provenFree) sawUnknown = true;
+    }
   }
   return sawUnknown ? "unknown" : "dead";
 }
