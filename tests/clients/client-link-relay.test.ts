@@ -133,7 +133,7 @@ describe("client link HTTP relay", () => {
         }) as typeof fetch } };
     const call = (query: string, method = "GET") => relayLinkManagementRead(
       new Request("http://127.0.0.1/api/machine/hub-relay/api/usage", {
-        method, headers: { accept: USAGE_APP_ACCEPT.replace("; ", "; charset=utf-8; ") + "|future-app" },
+        method, headers: { accept: `text/plain, ${USAGE_APP_ACCEPT.replace("; ", "; charset=utf-8; ")}|future-app` },
       }), `/api/usage?${query}`, ingress, "Home");
     const own = "client=codex&device=key&apiKeyId=Key-A";
     expect((await call("client=codex&device=all")).status).toBe(403);
