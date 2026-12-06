@@ -11,15 +11,19 @@ const legacyAppNames = new Set<string>(LEGACY_USAGE_APPS);
 
 function advertisedUsageApps(accept: string | null): string[] {
   if (!accept || accept.length > 512) return [];
-  const parameterStart = accept.indexOf(";");
-  if (parameterStart === -1 || accept.slice(0, parameterStart).trim().toLowerCase() !== "application/json") return [];
 
-  // Match complete parameters so a semicolon inside a quoted value cannot start a new one.
+  // Consume quoted values whole so embedded commas and semicolons stay inside their parameter.
+  const ranges = /(?:^|,)\s*((?:[^",]|"(?:[^"\\]|\\.)*")+)(?=,|$)/gy;
   const parameters = /;\s*([^=;\s]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;,\s"]+))\s*(?=;|$)/gy;
-  for (const [, name, quoted, token] of accept.slice(parameterStart).matchAll(parameters)) {
-    if (name?.toLowerCase() !== "ocx-apps") continue;
-    const labels = (quoted?.replace(/\\(.)/g, "$1") ?? token ?? "").split("|");
-    return EXTENDED_USAGE_APPS.filter(app => labels.includes(app));
+  for (const [, range] of accept.matchAll(ranges)) {
+    if (!range) continue;
+    const parameterStart = range.indexOf(";");
+    if (parameterStart === -1 || range.slice(0, parameterStart).trim().toLowerCase() !== "application/json") continue;
+    for (const [, name, quoted, token] of range.slice(parameterStart).matchAll(parameters)) {
+      if (name?.toLowerCase() !== "ocx-apps") continue;
+      const labels = (quoted?.replace(/\\(.)/g, "$1") ?? token ?? "").split("|");
+      return EXTENDED_USAGE_APPS.filter(app => labels.includes(app));
+    }
   }
   return [];
 }
