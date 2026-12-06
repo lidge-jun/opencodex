@@ -36,5 +36,5 @@ export function LogsClientChip({ client, t }: { client: unknown; t: TFn }) {
         <path d="M5.5 5.5a2.5 2.5 0 1 1 4.15 1.88C8.65 8.2 8 8.65 8 10" /><path d="M8 12.5h.01" />
       </svg>}
   </span>;
-  return classified === "other" || classified === "unknown" ? chip : <Tooltip content={label} side="right">{chip}</Tooltip>;
+  return classified === "other" || classified === "unknown" ? chip : <Tooltip content={label} side="right" as="span">{chip}</Tooltip>;
 }

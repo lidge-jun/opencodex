@@ -1477,13 +1477,27 @@ test.each([
   const { root, container } = await mountLogs();
   try {
     await flushMicrotasks();
-    const trigger = container.querySelector<HTMLButtonElement>("[data-log-client]")?.closest("button");
+    const trigger = container.querySelector("[data-log-client]")?.closest<HTMLElement>(".ocx-tooltip");
     expect(trigger).toBeTruthy();
     await act(async () => {
       trigger!.focus();
       jest.advanceTimersByTime(150);
     });
     expect(trigger!.querySelector('[role="tooltip"]')?.textContent).toBe(label);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test("Logs: clicking a labelled client chip opens its request details", async () => {
+  serveLogSnapshot(() => [{ ...sampleLog, client: "vikingbot" }]);
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    const chip = container.querySelector<HTMLElement>('[data-log-client="vikingbot"]');
+    expect(chip).not.toBeNull();
+    await act(async () => { chip!.click(); });
+    expect(container.querySelector("dialog")?.textContent).toContain("req-1");
   } finally {
     await act(async () => { root.unmount(); });
   }
