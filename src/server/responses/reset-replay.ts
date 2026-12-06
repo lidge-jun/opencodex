@@ -29,6 +29,11 @@ import { authorizeResendForRecovery, type AmbiguousResendAllowance, type ResendD
 import type { RequestFailureStage } from "../../lib/request-failure-model";
 import type { AdapterRequest } from "../../adapters/base";
 import { parseOutboundRequestBody } from "./outbound-request-body";
+import {
+  CLIENT_TOOL_CALL_TYPE_SET,
+  CLIENT_REPLAY_OUTPUT_TYPE_SET,
+  TOOL_SEARCH_CALL,
+} from "../../responses/client-tool-items";
 
 type PhysicalReplaySnapshot = { body: BodyInit | null | undefined; hosted: boolean; providerExecuted: boolean };
 export class UnsafePhysicalReplacement extends Error {}
@@ -72,13 +77,9 @@ export function createPhysicalReplayGuard(providerExecuted: () => boolean) {
 /** Input items a client owns end to end: replaying them re-runs nothing but the model. */
 const CLIENT_INPUT_ITEM_TYPES: ReadonlySet<string> = new Set([
   "message", "reasoning", "compaction",
-  "function_call", "function_call_output",
-  "custom_tool_call", "custom_tool_call_output",
-  "local_shell_call", "local_shell_call_output",
-  "shell_call", "shell_call_output",
-  "computer_call", "computer_call_output",
-  "apply_patch_call", "apply_patch_call_output",
-  "tool_search_call",
+  ...CLIENT_TOOL_CALL_TYPE_SET,
+  ...CLIENT_REPLAY_OUTPUT_TYPE_SET,
+  TOOL_SEARCH_CALL,
   // Codex history records: messages between agents in a multi-agent thread, and the effort a
   // session switched to. Neither runs anything on the origin (#9185).
   "agent_message", "configuration_update",
