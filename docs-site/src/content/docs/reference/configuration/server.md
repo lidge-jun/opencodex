@@ -143,20 +143,22 @@ surfaces inside the stream as before. `stallTimeoutSec` is unrelated to this win
 
 An ordinary HTTP send has a third case. When the connection dies before any response header
 arrives, the proxy cannot tell whether the model already processed the request, so it refuses
-to send it again and answers HTTP 429 with `upstream_reset_replay_refused`. The error body
-carries type `upstream_error` (the refusal is not a provider rate-limit window). The status is
-deliberate: a 5xx here is an instruction to most clients, including Codex, to send the whole
-turn again, which is the duplicate the refusal exists to prevent. No `Retry-After` is
-attached, and the response carries `x-should-retry: false`, which the official OpenAI and
+to send it again and answers HTTP 429 with `upstream_reset_replay_refused`. Direct
+`/v1/responses` requests and `/v1/chat/completions` error bodies carry type
+`upstream_error` (the refusal is not a provider rate-limit window). Combo `/v1/responses`
+may format the same refusal as `rate_limit_error`. The `/v1/messages` Anthropic-shaped
+envelope also currently carries `rate_limit_error`, because that route maps HTTP 429 by
+status; here the type describes the response shape, not a provider rate-limit window. The
+status is deliberate: a 5xx here is an instruction to most clients, including Codex, to send
+the whole turn again, which is the duplicate the refusal exists to prevent. No `Retry-After`
+is attached, and the response carries `x-should-retry: false`, which the official OpenAI and
 Anthropic SDKs read before their own status rules — without it those clients retry a 429 on
-their own schedule and resend the turn anyway. The same replay-refusal behavior applies on
-`/v1/responses` and `/v1/chat/completions`, whether the request is forwarded natively or translated.
-Routed `/v1/messages` requests translate through Responses and project the same status, code, and
-retry headers into an Anthropic-shaped error envelope. The proxy
-performs no key rotation, account failover or same-target replay on it, nor does it record the
-refusal as rate-limit or quota evidence against the credential it was holding. Tool-call side
-requests such as vision and web search are replayed normally, because repeating them cannot
-duplicate a turn.
+their own schedule and resend the turn anyway. This applies whether the Responses and Chat
+requests are forwarded natively or translated. Routed `/v1/messages` keeps the same 429
+status, refusal code, and retry header in its Anthropic-shaped envelope. The proxy performs
+no key rotation, account failover or same-target replay on it, nor does it record the refusal
+as rate-limit or quota evidence against the credential it was holding. Tool-call side requests
+such as vision and web search are replayed normally, because repeating them cannot duplicate a turn.
 
 That terminal policy is the default. Set the top-level `replayRefusalRetryable` to `true`
 to answer the same refusal with HTTP 502 and `x-should-retry: true` instead. This is for
