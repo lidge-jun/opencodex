@@ -184,4 +184,15 @@ describe("attempt delivery summary", () => {
     expect(streamed.semanticBytes).toBe(17);
     expect(target.deliverySummary!.semanticBytes).toBe(streamed.semanticBytes!);
   });
+
+  test("a buffered body counts client shell, computer, patch and tool-search calls", () => {
+    for (const type of ["local_shell_call", "shell_call", "computer_call", "apply_patch_call", "tool_search_call"]) {
+      const target: AttemptDeliveryTarget = {};
+      const recorder = bindAttemptDeliveryRecorder({}, () => target);
+      recorder.noteAdapterEvent();
+      recorder.noteBufferedDelivery({ output: [{ type, call_id: "call-1" }] });
+      expect(target.deliverySummary!.sideEffectEvents).toBe(1);
+      expect(JSON.stringify(target.deliverySummary)).not.toContain("call-1");
+    }
+  });
 });
