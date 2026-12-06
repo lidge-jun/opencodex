@@ -227,7 +227,7 @@ export function repairUnidentifiedToolOutputItems(body: unknown): unknown {
  *   `repairOrphanOutputs` is enabled
  *   ("No tool call found for function call output with call_id ..."). Converted to user
  *   messages so the result text survives. `function_call_output` also pairs with
- *   `local_shell_call` (codex-rs emits shell outputs as function_call_output). A hosted
+ *   `local_shell_call` (codex-rs emits shell outputs as function_call_output, and an explicit local_shell_call_output is the same result). A hosted
  *   `shell_call` is satisfied by `shell_call_output` or `function_call_output`; a missing
  *   result is still synthesized as `function_call_output`. The hosted output item itself
  *   is left unchanged.
@@ -400,7 +400,7 @@ export function repairOrphanedInputItems(
     if (!isPlainObject(item) || typeof item.call_id !== "string") continue;
     if (item.type === "function_call" || item.type === "local_shell_call" || item.type === "shell_call") functionCallIds.add(item.call_id);
     else if (item.type === "custom_tool_call") customCallIds.add(item.call_id);
-    else if (item.type === "function_call_output" || item.type === "shell_call_output") functionOutputIds.add(item.call_id);
+    else if (item.type === "function_call_output" || item.type === "shell_call_output" || item.type === "local_shell_call_output") functionOutputIds.add(item.call_id);
     else if (item.type === "custom_tool_call_output") customOutputIds.add(item.call_id);
   }
 
@@ -500,7 +500,7 @@ export function repairOrphanedInputItems(
   };
   const outputKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
-    if (item.type === "function_call_output" || item.type === "shell_call_output") return `function:${item.call_id}`;
+    if (item.type === "function_call_output" || item.type === "shell_call_output" || item.type === "local_shell_call_output") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call_output") return `custom:${item.call_id}`;
     return null;
   };
@@ -615,7 +615,7 @@ export function mergeRepeatedResponsesToolOutputs(body: unknown): unknown {
     if (!isPlainObject(item) || typeof item.call_id !== "string" || item.call_id.length === 0) continue;
     if (item.type === "function_call" || item.type === "local_shell_call") record(calls, `function:${item.call_id}`, index);
     else if (item.type === "custom_tool_call") record(calls, `custom:${item.call_id}`, index);
-    else if (item.type === "function_call_output") record(outputs, `function:${item.call_id}`, index);
+    else if (item.type === "function_call_output" || item.type === "local_shell_call_output") record(outputs, `function:${item.call_id}`, index);
     else if (item.type === "custom_tool_call_output") record(outputs, `custom:${item.call_id}`, index);
   }
 
@@ -682,7 +682,7 @@ function normalizeAdjacentToolBatches(body: unknown): unknown {
       appendIndex(calls, `function:${item.call_id}`, index);
     } else if (item.type === "custom_tool_call") {
       appendIndex(calls, `custom:${item.call_id}`, index);
-    } else if (item.type === "function_call_output") {
+    } else if (item.type === "function_call_output" || item.type === "local_shell_call_output") {
       if (shellOnly.has(item.call_id)) continue;
       appendIndex(outputs, `function:${item.call_id}`, index);
     } else if (item.type === "custom_tool_call_output") {
