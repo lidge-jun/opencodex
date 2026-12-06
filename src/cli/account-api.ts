@@ -18,6 +18,8 @@ import { projectAccountHealth } from "./account-next-actions";
 import type { OAuthHealthLabel } from "../oauth/health";
 
 import { accountPauseDetailsSchema } from "../config/schema/account-auto-pause";
+import type { CodexCredits } from "../codex/credits";
+import type { CodexSpendableCredits } from "../codex/quota-types";
 export type AccountType = "codex" | "oauth" | "api-key";
 
 export interface AccountRow {
@@ -42,6 +44,8 @@ export interface AccountRow {
   healthAction?: string;
   /** Explicit paid-credit consent, reported only when supplied by the Codex API. */
   creditsAfterLimit?: boolean;
+  /** Display-only Codex credit observation, reported when `showCodexCredits` is enabled. */
+  credits?: CodexCredits;
   needsReauthReason?: "verify_account";
   needsReauthCause?: "tos_violation";
   autoSelectable?: boolean;
@@ -316,7 +320,10 @@ export interface CodexQuotaDto {
   /** Sub-day burst window, when upstream declares one (#1791). */
   shortPercent?: number;
   shortResetAt?: number;
+  shortObservedAt?: number;
   shortWindowSeconds?: number;
+  /** Spendable usage credits carried on Codex stored quota snapshots. */
+  credits?: CodexSpendableCredits | null;
 }
 
 export interface ProviderQuotaWindowDto {
@@ -364,12 +371,37 @@ interface CodexAccountDto {
   health?: { reason?: string };
   healthLabel?: unknown;
   creditsAfterLimit?: unknown;
+  credits?: unknown;
   priority?: number;
   autoSwitchThresholdOverride?: number | null;
   quota?: CodexQuotaDto | null;
   quotaRefresh?: unknown;
   paused?: boolean;
   pauseDetails?: import("../types/account-auto-pause").AccountPauseDetails;
+}
+
+function projectSpendableCredits(raw: unknown): CodexSpendableCredits | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.observedAt !== "number" || !Number.isFinite(value.observedAt)) return undefined;
+  const out: CodexSpendableCredits = { observedAt: value.observedAt };
+  if (typeof value.hasCredits === "boolean") out.hasCredits = value.hasCredits;
+  if (typeof value.unlimited === "boolean") out.unlimited = value.unlimited;
+  if (typeof value.balance === "number" && Number.isFinite(value.balance)) out.balance = value.balance;
+  if (typeof value.overageLimitReached === "boolean") out.overageLimitReached = value.overageLimitReached;
+  if (typeof value.allowed === "boolean") out.allowed = value.allowed;
+  return out;
+}
+
+function projectCodexCredits(raw: unknown): CodexCredits | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const value = raw as Record<string, unknown>;
+  const out: CodexCredits = {};
+  if (typeof value.hasCredits === "boolean") out.hasCredits = value.hasCredits;
+  if (typeof value.unlimited === "boolean") out.unlimited = value.unlimited;
+  if (typeof value.overageLimitReached === "boolean") out.overageLimitReached = value.overageLimitReached;
+  if (typeof value.balance === "string" && /^\d+(\.\d+)?$/.test(value.balance.trim())) out.balance = value.balance.trim();
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function projectQuota(quota: CodexQuotaDto | null | undefined): CodexQuotaDto | null {
@@ -381,9 +413,11 @@ function projectQuota(quota: CodexQuotaDto | null | undefined): CodexQuotaDto | 
   // operand was unreachable and a 5h-only account rendered as unknown (#2703). A projection
   // that silently drops a field its own type declares is worse than one that never had it:
   // the type checks, the renderer looks correct, and only the output is wrong.
-  for (const key of ["fiveHourPercent", "fiveHourResetAt", "weeklyPercent", "monthlyPercent", "weeklyResetAt", "monthlyResetAt", "shortPercent", "shortResetAt", "shortWindowSeconds"] as const) {
+  for (const key of ["fiveHourPercent", "fiveHourResetAt", "weeklyPercent", "monthlyPercent", "weeklyResetAt", "monthlyResetAt", "shortPercent", "shortResetAt", "shortObservedAt", "shortWindowSeconds"] as const) {
     if (typeof quota[key] === "number" && Number.isFinite(quota[key])) projected[key] = quota[key];
   }
+  const credits = projectSpendableCredits(quota.credits);
+  if (credits) projected.credits = credits;
   return projected;
 }
 
@@ -438,6 +472,7 @@ export async function fetchCodexRows(
     needsReauth: a.needsReauth,
     ...projectAccountHealth(a, "openai", a.id),
     ...(typeof a.creditsAfterLimit === "boolean" ? { creditsAfterLimit: a.creditsAfterLimit } : {}),
+    ...(projectCodexCredits(a.credits) ? { credits: projectCodexCredits(a.credits) } : {}),
     ...(a.selectionExcludedReason === "plan_excluded" ? {
       selectionExcludedReason: "plan_excluded" as const,
       ...(typeof a.selectionExcludedPlan === "string" ? { selectionExcludedPlan: a.selectionExcludedPlan } : {}),

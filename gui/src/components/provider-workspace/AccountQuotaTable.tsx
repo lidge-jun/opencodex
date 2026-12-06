@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { useT, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { QUOTA_WARN_THRESHOLD, quotaBarTone } from "../QuotaBars";
 import {
   buildQuotaTable, formatCountdown,
@@ -9,8 +9,39 @@ import "./account-quota-table.css";
 
 const FLAG_TONE: Record<AccountFlag, "ok" | "warn" | "muted" | "danger"> = {
   banned: "danger", verify: "warn", ok: "ok", slow: "warn", stale: "muted", warning: "warn", probeFailed: "warn",
-  rateLimited: "warn", quotaLimited: "warn", reauth: "warn", paused: "muted",
+  rateLimited: "warn", quotaLimited: "warn", quotaExhausted: "danger", quotaFull: "warn", reauth: "warn", paused: "muted",
 };
+
+function formatQuotaWindowResetClock(resetAt: number, locale: Locale, now: number): string {
+  try {
+    const date = new Date(resetAt);
+    const current = new Date(now);
+    const today = date.getFullYear() === current.getFullYear()
+      && date.getMonth() === current.getMonth()
+      && date.getDate() === current.getDate();
+    return new Intl.DateTimeFormat(locale, {
+      ...(!today ? { month: "short", day: "numeric" } as const : {}),
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(date);
+  } catch {
+    return new Date(resetAt).toTimeString().slice(0, 5);
+  }
+}
+
+function formatQuotaFlagTitle(row: QuotaTableRow, t: TFn, locale: Locale, now: number): string | undefined {
+  if ((row.flag !== "quotaExhausted" && row.flag !== "quotaFull") || !row.quotaFlagWindow) return undefined;
+  const { period, resetAt } = row.quotaFlagWindow;
+  const windowName = t(period === "short" ? "hardLockBanner.short" : period === "weekly" ? "hardLockBanner.weekly" : "hardLockBanner.monthly");
+  if (resetAt !== undefined && resetAt > now) {
+    return t("quotaSummary.windowFullReset", {
+      window: windowName,
+      reset: t("hardLockBanner.reset", { time: formatQuotaWindowResetClock(resetAt, locale, now) }),
+    });
+  }
+  return t("quotaSummary.windowFull", { window: windowName });
+}
 
 function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -78,7 +109,7 @@ function hasContent(node: ReactNode): boolean {
  * the controls never leave the screen.
  */
 export function AccountQuotaTable({ accounts, strategy, renderRowContent }: AccountQuotaTableProps) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const now = useMinuteClock();
   const table = buildQuotaTable(accounts, now, strategy);
   if (table.rows.length === 0) return null;
@@ -116,7 +147,7 @@ export function AccountQuotaTable({ accounts, strategy, renderRowContent }: Acco
                 <tr className="aqt-row">
                   <th scope="row" className="aqt-account">
                     {content ? content.account : <>
-                      <span className={`pwi-auth-dot ${row.account.active && !row.account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
+                      <span className={`pwi-auth-dot ${row.flag === "quotaExhausted" || row.flag === "quotaFull" || row.flag === "quotaLimited" || row.flag === "rateLimited" ? "pwi-auth-dot--warn" : row.account.active && !row.account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
                       {row.account.label}
                     </>}
                   </th>
@@ -145,7 +176,7 @@ export function AccountQuotaTable({ accounts, strategy, renderRowContent }: Acco
                         </td>
                       );
                     }))}
-                  <td className="aqt-status"><span className={`aqt-flag aqt-flag--${FLAG_TONE[row.flag]}`}>{flagText(row)}</span></td>
+                  <td className="aqt-status"><span className={`aqt-flag aqt-flag--${FLAG_TONE[row.flag]}`} title={formatQuotaFlagTitle(row, t, locale, now)}>{flagText(row)}</span></td>
                   {content && <td className="aqt-actions-cell"><div className="aqt-actions">{content.actions}</div></td>}
                 </tr>
                 {withDetails && (

@@ -317,6 +317,9 @@ export default function ProviderAuthPanel({
               accounts={codexController.accounts.map(account => ({
                 id: account.id, label: account.alias ?? (account.email || t("codexAuth.mainAccount")), plan: account.plan ?? null,
                 active: account.id === codexController.activeId, paused: account.paused, needsReauth: account.needsReauth, health: account.health,
+                isCodex: true,
+                creditsAfterLimit: account.creditsAfterLimit,
+                credits: account.credits,
                 quota: account.quota && {
                   ...account.quota,
                   fiveHourPercent: account.quota.fiveHourPercent ?? account.quota.shortPercent,
@@ -700,7 +703,7 @@ export default function ProviderAuthPanel({
                       aria-label={`${row.account.label}${organizationName ? ` — ${organizationName}` : ""}${row.plan ? ` — ${row.plan}` : ""}${account.active ? ` — ${t("pws.accountCurrent")}` : ""}`}
                       title={account.paused && account.pauseDetails ? formatAccountPauseTooltip(t, locale, account.pauseDetails) : undefined}
                       disabled={Boolean(account.paused || showReauth || inCooldown || controlsLocked)}>
-                      <span className={`pwi-auth-dot ${showReauth ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
+                      <span className={`pwi-auth-dot ${showReauth || row.flag === "quotaExhausted" || row.flag === "quotaFull" || row.flag === "quotaLimited" || row.flag === "rateLimited" ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
                       <span className="aqt-account-copy">
                         <span className="aqt-account-label">{row.account.label}</span>
                         {account.maskedLabel && account.maskedLabel !== row.account.label &&

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { cmdAccount, formatAccountTable, type AccountDeps } from "../../src/cli/account";
+import { codexUsageLimitResetAt, isCodexAccountHeldForCredits } from "../../src/codex/account-credit-use";
+import type { StoredAccountQuota } from "../../src/codex/quota-types";
 import type { OcxConfig } from "../../src/types";
 
 /**
@@ -26,6 +28,134 @@ describe("ocx account CLI verify status", () => {
       { provider: "google-antigravity", type: "oauth", id: "tos", label: "tos", active: false, needsReauth: true, needsReauthReason: "verify_account", needsReauthCause: "tos_violation" },
     ]);
     expect(table.split("\n")[1]).toMatch(/needs-reauth\(tos\)$/);
+  });
+
+  test("active future-reset full windows mark accounts unavailable(quota-exhausted) while missing-reset full windows use quota-window-full", () => {
+    const now = Date.UTC(2026, 11, 11, 12, 0, 0);
+    const future = now + 3_600_000;
+    const freshObserved = now - 60_000;
+    const staleObserved = now - 10 * 60_000;
+    const table = formatAccountTable([
+      { provider: "anthropic", type: "oauth", id: "wk_out", label: "wk-out", active: true, quota: { fiveHourPercent: 0, weeklyPercent: 100, weeklyResetAt: future } },
+      { provider: "anthropic", type: "oauth", id: "short_out", label: "5h-out", active: false, quota: { fiveHourPercent: 100, fiveHourResetAt: future, weeklyPercent: 25 } },
+      { provider: "anthropic", type: "oauth", id: "no_reset", label: "no-reset", active: false, quota: { fiveHourPercent: 0, weeklyPercent: 100 } },
+      { provider: "openai", type: "codex", id: "codex_fresh_burst", label: "codex-burst", active: false, quota: { shortPercent: 100, shortObservedAt: freshObserved, weeklyPercent: 20 } },
+      { provider: "openai", type: "codex", id: "codex_stale_burst", label: "codex-stale", active: false, quota: { shortPercent: 100, shortObservedAt: staleObserved, weeklyPercent: 20 } },
+    ], true, now);
+    const [, wkOut, shortOut, noReset, codexFresh, codexStale] = table.split("\n");
+    expect(wkOut).toContain("active unavailable(quota-exhausted)");
+    expect(shortOut).toContain("unavailable(quota-exhausted)");
+    expect(noReset).toContain("quota-window-full");
+    expect(noReset).not.toContain("unavailable(quota-exhausted)");
+    expect(codexFresh).toContain("unavailable(quota-exhausted)");
+    expect(codexStale).toContain("quota-window-full");
+    expect(codexStale).not.toContain("unavailable(quota-exhausted)");
+  });
+
+  test("reset-in-the-past 100% windows stop marking Codex and OAuth rows unavailable or full", () => {
+    const now = Date.UTC(2026, 11, 11, 12, 0, 0);
+    const past = now - 60_000;
+    const pastSeconds = Math.floor(past / 1000);
+    const table = formatAccountTable([
+      { provider: "openai", type: "codex", id: "codex_wk_past", label: "codex-wk-past", plan: "plus", active: true, quota: { shortPercent: 10, weeklyPercent: 100, weeklyResetAt: pastSeconds } },
+      { provider: "openai", type: "codex", id: "codex_5h_past", label: "codex-5h-past", plan: "plus", active: false, quota: { shortPercent: 100, shortResetAt: past, weeklyPercent: 10 } },
+      { provider: "openai", type: "codex", id: "codex_mo_past", label: "codex-mo-past", plan: "go", active: false, quota: { shortPercent: 10, monthlyPercent: 100, monthlyResetAt: past } },
+      { provider: "anthropic", type: "oauth", id: "oauth_wk_past", label: "oauth-wk-past", active: true, quota: { fiveHourPercent: 0, weeklyPercent: 100, weeklyResetAt: past } },
+    ], true, now);
+    for (const line of table.split("\n").slice(1)) {
+      expect(line).not.toContain("unavailable(quota-exhausted)");
+      expect(line).not.toContain("quota-window-full");
+    }
+  });
+
+  test("overage enabled masks exhaustion only when balance is not known empty (aligned with GUI)", () => {
+    const now = Date.UTC(2026, 11, 11, 12, 0, 0);
+    const future = now + 3_600_000;
+    const table = formatAccountTable([
+      { provider: "openai", type: "codex", id: "overage_unobserved", label: "unobserved", active: false, creditsAfterLimit: true, quota: { shortPercent: 100, shortResetAt: future } },
+      { provider: "openai", type: "codex", id: "overage_funded", label: "funded", active: false, creditsAfterLimit: true, credits: { hasCredits: true, balance: "12.50" }, quota: { shortPercent: 100, shortResetAt: future } },
+      { provider: "openai", type: "codex", id: "overage_zero_bal", label: "zero-bal", active: false, creditsAfterLimit: true, credits: { hasCredits: true, balance: "0.00" }, quota: { shortPercent: 100, shortResetAt: future } },
+      { provider: "openai", type: "codex", id: "overage_no_credits", label: "no-credits", active: false, creditsAfterLimit: true, credits: { hasCredits: false }, quota: { weeklyPercent: 100, weeklyResetAt: future } },
+      { provider: "openai", type: "codex", id: "overage_capped", label: "capped", active: false, creditsAfterLimit: true, credits: { hasCredits: true, balance: "5.00", overageLimitReached: true }, quota: { weeklyPercent: 100, weeklyResetAt: future } },
+      { provider: "openai", type: "codex", id: "overage_quota_zero", label: "quota-zero", active: false, creditsAfterLimit: true, quota: { weeklyPercent: 100, weeklyResetAt: future, credits: { hasCredits: true, balance: 0, observedAt: now } } },
+      { provider: "anthropic", type: "oauth", id: "overage_usd_empty", label: "usd-empty", active: false, creditsAfterLimit: true, quota: { fiveHourPercent: 100, fiveHourResetAt: future, creditsUsd: { used: 20, limit: 20, remaining: 0, percent: 100 } } },
+    ], true, now);
+    const [, unobserved, funded, zeroBal, noCredits, capped, quotaZero, usdEmpty] = table.split("\n");
+    expect(unobserved).toContain("paid-credits: on");
+    expect(unobserved).not.toContain("unavailable(quota-exhausted)");
+    expect(funded).toContain("paid-credits: on");
+    expect(funded).not.toContain("unavailable(quota-exhausted)");
+    for (const emptyRow of [zeroBal, noCredits, capped, quotaZero, usdEmpty]) {
+      expect(emptyRow).toContain("unavailable(quota-exhausted)");
+      expect(emptyRow).toContain("paid-credits: on");
+    }
+  });
+
+  test("30-day-only weekly exclusion stays scoped to Codex plans and vendor custom windows stay out of CLI unavailability", () => {
+    const now = Date.UTC(2026, 11, 11, 12, 0, 0);
+    const future = now + 3_600_000;
+    const table = formatAccountTable([
+      { provider: "openai", type: "codex", id: "codex_go_ok", label: "go-ok", plan: "go", active: false, quota: { shortPercent: 20, weeklyPercent: 100, weeklyResetAt: future, monthlyPercent: 15, monthlyResetAt: future } },
+      { provider: "openai", type: "codex", id: "codex_go_mo_out", label: "go-mo-out", plan: "go", active: false, quota: { shortPercent: 20, monthlyPercent: 100, monthlyResetAt: future } },
+      { provider: "anthropic", type: "oauth", id: "oauth_free_wk_out", label: "oauth-free", plan: "free", active: false, quota: { fiveHourPercent: 20, weeklyPercent: 100, weeklyResetAt: future } },
+      { provider: "anthropic", type: "oauth", id: "vendor_custom_only", label: "vendor-custom", active: false, quota: { fiveHourPercent: 10, weeklyPercent: 20, customWindows: [{ label: "Opus", percent: 100, resetAt: future, scope: "model" }] } },
+    ], true, now);
+    const [, codexGoOk, codexGoMoOut, oauthFreeWkOut, vendorCustomOnly] = table.split("\n");
+    expect(codexGoOk).not.toContain("unavailable(quota-exhausted)");
+    expect(codexGoOk).not.toContain("quota-window-full");
+    expect(codexGoMoOut).toContain("unavailable(quota-exhausted)");
+    expect(oauthFreeWkOut).toContain("unavailable(quota-exhausted)");
+    expect(vendorCustomOnly).not.toContain("unavailable(quota-exhausted)");
+    expect(vendorCustomOnly).not.toContain("quota-window-full");
+  });
+
+  test("CLI display status does not alter Codex routing eligibility predicates", () => {
+    const now = Date.UTC(2026, 11, 11, 12, 0, 0);
+    const past = now - 60_000;
+    const future = now + 3_600_000;
+    const expiredWeekly: StoredAccountQuota = { weeklyPercent: 100, weeklyResetAt: past, updatedAt: now - 120_000 };
+    const activeWeekly: StoredAccountQuota = { weeklyPercent: 100, weeklyResetAt: future, updatedAt: now };
+    const fundedOverage: StoredAccountQuota = {
+      weeklyPercent: 100,
+      weeklyResetAt: future,
+      credits: { hasCredits: true, balance: 10, observedAt: now },
+      updatedAt: now,
+    };
+    const emptyOverage: StoredAccountQuota = {
+      weeklyPercent: 100,
+      weeklyResetAt: future,
+      credits: { hasCredits: true, balance: 0, observedAt: now },
+      updatedAt: now,
+    };
+
+    // Calling CLI formatting on the same observations must keep routing eligibility identical.
+    formatAccountTable([
+      { provider: "openai", type: "codex", id: "acct_a", label: "a", active: true, quota: expiredWeekly },
+      { provider: "openai", type: "codex", id: "acct_b", label: "b", active: false, creditsAfterLimit: true, quota: emptyOverage },
+    ], true, now);
+
+    expect(codexUsageLimitResetAt(expiredWeekly, "plus", now)).toBeUndefined();
+    expect(codexUsageLimitResetAt(activeWeekly, "plus", now)).toBe(future);
+    expect(isCodexAccountHeldForCredits({ creditCodexAccountIds: ["acct_b"] }, "acct_b", fundedOverage, "plus", now)).toBe(false);
+    expect(isCodexAccountHeldForCredits({ creditCodexAccountIds: ["acct_b"] }, "acct_b", emptyOverage, "plus", now)).toBe(true);
+  });
+
+  test("ocx account list --quota projects Codex credits and renders unavailable(quota-exhausted) when overage balance is empty", async () => {
+    const future = Date.now() + 3_600_000;
+    const h = listingHarness([
+      {
+        id: "acct_empty",
+        email: "e***@example.com",
+        plan: "plus",
+        creditsAfterLimit: true,
+        credits: { hasCredits: true, balance: "0" },
+        quota: { weeklyPercent: 100, weeklyResetAt: future },
+      },
+    ]);
+    const listHuman = await h.run(["list", "openai", "--quota"]);
+    expect(listHuman.code).toBe(0);
+    expect(listHuman.stdout).toContain("unavailable(quota-exhausted)");
+    expect(listHuman.stdout).toContain("paid-credits: on");
   });
 });
 

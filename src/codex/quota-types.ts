@@ -60,6 +60,72 @@ export function hasSpendableCodexCredits(
     && typeof credits.balance === "number" && Number.isFinite(credits.balance) && credits.balance > 0);
 }
 
+export interface OverageCreditEvidence {
+  creditsAfterLimit?: boolean;
+  credits?: {
+    hasCredits?: boolean;
+    unlimited?: boolean;
+    overageLimitReached?: boolean;
+    balance?: string | number;
+    allowed?: boolean;
+  } | null;
+  quotaCredits?: {
+    hasCredits?: boolean;
+    unlimited?: boolean;
+    overageLimitReached?: boolean;
+    balance?: string | number;
+    allowed?: boolean;
+  } | null;
+  creditsUsd?: {
+    unlimited?: boolean;
+    remaining?: number;
+    percent?: number;
+  } | null;
+}
+
+function isCreditSourceKnownEmpty(
+  credits: NonNullable<OverageCreditEvidence["credits"]> | null | undefined,
+): boolean {
+  if (!credits) return false;
+  if (credits.allowed === false || credits.overageLimitReached === true || credits.hasCredits === false) return true;
+  if (credits.unlimited === true) return false;
+  if (typeof credits.balance === "number") {
+    return Number.isFinite(credits.balance) && credits.balance <= 0;
+  }
+  if (typeof credits.balance === "string") {
+    const trimmed = credits.balance.trim();
+    if (/^\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed) <= 0;
+  }
+  return false;
+}
+
+function isCreditsUsdKnownEmpty(
+  creditsUsd: NonNullable<OverageCreditEvidence["creditsUsd"]> | null | undefined,
+): boolean {
+  if (!creditsUsd || creditsUsd.unlimited === true) return false;
+  if (typeof creditsUsd.remaining === "number" && Number.isFinite(creditsUsd.remaining)) {
+    return creditsUsd.remaining <= 0;
+  }
+  if (typeof creditsUsd.percent === "number" && Number.isFinite(creditsUsd.percent)) {
+    return creditsUsd.percent >= 100;
+  }
+  return false;
+}
+
+/**
+ * Display-only check shared by CLI and GUI account status surfaces: whether opted-in overage
+ * billing still masks an exhausted included window. Returns false when overage is off or when
+ * any reported credit/balance field proves the overage balance is empty or blocked.
+ * Never affects routing eligibility (routing uses `hasSpendableCodexCredits`).
+ */
+export function hasNonEmptyOverageAfterLimit(input: OverageCreditEvidence): boolean {
+  if (input.creditsAfterLimit !== true) return false;
+  if (isCreditSourceKnownEmpty(input.credits)) return false;
+  if (isCreditSourceKnownEmpty(input.quotaCredits)) return false;
+  if (isCreditsUsdKnownEmpty(input.creditsUsd)) return false;
+  return true;
+}
+
 /**
  * Above this a value is already milliseconds; at or below it, it is Unix seconds.
  *
