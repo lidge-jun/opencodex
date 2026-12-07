@@ -56,6 +56,7 @@ import {
 } from "./gen/agent_pb";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { classifyCursorError, CursorUnexpectedCancelError, isCursorAbortError, isCursorBenignCancelError, safeCursorErrorMessage } from "./cursor-errors";
+import { decodeInteractionUpdateExtension, hasCursorTtftBreakdown } from "./wire-extensions";
 import { cursorPolicyErrorExplanation } from "./policy-error";
 import { mcpArgsFromToolCall } from "./protobuf-events";
 import { OCX_RESPONSES_TOOL_PROVIDER } from "./tool-definitions";
@@ -1691,10 +1692,11 @@ function attachPartialUsage(failure: Error, state: ReturnType<typeof createCurso
  * interactionUpdate/exec case and tool-call union case when present. No payload content is logged.
  */
 function describeCursorServerFrame(message: AgentServerMessage): Record<string, unknown> {
-  const out: Record<string, unknown> = { case: message.message.case ?? "unknown" };
+  const out: Record<string, unknown> = { case: message.message.case ?? (hasCursorTtftBreakdown(message) ? "ttftBreakdown" : "unknown") };
   if (message.message.case === "interactionUpdate") {
     const update = message.message.value.message;
-    out.update = update.case ?? "unknown";
+    const ext = update.case === undefined ? decodeInteractionUpdateExtension(message.message.value) : undefined;
+    out.update = update.case ?? ext?.kind ?? "unknown";
     if (update.case === "toolCallStarted" || update.case === "partialToolCall" || update.case === "toolCallCompleted") {
       out.toolCase = update.value.toolCall?.tool.case ?? "none";
       out.callId = update.value.callId;
@@ -1715,19 +1717,28 @@ function describeCursorServerFrame(message: AgentServerMessage): Record<string, 
 /**
  * True when a server frame represents real upstream progress that produced no outward Responses
  * event (so the bridge's stall watchdog would otherwise see silence). Covers tool-call assembly,
- * token/checkpoint accounting — the frames `mapCursorProtobufServerMessage` intentionally swallows.
+ * token/checkpoint accounting, lifecycle steps, and newer wire extensions that
+ * `mapCursorProtobufServerMessage` intentionally swallows.
  */
 function isCursorProgressFrame(message: AgentServerMessage): boolean {
   if (message.message.case === "conversationCheckpointUpdate") return true;
+  if (hasCursorTtftBreakdown(message)) return true;
   if (message.message.case !== "interactionUpdate") return false;
   switch (message.message.value.message.case) {
     case "toolCallStarted":
     case "partialToolCall":
     case "toolCallDelta":
     case "tokenDelta":
+    case "thinkingCompleted":
+    case "stepStarted":
+    case "stepCompleted":
+    case "summaryStarted":
+    case "summaryCompleted":
       return true;
-    default:
-      return false;
+    default: {
+      const ext = decodeInteractionUpdateExtension(message.message.value);
+      return ext !== undefined && ext.kind !== "thinkingNote";
+    }
   }
 }
 
