@@ -60,7 +60,9 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   completed `end_turn` and captured client-tool turns keep their ACP session ID and private workspace in a bounded in-memory
   map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 2 minutes (capped at 8 live processes).
   Proxy shutdown reaps retained children and removes their workspaces after successful reaping.
-  Retention requires a verified caller and a local Responses WebSocket pinned to its handshake thread.
+  Retention requires a local Responses WebSocket pinned to its handshake thread. A keyed socket must
+  retain its verified admission principal. A keyless loopback socket uses its server-issued connection
+  scope for ACP continuation only. Revoking either proof retires the affected generation.
   A reconnect, HTTP request, unowned turn, or explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
   Within that scope, tool continuations match a proxy-minted random call ID; end-turn continuations match the model,

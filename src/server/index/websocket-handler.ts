@@ -390,6 +390,9 @@ export function createWebsocketHandler(
             // once closed or expired it stops backfilling the replay owner entirely.
             const retainedScope = ws.data.replayScope;
             const replayScope = retainedScope && connectionReplayScopeLive(retainedScope) ? retainedScope : undefined;
+            if ((retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId) || (retainedScope && !replayScope)) {
+              ws.data.acpResumeConnection?.lifetime.abort();
+            }
             const response = await handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
               ...(wsAdmission ? { admission: wsAdmission } : {}),

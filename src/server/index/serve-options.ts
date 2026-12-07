@@ -589,7 +589,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const replayPrincipal = resolveFilteredReplayPrincipal(req, config, admission, forwardHeaders);
         // An unidentified loopback caller gets a server-minted replay scope bound to this
         // socket and its handshake thread; a keyed caller keeps the durable principal path.
-        const unidentifiedLoopback = admission.kind === "loopback" && resolveContextPrincipal(req, config, admission) === undefined;
+        const handshakePrincipal = resolveContextPrincipal(req, config, admission);
+        const unidentifiedLoopback = admission.kind === "loopback" && handshakePrincipal === undefined;
         const replayScope = unidentifiedLoopback ? mintConnectionReplayScope(req.headers.get("thread-id") ?? undefined) : undefined;
         const shadowFollowLocalScope = unidentifiedLoopback ? localShadowFollowScope(req.headers) : undefined;
         // Upgrade on the server that RECEIVED this request, not the captured `server`
@@ -602,7 +603,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             admission,
             websocketLease,
             sessionLaneIdFromRequest(req.headers),
-            classifyUsageClient(req.headers), replayPrincipal, replayScope,
+            classifyUsageClient(req.headers), replayPrincipal, replayScope, handshakePrincipal,
           ), shadowFollowLocalScope, peerLocal: currentRequestIsLocal() },
         })) return undefined as unknown as Response;
         releaseConnectionReplayScope(replayScope);

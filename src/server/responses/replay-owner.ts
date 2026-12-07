@@ -10,9 +10,20 @@ export function acpResumeOwner(
   connection: HandleResponsesOptions["acpResumeConnection"],
   config: Pick<OcxConfig, "apiKeys">,
 ) {
-  if (!connection || connection.lifetime.signal.aborted || !ownThread || connection.thread !== ownThread) return undefined;
-  if (!isContextPrincipalCurrent(principal, config)) return undefined;
-  const key = responseReplayOwnerKey(principal, JSON.stringify([connection.id, ownThread]));
+  if (!connection || connection.lifetime.signal.aborted) return undefined;
+  const owner = connection.owner;
+  let proof = owner.principal;
+  if (proof) {
+    if (!isContextPrincipalCurrent(proof, config)) proof = undefined;
+  } else {
+    proof = connectionReplayScopeOwnerKey(connectionReplayScopeForThread(owner.loopbackScope, connection.thread));
+  }
+  if (!proof) {
+    connection.lifetime.abort();
+    return undefined;
+  }
+  if (connection.thread !== ownThread || owner.principal !== principal) return undefined;
+  const key = responseReplayOwnerKey(proof, JSON.stringify([connection.id, ownThread]));
   return key ? { key, signal: connection.lifetime.signal } : undefined;
 }
 

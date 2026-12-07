@@ -171,14 +171,17 @@ export function buildResponsesWsData(
   client?: UsageClient,
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"],
   replayScope?: ConnectionReplayScope,
+  handshakePrincipal?: string,
 ): WsData {
   const ownThread = headers.get("thread-id")?.trim();
+  const owner = handshakePrincipal ? { principal: handshakePrincipal }
+    : admission.kind === "loopback" && replayScope ? { loopbackScope: replayScope } : undefined;
   // Auth is handshake-time only on this path: the per-frame contexts have no
   // request headers left to re-resolve from, so the decision rides along here.
   return {
     headers,
     admission,
-    ...(ownThread ? { acpResumeConnection: newAcpResumeConnection(ownThread) } : {}),
+    ...(ownThread && owner ? { acpResumeConnection: newAcpResumeConnection(ownThread, owner) } : {}),
     ...(replayPrincipal ? { replayPrincipal } : {}),
     ...(replayScope ? { replayScope } : {}),
     ...(client ? { client } : {}),
@@ -187,8 +190,8 @@ export function buildResponsesWsData(
   };
 }
 
-function newAcpResumeConnection(thread: string) {
-  return { id: crypto.randomUUID(), thread, lifetime: new AbortController() };
+function newAcpResumeConnection(thread: string, owner: NonNullable<WsData["acpResumeConnection"]>["owner"]) {
+  return { id: crypto.randomUUID(), thread, lifetime: new AbortController(), owner };
 }
 
 export function acpResumeConnectionForFrame(data: WsData, frame: Record<string, unknown>, headers: Headers) {
@@ -197,7 +200,7 @@ export function acpResumeConnectionForFrame(data: WsData, frame: Record<string, 
   const alternate = frame.conversation != null || frame.previous_response_id != null || Object.hasOwn(frame, "stream_id");
   if (alternate || codexTurnStartsNewHistory(frame, headers, "websocket")) {
     current.lifetime.abort();
-    data.acpResumeConnection = newAcpResumeConnection(current.thread);
+    data.acpResumeConnection = newAcpResumeConnection(current.thread, current.owner);
   }
   return alternate ? undefined : data.acpResumeConnection;
 }

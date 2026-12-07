@@ -13,6 +13,9 @@ import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary"
 import { AgyAcpTreeCleanupError, createTurnWorkspace, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../src/responses/state/connection-scope";
+import { acpResumeOwner } from "../../src/server/responses/replay-owner";
+import { contextPrincipalIdOf, resolveDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
 import type { AdapterEvent } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import {
@@ -169,18 +172,48 @@ describe("session resume", () => {
     expect(takeKeptSession(followUp, followUp.modelId)?.workspace).toBe(workspace);
   });
 
-  test("closing an ACP owner cleans its retained workspace and refuses a late registration", async () => {
+  test("credential revocation cleans the retained workspace and refuses a late registration", async () => {
     const lifetime = new AbortController();
-    const owner = { key: "closing-owner", signal: lifetime.signal };
+    const config = { apiKeys: [{ id: "mock", name: "mock", key: "test-acp-credential", createdAt: "2026-01-01" }] };
+    const principal = contextPrincipalIdOf(resolveDataPlaneAdmissionSecret(config.apiKeys[0]!.key, config) ?? undefined)!;
+    const connection = { id: "fixture-generation", thread: "fixture-thread", lifetime, owner: { principal } };
+    const owner = acpResumeOwner(principal, connection.thread, connection, config)!;
     let removed = 0;
     const workspace = { dir: "fixture", tmp: "fixture", remove: async () => { removed++; } };
     keepSessionForTests(owner, "fixture-call", "fixture-session", workspace, "fixture-model");
-    lifetime.abort();
+    expect(acpResumeOwner(principal, connection.thread, connection, { apiKeys: [] })).toBeUndefined();
+    expect(owner.signal.aborted).toBe(true);
     await Promise.resolve();
     expect(removed).toBe(1);
     keepSessionForTests(owner, "late-call", "late-session", workspace, "fixture-model");
     await Promise.resolve();
     expect(removed).toBe(2);
+  });
+
+  test("one keyless loopback socket continues its turn and retires its workspace once its connection proof is gone", async () => {
+    const thread = "fixture-thread";
+    const scope = mintConnectionReplayScope(thread)!;
+    const connection = { id: "fixture-generation", thread, lifetime: new AbortController(), owner: { loopbackScope: scope } };
+    const resolveOwner = () => acpResumeOwner(undefined, thread, connection, { apiKeys: [] });
+    const cleanup = Promise.withResolvers<void>();
+    let removals = 0;
+    await run(script(undefined, { resume: true }), {
+      parsed: parsed({ _acpResumeOwner: resolveOwner() }),
+      deps: { createWorkspace: async () => ({
+        dir: "fixture", tmp: "fixture", remove: async () => { removals++; cleanup.resolve(); },
+      }) },
+    });
+    const followUp = parsed({ _acpResumeOwner: resolveOwner() });
+    followUp.context.messages.push({ role: "assistant", content: [{ type: "text", text: "hello" }] }, { role: "user", content: "next" });
+    const resumed = await run(script(), { parsed: followUp });
+    expect(resumed.spawned).toBe(0);
+    expect(terminal(resumed)).toMatchObject([{ type: "done" }]);
+    expect(removals).toBe(0);
+    releaseConnectionReplayScope(scope);
+    expect(resolveOwner()).toBeUndefined();
+    expect(followUp._acpResumeOwner?.signal.aborted).toBe(true);
+    await cleanup.promise;
+    expect(removals).toBe(1);
   });
 
   test("concurrent identical follow-ups claim a retained end-turn session once", async () => {
