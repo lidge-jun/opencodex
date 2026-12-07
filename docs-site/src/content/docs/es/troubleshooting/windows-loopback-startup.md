@@ -20,6 +20,11 @@ familia, pues pueden coincidir con un socket de bucle local en Windows. El inici
 solo continúa si las comprobaciones de titularidad lo permiten. Un puerto
 ocupado, una comprobación inconclusa o indicios de que otro proceso controla el
 puerto aún pueden impedir el inicio.
+`ocx resolve` usa esta misma prueba de socket de bucle local en Windows cuando
+la aplicación de escritorio comprueba si ya hay un proxy en ejecución; si aun así
+no se puede demostrar que no hay ninguno, el rechazo `liveness_unknown` indica
+los puntos de conexión que no se pudieron verificar y sugiere iniciar el proxy
+manualmente con `ocx start`.
 
 Un cliente conectado puede iniciarse con otro `--port` explícito si su propio
 `OPENCODEX_HOME` no tiene registros de PID ni de ejecución y OpenCodex verifica
