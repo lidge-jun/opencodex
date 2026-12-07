@@ -70,7 +70,7 @@ import {
   fetchXaiQuota,
 } from "./quota/vendor-probes-oauth";
 import { fetchCommandCodeQuota, fetchKimiQuota, keyQuotaReaderForProvider } from "./quota/vendor-probes-key";
-import { antigravityQuotaDiagnosticIdentity, fetchAntigravityQuota, probeAntigravityUsageQuota } from "./quota/antigravity"; import { fetchAgyAcpQuota } from "./quota/agy-acp";
+import { antigravityQuotaDiagnosticIdentity, fetchAntigravityQuota, probeAntigravityUsageQuota } from "./quota/antigravity";
 import { persistKiroAccountState } from "./kiro-account-state-disk";
 import { kiroProbeCurrent, kiroProbeIdentity } from "./quota/kiro-account-probe";
 export type { ProviderQuota, ProviderQuotaCreditsUsd, ProviderQuotaWindow } from "./quota-types";
@@ -121,7 +121,7 @@ async function maybeFetchProviderQuota(
 ): Promise<ProviderQuotaProbeResult> {
   if (provider.disabled === true) return null;
   try {
-    if (provider.adapter === "claude-cli") return await fetchClaudeCliObservedQuota(name, forceRefresh); if (provider.adapter === "agy-acp") return await fetchAgyAcpQuota(name, provider);
+    if (provider.adapter === "claude-cli" || provider.adapter === "agy-acp") return provider.adapter === "claude-cli" ? await fetchClaudeCliObservedQuota(name, forceRefresh) : await (await import("./quota/agy-acp")).fetchAgyAcpQuota(name, provider);
     if (isBuiltInChatGptForwardProvider(name, provider)) {
       return await fetchChatGptForwardQuota(config, name, provider, forceRefresh, prefetchedCodexSnapshot);
     }

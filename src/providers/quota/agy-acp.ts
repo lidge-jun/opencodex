@@ -31,7 +31,7 @@ import { accountReportCurrent, report } from "./report-cache";
 import { getConfigDir } from "../../config/paths";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "../../adapters/agy-acp/env";
 import { parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "../../adapters/agy-acp/binary";
-import { createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild } from "../../adapters/agy-acp/process";
+import { createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "../../adapters/agy-acp/process";
 import { agyCatalogSelection, launchForProfile } from "../../adapters/agy-acp/profiles";
 import type { OcxProviderConfig } from "../../types";
 
@@ -40,11 +40,27 @@ const failed = { ok: false, detail: "agy usage check failed or timed out" } as c
 type UsageResult = { ok: true; quota: ProviderQuota } | { ok: false; detail: string };
 type Run = (binary: string, args: string[], options: { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }) => Promise<string | undefined>;
 
-/** Collect a bounded response; stderr is drained without being retained. */
-async function runChild(binary: string, args: string[], options: { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }): Promise<string | undefined> {
+export interface AgyChildIo {
+  spawn: AgyAcpSpawn;
+  reap: (child: AgyAcpChild) => Promise<void>;
+  platform: NodeJS.Platform;
+}
+const defaultChildIo: AgyChildIo = {
+  spawn: defaultAgyAcpSpawn,
+  reap: child => reapProcessTree(child, { graceMs: 0, reapTimeoutMs: 5000 }),
+  platform: process.platform,
+};
+
+/**
+ * Collect a bounded response; stderr is drained without being retained. A process tree that is
+ * still running (timeout, abort, oversize) is always reaped. After a natural Windows exit taskkill
+ * can no longer confirm the tree, so the completed answer is kept instead of being discarded.
+ */
+export async function runAgyChild(binary: string, args: string[], options: { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }, io: AgyChildIo = defaultChildIo): Promise<string | undefined> {
   let child: AgyAcpChild | undefined;
+  let closed = false;
   try {
-    child = defaultAgyAcpSpawn(binary, args, options);
+    child = io.spawn(binary, args, { cwd: options.cwd, env: options.env });
     const active = child;
     return await new Promise<string | undefined>(resolve => {
       let output = "", size = 0, done = false;
@@ -58,10 +74,10 @@ async function runChild(binary: string, args: string[], options: { cwd: string; 
       active.stdin?.end();
       active.stdout?.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 256 * 1024) finish(); else output += decoder.write(chunk); });
       active.once("error", () => finish());
-      active.once("close", (code: number | null) => finish(code === 0 ? output + decoder.end() : undefined));
+      active.once("close", (code: number | null) => { closed = true; finish(code === 0 ? output + decoder.end() : undefined); });
     });
   } finally {
-    if (child?.pid !== undefined) await reapProcessTree(child, { graceMs: 0, reapTimeoutMs: 5000 });
+    if (child?.pid !== undefined && !(closed && io.platform === "win32")) await io.reap(child);
   }
 }
 
@@ -90,7 +106,7 @@ export async function runAgyUsage(deps: AgyUsageDeps = {}): Promise<UsageResult>
     const offline = agyAcpProbeEnv(workspace, deps.hostEnv);
     const verdict = deps.version
       ? await deps.version(executable.path, offline, workspace.dir)
-      : await probeAgyVersion(executable.path, path => runChild(path, ["--version"], { cwd: workspace!.dir, env: offline, timeout: Math.min(5000, Math.max(1, budget - (Date.now() - started))), signal: deps.signal }).catch(() => undefined)).then(v => v.ok || v.reason === "too_old" ? v.version : undefined);
+      : await probeAgyVersion(executable.path, path => runAgyChild(path, ["--version"], { cwd: workspace!.dir, env: offline, timeout: Math.min(5000, Math.max(1, budget - (Date.now() - started))), signal: deps.signal }).catch(() => undefined)).then(v => v.ok || v.reason === "too_old" ? v.version : undefined);
     const parsed = verdict && parseAgyVersion(verdict);
     if (!parsed || !versionAtLeast(parsed, MIN_USAGE_VERSION)) return { ok: false, detail: `agy ${parsed ? parsed.join(".") : "CLI"} < 1.5.20 — run agy update` };
     if (readAgyExecutable(binary!)?.identity !== executable.identity || deps.signal?.aborted) return failed;
@@ -98,7 +114,7 @@ export async function runAgyUsage(deps: AgyUsageDeps = {}): Promise<UsageResult>
     if (remaining <= 0) return failed;
     const profile = deps.profileEnv ?? launchForProfile(deps.profile ?? "default", verdict!).env;
     const env = { ...agyAcpNetworkEnv(workspace, deps.provider, deps.hostEnv), ...profile };
-    const output = await (deps.run ?? runChild)(executable.path, ["-p", "/usage", "--output-format", "json", "--print-timeout", "25s"], { cwd: workspace.dir, env, timeout: remaining, signal: deps.signal });
+    const output = await (deps.run ?? runAgyChild)(executable.path, ["-p", "/usage", "--output-format", "json", "--print-timeout", "25s"], { cwd: workspace.dir, env, timeout: remaining, signal: deps.signal });
     if (output === undefined) return failed;
     const quota = parseAgyUsage(JSON.parse(output));
     return quota ? { ok: true, quota } : failed;

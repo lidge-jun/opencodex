@@ -108,3 +108,30 @@ test("an old real executable never receives the usage command", async () => {
     expect(existsSync(marker)).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+test("a natural Windows exit keeps the answer without an unconfirmable tree reap", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { runAgyChild } = await import(modulePath);
+  const run = async (platform: NodeJS.Platform, exitCode: number | null) => {
+    let reaped = 0;
+    const stdout = new EventEmitter(), stderr = Object.assign(new EventEmitter(), { resume() {} });
+    const stdin = Object.assign(new EventEmitter(), { end() {} });
+    const child = Object.assign(new EventEmitter(), { pid: 4242, stdin, stdout, stderr });
+    const spawn = () => { queueMicrotask(() => { stdout.emit("data", Buffer.from("{\"ok\":1}")); child.emit("close", exitCode); }); return child; };
+    const output = await runAgyChild("agy", ["-p"], { cwd: "/tmp", env: {}, timeout: 1000 }, { spawn, platform, reap: async () => { reaped++; throw new Error("tree unconfirmed"); } }).catch(() => "threw");
+    return { output, reaped };
+  };
+  expect(await run("win32", 0)).toEqual({ output: "{\"ok\":1}", reaped: 0 });
+  expect(await run("linux", 0)).toEqual({ output: "threw", reaped: 1 });
+});
+
+test("a Windows child still running at the deadline is reaped", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { runAgyChild } = await import(modulePath);
+  let reaped = 0;
+  const stdout = new EventEmitter(), stderr = Object.assign(new EventEmitter(), { resume() {} });
+  const stdin = Object.assign(new EventEmitter(), { end() {} });
+  const child = Object.assign(new EventEmitter(), { pid: 4243, stdin, stdout, stderr });
+  const output = await runAgyChild("agy", ["-p"], { cwd: "/tmp", env: {}, timeout: 5 }, { spawn: () => child, platform: "win32", reap: async () => { reaped++; } });
+  expect(output).toBeUndefined();
+  expect(reaped).toBe(1);
+});
