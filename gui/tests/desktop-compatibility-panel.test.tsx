@@ -359,7 +359,7 @@ test("a saved routed withdrawal whose runtime step failed offers a runtime-only 
   expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/runtime")).at(-1)?.body).toEqual({ action: "observe", confirmed: true });
   expect(mode).toBe("observe");
 });
-function routedServer(state: { routed: boolean; startup: boolean; mode: string; failApply: boolean; settingsBroken?: boolean }) {
+function routedServer(state: { routed: boolean; startup: boolean; mode: string; failApply: boolean; settingsBroken?: boolean; stopped?: boolean }) {
   requests.length = 0;
   globalThis.fetch = (async (input, init) => {
     const url = String(input), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -376,6 +376,7 @@ function routedServer(state: { routed: boolean; startup: boolean; mode: string; 
       state.mode = body.action === "observe" ? "observe" : "routed"; return Response.json({ ok: true });
     }
     if (url.endsWith("/certificate")) return Response.json({ ok: true, certificate: { supported: true, mutationAuthorized: true, state: "trusted", busy: null, fingerprint: "A".repeat(64) } });
+    if (state.stopped) return Response.json({ ok: true, runtime: { supported: true, phase: "off", running: false } });
     return Response.json({ ok: true, runtime: { supported: true, phase: "running", running: true, usage: { mode: state.mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } });
   }) as typeof fetch;
 }
@@ -424,12 +425,31 @@ test("the routed action ends a running trial before activating the routed policy
     { action: "observe", confirmed: true }, { action: "apply", confirmed: true, accountWideConsent: true, scope: "routed-provider-capacity" }]);
   expect(state.mode).toBe("routed");
 });
-test("an unreadable startup config does not block certificate and runtime status refresh", async () => {
-  routedServer({ routed: false, startup: false, mode: "observe", failApply: false, settingsBroken: true }); const container = await mount();
+test("startup settings that become unreadable disable the switches without blocking status refresh", async () => {
+  const state = { routed: false, startup: false, mode: "observe", failApply: false, settingsBroken: false };
+  routedServer(state); const container = await mount();
+  const autoStart = button(container, "Resume observation when OpenCodex starts");
+  expect(autoStart.disabled).toBe(false);
+  state.settingsBroken = true;
   const panelRefresh = [...container.querySelectorAll("button")].find(node => node.textContent === "Refresh status" && node.classList.contains("acc-desktop__refresh"))!;
   await act(async () => panelRefresh.click());
   expect(button(container, "Stop service").disabled).toBe(false);
-  expect(container.querySelector("[role=alert]")?.textContent ?? "").toContain("settings_invalid");
+  expect(autoStart.disabled).toBe(true);
+  expect(button(container, "Keep Send open while another provider has quota").disabled).toBe(true);
+  expect(autoStart.closest(".panel")!.textContent).toContain("settings_invalid");
+});
+test("a routed confirmation for a service that stopped reports an error, not success", async () => {
+  const state = { routed: true, startup: true, mode: "observe", failApply: false, stopped: false };
+  routedServer(state); const container = await mount();
+  await act(async () => button(container, "Keep Send open (routed)").click());
+  const confirm = container.querySelector("fieldset") as HTMLElement;
+  await act(async () => (confirm.querySelector("input[type=checkbox]") as HTMLInputElement).click());
+  state.stopped = true;
+  await act(async () => button(confirm, "Confirm action").click());
+  expect(requests.some(req => req.method === "POST" && req.url.endsWith("/runtime"))).toBe(false);
+  expect(container.textContent).toContain("routed_not_active");
+  expect(container.textContent).not.toContain("Action confirmed");
+  expect(container.querySelector("fieldset")).toBeNull();
 });
 
 async function heldStartupSetting() {

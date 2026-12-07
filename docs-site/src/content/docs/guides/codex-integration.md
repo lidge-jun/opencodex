@@ -1313,9 +1313,11 @@ then choose **Set up everything** and confirm again; steps already done are skip
 succeeds, save drafts, close Codex and choose **Open Codex** in the panel.
 
 Once both startup preferences are on, each OpenCodex start resumes observation and the routed
-policy without any action or code, provided the startup prerequisites above hold and the routed
-activation is accepted; otherwise the proxy logs a warning and the panel shows the service in
-observation. Interactive panel actions, including **Open Codex** after a
+policy without any action or code. If startup observation cannot start (a missing prerequisite or
+the startup sync failing as described above), the service stays off and the proxy logs a warning.
+If observation starts but the routed activation is refused, the service keeps observing and the
+proxy warns that only the routed policy did not start. Interactive panel actions, including
+**Open Codex** after a
 normal Codex launch or update and changing these settings, still require valid Desktop
 authorization; once it expires, obtain a new one-use code and authorize again. The
 routed toggle saves `"desktopCompatibility": { "startOnProxyStart": true, "routedProviderUnlock": true }`

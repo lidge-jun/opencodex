@@ -42,6 +42,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const runtime = useClientResource(runtimeKey, signal => readCompatibilityRuntime(apiBase, signal), { enabled: active, deadlineMs: 10000, staleAfterMs: 0, pollMs: 5000 });
   // Shared with the startup setting row: readiness also needs both saved startup preferences.
   const startup = useClientResource(`desktop-compatibility-startup:${apiBase}`, signal => readCompatibilityStartupSettings(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
+  const refreshStartup = startup.refresh;
   const snapshot: CompatibilitySnapshot | null = certificate.data && runtime.data ? { certificate: certificate.data, runtime: runtime.data } : null;
   const fresh = !needsRefresh && certificate.lastAttemptOk && runtime.lastAttemptOk && !certificate.refreshing && !runtime.refreshing;
   const busy = mutating || certificate.loading || runtime.loading;
@@ -69,22 +70,20 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     try {
       if (action?.target === "setup") setClientResourceData(`desktop-compatibility-startup:${apiBase}`, await runCompatibilitySetup(apiBase, op.signal, action.fingerprint));
       // syncRoutedRuntime ends a running trial first; the server accepts routed activation only from observation.
-      else if (action?.target === "runtime" && action.action === "routed") await syncRoutedRuntime(apiBase, true, op.signal);
+      else if (action?.target === "runtime" && action.action === "routed") {
+        const result = await syncRoutedRuntime(apiBase, true, op.signal);
+        if (result.phase !== "running" || result.usage?.mode !== "routed") throw new CompatibilityApiError("routed_not_active");
+      }
       else if (action) await runCompatibilityAction(apiBase, action, op.signal);
       const value = await readCompatibilitySnapshot(apiBase, op.signal);
       if (current.alive && current.generation === generation) {
         setClientResourceData(certificateKey, value.certificate); setClientResourceData(runtimeKey, value.runtime);
         setNeedsRefresh(false); setAuthorizationCurrent(true); setDone(!!action); setDoneAction(action?.action ?? null); setChoice(null); setAcknowledged(false);
       }
-      // Re-read the startup preferences too: a failed setup may have committed them, and a stale
-      // revision would make the next toggle write fail. Best effort: an unreadable config must not
-      // block certificate or runtime status; the startup row keeps its own read error. No POST is replayed.
-      if (action?.target !== "setup") {
-        try {
-          const settings = await readCompatibilityStartupSettings(apiBase, op.signal);
-          if (current.alive && current.generation === generation) setClientResourceData(`desktop-compatibility-startup:${apiBase}`, settings);
-        } catch { /* the startup setting row reports its own read failure */ }
-      }
+      // Re-read the startup preferences through their shared resource: a failed setup may have
+      // committed them, and a stale revision would make the next toggle write fail. The resource
+      // records a read failure (disabling the switches) without blocking this status. No POST is replayed.
+      if (action?.target !== "setup" && current.alive && current.generation === generation) refreshStartup();
     } catch (cause) {
       if (current.alive && current.generation === generation) {
         setActionError(cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed"); setChoice(null); setAcknowledged(false);
@@ -94,7 +93,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       current.operations.delete(op); op.clear();
       if (current.generation === generation) { current.pending = false; if (current.alive) setMutating(false); }
     }
-  }, [apiBase, certificateKey, runtimeKey, authorizationKey, authorized]);
+  }, [apiBase, certificateKey, runtimeKey, authorizationKey, authorized, refreshStartup]);
 
   async function authorizedFresh() {
     setChoice(null); setAcknowledged(false); setDone(false); setNeedsRefresh(true);
@@ -112,6 +111,8 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const available = !!snapshot?.certificate.supported && !!snapshot.runtime.supported;
   const idle = snapshot?.runtime.phase === "off" && !snapshot.certificate.busy;
   const running = snapshot?.runtime.phase === "running";
+  // A runtime confirmation is only meaningful while the service still runs.
+  if (choice?.target === "runtime" && snapshot && !running) { setChoice(null); setAcknowledged(false); }
   const routedActive = running && snapshot?.runtime.usage?.mode === "routed";
   // Ready: routed now and saved to resume at the next proxy start, so the pairing card can fold away.
   const ready = available && snapshot?.certificate.state === "trusted" && routedActive
