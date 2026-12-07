@@ -165,10 +165,38 @@ function wireModelId(modelId: string): string {
 const RESUME_TTL_MS = 30 * 60 * 1000;
 const CANCEL_SETTLE_MS = 3_000;
 const MAX_KEPT_SESSIONS = 64;
-type KeptSession = { sessionId: string; workspace: TurnWorkspace; model: string; timer: ReturnType<typeof setTimeout> };
-type ResumeFrom = { sessionId: string; delta: OcxParsedRequest };
+const LIVE_TTL_MS = 2 * 60 * 1000;
+const MAX_LIVE = 8;
+type LiveAgy = {
+  child: AgyAcpChild;
+  nextId: number;
+  configOptions: unknown;
+  allowsImage: boolean;
+  toolsKey: string;
+  executableIdentity: string;
+  /** Tool call ids of earlier turns: late frames for them must never be captured again. */
+  seen: Set<string>;
+  timer?: ReturnType<typeof setTimeout>;
+  /** Stop draining and hand over any partial stdout line; undefined when the process is gone. */
+  claim(): string | undefined;
+  release(): void;
+};
+type KeptSession = { sessionId: string; workspace: TurnWorkspace; model: string; timer: ReturnType<typeof setTimeout>; live?: LiveAgy };
+type ResumeFrom = { sessionId: string; delta: OcxParsedRequest; live?: LiveAgy; liveTail?: string };
 type CanonicalMessage = { role: string; text: string };
 const keptSessions = new Map<string, KeptSession>();
+
+function toolsKeyOf(parsed: OcxParsedRequest): string {
+  return createHash("sha256").update(JSON.stringify(parsed.context.tools ?? [])).digest("hex");
+}
+
+function dropLive(entry: KeptSession): void {
+  const live = entry.live;
+  entry.live = undefined;
+  if (!live) return;
+  clearTimeout(live.timer);
+  live.release();
+}
 
 function extractMessageText(message: OcxParsedRequest["context"]["messages"][number] | undefined): string {
   if (!message) return "";
@@ -194,11 +222,12 @@ function endTurnSessionKey(model: string, history: readonly CanonicalMessage[]):
   return `end_turn:${digest}`;
 }
 
-function keepSession(key: string, sessionId: string, workspace: TurnWorkspace, model: string): void {
+function keepSession(key: string, sessionId: string, workspace: TurnWorkspace, model: string, live?: LiveAgy): void {
   const existing = keptSessions.get(key);
   if (existing) {
     clearTimeout(existing.timer);
     keptSessions.delete(key);
+    dropLive(existing);
     if (existing.workspace.dir !== workspace.dir) void existing.workspace.remove().catch(() => {});
   }
   while (keptSessions.size >= MAX_KEPT_SESSIONS) {
@@ -208,15 +237,38 @@ function keepSession(key: string, sessionId: string, workspace: TurnWorkspace, m
     keptSessions.delete(oldestKey);
     if (oldest) {
       clearTimeout(oldest.timer);
+      dropLive(oldest);
       void oldest.workspace.remove().catch(() => {});
     }
   }
   const timer = setTimeout(() => {
+    const entry = keptSessions.get(key);
     keptSessions.delete(key);
+    if (entry) dropLive(entry);
     void workspace.remove().catch(() => {});
   }, RESUME_TTL_MS);
   timer.unref?.();
-  keptSessions.set(key, { sessionId, workspace, model, timer });
+  const entry: KeptSession = { sessionId, workspace, model, timer };
+  if (live) {
+    const lives = [...keptSessions.values()].filter(other => other.live);
+    for (let i = 0; i <= lives.length - MAX_LIVE; i++) dropLive(lives[i]!);
+    entry.live = live;
+    live.timer = setTimeout(() => dropLive(entry), LIVE_TTL_MS);
+    live.timer.unref?.();
+  }
+  keptSessions.set(key, entry);
+}
+
+/** Take a kept entry: its live process when still usable, else only the session for a cold resume. */
+function claimKept(kept: KeptSession): { live?: LiveAgy; liveTail?: string } {
+  clearTimeout(kept.timer);
+  const live = kept.live;
+  kept.live = undefined;
+  if (!live) return {};
+  clearTimeout(live.timer);
+  const liveTail = live.claim();
+  if (liveTail === undefined) { live.release(); return {}; }
+  return { live, liveTail };
 }
 
 /** The kept session that produced the latest assistant tool call or end_turn reply, plus the messages that came after it. */
@@ -224,7 +276,7 @@ export function takeKeptSession(parsed: OcxParsedRequest, model: string): (Resum
   const messages = parsed.context.messages;
   const at = messages.findLastIndex(message => message.role === "assistant");
   const last = messages[at];
-  if (!last || at === messages.length - 1) return undefined;
+  if (!last || last.role !== "assistant" || at === messages.length - 1) return undefined;
   let hasToolCall = false;
   if (typeof last.content !== "string") {
     for (const part of last.content) {
@@ -233,9 +285,9 @@ export function takeKeptSession(parsed: OcxParsedRequest, model: string): (Resum
       const kept = keptSessions.get(part.id);
       if (!kept || kept.model !== model) continue;
       keptSessions.delete(part.id);
-      clearTimeout(kept.timer);
-      const delta = { ...parsed, context: { ...parsed.context, messages: messages.slice(at + 1) } };
-      return { sessionId: kept.sessionId, workspace: kept.workspace, delta };
+      const calls = { ...last, content: last.content.filter(p => p.type === "toolCall") };
+      const delta = { ...parsed, context: { ...parsed.context, messages: [calls, ...messages.slice(at + 1)] } };
+      return { sessionId: kept.sessionId, workspace: kept.workspace, delta, ...claimKept(kept) };
     }
   }
   if (!hasToolCall) {
@@ -243,9 +295,8 @@ export function takeKeptSession(parsed: OcxParsedRequest, model: string): (Resum
     const kept = endKey ? keptSessions.get(endKey) : undefined;
     if (kept && kept.model === model) {
       keptSessions.delete(endKey!);
-      clearTimeout(kept.timer);
       const delta = { ...parsed, context: { ...parsed.context, messages: messages.slice(at + 1) } };
-      return { sessionId: kept.sessionId, workspace: kept.workspace, delta };
+      return { sessionId: kept.sessionId, workspace: kept.workspace, delta, ...claimKept(kept) };
     }
   }
   return undefined;
@@ -260,6 +311,7 @@ export function keepSessionForTests(callId: string, sessionId: string, workspace
 export function clearKeptSessionsForTests(): void {
   for (const kept of keptSessions.values()) {
     clearTimeout(kept.timer);
+    dropLive(kept);
     void kept.workspace.remove().catch(() => {});
   }
   keptSessions.clear();
@@ -320,6 +372,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       if (incoming.abortSignal?.aborted) return;
       if (!version.ok) { emitVersionFailure(version, emit); return; }
       const kept = takeKeptSession(parsed, requested);
+      const toolsKey = toolsKeyOf(parsed);
+      // The live process's MCP bridge serves the catalog and binary it started with; a change needs a fresh process.
+      if (kept?.live && (kept.live.toolsKey !== toolsKey || kept.live.executableIdentity !== initial.identity)) {
+        kept.live.release();
+        kept.live = undefined;
+        kept.liveTail = undefined;
+      }
       let workspace: TurnWorkspace;
       try { workspace = kept?.workspace ?? await makeWorkspace(); } catch {
         emit(failure("agy_acp_unavailable", "no private workspace could be created outside the OpenCodex home"));
@@ -333,17 +392,20 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           const toolDir = kept && parsed.context.tools?.length ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
           tools = await stageClientTools(parsed, toolDir);
         } catch {
+          kept?.live?.release();
           await cleanup(workspace);
           emit(invalidRequest("agy_acp_tool_catalog", "The client tool catalog could not be prepared."));
           return;
         }
         const executable = readAgyExecutable(binary);
         if (incoming.abortSignal?.aborted || !executable) {
+          kept?.live?.release();
           await cleanup(workspace);
           if (!incoming.abortSignal?.aborted) emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT));
           return;
         }
         if (executable.identity !== initial.identity) {
+          if (kept?.live) { kept.live.release(); kept.live = undefined; kept.liveTail = undefined; }
           const refreshed = await probeVersion(executable.path, incoming.abortSignal);
           if (incoming.abortSignal?.aborted || !refreshed.ok || readAgyExecutable(binary)?.identity !== executable.identity) {
             await cleanup(workspace);
@@ -355,7 +417,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           }
           version = refreshed;
         }
-        await driveTurn({ version: version.version, binary: executable.path, tools, workspace, parsed, incoming, emit, requested, thoughtWanted, resumeFrom: kept });
+        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, incoming, emit, requested, thoughtWanted, resumeFrom: kept, toolsKey });
       } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) throw error;
         emit({ type: "error", status: 502, errorType: "upstream_error", code: "agy_acp_protocol", message: error.message });
@@ -364,9 +426,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
   };
 
   async function driveTurn(turn: {
-    version: string; tools: Awaited<ReturnType<typeof stageClientTools>>; binary: string; workspace: TurnWorkspace; parsed: OcxParsedRequest; incoming: IncomingMeta;
+    version: string; tools: Awaited<ReturnType<typeof stageClientTools>>; binary: string; executableIdentity: string;
+    workspace: TurnWorkspace; parsed: OcxParsedRequest; incoming: IncomingMeta;
     emit: (event: AdapterEvent) => void; requested: string; thoughtWanted: readonly string[] | undefined;
-    resumeFrom?: ResumeFrom;
+    resumeFrom?: ResumeFrom; toolsKey: string;
   }): Promise<void> {
     const { tools, workspace, parsed, incoming, emit, requested, thoughtWanted } = turn;
     let resumeFrom = turn.resumeFrom;
@@ -374,13 +437,15 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     try {
       profile = selectedLaunch(turn.version);
     } catch {
+      resumeFrom?.live?.release();
       await cleanup(workspace);
       emit(failure("agy_acp_unavailable", "Check the selected account with ocx account agy list and use agy 1.5.18+ for named accounts."));
       return;
     }
+    const live = resumeFrom?.live;
     let child: AgyAcpChild;
     try {
-      child = spawnChild(turn.binary, [...AGY_ACP_ARGS, ...profile.args], { cwd: workspace.dir, env: { ...childEnv(workspace), ...profile.env } });
+      child = live?.child ?? spawnChild(turn.binary, [...AGY_ACP_ARGS, ...profile.args], { cwd: workspace.dir, env: { ...childEnv(workspace), ...profile.env } });
     } catch {
       await cleanup(workspace);
       emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT));
@@ -388,17 +453,19 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     }
 
     type Pending = "initialize" | "session/new" | "session/resume" | "set_model" | "set_thought" | "prompt";
-    let supportsResume = false;
+    let supportsResume = Boolean(live);
     let promptIdSent: JsonRpcId | undefined;
     let promptReplied = false;
     let startNewSession = (): void => {};
     const outstanding = new Map<JsonRpcId, Pending>();
-    let nextId = 1;
+    let nextId = live?.nextId ?? 1;
+    let detachTurn = (): void => {};
     let settled = false;
     let spawnFailed = false;
     let sessionId: string | undefined;
     let systemOnSession = false;
-    let allowsImage = false;
+    let allowsImage = live?.allowsImage ?? false;
+    let lastConfigOptions: unknown = live?.configOptions;
     let state: AcpConfigOption[] = [];
     let target: AcpSelectValue | undefined;
     const { stdin, stdout, stderr } = child;
@@ -407,14 +474,16 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let usage: OcxUsage | undefined;
     let pendingTool: ReturnType<typeof tools.capture>;
     let pendingToolSettleScheduled = false;
+    const batchTools: NonNullable<ReturnType<typeof tools.capture>>[] = [];
+    const batchIds = new Set<string>();
     const permissionCancelledCalls = new Set<string>();
-    const rejectedToolCalls = new Set<string>();
+    const rejectedToolCalls = new Set<string>(live?.seen ?? []);
     type DeferredPromptOutcome =
       | { kind: "done"; stopReason?: Extract<ReturnType<typeof acpTerminal>, { kind: "done" }>["stopReason"]; usage?: OcxUsage }
       | { kind: "cancelled" };
     let deferredPromptOutcome: DeferredPromptOutcome | undefined;
     let sawFrame = false;
-    let buffer = "";
+    let buffer = resumeFrom?.liveTail ?? "";
     let totalBytes = 0;
     const canonicalInput = canonicalMessages(parsed.context.messages);
     let emittedText = "";
@@ -450,15 +519,16 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const keepFor = first?.type === "tool_call_start" ? first.id : undefined;
       const keepEndTurn = supportsResume && !keepFor && terminal?.type === "done" && !terminal.stopReason && promptReplied && !!sessionId && !aborted && !incoming.abortSignal?.aborted;
       let endTurnReapedOk = false;
+      let endLive: LiveAgy | undefined;
       const reaped = (
         keepFor ? keepAfterCancel(keepFor, terminal!)
-          : keepEndTurn ? keepAfterEndTurn().then(() => { endTurnReapedOk = true; })
+          : keepEndTurn ? keepAfterEndTurn().then(lv => { endLive = lv; endTurnReapedOk = true; })
           : cleanup(workspace, spawnFailed ? undefined : child)
       ).catch(error => {
         // The reaper warns and retains the workspace. Keep an existing dispatch refusal.
         if (!refusal || !(error instanceof AgyAcpCleanupError)) throw error;
       });
-      if (!keepFor) try { stdout?.destroy(); } catch { /* already closed */ }
+      if (!keepFor && !keepEndTurn) try { stdout?.destroy(); } catch { /* already closed */ }
       void reaped.finally(() => {
         if (!aborted && !incoming.abortSignal?.aborted && terminal) {
           output.flush();
@@ -468,12 +538,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           const endKey = !aborted && !incoming.abortSignal?.aborted
             ? endTurnSessionKey(requested, [...canonicalInput, { role: "assistant", text: emittedText }])
             : undefined;
-          if (endKey) keepSession(endKey, sessionId!, workspace, requested);
-          else void workspace.remove().catch(() => {});
+          if (endKey) keepSession(endKey, sessionId!, workspace, requested, endLive);
+          else { endLive?.release(); void workspace.remove().catch(() => {}); }
         }
         if (!aborted && !incoming.abortSignal?.aborted && terminal) {
           if (terminal.type === "done" && terminal.stopReason === "tool_use") {
             for (const event of pendingTool?.events ?? []) emit(event);
+            for (const sib of batchTools) for (const event of sib.events) emit(event);
           }
           emit(terminal);
         }
@@ -483,24 +554,81 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     }
     const fail = (code: AcpFailureCode, detail?: string): void => finish(failure(code, detail));
 
-    /** Stop the child after a completed end_turn reply while retaining the workspace for follow-up session/resume. */
-    async function keepAfterEndTurn(): Promise<void> {
+    /** After a completed end_turn reply keep the child alive when possible, else stop it; the workspace stays for resume. */
+    async function keepAfterEndTurn(): Promise<LiveAgy | undefined> {
+      const lv = goLive(buffer);
+      if (lv) return lv;
+      try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => {});
         throw error;
       }
+      return undefined;
     }
 
-    /** End agy's open turn so it persists the history, take its usage, stop the child and keep the session. */
+    /** Detach this turn and keep the process for the session's next turn; undefined when it cannot serve one. */
+    function goLive(pending: string): LiveAgy | undefined {
+      if (!stdin || !stdout || stdin.destroyed || stdin.writableEnded || stdout.destroyed || stdout.readableEnded
+        || child.exitCode !== null || child.signalCode !== null) return undefined;
+      detachTurn();
+      buffer = "";
+      const seen = new Set<string>([...rejectedToolCalls, ...batchIds, ...permissionCancelledCalls]);
+      if (pendingTool) seen.add(pendingTool.id);
+      let tail = pending;
+      let gone = false;
+      // Idle: keep draining so the pipe never blocks, and remember late tool call ids.
+      const onIdle = (chunk: string): void => {
+        tail += chunk;
+        for (let i = tail.indexOf("\n"); i >= 0; i = tail.indexOf("\n")) {
+          const line = tail.slice(0, i);
+          tail = tail.slice(i + 1);
+          try {
+            const id = (JSON.parse(line) as { params?: { update?: { toolCallId?: unknown } } }).params?.update?.toolCallId;
+            if (typeof id === "string") seen.add(id);
+          } catch { /* not a frame */ }
+        }
+        if (tail.length > MAX_ACP_LINE_BYTES) tail = "";
+      };
+      const onGone = (): void => { gone = true; };
+      stdout.on("data", onIdle);
+      child.on("close", onGone);
+      const detach = (): void => { stdout.off("data", onIdle); child.off("close", onGone); };
+      let released = false;
+      return {
+        child, nextId, configOptions: lastConfigOptions, allowsImage, toolsKey: turn.toolsKey,
+        executableIdentity: turn.executableIdentity, seen,
+        claim: () => {
+          detach();
+          if (gone || child.exitCode !== null || child.signalCode !== null
+            || stdin.destroyed || stdin.writableEnded || stdout.destroyed || stdout.readableEnded) return undefined;
+          const handed = tail;
+          tail = "";
+          return handed;
+        },
+        release: () => {
+          if (released) return;
+          released = true;
+          detach();
+          try { stdin.end(); } catch { /* already closed */ }
+          try { stdout.destroy(); } catch { /* already closed */ }
+          void reap(child).catch(() => {});
+        },
+      };
+    }
+
+    /** End agy's open turn so it persists the history, collect sibling calls, take its usage, and keep the session (and child when live). */
     async function keepAfterCancel(callId: string, terminal: AdapterEvent): Promise<void> {
+      let tail = buffer;
+      buffer = "";
+      let replied = promptReplied;
       const reply = promptReplied ? undefined : await new Promise<Record<string, unknown> | undefined>(resolve => {
-        let tail = "";
         const onEnd = (): void => done();
         const done = (value?: Record<string, unknown>): void => {
           clearTimeout(timer);
           stdout?.off("data", onData);
           stdout?.off("end", onEnd);
           stdout?.off("close", onEnd);
+          if (value) replied = true;
           resolve(value);
         };
         const timer = setTimeout(done, CANCEL_SETTLE_MS);
@@ -510,7 +638,15 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             const line = tail.slice(0, i);
             tail = tail.slice(i + 1);
             try {
-              const frame = JSON.parse(line) as { id?: unknown; result?: unknown };
+              const frame = JSON.parse(line) as { id?: unknown; result?: unknown; params?: { sessionId?: unknown; update?: Record<string, unknown> } };
+              const u = frame.params?.sessionId === sessionId ? frame.params?.update : undefined;
+              // Calls planned in the same model step: agy announces them (as failed) once we cancel.
+              // shortcut: a sibling arriving after the cancelled prompt's reply is dropped; upgrade if agy emits siblings post-reply.
+              if (u && (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") && typeof u.toolCallId === "string"
+                && u.toolCallId !== pendingTool?.id && !batchIds.has(u.toolCallId) && !rejectedToolCalls.has(u.toolCallId)) {
+                const sib = tools.capture(u, true);
+                if (sib) { batchIds.add(u.toolCallId); batchTools.push(sib); }
+              }
               if (frame.id === promptIdSent && frame.result && typeof frame.result === "object") return done(frame.result as Record<string, unknown>);
             } catch { /* banner or partial line */ }
           }
@@ -522,14 +658,22 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       });
       const replyUsage = reply ? mapAcpUsage(reply.usage) : undefined;
       if (replyUsage && terminal.type === "done") terminal.usage = replyUsage;
+      if (incoming.abortSignal?.aborted) {
+        try { stdout?.destroy(); } catch { /* already closed */ }
+        try { await reap(child); } catch (error) {
+          if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => {});
+          throw error;
+        }
+        await workspace.remove().catch(() => {});
+        return;
+      }
+      // Only a process that answered the cancelled prompt is in a known state for the next one.
+      const lv = replied ? goLive(tail) : undefined;
+      if (lv) return keepSession(callId, sessionId!, workspace, requested, lv);
       try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => {});
         throw error;
-      }
-      if (incoming.abortSignal?.aborted) {
-        await workspace.remove().catch(() => {});
-        return;
       }
       keepSession(callId, sessionId!, workspace, requested);
     }
@@ -557,6 +701,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const parsedState = parseConfigOptions(raw);
       if (!parsedState) { fail(prompting ? "agy_acp_model_switched" : "agy_acp_model_unproven"); return false; }
       state = parsedState;
+      lastConfigOptions = raw;
       return true;
     }
 
@@ -685,6 +830,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         const initialState = parseConfigOptions(r.configOptions);
         if (!initialState) return fail("agy_acp_unsupported_selection");
         state = initialState;
+        lastConfigOptions = r.configOptions;
         const proof = proveModel(state, "initial", requested);
         if (!proof.ok) {
           if (proof.reason === "no_selector" || proof.reason === "ambiguous_selector") return fail("agy_acp_unsupported_selection");
@@ -757,6 +903,15 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const record = call && typeof call === "object" ? call as Record<string, unknown> : undefined;
       const id = typeof record?.toolCallId === "string" ? record.toolCallId : undefined;
       const status = record?.status;
+      if (id && rejectedToolCalls.has(id)) return true;
+      if (id && pendingTool && id !== pendingTool.id) {
+        // A sibling call from the same model step, possibly in the same stdout chunk as the first.
+        if (!batchIds.has(id)) {
+          const sib = tools.capture(call, true);
+          if (sib) { batchIds.add(id); batchTools.push(sib); }
+        }
+        return true;
+      }
       if (id) {
         if (status === "failed" || (status === "cancelled" && !permissionCancelledCalls.has(id))) {
           rejectedToolCalls.add(id);
@@ -764,7 +919,6 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           if (pendingTool?.id === id) pendingTool = undefined;
           return true;
         }
-        if (rejectedToolCalls.has(id)) return true;
       }
       if (deferredPromptOutcome) return false;
       const captured = tools.capture(call);
@@ -837,24 +991,20 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     }
 
     incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (error: NodeJS.ErrnoException) => {
+    // Per-turn listeners are named so a kept-alive process can drop them and serve the next turn.
+    const onChildError = (error: NodeJS.ErrnoException): void => {
       spawnFailed = agySpawnCreatedNoProcess(child, error);
       fail("agy_acp_unavailable", AGY_INSTALL_HINT);
-    });
-    child.on("close", (code: number | null) => {
+    };
+    const onChildClose = (code: number | null): void => {
       if (settled) return;
       flush(buffer);
       buffer = "";
       if (settled) return;
       if (!stdin || !stdout || !stderr) return fail("agy_acp_unavailable", AGY_INSTALL_HINT);
       fail("agy_acp_protocol", `exited before answering${typeof code === "number" ? `, exit code ${code}` : ""}`);
-    });
-    if (!stdin || !stdout || !stderr) return finished; // Bun can report spawn errors asynchronously.
-    stdin.on("error", () => {});
-    // stderr is drained so the child never blocks, and discarded: it may echo prompt text.
-    stderr.on("data", () => {});
-    stdout.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
+    };
+    const onStdoutData = (chunk: string): void => {
       if (settled) return;
       totalBytes += Buffer.byteLength(chunk, "utf8");
       if (totalBytes > MAX_ACP_TOTAL_BYTES) return fail("agy_acp_protocol", "output over the turn limit");
@@ -867,15 +1017,36 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (settled) return;
       }
       if (Buffer.byteLength(buffer, "utf8") > MAX_ACP_LINE_BYTES) fail("agy_acp_protocol", "frame over the line limit");
-    });
-    stdout.on("end", () => {
+    };
+    const onStdoutEnd = (): void => {
       const tail = buffer;
       buffer = "";
       flush(tail);
       if (!settled) fail("agy_acp_protocol", "stdout ended before answering");
-    });
+    };
+    detachTurn = () => {
+      child.off("error", onChildError);
+      child.off("close", onChildClose);
+      stdout?.off("data", onStdoutData);
+      stdout?.off("end", onStdoutEnd);
+    };
+    child.on("error", onChildError);
+    child.on("close", onChildClose);
+    if (!stdin || !stdout || !stderr) return finished; // Bun can report spawn errors asynchronously.
+    if (!live) {
+      // Once per process: these outlive the turn when the process is kept alive.
+      child.on("error", () => {});
+      stdin.on("error", () => {});
+      // stderr is drained so the child never blocks, and discarded: it may echo prompt text.
+      stderr.on("data", () => {});
+      stdout.setEncoding("utf8");
+    }
+    stdout.on("data", onStdoutData);
+    stdout.on("end", onStdoutEnd);
 
     if (incoming.abortSignal?.aborted) onAbort();
+    // A live process already holds this session: continue as if session/resume had just answered.
+    else if (live && resumeFrom) onReply("session/resume", { sessionId: resumeFrom.sessionId, configOptions: live.configOptions }, undefined);
     else request("initialize", id => initializeFrame(id, deps.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0"));
     await finished;
   }

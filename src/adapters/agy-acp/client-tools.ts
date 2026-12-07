@@ -25,11 +25,11 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
     const helper = fileURLToPath(new URL("../codebuddy/mcp-server.ts", import.meta.url));
     servers.push({ name: CODEBUDDY_MCP_SERVER_NAME, command: process.execPath, args: codeBuddyMcpInvocation(helper, catalog), env: [] });
   }
-  function capture(raw: unknown): { id: string; events: AdapterEvent[] } | undefined {
+  function capture(raw: unknown, sibling = false): { id: string; events: AdapterEvent[] } | undefined {
     if (!raw || typeof raw !== "object") return;
     const call = raw as Record<string, unknown>;
     if (typeof call.name !== "string" || typeof call.toolCallId !== "string") return;
-    if (call.status === "failed" || call.status === "cancelled") return;
+    if (!sibling && (call.status === "failed" || call.status === "cancelled")) return;
     const tool = names.get(call.name);
     const input = call.rawInput ?? call.args;
     if (!tool || !input || typeof input !== "object" || Array.isArray(input)) return;
@@ -46,7 +46,7 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
   }
   const instruction = names.size ? [
     'The user is working in the Codex App project. Use the tools of the "opencodex" MCP server for work on that project. Your own temporary directory is separate.',
-    'Use one client tool at a time. Its result will appear in the conversation history. Continue from actual results; report command output and changes you have verified.',
+    'Call independent client tools together in one step (for example several reads or searches); their results will appear in the conversation history. Continue from actual results; report command output and changes you have verified.',
     'This is a replay of the same App conversation. Apply the latest user request to the preceding proposal. A clear go-ahead authorizes that proposal within its scope; preserve host approvals and sandbox limits.',
     'Tool calls and results are execution records. Use the actual outputs and exit codes. When the requested work and checks are complete, return the result and end the turn. Repeat a check only if something changed or the result left a specific question unanswered.',
     'The following pairs map client tool names to their callable MCP names:',

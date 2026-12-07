@@ -1131,7 +1131,8 @@ Ultrafast row.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
-- `runTurn` only: one ACP child process per turn (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
+- `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
+  When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 2 minutes (up to 8 live processes) to serve the next turn of the same session directly via `session/prompt` without re-spawning, as long as the client tool catalog and binary are unchanged.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
   confirmed before the prompt and stay selected during it, or the turn fails closed.
 - On a new session, the conversation is flattened into one text prompt; system text travels on `session/new` when the CLI advertises
