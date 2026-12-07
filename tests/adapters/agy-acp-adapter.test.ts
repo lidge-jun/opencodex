@@ -2,14 +2,17 @@
  * Antigravity ACP adapter driven against a scripted fake ACP child (plan 080). No real agy runs.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, writeFileSync, realpathSync, renameSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-budget";
-import { createAgyAcpAdapter, AGY_ACP_ARGS, type AgyAcpDeps } from "../../src/adapters/agy-acp/adapter";
+import {
+  createAgyAcpAdapter, AGY_ACP_ARGS, clearKeptSessionsForTests, type AgyAcpDeps,
+} from "../../src/adapters/agy-acp/adapter";
+import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
+import { CODEBUDDY_TOOL_LIMITS } from "../../src/adapters/codebuddy/tool-bridge";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
   MAX_ACP_IMAGE_ENCODED_BYTES,
@@ -19,145 +22,27 @@ import {
 } from "../../src/adapters/agy-acp/acp";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, reapProcessTree, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import * as windowsAcl from "../../src/lib/windows-secret-acl";
-import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
 import type { IncomingMeta } from "../../src/adapters/base";
-import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
+import type { OcxParsedRequest } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-
-type Frame = Record<string, any>;
-interface AgentApi {
-  reply(id: unknown, result: unknown): void;
-  batch(frames: Frame[]): void;
-  replyWithUpdate(id: unknown, result: unknown, update: Frame): void;
-  endStdout(id?: unknown, result?: unknown): void;
-  error(id: unknown, code: number, message: string): void;
-  notify(update: Record<string, unknown>, sessionId?: string): void;
-  request(id: unknown, method: string, params?: unknown): void;
-  stderr(text: string): void;
-  exit(code: number): void;
-}
-
-class FakeChild extends EventEmitter {
-  stdin = new PassThrough();
-  stdout = new PassThrough();
-  stderr = new PassThrough();
-  pid: number | undefined = 4242;
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  kill(): boolean { return true; }
-}
+import {
+  FakeChild, OFFERED, errorCode, methods, modelOption, parsed, provider, run, script, terminal, thoughtOption,
+  type Frame, type Harness,
+} from "../fixtures/agy-acp/harness";
 
 const SENTINEL = "SENTINEL-prompt-body-7f3a";
-const provider = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" } as OcxProviderConfig;
-
-function modelOption(current: string, values: string[], extra: Record<string, unknown> = { category: "model" }): Frame {
-  return { id: "model", name: "Model", type: "select", currentValue: current, options: values.map(value => ({ value, name: value })), ...extra };
-}
-function thoughtOption(current: string, values = ["low", "medium", "high", "extra", "max"]): Frame {
-  return { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: current, options: values.map(value => ({ value, name: value[0]!.toUpperCase() + value.slice(1) })) };
-}
-const OFFERED = ["gemini-3.8-flash", "gemini-4-argon", "claude-opus-5-5"];
-
-function parsed(overrides: Partial<OcxParsedRequest> = {}, reasoning?: string): OcxParsedRequest {
-  return {
-    modelId: "gemini-3.8-flash", stream: true,
-    options: reasoning ? { reasoning } : {},
-    context: { systemPrompt: ["be brief"], messages: [{ role: "user", content: "hi there" }] },
-    ...overrides,
-  } as unknown as OcxParsedRequest;
-}
-
-interface Harness { events: AdapterEvent[]; sent: Frame[]; spawned: number; probed: number; args: string[]; env: Record<string, string>; cwd: string; removed: boolean }
-
-/** The default agent: answers every phase; `onFrame` may intercept a frame first. */
-function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: Frame[] }) => boolean | void, options: { initial?: Frame[]; systemPrompt?: boolean; image?: boolean; stopReason?: string } = {}) {
-  return (child: FakeChild, sent: Frame[]) => {
-    const state = { config: options.initial ?? [modelOption("gemini-3.8-flash", OFFERED), thoughtOption("high")] };
-    const encode = (frame: Frame) => `${JSON.stringify(frame)}\n`;
-    const write = (frame: Frame) => child.stdout.write(encode(frame));
-    const updateFrame = (update: Frame, sessionId = "s1") => ({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
-    const api: AgentApi = {
-      reply: (id, result) => write({ jsonrpc: "2.0", id, result }),
-      batch: frames => child.stdout.write(frames.map(encode).join("")),
-      replyWithUpdate: (id, result, update) => child.stdout.write(encode({ jsonrpc: "2.0", id, result }) + encode(updateFrame(update))),
-      endStdout: (id, result) => child.stdout.end(id === undefined ? "" : JSON.stringify({ jsonrpc: "2.0", id, result })),
-      error: (id, code, message) => write({ jsonrpc: "2.0", id, error: { code, message } }),
-      notify: (update, sessionId) => write(updateFrame(update, sessionId)),
-      request: (id, method, params) => write({ jsonrpc: "2.0", id, method, params }),
-      stderr: text => child.stderr.write(text),
-      exit: code => { child.exitCode = code; child.stdout.end(); child.emit("close", code); },
-    };
-    let buffer = "";
-    child.stdin.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      let index: number;
-      while ((index = buffer.indexOf("\n")) >= 0) {
-        const frame = JSON.parse(buffer.slice(0, index)) as Frame;
-        buffer = buffer.slice(index + 1);
-        sent.push(frame);
-        if (onFrame?.(frame, api, state)) continue;
-        if (frame.method === "initialize") api.reply(frame.id, { protocolVersion: 1, agentCapabilities: { ...(options.systemPrompt ? { sessionCapabilities: { systemPrompt: {} } } : {}), ...(options.image ? { promptCapabilities: { image: true } } : {}) } });
-        else if (frame.method === "session/new") api.reply(frame.id, { sessionId: "s1", configOptions: state.config });
-        else if (frame.method === "session/set_config_option") {
-          state.config = state.config.map(option => option.id === frame.params.configId ? { ...option, currentValue: frame.params.value } : option);
-          api.reply(frame.id, { configOptions: state.config });
-        } else if (frame.method === "session/prompt") {
-          api.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });
-          api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
-          api.reply(frame.id, { stopReason: options.stopReason ?? "end_turn" });
-        }
-      }
-    });
-  };
-}
-
-async function run(agent: ReturnType<typeof script>, opts: {
-  parsed?: OcxParsedRequest; headers?: Headers; comboAttempt?: boolean; subagentFallback?: boolean; internalDecisionCall?: boolean; local?: boolean;
-  agyAcpUnattendedHttpTurn?: boolean;
-  deps?: Partial<AgyAcpDeps>; abort?: AbortController; beforeRun?: (child: FakeChild) => void;
-  sendAccounting?: Pick<IncomingMeta, "sendBudget" | "beforePhysicalSend" | "onPhysicalSend">;
-} = {}): Promise<Harness> {
-  const h: Harness = { events: [], sent: [], spawned: 0, probed: 0, args: [], env: {}, cwd: "", removed: false };
-  const adapter = createAgyAcpAdapter(provider, {
-    resolveBinary: () => process.execPath,
-    probeVersion: async () => { h.probed++; return { ok: true, version: "1.5.3" }; },
-    createWorkspace: async () => ({ dir: "/tmp/ocx-agy-acp-test", tmp: "/tmp/ocx-agy-acp-test/.tmp", remove: async () => { h.removed = true; } }),
-    reap: async () => {},
-    spawn: (_binary, args, options) => {
-      h.spawned++; h.args = args; h.env = options.env; h.cwd = options.cwd;
-      const child = new FakeChild();
-      agent(child, h.sent);
-      opts.beforeRun?.(child);
-      return child as unknown as AgyAcpChild;
-    },
-    ...opts.deps,
-  });
-  const go = () => adapter.runTurn!(opts.parsed ?? parsed(), {
-    headers: opts.headers ?? new Headers(),
-    agyAcpUnattendedHttpTurn: opts.agyAcpUnattendedHttpTurn,
-    translatorBudget: undefined as never,
-    ...(opts.comboAttempt ? { comboAttempt: true } : {}),
-    ...(opts.subagentFallback ? { subagentFallback: true } : {}),
-    ...(opts.internalDecisionCall ? { internalDecisionCall: true } : {}),
-    ...(opts.abort ? { abortSignal: opts.abort.signal } : {}),
-    ...opts.sendAccounting,
-  }, event => h.events.push(event));
-  await runWithRequestPeer(opts.local === false ? undefined : { local: true }, go);
-  return h;
-}
-
-const terminal = (h: Harness) => h.events.filter(e => e.type === "done" || e.type === "incomplete" || e.type === "error");
-const methods = (h: Harness) => h.sent.filter(f => typeof f.method === "string").map(f => f.method as string);
-const errorCode = (h: Harness) => (terminal(h)[0] as { code?: string } | undefined)?.code;
 const adminShape = "ocx_admin_" + "a_".repeat(21) + "A";
 const sessionShape = "ocx_session_" + "b".repeat(43);
 const dataKeyShape = "ocx_data_" + "c".repeat(40);
 const workspaceTokenShape = "ocxrw_" + "w".repeat(43);
 const catalogShape = "ocx_catalog_" + "k".repeat(43);
 
-afterEach(clearAgyVersionCacheForTests);
+afterEach(() => {
+  clearAgyVersionCacheForTests();
+  clearKeptSessionsForTests();
+});
 
 describe("agy acp turn", () => {
   test("aborting an uncached version probe reaps it without caching a verdict or spawning ACP", async () => {
@@ -649,6 +534,93 @@ describe("agy acp turn", () => {
     expect(output === "[REDACTED]\nAuthorization: Bearer [REDACTED]\nfinished.").toBe(true);
   });
 
+  test("preserves cached/thought usage from prompt replies and mid-turn usage_update on captured tool calls", async () => {
+    const endTurn = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "usage_update", used: 10_000, size: 1_000_000 });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
+      api.reply(frame.id, {
+        stopReason: "end_turn",
+        usage: { inputTokens: 10_000, outputTokens: 240, cachedReadTokens: 7_500, cachedWriteTokens: 200, thoughtTokens: 90 },
+      });
+      return true;
+    }));
+    expect(terminal(endTurn)).toEqual([{
+      type: "done",
+      usage: {
+        inputTokens: 10_000,
+        outputTokens: 240,
+        cachedInputTokens: 7_500,
+        cacheReadInputTokens: 7_500,
+        cacheCreationInputTokens: 200,
+        reasoningOutputTokens: 90,
+      },
+    }]);
+
+    const toolReq = parsed();
+    toolReq.context.tools = [{ name: "read_fixture", description: "Read fixture", parameters: { type: "object", properties: {} } }];
+    const toolTurn = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "usage_update", used: 14_200, size: 1_000_000 });
+      api.notify({
+        sessionUpdate: "tool_call",
+        toolCallId: "local-usage-1",
+        name: "mcp_opencodex_read_fixture",
+        rawInput: {},
+      });
+      return true;
+    }), { parsed: toolReq, deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(toolTurn)).toEqual([expect.objectContaining({
+      type: "done",
+      stopReason: "tool_use",
+      usage: { inputTokens: 14_200, outputTokens: 0, contextTotalTokens: 14_200 },
+    })]);
+  });
+
+  test("same-batch usage_update, captured tool call, and prompt reply preserve mid-turn usage on tool_use and reply usage on deferred completion", async () => {
+    const makeToolReq = () => {
+      const req = parsed();
+      req.context.tools = [{ name: "read_fixture", description: "Read fixture", parameters: { type: "object", properties: {} } }];
+      return req;
+    };
+    const toolCall = {
+      sessionUpdate: "tool_call",
+      toolCallId: "local-batch-usage-1",
+      name: "mcp_opencodex_read_fixture",
+      rawInput: {},
+    };
+
+    const settledTool = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.batch([
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 14_200, size: 1_000_000 } } },
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: toolCall } },
+        { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn", usage: { inputTokens: 14_000, outputTokens: 200 } } },
+      ]);
+      return true;
+    }), { parsed: makeToolReq(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(settledTool)).toEqual([expect.objectContaining({
+      type: "done",
+      stopReason: "tool_use",
+      usage: { inputTokens: 14_200, outputTokens: 0, contextTotalTokens: 14_200 },
+    })]);
+
+    const deferredReply = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.batch([
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 14_200, size: 1_000_000 } } },
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: toolCall } },
+        { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn", usage: { inputTokens: 14_000, outputTokens: 200 } } },
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: toolCall.toolCallId, status: "failed" } } },
+      ]);
+      return true;
+    }), { parsed: makeToolReq(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(deferredReply)).toEqual([{
+      type: "done",
+      usage: { inputTokens: 14_000, outputTokens: 200 },
+    }]);
+  });
+
   test.each(["embedded", "standalone"])("redaction retains lexical context at the drain boundary (%s)", async mode => {
     const prefix = "x".repeat(511) + (mode === "embedded" ? "_" : " ");
     const key = "sk-" + "m".repeat(20);
@@ -875,7 +847,7 @@ describe("agy acp turn", () => {
     }
     expect(methods(h)).toEqual(["initialize", "session/new", "session/prompt"]);
     expect(h.sent[0]!.params).toMatchObject({ protocolVersion: 1, clientCapabilities: {} });
-    expect(h.sent[1]!.params).toEqual({ cwd: "/tmp/ocx-agy-acp-test", mcpServers: [] });
+    expect(h.sent[1]!.params).toEqual({ cwd: "/tmp/ocx-agy-acp-test", mcpServers: [], _meta: { antigravity: { disabledTools: ["schedule"] } } });
     // Safe thinking text precedes the answer, and the pending suffix flushes before done.
     expect(h.events).toEqual([
       { type: "thinking_delta", thinking: "thinking" },
@@ -890,6 +862,60 @@ describe("agy acp turn", () => {
     expect(h.env.TMPDIR).toBe("/tmp/ocx-agy-acp-test/.tmp");
     expect(Object.values(h.env).join("\n")).not.toContain("admin-secret-should-not-leak");
     expect(h.removed).toBe(true);
+  });
+
+  test("forwards inherited proxy env to ACP turns while keeping --version offline and refusing malformed provider.proxy without leaking secrets", async () => {
+    const prevHttps = process.env.HTTPS_PROXY;
+    const prevNoProxy = process.env.NO_PROXY;
+    try {
+      process.env.HTTPS_PROXY = "http://127.0.0.1:7890";
+      delete process.env.NO_PROXY;
+      const probeEnvs: Record<string, string>[] = [];
+      const h = await run(script(), {
+        deps: {
+          probeVersion: undefined,
+          spawn: (_binary, args, options) => {
+            if (args[0] === "--version") {
+              probeEnvs.push(options.env);
+              const probe = new FakeChild();
+              queueMicrotask(() => { probe.stdout.end("1.5.20\n"); probe.emit("close", 0); });
+              return probe as unknown as AgyAcpChild;
+            }
+            const child = new FakeChild();
+            script()(child, []);
+            probeEnvs.push(options.env);
+            return child as unknown as AgyAcpChild;
+          },
+        },
+      });
+      expect(terminal(h)).toEqual([{ type: "done" }]);
+      expect(probeEnvs[0]?.HTTPS_PROXY).toBeUndefined();
+      expect(probeEnvs[1]?.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
+      expect(probeEnvs[1]?.NO_PROXY).toContain("127.0.0.1");
+
+      const badEvents: AdapterEvent[] = [];
+      let removed = false;
+      const badAdapter = createAgyAcpAdapter(
+        { ...provider, proxy: "ftp://fixture-user:fixture-pass@proxy.example.test:21" },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.20" }),
+          createWorkspace: async () => ({ dir: "/tmp/ocx-agy-bad-proxy", tmp: "/tmp/ocx-agy-bad-proxy/.tmp", remove: async () => { removed = true; } }),
+        },
+      );
+      await runWithRequestPeer({ local: true }, () => badAdapter.runTurn!(parsed(), {
+        headers: new Headers(), translatorBudget: undefined as never,
+      }, event => badEvents.push(event)));
+      expect(removed).toBe(true);
+      expect(badEvents).toEqual([expect.objectContaining({ type: "error", status: 400, code: "agy_acp_invalid_proxy" })]);
+      expect(JSON.stringify(badEvents)).not.toContain("fixture-pass");
+      expect(JSON.stringify(badEvents)).not.toContain("proxy.example.test");
+    } finally {
+      if (prevHttps === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = prevHttps;
+      if (prevNoProxy === undefined) delete process.env.NO_PROXY;
+      else process.env.NO_PROXY = prevNoProxy;
+    }
   });
 
   test("refuses an unsupported effort before starting ACP", async () => {
@@ -1139,6 +1165,58 @@ describe("agy acp use policy at runTurn", () => {
   });
 });
 
+describe("agy acp quota banner classification", () => {
+  test("turns a standalone agy quota-exhaustion warning banner into a fixed 429 error without leaking child text", async () => {
+    const rawBanner = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h55m3s.\n";
+    const h = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: rawBanner } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      return true;
+    }));
+    expect(h.events.some(event => event.type === "text_delta")).toBe(false);
+    expect(terminal(h)).toEqual([expect.objectContaining({
+      type: "error",
+      status: 429,
+      errorType: "rate_limit_error",
+      code: "agy_acp_quota_exhausted",
+    })]);
+    expect(JSON.stringify(h.events)).not.toContain("4h55m3s");
+    expect(JSON.stringify(h.events)).not.toContain("Individual quota reached");
+  });
+
+  test("returns 429 quota error ahead of missing-required-tool protocol failure", async () => {
+    const request = parsed();
+    request.context.tools = [{ name: "read_fixture", description: "Read fixture", parameters: { type: "object", properties: {} } }];
+    request.options.toolChoice = "required";
+    const h = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached.\n" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      return true;
+    }), { parsed: request, deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(h)).toEqual([expect.objectContaining({
+      type: "error",
+      status: 429,
+      errorType: "rate_limit_error",
+      code: "agy_acp_quota_exhausted",
+    })]);
+  });
+
+  test("preserves a warning-prefixed answer when thinking or follow-up prose also arrives", async () => {
+    const h = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Explaining the error" } });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached.\n" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      return true;
+    }));
+    expect(terminal(h)).toEqual([{ type: "done" }]);
+    const text = h.events.filter(e => e.type === "text_delta").map(e => e.text).join("");
+    expect(text).toBe("\n⚠ Individual quota reached.\n");
+  });
+});
+
 describe("host tools and multimodal replay", () => {
   const tool = { name: "read_fixture", description: "Read a test fixture", parameters: { type: "object", properties: {} } };
   function withTool(): OcxParsedRequest {
@@ -1379,6 +1457,154 @@ describe("host tools and multimodal replay", () => {
     }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
     expect(result.events.some(event => event.type === "tool_call_start")).toBe(false);
     expect(terminal(result)).toMatchObject([{ type: "done" }]);
+  });
+
+  test("forwards system and client-tool instructions via _meta.antigravity.systemPrompt.append without repeating them in session/prompt", async () => {
+    const request = withTool();
+    const result = await run(script(undefined, { systemPrompt: "antigravity_meta" }), {
+      parsed: request,
+      deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") },
+    });
+    const sessionNew = result.sent.find(frame => frame.method === "session/new")!;
+    expect(sessionNew.params.systemPrompt).toBeUndefined();
+    expect(sessionNew.params._meta?.antigravity?.systemPrompt?.append).toContain("be brief");
+    expect(sessionNew.params._meta?.antigravity?.systemPrompt?.append).toContain("callable MCP names");
+    const promptText = result.sent.find(frame => frame.method === "session/prompt")!.params.prompt
+      .map((block: Frame) => block.text ?? "").join("");
+    expect(promptText).not.toContain("be brief");
+    expect(promptText).not.toContain("callable MCP names");
+    expect(terminal(result)).toMatchObject([{ type: "done" }]);
+  });
+
+  test("fills missing array items on staged client tool schemas without altering other fields or capture", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-"));
+    try {
+      const request = parsed();
+      request.context.tools = [{
+        name: "patch_file",
+        description: "Apply edits",
+        parameters: {
+          type: "object",
+          $defs: {
+            Entry: {
+              type: "object",
+              properties: { lines: { type: "array" } },
+            },
+          },
+          properties: {
+            path: { type: "string" },
+            edits: { type: "array" },
+            nullableEdits: { type: ["array", "null"] },
+            tags: { type: "array", items: { type: "string" } },
+            nested: {
+              type: "object",
+              properties: { rows: { type: "array" } },
+            },
+            matrix: {
+              type: "array",
+              items: { type: "array" },
+            },
+            entry: { $ref: "#/$defs/Entry" },
+          },
+          required: ["path", "edits"],
+          additionalProperties: false,
+        },
+      }];
+      const originalTools = structuredClone(request.context.tools);
+      const staged = await stageClientTools(request, root);
+      const catalog = JSON.parse(await fsPromises.readFile(join(root, "client-tools.json"), "utf8")) as Array<{
+        name: string;
+        inputSchema: Record<string, unknown>;
+      }>;
+      expect(catalog).toHaveLength(1);
+      expect(catalog[0]!.inputSchema).toEqual({
+        type: "object",
+        $defs: {
+          Entry: {
+            type: "object",
+            properties: { lines: { type: "array", items: {} } },
+          },
+        },
+        properties: {
+          path: { type: "string" },
+          edits: { type: "array", items: {} },
+          nullableEdits: { type: ["array", "null"], items: {} },
+          tags: { type: "array", items: { type: "string" } },
+          nested: {
+            type: "object",
+            properties: { rows: { type: "array", items: {} } },
+          },
+          matrix: {
+            type: "array",
+            items: { type: "array", items: {} },
+          },
+          entry: { $ref: "#/$defs/Entry" },
+        },
+        required: ["path", "edits"],
+        additionalProperties: false,
+      });
+      expect(request.context.tools).toEqual(originalTools);
+
+      const captured = staged.capture({
+        toolCallId: "local-1",
+        name: `mcp_opencodex_${catalog[0]!.name}`,
+        rawInput: { path: "a.ts", edits: [{ old: "x", new: "y" }], toolSummary: "Patch a.ts" },
+      });
+      expect(captured?.events).toMatchObject([
+        { type: "tool_call_start", name: "patch_file" },
+        { type: "tool_call_delta", arguments: JSON.stringify({ path: "a.ts", edits: [{ old: "x", new: "y" }] }) },
+        { type: "tool_call_end" },
+      ]);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
+  });
+
+  test("repairs schema positions while preserving literal values and caller tools", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-schema-positions-"));
+    try {
+      const literal = { type: "array" };
+      const schema = {
+        type: "object", default: literal, const: literal, examples: [literal], enum: [literal], custom: literal,
+        properties: { p: { type: ["array", "null"] } }, patternProperties: { x: literal },
+        $defs: { d: literal }, definitions: { d: literal }, items: [literal], prefixItems: [literal],
+        additionalProperties: literal, unevaluatedProperties: literal, additionalItems: literal,
+        anyOf: [literal], oneOf: [literal], allOf: [literal], not: literal, if: literal,
+        then: literal, else: literal, contains: literal, propertyNames: literal,
+      };
+      const request = parsed();
+      request.context.tools = [{ name: "schema_tool", description: "Schema tool", parameters: schema }];
+      const original = structuredClone(request.context.tools);
+      await stageClientTools(request, root);
+      const catalog = JSON.parse(await fsPromises.readFile(join(root, "client-tools.json"), "utf8"));
+      const staged = catalog[0].inputSchema;
+      for (const key of ["default", "const", "examples", "enum", "custom"] as const) {
+        expect(JSON.stringify(staged[key])).toBe(JSON.stringify(schema[key]));
+      }
+      const repaired = { type: "array", items: {} };
+      for (const key of ["additionalProperties", "unevaluatedProperties", "additionalItems", "not", "if", "then", "else", "contains", "propertyNames"]) expect(staged[key]).toEqual(repaired);
+      for (const key of ["items", "prefixItems", "anyOf", "oneOf", "allOf"]) expect(staged[key]).toEqual([repaired]);
+      for (const key of ["patternProperties", "$defs", "definitions"]) expect(Object.values(staged[key])).toEqual([repaired]);
+      expect(staged.properties.p).toEqual({ type: ["array", "null"], items: {} });
+      expect(request.context.tools).toEqual(original);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
+  });
+
+  test("rejects a boundary schema that exceeds maxSchemaBytes after filling missing array items without writing a catalog", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-limit-"));
+    try {
+      const schema = { type: "object", properties: { list: { type: "array" } }, description: "" };
+      schema.description = "a".repeat(CODEBUDDY_TOOL_LIMITS.maxSchemaBytes - Buffer.byteLength(JSON.stringify(schema), "utf8"));
+      expect(Buffer.byteLength(JSON.stringify(schema), "utf8")).toBe(CODEBUDDY_TOOL_LIMITS.maxSchemaBytes);
+      const request = parsed();
+      request.context.tools = [{ name: "boundary_tool", description: "Boundary tool", parameters: schema }];
+      await expect(stageClientTools(request, root)).rejects.toThrow("tool input schema is too large");
+      expect(existsSync(join(root, "client-tools.json"))).toBe(false);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
   });
 });
 

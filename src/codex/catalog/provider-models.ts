@@ -347,17 +347,20 @@ async function fetchProviderModelsUncached(
     if (fresh) return observed(project(fresh), "authoritative");
     if (!isModelsFetchCoolingDown(name, undefined, undefined, authority)) {
       const { discoverAgyModels } = await import("../../adapters/agy-acp/live-models");
-      const discovered = await discoverAgyModels(metadataConfigDir, selection);
+      const live = await discoverAgyModels(metadataConfigDir, selection, {
+        proxy: prov.proxy,
+        noProxy: prov.noProxy,
+      });
       if (agyCatalogSelection(metadataConfigDir)?.authority !== authority) return observed(configured, "degraded", false);
-      if (discovered.length) {
-        const rows = discovered.map(model => ({ ...model, provider: name }));
+      if (live.ok) {
+        const rows = live.models.map(model => ({ ...model, provider: name }));
         if (!publishCache(rows, authority)) return supersededSuccess(project(rows));
         markProviderDiscoveryOk(name, rows.length);
         return observed(project(rows), "authoritative");
       }
       if (claimPublication()) {
         markModelsFetchFailure(name, undefined, authority);
-        markProviderDiscoveryFailed(name, { reason: "invalid_response" });
+        markProviderDiscoveryFailed(name, { reason: live.reason });
       }
     }
     return observed(project(getStaleCached(name, authority) ?? configured), "degraded");

@@ -13,14 +13,21 @@
  * through, and nothing child-authored ever reaches an error message.
  */
 import { parseDataUrl } from "../image";
+import { parseAgyVersion, versionAtLeast } from "./binary";
 import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../../types";
 
 /** Hard ceiling on a single buffered stdout line. */
 export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
 /** Hard ceiling on total stdout bytes consumed for one turn. */
 export const MAX_ACP_TOTAL_BYTES = 64 * 1024 * 1024;
-/** Ceiling on the flattened conversation handed to one ACP prompt. */
-export const MAX_ACP_PROMPT_CHARS = 200_000;
+/**
+ * Hard ceiling on UTF-8 bytes across all text blocks handed to one ACP prompt.
+ * Stays below Antigravity CLI's ~211 KB `<USER_REQUEST>` tail-truncation threshold so multi-byte
+ * CJK history and client-tool prefixes never slice off the latest user request or tool output.
+ */
+export const MAX_ACP_PROMPT_BYTES = 180_000;
+/** Character-unit alias matching {@link MAX_ACP_PROMPT_BYTES} for single-byte ASCII callers. */
+export const MAX_ACP_PROMPT_CHARS = MAX_ACP_PROMPT_BYTES;
 /** Hard ceiling on base64-encoded bytes for one inline ACP image block. */
 export const MAX_ACP_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024;
 /** Hard ceiling on aggregate base64-encoded bytes across all inline ACP image blocks in one prompt. */
@@ -41,10 +48,52 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
   };
 }
 
-export function sessionNewFrame(id: JsonRpcId, cwd: string, systemPrompt?: string, mcpServers: readonly object[] = []): Frame {
-  const params: Frame = { cwd, mcpServers };
-  if (systemPrompt) params.systemPrompt = { mode: "append", content: [{ type: "text", text: systemPrompt }] };
+export type AcpSystemPromptMode = "session" | "antigravity_meta";
+
+export function agyDisabledTools(version?: string): string[] {
+  const parsed = version === undefined ? undefined : parseAgyVersion(version);
+  return parsed && versionAtLeast(parsed, [1, 4, 2]) && !versionAtLeast(parsed, [1, 4, 6])
+    ? ["run_workflow", "schedule"] : ["schedule"];
+}
+
+/** Detect whether the ACP server accepts session-level system instructions on `session/new`. */
+export function detectAcpSystemPromptMode(agentCapabilities: unknown): AcpSystemPromptMode | undefined {
+  if (!agentCapabilities || typeof agentCapabilities !== "object") return undefined;
+  const caps = agentCapabilities as {
+    sessionCapabilities?: { systemPrompt?: unknown };
+    _meta?: { antigravity?: { systemPrompt?: { append?: unknown } } };
+  };
+  if (caps.sessionCapabilities?.systemPrompt && typeof caps.sessionCapabilities.systemPrompt === "object") {
+    return "session";
+  }
+  if (caps._meta?.antigravity?.systemPrompt?.append === true) {
+    return "antigravity_meta";
+  }
+  return undefined;
+}
+
+export function sessionNewFrame(
+  id: JsonRpcId,
+  cwd: string,
+  systemPrompt?: string,
+  mcpServers: readonly object[] = [],
+  systemPromptMode: AcpSystemPromptMode = "session",
+  version?: string,
+): Frame {
+  const antigravity: Frame = { disabledTools: agyDisabledTools(version) };
+  const params: Frame = { cwd, mcpServers, _meta: { antigravity } };
+  if (systemPrompt) {
+    if (systemPromptMode === "antigravity_meta") {
+      antigravity.systemPrompt = { append: systemPrompt };
+    } else {
+      params.systemPrompt = { mode: "append", content: [{ type: "text", text: systemPrompt }] };
+    }
+  }
   return { jsonrpc: "2.0", id, method: "session/new", params };
+}
+
+export function sessionResumeFrame(id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = [], version?: string): Frame {
+  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools: agyDisabledTools(version) } } } };
 }
 
 export function setConfigOptionFrame(id: JsonRpcId, sessionId: string, configId: string, value: string): Frame {
@@ -76,7 +125,7 @@ export function methodNotFoundFrame(id: JsonRpcId): Frame {
 export type ClassifiedFrame =
   | { kind: "request"; id: JsonRpcId; method: string; params: unknown }
   | { kind: "notification"; method: string; params: unknown }
-  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown } }
+  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown; signInRequired?: boolean } }
   | { kind: "invalid" };
 
 const isId = (value: unknown): value is JsonRpcId =>
@@ -91,15 +140,20 @@ export function classifyFrame(frame: unknown): ClassifiedFrame {
     return isId(f.id) ? { kind: "request", id: f.id, method: f.method, params: f.params } : { kind: "invalid" };
   }
   if (isId(f.id) && ("result" in f || "error" in f)) {
-    const error = f.error && typeof f.error === "object" ? f.error as { code?: unknown } : undefined;
+    const rawError = f.error && typeof f.error === "object" ? f.error as { code?: unknown; message?: unknown } : undefined;
+    const error = rawError ? { code: rawError.code, ...(rawError.code === -32603 && typeof rawError.message === "string" && rawError.message.startsWith("No browser is available here") ? { signInRequired: true } : {}) } : undefined;
     return { kind: "response", id: f.id, ...(error ? { error } : { result: f.result }) };
   }
   return { kind: "invalid" };
 }
 
 /** Fence a block label so a message body cannot forge one. */
+function fenceBody(body: string): string {
+  return body.replace(/^\[(System|User|Assistant|Tool)\]/gm, " $&");
+}
+
 function fence(label: string, body: string): string {
-  return `[${label}]\n${body.replace(/^\[(System|User|Assistant|Tool)\]/gm, " $&")}`;
+  return `[${label}]\n${fenceBody(body)}`;
 }
 
 /** The system text of a parsed request, or "" when there is none. */
@@ -107,16 +161,56 @@ export function acpSystemText(parsed: OcxParsedRequest): string {
   return parsed.context.systemPrompt?.filter(line => line.trim().length > 0).join("\n") ?? "";
 }
 
-/** Keep both ends of a priority block and preserve image placeholders as indivisible units. */
-function clipPromptBlock(text: string, limit: number, imagePattern?: RegExp): string {
-  if (text.length <= limit) return text;
+const MIN_CLIPPED_BLOCK_BYTES = 256;
+
+function utf8CodePointBytes(cp: number): number {
+  return cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+}
+
+function utf8PrefixEnd(text: string, maxBytes: number): number {
+  if (maxBytes <= 0) return 0;
+  let used = 0;
+  let index = 0;
+  while (index < text.length) {
+    const cp = text.codePointAt(index)!;
+    const step = cp > 0xffff ? 2 : 1;
+    const next = used + utf8CodePointBytes(cp);
+    if (next > maxBytes) break;
+    used = next;
+    index += step;
+  }
+  return index;
+}
+
+function utf8SuffixStart(text: string, maxBytes: number): number {
+  if (maxBytes <= 0) return text.length;
+  let used = 0;
+  let index = text.length;
+  while (index > 0) {
+    const low = text.charCodeAt(index - 1);
+    const isPair = low >= 0xdc00 && low <= 0xdfff && index >= 2
+      && text.charCodeAt(index - 2) >= 0xd800 && text.charCodeAt(index - 2) <= 0xdbff;
+    const step = isPair ? 2 : 1;
+    const cp = isPair ? text.codePointAt(index - 2)! : low;
+    const next = used + utf8CodePointBytes(cp);
+    if (next > maxBytes) break;
+    used = next;
+    index -= step;
+  }
+  return index;
+}
+
+/** Keep both ends of a block within `limitBytes` UTF-8 bytes and preserve image placeholders as indivisible units. */
+function clipPromptBlock(text: string, limitBytes: number, imagePattern?: RegExp): string {
+  if (Buffer.byteLength(text, "utf8") <= limitBytes) return text;
   const cut = "\n[...truncated...]\n";
   const images = imagePattern ? Array.from(text.matchAll(imagePattern)) : [];
-  const imageChars = images.reduce((sum, image) => sum + image[0].length, 0);
-  const half = Math.floor((limit - cut.length - imageChars) / 2);
-  if (half < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
-  let left = half;
-  let right = text.length - half;
+  const imageBytes = images.reduce((sum, image) => sum + image[0].length, 0);
+  const halfBytes = Math.floor((limitBytes - cut.length - imageBytes) / 2);
+  if (halfBytes < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
+  let left = utf8PrefixEnd(text, halfBytes);
+  let right = utf8SuffixStart(text, halfBytes);
+  if (left > right) right = left;
   const middle: string[] = [];
   for (const image of images) {
     const start = image.index;
@@ -129,16 +223,137 @@ function clipPromptBlock(text: string, limit: number, imagePattern?: RegExp): st
   return text.slice(0, left) + cut + middle.join("") + text.slice(right);
 }
 
+interface AssistantCallSection {
+  header: string;
+  args: string;
+}
+
+interface AssistantCallParts {
+  prose: string;
+  calls: readonly AssistantCallSection[];
+}
+
+/**
+ * Clip an assistant block carrying tool calls while keeping every `[call ... id=...]` header
+ * intact so paired `[result id=...]` blocks never lose their matching call header in the middle cut.
+ */
+function clipAssistantCallBlock(
+  parts: AssistantCallParts,
+  limitBytes: number,
+  imagePattern?: RegExp,
+): string | undefined {
+  const prefixBytes = Buffer.byteLength("[Assistant]\n", "utf8");
+  const callCount = parts.calls.length;
+  const headerBytes = parts.calls.reduce((sum, call) => sum + Buffer.byteLength(call.header, "utf8") + 1, 0);
+  const minArgsBytes = parts.calls.reduce((sum, call) => sum + Math.min(Buffer.byteLength(call.args, "utf8"), 5), 0);
+  const minCallsBytes = prefixBytes + 2 * Math.max(0, callCount - 1) + headerBytes + minArgsBytes;
+  if (minCallsBytes > limitBytes) return undefined;
+
+  const includeProse = parts.prose.length > 0 && limitBytes >= minCallsBytes + 2 + 25;
+  const sectionCount = (includeProse ? 1 : 0) + callCount;
+  const fixedBytes = prefixBytes + 2 * Math.max(0, sectionCount - 1) + headerBytes;
+  const entries: { key: number; text: string; bytes: number; fallback: string }[] = [];
+  if (includeProse) {
+    entries.push({ key: -1, text: parts.prose, bytes: Buffer.byteLength(parts.prose, "utf8"), fallback: "[...]" });
+  }
+  for (const [idx, call] of parts.calls.entries()) {
+    entries.push({ key: idx, text: call.args, bytes: Buffer.byteLength(call.args, "utf8"), fallback: "{...}" });
+  }
+  entries.sort((a, b) => a.bytes - b.bytes);
+
+  let bodyRemaining = limitBytes - fixedBytes;
+  let pending = entries.length;
+  const chosen = new Map<number, string>();
+  for (const entry of entries) {
+    const share = Math.floor(bodyRemaining / pending);
+    let value: string;
+    if (entry.bytes <= share) {
+      value = entry.text;
+    } else if (share >= 21) {
+      value = clipPromptBlock(entry.text, share, imagePattern);
+    } else {
+      value = entry.fallback;
+    }
+    chosen.set(entry.key, value);
+    bodyRemaining -= Buffer.byteLength(value, "utf8");
+    pending--;
+  }
+
+  const sections: string[] = [];
+  if (includeProse) sections.push(chosen.get(-1)!);
+  for (let idx = 0; idx < callCount; idx++) {
+    sections.push(`${parts.calls[idx]!.header}\n${chosen.get(idx)!}`);
+  }
+  return "[Assistant]\n" + sections.join("\n\n");
+}
+
+function tryClipBoundaryBlock(
+  text: string,
+  limitBytes: number,
+  imagePattern?: RegExp,
+  assistantCalls?: AssistantCallParts,
+): string | undefined {
+  if (limitBytes < MIN_CLIPPED_BLOCK_BYTES) return undefined;
+  try {
+    return assistantCalls
+      ? clipAssistantCallBlock(assistantCalls, limitBytes, imagePattern)
+      : clipPromptBlock(text, limitBytes, imagePattern);
+  } catch (error) {
+    if (error instanceof UnsupportedAcpMedia) return undefined;
+    throw error;
+  }
+}
+
 /**
  * Flatten the conversation into the single text block one ACP prompt carries. ACP has no
  * multi-message history on session/prompt. System text is included only when the CLI did not
- * advertise `sessionCapabilities.systemPrompt` (then it travels on session/new instead, never both).
+ * advertise session-level system prompt support (then it travels on session/new instead, never both).
  */
-export function buildAcpPrompt(parsed: OcxParsedRequest, includeSystem: boolean, imagePattern?: RegExp): string {
+export interface AcpPromptStats {
+  promptBytes: number; budgetBytes: number; blocksTotal: number; blocksKept: number;
+  blocksDropped: number; blocksClipped: number; latestUserPreserved: boolean;
+  latestUserClipped: boolean; images: number;
+}
+
+export function buildAcpPrompt(
+  parsed: OcxParsedRequest,
+  includeSystem: boolean,
+  imagePattern?: RegExp,
+  budgetBytes = MAX_ACP_PROMPT_BYTES,
+  onClipped?: (stats: AcpPromptStats) => void,
+): string {
   const messages = parsed.context.messages;
   const latestUser = messages.findLastIndex(message => message.role === "user");
-  const blocks: { text: string; priority: boolean }[] = [];
-  const add = (text: string, priority = false) => blocks.push({ text, priority });
+  interface PromptBlock {
+    text: string;
+    bytes: number;
+    priority: boolean;
+    callIds?: readonly string[];
+    assistantCalls?: AssistantCallParts;
+    toolCallId?: string;
+  }
+  const blocks: PromptBlock[] = [];
+  const latestCallBlock = new Map<string, number>();
+  const pairedCallOfResult = new Map<number, number>();
+  const resultBlocksByCallBlock = new Map<number, number[]>();
+  const add = (
+    text: string,
+    priority = false,
+    meta: { callIds?: readonly string[]; assistantCalls?: AssistantCallParts; toolCallId?: string } = {},
+  ) => {
+    const index = blocks.push({ text, bytes: Buffer.byteLength(text, "utf8"), priority, ...meta }) - 1;
+    if (meta.callIds?.length) {
+      resultBlocksByCallBlock.set(index, []);
+      for (const id of meta.callIds) latestCallBlock.set(id, index);
+    }
+    if (meta.toolCallId !== undefined) {
+      const callIndex = latestCallBlock.get(meta.toolCallId);
+      if (callIndex !== undefined) {
+        pairedCallOfResult.set(index, callIndex);
+        resultBlocksByCallBlock.get(callIndex)!.push(index);
+      }
+    }
+  };
   const system = includeSystem ? acpSystemText(parsed) : "";
   if (system) add(fence("System", system), true);
 
@@ -147,6 +362,7 @@ export function buildAcpPrompt(parsed: OcxParsedRequest, includeSystem: boolean,
   const priorUser = before.findLastIndex(m => m.role === "user");
   const priorReply = before.findLastIndex(m => m.role === "assistant" && m.content.some(p => p.type === "text"));
   const final = messages.at(-1);
+  let latestUserBlock = -1;
   const pairedCall = final?.role === "toolResult" ? messages.findLastIndex(m =>
     m.role === "assistant" && m.content.some(p => p.type === "toolCall" && p.id === final.toolCallId)) : -1;
   for (const [index, message] of messages.entries()) {
@@ -155,45 +371,159 @@ export function buildAcpPrompt(parsed: OcxParsedRequest, includeSystem: boolean,
     if (message.role === "toolResult") {
       const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
       const status = message.isError ? " error" : "";
-      add(fence("Tool", `[result${status} id=${message.toolCallId}]\n${body}`), priority);
+      add(fence("Tool", `[result${status} id=${message.toolCallId}]\n${body}`), priority, { toolCallId: message.toolCallId });
       continue;
     }
     const parts = typeof message.content === "string" ? [] : message.content;
     let text = typeof message.content === "string" ? message.content
       : parts.map(p => p.type === "text" ? p.text : "").filter(Boolean).join("\n");
+    let callIds: string[] | undefined;
+    let assistantCalls: AssistantCallParts | undefined;
     if (message.role === "assistant") {
-      const calls = message.content.filter((p): p is OcxToolCall => p.type === "toolCall")
-        .map(c => `[call ${c.name} id=${c.id}]\n${JSON.stringify(c.arguments ?? {})}`);
+      const toolCalls = message.content.filter((p): p is OcxToolCall => p.type === "toolCall");
+      if (toolCalls.length) {
+        callIds = toolCalls.map(c => c.id);
+        assistantCalls = {
+          prose: text ? fenceBody(text) : "",
+          calls: toolCalls.map(c => ({
+            header: `[call ${c.name} id=${c.id}]`,
+            args: fenceBody(JSON.stringify(c.arguments ?? {})),
+          })),
+        };
+      }
+      const calls = toolCalls.map(c => `[call ${c.name} id=${c.id}]\n${JSON.stringify(c.arguments ?? {})}`);
       text = [text, ...calls].filter(Boolean).join("\n\n");
     }
     if (!text.trim()) continue;
     const label = message.role === "assistant" ? "Assistant" : message.role === "developer" ? "System" : "User";
-    add(fence(label, text), priority);
+    if (index === latestUser) latestUserBlock = blocks.length;
+    add(fence(label, text), priority, callIds ? { callIds, assistantCalls } : {});
   }
   if (!blocks.length) return "(empty)";
-  const joined = blocks.map(block => block.text).join("\n\n");
-  if (joined.length <= MAX_ACP_PROMPT_CHARS) return joined;
+  // Every priority assistant turn carrying tool calls keeps all of its paired results as priority too.
+  for (const [i, block] of blocks.entries()) {
+    if (!block.priority || !block.callIds?.length) continue;
+    for (const resultIndex of resultBlocksByCallBlock.get(i) ?? []) {
+      blocks[resultIndex]!.priority = true;
+    }
+  }
+  const totalBytes = blocks.reduce((sum, block, index) => sum + block.bytes + (index > 0 ? 2 : 0), 0);
+  if (totalBytes <= budgetBytes) return blocks.map(block => block.text).join("\n\n");
 
   // Keep the decision, approved scope, paired call and outcome in order under pressure.
   // Reserve space for both ends of each anchor (a command result often ends with its exit status).
   const header = "[truncated]\n";
-  let remaining = MAX_ACP_PROMPT_CHARS - header.length;
-  const count = Math.max(1, blocks.filter(b => b.priority).length);
-  const allowance = Math.floor(remaining / count) - 2;
+  let remaining = budgetBytes - Buffer.byteLength(header, "utf8");
+  const priority = blocks.flatMap((block, index) => block.priority ? [index] : []);
+  const available = remaining - priority.length * 2;
+  const fairShare = Math.floor(available / Math.max(1, priority.length));
+  if (fairShare < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
+  const allowances = new Map<number, number>();
+  const others = priority.filter(index => index !== latestUserBlock).sort((a, b) => blocks[a]!.bytes - blocks[b]!.bytes);
+  let unallocated = available;
+  if (latestUserBlock >= 0) {
+    const reserved = others.reduce((sum, index) => sum + Math.min(blocks[index]!.bytes, fairShare), 0);
+    const claim = Math.min(blocks[latestUserBlock]!.bytes, available - reserved);
+    allowances.set(latestUserBlock, claim);
+    unallocated -= claim;
+  }
+  for (const [position, index] of others.entries()) {
+    const share = Math.floor(unallocated / (others.length - position));
+    const allocation = Math.min(blocks[index]!.bytes, share);
+    allowances.set(index, allocation);
+    unallocated -= allocation;
+  }
   const kept = new Map<number, string>();
+  const keep = (index: number, text: string) => {
+    kept.set(index, text);
+    remaining -= Buffer.byteLength(text, "utf8") + 2;
+  };
   for (const [i, block] of blocks.entries()) {
     if (!block.priority) continue;
-    const text = clipPromptBlock(block.text, allowance, imagePattern);
-    kept.set(i, text);
-    remaining -= text.length + 2;
+    const allowance = allowances.get(i)!;
+    if (block.bytes <= allowance) {
+      keep(i, block.text);
+    } else if (block.assistantCalls) {
+      const clipped = clipAssistantCallBlock(block.assistantCalls, allowance, imagePattern);
+      if (clipped === undefined) throw new UnsupportedAcpMedia("The ACP prompt exceeds the replay budget.");
+      keep(i, clipped);
+    } else {
+      keep(i, clipPromptBlock(block.text, allowance, imagePattern));
+    }
   }
+  // Fill strictly from newest backwards without skipping recent turns or leaving orphan tool calls.
   for (let i = blocks.length - 1; i >= 0; i--) {
+    if (kept.has(i)) continue;
     const block = blocks[i]!;
-    if (block.priority || block.text.length + 2 > remaining) continue;
-    kept.set(i, block.text);
-    remaining -= block.text.length + 2;
+    if (block.toolCallId !== undefined) {
+      const callIndex = pairedCallOfResult.get(i);
+      if (callIndex !== undefined) {
+        const group = [callIndex, ...(resultBlocksByCallBlock.get(callIndex) ?? [])];
+        const unkeptGroup = group.filter(index => !kept.has(index));
+        const fullBytes = unkeptGroup.reduce((sum, index) => sum + blocks[index]!.bytes + 2, 0);
+        if (fullBytes <= remaining) {
+          for (const index of unkeptGroup) keep(index, blocks[index]!.text);
+          continue;
+        }
+        // Budget the whole call + results group atomically: retain every member (clipping only
+        // oversized members) or omit the whole group so no call is left without its results.
+        const sorted = [...unkeptGroup].sort((a, b) => blocks[a]!.bytes - blocks[b]!.bytes);
+        let leftover = remaining;
+        let pending = sorted.length;
+        const staged = new Map<number, string>();
+        let allFit = true;
+        for (const index of sorted) {
+          const candidate = blocks[index]!;
+          const share = Math.floor(leftover / pending) - 2;
+          if (candidate.bytes <= share) {
+            staged.set(index, candidate.text);
+            leftover -= candidate.bytes + 2;
+          } else {
+            const clipped = tryClipBoundaryBlock(candidate.text, share, imagePattern, candidate.assistantCalls);
+            if (clipped === undefined) {
+              allFit = false;
+              break;
+            }
+            staged.set(index, clipped);
+            leftover -= Buffer.byteLength(clipped, "utf8") + 2;
+          }
+          pending--;
+        }
+        if (allFit) {
+          for (const [index, text] of staged) keep(index, text);
+        }
+        break;
+      }
+      if (block.bytes + 2 <= remaining) {
+        keep(i, block.text);
+        continue;
+      }
+      const clippedResult = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern);
+      if (clippedResult !== undefined) keep(i, clippedResult);
+      break;
+    }
+    if (block.callIds?.length) {
+      const results = resultBlocksByCallBlock.get(i) ?? [];
+      if (!results.length || results.some(resultIndex => !kept.has(resultIndex))) break;
+    }
+    if (block.bytes + 2 <= remaining) {
+      keep(i, block.text);
+      continue;
+    }
+    const clipped = tryClipBoundaryBlock(block.text, remaining - 2, imagePattern, block.assistantCalls);
+    if (clipped !== undefined) keep(i, clipped);
+    break;
   }
-  return header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
+  const result = header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
+  onClipped?.({
+    promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
+    blocksKept: kept.size, blocksDropped: blocks.length - kept.size,
+    blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
+    latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
+    latestUserClipped: latestUserBlock >= 0 && kept.has(latestUserBlock) && kept.get(latestUserBlock) !== blocks[latestUserBlock]!.text,
+    images: 0,
+  });
+  return result;
 }
 
 export type AcpPromptBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -206,7 +536,7 @@ const VALID_ACP_IMAGE_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 /** Preserve the transcript positions of images, including MCP tool results.
  * Compact text with the existing history policy before substituting image bytes.
  */
-export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string): AcpPromptBlock[] {
+export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
   const images: AcpPromptBlock[] = [];
   let totalImageBytes = 0;
   const marker = crypto.randomUUID();
@@ -242,9 +572,21 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     return { ...message, content };
   });
   const pattern = new RegExp(marker + "(\\d+)" + marker, "g");
-  const text = buildAcpPrompt({ ...parsed, context: { ...parsed.context, messages } }, includeSystem, images.length ? pattern : undefined);
+  const prefixText = prefix ? prefix + "\n\n" : "";
+  const prefixBytes = Buffer.byteLength(prefixText, "utf8");
+  const bodyBudget = MAX_ACP_PROMPT_BYTES - prefixBytes;
+  if (bodyBudget < 1) {
+    throw new UnsupportedAcpMedia("The ACP prompt exceeds the replay budget.");
+  }
+  const text = buildAcpPrompt(
+    { ...parsed, context: { ...parsed.context, messages } },
+    includeSystem,
+    images.length ? pattern : undefined,
+    bodyBudget,
+    stats => onClipped?.({ ...stats, promptBytes: stats.promptBytes + prefixBytes, budgetBytes: MAX_ACP_PROMPT_BYTES, images: images.length }),
+  );
   const blocks: AcpPromptBlock[] = [];
-  if (prefix) blocks.push({ type: "text", text: prefix + "\n\n" });
+  if (prefixText) blocks.push({ type: "text", text: prefixText });
   let offset = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > offset) blocks.push({ type: "text", text: text.slice(offset, match.index) });
@@ -284,16 +626,48 @@ export function acpUpdateToEvents(update: Record<string, unknown>): AdapterEvent
   return [];
 }
 
+function nonNegativeToken(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 export function mapAcpUsage(raw: unknown): OcxUsage | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const u = raw as Record<string, unknown>;
-  const input = typeof u.inputTokens === "number" && u.inputTokens >= 0 ? u.inputTokens : 0;
-  const output = typeof u.outputTokens === "number" && u.outputTokens >= 0 ? u.outputTokens : 0;
-  if (input === 0 && output === 0) return undefined;
-  return { inputTokens: input, outputTokens: output };
+  const input = nonNegativeToken(u.inputTokens);
+  const output = nonNegativeToken(u.outputTokens);
+  const cachedRead = nonNegativeToken(u.cachedReadTokens);
+  const cachedWrite = nonNegativeToken(u.cachedWriteTokens);
+  const thought = nonNegativeToken(u.thoughtTokens);
+  const inputTokens = input ?? 0;
+  const outputTokens = output ?? 0;
+  const hasPositive = inputTokens > 0 || outputTokens > 0
+    || (cachedRead ?? 0) > 0 || (cachedWrite ?? 0) > 0 || (thought ?? 0) > 0;
+  if (!hasPositive || !Number.isSafeInteger(inputTokens + outputTokens)) return undefined;
+  return {
+    inputTokens,
+    outputTokens,
+    ...(cachedRead !== undefined ? { cachedInputTokens: cachedRead, cacheReadInputTokens: cachedRead } : {}),
+    ...(cachedWrite !== undefined ? { cacheCreationInputTokens: cachedWrite } : {}),
+    ...(thought !== undefined ? { reasoningOutputTokens: thought } : {}),
+  };
+}
+
+/** Extract mid-turn token or context-size accounting from an ACP `usage_update` notification. */
+export function mapAcpUsageUpdate(update: Record<string, unknown>, current?: OcxUsage): OcxUsage | undefined {
+  if (update.sessionUpdate !== "usage_update") return undefined;
+  const mapped = mapAcpUsage(update.usage);
+  const used = nonNegativeToken(update.used);
+  if (mapped) {
+    return used !== undefined && used > 0 ? { ...mapped, contextTotalTokens: used } : mapped;
+  }
+  if (used !== undefined && used > 0) {
+    return current ? { ...current, contextTotalTokens: used } : { inputTokens: used, outputTokens: 0, contextTotalTokens: used };
+  }
+  return undefined;
 }
 
 export type AcpFailureCode =
+  | "agy_acp_harness_failed"
   | "agy_acp_turn_limit" | "agy_acp_cancelled" | "agy_acp_protocol" | "agy_login_required"
   | "agy_acp_model_unproven" | "agy_acp_model_switched" | "agy_acp_unsupported_selection" | "agy_acp_unavailable";
 

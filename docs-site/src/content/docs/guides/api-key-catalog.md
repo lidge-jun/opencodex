@@ -915,6 +915,8 @@ once per turn and talks to it over the Agent Client Protocol on stdin and stdout
 
 In an interactive Codex chat, Gemini can request tools advertised by that chat, including project tools and connected apps. Codex executes the call with its usual approvals and returns the result in the same chat. Inline attachments and images returned by tools such as `view_image` require image input in both the selected Codex model entry and the ACP session.
 
+The quota dashboard can show the selected Antigravity CLI account’s usage windows. This requires `agy` 1.5.20 or later; update an older CLI with `agy update`.
+
 Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep and 10,000 JSON values. A call that exceeds a limit ends the current turn with `agy_acp_protocol`.
 
 - **Prerequisites:** Antigravity CLI 1.5.3 or newer on `PATH` (or `OPENCODEX_AGY_BIN` set to its absolute path),
@@ -960,6 +962,21 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
   Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
   out of relays, since the declared-proxy setting applies only to the public listener.
+- **Outbound proxy and CA trust:** Offline `agy --version` probes run on the minimal scoped environment allowlist.
+  Networked `agy acp --sandbox` subprocesses (inference turns and live model discovery) always inherit custom CA trust
+  variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) while excluding OpenCodex credentials and unrelated host
+  environment variables. When the provider row omits `proxy`, networked subprocesses inherit explicit host proxy
+  variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and lowercase variants, forwarded without
+  provider-egress validation) and merge provider `noProxy` entries plus loopback bypass when a host proxy is set. When
+  the provider row sets `proxy` (`"direct"`, `null`, `http(s)://`, `socks5(h)://`), it takes precedence over host proxy
+  variables: `"direct"` or `null` suppresses inherited host proxy variables, while a proxy URL replaces `HTTP_PROXY`
+  and `HTTPS_PROXY` (and lowercase variants, plus `ALL_PROXY`/`all_proxy` for SOCKS5) and builds `NO_PROXY`/`no_proxy`
+  solely from provider `noProxy` entries and loopback. Per-provider `proxy` and `noProxy` settings (see
+  [provider proxy settings](/reference/configuration/providers/)) are validated before launching the networked ACP
+  subprocess (though the offline `agy --version` probe may already have run): invalid provider proxy settings prevent
+  the networked launch, returning HTTP `400 agy_acp_invalid_proxy` on inference turns without echoing URLs or embedded
+  credentials, while live model discovery reports a provider failure so the catalog records `provider` and falls
+  back to the stale or configured catalog.
 - **Gemini and Claude models only:** the static roster is `gemini-3.8-flash`, `gemini-4-neon`, `gemini-4-carbon`,
   `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.7-flash`, `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator`,
   `gemini-pro-orchestrator-argon`, `claude-opus-5-5` and `claude-sonnet-5-5`. At each turn the model must also be a
@@ -975,6 +992,16 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   for its leader and process group on POSIX, or for tree termination and leader closure on Windows, before
   removing the workspace. If cleanup cannot be confirmed, OpenCodex logs a warning, retains
   the workspace and fails any affected turn. Retained workspaces can accumulate after repeated failures.
+- **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
+  standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
+  with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
+  Because each ACP turn opens a fresh CLI session, `agy` stores per-turn conversation databases under its own CLI data
+  directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
+  `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex does not
+  automatically prune the CLI's per-turn conversation databases; preview candidates with
+  `agy conversations clean --older-than 7d --dry-run`, then review the list and rerun
+  `agy conversations clean --older-than 7d` without `--dry-run` and confirm to delete them (prefix
+  `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` for a named account).
 
 ## A6API credit quota
 
