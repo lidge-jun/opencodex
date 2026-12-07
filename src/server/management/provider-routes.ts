@@ -1,4 +1,4 @@
-import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, mergeModelPinnedEfforts, modelCapabilitiesConfigError, modelPinnedEffortsConfigError, pinnedReasoningEffortConfigError } from "../../config/provider-validation";
+import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import { randomUUID } from "node:crypto";
@@ -42,6 +42,7 @@ import {
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
+import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
 import { captureModelsOAuthTarget, mayResolveModelsOAuth, modelsOAuthTargetMatches } from "../../oauth/model-discovery-auth";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
@@ -104,6 +105,7 @@ import { getUsageDebugLogEntries } from "../../usage/debug";
 import { parseRange, parseUsageSurface, summarizeUsage } from "../../usage/summary";
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
+import { providerFastOptInEntry } from "../../providers/fast-opt-in";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
 import {
@@ -128,9 +130,10 @@ import {
   safeConfigDTO,
   type ProviderEditorConfigDTO,
 } from "../auth-cors";
-import { providerCatalogCapabilityConfigError } from "./provider-capability-config";
+import { codexDaybreakModelOptionsResponse, codexDaybreakProviderSummary, providerCatalogCapabilityConfigError } from "./provider-capability-config";
 import { providerEmptyToolOutputConfigError } from "../../config/provider-validation";
 import { applyThinkingDisplayPatchFields } from "./provider-thinking-display-patch";
+import { applyOpenRouterRoutingPatchFields } from "./provider-openrouter-routing-patch";
 import { applySystemEnvToggle } from "../system-env";
 import {
   LOCAL_PROVIDER_RELOAD_NAME_HEADER,
@@ -330,27 +333,6 @@ function adoptProviderEditorCandidate(live: OcxConfig, persisted: OcxConfig): vo
   else live.disabledModels = [...persisted.disabledModels];
   if (persisted.modelDiscovery === undefined) delete live.modelDiscovery;
   else live.modelDiscovery = structuredClone(persisted.modelDiscovery);
-}
-
-/** Share pin merge/clear semantics between POST and the PATCH mask. */
-function applyProviderPinFields(
-  next: OcxProviderConfig,
-  patch: Record<string, unknown>,
-  current: OcxProviderConfig | undefined,
-): string | null {
-  const scalarError = pinnedReasoningEffortConfigError(patch.pinnedReasoningEffort, true);
-  const mapError = modelPinnedEffortsConfigError(patch.modelPinnedReasoningEfforts, "modelPinnedReasoningEfforts", true);
-  if (scalarError || mapError) return scalarError ?? mapError;
-  const scalar = Object.hasOwn(patch, "pinnedReasoningEffort")
-    ? patch.pinnedReasoningEffort : current?.pinnedReasoningEffort;
-  const map = Object.hasOwn(patch, "modelPinnedReasoningEfforts")
-    ? mergeModelPinnedEfforts(current?.modelPinnedReasoningEfforts, patch.modelPinnedReasoningEfforts)
-    : current?.modelPinnedReasoningEfforts;
-  if (scalar === undefined || scalar === null || scalar === "") delete next.pinnedReasoningEffort;
-  else next.pinnedReasoningEffort = scalar as string;
-  if (map === undefined) delete next.modelPinnedReasoningEfforts;
-  else next.modelPinnedReasoningEfforts = { ...map };
-  return null;
 }
 
 /**
@@ -713,6 +695,11 @@ function applyProviderPatchFields(
     if (displayError) return displayError;
     touched = true;
   }
+  if (Object.hasOwn(rawBody, "openRouterRouting") || Object.hasOwn(rawBody, "modelOpenRouterRouting")) {
+    const routingError = applyOpenRouterRoutingPatchFields(next, rawBody);
+    if (routingError) return routingError;
+    touched = true;
+  }
   if (Object.hasOwn(rawBody, "noStructuredOutputModels")) {
     const value = rawBody.noStructuredOutputModels;
     if (value === null) {
@@ -788,7 +775,7 @@ function applyProviderPatchFields(
     touched = true;
   }
   // The reasoning-replay lists, foldDeveloperRoleToSystem and reasoningWireFormat (#5563).
-  const compat = applyProviderCompatPatchFields(rawBody, next);
+  const compat = applyProviderCompatPatchFields(rawBody, next, name);
   if ("error" in compat) return { error: compat.error };
   if (compat.touched) touched = true;
 
@@ -904,6 +891,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
   const keyPacingResponse = handleProviderKeyPacingRoutes(ctx);
   if (keyPacingResponse) return keyPacingResponse;
 
+  if (url.pathname === "/api/providers/daybreak-models" && req.method === "GET") return jsonResponse(await codexDaybreakModelOptionsResponse(config), 200, req, config);
   if (url.pathname === "/api/providers" && req.method === "GET") {
     return jsonResponse(Object.entries(config.providers).map(([name, p]) => ({
       name, adapter: p.adapter, baseUrl: publicProviderBaseUrl(p.baseUrl), defaultModel: p.defaultModel,
@@ -936,9 +924,10 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       apiKeyTransport: p.apiKeyTransport,
       disabled: p.disabled === true,
       codexAccountMode: providerCodexAccountMode(name, p),
+      ...codexDaybreakProviderSummary(name, p),
       ...(name === "xai" ? { xaiResponsesOptInState: xaiResponsesOptInState(p) } : {}),
       // Only opt-in Fast lanes (Anthropic fast mode bills usage credits) get a dashboard switch.
-      ...(getProviderRegistryEntry(name)?.fastOptIn === true ? { fastOptIn: { enabled: p.fastEnabled === true } } : {}),
+      ...(providerFastOptInEntry(name, p) ? { fastOptIn: { enabled: p.fastEnabled === true } } : {}),
       discovery: p.liveModels === false ? undefined : getProviderDiscoveryStatus(name), ...providerTlsProfileDiagnostic(name, p),
       ...(name === "openai" && isCanonicalOpenAiForwardProvider(p)
         ? { entitlement: getCodexModelEntitlementStatus(config) }
@@ -1619,6 +1608,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     });
   }
 
+  if (url.pathname === "/api/providers/openrouter-endpoints" && req.method === "GET") {
+    return (await import("./openrouter-endpoints-route")).handleOpenRouterEndpointsRoute(ctx);
+  }
   if (url.pathname === "/api/providers/test-completion" && req.method === "POST") return (await import("./provider-completion-test")).handleProviderCompletionTestRoute(ctx);
   if (url.pathname === "/api/providers/probe-capabilities" && req.method === "POST") return (await import("./provider-capability-probe")).handleProviderCapabilityProbeRoute(ctx);
 

@@ -14,3 +14,8 @@ export function isValidModelDiscoveryModelId(value: unknown): value is string {
     && normalized.length <= MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH
     && !MODEL_DISCOVERY_MODEL_ID_CONTROL_CHARS.test(normalized);
 }
+
+/** A preference identifies a concrete GPT model; program grants come from the selected credential's roster. */
+export function isConcreteCodexDaybreakModelId(value: unknown): value is string {
+  return isValidModelDiscoveryModelId(value) && /^gpt-\d+(?:[.-][a-z0-9]+)*$/.test(value) && !value.endsWith("-latest");
+}

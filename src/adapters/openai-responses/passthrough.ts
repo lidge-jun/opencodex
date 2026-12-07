@@ -578,6 +578,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         body,
         hostedToolSubstitutions,
         ...(isPlainObject(wireBody) && typeof wireBody.model === "string" ? { outboundModelId: wireBody.model } : {}),
+        ...(isPlainObject(wireBody) && isPlainObject(wireBody.access_programs)
+          && wireBody.access_programs.cyber === "daybreak_blue" ? { outboundDaybreakBlue: true as const } : {}),
         releaseBodyObservation,
         ...(convertedRoutedCustomToolNames ? { convertedRoutedCustomToolNames } : {}),
         ...(routedCustomToolRepairNames ? { routedCustomToolRepairNames } : {}),

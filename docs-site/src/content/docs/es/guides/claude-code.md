@@ -10,7 +10,7 @@ En las rutas de Devin (incluyendo SWE-2) alcanzadas a través de la Messages API
 Para una ruta Anthropic en OAuth almacenada o una clave Anthropic API, Fast nativo está disponible en
 `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5`, y `claude-opus-4-8`: elige el modelo `--fast` fila (listado cuando las filas rápidas están habilitadas) o establecer `fastMode: true`. El propio Claude Code `/fast` toggle no es Traducido a petición: el `speed` El campo que envía no sobrevive a la traducción. El proxy envía la solicitud rápida de Anthropic y registra la `usage.speed`; sólo El uso rápido confirmado obtiene la estimación de costo equivalente a 2x API. Un rechazo reconocido y específico en la ruta de solicitud del adaptador principal obtiene un reenvío de velocidad estándar presupuestado, y un nuevo giro puede incurrir en que se negó viaje de ida y vuelta de nuevo. Las cuentas de suscripción Pro/Max necesitan créditos de uso; Las cuentas de equipo/empresa necesitan habilitación de organización, y las claves API necesitan aprovisionamiento acceso a la investigación-previsión. Véase
 [Anthropic Configuración rápida](/es/reference/configuration/providers/#anthropic-fast-anthropic-speed)
-para el modelo exacto y alcance de recuperación.
+para el modelo exacto y alcance de recuperación. Los proveedores de clave API renombrados en `https://api.anthropic.com` (incluida la ruta base `/v1`) usan el mismo interruptor y lista de modelos Fast que `anthropic-apikey`.
 
 <a id="tier-defaults-for-cli-and-external-launchers"></a>
 

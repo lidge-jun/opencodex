@@ -7,7 +7,9 @@ import {
 } from "./jev-session-pin-config";
 import { isCodexReasoningEffort, isDeclaredReasoningEffort } from "../reasoning-effort";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../codex/catalog/native-models";
-import type { OcxComboCapabilityPolicy, OcxComboConfig, OcxComboCooldownWaitPolicy, OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboJevEffortMode, OcxComboOnUnservable, OcxComboReasoningEffortMode, OcxComboStrategy, OcxComboTarget, OcxProviderConfig } from "../types";
+import { isComboSpeedTiers } from "../types/combo-speed-tier";
+import type { OcxComboCapabilityPolicy, OcxComboConfig, OcxComboContextWindowPolicy, OcxComboCooldownWaitPolicy, OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboJevEffortMode, OcxComboOnUnservable, OcxComboReasoningEffortMode, OcxComboSpeedTier, OcxComboStrategy, OcxComboTarget, OcxProviderConfig } from "../types";
+import { normalizeComboContextWindowPolicy } from "./capability-policy";
 import { COMBO_NAMESPACE, isValidComboId, resolveComboId, targetKey } from "./identifiers";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
@@ -19,6 +21,7 @@ import {
 export const COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS = 0;
 export const COMBO_DEFAULT_COOLDOWN_REPROBE_INTERVAL_MS = 300_000;
 export const JEV_MAX_CANDIDATE_FIELD_CHARS = 512;
+export { isComboSpeedTiers } from "../types/combo-speed-tier";
 export {
   JEV_DECISION_TIMEOUT_DEFAULT_MS,
   JEV_DECISION_TIMEOUT_MAX_MS,
@@ -50,6 +53,7 @@ export interface NormalizedComboTarget {
   /** Pay-per-use target; requires key consent or loopback-only operator consent. */
   metered: boolean;
   reasoningEfforts?: OcxComboDefaultEffort[];
+  speedTiers?: OcxComboSpeedTier[];
   /** Optional JEV decision description. */
   modelProfile?: string;
 }
@@ -82,6 +86,8 @@ export interface NormalizedComboConfig {
   jevEffortMode: OcxComboJevEffortMode;
   /** Catalog derivation and per-request member filtering; absent means `intersection`, the legacy rule. */
   capabilityPolicy?: Extract<OcxComboCapabilityPolicy, "union">;
+  /** `union` only: catalog context-window aggregation; absent means `min`. */
+  contextWindowPolicy?: Extract<OcxComboContextWindowPolicy, "max">;
   /** `union` only: what to do when no member can serve the request; absent means `degrade`. */
   onUnservable?: Extract<OcxComboOnUnservable, "reject">;
   /** Disable image input; `auto` preserves the intersection derived from all targets. */
@@ -319,6 +325,9 @@ export function comboConfigIssues(
   if (body.capabilityPolicy !== undefined && body.capabilityPolicy !== "intersection" && body.capabilityPolicy !== "union") {
     issues.push({ path: ["capabilityPolicy"], message: 'capabilityPolicy must be "intersection" or "union"' });
   }
+  if (body.contextWindowPolicy !== undefined && body.contextWindowPolicy !== "min" && body.contextWindowPolicy !== "max") {
+    issues.push({ path: ["contextWindowPolicy"], message: 'contextWindowPolicy must be "min" or "max"' });
+  }
   if (body.onUnservable !== undefined && body.onUnservable !== "degrade" && body.onUnservable !== "reject") {
     issues.push({ path: ["onUnservable"], message: 'onUnservable must be "degrade" or "reject"' });
   }
@@ -527,6 +536,12 @@ export function comboConfigIssues(
         }
       }
     }
+    if (target.speedTiers !== undefined && !isComboSpeedTiers(target.speedTiers)) {
+      issues.push({
+        path: ["targets", i, "speedTiers"],
+        message: `targets[${i}].speedTiers must be an array containing only unique fast or ultrafast values`,
+      });
+    }
     if (target.lastResort !== undefined && typeof target.lastResort !== "boolean") {
       issues.push({
         path: ["targets", i, "lastResort"],
@@ -608,6 +623,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
     jevEffortMode: raw.jevEffortMode === "client" ? "client" : "decide",
     // Sparse like `allowMeteredTargets`: the default shape stays exactly what it was before the policy existed.
     ...(raw.capabilityPolicy === "union" ? { capabilityPolicy: "union" as const } : {}),
+    ...(normalizeComboContextWindowPolicy(raw.contextWindowPolicy) ? { contextWindowPolicy: "max" as const } : {}),
     ...(raw.onUnservable === "reject" ? { onUnservable: "reject" as const } : {}),
     imageInput: raw.imageInput === "disabled" ? "disabled" : "auto",
     alias: alias || null,
@@ -628,6 +644,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
       ...(target.reasoningEfforts !== undefined
         ? { reasoningEfforts: [...target.reasoningEfforts] }
         : {}),
+      ...(target.speedTiers !== undefined ? { speedTiers: [...target.speedTiers] } : {}),
       ...(typeof target.modelProfile === "string" && target.modelProfile.trim()
         ? { modelProfile: target.modelProfile.trim() }
         : {}),

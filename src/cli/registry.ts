@@ -342,6 +342,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "  quota                 Show provider quota reports",
       "  resets                Show recently detected quota resets",
       "  presets               List GUI provider presets",
+      "  daybreak-models       List confirmed Daybreak Blue models for Codex login",
       "  account-mode <mode>   Set OpenAI Codex pool/direct mode",
       "",
       "Examples:",

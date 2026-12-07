@@ -52,6 +52,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   directGeminiWireRenames: "none",
   disabled: "none",
   codexAccountMode: "none",
+  codexDaybreakModel: "none", // This exact operator pin must be confirmed by the selected account.
   apiKey: "none",
   apiKeyTransport: "none",
   apiKeyPool: "none",

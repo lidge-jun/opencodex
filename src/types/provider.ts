@@ -1,6 +1,9 @@
 import type { UpstreamHttpVersion, ReasoningSummaryDelivery, CodexAccountMode, ThinkingDisplayPolicy } from "./wire";
 import type { AccountAutoPausePolicy, AccountPauseDetails } from "./account-auto-pause";
 import type { AnthropicAccountPoolConfig } from "./anthropic-account-pool";
+import type { OpenRouterProviderRouting } from "../providers/openrouter-routing-contract";
+
+export type { OpenRouterProviderRouting };
 
 /**
  * Per-provider proactive-refresh policy. The guardian only ever touches a provider whose EFFECTIVE
@@ -42,15 +45,6 @@ export interface ProviderApiKeySelection {
   cacheAffinityGeneration?: string;
 }
 
-export interface OpenRouterProviderRouting {
-  /** OpenRouter provider slugs to try first, in priority order. */
-  order?: string[];
-  /** Restrict routing to these OpenRouter provider slugs. */
-  only?: string[];
-  /** Whether OpenRouter may use providers outside `order`. Defaults to OpenRouter's policy. */
-  allowFallbacks?: boolean;
-}
-
 export interface VercelGatewayRouting {
   /** Vercel AI Gateway provider slugs to try first, in priority order. */
   order?: string[];
@@ -85,6 +79,8 @@ export interface ResponsesItemIdRepairConfig {
 export interface TransientRetryPolicy {
   /** Master switch for a qualifying policy (default true). */
   enabled?: boolean;
+  /** Longer waits for explicit pre-output capacity refusals on the canonical ChatGPT route. */
+  overloadBackoff?: "extended";
   /**
    * Total upstream sends allowed for one request, including the first (1..10, key-auth default 3).
    *
@@ -92,6 +88,8 @@ export interface TransientRetryPolicy {
    * share this single budget, so `3` means at most three real requests reach the provider.
    */
   attempts?: number;
+  /** Maximum time to hold empty Responses lifecycle frames while waiting for a replayable refusal. */
+  holdMaxMs?: number;
 }
 
 /**
@@ -260,6 +258,8 @@ export interface AttemptTierOutcome {
   callerFastSuppressedByConfig?: boolean;
   confirmation: "confirmed" | "assumed" | "downgraded" | "unknown";
   responseServiceTier?: string;
+  /** The Fast wire was serialized for the official Anthropic Messages endpoint. */
+  firstPartyAnthropicFast?: true;
   /** False retains the raw echo as evidence only, including during cost estimation. */
   responseTierAuthoritative?: boolean;
 }
@@ -641,6 +641,8 @@ export interface OcxProviderConfig {
    * failover engine; "direct" pins the caller's main Codex login and never touches pool state.
    */
   codexAccountMode?: CodexAccountMode;
+  /** Preferred concrete Daybreak Blue model on Codex login. Omit to select the newest eligible model. */
+  codexDaybreakModel?: string;
   apiKey?: string;
   /**
    * Key-auth header style for Anthropic-compatible providers.

@@ -7,6 +7,7 @@ import { workflowBudgetConfigError } from "./schema/workflow-budget";
 import { routedCatalogDefaultsConfigError } from "./schema/routed-catalog-defaults";
 import { desktopCompatibilityConfigError } from "./schema/desktop-compatibility";
 import { blockedModelRedirectsError } from "./schema/blocked-model-redirects";
+import { deniedModelsError } from "./schema/denied-models";
 import { mainAccountHardLockFallbackError } from "./schema/main-account-hard-lock-fallback";
 import { fallbackPolicyError } from "./schema/fallback-policy";
 import { subscriptionReserveConfigError } from "./schema/subscription-reserve";
@@ -14,6 +15,7 @@ import { anthropicSidecarConfigError } from "./schema/anthropic-account-pool";
 import { agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues } from "./schema/agy-acp-references";
 import {
   modelPinnedEffortsConfigError,
+  isCanonicalCodexLoginConfig,
   pinnedReasoningEffortConfigError,
   autoReviewOverrideConfigError,
   autoReviewModelOverridesConfigError,
@@ -33,7 +35,7 @@ import { redactSecretString } from "../lib/redact";
 import { isValidProviderName } from "./provider-name";
 import { MODEL_ALIAS_PATTERN } from "../providers/default-aliases";
 import { aliasTemplateError } from "../providers/alias-template";
-import { MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
+import { isConcreteCodexDaybreakModelId, MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, registryModelServiceTierCapabilityApplies } from "../providers/registry";
 import { providerFastSwitchOff } from "../providers/fast-opt-in";
 import { isCodexReasoningEffort } from "../reasoning-effort";
@@ -70,6 +72,7 @@ import {
   isValidCreditPriceUsd,
 } from "./schema/leaf-validators";
 import { hasWarnedInheritedFastWireConflict, markWarnedInheritedFastWireConflict } from "./warn-memo";
+import { multiAgentModeByModelProblem } from "./multi-agent-surface";
 
 export function hardenExistingSecret(path: string): void {
   if (existsSync(path) && !isPassiveRead()) {
@@ -83,7 +86,7 @@ export function hardenExistingSecret(path: string): void {
   }
 }
 /** Load only: discard invalid optional pins without rewriting the file or losing providers. */
-export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
+export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const root = parsed as Record<string, unknown>;
   let degraded = false;
@@ -111,9 +114,18 @@ export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: st
   };
   sanitizeMap(root, "modelPinnedEfforts");
   if (root.providers && typeof root.providers === "object" && !Array.isArray(root.providers)) {
-    for (const value of Object.values(root.providers)) {
+    for (const [name, value] of Object.entries(root.providers)) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const provider = value as Record<string, unknown>;
+      if (Object.hasOwn(provider, "codexDaybreakModel")) {
+        if (!isCanonicalCodexLoginConfig(name, provider)) {
+          delete provider.codexDaybreakModel;
+          warn("Ignoring codexDaybreakModel outside the canonical Codex login provider in config.json");
+        } else if (!isConcreteCodexDaybreakModelId(provider.codexDaybreakModel)) {
+          delete provider.codexDaybreakModel;
+          warn("Invalid codexDaybreakModel in config.json. Daybreak will use Automatic until a valid model ID is set.");
+        }
+      }
       if (pinnedReasoningEffortConfigError(provider.pinnedReasoningEffort)) {
         delete provider.pinnedReasoningEffort;
         degraded = true;
@@ -162,6 +174,7 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   if (compactionRecoveryConfigError(rawParsed)) console.warn("⚠️  invalid compactionRecovery disabled; the original compaction failure is preserved");
   if (desktopCompatibilityConfigError(rawParsed)) console.warn("Invalid desktopCompatibility startup preference ignored; no desktop compatibility service will start automatically.");
   if (blockedModelRedirectsError(rawParsed)) console.warn("⚠️  invalid blockedModelRedirects ignored; provider routing remains available");
+  if (deniedModelsError(rawParsed)) console.warn("⚠️  invalid deniedModels ignored; routing is unrestricted by the denylist");
   if (mainAccountHardLockFallbackError(rawParsed)) console.warn("⚠️  invalid codexMainAccountHardLockFallback ignored; the main-account hard lock still refuses while blocked");
   if (fallbackPolicyError(rawParsed)) console.warn("⚠️  invalid fallback leaves ignored; those scopes keep today's fallback behavior");
   if (subscriptionReserveConfigError(rawParsed)) console.warn("⚠️  invalid subscriptionReserve disabled; Claude subscription routing remains available");
@@ -916,6 +929,16 @@ export function malformedPlaintextV2AgentMessagesWarning(value: unknown): string
 
 export function warnDegradedPlaintextV2AgentMessages(value: unknown): void {
   const warning = malformedPlaintextV2AgentMessagesWarning(value);
+  if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
+}
+
+export function malformedMultiAgentModeByModelWarning(value: unknown): string | null {
+  const problem = multiAgentModeByModelProblem(rawConfigRecord(value)?.multiAgentModeByModel);
+  return problem ? `multiAgentModeByModel partly ignored: ${problem}` : null;
+}
+
+export function warnDegradedMultiAgentModeByModel(value: unknown): void {
+  const warning = malformedMultiAgentModeByModelWarning(value);
   if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
 }
 

@@ -26,9 +26,9 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | Chapter | Declared capabilities |
 |---|---|
 | [lifecycle](01_surface_lifecycle.md) | 14 |
-| [providers-models](01_surface_providers-models.md) | 54 |
+| [providers-models](01_surface_providers-models.md) | 55 |
 | [accounts](01_surface_accounts.md) | 45 |
-| [agents-routing](01_surface_agents-routing.md) | 72 |
+| [agents-routing](01_surface_agents-routing.md) | 73 |
 | [integrations](01_surface_integrations.md) | 45 |
 | [observe-system](01_surface_observe-system.md) | 105 |
 | [access-remote](01_surface_access-remote.md) | 55 |
@@ -418,6 +418,10 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx provider quota`
 
 [Read-oriented task](01_surface_providers-models.md#ocx-provider-quota)
+
+### `ocx provider daybreak-models`
+
+[Read-oriented task](01_surface_providers-models.md#ocx-provider-daybreak-models)
 
 ### `ocx provider presets`
 
@@ -866,6 +870,10 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx v2 mode`
 
 [State-changing task](01_surface_agents-routing.md#ocx-v2-mode)
+
+### `ocx v2 model-mode`
+
+[State-changing task](01_surface_agents-routing.md#ocx-v2-model-mode)
 
 ### `ocx v2 keep-native-v1`
 
@@ -1693,6 +1701,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 411
-- of those, state-changing: 257
+- declared capabilities: 413
+- of those, state-changing: 258
 - head-resolved invocations: 2

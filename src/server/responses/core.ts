@@ -118,8 +118,9 @@ export { adapterNeedsForcedContinuation } from "./core-replay";
 export {
   sidecarOutcomeRecorder, codexLogAccountId, usesCodexForwardPoolAuth, preAuthUpstreamHostCircuitKey,
   upstreamHostCircuitOpenResponse, shouldRetryCodexPoolAccountQuota, shouldRetryCodexScopedQuotaOnAlternate,
-  shouldRetryCodexPoolAccountTransient, codexAccountGatedCanonicalWireModel, codexForwardTerminalOutcomeRecorder,
+  shouldRetryCodexPoolAccountTransient, codexForwardTerminalOutcomeRecorder,
 } from "./core-codex-account";
+export { isCodexDaybreakAlias } from "./codex-daybreak-wire";
 export { shouldAttemptOpaqueBlobRecovery } from "./core-opaque-recovery";
 export { readDisplaySafeErrorText, decodeRequestErrorResponse, comboUnavailableResponse, clientCancelledResponse } from "./core-errors";
 export type { ConsumedComboFailure, HandleResponsesOptions } from "./core-options";

@@ -480,7 +480,7 @@ records identify usage; provider quota percentages remain separate upstream obse
 
 For app and device attribution, `GET /api/usage` accepts both `client` and `device` together.
 `client` is `all`, `codex`, `claude_code`, `claude_desktop`, `grok`, `opencode`, `aside`,
-`other`, or `unknown`. `device` is `all`, `no-key`, `key`, or `unconfigured`; `key` requires exactly one
+`hermes`, `openviking-vlm`, `openviking-planner`, `vikingbot`, `other`, or `unknown`. `device` is `all`, `no-key`, `key`, or `unconfigured`; `key` requires exactly one
 case-sensitive `apiKeyId`. These filters require `surface=all` or an omitted surface and cannot
 be combined with the JEV or failure projections. Invalid or repeated source options return 400.
 The response echoes the applied `sourceFilter` and `legacyUnclassifiedRequests` so consumers can
@@ -496,7 +496,7 @@ parameters and provides counts for a captured 30-day window, the filter echo and
 status. App counts respect the chosen device; device counts respect the chosen app. Individual key
 counts are limited to configured keys. Its `legacyUnclassifiedRequests` is the unclassified subset
 of the Codex option for the chosen device, regardless of the selected app. This endpoint and
-`unconfigured` reports use `no-store`.
+usage reports use `no-store`.
 Configured IDs that cannot be selected exactly, such as IDs with surrounding whitespace, remain in
 the configured snapshot but are omitted from individual device choices and counted in
 `unavailableConfiguredKeys`; they are never silently trimmed or classified as unconfigured.
@@ -504,9 +504,13 @@ If a dashboard session expires during an authorized facets or `unconfigured` sca
 returns 401 instead of the 403 used for a credential that lacks the required dashboard scope.
 For bounded resource use they refuse snapshots with more than 1,024 configured keys, an ID over
 256 characters, or more than 65,536 total ID characters rather than silently truncating them.
+Readers can advertise support for Hermes Agent and OpenViking in the app breakdown with
+`Accept: application/json; ocx-apps=hermes|openviking-vlm|openviking-planner|vikingbot`. Usage reports omit the optional `apps` field
+when any reported app is outside the reader's advertised roster and the original roster.
+
 Client labels are best-effort classifications of inbound headers, not authentication, and raw
 headers are not stored as client attribution. The current classifier recognizes documented Codex,
-Claude and OpenCode signatures; it does not yet identify Grok, Aside or other Chat API apps
+Claude, OpenCode and Hermes Agent signatures and the listed OpenViking originators; it does not yet identify Grok, Aside or other Chat API apps
 automatically, so their unrecognized requests remain `unknown`. The `/v1/usage` data-key endpoint accepts `client`
 and echoes its authenticated-key scope without exposing the key ID. A Remote Link management relay
 accepts new source filters only for its authenticated link key; source-filtered snapshot bounds
@@ -857,7 +861,8 @@ already read.
 | --- | --- | --- |
 | `GET /api/providers` | List redacted provider configuration and discovery state | — |
 | `POST /api/providers` | Add or replace one validated provider and optionally make it default | 400 invalid/dangerous destination or config; 409 namespace collision |
-| `PATCH /api/providers?name=...` | Update allowed provider fields (including a merged `headers` block), enabled/default state, or OpenAI account mode | 400 invalid field or transition; 404 unknown provider |
+| `PATCH /api/providers?name=...` | Update allowed provider fields (including a merged `headers` block and merged `modelOpenRouterRouting` entries), enabled/default state, or OpenAI account mode | 400 invalid field or transition; 404 unknown provider |
+| `GET /api/providers/openrouter-endpoints?name=...&model=...` | List the OpenRouter endpoints that serve one model (tag, provider, quantization, input/cache-read/output USD per million tokens, context, uptime) for a canonical OpenRouter provider. Read-only; sends no credential | 400 `not_openrouter` or `invalid_model`; 404 unknown provider or `model_not_found`; 502/504 upstream failure |
 | `DELETE /api/providers?name=...` | Delete a provider, reassigning the default when possible | 404 unknown provider; 409 `last_provider`; 409 `provider_has_dependent_combos` |
 | `POST /api/providers/test?name=...` | Perform a bounded live provider connectivity/model-discovery probe | 404 unknown provider; failures are normally returned as `ok: false` evidence |
 | `POST /api/providers/probe-capabilities` | Probe whether one model accepts an image input and which reasoning efforts it accepts, optionally writing the conclusive results back as labeled declarations (see [Capability probe](#capability-probe)) | 400 invalid request; 404 unknown provider; 409 probe already running for that provider |
@@ -874,6 +879,16 @@ accepts only a boolean or `null` to clear this setting; omission preserves it. A
 also preserves an omitted setting, including the latest stored `false`; an explicit submitted
 boolean wins. See [Context windows on custom providers](/reference/configuration/providers/#context-windows-on-custom-providers)
 for its default-off, custom-provider-only behavior.
+
+Provider PATCH also accepts `openRouterRouting` (an object, or `null` to clear it) and
+`modelOpenRouterRouting`, which merges per model: an entry replaces that model's rule, a `null`
+entry removes it, and `null` for the whole map removes every model rule. The merged row must still be
+a canonical OpenRouter provider on `openai-chat`, so a PATCH that adds routing to a row saved with
+`openai-responses` sends `"adapter": "openai-chat"` in the same body. Endpoint tags such as
+`sail-research/fp4` or `deepinfra/fp8/flex` select one endpoint of a provider;
+`GET /api/providers/openrouter-endpoints` lists them for one model with their per-million prices. See
+[OpenRouter provider routing](/reference/configuration/providers/#openrouter-provider-routing) for
+the preference shape.
 
 #### Capability probe
 

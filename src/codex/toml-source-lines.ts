@@ -4,6 +4,8 @@ export interface SourceLine {
   eol: "\r\n" | "\n" | "";
   /** False when this physical line began inside a multiline string or collection. */
   structural: boolean;
+  /** Present when this physical line contains a TOML comment outside a string. */
+  hasComment?: true;
 }
 
 
@@ -230,7 +232,10 @@ function markStructuralLines(lines: SourceLine[]): void {
         continue;
       }
 
-      if (line.text[index] === "#") break;
+      if (line.text[index] === "#") {
+        line.hasComment = true;
+        break;
+      }
       if (line.text.startsWith('"""', index)) {
         multiline = "basic";
         index += 3;

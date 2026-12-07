@@ -64,6 +64,10 @@ const PHYSICAL_DISPATCH = Symbol.for("opencodex.physical-dispatch");
 // must attribute a response to the credential that actually reached the wire.
 const PHYSICAL_SEND_OBSERVER = Symbol.for("opencodex.physical-send-observer");
 const PHYSICAL_SEND_GUARD = Symbol.for("opencodex.physical-send-guard");
+export type PhysicalHeaderGuard = ((headers: Headers) => void) & {
+  /** Recheck credential-bound authority with the final headers, after transport rewrites. */
+  finalCredentials?: (headers: Headers) => void;
+};
 export type AccountAutoPauseObserver = ((response: Response) => Promise<Response>) & {
   physical?: (sameDestination: boolean, headers: Headers, destination: string) => void;
 };
@@ -343,7 +347,7 @@ export interface ProviderFetchOptions {
   /** Captured selected-account observer, attached before the native WS send. */
   onCodexWsQuota?: CodexWsQuotaObserver;
   /** Synchronous admission at actual credential dispatch, after pacing/backoff. */
-  beforeDispatch?: (headers: Headers) => void;
+  beforeDispatch?: PhysicalHeaderGuard;
   /** One-shot receipt after final local HTTP admission, immediately before executor entry. */
   onPhysicalDispatch?: (body?: BodyInit | null) => void;
   /** Repeatable admission for native successor creates, after pacing and auth checks. */
@@ -449,6 +453,10 @@ export function providerFetch(
       const adapterReceipt = (init as Record<symbol, (() => void) | undefined> | undefined)?.[EXECUTOR_PHYSICAL_SEND_RECEIPT];
       let notified = false;
       const dispatchInit = { ...withUpstreamHttpVersion(input, init, provider), timeout: 0,
+        ...(options.beforeDispatch?.finalCredentials && physicalSendGuardInit((target, finalHeaders) => {
+          (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_GUARD]?.(target, finalHeaders);
+          options.beforeDispatch!.finalCredentials!(finalHeaders);
+        })),
         ...(options.onPhysicalDispatch || adapterReceipt || sharedReceipt ? { [PHYSICAL_DISPATCH]: (body: BodyInit | null | undefined) => {
           if (sharedReceipt) sharedReceipt(body);
           else if (!notified) {

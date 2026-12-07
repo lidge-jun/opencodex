@@ -1,4 +1,5 @@
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers";
+import { CODEX_FORWARD_BASE_URL } from "../providers/openai-forward-destination";
 import { assertWorkBuddyDestination } from "../providers/workbuddy";
 import { resolveDshAccountMessagesUrl } from "../providers/dsh-account-destination";
 import { M365_COPILOT_BASE_URL } from "../providers/m365-copilot-models";
@@ -34,6 +35,12 @@ const REASONING_SUMMARY_DELIVERY_SET = new Set<string>(REASONING_SUMMARY_DELIVER
 const THINKING_DISPLAY_SET = new Set<string>(THINKING_DISPLAY_VALUES);
 const DISPLAY_NAME_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const MAX_MODEL_DISPLAY_NAME_LENGTH = 128;
+
+/** Stored account settings belong to the built-in Codex login transport. */
+export function isCanonicalCodexLoginConfig(name: string, provider: { adapter?: unknown; authMode?: unknown; baseUrl?: unknown }): boolean {
+  return name === "openai" && provider.adapter === "openai-responses" && provider.authMode === "forward"
+    && typeof provider.baseUrl === "string" && provider.baseUrl.replace(/\/+$/, "") === CODEX_FORWARD_BASE_URL;
+}
 
 /** Operator pins share one strict boundary across config and management writes. */
 export function pinnedReasoningEffortConfigError(value: unknown, allowClear = false): string | null {

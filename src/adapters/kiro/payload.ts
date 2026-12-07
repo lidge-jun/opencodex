@@ -447,6 +447,10 @@ export function buildKiroPayload(
   const history = turns.map(toEntry);
   const currentEntry = toEntry(currentTurn);
   const currentUim = currentEntry.userInputMessage!;
+  // Cache the conversation prefix up to this turn. Kiro meters uncached input as a full prompt
+  // read, so omitting the point made every turn of a long conversation re-bill the whole
+  // context; the adapters already read back the resulting cacheRead/cacheWrite token counts.
+  currentUim.cachePoint = { type: "default" };
 
   if (systemPrefix) {
     const firstUser = history.find(e => e.userInputMessage)?.userInputMessage;

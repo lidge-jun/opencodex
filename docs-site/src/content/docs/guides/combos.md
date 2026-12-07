@@ -190,6 +190,31 @@ is operationally equivalent and label the picker row honestly. Removing the comb
 native routing and catalog identity on the next sync.
 :::
 
+## Fast and Ultrafast in Codex
+
+In the current dashboard, open **Models → Combos**, turn on **Set speeds per target**, and check
+**Fast** or **Ultrafast** on each target where you want to allow those speeds. Leave both unchecked
+for Standard. For example, you can allow Ultrafast on your subscription target and use Standard
+on an API fallback.
+
+Codex offers a speed when at least one target is allowed to use it and supports it. The Combo keeps
+its routing strategy and uses Standard when the selected target has no permission for the
+requested speed. A redirect to a different provider also uses Standard when target speeds are set.
+Ultrafast requires either an `ultrafast → ultrafast` mapping on the routed provider or a supported
+native Codex target with `ultraFastTier` enabled. The provider and account determine access.
+
+Turn off **Set speeds per target** to restore automatic behavior. In that mode Codex offers
+speeds shared by every target. The same rules apply to aliases and both capability policies.
+
+In config, the management API, and the CLI's `--targets-file` input, set `speedTiers` on a target
+to allow `"fast"`, `"ultrafast"`, or both. Once a target declares `speedTiers`, targets with an
+empty or omitted list use Standard. Omit the field from every target to restore automatic behavior.
+
+Leave OpenCodex's global Fast mode on **Auto** to use the speed selected in Codex. If Codex still
+shows the old menu, refresh the catalog and restart Codex. JEV Combos offer speed choices only
+in `jevEffortMode: "client"`.
+[Provider setup and catalog refresh](/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
+
 ## Choose a strategy
 
 ### Failover: ordered primary and backups
@@ -552,6 +577,7 @@ Combo's `decisionProvider`:
   receiving the structured option objects. When targeting Vercel AI Gateway (`ai-gateway.vercel.sh`),
   route options include both `value` and detailed `description` fields. Other self-hosted endpoints,
   including a custom `/decisions` path, keep the System One request format.
+- A self-hosted System One endpoint may receive a heuristic input-token estimate as `signals.estimated_tokens` when available; hosted TypeSafe and Decisions endpoints do not receive it.
 - OpenCodex offers 2–26 options to a System One-compatible row (`SELF_HOSTED_MIN_OPTIONS = 2`, `SELF_HOSTED_MAX_OPTIONS = 26`).
   Each target contributes one option per offered reasoning effort; use per-target `reasoningEfforts` to trim them.
   Fewer than 2 or more than 26 options fail open without a request. For Vercel AI Gateway, whose
@@ -1072,8 +1098,7 @@ and have the combo pick per request instead:
   longer hides image input. Union catalogs omit video because dispatch cannot verify that the selected wire preserves it. With `reasoningEffortMode: "adaptive"` the effort ladder is the union of
   the non-empty target ladders, ordered by rank; `"strict"` keeps the intersection, because strict
   promises every target serves the advertised rung as is. `"intersection"` publishes the smallest
-  target `contextWindow`, and `"union"` also publishes the smallest. Both policies use the minimum input and
-  auto-compaction limits, bounded by the published window and input limit where applicable. Both
+  target `contextWindow`; `"union"` defaults to the smallest as well. With `contextWindowPolicy: "max"` and `"union"`, it publishes the largest target window and derives input and auto-compaction limits from targets sharing that window. Otherwise both policies use the minimum input and auto-compaction limits, bounded by the published window and input limit where applicable. Both
   policies publish the smallest `maxOutputTokens` when every target declares one and omit it otherwise. `imageInput: "disabled"` still
   removes image.
 - **Images.** For an image-bearing request each target is native (accepts images), degraded
@@ -1258,7 +1283,8 @@ Combos are stored in the top-level `combos` object, keyed by combo id:
 | `defaultEffortMode` | No | `"fallback"` | `"fallback"` preserves explicit caller effort. `"force"` overrides valid caller effort, requires a valid non-null default, and can increase cost and latency. |
 | `reasoningEffortMode` | No | `"strict"` | `"strict"` intersects every known target ladder, so one target advertising no effort control empties the combo's picker. `"adaptive"` publishes the intersection of non-empty ladders under `"intersection"` and their union under `"union"`. At dispatch, explicit empty or adaptive unknown ladders remove unsupported effort/thinking controls while preserving supported non-effort reasoning fields such as `reasoning.summary`; known non-empty targets keep existing effort resolution. |
 | `jevEffortMode` | No | `"decide"` | JEV combos only. `"decide"` applies the decision effort and lets it override the caller. `"client"` keeps the decision target choice but leaves effort to the caller and the target ladder, so a provider that swaps its upstream model id per tier is not re-tiered by JEV. `defaultEffortMode: "force"` still overrides caller effort in client mode. Cache reuse still needs a stable caller effort, target and prompt prefix, and depends on the provider and account. |
-| `capabilityPolicy` | No | `"intersection"` | `"intersection"` advertises shared capabilities and the smallest context window. `"union"` advertises combined capabilities and the smallest context window, and filters targets by request compatibility. Both publish the smallest declared max output only if every target declares one. See [Union capabilities](#union-capabilities-capabilitypolicy). |
+| `capabilityPolicy` | No | `"intersection"` | `"intersection"` advertises shared capabilities and the smallest context window. `"union"` advertises combined capabilities and defaults to the smallest context window, and filters targets by request compatibility. Both publish the smallest declared max output only if every target declares one. See [Union capabilities](#union-capabilities-capabilitypolicy). |
+| `contextWindowPolicy` | No | `"min"` | With `capabilityPolicy: "union"`, `"max"` advertises the largest target window and derives input and auto-compaction limits from targets sharing it; `"min"` keeps the minimum. |
 | `onUnservable` | No | `"degrade"` | `"union"` combos only. When no target's window can hold the input, `"degrade"` sends to the largest window with a warning; when no enabled target can take the image, it dispatches and omits the images with a warning. `"reject"` answers HTTP 400 in both cases. |
 | `imageInput` | No | `"auto"` | `"auto"` or `"disabled"`. `"auto"` publishes image support when every target supports it under `"intersection"`, and when any target supports it under `"union"`. `"disabled"` drops image support and rejects image requests before dispatch. |
 | `alias` | No | none | Optional trimmed public model id; use the alias rules above. An empty value is stored as no alias. |

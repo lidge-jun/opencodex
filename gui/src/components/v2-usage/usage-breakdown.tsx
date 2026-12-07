@@ -226,7 +226,7 @@ const LEGACY_WIRE_NAMES: Record<NonNullable<UsageApp["legacyWire"]>, string> = {
 
 export function UsageAppsTable({ apps, locale, t }: { apps?: UsageApp[]; locale: Locale; t: TFn }) {
   const names: Record<UsageApp["client"], string> = {
-    codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", aside: "Aside",
+    codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot",
     antigravity: "Antigravity", agy: "Antigravity CLI (agy)",
     other: t("usageV2.other"), unknown: t("usageV2.unknown"), unclassified: t("usageV2.unclassified"),
   };

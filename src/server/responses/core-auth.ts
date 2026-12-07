@@ -6,6 +6,7 @@ import type { CodexAuthContext } from "../../codex/auth-context";
 import type { RouteResult } from "../../router";
 import { routeConcreteModel } from "../../router";
 import type { HandleResponsesOptions } from "./core-options";
+import { isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import {
   hasForwardableCodexBearer,
   validateForwardAdmissionCredential,
@@ -311,6 +312,8 @@ export async function resolveResponsesCodexAuth(
         codexAuthPolicy: options.codexAuthPolicy,
         accountId: route.codexAccountId,
         modelId: route.modelId,
+        ...(isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(route.modelId)
+          ? { daybreakSelection: { model: route.provider.codexDaybreakModel } } : {}),
         substituteMainCredentialForDirect: substituteMainCredential,
         requestScopedMainCredential,
         beginCodexAccountSelection: codexAccountSelectionForTurn(options.turnAdmissionLease),

@@ -1,6 +1,6 @@
 # Proxy-Owned Error Detail
 
-Request-log rows carry only error facts this proxy owns. `projectErrorDetail` in
+For Messages requests to the canonical OpenRouter endpoint, the adapter classifies a 404 stating that no endpoints exist for a configured or cached `:free` model as a retryable 529; other 404s retain their status and upstream text stays private. Request-log rows carry only error facts this proxy owns. `projectErrorDetail` in
 `src/usage/error-detail.ts` runs on the final row in `addFinalRequestLog` before any writer (an
 injected one included) and again first in `addRequestLog`, so the live ring, `/api/logs` and the
 `usage.jsonl` projection read one projected entry; `normalizeUsageEntry` applies `errorDetailFor` to every
@@ -125,11 +125,11 @@ A recorded response service tier is a member of `RESPONSE_SERVICE_TIERS` in
 `ultrafast`, case-folded); any other value is omitted. `boundedServiceTier` applies at capture (the
 Responses payload in `src/server/request-log.ts`, both FastWire observers in `src/providers/fastwire.ts`), in
 the live projection for the row and every nested `tierOutcome`, and in `normalizeUsageEntry`. Fast
-confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast
-without being recorded.
+confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded.
 
-An upstream-reported model is kept only when it equals a model id this proxy already knows, because no
-identifier grammar can tell a prefixless credential from a model name. `knownModelIdentity` in
+For a canonical Daybreak alias that explicitly requests the Blue program, `daybreakProgramOutcome` records a separate verdict from the response’s `access_programs.cyber`. Missing evidence stays `unconfirmed`; an explicit Blue or standard value gives `confirmed_blue` or `reported_standard`. Contradictory observations give `conflicting`. The log and persisted usage carry only these four values. Each policy fallback candidate starts with a fresh verdict. A locally skipped candidate leaves the retained response’s verdict intact. Program observation does not change HTTP completion or cause replay. Covered by `tests/usage/request-log-identity-bounds.test.ts` and `tests/routing/routing-policy-fallback.test.ts`.
+
+An upstream-reported model is kept only when it equals a model id this proxy already knows, because no identifier grammar can tell a prefixless credential from a model name. `knownModelIdentity` in
 `src/lib/model-identity.ts` applies `boundedModelIdentity` (`[A-Za-z0-9._:/@-]`, at most 128 characters,
 unchanged by the secret redactor) and then requires an exact match with one of: the ids the route names
 (`routeKnownModels` in `src/usage/log.ts`: the routed model and its unprefixed form, the wire model, the

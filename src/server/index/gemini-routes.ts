@@ -7,6 +7,7 @@
  * `x-opencodex-api-key` and the query key dropped; the key is never logged or forwarded.
  */
 import { ADVISOR_INTERNAL_CAPABILITY_HEADER } from "../../lib/local-internal-call-capability";
+import { matchingDeniedModel, ModelDeniedError, projectModelDeniedLog } from "../../lib/denied-models";
 import { clientFacingModelLabel, clientFacingModelText } from "../../lib/error-destination";
 import { usageClientLogContext } from "../../usage/client";
 import { admissionFields, isAllowedRequestOrigin, resolveApiAuth, resolveResponsesApiAuth, withCors } from "../auth-cors";
@@ -124,7 +125,12 @@ async function handleGeminiRoute(route: GeminiNativeRoute, original: Request, ur
       const modelLabel = clientFacingModelLabel(route.model);
       logCtx.requestedModel = clientFacingModelText(modelLabel);
       let result: Response;
-      if (!routeAllowedByScope(advisorAdmissionPolicy.modelScope, native.route)) {
+      const wireDestination = { providerName: native.route.providerName, modelId: native.wireModel };
+      const denied = matchingDeniedModel(config.deniedModels, wireDestination);
+      if (denied !== undefined) {
+        projectModelDeniedLog(new ModelDeniedError(clientFacingModelText(modelLabel), wireDestination, denied), logCtx);
+        result = geminiError(403, nativeInnerErrorMessage(403));
+      } else if (!routeAllowedByScope(advisorAdmissionPolicy.modelScope, native.route)) {
         projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(modelLabel, native.route), logCtx);
         result = geminiError(403, nativeInnerErrorMessage(403));
       } else {

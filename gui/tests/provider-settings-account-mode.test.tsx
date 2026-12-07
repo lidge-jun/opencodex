@@ -7,10 +7,20 @@ import type { ProviderUpdatePatch } from "../src/components/provider-workspace/t
 import { LanguageProvider } from "../src/i18n/provider";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { acceptActionDialog, actionDialogOpen, dismissActionDialog } from "./helpers/action-dialog";
-import { chooseOption, selectValue } from "./helpers/custom-select";
+import { chooseOption, selectOptions, selectValue } from "./helpers/custom-select";
+
+function mockDaybreakRoster(reply: (signal?: AbortSignal | null) => Response | Promise<Response>) {
+  const requests: string[] = [];
+  globalThis.fetch = (async (url, options) => {
+    requests.push(String(url));
+    if (!String(url).endsWith("/api/providers/daybreak-models")) return Response.json({});
+    return reply(options?.signal);
+  }) as typeof fetch;
+  return requests;
+}
 
 const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT",
-  "confirm", "alert", "prompt"] as const;
+  "confirm", "alert", "prompt", "fetch"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
 let testWindow: Window;
 /** Platform dialogs reached, which must stay empty: the app's webview draws none of them. */
@@ -118,20 +128,151 @@ async function chooseMode(select: HTMLButtonElement, value: string, answer: "acc
   });
 }
 
+test("opting into extended overload waits preserves the configured number of sends", async () => {
+  const { root, container, patches } = await mountSettings({ ...openAiItem("pool"), transientRetryOn5xx: { attempts: 3 } });
+  const wait = container.querySelector<HTMLButtonElement>('[aria-label="Wait between retries on overload"]')!;
+  expect(selectValue(wait)).toBe("standard");
+  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(wait, "extended");
+  const save = container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!;
+  await act(async () => { save.click(); });
+  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 3, overloadBackoff: "extended" } }]);
+  await act(async () => { root.unmount(); });
+});
+
 test("the ChatGPT settings picker saves the selected number of extra retries", async () => {
   const { root, container, patches } = await mountSettings(openAiItem("direct"));
-  const select = container.querySelector<HTMLButtonElement>('[aria-label="Same-model retries before output"]')!;
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Same-model retries on server errors"]')!;
+  const wait = () => container.querySelector<HTMLButtonElement>('[aria-label="Wait between retries on overload"]');
   expect(select.getAttribute("role")).toBe("combobox");
   expect(select.textContent).toContain("Default (main retries off)");
+  expect(wait()).toBeNull();
+  await chooseOption(select, "0");
+  expect(wait()).toBeNull();
   await chooseOption(select, "5");
+  expect(selectValue(wait()!)).toBe("standard");
+  await chooseOption(wait()!, "extended");
+  await chooseOption(select, "");
+  expect(wait()).toBeNull();
+  await chooseOption(select, "5");
+  expect(selectValue(wait()!)).toBe("standard");
+  const hold = container.querySelector<HTMLInputElement>('input[placeholder="10000"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(hold, "90000");
+    hold.dispatchEvent(new testWindow.Event("input", { bubbles: true }));
+  });
   const saveButton = container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!;
   await act(async () => {
     saveButton.click();
   });
-  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 6 } }]);
+  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 6, holdMaxMs: 90000 } }]);
   await act(async () => {
     root.unmount();
   });
+});
+
+test("Daybreak uses authenticated options even when the general model picker hides them", async () => {
+  const requests = mockDaybreakRoster(() => Response.json({ models: ["blue-eligible"] }));
+  const item = { ...openAiItem(), models: ["general-only"], supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect(selectValue(select)).toBe("");
+  expect((await selectOptions(select)).map(option => option.value)).toEqual(["", "blue-eligible"]);
+  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(select, "blue-eligible");
+  await act(async () => { container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
+  expect(patches).toEqual([{ codexDaybreakModel: "blue-eligible" }]);
+  expect(requests).toEqual(["/api/providers/daybreak-models"]);
+  await act(async () => { root.unmount(); });
+});
+
+test("a saved Daybreak pin stays visible when unavailable and can be cleared to automatic", async () => {
+  mockDaybreakRoster(() => Response.json({ models: [] }));
+  const item = { ...openAiItem("direct"), codexDaybreakModel: "previous-blue", supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect(selectValue(select)).toBe("previous-blue");
+  expect((await selectOptions(select)).at(-1)).toMatchObject({ label: "previous-blue (unavailable)", disabled: true });
+  expect(container.textContent).toContain("No models are confirmed for manual selection.");
+  expect(container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(select, "");
+  await act(async () => { container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
+  expect(patches).toEqual([{ codexDaybreakModel: null }]);
+  await act(async () => { root.unmount(); });
+});
+
+test.each([
+  ["503", () => new Response(null, { status: 503 })],
+  ["timeout", () => Promise.reject(new DOMException("Timed out", "TimeoutError"))],
+  ["malformed roster", () => Response.json({})],
+] as const)("a Daybreak %s keeps the saved pin and retries only on request", async (_label, firstResponse) => {
+  let recover = false;
+  const requests = mockDaybreakRoster(() => recover ? Response.json({ models: ["previous-blue"] }) : firstResponse());
+  const item = { ...openAiItem(), codexDaybreakModel: "previous-blue", supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches, rerender } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect(selectValue(select)).toBe("previous-blue");
+  const options = await selectOptions(select);
+  expect(options.map(option => option.value)).toEqual(["", "previous-blue"]);
+  expect(options[0]!.disabled).toBe(false);
+  expect(options[1]).toMatchObject({ label: "previous-blue", disabled: true });
+  expect(container.textContent).toContain("Could not check which models support Daybreak Blue.");
+  expect(container.textContent).not.toContain("No models are confirmed");
+  await rerender({ ...item });
+  expect(requests).toEqual(["/api/providers/daybreak-models"]);
+  recover = true;
+  const retry = select.closest(".pwi-settings-field")!.querySelector<HTMLButtonElement>(".btn")!;
+  await act(async () => { retry.click(); });
+  expect(requests).toEqual(["/api/providers/daybreak-models", "/api/providers/daybreak-models"]);
+  expect((await selectOptions(select)).at(-1)).toMatchObject({ value: "previous-blue", disabled: false });
+  expect(selectValue(select)).toBe("previous-blue");
+  expect(container.textContent).not.toContain("Could not check");
+  expect(patches).toEqual([]);
+  await act(async () => { root.unmount(); });
+});
+
+test("a new Daybreak selection that disappears before saving is not submitted", async () => {
+  let models = ["blue-eligible"];
+  mockDaybreakRoster(() => Response.json({ models }));
+  const item = { ...openAiItem("direct"), supportsCodexDaybreakModelSelection: true };
+  const { root, container, patches, rerender } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  await chooseOption(select, "blue-eligible");
+  models = [];
+  await rerender({ ...item, codexAccountMode: "pool" });
+  await act(async () => { container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
+  expect(patches).toEqual([]);
+  expect(container.textContent).toContain("blue-eligible (unavailable)");
+  await act(async () => { root.unmount(); });
+});
+
+test("the API-key provider and older dashboards without a Daybreak roster omit the control", async () => {
+  const requests = mockDaybreakRoster(() => Response.json({ models: ["unrelated"] }));
+  const { root, container, rerender } = await mountSettings(openAiItem());
+  const selector = '[aria-label="Daybreak Blue model"]';
+  expect(container.querySelector(selector)).toBeNull();
+  await rerender({ ...openAiItem(), name: "openai-apikey", authMode: "key", supportsCodexDaybreakModelSelection: true });
+  expect(container.querySelector(selector)).toBeNull();
+  await act(async () => { root.unmount(); });
+  expect(requests).toEqual([]);
+});
+
+test("switching account mode aborts an older Daybreak roster without accepting a late response", async () => {
+  let release!: (response: Response) => void;
+  const signals: (AbortSignal | null | undefined)[] = [];
+  mockDaybreakRoster(signal => {
+    signals.push(signal);
+    return signals.length === 1 ? new Promise<Response>(resolve => { release = resolve; }) : Response.json({ models: ["current"] });
+  });
+  const item = { ...openAiItem("direct"), supportsCodexDaybreakModelSelection: true };
+  const { root, container, rerender } = await mountSettings(item);
+  const select = container.querySelector<HTMLButtonElement>('[aria-label="Daybreak Blue model"]')!;
+  expect((await selectOptions(select)).map(o => o.value)).toEqual([""]);
+  await rerender({ ...item, codexAccountMode: "pool" });
+  expect(signals[0]?.aborted).toBe(true);
+  await act(async () => { release(Response.json({ models: ["late"] })); });
+  expect((await selectOptions(select)).map(o => o.value)).toEqual(["", "current"]);
+  await act(async () => { root.unmount(); });
 });
 
 test("a confirmed mode change sends the exact standalone codexAccountMode patch", async () => {

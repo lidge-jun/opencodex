@@ -1,4 +1,5 @@
 import { createPoolRetryHarness, POOL_RETRY_MODEL } from "../helpers/codex-pool-retry";
+import { daybreakBlueRow } from "../helpers/codex-daybreak-roster";
 import { waitForNativeMainStartupGate } from "../../src/codex/native-profile-startup";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -2398,8 +2399,8 @@ describe("server local API auth", () => {
       accountId => Response.json({ id: accountId, status: "completed", output: [] }),
       {
         modelRosterByAccount: {
-          "acct-pool-a": ["gpt-5.6-sol"],
-          "acct-pool-b": ["gpt-5.6-sol", model],
+          "acct-pool-a": [model, { slug: daybreakBlueRow.slug, available_access_programs: { cyber: ["standard"] } }],
+          "acct-pool-b": [model, daybreakBlueRow],
         },
       },
     );
@@ -2413,20 +2414,24 @@ describe("server local API auth", () => {
     }
   });
 
-  test("#2097: Daybreak keeps its entitlement identity but uses the stable wire model", async () => {
+  test.each([
+    ["daybreak_blue", "confirmed_blue"],
+    ["standard", "reported_standard"],
+  ])("#2097: Daybreak sends Blue and records the program returned by the upstream (%s)", async (program, outcome) => {
     const model = "gpt-daybreak-blue-latest";
     let upstreamBody: Record<string, unknown> | undefined;
     const harness = await startPoolRetryHarness(
       async (_accountId, request) => {
         upstreamBody = await request.json() as Record<string, unknown>;
         return Response.json(
-          { id: "canonical-wire-success", status: "completed", output: [], usage: { input_tokens: 1000, output_tokens: 100 } },
-          { headers: { "openai-model": "gpt-5.6-sol" } },
+          { id: "canonical-wire-success", object: "response", model: daybreakBlueRow.slug,
+            status: "completed", access_programs: { cyber: program }, output: [], usage: { input_tokens: 1000, output_tokens: 100 } },
+          { headers: { "openai-model": daybreakBlueRow.slug } },
         );
       },
       {
         secondAccount: false,
-        modelRosterByAccount: { "acct-pool-a": ["gpt-5.6-sol", model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
       },
     );
     try {
@@ -2435,13 +2440,18 @@ describe("server local API auth", () => {
         extraBody: { prompt_cache_retention: "24h" },
       });
       expect(response.status).toBe(200);
-      expect(upstreamBody?.model).toBe("gpt-5.6-sol");
+      expect(await response.json()).toMatchObject({ id: "canonical-wire-success", access_programs: { cyber: program } });
+      expect(upstreamBody).toMatchObject({ model: daybreakBlueRow.slug, access_programs: { cyber: "daybreak_blue" } });
       expect(upstreamBody).not.toHaveProperty("prompt_cache_retention");
       expect(harness.dispatches).toEqual(["acct-pool-a"]);
 
       const logs = logsFromApiBody(await fetch(new URL("/api/logs?tail=1", harness.server.url), { headers: managementHeaders() }).then(r => r.json()));
       expect(logs.at(-1)).toMatchObject({
+        requestedModel: model,
         model: "gpt-daybreak-blue-latest",
+        wireModel: daybreakBlueRow.slug,
+        servedModel: daybreakBlueRow.slug,
+        daybreakProgramOutcome: outcome,
         status: 200,
       });
       expect(logs.at(-1)?.resolvedModel).toBeUndefined();
@@ -2449,9 +2459,30 @@ describe("server local API auth", () => {
     } finally {
       await stopPoolRetryHarness(harness);
     }
-  });
+  }, { timeout: SERVER_BUDGET_MS });
 
-  test("#2097: Daybreak compact uses the stable wire model without retention", async () => {
+  test("a Daybreak pin selects the account advertising that exact model for Blue", async () => {
+    const model = "gpt-daybreak-blue-latest";
+    const pinned = { ...daybreakBlueRow, slug: "gpt-6.2-sol" };
+    const harness = await startPoolRetryHarness(async (accountId, request) => {
+      expect(await request.json()).toMatchObject({ model: pinned.slug, access_programs: { cyber: "daybreak_blue" } });
+      return Response.json({ id: accountId, object: "response", status: "completed", output: [] });
+    }, {
+      codexDaybreakModel: pinned.slug,
+      modelRosterByAccount: {
+        "acct-pool-a": [model, daybreakBlueRow, { slug: pinned.slug, available_access_programs: { cyber: ["standard"] } }],
+        "acct-pool-b": [model, pinned],
+      },
+    });
+    try {
+      const response = await harness.request({ model });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toHaveProperty("id", "acct-pool-b");
+      expect(harness.dispatches).toEqual(["acct-pool-b"]);
+    } finally { await stopPoolRetryHarness(harness); }
+  }, { timeout: SERVER_BUDGET_MS });
+
+  test("#2097: Daybreak compact sends the credential's confirmed model and program without retention", async () => {
     const model = "gpt-daybreak-blue-latest";
     let upstreamBody: Record<string, unknown> | undefined;
     let upstreamUrl = "";
@@ -2474,7 +2505,7 @@ describe("server local API auth", () => {
       },
       {
         secondAccount: false,
-        modelRosterByAccount: { "acct-pool-a": ["gpt-5.6-sol", model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
       },
     );
     try {
@@ -2488,7 +2519,7 @@ describe("server local API auth", () => {
         output: [{ type: "compaction", encrypted_content: "gAAAAAB-test-opaque" }],
       });
       expect(upstreamUrl).toEndWith("/responses");
-      expect(upstreamBody?.model).toBe("gpt-5.6-sol");
+      expect(upstreamBody).toMatchObject({ model: daybreakBlueRow.slug, access_programs: { cyber: "daybreak_blue" } });
       expect(upstreamBody?.stream).toBe(true);
       expect(upstreamBody).not.toHaveProperty("prompt_cache_retention");
       expect(harness.dispatches).toEqual(["acct-pool-a"]);
@@ -2510,7 +2541,7 @@ describe("server local API auth", () => {
         : Response.json({ id: "same-account-success", status: "completed", output: [] }),
       {
         secondAccount: false,
-        modelRosterByAccount: { "acct-pool-a": ["gpt-5.6-sol", model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
       },
     );
     try {
@@ -2534,7 +2565,7 @@ describe("server local API auth", () => {
         accountMode: "direct",
         activeAccountId: "pool-b",
         accountNamespaces: { side: "pool-a" },
-        modelRosterByAccount: { "acct-pool-a": ["gpt-5.6-sol", model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
       },
     );
     try {
@@ -2555,7 +2586,7 @@ describe("server local API auth", () => {
       () => rejectionResponse(body),
       {
         secondAccount: false,
-        modelRosterByAccount: { "acct-pool-a": ["gpt-5.6-sol", model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
       },
     );
     try {
@@ -2578,7 +2609,7 @@ describe("server local API auth", () => {
         : rejectionResponse(body),
       {
         secondAccount: false,
-        modelRosterByAccount: { "acct-pool-a": ["gpt-5.6-sol", model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
         transientRetryAttempts: 5,
       },
     );
@@ -2638,7 +2669,7 @@ describe("server local API auth", () => {
       // credential problem: 400 invalid_request_error, not the 401 invalid_api_key this used to
       // report. What the case actually pins is the empty dispatch list below.
       expect(response.status).toBe(400);
-      expect(await response.text()).toContain("No eligible Codex account supports this model");
+      expect(await response.text()).toContain("None of the checked Codex account model lists include this model.");
       expect(harness.dispatches).toEqual([]);
     } finally {
       await stopPoolRetryHarness(harness);
@@ -3097,8 +3128,8 @@ describe("server local API auth", () => {
       }, {
         secondAccount: false,
         modelRosterByAccount: {
-          "acct-pool-a": [model],
-          "acct-caller-main": [model],
+          "acct-pool-a": [model, daybreakBlueRow],
+          "acct-caller-main": [model, daybreakBlueRow],
         },
       });
       try {
@@ -3166,8 +3197,8 @@ describe("server local API auth", () => {
       }, {
         secondAccount: false,
         modelRosterByAccount: {
-          "acct-pool-a": [model],
-          "acct-caller-main": [model],
+          "acct-pool-a": [model, daybreakBlueRow],
+          "acct-caller-main": [model, daybreakBlueRow],
         },
       });
       try {

@@ -1,9 +1,10 @@
 import { redactSecretString } from "../lib/redact";
+export const OPENVIKING_USAGE_CLIENTS = ["openviking-vlm", "openviking-planner", "vikingbot"] as const;
 
 /** A bounded, observational client label. Header values themselves are never returned. */
 export const USAGE_CLIENTS = [
   "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop",
-  "grok", "opencode", "aside", "antigravity", "agy", "other", "unknown",
+  "grok", "opencode", "hermes", "aside", "antigravity", "agy", ...OPENVIKING_USAGE_CLIENTS, "other", "unknown",
 ] as const;
 
 export type UsageClient = (typeof USAGE_CLIENTS)[number];
@@ -31,12 +32,15 @@ export function classifyUsageClient(headers: Headers): UsageClient {
   else if (originator === "Codex Desktop" || originator === "codex_desktop") originClient = "codex_desktop";
   else if (originator === "codex_vscode") originClient = "codex_ide";
   else if (originator === "opencode") originClient = "opencode";
+  else if (originator === "hermes") originClient = "hermes";
+  else originClient = OPENVIKING_USAGE_CLIENTS.find(client => client === originator);
 
   const claudeEntrypoint = /^claude-cli\/[A-Za-z0-9][A-Za-z0-9._+-]* \(external, ([A-Za-z0-9._-]+)(?:, [^,()]+)*\)$/i.exec(userAgent)?.[1]?.toLowerCase();
   let agentClient: UsageClient | undefined;
   if (claudeEntrypoint === "cli" || claudeEntrypoint === "sdk-cli") agentClient = "claude_code";
   else if (claudeEntrypoint === "claude-desktop" || claudeEntrypoint === "claude-desktop-3p" || claudeEntrypoint === "local-agent") agentClient = "claude_desktop";
   else if (/^claude-code\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "claude_code";
+  else if (/^HermesAgent\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "hermes";
   else if (/^opencode\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "opencode";
   else if (/^codex_cli_rs\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "codex_cli";
   // Antigravity desktop sends `antigravity/hub/<ver> (...)`; the agy CLI talks through Google's GenAI SDK

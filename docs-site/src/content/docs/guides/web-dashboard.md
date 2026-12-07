@@ -688,3 +688,39 @@ model, they stay callable by exact id. Models are never disabled
 without that confirmation. Leaving the page or changing the provider connection withdraws
 pending disable consent and aborts its request. A new batch waits until disable consent or
 the visibility write has settled, so an older response cannot hide the newer batch's action.
+
+## Choose OpenRouter's inference providers
+
+OpenRouter serves most models through several inference providers that differ in price,
+quantization and prompt-cache rates. On a provider that points at `https://openrouter.ai/api/v1`,
+the **Settings** tab shows **OpenRouter provider routing**:
+
+1. Select **Add rule** and pick a model. A model from the list shows its providers at once; for an
+   id the list does not offer, press Enter. The table comes from OpenRouter's public endpoint list:
+   provider, endpoint tag, precision, input, cache-read and output prices in USD per million tokens,
+   context window and recent uptime. Select a price column header to sort by it; the lowest price in
+   each column is in bold. For agent sessions that resend a long cached prompt, the cache-read price
+   usually decides the bill.
+2. Select a row to add that provider. In the two ordered modes the first one is tried first; with
+   **Only these**, OpenRouter picks the order. Drag a provider by its handle to
+   change the order, or focus the handle and use the up and down arrow keys.
+3. Choose a **Routing mode**: try these first and then let OpenRouter use another provider, use only
+   these providers in this order, or use only these providers in an order OpenRouter picks.
+4. **More options** holds **Use as the default for models without their own rule**, which saves a
+   provider-wide preference instead of a per-model one, and a field for a provider slug the table does
+   not list (a plain slug such as `deepinfra` covers every DeepInfra endpoint, while a tag such as
+   `deepinfra/fp8` selects one).
+5. Select **Save rule**. The editor closes into the saved rule. **Edit** reopens a rule in place,
+   Escape closes the editor without saving, and removing a rule takes effect at once with **Undo**
+   available for a few seconds.
+
+Each rule saves on its own, without waiting for the other settings on the tab. OpenRouter only
+receives routing preferences on the Chat Completions wire, so when the provider's adapter is still
+`openai-responses` (rows created by older releases), the editor says so next to **Save rule** and the
+save also switches the adapter to `openai-chat`. Rules are stored as `openRouterRouting` and
+`modelOpenRouterRouting`; see
+[OpenRouter provider routing](/reference/configuration/providers/#openrouter-provider-routing).
+A rule that sets `order` and `only` together, or turns fallbacks off without an order, has no
+equivalent in the panel: it is listed read-only with **Edit in config.json** and can still be removed.
+**Add rule** never replaces a stored rule: a model, or the default, that already has one is edited
+or removed from its own row.

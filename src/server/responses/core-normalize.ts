@@ -19,10 +19,10 @@ import { prepareEffortNormalization, stripEmptyLadderEffort, supportedLadderFor 
 import { resolveOpenCodeGoTransport } from "../../providers/opencode-go-transport";
 import { getOrAllocateRequestSessionLane } from "../request-log-conversation";
 import { shouldPreparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-agent-messages";
-import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
+import { isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { hasValidatedActiveReasoningEffort } from "../../responses/parser";
 import { responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
-import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
+import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { applyOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { renameRoutedIdentityInContext } from "../../adapters/identity";
 import {
@@ -44,6 +44,9 @@ import { recordAttemptRequestedEffort } from "../request-log";
 import type { ResolvedFastPolicy } from "../../providers/fastwire";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { applyXaiOauthFastModel, xaiOauthFastModelForDecision } from "../../providers/xai-fast-model";
+import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../../combos/speed";
+import { ultraFastTierEnabled } from "../../config/feature-flags";
+import { NATIVE_ULTRAFAST_MODELS } from "../../codex/catalog/native-ultrafast";
 
 /** Preview the billed xAI lane without mutating request state or resolving credentials. */
 export function previewXaiOauthWireModel(
@@ -51,6 +54,7 @@ export function previewXaiOauthWireModel(
   route: RouteResult,
   config: OcxConfig,
   inboundWire: InboundWire,
+  allowedSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"],
 ): string {
   if (route.providerName !== "xai" || route.provider.authMode !== "oauth") return route.modelId;
   const provider = resolveWireProtocolOverride(
@@ -59,8 +63,13 @@ export function previewXaiOauthWireModel(
   const policy = fastPolicyForModel(
     provider, route.modelId, route.providerName, inboundWire, config.providers[route.providerName],
   );
+  const callerTier = parsed.options.serviceTier;
+  const allowed = allowedSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
+  const decision = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, policy)
+    ? { kind: "drop" as const }
+    : decideTier(policy, config.fastMode, callerTier);
   return xaiOauthFastModelForDecision(
-    { ...route, provider }, decideTier(policy, config.fastMode, parsed.options.serviceTier),
+    { ...route, provider }, decision,
   ) ?? route.modelId;
 }
 
@@ -164,6 +173,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   inboundTransport?: "websocket";
   claudeGoAffinity?: HandleResponsesOptions["claudeGoAffinity"];
   droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
+  comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
 }): Promise<void> {
   const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
   parsed._chatCompletionsInput = inboundWire === "chat";
@@ -214,7 +224,9 @@ export async function applyFinalRouteRequestNormalization(args: {
     args.claudeGoAffinity ? args.claudeGoAffinity.sessionLane : getOrAllocateRequestSessionLane(req),
     routedProvider);
   parsed._plaintextV2AgentMessages = shouldPreparePlaintextV2AgentMessages({
-    enabled: parsed._plaintextV2Decision === true && isPlaintextV2AgentMessagesEnabled(config),
+    // The client's selector, not the routed id: `multiAgentModeByModel` is keyed by catalog slug.
+    enabled: parsed._plaintextV2Decision === true
+      && isPlaintextV2AgentMessagesEnabledForModel(config, logCtx.requestedModel ?? responseModelId),
     inboundWire,
     canonicalChatGpt: isCanonicalOpenAiForwardProvider(route.provider),
     requestBody: parsed._rawBody,
@@ -278,15 +290,25 @@ export async function applyFinalRouteRequestNormalization(args: {
   );
   const modelServiceTierSupport = serviceTierSupportFromPolicy(fastPolicy);
   const callerTier = parsed.options.serviceTier;
-  // Capture destination evidence policy separately from the unchanged outbound Fast decision.
+  const allowed = args.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
+  const nativeUltraFast = allowed !== undefined && route.providerName === OPENAI_CODEX_PROVIDER_ID
+    && isCanonicalOpenAiForwardProvider(route.provider)
+    ? ultraFastTierEnabled(config) && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
+      && tierValueAfterDecision(decideTier(fastPolicy, undefined, "ultrafast"), "ultrafast") === "ultrafast"
+    : undefined;
+  const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy, nativeUltraFast);
+  // Preserve the caller's requested tier for observation even when the target runs at standard speed.
   parsed.options.tierObservation = tierObservationContext(
     fastPolicy,
-    config.fastMode,
+    blocked ? false : config.fastMode,
     callerTier,
     responseTierAuthorityForProvider(route.provider),
   );
-  parsed.options.tierDecision = decideTier(fastPolicy, config.fastMode, callerTier);
+  parsed.options.tierDecision = blocked ? { kind: "drop" } : decideTier(fastPolicy, config.fastMode, callerTier);
   parsed.options.serviceTier = tierValueAfterDecision(parsed.options.tierDecision, callerTier);
+  if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
+    delete (parsed._rawBody as Record<string, unknown>).service_tier;
+  }
   if (fastPolicy.capability === true && fastPolicy.fastWire === null) {
     warnFastWireCapabilityGap(route.providerName, route.modelId);
   }

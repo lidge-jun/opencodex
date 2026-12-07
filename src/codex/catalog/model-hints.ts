@@ -736,8 +736,10 @@ export function modelInputModalities(
   // Append this fallback after all recognized signals so existing providers keep their
   // resolution, and retain Codex's closed enum rather than advertising output modalities.
   const nestedInput = normalizedStringList(plainRecord(item.modalities)?.input, 8, 24)
-    ?.filter(value => value === "text" || value === "image" || value === "audio");
-  return nestedInput && nestedInput.length > 0 ? nestedInput : undefined;
+    ?.map(value => value === "image/jpeg" || value === "image/png" || value === "image/gif" || value === "image/webp"
+      ? "image" : value)
+    .filter(value => value === "text" || value === "image" || value === "audio");
+  return nestedInput && nestedInput.length > 0 ? [...new Set(nestedInput)] : undefined;
 }
 
 /**
@@ -803,6 +805,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
   }
   const limits = plainRecord(metadata?.limits);
   const capabilityLimits = plainRecord(plainRecord(item.capabilities)?.limits);
+  // Go publishes its live limits under a singular limit object.
+  const goLimits = providerName === "opencode-go" ? plainRecord(item.limit) : undefined;
   const contextWindow =
     positiveSafeInteger(
       limits?.max_context_length,
@@ -841,6 +845,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
       // OpenGateway publishes a top-level context_window. Keep this last so catalogs
       // already resolving through any recognized field retain their existing window.
       item.context_window,
+      goLimits?.context,
     );
   const maxInputTokens = positiveSafeInteger(limits?.max_input_tokens, item.max_input_tokens);
   const maxOutputTokens = positiveSafeInteger(
@@ -848,6 +853,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     limits?.max_output_tokens,
     metadata?.max_output_tokens,
     item.max_output_tokens,
+    goLimits?.output,
   );
   // Some OpenAI-compatible catalogs expose the selectable ladder under
   // `reasoning_parameters.efforts` instead of the older `reasoning_efforts` key.

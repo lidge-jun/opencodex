@@ -175,12 +175,130 @@
 .pwi-pacing-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pwi-pacing-row span { color: var(--muted); font-size: var(--text-caption); }
 
+/* ── OpenRouterRoutingPanel ─────────────────────────────────
+ * Selection and emphasis stay grayscale (raised surface, inverse-accent rank, heavier weight);
+ * colour is kept for status (saved) and warning (no tool calls). Press feedback is instant.
+ */
+.pwi-openrouter-rules { display: flex; flex-direction: column; gap: 6px; }
+.pwi-openrouter-slot { display: flex; flex-direction: column; }
+.pwi-openrouter-actions { display: flex; align-items: center; gap: 4px; }
+.pwi-openrouter-rule[data-just-saved] { animation: pwi-openrouter-saved 1.6s ease-out; }
+@keyframes pwi-openrouter-saved {
+  from { background: var(--raised-hover); box-shadow: inset 0 0 0 1px var(--border); }
+  to { background: var(--bg); box-shadow: inset 0 0 0 1px transparent; }
+}
+.pwi-openrouter-saved { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 4px; color: var(--green); font-size: var(--text-caption); white-space: nowrap; }
+.pwi-openrouter-saved svg { width: 12px; height: 12px; }
+.pwi-openrouter-undo { grid-template-columns: minmax(0, 1fr) auto; }
+/* The model id is the row's name: it keeps its width, and the summary wraps beside it. */
+.pwi-openrouter-rule { grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; }
+.pwi-openrouter-rule > span { white-space: normal; line-height: 1.4; }
+
+.pwi-openrouter-editor {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+}
+.pwi-openrouter-editor h4 { margin: 0; outline: none; }
+.pwi-openrouter-choices { display: flex; flex-direction: column; gap: 10px; }
+.pwi-openrouter-model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.pwi-openrouter-check { flex-direction: row; align-items: center; gap: 8px; }
+.pwi-openrouter-load-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+.pwi-openrouter-table-wrap { max-height: 360px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-soft); border-radius: var(--radius-xs); }
+/* Translucent sticky header: rows scroll under it instead of behind an opaque strip. */
+.pwi-openrouter-table thead th {
+  position: sticky; top: 0; z-index: 1; white-space: nowrap; border-bottom: 0;
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+/* Column labels are UI text; only the values below them are numeric data (beats `.tbl .num`). */
+.pwi-openrouter-table thead th.num, .pwi-openrouter-table thead th { font-family: var(--font-ui); }
+.pwi-openrouter-table td { vertical-align: top; }
+.pwi-openrouter-table tbody tr { cursor: pointer; user-select: none; }
+.pwi-openrouter-table tbody tr[data-picked] td { background: var(--raised); }
+.pwi-openrouter-table tbody tr:active td { background: var(--raised-hover); transition: none; }
+.pwi-openrouter-table td[data-cheapest] { color: var(--text); font-weight: var(--weight-semibold); }
+.pwi-openrouter-sort {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; cursor: pointer; border-radius: var(--radius-xs);
+}
+.pwi-openrouter-sort:hover, .pwi-openrouter-sort[data-active] { color: var(--text); }
+.pwi-openrouter-sort:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+.pwi-openrouter-sort-icon { width: 11px; height: 11px; opacity: 0; transition: opacity var(--motion-fast); }
+.pwi-openrouter-sort[data-active] .pwi-openrouter-sort-icon { opacity: 1; }
+.pwi-openrouter-provider { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pwi-openrouter-provider code { color: var(--muted); }
+.pwi-openrouter-rank {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-ink);
+  font-size: var(--text-caption); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums;
+}
+
+.pwi-openrouter-order { position: relative; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pwi-openrouter-order-item {
+  position: relative; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--radius-xs); background: var(--bg);
+}
+.pwi-openrouter-order-item code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pwi-openrouter-first { color: var(--muted); font-size: var(--text-caption); }
+.pwi-openrouter-grip {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0;
+  border-radius: var(--radius-xs); background: none; color: var(--muted); cursor: grab; touch-action: none;
+}
+.pwi-openrouter-grip:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.pwi-openrouter-grip:active:not(:disabled) { cursor: grabbing; background: var(--raised-hover); }
+.pwi-openrouter-grip:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
+.pwi-openrouter-grip:disabled { cursor: default; opacity: 0.4; }
+.pwi-openrouter-grip svg { width: 14px; height: 14px; }
+
+.pwi-openrouter-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px; margin: 0; padding: 0; border: 0; }
+.pwi-openrouter-modes legend { margin-bottom: 6px; padding: 0; }
+.pwi-openrouter-mode {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; padding: 9px 10px;
+  border: 1px solid var(--border-soft); border-radius: var(--radius-sm); cursor: pointer;
+  transition: border-color var(--motion-fast), background var(--motion-fast);
+}
+.pwi-openrouter-mode:hover { background: var(--hover); }
+.pwi-openrouter-mode:active { background: var(--raised-hover); transition: none; }
+.pwi-openrouter-mode[data-checked] { border-color: var(--accent); background: var(--raised); }
+.pwi-openrouter-mode input { margin: 2px 0 0; accent-color: var(--accent); }
+.pwi-openrouter-mode strong { display: block; color: var(--text); font-size: var(--text-control); font-weight: var(--weight-semibold); }
+.pwi-openrouter-mode strong + span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-caption); line-height: 1.4; }
+
+.pwi-openrouter-disclosure {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+  color: var(--muted); font: inherit; font-size: var(--text-label); cursor: pointer;
+}
+.pwi-openrouter-disclosure::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--motion-normal); }
+.pwi-openrouter-disclosure[aria-expanded="true"]::before { transform: rotate(45deg); }
+.pwi-openrouter-disclosure:hover { color: var(--text); }
+.pwi-openrouter-disclosure:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; border-radius: var(--radius-xs); }
+.pwi-openrouter-advanced-body { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+.pwi-openrouter-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
+.pwi-openrouter-footer .pwi-settings-hint { margin: 0 auto 0 0; }
+/* While a save is in flight the draft is frozen (the panel ignores edits), and it looks it. */
+.pwi-openrouter-editor[aria-busy="true"] > :not(.pwi-openrouter-footer) { opacity: 0.6; pointer-events: none; }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .pwi-openrouter-table thead th { background: var(--surface); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .pwi-openrouter-table thead th { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  .pwi-openrouter-table thead th { background: var(--surface); box-shadow: inset 0 -1px 0 var(--text); }
+  .pwi-openrouter-mode[data-checked] { border-width: 2px; }
+}
+
 @media (max-width: 760px) {
   .pwi-pacing-head { flex-direction: column; }
   .pwi-pacing-grid, .pwi-pacing-grid--model, .pwi-pacing-status { grid-template-columns: 1fr; }
   .pwi-pacing-grid--model .btn { width: 100%; }
   .pwi-pacing-row { grid-template-columns: minmax(0, 1fr) auto; }
   .pwi-pacing-row span { grid-column: 1 / -1; grid-row: 2; }
+  .pwi-openrouter-model-row { grid-template-columns: 1fr; }
 }
 
 /* ── ProviderJsonEditor ────────────────────────────────────── */

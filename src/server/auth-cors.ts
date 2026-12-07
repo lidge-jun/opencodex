@@ -2,6 +2,7 @@ import { oauthSubscriptionMaker } from "../combos/suggestion-channel";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { transientRetryOn5xxPolicyConfigError } from "../config/load-degrade";
 import { providerRelativeSendPathConfigError } from "../config/provider-relative-send-path";
+import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInputModalitiesConfigError } from "../config/provider-validation";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { initialModelSelection } from "../providers/initial-model-selection";
@@ -806,7 +807,7 @@ export function requireResponsesApiAuth(req: Request, config: RequestPolicyView)
 const FORBIDDEN_PROVIDER_RUNTIME_FIELDS = [
   "virtualModels", "codexAuthContext", "selectedForwardHeaders",
   "sidecarOutcomeRecorder", "_codexAccountOverride", "_codexAccountRequired",
-  "_apiKeyAttempt",
+  "_apiKeyAttempt", "supportsCodexDaybreakModelSelection",
 ] as const;
 
 function sameCanonicalProviderSeed(actual: Record<string, unknown>, expected: OcxProviderConfig): boolean {
@@ -878,6 +879,9 @@ export function providerManagementConfigError(
     return "provider must be a plain object";
   }
   const raw = provider as Record<string, unknown>;
+  if (Object.hasOwn(raw, "codexDaybreakModel") && (name !== "openai" || !isConcreteCodexDaybreakModelId(raw.codexDaybreakModel))) {
+    return "codexDaybreakModel requires a concrete GPT model ID on the canonical openai provider";
+  }
   if (raw.accountAutoPause !== undefined && !accountAutoPausePolicySchema.safeParse(raw.accountAutoPause).success) {
     return "accountAutoPause must be an object with optional boolean enabled and integer consecutiveFailures (1-100)";
   }
@@ -943,6 +947,7 @@ export function providerManagementConfigError(
     // (retryOnResetPolicyConfigError).
     delete canonicalCandidate.retryOnReset;
     delete canonicalCandidate.transientRetryOn5xx;
+    delete canonicalCandidate.codexDaybreakModel;
     // Validated account eligibility policy is independent of the canonical transport.
     delete canonicalCandidate.accountAutoPause;
     // Context windows are the same kind of user-owned overlay as requestPacing: the operator
@@ -1249,6 +1254,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   googleToolSchemaPolicy: "editor",
   disabled: "editor",
   codexAccountMode: "editor",
+  codexDaybreakModel: "editor",
   apiKey: "redacted",
   apiKeyTransport: "editor",
   apiKeyPool: "redacted",

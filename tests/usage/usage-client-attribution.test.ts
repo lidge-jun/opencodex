@@ -34,6 +34,28 @@ describe("usage client attribution", () => {
     expect(accumulator.summarize("30d", now).apps.some(row => row.client === "grok")).toBe(false);
   });
 
+  test("records OpenViking role markers as separately filterable usage apps", () => {
+    const now = Date.now();
+    const labels = ["openviking-vlm", "openviking-planner", "vikingbot"] as const;
+    const entries = labels.map(originator => ({
+      timestamp: now, requestId: originator, provider: "fixture", model: "test",
+      status: 200, durationMs: 10, usageStatus: "reported" as const,
+      usage: { inputTokens: 10, outputTokens: 5 },
+      client: classifyUsageClient(new Headers({ originator, "user-agent": "AsyncOpenAI/Python 2.1.0" })),
+    }));
+    expect(summarizeUsage(entries, "30d", now).apps.map(row => row.client).sort()).toEqual([...labels].sort());
+    for (const client of labels) {
+      const source = parseUsageSource(new URLSearchParams({ client, device: "all" }));
+      expect(source.kind).toBe("filtered");
+      if (source.kind !== "filtered") throw new Error("expected source filter");
+      const accumulator = createUsageSummaryAccumulator({ filter: { sourceFilter: source.filter } });
+      for (const entry of entries) accumulator.add(entry);
+      expect(accumulator.summarize("30d", now).apps).toMatchObject([{ client, requests: 1, totalTokens: 15 }]);
+    }
+    expect(classifyUsageClient(new Headers({ originator: "openviking-arbitrary" }))).toBe("unknown");
+    expect(classifyUsageClient(new Headers({ originator: "openviking-vlm", "user-agent": "codex_cli_rs/0.154.0" }))).toBe("unknown");
+  });
+
   test("an unrecognized client is named by the first product token of its headers", () => {
     const named = (headers: Record<string, string>) => usageClientName(new Headers(headers));
     expect(named({ "user-agent": "curl/8.7.1" })).toBe("curl");
@@ -225,6 +247,8 @@ describe("usage client attribution", () => {
     expect(classifyUsageClient(new Headers({ "user-agent": "claude-code/2.1.207" }))).toBe("claude_code");
     expect(classifyUsageClient(new Headers({ "user-agent": "claude-cli/2.1.282 (external, cli)" }))).toBe("claude_code");
     expect(classifyUsageClient(new Headers({ "user-agent": "claude-cli/2.1.282 (external, claude-desktop)" }))).toBe("claude_desktop");
+    expect(classifyUsageClient(new Headers({ originator: "hermes", "user-agent": "OpenAI/Python 2.0" }))).toBe("hermes");
+    expect(classifyUsageClient(new Headers({ "user-agent": "HermesAgent/1.2.3" }))).toBe("hermes");
     expect(classifyUsageClient(new Headers({ originator: "opencode" }))).toBe("opencode");
     expect(classifyUsageClient(new Headers({ "user-agent": "opencode/1.2.3 runtime/bun" }))).toBe("opencode");
     expect(classifyUsageClient(new Headers({ "user-agent": "antigravity/hub/2.15.3 (aidev_client; os_type=windows)" }))).toBe("antigravity");
@@ -269,8 +293,29 @@ describe("usage client attribution", () => {
     expect(classifyUsageClient(new Headers({ "user-agent": "claude-cli/2.1.282 (external, arbitrary-token)" }))).toBe("unknown");
     expect(classifyUsageClient(new Headers({ originator: "codex_cli_rs", "user-agent": "claude-code/1.0" }))).toBe("unknown");
     expect(classifyUsageClient(new Headers({ originator: "codex_cli_rs", "user-agent": "opencode/1.2.3" }))).toBe("unknown");
+    expect(classifyUsageClient(new Headers({ originator: "opencode", "user-agent": "HermesAgent/1.2.3" }))).toBe("unknown");
+    expect(classifyUsageClient(new Headers({ "user-agent": "HermesAgent/" }))).toBe("unknown");
     expect(classifyUsageClient(new Headers({ originator: "x".repeat(1025) }))).toBe("unknown");
     expect(classifyUsageClient(new Headers({ "user-agent": "private-header-marker" }))).toBe("unknown");
+  });
+
+  test("Hermes attribution survives ledger normalization and is independently filterable", () => {
+    const now = Date.now();
+    const row = { timestamp: now, provider: "openai", model: "gpt-test", status: 200,
+      durationMs: 1, usageStatus: "unreported" as const };
+    const client = classifyUsageClient(new Headers({ originator: "hermes", "user-agent": "OpenAI/Python 2.0" }));
+    const entry = normalizePersistedUsageRow({ ...row, requestId: "hermes-fixture", client });
+    expect(entry?.client).toBe("hermes");
+    expect(requestLogEntryFromPersistedUsage(entry!)?.client).toBe("hermes");
+
+    const parsed = parseUsageSource(new URLSearchParams("client=hermes&device=all"));
+    if (parsed.kind !== "filtered") throw new Error("Hermes must be an accepted usage source");
+    const accumulator = createUsageSummaryAccumulator({ filter: { sourceFilter: parsed.filter } });
+    accumulator.add(entry!);
+    accumulator.add({ ...row, requestId: "opencode-fixture", client: "opencode" });
+    const report = accumulator.summarize("30d", now);
+    expect(report.summary.requests).toBe(1);
+    expect(report.apps).toMatchObject([{ client: "hermes", requests: 1 }]);
   });
 
   test("preserves missing old attribution while bounding present persisted values", () => {

@@ -997,6 +997,24 @@ describe("Copilot Auto through the Responses pipeline", () => {
     expect(await response.text()).toContain("model_not_allowed_for_key");
     expect(f.sent.filter(call => ["/chat/completions", "/responses"].includes(call.path))).toHaveLength(0);
   });
+  test("Auto negotiation refuses a denied concrete model before inference", async () => {
+    await accounts();
+    const { config, sent } = fixture({ chatOnly: true });
+    config.deniedModels = ["github-copilot/gpt-4o"];
+    const response = await handleResponses(request("hello", false), config, { model: "", provider: "" });
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("model_denied");
+    expect(sent.filter(call => ["/chat/completions", "/responses"].includes(call.path))).toHaveLength(0);
+  });
+  test("Auto renegotiation refuses a denied replacement model", async () => {
+    const { config, sent } = fixture({ key: true, rotate: true, refusal: 429 });
+    config.deniedModels = ["github-copilot/gpt-5.4"];
+    await saveConfig(config);
+    const response = await handleResponses(request("hello", false), config, { model: "", provider: "" });
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("model_denied");
+    expect(sent.filter(call => ["/chat/completions", "/responses"].includes(call.path)).map(call => call.body.model)).toEqual(["gpt-4o"]);
+  });
   test("Auto negotiation dispatches a model admitted by scope", async () => {
     await accounts();
     const { config, sent } = fixture();

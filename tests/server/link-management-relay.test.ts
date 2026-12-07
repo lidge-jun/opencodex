@@ -1,3 +1,4 @@
+import { USAGE_APP_ACCEPT } from "../../src/usage/app-breakdown";
 /**
  * #6957: the Home end of the Remote Link management relay, through the real hub-link listener.
  *
@@ -325,6 +326,28 @@ test("fixture teardown forces a stuck listener and reports the request", async (
 
 describe("Remote Link management relay on the Home", () => {
   useRelayFixture();
+  test("keeps linked usage readable by dashboard versions with the original app roster", async () => {
+    writeFileSync(join(home.root, "usage.jsonl"), JSON.stringify({
+      requestId: "new-app", apiKeyId: LINKED_ID, timestamp: Date.now(), client: "hermes",
+      provider: "mock", model: "test-model", status: 200, durationMs: 1, usageStatus: "reported",
+      usage: { inputTokens: 2, outputTokens: 1 },
+    }) + "\n");
+    const usagePath = "/v1/link-management/api/usage?range=all&client=all&device=key&apiKeyId=linked-key";
+    const base = await linkBase();
+    const legacy = await get(base, usagePath, LINKED_KEY);
+    expect(legacy.status).toBe(200);
+    const legacyReport = await legacy.json();
+    expect(legacyReport.summary).toMatchObject({ requests: 1, totalTokens: 3 });
+    expect(legacyReport).not.toHaveProperty("apps");
+
+    const current = await get(base, usagePath, LINKED_KEY, { headers: { accept: USAGE_APP_ACCEPT } });
+    expect(current.status).toBe(200);
+    const currentReport = await current.json();
+    expect(currentReport.summary).toEqual(legacyReport.summary);
+    expect(currentReport.sourceFilter).toEqual(legacyReport.sourceFilter);
+    expect(currentReport.apps).toMatchObject([{ client: "hermes", requests: 1 }]);
+  });
+
   test("Hub relay credentials are enrollment-bound, read-only, and revocable", async () => {
     const base = `http://127.0.0.1:${server!.url.port}`;
     const issuePath = "/api/hub-relay/credential";

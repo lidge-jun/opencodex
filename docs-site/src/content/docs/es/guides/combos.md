@@ -151,6 +151,36 @@ Las claves de visibilidad permanecen inequívocas:
 Un alias nativo se hace cargo intencionalmente de un ID de modelo de primera persona. Utilizarlo solo cuando el objetivo es operacionalmente equivalente y etiqueta la fila del selector honestamente. Eliminar el combo restaura la normalidad enrutado nativo e identidad de catálogo en la siguiente sincronización.
 :::
 
+<a id="fast-and-ultrafast-in-codex"></a>
+
+## Fast y Ultrafast en Codex
+
+En el panel actual, abre **Modelos → Combos**, activa **Configurar velocidades por destino** y marca
+**Rápido** o **Ultrarrápido** en cada destino donde quieras permitir esos modos. Deja ambas casillas
+sin marcar para usar el modo Estándar. Por ejemplo, puedes permitir Ultrafast en el destino de
+suscripción y usar el modo Estándar en un destino de respaldo por API.
+
+Codex ofrece una velocidad cuando al menos un destino la permite y es compatible con ella. El combo
+mantiene su estrategia de enrutamiento y usa el modo Estándar si el destino elegido no tiene permiso
+para usar la velocidad solicitada. Si has configurado velocidades por destino, un redireccionamiento
+a otro proveedor también usa el modo Estándar. Ultrafast requiere una asignación `ultrafast → ultrafast` en el proveedor o un
+destino nativo de Codex compatible con `ultraFastTier` habilitado. El proveedor y la cuenta determinan
+el acceso.
+
+Desactiva **Configurar velocidades por destino** para volver al modo automático. En este modo,
+Codex ofrece las velocidades que comparten todos los destinos. Las mismas reglas se aplican a
+los alias y a ambas políticas de capacidades.
+
+En la configuración, en la API de administración y en el archivo que recibe `--targets-file`, usa
+`speedTiers` en cada destino para permitir `"fast"`, `"ultrafast"` o ambos. Si algún destino declara
+`speedTiers`, los destinos con una lista vacía u omitida usan el modo Estándar. Omite el campo de
+todos los destinos para recuperar el comportamiento automático.
+
+Deja el modo Fast global de OpenCodex en **Auto** para que se aplique la velocidad elegida en Codex.
+Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. Los combos JEV
+ofrecen opciones de velocidad solo en el modo `jevEffortMode: "client"`.
+[Configuración del proveedor y actualización del catálogo](/es/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
+
 <a id="choose-a-strategy"></a>
 
 ## Elige una estrategia
@@ -393,6 +423,7 @@ Un JEV Combo puede solicitar un servidor alojado o autoalojado que implemente el
 - Solo se envía el propio `apiKey` de la fila, y solo cuando está establecido; una fila sin llave no envía la cabecera `Authorization`. Una fila cuyas referencias `apiKey` `${TYPESAFE_API_KEY}` / `${JEV_API_KEY}` u otra entrada de llavero del proveedor se rechazan como inutilizables, por lo que `TYPESAFE_API_KEY`, `JEV_API_KEY` y la clave de la fila `jev` nunca se envían a un punto final autoalojado. El identificador `jev` en sí (explícito u omitido) siempre significa el punto final TypeSafe con el modelo `jev-latest`.
 - Los servicios autoalojados reciben cada opción de destino/esfuerzo como una cadena de descripción simple (por ejemplo, `Target openai/gpt-5.6-sol (provider openai, model gpt-5.6-sol) with low reasoning
   effort.`), porque Ollama solo acepta descripciones de cadena o de opciones `null`. TypeSafe sigue recibiendo objetos de opción estructurados. Para Vercel AI Gateway (`ai-gateway.vercel.sh`), las opciones de ruta incluyen `value` y una `description` detallada. Los demás endpoints autoalojados, incluidas las rutas personalizadas `/decisions`, conservan el formato de solicitud de System One.
+- Un endpoint System One autohospedado puede recibir una estimación heurística de tokens de entrada en `signals.estimated_tokens` cuando esté disponible; los endpoints TypeSafe alojados y Decisions no la reciben.
 - OpenCodex ofrece entre 2 y 26 opciones a una fila compatible con System One (`SELF_HOSTED_MIN_OPTIONS = 2`, `SELF_HOSTED_MAX_OPTIONS = 26`). Cada destino aporta una opción por nivel de esfuerzo; usa `reasoningEfforts` para limitar la lista. Fuera de esos límites, se usa el primer destino elegible sin enviar una decisión. Para Vercel AI Gateway, cuya [referencia Decisions compatible con OpenAI](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-decisions) admite de 1 a 255 opciones, el máximo aumenta a 255 (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex conserva el mínimo local de dos opciones para elegir entre destinos.
 - Los endpoints de Vercel AI Gateway (`https://ai-gateway.vercel.sh/v1`) se normalizan automáticamente a `/decisions`. OpenCodex convierte el contexto estructurado en una cadena `input` con las secciones `Task:`, `Signals:`, `Recent Assistant:`, `Recent Tool Call:` y `Tool Output:`. Acepta respuestas de ruta como objeto (`answers.route`) o lista de opciones, resolviendo `choice` o `value`. Las distribuciones de probabilidades pueden ser mapas clave-valor o registros de probabilidad. Las claves duplicadas y las distribuciones inválidas activan la alternativa al primer destino elegible.
 - Cargar un modelo en frío puede tardar decenas de segundos, y cancelar una solicitud de decisión hace que Ollama abandone la carga. Precarga el modelo, mantenlo residente (`OLLAMA_KEEP_ALIVE=-1` o `keep_alive`) y aumenta `decisionTimeoutMs` (1000-120000 ms, por defecto 4000) si el servicio tarda más de cuatro segundos. Cualquier error o tiempo de espera agotado sigue activando la alternativa al primer destino elegible.
@@ -674,8 +705,8 @@ servir y que el combo elija por solicitud:
 - **Catálogo.** `inputModalities` es la unión de las modalidades de los destinos, así que un único respaldo
   de solo texto ya no oculta la entrada de imagen. El catálogo de unión omite el vídeo porque el proxy no puede comprobar que el protocolo seleccionado lo conserve. Con `reasoningEffortMode: "adaptive"`, la escala de
   esfuerzo es la unión de las escalas no vacías de los destinos, ordenada por rango; `"strict"` mantiene la
-  intersección. `"intersection"` publica el menor `contextWindow` de los destinos en ambas políticas.
-  Ambas políticas usan los menores límites `maxInputTokens` y `autoCompactTokenLimit`, sujetos a la ventana y al
+  intersección. Ambas políticas publican por defecto el menor `contextWindow`. Con `capabilityPolicy: "union"` y `contextWindowPolicy: "max"`, se publica la mayor ventana y se derivan los límites de entrada y autocompactación de los destinos que comparten esa ventana.
+  En los demás casos se usan los menores límites `maxInputTokens` y `autoCompactTokenLimit`, sujetos a la ventana y al
   límite de entrada publicados cuando corresponda. Ambas políticas publican el menor `maxOutputTokens`
   solo si todos los destinos declaran ese límite. `imageInput: "disabled"`
   sigue eliminando la imagen.
@@ -828,7 +859,8 @@ Los combos se almacenan en el objeto `combos` de nivel superior, con la clave de
 | `defaultEffortMode` | No | `"fallback"` | `"fallback"` preserva el esfuerzo explícito de la persona que llama. `"force"` anula el esfuerzo del llamante válido, requiere un valor predeterminado no nulo válido y puede aumentar el costo y la latencia. |
 | `reasoningEffortMode` | No | `"strict"` | `"strict"` intersecta los niveles de esfuerzo anunciados por todos los destinos conocidos: si uno no anuncia ningún control de esfuerzo, el selector del combo queda vacío. `"adaptive"` publica la intersección de las escalas no vacías con `"intersection"` y su unión con `"union"`. Al enviar la solicitud, una lista explícitamente vacía, o desconocida en modo adaptativo, elimina los controles de esfuerzo/pensamiento no admitidos y conserva los campos de razonamiento independientes del esfuerzo que sí se admiten, como `reasoning.summary`. Los destinos con niveles conocidos y no vacíos mantienen la resolución de esfuerzo existente. |
 | `jevEffortMode` | No | `"decide"` | Solo combos JEV. `"decide"` aplica el esfuerzo decidido sobre el cliente. `"client"` conserva destino y esfuerzo de cliente/escala, sin retier del modelo por JEV; `defaultEffortMode: "force"` sigue prevaleciendo. Caché depende de esfuerzo, destino, prefijo, proveedor y cuenta estables. |
-| `capabilityPolicy` | No | `"intersection"` | `"intersection"` anuncia las capacidades compartidas y la menor ventana de contexto. `"union"` anuncia las capacidades combinadas y la menor ventana, y filtra los destinos según la solicitud. Ambas políticas publican el menor límite de salida solo si todos los destinos lo declaran. Consulta [Capacidades de unión](#union-capabilities-capabilitypolicy). |
+| `capabilityPolicy` | No | `"intersection"` | `"intersection"` anuncia las capacidades compartidas y la menor ventana de contexto. `"union"` anuncia las capacidades combinadas y, por defecto, la menor ventana, y filtra los destinos según la solicitud. Ambas políticas publican el menor límite de salida solo si todos los destinos lo declaran. Consulta [Capacidades de unión](#union-capabilities-capabilitypolicy). |
+| `contextWindowPolicy` | No | `"min"` | Con `capabilityPolicy: "union"`, `"max"` anuncia la mayor ventana y deriva los límites de entrada y autocompactación de los destinos que la comparten; `"min"` conserva los mínimos. |
 | `onUnservable` | No | `"degrade"` | Solo combos `"union"`. Cuando la ventana de ningún destino puede contener la entrada, `"degrade"` envía a la ventana más grande con una advertencia; cuando ningún destino habilitado puede tomar la imagen, despacha y omite las imágenes con una advertencia. `"reject"` responde HTTP 400 en ambos casos. |
 | `imageInput` | No | `"auto"` | `"auto"` o `"disabled"`. `"auto"` anuncia imágenes si todos los destinos las admiten con `"intersection"` o si alguno las admite con `"union"`. `"disabled"` elimina esa modalidad y rechaza las solicitudes con imágenes antes del envío. |
 | `alias` | No | Ninguno | ID de modelo público recortado opcional; use las reglas de alias anteriores. Un valor vacío se almacena como ningún alias. |
