@@ -29,6 +29,11 @@ import { authorizeResendForRecovery, type AmbiguousResendAllowance, type ResendD
 import type { RequestFailureStage } from "../../lib/request-failure-model";
 import type { AdapterRequest } from "../../adapters/base";
 import { parseOutboundRequestBody } from "./outbound-request-body";
+import {
+  CLIENT_TOOL_CALL_TYPE_SET,
+  CLIENT_REPLAY_OUTPUT_TYPE_SET,
+  TOOL_SEARCH_CALL,
+} from "../../responses/client-tool-items";
 
 type PhysicalReplaySnapshot = { body: BodyInit | null | undefined; hosted: boolean; providerExecuted: boolean };
 export class UnsafePhysicalReplacement extends Error {}
@@ -72,13 +77,9 @@ export function createPhysicalReplayGuard(providerExecuted: () => boolean) {
 /** Input items a client owns end to end: replaying them re-runs nothing but the model. */
 const CLIENT_INPUT_ITEM_TYPES: ReadonlySet<string> = new Set([
   "message", "reasoning", "compaction",
-  "function_call", "function_call_output",
-  "custom_tool_call", "custom_tool_call_output",
-  "local_shell_call", "local_shell_call_output",
-  "shell_call", "shell_call_output",
-  "computer_call", "computer_call_output",
-  "apply_patch_call", "apply_patch_call_output",
-  "tool_search_call",
+  ...CLIENT_TOOL_CALL_TYPE_SET,
+  ...CLIENT_REPLAY_OUTPUT_TYPE_SET,
+  TOOL_SEARCH_CALL,
   // Codex history records: messages between agents in a multi-agent thread, and the effort a
   // session switched to. Neither runs anything on the origin (#9185).
   "agent_message", "configuration_update",
@@ -92,21 +93,38 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const CLIENT_NAMELESS_TOOL_TYPES: ReadonlySet<string> = new Set([
+  "local_shell",
+  "computer_use",
+  "computer_use_preview",
+]);
+
 /**
  * True when every tool in the catalog is executed by the client. Hosted tools (`web_search`,
- * `mcp`, `code_interpreter`, ...) run on the origin during the turn, so an unknown or hosted
- * type fails the whole catalog rather than being skipped: a tool this proxy does not
- * recognise is a tool it cannot vouch for.
+ * `mcp`, `code_interpreter`, hosted `{type:"shell"}`, ...) run on the origin during the
+ * turn, so an unknown or hosted type fails the whole catalog rather than being skipped: a tool
+ * this proxy does not recognise is a tool it cannot vouch for.
+ *
+ * `local_shell`, `computer_use`, and `computer_use_preview` are nameless declarations whose
+ * response items the client executes. Same-origin replay only repeats the inference. A caller
+ * that will hand the body to another provider passes `namelessClientTools: false`, because a
+ * translated route drops those declarations.
  */
-function clientExecutedTools(tools: unknown, budget: { remaining: number }, depth = 0): boolean {
+function clientExecutedTools(
+  tools: unknown,
+  budget: { remaining: number },
+  depth = 0,
+  namelessClientTools = true,
+): boolean {
   if (!Array.isArray(tools) || depth > MAX_TOOL_DEPTH) return false;
   return tools.every(tool => {
     budget.remaining -= 1;
     if (budget.remaining < 0 || !record(tool)) return false;
     if (tool.type === "function" || tool.type === "custom") return true;
+    if (namelessClientTools && typeof tool.type === "string" && CLIENT_NAMELESS_TOOL_TYPES.has(tool.type)) return true;
     if (tool.type === "tool_search") return tool.execution === "client";
     return tool.type === "namespace" && typeof tool.name === "string"
-      && clientExecutedTools(tool.tools, budget, depth + 1);
+      && clientExecutedTools(tool.tools, budget, depth + 1, namelessClientTools);
   });
 }
 
@@ -116,19 +134,23 @@ function clientExecutedTools(tools: unknown, budget: { remaining: number }, dept
  * tool declarations inside `input` are checked by the same rule as the root catalog, so a
  * hosted tool cannot ride in through `additional_tools` or a `tool_search_output`.
  */
-export function selfContainedResponsesBody(body: unknown): boolean {
+export function selfContainedResponsesBody(
+  body: unknown,
+  options?: { namelessClientTools?: boolean },
+): boolean {
+  const namelessClientTools = options?.namelessClientTools !== false;
   if (!record(body)) return false;
   if (body.store !== false || body.background === true) return false;
   if (body.previous_response_id != null || body.conversation != null || Object.hasOwn(body, "stream_id")) return false;
   const input = body.input;
   if (typeof input !== "string" && !Array.isArray(input)) return false;
   const budget = { remaining: MAX_TOOL_ENTRIES };
-  if (body.tools !== undefined && !clientExecutedTools(body.tools, budget)) return false;
+  if (body.tools !== undefined && !clientExecutedTools(body.tools, budget, 0, namelessClientTools)) return false;
   if (typeof input === "string") return true;
   return input.every(item => {
     if (!record(item)) return false;
     if (item.type === "additional_tools" || item.type === "tool_search_output") {
-      return clientExecutedTools(item.tools, budget);
+      return clientExecutedTools(item.tools, budget, 0, namelessClientTools);
     }
     if (item.type === undefined) return typeof item.role === "string" && MESSAGE_ROLES.has(item.role);
     return typeof item.type === "string" && CLIENT_INPUT_ITEM_TYPES.has(item.type);

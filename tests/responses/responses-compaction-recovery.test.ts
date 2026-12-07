@@ -562,6 +562,16 @@ describe("routed compaction emergency integration", () => {
       expect(calls.map(call => call.model)).toEqual(type === "computer_call_output" ? [] : ["swe-2"]);
     }
   });
+
+  test("nameless client tool declarations are not forwarded to another compaction provider", async () => {
+    for (const type of ["local_shell", "computer_use", "computer_use_preview"]) {
+      calls = [];
+      const payload = body(false);
+      payload.tools = [{ type: "function", name: "read" }, { type }];
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    }
+  });
 });
 
 
