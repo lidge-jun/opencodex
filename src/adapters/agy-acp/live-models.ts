@@ -49,7 +49,8 @@ export function catalogIds(options: unknown): string[] {
 
 export const MAX_CATALOG_MODEL_PROBES = 64;
 type CatalogTimings = { stepMs: number; loopMs: number; outerMs: number; cleanupMs: number };
-const defaultTimings: CatalogTimings = { stepMs: 10_000, loopMs: 45_000, outerMs: 60_000, cleanupMs: 2_000 };
+// Reserve five seconds of the 60-second discovery cap for process-tree reaping.
+const defaultTimings: CatalogTimings = { stepMs: 10_000, loopMs: 45_000, outerMs: 55_000, cleanupMs: 2_000 };
 
 /** Publish only verified selections; failed or unfinished probes are omitted. */
 export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: CatalogTimings = defaultTimings): Promise<AgyDiscoveryResult> {
