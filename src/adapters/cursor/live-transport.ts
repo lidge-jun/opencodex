@@ -57,7 +57,7 @@ import {
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { classifyCursorError, CursorUnexpectedCancelError, isCursorAbortError, isCursorBenignCancelError, safeCursorErrorMessage } from "./cursor-errors";
 import { decodeInteractionUpdateExtension, hasCursorTtftBreakdown } from "./wire-extensions";
-import { cursorPolicyErrorExplanation } from "./policy-error";
+import { formatCursorConnectErrorObject, formatCursorGrpcTrailerError } from "./error-details";
 import { mcpArgsFromToolCall } from "./protobuf-events";
 import { OCX_RESPONSES_TOOL_PROVIDER } from "./tool-definitions";
 import {
@@ -223,10 +223,11 @@ export function resolveCursorToken(provider: OcxProviderConfig, headers?: Header
  */
 export function parseConnectEndStreamError(payload: Uint8Array): Error | null {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(payload)) as { error?: { code?: string; message?: string } };
+    const parsed = JSON.parse(new TextDecoder().decode(payload)) as {
+      error?: { code?: string; message?: string; details?: unknown };
+    };
     if (parsed?.error) {
-      const explanation = cursorPolicyErrorExplanation(parsed.error);
-      return new Error(`Cursor Connect error ${parsed.error.code ?? "unknown"}: ${explanation ?? parsed.error.message ?? "Unknown error"}`);
+      return formatCursorConnectErrorObject(parsed.error);
     }
     return null;
   } catch {
@@ -1395,7 +1396,9 @@ class LiveCursorTransport implements CursorTransport {
     const onTrailers = (trailers: http2.IncomingHttpHeaders) => {
       const status = trailers["grpc-status"];
       if (status !== undefined) debugProviderDiagnostic("cursor", "trailers", { grpcStatus: String(status) });
-      if (status && status !== "0") failAndClear(new Error(`Cursor gRPC error ${status}`));
+      if (status && status !== "0") {
+        failAndClear(formatCursorGrpcTrailerError(status, trailers["grpc-message"]));
+      }
     };
     const onStreamError = (err: unknown) => {
       const realErr = err instanceof Error ? err : new Error(String(err));

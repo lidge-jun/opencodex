@@ -881,7 +881,7 @@
   "cursor-foreground-shell.test.ts": "providers/cursor", "cursor-native-exec.test.ts": "providers/cursor",
   "cursor-native-grep-globs.test.ts": "providers/cursor",
   "cursor-oauth-shell.test.ts": "providers/cursor", "cursor-oauth.test.ts": "providers/cursor",
-  "cursor-pool.test.ts": "providers/cursor", "cursor-protobuf-events.test.ts": "providers/cursor", "cursor-wire-extensions.test.ts": "providers/cursor",
+  "cursor-pool.test.ts": "providers/cursor", "cursor-protobuf-events.test.ts": "providers/cursor", "cursor-wire-extensions.test.ts": "providers/cursor", "cursor-error-details.test.ts": "providers/cursor",
   "cursor-repetition-breaker.test.ts": "providers/cursor", "cursor-request-builder.test.ts": "providers/cursor",
   "cursor-request-compat.test.ts": "providers/cursor", "cursor-roster-account-scope.test.ts": "providers/cursor",
   "cursor-silent-redirect.test.ts": "providers/cursor", "cursor-static-catalog.test.ts": "providers/cursor",
