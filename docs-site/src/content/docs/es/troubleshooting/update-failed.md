@@ -30,6 +30,8 @@ ocx status
 En instalaciones de Windows con npm o pnpm, el panel puede indicar por qué se detuvo la actualización antes de reemplazar el paquete. El servicio puede informar que se denegó el acceso, que no se pudo leer su estado o el de un proceso, que no se pudo verificar el propietario del proceso de servicio o que faltó tiempo para confirmar la parada. Ejecuta `ocx stop` con la misma cuenta de Windows. Cuando confirme la parada, ejecuta `ocx update`.
 Para otros fallos, ejecuta `ocx update` en un terminal para ver los detalles. El panel oculta la salida original del instalador porque puede contener rutas locales.
 
+Si una actualización con npm o pnpm necesita una lista de procesos actualizada para una tarea programada de Windows registrada, la consulta una sola vez. El límite habitual de cinco segundos puede ampliarse a diez si queda tiempo suficiente para detener la tarea y verificar el resultado. Al ejecutar `ocx stop` directamente, el límite sigue siendo de cinco segundos.
+
 <a id="finish-the-update"></a>
 
 ## Finalizar la actualización
@@ -118,6 +120,11 @@ Usa la ruta exacta del error si configuraste `OPENCODEX_HOME`. Si tiene caracter
 Cuando el servicio en segundo plano no se puede actualizar después de una actualización, el actualizador primero pide a launchd (macOS) o al administrador de usuarios systemd (Linux) que reinicie el servicio que ya tiene. Si eso no trae de vuelta un proxy propiedad del servicio, el actualizador inicia el proxy directamente para que no se quede sin uno, imprime una advertencia de que el proxy se está ejecutando sin supervisión y sale con un estado distinto de cero. Ese proxy funciona, pero nada lo reinicia después de un bloqueo, y un inicio de servicio posterior puede competir con él por el puerto. Ejecute `ocx service repair` para devolverlo al servicio de fondo, luego marque `ocx status`.
 
 Las actualizaciones iniciadas desde el panel siguen el mismo orden. Si solo el inicio directo devuelve el proxy, el panel de control informa que la actualización falló con el mismo mensaje UNSUPERVISED aunque la nueva versión esté instalada y respondiendo; ejecute la misma reparación para borrarla.
+
+En Windows, si el actualizador de npm indica que no inició un segundo proxy, consulta
+`ocx service status --json`. El mensaje indica si en el puerto original responde OpenCodex
+u otro servicio HTTP, o si no se pudo comprobar. Sigue sin confirmarse si el servicio
+supervisa el proxy.
 
 <a id="if-the-proxy-answers-503-after-a-manual-install"></a>
 

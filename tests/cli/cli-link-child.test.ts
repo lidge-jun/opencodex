@@ -3,7 +3,7 @@
  * refused with one message that names the Home and the link. Nothing is sent for a refusal, and
  * no refusal points at a relay transport a link Child never has.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,8 @@ import { fetchHubUsage, HubClientError } from "../../src/client/hub-client";
 import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
 import type { LiveProxy } from "../../src/server/proxy-liveness";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { handleClientIntegrationCommand } from "../../src/cli/integrations";
+import { handleIntegrationAsideSync } from "../../src/cli/integration-aside-sync";
 
 const KEY = `ocx_data_${"f".repeat(40)}`;
 const LINK_ID = `lnk_${"a".repeat(16)}`;
@@ -68,6 +70,31 @@ afterEach(() => {
 });
 
 describe("management CLI on a Remote Link Child", () => {
+  test.each([
+    ["status", "--client", "aside", "--json"],
+    ["history", "--client", "aside"],
+    ["preview", "--client", "aside", "--profile", "1", "--operation", "apply"],
+    ["sync", "--client", "aside"],
+  ])("integration guidance identifies the Child for %j", async (...args) => {
+    writeChild();
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    let sent = 0;
+    try {
+      const deps = { findLiveProxy: clientLive, fetchImpl: (async () => { sent++; throw new Error("unexpected request"); }) as typeof fetch };
+      const code = args[0] === "sync"
+        ? await handleIntegrationAsideSync(args.slice(1), { ...deps, refreshAsideProfilesImpl: async () => { throw new Error("uncertain"); } })
+        : await handleClientIntegrationCommand(args, deps);
+      const text = err.mock.calls.flat().join("\n");
+      expect(code).toBe(1);
+      expect(text).toContain("ocx route to status");
+      expect(text).toContain("ocx route to sync");
+      expect(text).toContain(`ocx route to status --device ${LINK_ID}`);
+      expect(text).not.toContain("run the command there");
+      expect(text).toContain(args[0] === "sync" ? "outcome is unknown" : "No request was sent");
+      expect(sent).toBe(0);
+    } finally { err.mockRestore(); log.mockRestore(); }
+  });
   test("an allowlisted read is answered by the Home through the link", async () => {
     writeChild();
     const seen: Request[] = [];

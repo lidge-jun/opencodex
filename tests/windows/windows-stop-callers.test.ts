@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { inspectGuardedTarget, resetOcxWindowsStopForTests, stopGuardedManager, stopServiceForUninstall, windowsPartAFailureMessage } from "../../src/cli/stop-windows-checked";
+import { inspectGuardedTarget, resetOcxWindowsStopForTests, stopGuardedManager, stopServiceForOcxStop, stopServiceForUninstall, windowsPartAFailureMessage } from "../../src/cli/stop-windows-checked";
 import { runGuardedManagerStep, type GuardedStopSnapshot } from "../../src/cli/stop-approval";
 import { ROUTE_PART_A_CAP_MS, ROUTE_STRAY_SWEEP_CAP_MS, routeServiceStop } from "../../src/server/stop-service-route";
 import { completeWindowsServiceStopReceipt, windowsServiceRemovalStop as removalStop, windowsServiceStopBeforeRestore as stopBeforeRestore } from "../../src/service/cli-windows-stop";
@@ -90,6 +90,28 @@ describe("/api/stop service stop on Windows", () => {
 });
 
 describe("ocx service stop on Windows", () => {
+  test("only the package updater's stop child lends time to the initial snapshot", async () => {
+    resetOcxWindowsStopForTests("win32");
+    const saved = process.env.OCX_WINDOWS_UPDATE_STOP;
+    const policies: boolean[] = [];
+    setWindowsServiceStopHooksForTests({ partA: async request => {
+      policies.push(request.admission?.preUpdate === true);
+      return partAResult("absent");
+    } });
+    try {
+      const io = { receiptNonce: () => undefined, inheritedReceipts: 0 };
+      delete process.env.OCX_WINDOWS_UPDATE_STOP;
+      await stopServiceForOcxStop(io);
+      process.env.OCX_WINDOWS_UPDATE_STOP = "1";
+      await stopServiceForOcxStop(io);
+      await stopServiceForUninstall();
+      expect(policies).toEqual([false, true, false]);
+    } finally {
+      if (saved === undefined) delete process.env.OCX_WINDOWS_UPDATE_STOP;
+      else process.env.OCX_WINDOWS_UPDATE_STOP = saved;
+    }
+  });
+
   test("CLI uninstall retains the specific checked-stop refusal", async () => {
     const detail = "same-account ownership of a service wrapper could not be proven";
     resetOcxWindowsStopForTests("win32");

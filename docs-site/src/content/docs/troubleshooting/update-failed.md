@@ -43,6 +43,11 @@ in the same Windows account. Once it confirms the stop, run `ocx update`.
 For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
 installer output because it can contain local paths.
 
+When an npm or pnpm update needs a fresh process list for a registered Windows scheduled task,
+it reads the list once. The usual five-second allowance can grow to ten seconds if the stop
+deadline leaves enough time to stop the task and verify the result. An ordinary `ocx stop`
+keeps the five-second limit.
+
 ## Finish the update
 
 ### If npm staging times out
@@ -152,6 +157,11 @@ then check `ocx status`.
 Updates started from the dashboard follow the same order. If only the direct start brings the proxy
 back, the dashboard reports the update as failed with the same UNSUPERVISED message even though the
 new version is installed and answering; run the same repair to clear it.
+
+On Windows, if the npm updater reports that no second proxy was started, check
+`ocx service status --json`. The original port may already be serving OpenCodex or another
+HTTP service, or the updater may have been unable to check it. The message distinguishes
+these cases. Service supervision remains unconfirmed.
 
 ## If the proxy answers 503 after a manual install
 

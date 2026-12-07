@@ -406,4 +406,20 @@ describe("routed rows honour providers.<p>.modelDisplayNames", () => {
     expect(byId.get("ocx-claude-anthropic2--claude-sonnet-5-5")).toBe("Sonnet 5.5 (anthropic2)");
     expect(byId.get("ocx-claude-anthropic2--claude-haiku-5-5")).toBe("claude-haiku-5-5 (anthropic2)");
   });
+
+  test("customModels.displayName precedes modelDisplayNames while blank, control-char, and >128-char entries fall through (#9327)", () => {
+    const config = {
+      providers: { anthropic2: { adapter: "anthropic", baseUrl: "https://api.anthropic.com",
+        modelDisplayNames: { "claude-sonnet-5-5": "Provider Sonnet", "claude-haiku-5-5": "Provider Haiku", "claude-opus-4-8": "Provider Opus", "claude-fable-5-1": "Provider Fable" } } },
+      customModels: [
+        { id: "1", provider: "anthropic2", modelId: "claude-sonnet-5-5", displayName: "₁Custom Sonnet", addedAt: "2026-12-04T00:00:00Z" },
+        { id: "2", provider: "anthropic2", modelId: "claude-haiku-5-5", displayName: "   ", addedAt: "2026-12-04T00:00:00Z" },
+        { id: "3", provider: "anthropic2", modelId: "claude-opus-4-8", displayName: "Bad\u2028Opus", addedAt: "2026-12-04T00:00:00Z" },
+        { id: "4", provider: "anthropic2", modelId: "claude-fable-5-1", displayName: "X".repeat(129), addedAt: "2026-12-04T00:00:00Z" },
+      ],
+    } as unknown as OcxConfig;
+    const routed = ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-fable-5-1"].map(id => ({ provider: "anthropic2", id }));
+    const infos = buildAnthropicModelInfos([], routed, undefined, "readable", undefined, undefined, false, undefined, undefined, configuredRoutedDisplayName(config));
+    expect(infos.map(info => info.display_name)).toEqual(["₁Custom Sonnet (anthropic2)", "Provider Haiku (anthropic2)", "Provider Opus (anthropic2)", "Provider Fable (anthropic2)"]);
+  });
 });
