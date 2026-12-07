@@ -751,22 +751,14 @@ describe("Windows test TEMP recovery", () => {
  */
 const DEFAULT_PARALLEL = `--parallel=${defaultTestParallelism()}`;
 describe("bun test argv", () => {
-  // These cases pin the local argv. GitHub Actions exports CI=true, and resolveBunTestArgs reads it
-  // on every call, so the block clears it and the CI branch gets its own case below.
+  // GitHub Actions exports CI=true and resolveBunTestArgs reads it per call: pin the local argv, test CI on its own.
   const inheritedCi = process.env.CI;
   beforeAll(() => { delete process.env.CI; });
-  afterAll(() => {
-    if (inheritedCi === undefined) delete process.env.CI;
-    else process.env.CI = inheritedCi;
-  });
-
+  afterAll(() => { if (inheritedCi === undefined) delete process.env.CI; else process.env.CI = inheritedCi; });
   test("under CI the wrapper leaves the per-test timeout to the CI lane", () => {
     process.env.CI = "true";
-    try {
-      expect(resolveBunTestArgs(["tests/foo.test.ts"])).toEqual(["--isolate", DEFAULT_PARALLEL, "tests/foo.test.ts"]);
-    } finally {
-      delete process.env.CI;
-    }
+    try { expect(resolveBunTestArgs(["tests/foo.test.ts"])).toEqual(["--isolate", DEFAULT_PARALLEL, "tests/foo.test.ts"]); }
+    finally { delete process.env.CI; }
   });
 
   test("local parallelism is bounded by CPU and memory while CI keeps four workers", () => {
@@ -870,8 +862,7 @@ describe("bun test argv", () => {
   });
 
   test("a caller timeout replaces the CI-parity default", () => {
-    expect(resolveBunTestArgs(["--timeout=5000", "tests/foo.test.ts"]))
-      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=5000", "tests/foo.test.ts"]);
+    expect(resolveBunTestArgs(["--timeout=5000", "tests/foo.test.ts"])).toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=5000", "tests/foo.test.ts"]);
   });
 
   test("default timings come from the committed durations table of the platform", () => {
@@ -908,14 +899,7 @@ describe("bun test argv", () => {
     expect(resolveBunTestArgs(["--timeout", "30000", "tests/foo.test.ts"]))
       .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout", "30000", "tests/foo.test.ts"]);
     expect(resolveBunTestArgs(["--timings", ".bun-test-timings/current.json"]))
-      .toEqual([
-        "--isolate",
-        DEFAULT_PARALLEL,
-        "--timeout=60000",
-        "--timings",
-        ".bun-test-timings/current.json",
-        "./tests/",
-      ]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "--timings", ".bun-test-timings/current.json", "./tests/"]);
     for (const configFlag of ["-c", "--config"]) {
       expect(resolveBunTestArgs([configFlag, "ci.bunfig.toml"]))
         .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", configFlag, "ci.bunfig.toml", "./tests/"]);
