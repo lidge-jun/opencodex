@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
 import { startServer } from "../../src/server";
 import type { OcxConfig } from "../../src/types";
 import { readUsageEntries } from "../../src/usage/log";
@@ -44,6 +45,7 @@ AGY_FAKE_ARGS_FILE=${shellLiteral(argsFile)} AGY_FAKE_VERSION_FILE=${shellLitera
 });
 
 afterEach(() => {
+  clearKeptSessionsForTests();
   for (const [key, value] of [["OPENCODEX_HOME", previousHome], ["OPENCODEX_AGY_BIN", previousBin], ["AGY_FAKE_ARGS_FILE", previousArgsFile]] as const) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }

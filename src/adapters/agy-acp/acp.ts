@@ -83,6 +83,10 @@ export function sessionNewFrame(
   return { jsonrpc: "2.0", id, method: "session/new", params };
 }
 
+export function sessionResumeFrame(id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = []): Frame {
+  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers } };
+}
+
 export function setConfigOptionFrame(id: JsonRpcId, sessionId: string, configId: string, value: string): Frame {
   return { jsonrpc: "2.0", id, method: "session/set_config_option", params: { sessionId, configId, value } };
 }

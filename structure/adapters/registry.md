@@ -54,8 +54,15 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
 
 - `cursor` stays direct because its `runTurn` transport and gated native-file fallback are distinct.
 - `agy-acp` is direct and `runTurn`-only: it starts the official Antigravity CLI (`agy acp --sandbox`) as a local
-  child per turn and drives one Agent Client Protocol session with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
-  Google protocol parity unit in lidge-jun/opencodex#8771). Before launching ACP, `agy --version` must exit zero
+  child and drives Agent Client Protocol sessions with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
+  Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
+  completed `end_turn` and captured client-tool turns keep their ACP session ID and private workspace in a bounded in-memory
+  map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 2 minutes (capped at 8 live processes).
+  A follow-up turn reuses the session only when it continues the same conversation with the same model, selected Antigravity
+  account, and system text: it sends `session/prompt` directly on the live child when the effective client tool catalog
+  (tools plus tool choice) and CLI binary identity are unchanged, or starts a child and resumes via `session/resume` with
+  only the new messages; otherwise, or if resume fails or its reply carries no model options, it falls back to `session/new`
+  with full replay. Before launching ACP, `agy --version` must exit zero
   and print a single numeric version at or above the minimum. The verdict binds to the executable’s
   real path, device, inode, size, modification time and change time. The adapter checks this identity
   after workspace setup, re-probes a replacement and launches the verified real path. A cancelled request reaps its uncached probe without recording a verdict. The CLI owns its Google sign-in,
@@ -98,9 +105,12 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   Explicit disallowed or contradictory model-family evidence in the model ID or label invalidates the selection. The adapter checks the model and thinking level again after processing all complete frames in the current stdout batch and before spending the dispatch permit.
   Selection rejects duplicate setting IDs, oversized snapshots and nested groups. The adapter ignores updates
   until it has a session ID and accepts updates only for that session. Permission requests are answered `cancelled`.
-  Caller-advertised tools use the capture-only CodeBuddy MCP helper. Each leg returns at most one
-  matching call to the host after child cleanup; the host executes it under its own tool permissions.
-  Staged tool schemas fill missing array items at schema positions while preserving literal values and the caller's definitions; the resulting catalog is revalidated before writing.
+  Caller-advertised tools use the capture-only CodeBuddy MCP helper. Each leg captures the first matching call and any
+  sibling calls from the same model step received before the prompt reply (or, on the cancel path, before the 3-second
+  cancel wait expires), emitting them in order once the cancelled prompt replies (or after child cleanup on the cold path);
+  calls that agy reports as failed or cancelled before OpenCodex cancels the prompt are not emitted, and if the first call
+  fails the next surviving sibling becomes the first. The host executes them under its own tool permissions.
+  Staged tool schemas fill missing array items at schema positions while preserving literal values and caller definitions; the resulting catalog is revalidated before writing.
   Both argument aliases are limited to depth 64, 10,000 JSON values, and 2 MiB of serialized UTF-8.
   A frame handling error fails the current turn through the usual child cleanup.
   Updates are tracked by call ID so a same-batch failure or non-permission cancellation drops a pending call.
@@ -127,7 +137,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   child can start. Retained workspaces can accumulate when cleanup repeatedly cannot be confirmed.
   A confirmed spawn failure without an assigned PID leaves no process to reap. Deferred startup errors
   are handled even if the child has no pipes. The adapter parses a final stdout reply without a trailing newline and fails an unanswered turn at EOF.
-  The probe and turn workspaces start empty. A turn with caller tools stages a private catalog in its temp directory.
+  The probe and turn workspaces start empty when created, and a turn workspace may persist across matched follow-ups of the same session. A turn with caller tools stages a private catalog in its temp directory.
+  Before a retained workspace is removed or handed to a new child, cleanup waits for the previous child's process tree exit to be confirmed; when it cannot be confirmed, the workspace is retained.
   On POSIX, workspace removal follows confirmed leader exit and a group check returning ESRCH after SIGKILL or
   ESRCH. Descendants that deliberately leave the process group are outside that check. Removing the workspace
   exposes no pre-existing user files. Windows requires successful
