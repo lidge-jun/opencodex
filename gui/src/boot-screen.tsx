@@ -1,7 +1,9 @@
-import { lazy, type ComponentType } from "react";
+import { type ComponentType } from "react";
+import ErrorBoundary from "./components/ErrorBoundary";
 import { detectInitial } from "./i18n/shared";
-import { loadLocaleCatalog } from "./i18n/loader";
+import { catalogValue, loadLocaleCatalog } from "./i18n/loader";
 import { LanguageProvider } from "./i18n/provider";
+import { retryableLazy } from "./lib/retryable-lazy";
 
 /**
  * Starts loading the active locale catalog and the initial screen chunk (`App` or `Tray`) in
@@ -14,11 +16,16 @@ import { LanguageProvider } from "./i18n/provider";
  * immediately from cache, and dynamic import failures fall back cleanly to `EN_CATALOG`.
  */
 export function createBootScreen(loadScreen: () => Promise<{ default: ComponentType }>) {
-  const localePromise = loadLocaleCatalog(detectInitial()).catch(() => {});
-  const screenPromise = loadScreen();
+  const locale = detectInitial();
+  const localePromise = loadLocaleCatalog(locale).catch(() => {});
+  let screenPromise: ReturnType<typeof loadScreen> | undefined = loadScreen();
+  // The import starts before React renders; attach a handler immediately.
+  void screenPromise.catch(() => {});
 
-  return lazy(async () => {
-    const [screenModule] = await Promise.all([screenPromise, localePromise]);
+  const ScreenLoader = retryableLazy(async () => {
+    const pending = screenPromise ?? loadScreen();
+    screenPromise = undefined;
+    const [screenModule] = await Promise.all([pending, localePromise]);
     const Screen = screenModule.default;
     function BootedScreen() {
       return (
@@ -29,4 +36,17 @@ export function createBootScreen(loadScreen: () => Promise<{ default: ComponentT
     }
     return { default: BootedScreen };
   });
+  return function BootScreen() {
+    return (
+      <ErrorBoundary
+        pageName="OpenCodex"
+        title={catalogValue(locale, "errorBoundary.title")}
+        message={catalogValue(locale, "errorBoundary.message")}
+        detailsLabel={catalogValue(locale, "errorBoundary.details")}
+        reloadLabel={catalogValue(locale, "errorBoundary.reload")}
+      >
+        <ScreenLoader />
+      </ErrorBoundary>
+    );
+  };
 }

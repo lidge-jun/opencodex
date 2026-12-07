@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act, Suspense } from "react";
 import type { Root } from "react-dom/client";
 import ErrorBoundary from "../src/components/ErrorBoundary";
+import { createBootScreen } from "../src/boot-screen";
 import { retryableLazy } from "../src/lib/retryable-lazy";
 
 const domGlobals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -41,6 +42,29 @@ afterEach(async () => {
 });
 
 describe("retryableLazy with ErrorBoundary", () => {
+  test("the initial screen exposes recovery and retries a rejected import", async () => {
+    let attempts = 0;
+    const Boot = createBootScreen(async () => {
+      if (++attempts === 1) throw new Error("initial chunk failed");
+      return { default: () => <div data-recovered>Started</div> };
+    });
+    const host = win.document.createElement("div") as unknown as HTMLElement;
+    win.document.body.appendChild(host as never);
+    const { createRoot } = await import("react-dom/client");
+    await act(async () => {
+      root = createRoot(host);
+      root.render(<Suspense fallback={null}><Boot /></Suspense>);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("initial chunk failed");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("button")!.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(attempts).toBe(2);
+    expect(host.querySelector("[data-recovered]")?.textContent).toBe("Started");
+  });
+
   test("recovers from a rejected route chunk when clicking Reload", async () => {
     let attempts = 0;
     const FlakyRoute = retryableLazy(async () => {
