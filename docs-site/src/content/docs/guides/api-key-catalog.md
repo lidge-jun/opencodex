@@ -1013,8 +1013,10 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   On Windows, OpenCodex requires a private directory ACL before launching the CLI. The version probe uses
   its own workspace under the system temporary directory. When a session is retired, OpenCodex waits
   for its leader and process group on POSIX, or for tree termination and leader closure on Windows, before
-  removing the workspace. If cleanup cannot be confirmed, OpenCodex logs a warning, retains
-  the workspace and fails any affected turn. Retained workspaces can accumulate after repeated failures.
+  removing the workspace. If OpenCodex cannot confirm that the process has stopped, it logs a warning
+  and keeps the workspace. If this happens during cleanup for the current turn, the turn can fail.
+  If it happens while preparing to resume a previous session, the follow-up starts a fresh session
+  in a new workspace and can still succeed. Retained workspaces can accumulate after repeated failures.
 - **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
   with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.

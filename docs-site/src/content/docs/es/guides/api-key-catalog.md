@@ -444,8 +444,10 @@ Los argumentos de cada llamada a una herramienta pueden ocupar hasta 2 MiB una v
   La CLI puede seguir activa después de `end_turn`. La comprobación de versión usa su propio espacio de trabajo en el directorio temporal del sistema.
   Al retirar una sesión, OpenCodex espera a que terminen su proceso principal y su grupo de procesos en POSIX,
   o a que se termine el árbol de procesos y se cierre el proceso principal en Windows, antes de eliminar el espacio de
-  trabajo. Si no puede confirmar la limpieza, registra una advertencia, conserva el espacio de trabajo y da por fallido el
-  turno afectado. Los espacios de trabajo conservados pueden acumularse tras fallos repetidos.
+  trabajo. Si OpenCodex no puede confirmar que el proceso se haya detenido, registra una advertencia y conserva
+  el espacio de trabajo. Si esto ocurre durante la limpieza del turno actual, el turno puede fallar. Si ocurre
+  al intentar reanudar una sesión anterior, el turno de seguimiento inicia una sesión nueva en otro espacio
+  de trabajo y puede completarse. Los espacios de trabajo conservados pueden acumularse tras fallos repetidos.
 - **Errores de cuota e historial de conversaciones de la CLI:** cuando Antigravity CLI devuelve una cuota agotada como un aviso aislado `⚠` al finalizar con `end_turn`, OpenCodex devuelve HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`) con texto fijo en lugar de emitir el aviso como una respuesta normal del asistente, y nunca cambia de cuenta automáticamente. Un turno de seguimiento puede reutilizar la sesión de la CLI mientras siga abierta la misma conexión WebSocket y se conserve la misma conversación. Las solicitudes HTTP, las reconexiones y las bifurcaciones explícitas inician una sesión nueva con el historial incluido en la solicitud, sujeto al límite de texto. `agy` guarda las bases de datos de las sesiones en su propio directorio (`~/.gemini/antigravity-cli/conversations/` para la cuenta predeterminada o `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` para un perfil nombrado). OpenCodex no depura automáticamente las bases de datos de conversación de la CLI; previsualiza qué entradas coinciden con `agy conversations clean --older-than 7d --dry-run`, revisa la lista y vuelve a ejecutar `agy conversations clean --older-than 7d` sin `--dry-run` confirmando el borrado (antepón `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` para una cuenta nombrada).
 
 <a id="a6api-credit-quota"></a>
