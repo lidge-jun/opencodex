@@ -1,3 +1,4 @@
+import { jevSubscriptionFallback, jevSubscriptionTargetAllowed } from "../../combos/jev-subscription-fallback";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
 import { selectResponseReplayOwner } from "./replay-owner";
@@ -29,19 +30,9 @@ import {
 import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { recordAttemptRequestedEffort } from "../request-log";
 import { bindLinkTurnChild, failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
-import {
-  CODEX_TEXT_GUARDED_BUDGET_POLICY,
-  isRequestExecutionBudget,
-} from "../../lib/request-execution-budget";
-import type {
-  RequestExecutionBudgetPolicy,
-  RequestExecutionBudget,
-} from "../../lib/request-execution-budget";
-import { deriveSendBudgetScope } from "./combo-send-budget-scope";
-// The wrapper this PR extracted used to export `deriveSendBudgetScope` from this module;
-// the re-export keeps every existing named import of it working while internal calls
-// read the extracted implementation (#9163 review: preserve public exports).
-export { deriveSendBudgetScope } from "./combo-send-budget-scope";
+import { isRequestExecutionBudget } from "../../lib/request-execution-budget";
+import { deriveSendBudgetScope, comboExecutionBudgetPolicy, comboTargetSendBudget } from "./combo-send-budget-scope";
+export { COMBO_TARGET_BASE_SENDS, deriveSendBudgetScope, comboExecutionBudgetPolicy, comboTargetSendBudget } from "./combo-send-budget-scope";
 import type { OcxComboDefaultEffort, OcxConfig, OcxUsage } from "../../types";
 import type { RequestLogContext } from "../request-log";
 import type { HandleResponsesOptions, ResponsesDispatchers, ConsumedComboFailure } from "./core-options";
@@ -120,7 +111,7 @@ import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
   buildComboChildHeaders,
   comboAccountExhaustionCanAdvance,
-  confirmedComboExhaustion,
+  confirmedComboExhaustion, recordJevNativeExhaustion,
   cooledGenericOAuthAccountLabel,
   cooledPoolAccountLabel,
   creditRefusedAnthropicAccountLabel,
@@ -175,68 +166,6 @@ import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
-
-/**
- * Sends one combo target may run on its own before the ladder moves on. A target is a whole
- * request as far as its own provider is concerned, so this is the guarded profile's base
- * allowance rather than a separate number to keep in sync.
- */
-export const COMBO_TARGET_BASE_SENDS = CODEX_TEXT_GUARDED_BUDGET_POLICY.baseSendAllowance;
-
-/**
- * A combo's execution policy is DECLARED by the combo, not inherited from the single-target
- * profile.
- *
- * `maxTargetTransitions: 1` and `maxAlternateTargetSends: 1` describe an account move, and
- * applying them to a combo would refuse the second hop of a three-target combo -- which is why
- * combo was left off `reserveDispatch` when the per-request split landed. The transitions a
- * combo may make are exactly the targets it declares minus the one it starts on. What stays
- * capped is the TOTAL: the first target's full ladder, one send for every further declared
- * target, and the one shared final-recovery reserve. A one-target combo reduces to the guarded
- * profile exactly, and a three-target combo whose every target fails hard reaches upstream six
- * times instead of the twelve #4546 measured.
- */
-export function comboExecutionBudgetPolicy(declaredTargets: number): RequestExecutionBudgetPolicy {
-  const targets = Math.max(1, Math.trunc(declaredTargets));
-  const hops = targets - 1;
-  const reserve = CODEX_TEXT_GUARDED_BUDGET_POLICY.finalRecoveryAllowance;
-  const total = COMBO_TARGET_BASE_SENDS + hops + reserve;
-  return {
-    maxTotalModelSends: total,
-    baseSendAllowance: total - reserve,
-    finalRecoveryAllowance: reserve,
-    maxAlternateTargetSends: Math.max(1, hops),
-    maxTargetTransitions: Math.max(1, hops),
-  };
-}
-
-
-/**
- * The ladder one combo target may run, expressed as an allowance on the request-wide counter.
- *
- * `used + COMBO_TARGET_BASE_SENDS` gives this target its own ladder from wherever the request
- * already stands, and the clamp holds back one send for each target still declared after it: a
- * first target that 5xx-streaks must not eat the send the last declared target is entitled to.
- * That guarantee is the difference between a per-target policy and a shared pool the first
- * target drains.
- */
-export function comboTargetSendBudget(
-  comboScope: RequestExecutionBudget,
-  targetsDeclaredAfterThisOne: number,
-): RequestExecutionBudget {
-  const policy = comboScope.policy;
-  const heldForLaterTargets = Math.max(0, targetsDeclaredAfterThisOne);
-  const ceiling = Math.max(1, policy.maxTotalModelSends - heldForLaterTargets);
-  return deriveSendBudgetScope(comboScope, {
-    maxTotalModelSends: policy.maxTotalModelSends,
-    baseSendAllowance: Math.min(ceiling, comboScope.used + COMBO_TARGET_BASE_SENDS),
-    finalRecoveryAllowance: policy.finalRecoveryAllowance,
-    // Within one target the account-move shape is unchanged: three same-account sends plus one
-    // alternate is the recovery live traffic depends on, and a combo does not widen it.
-    maxAlternateTargetSends: CODEX_TEXT_GUARDED_BUDGET_POLICY.maxAlternateTargetSends,
-    maxTargetTransitions: CODEX_TEXT_GUARDED_BUDGET_POLICY.maxTargetTransitions,
-  });
-}
 
 interface JevComboChoice {
   pick: ComboPick;
@@ -392,9 +321,22 @@ export async function executeComboResponses(
   // children replay a snapshot and skip theirs.
   observeLinkTurnExpansion(options.linkTurn, req, logCtx, body,
     requestedPreviousId.trim().length > 0 ? (unresolvedPrevious ? "unexpanded" : "chained") : "none");
+  const admittedJevFallback = jevSubscriptionFallback(admissionSnapshot.rawCombo);
+  const admittedPaidConsent = admittedJevFallback && admissionMayUseMeteredComboTargets(liveConfig, options.admission, admissionSnapshot.rawCombo);
+  let selectedModel: string | undefined;
+  let peerEligible: ((target: NonNullable<typeof admissionSnapshot.rawCombo>["targets"][number], route: RouteResult) => boolean) | undefined;
+  let paidRetryBlocked = false;
+  const subscriptionAllowed = (target: (typeof combo.targets)[number], actual?: RouteResult, onPaidSource?: (route: RouteResult) => void): boolean => {
+    const liveCombo = liveConfig.combos?.[comboId];
+    if (!admittedJevFallback && !jevSubscriptionFallback(liveCombo)) return true;
+    const paidConsent = admittedPaidConsent && !paidRetryBlocked
+      && admissionMayUseMeteredComboTargets(liveConfig, options.admission, liveCombo);
+    return jevSubscriptionTargetAllowed(liveConfig, liveCombo, target, { resolveTarget: routeConcreteModel, actual, paidConsent, selectedModel, peerEligible, onPaidSource })
+      && (!admittedJevFallback || jevSubscriptionTargetAllowed(config, admissionSnapshot.rawCombo, target, { resolveTarget: routeConcreteModel, actual, paidConsent, selectedModel, peerEligible, onPaidSource }));
+  };
   // Live metered consent, checked before every paid send.
   const maySpendOnTarget = (target: (typeof combo.targets)[number], route?: ReturnType<typeof routeConcreteModel>): boolean =>
-    !comboTargetRequiresConsent(config, target, combo.quotaOnlyFallback === true, route)
+    !comboTargetRequiresConsent(config, target, combo.quotaOnlyFallback === true || admittedJevFallback, route)
     || admissionMayUseMeteredComboTargets(liveConfig, options.admission, liveConfig.combos?.[comboId]);
   const mayUseTarget = (target: (typeof combo.targets)[number]): boolean =>
     maySpendOnTarget(target) && (combo.strategy !== "jev" || target.provider !== JEV_PROVIDER_ID);
@@ -584,10 +526,10 @@ export async function executeComboResponses(
   const visionRejectedTargets = new Set<string>();
   let omittingImages = capability.unservable === "image";
   const useImageDegradation = (target: (typeof combo.targets)[number]): boolean =>
-    payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
+    subscriptionAllowed(target) && payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
   // Recovery can replace unreadable encrypted input, but cannot relax other admission checks.
   const recoveryEligible = (target: (typeof combo.targets)[number]): boolean =>
-    capabilityCandidate(target) && (omittingImages && capability.unservable !== "image"
+    subscriptionAllowed(target) && capabilityCandidate(target) && (omittingImages && capability.unservable !== "image"
       ? capability.imageDegradationEligible(target)
       : !visionRejectedTargets.has(targetKey(target)) && capability.eligible(target));
   // Operator denials exclude a member from selection like a disabled provider does; the refusal
@@ -596,6 +538,12 @@ export async function executeComboResponses(
   const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
     payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+  peerEligible = (member, route) => {
+    const target = combo.targets.find(row => targetKey(row) === targetKey(member));
+    return !!target && payloadEligible(target) && capabilityCandidate(target) && routeAllowedByScope(currentAdmissionScope(), route)
+      && (omittingImages && capability.unservable !== "image" ? capability.imageDegradationEligible(target) : capability.eligible(target))
+      && jevChoiceEfforts(config, target, false) !== undefined;
+  };
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
     const excludedKeys = new Set(excluded);
     const remaining = combo.targets.filter(target => {
@@ -675,7 +623,8 @@ export async function executeComboResponses(
       quotaExhausted,
       eligible: target => {
         const allowed = maySpendOnTarget(target);
-        if (!allowed && combo.quotaOnlyFallback) blockedByConsent = true;
+        if (!allowed && (combo.quotaOnlyFallback || (admittedJevFallback && jevSubscriptionTargetAllowed(liveConfig,
+          liveConfig.combos?.[comboId], target, { resolveTarget: routeConcreteModel, paidConsent: true, peerEligible, selectedModel })))) blockedByConsent = true;
         return allowed && (pickOptions.eligible?.(target) ?? true);
       },
       waitForCooldownMs: combo.waitForCooldownMs,
@@ -813,7 +762,7 @@ export async function executeComboResponses(
   if (combo.strategy === "jev" && !toolLoopPin) {
     // Live spend authority only: consent and the key's current scope.
     const spendAllowed = (scope: typeof admissionScope) => (target: (typeof combo.targets)[number]): boolean => {
-      if (!maySpendOnTarget(target)) return false;
+      if (!maySpendOnTarget(target) || !subscriptionAllowed(target)) return false;
       if (!scope) return true;
       try {
         return routeAllowedByScope(scope, routeConcreteModel(config, `${target.provider}/${target.model}`));
@@ -826,7 +775,9 @@ export async function executeComboResponses(
     const decisionScope = currentAdmissionScope();
     const choices = eligibleJevComboChoices(config, comboId,
       target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets);
-    const first = choices[0];
+    // If the judge is unavailable, prefer an included eligible member over a paid one.
+    const first = (admittedJevFallback ? choices.find(choice => !comboTargetRequiresConsent(config, choice.pick.target, true)) : undefined)
+      ?? choices[0];
     if (!first) {
       return comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
         targetEligible(target) && target.provider !== JEV_PROVIDER_ID && jevChoiceEfforts(config, target, false) !== undefined));
@@ -956,7 +907,9 @@ export async function executeComboResponses(
       const current = currentChoices.find(choice => choice.candidate.key === decision.targetKey
         && (decision.effort === null ? choice.candidate.reasoningEfforts.length === 0
           : choice.candidate.reasoningEfforts.includes(decision.effort)));
-      const available = current ?? currentChoices[0];
+      // A lost JEV choice cannot authorize a different model's paid API on re-selection.
+      const available = current ?? (admittedJevFallback ? currentChoices.find(choice =>
+        !comboTargetRequiresConsent(config, choice.pick.target, true)) : currentChoices[0]);
       if (available) selected = available;
       else selectionUnavailable = true;
       if (!current) {
@@ -1130,7 +1083,8 @@ export async function executeComboResponses(
     // fails either is skipped and an eligible sibling may still run.
     const dispatchScope = currentAdmissionScope();
     const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
-    if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
+    let paidSource: RouteResult | undefined;
+    if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute) || !subscriptionAllowed(pick.target, targetRoute, source => { paidSource = source; })) {
       if (scopeAllowed && combo.quotaOnlyFallback) return comboMeteredConsentRefused();
       const skipped: ComboPick = pick;
       pick = combo.quotaOnlyFallback ? null : await pickWithWait({
@@ -1154,6 +1108,18 @@ export async function executeComboResponses(
       jevDecision = undefined;
       toolLoopTurnEffort = undefined;
       continue;
+    }
+    if (admittedJevFallback && firstComboTarget) selectedModel = targetRoute.modelId;
+    const checkPaidHop = (source: RouteResult, current: OcxConfig) => guardFallbackHop(current, {
+      site: "combo", route: `combo/${comboId}`, aliases: [requestedModel], admission: options.admission,
+      from: { provider: source.providerName, model: source.modelId }, to: { provider: targetRoute.providerName, model: targetRoute.modelId },
+      trigger: "quota_exhausted",
+    });
+    if (firstComboTarget && paidSource) {
+      const hop = checkPaidHop(paidSource, liveConfig);
+      if (!hop.ok) return hop.response;
+      const previous = pendingHopCommit;
+      pendingHopCommit = previous ? () => { previous(); hop.commit(); } : hop.commit;
     }
     if (preservedModel !== undefined && targetRoute.modelId !== preservedModel) {
       if (lastFailedChildLog) adoptFailedChildLog(lastFailedChildLog);
@@ -1184,7 +1150,7 @@ export async function executeComboResponses(
         aliases: [requestedModel],
         from: lastFailedTarget,
         to: { provider: targetRoute.providerName, model: targetRoute.modelId },
-        trigger: combo.quotaOnlyFallback ? "quota_exhausted" : fallbackTriggerForStatus(lastFailure.status),
+        trigger: (combo.quotaOnlyFallback || (admittedJevFallback && !paidRetryBlocked)) ? "quota_exhausted" : fallbackTriggerForStatus(lastFailure.status),
         admission: options.admission,
         failureStatus: lastFailure.status,
         retryAfter: lastFailedRetryAfter ?? null,
@@ -1250,7 +1216,7 @@ export async function executeComboResponses(
       comboTarget: pick.target,
       comboWriterGeneration: pick.writerGeneration,
       comboTargetOutputCeiling: targetOutputCeiling,
-      comboQuotaOnlyFallback: combo.quotaOnlyFallback,
+      comboQuotaOnlyFallback: combo.quotaOnlyFallback || admittedJevFallback,
       ...(logCtx.conversationId ? { conversationId: logCtx.conversationId, conversationIdIsHermesFallback: logCtx.conversationIdIsHermesFallback } : {}),
       ...(logCtx.affinityLane ? { affinityLane: logCtx.affinityLane } : {}),
       ...(logCtx.surface ? { surface: logCtx.surface } : {}),
@@ -1443,7 +1409,7 @@ export async function executeComboResponses(
         );
       const comboSpeedTiers = targetSpeedTiersForCombo(combo.targets, pick.target, targetRoute.credentialDomainRewrite);
       const nativeChild = protocolLanes?.nativeChild(
-        pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers,
+        pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers, combo.jevQuotaPacing === true,
       );
       // The child still waits on preparation and provider pacing, so its physical send checks the
       // key's live scope and paid consent again. The live Combo rule, target and destination row count as
@@ -1460,6 +1426,14 @@ export async function executeComboResponses(
       const sendRefusal = (): Response | undefined => {
         if ((keyListedAtAdmission && !admittedKeyListed()) || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
           return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
+        }
+        let currentPaidSource: RouteResult | undefined;
+        if (!subscriptionAllowed(admittedTarget, nativeChild?.route ?? childRoute.route ?? targetRoute, source => { currentPaidSource = source; })) {
+          return comboUnavailable(comboId);
+        }
+        if (currentPaidSource) {
+          const hop = checkPaidHop(currentPaidSource, liveConfig);
+          if (!hop.ok) return hop.response;
         }
         if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();
         // The model lock also covers the model the bridge child settled on.
@@ -1507,7 +1481,9 @@ export async function executeComboResponses(
         sendBudget: targetSendBudget,
         comboAttempt: true,
         comboSpeedTiers,
+        ...(combo.jevQuotaPacing === true ? { jevQuotaPacing: true } : {}), // every dispatch of a paced JEV combo, failover included
         comboChildRoute: childRoute,
+        comboSubscriptionSendAllowed: route => subscriptionAllowed(admittedTarget, route),
         comboVisionSidecar,
         ...(omittingImages ? { comboOmitImages: true }
           : capability.requiresVisionPlan(admittedTarget) ? { comboRequiresVisionPlan: true } : {}),
@@ -1734,7 +1710,10 @@ export async function executeComboResponses(
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
-    const confirmedExhaustion = combo.quotaOnlyFallback && confirmedComboExhaustion(failure);
+    const confirmedExhaustion = (combo.quotaOnlyFallback || admittedJevFallback) && confirmedComboExhaustion(failure);
+    if (admittedJevFallback && confirmedExhaustion && !spentReplacement && !childDestinationMoved())
+      recordJevNativeExhaustion(failedRoute, resolvedAuth, failure);
+    if (admittedJevFallback && (!confirmedExhaustion || childDestinationMoved())) paidRetryBlocked = true;
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"

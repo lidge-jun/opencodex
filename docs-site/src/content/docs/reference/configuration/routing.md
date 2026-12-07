@@ -238,6 +238,8 @@ namespace, and cannot use reserved bare native families such as `gpt-*`, `o1-*`,
 | `decisionTimeoutMs?` | `number` | `4000` | `strategy: "jev"` only. Decision deadline before failing open, 1000–120000 ms. |
 | `decisionQuotaSignals?` | `boolean` | `false` | JEV only. Explicit `true` sends loaded advisory quota evidence to the selected backend; never changes hard eligibility or account selection. |
 | `decisionQuotaTiers?` | `{ moderate?: number; limited?: number; nearlyExhausted?: number }` | `{ limited: 70, nearlyExhausted: 90 }` | JEV only. Partial overrides merge with defaults; finite 0–100 values must be strictly ascending. `moderate` is absent unless explicit. Does not enable signals by itself. |
+| `jevSubscriptionFallback?` | boolean | off | JEV only. Require confirmed exhaustion of a corresponding subscription route in addition to existing consent before using a metered inference target. |
+| `jevQuotaPacing?` | boolean | off | JEV only. Choose a permitted speed from subscription quota history; fall back to standard when evidence is insufficient. |
 | `sessionPin?` | `{ ttlMs: number, effort?: "pinned" \| "per-turn" }` | off | JEV only. Keeps an explicit client session on the target JEV chose while the session stays active. `ttlMs` is the idle window, 60000–86400000. `effort: "per-turn"` asks JEV to choose effort on reused turns with multiple efforts available. `jevEffortMode: "client"` skips that decision. `null` clears. See [Session pin for JEV](/guides/combos/#session-pin-for-jev). |
 
 Quota settings, privacy and unknown-pool semantics are described in

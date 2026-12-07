@@ -1,3 +1,5 @@
+import { jevSubscriptionFallback, jevSubscriptionTargetAllowed } from "../../combos/jev-subscription-fallback";
+import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { isCodexDaybreakAlias, prepareCodexDaybreakWire } from "./codex-daybreak-wire";
 import { selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
@@ -28,7 +30,7 @@ import {
   ComboRouteRefusal,
   ComboToolTargetQuotaExhaustedError,
   ComboToolTargetUnavailableError,
-  comboUnavailable,
+  comboUnavailable, comboUnavailableResponse,
   unreadableEncryptedAgentTaskResponse,
   comboMeteredConsentRefused,
 } from "./core-errors";
@@ -739,7 +741,7 @@ export async function prepareResponsesRequest(
   // What each Combo pick was admitted under, read from the config that selected it and before any await or
   // wire normalization rewrites the route in place: its tool-loop identity, as a continuation re-routes the same
   // target, the quota-only rule its paid consent follows, and whether its prepared destination needs that consent.
-  const comboRouteAdmissions = new WeakMap<RouteResult, { identity: string; model: string; quotaOnly: boolean; requiresConsent: boolean }>();
+  const comboRouteAdmissions = new WeakMap<RouteResult, { identity: string; model: string; quotaOnly: boolean; subscriptionFallback: boolean; requiresConsent: boolean }>();
   // A quota-only tool continuation keeps the target that issued its calls, as in the Combo loop. Its pin is
   // consulted before the router's ordered selection, which can stop at an earlier blocked target.
   const toolLoopPinnedRoutes = new WeakSet<RouteResult>();
@@ -864,7 +866,7 @@ export async function prepareResponsesRequest(
     });
     if (candidate.combo) {
       const quotaOnly = config.combos?.[candidate.combo.comboId]?.quotaOnlyFallback === true;
-      comboRouteAdmissions.set(candidate, { identity: comboToolLoopRouteIdentity(candidate), model: candidate.modelId, quotaOnly,
+      comboRouteAdmissions.set(candidate, { identity: comboToolLoopRouteIdentity(candidate), model: candidate.modelId, quotaOnly, subscriptionFallback: jevSubscriptionFallback(collapsed),
         requiresConsent: comboTargetRequiresConsent(config, candidate.combo.target, quotaOnly, candidate) });
     }
     return candidate;
@@ -1652,6 +1654,7 @@ export async function prepareResponsesRequest(
     claudeGoAffinity: options.claudeGoAffinity,
     droidDefaultEffort: options.droidDefaultEffort,
     comboSpeedTiers: options.comboSpeedTiers,
+    jevQuotaPacing: options.jevQuotaPacing,
   });
   try {
     assertPolicyNormalizedRoute(policyScope, admittedPolicyRoute, route);
@@ -1770,6 +1773,8 @@ export async function prepareResponsesRequest(
     );
     if (!finalAuth.ok) return finalAuth.response;
     admissionState.authCtx = finalAuth.authCtx;
+    // The serving account is known from here on; pace (or record) the tier before any request is built.
+    applyJevQuotaPacing(parsed, route, finalAuth.authCtx);
     selectedForwardHeaders = withClaudeNativeSession(finalAuth.headers, route.provider, options.claudeNativeSessionId);
     callerAuthHeaders = withClaudeNativeSession(finalAuth.callerAuthHeaders, route.provider, options.claudeNativeSessionId);
     substituteMainCredential = finalAuth.substituteMainCredential;
@@ -1879,7 +1884,15 @@ export async function prepareResponsesRequest(
       if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
         return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
       }
+      const physical = { ...route, modelId: daybreakDestination?.modelId ?? scopedDestination.modelId };
+      if (options.comboSubscriptionSendAllowed && !options.comboSubscriptionSendAllowed(physical)) {
+        return comboUnavailableResponse("Subscription fallback destination unavailable");
+      }
       if (!collapsedPick) return undefined;
+      if ((admittedPick?.subscriptionFallback || jevSubscriptionFallback(liveConfig.combos?.[collapsedPick.comboId]))
+        && !jevSubscriptionTargetAllowed(liveConfig, liveConfig.combos?.[collapsedPick.comboId], collapsedPick.target, { resolveTarget: routeConcreteModel, actual: physical, paidConsent: false })) {
+        return comboUnavailableResponse("Subscription fallback requires a JEV decision");
+      }
       // A pinned continuation must reach the target that issued its calls. Its selector is re-resolved from
       // the live config, and a row that changed or no longer resolves refuses the send.
       if (toolLoopPinnedRoutes.has(route) && (!comboStillHasTarget(liveConfig, collapsedPick.comboId, collapsedPick.target)

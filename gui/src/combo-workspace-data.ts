@@ -192,6 +192,8 @@ export interface ComboItem {
   decisionTimeoutMs?: number | null;
   /** `jev` only: undefined preserves an omitted setting; null explicitly turns the pin off. */
   sessionPin?: JevSessionPinConfig | null;
+  jevSubscriptionFallback?: boolean;
+  jevQuotaPacing?: boolean;
   allowMeteredTargets?: boolean;
   quotaOnlyFallback?: boolean;
   preserveFallbackModel?: boolean;
@@ -350,6 +352,8 @@ export function parseComboList(payload: unknown): ComboItem[] {
       ...(decisionModel !== null ? { decisionModel } : {}),
       ...(decisionTimeoutMs !== null ? { decisionTimeoutMs } : {}),
       ...(sessionPin !== undefined ? { sessionPin } : {}),
+      ...(r.strategy === "jev" && typeof r.jevSubscriptionFallback === "boolean" ? { jevSubscriptionFallback: r.jevSubscriptionFallback } : {}),
+      ...(r.strategy === "jev" && typeof r.jevQuotaPacing === "boolean" ? { jevQuotaPacing: r.jevQuotaPacing } : {}),
       targets,
     });
   }
@@ -537,6 +541,8 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
       || (a.sessionPin === undefined) !== (b.sessionPin === undefined)
       || (a.sessionPin?.ttlMs ?? null) !== (b.sessionPin?.ttlMs ?? null)
       || (a.sessionPin?.effort ?? null) !== (b.sessionPin?.effort ?? null)
+      || Boolean(a.jevSubscriptionFallback) !== Boolean(b.jevSubscriptionFallback)
+      || Boolean(a.jevQuotaPacing) !== Boolean(b.jevQuotaPacing)
     ))
   ) return false;
   if (a.targets.length !== b.targets.length) return false;
@@ -591,6 +597,8 @@ export function toPutBody(
     decisionModel?: string | null;
     decisionTimeoutMs?: number | null;
     sessionPin?: JevSessionPinConfig | null;
+    jevSubscriptionFallback?: boolean;
+    jevQuotaPacing?: boolean;
   };
 } {
   const weighted = item.strategy === "round-robin" || item.strategy === "random";
@@ -653,6 +661,8 @@ export function toPutBody(
             decisionModel: item.decisionModel?.trim() || null,
             decisionTimeoutMs: item.decisionTimeoutMs ?? null,
             ...(item.sessionPin !== undefined ? { sessionPin: item.sessionPin } : {}),
+            ...(item.jevSubscriptionFallback !== undefined ? { jevSubscriptionFallback: item.jevSubscriptionFallback } : {}),
+            ...(item.jevQuotaPacing !== undefined ? { jevQuotaPacing: item.jevQuotaPacing } : {}),
           }
         : {}),
     },

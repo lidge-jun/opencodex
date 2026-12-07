@@ -273,6 +273,34 @@ Al activar esta opción, se envían los niveles de cuota y, cuando están dispon
 
 `--decision-quota-signals off` deshabilita la evidencia mientras conserva los niveles configurados; `-` despeja el interruptor. `--decision-quota-tiers -` borra anulaciones, restaurando valores predeterminados. API `null` borra; API `false` desactiva el interruptor. Los campos omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, incluidas las salvaciones a través del editor existente. Al cambiar de JEV se eliminan ambos ajustes de cuota. No se habilitan nuevos controles de editor ni el trabajo de cuota de fondo.
 
+<a id="subscription-first-fallback-and-automatic-speed-for-jev"></a>
+
+### Prioridad de suscripción y velocidad automática para JEV
+
+Los combos JEV conservan su comportamiento habitual hasta que activas alguna de estas opciones:
+
+```bash
+ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on
+```
+
+**Exigir que se agote la suscripción antes de recurrir a la API de pago** requiere comprobar
+que se agotó la cuota de la ruta de suscripción correspondiente. Se comparan la familia del proveedor y el modelo al que se dirige realmente la solicitud.
+Entre modelos distintos, JEV decide según la tarea; si el servicio de decisión no responde, se da prioridad a las suscripciones.
+Una ruta que omite la decisión completa de JEV puede usar una suscripción, pero no iniciar un envío de pago. Sigue siendo necesario tener
+permiso para usar destinos de pago. Una previsión, datos de cuota ausentes o un error transitorio
+no habilitan la API de pago. La llamada al servicio o modelo que decide la ruta se rige por separado.
+
+**Ajustar la velocidad a la cuota de suscripción** elige la velocidad más alta que permite el destino
+en una cuenta de suscripción Codex compatible. Usa el historial de consumo de cada ventana: si
+la previsión supera el 95 % al reiniciarse con Ultrafast, intenta Fast si está permitido. Si
+ninguna velocidad acelerada cumple el límite, o faltan datos recientes, usa la velocidad estándar.
+El ajuste de velocidad no inhabilita la suscripción ni autoriza el uso de la API de pago.
+Con la opción activa, las suscripciones de Anthropic y los destinos de API usan la velocidad estándar. Se respetan la compatibilidad
+del proveedor y la desactivación global del modo rápido.
+
+Puedes desactivar cada opción por separado con `off`. Ninguna comparte por sí sola datos de
+cuota con el servicio que decide la ruta.
+
 <a id="session-pin-for-jev"></a>
 
 ### Fijación de sesión para JEV

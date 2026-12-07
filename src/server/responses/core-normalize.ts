@@ -45,6 +45,7 @@ import type { ResolvedFastPolicy } from "../../providers/fastwire";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { applyXaiOauthFastModel, xaiOauthFastModelForDecision } from "../../providers/xai-fast-model";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../../combos/speed";
+import { planJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { NATIVE_ULTRAFAST_MODELS } from "../../codex/catalog/native-ultrafast";
 
@@ -174,6 +175,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   claudeGoAffinity?: HandleResponsesOptions["claudeGoAffinity"];
   droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
   comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
+  jevQuotaPacing?: boolean;
 }): Promise<void> {
   const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
   parsed._chatCompletionsInput = inboundWire === "chat";
@@ -308,6 +310,13 @@ export async function applyFinalRouteRequestNormalization(args: {
   parsed.options.serviceTier = tierValueAfterDecision(parsed.options.tierDecision, callerTier);
   if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
     delete (parsed._rawBody as Record<string, unknown>).service_tier;
+  }
+  // A paced JEV attempt starts at standard; the tier is chosen once the serving account is known.
+  if (args.jevQuotaPacing === true) {
+    planJevQuotaPacing(parsed, {
+      route, config, policy: fastPolicy, permitted: allowed, nativeUltraFast,
+      responseTierAuthoritative: responseTierAuthorityForProvider(route.provider),
+    });
   }
   if (fastPolicy.capability === true && fastPolicy.fastWire === null) {
     warnFastWireCapabilityGap(route.providerName, route.modelId);

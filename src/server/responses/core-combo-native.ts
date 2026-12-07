@@ -149,6 +149,8 @@ export interface ComboProtocolLanes {
     initialDecision: Pick<JevDecision, "effort"> | undefined,
     decisionOwnsEffort: boolean,
     comboSpeedTiers?: readonly OcxComboSpeedTier[],
+    /** JEV quota pacing: a native lane has no paced account, so its child is sent at standard. */
+    jevQuotaPacing?: boolean,
   ): NativeComboChildPlan | undefined;
 }
 
@@ -294,7 +296,9 @@ export function createComboProtocolLanes(input: {
         400, unrepresentableMessage(features), "invalid_request_error", "unsupported_feature",
       ), inbound);
     },
-    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers) => {
+    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers, jevQuotaPacing) => {
+      // Pacing accelerates Codex subscription sends only, and those leave through the bridge.
+      if (jevQuotaPacing) comboSpeedTiers = [];
       // Without the request's execution budget a native child could not share its sends, so it
       // keeps the bridge rather than opening a tracker of its own.
       if (!isRequestExecutionBudget(targetSendBudget)) return undefined;
@@ -306,6 +310,7 @@ export function createComboProtocolLanes(input: {
         if (initialDecision) return undefined;
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
         if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
+        if (jevQuotaPacing && body.speed === "fast") delete body.speed;
         return { route, body, sendBudget: targetSendBudget };
       }
       applyDroidReasoningDefault(body, droidDefaultEffort, {
@@ -330,6 +335,7 @@ export function createComboProtocolLanes(input: {
         if (initialDecision.effort === null) delete body.reasoning_effort;
         else body.reasoning_effort = initialDecision.effort;
       } else applyComboEffort(body, config, comboId, target, targetRoute);
+      if (jevQuotaPacing) delete body.service_tier;
       return { route, body, sendBudget: targetSendBudget, comboSpeedTiers };
     },
   };

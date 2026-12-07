@@ -116,6 +116,54 @@ at least two distinct targets. Continuous CI verification exercises hermetic loc
 `tests/routing/jev-service-exchange.test.ts` (covering `/decisions` endpoint rewriting, context projection, 2..255 option bounds,
 array/object answers, and duplicate-probability refusal) without live vendor network calls.
 
+## Subscription policy
+
+The JEV-only `jevSubscriptionFallback` and `jevQuotaPacing` booleans are independent and
+off by default. They use the shared combo validator and sparse storage. Omitted fields
+survive JEV updates and renames; false or null clears a field, and switching strategy
+drops both fields. These are local dispatch rules, separate from advisory evidence sent
+to a decision backend. Billing authorization still belongs to the existing request
+admission path.
+
+### Quota pacing
+
+`jevQuotaPacing: true` makes the speed tier of every dispatch of that combo a local choice:
+the caller's `service_tier` is not consulted, on the decision's first target and on failover
+targets alike. Version 1 accelerates Codex subscription sends only (the canonical OpenAI
+forward route in the shared quota group). API-key routes, Anthropic and model-variant Fast
+lanes are sent at standard, and so are the native Chat and Messages lanes.
+
+The choice happens in two steps, in `src/server/responses/jev-quota-pacing-apply.ts`,
+because the tier depends on the account and the account is selected late:
+
+1. Final-route normalization settles the request at standard and records the accelerated
+   tiers the route could send, through the same `comboBlocksSpeedTier` and `decideTier`
+   checks as an ordinary request. Only the target's explicit `speedTiers` count; a target
+   without one permits nothing. `fastMode: false` leaves no candidate, and `fastMode: true`
+   folds Ultrafast into Fast.
+2. After Codex account selection, and again before a retry rebuilds the request for a
+   different account, the fastest recorded tier that account can sustain is written to the
+   tier decision. An account with no usable evidence gets standard.
+
+`src/combos/jev-quota-pacing.ts` holds the forecast. For each current window it projects
+`used + rate x time to reset` and accepts a tier only if every window stays at or under
+95%. It uses only the verifiable tail of the current reset period and needs at least three
+points over a minimum span (30 minutes for the 5h window, six hours otherwise); the rate is
+the larger of the tail average and the recent rate. Consumption observed while this proxy
+sent only at a tier or faster counts as measured for that tier. All other consumption is
+scaled by a planning parameter (3 for Fast, 8 for Ultrafast). These are conservative
+defaults, not measured burn rates and not a billing statement. The observed rate is never
+discounted. A stale, reset-less or vanished window, an unusable account and a short history
+all resolve to standard.
+
+`src/combos/jev-quota-pacing-history.ts` keeps the history: one bucket per provider and
+account id, bound to a stable lineage (the Pool record's quota history identity, the main
+account's quota identity digest), so a credential refresh keeps it and a different account
+under the same id drops it. The activation owner feeds it from the advisory publications
+below, which is why a pacing combo also activates that owner. Requests read memory only.
+The history is persisted to `jev-quota-pacing-history.json` in the config directory through
+the hardened config-directory writer, on a debounce, and loaded once at activation.
+
 ## Loaded advisory quota
 
 `decisionQuotaSignals: true` is the per-Combo opt-in across TypeSafe, System One and model

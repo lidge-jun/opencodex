@@ -1,0 +1,307 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  chooseJevPacedTier, forecastJevPacingWindow, jevPacedTierForAccount, JEV_PACING_CEILING_PERCENT,
+  type JevPacingCurrentWindow,
+} from "../../src/combos/jev-quota-pacing";
+import {
+  flushJevPacingHistory, JEV_PACING_HISTORY_FILENAME, loadJevPacingHistory, noteJevPacingSend, readJevPacingSeries,
+  recordJevPacingWindows, replaceJevPacingRoster, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests,
+  type JevPacingPoint, type JevPacingTierRank,
+} from "../../src/combos/jev-quota-pacing-history";
+import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
+import { notifyCodexStoreLoaded, notifyMainRosterChanged, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import type { CodexAccountCredentialRecord, OcxConfig } from "../../src/types";
+
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const NOW = Date.UTC(2026, 11, 7, 12);
+
+/** Evenly spaced same-period points ending at `end`, rising linearly from `from` to `to` percent. */
+function ramp(resetAt: number, end: number, spanMs: number, from: number, to: number, count = 13, tier?: JevPacingTierRank): JevPacingPoint[] {
+  return Array.from({ length: count }, (_, index) => ({
+    at: end - spanMs + spanMs * index / (count - 1),
+    percent: from + (to - from) * index / (count - 1),
+    resetAt,
+    ...(tier !== undefined && index > 0 ? { tier } : {}),
+  }));
+}
+const reading = (window: string, percent: number, resetAt: number | undefined, observedAt = NOW): JevPacingCurrentWindow =>
+  ({ window, percent, observedAt, ...(resetAt !== undefined ? { resetAt } : {}) });
+
+describe("JEV quota pacing forecast", () => {
+  const weeklyReset = NOW + 3 * DAY;
+
+  test("picks the fastest permitted tier a light account sustains, and never one outside the permission", () => {
+    // 1% over the last day with three days left: 20 + 8 x 3 = 44% even at the Ultrafast planning factor.
+    const series = { weekly: ramp(weeklyReset, NOW, DAY, 19, 20) };
+    const windows = [reading("weekly", 20, weeklyReset)];
+    expect(chooseJevPacedTier({ windows, series, permitted: ["fast", "ultrafast"], now: NOW })).toMatchObject({ tier: "ultrafast", reason: "sustainable" });
+    expect(chooseJevPacedTier({ windows, series, permitted: ["fast"], now: NOW }).tier).toBe("fast");
+    expect(chooseJevPacedTier({ windows, series, permitted: ["ultrafast"], now: NOW }).tier).toBe("ultrafast");
+    expect(chooseJevPacedTier({ windows, series, permitted: [], now: NOW })).toMatchObject({ tier: "standard", reason: "no_permitted_tier" });
+  });
+
+  test("a tier is chosen only while its forecast stays under the ceiling", () => {
+    // 5% a day, three days left: standard 35%, Fast 20 + 45 = 65%, Ultrafast 20 + 120 = 140%.
+    const series = { weekly: ramp(weeklyReset, NOW, DAY, 15, 20) };
+    const choice = chooseJevPacedTier({ windows: [reading("weekly", 20, weeklyReset)], series, permitted: ["fast", "ultrafast"], now: NOW });
+    expect(choice.tier).toBe("fast");
+    expect(choice.forecasts[0]!.projected.standard).toBeCloseTo(35, 5);
+    expect(choice.forecasts[0]!.projected.fast).toBeCloseTo(65, 5);
+    expect(choice.forecasts[0]!.projected.ultrafast).toBeGreaterThan(JEV_PACING_CEILING_PERCENT);
+    // An Ultrafast-only permission cannot fall back to a Fast it was never granted.
+    expect(chooseJevPacedTier({ windows: [reading("weekly", 20, weeklyReset)], series, permitted: ["ultrafast"], now: NOW }))
+      .toMatchObject({ tier: "standard", reason: "no_sustainable_accelerated_tier" });
+  });
+
+  test("an account already burning past its reset stays at standard", () => {
+    // 49% used with 5.2 days left after burning about 27% a day.
+    const reset = NOW + 5.2 * DAY;
+    const series = { weekly: ramp(reset, NOW, 1.8 * DAY, 0.5, 49, 40) };
+    expect(chooseJevPacedTier({ windows: [reading("weekly", 49, reset)], series, permitted: ["fast", "ultrafast"], now: NOW }))
+      .toMatchObject({ tier: "standard", reason: "no_sustainable_accelerated_tier" });
+  });
+
+  test("history that is missing or too short is standard", () => {
+    const windows = [reading("weekly", 5, weeklyReset)];
+    expect(chooseJevPacedTier({ windows, series: undefined, permitted: ["fast"], now: NOW })).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    // Five hours is under the six-hour weekly minimum.
+    expect(chooseJevPacedTier({ windows, series: { weekly: ramp(weeklyReset, NOW, 5 * HOUR, 5, 5) }, permitted: ["fast"], now: NOW }).reason).toBe("insufficient_history");
+    // Two points are not a trend, however far apart.
+    expect(chooseJevPacedTier({ windows, series: { weekly: ramp(weeklyReset, NOW - HOUR, DAY, 5, 5, 2).slice(0, 1) }, permitted: ["fast"], now: NOW }).reason).toBe("insufficient_history");
+    expect(chooseJevPacedTier({ windows: undefined, series: undefined, permitted: ["fast"], now: NOW }).reason).toBe("unknown_account");
+    expect(chooseJevPacedTier({ windows: [], series: undefined, permitted: ["fast"], now: NOW }).reason).toBe("no_current_window");
+  });
+
+  test("every window must sustain the tier", () => {
+    const shortReset = NOW + 4 * HOUR;
+    const calmWeekly = ramp(weeklyReset, NOW, DAY, 19, 20);
+    const calmShort = ramp(shortReset, NOW, HOUR, 4.9, 5, 7);
+    const busyShort = ramp(shortReset, NOW, HOUR, 5, 15, 7); // 10% an hour, four hours left
+    const windows = (short: number) => [reading("weekly", 20, weeklyReset), reading("5h", short, shortReset)];
+    expect(chooseJevPacedTier({ windows: windows(5), series: { weekly: calmWeekly, "5h": calmShort }, permitted: ["fast", "ultrafast"], now: NOW }).tier).toBe("ultrafast");
+    const busy = chooseJevPacedTier({ windows: windows(15), series: { weekly: calmWeekly, "5h": busyShort }, permitted: ["fast", "ultrafast"], now: NOW });
+    expect(busy.tier).toBe("standard");
+    expect(busy.forecasts.find(row => row.window === "weekly")!.projected.ultrafast).toBeLessThan(JEV_PACING_CEILING_PERCENT);
+    // The short window's history alone is missing: the account is unknown, not half-known.
+    expect(chooseJevPacedTier({ windows: windows(5), series: { weekly: calmWeekly }, permitted: ["fast"], now: NOW }).reason).toBe("insufficient_history");
+  });
+
+  test("a stale, reset-less or vanished window is standard even when another window is fresh and calm", () => {
+    const shortReset = NOW + 4 * HOUR;
+    const series = { weekly: ramp(weeklyReset, NOW, DAY, 19, 20), "5h": ramp(shortReset, NOW, HOUR, 4.9, 5, 7) };
+    const short = reading("5h", 5, shortReset);
+    expect(chooseJevPacedTier({ windows: [reading("weekly", 20, weeklyReset, NOW - 31 * MIN), short], series, permitted: ["fast"], now: NOW }))
+      .toMatchObject({ tier: "standard", reason: "stale_window" });
+    expect(chooseJevPacedTier({ windows: [reading("weekly", 20, undefined), short], series, permitted: ["fast"], now: NOW }).reason).toBe("window_without_reset");
+    expect(chooseJevPacedTier({ windows: [reading("weekly", 20, NOW - 1), short], series, permitted: ["fast"], now: NOW }).reason).toBe("window_without_reset");
+    // The weekly window was observed in a period that is still running, but the reading no longer lists it.
+    expect(chooseJevPacedTier({ windows: [short], series, permitted: ["fast"], now: NOW })).toMatchObject({ tier: "standard", reason: "missing_window" });
+    // Once that stored period has ended, the window is simply gone.
+    const ended = { ...series, weekly: ramp(NOW - HOUR, NOW - 2 * HOUR, DAY, 19, 20) };
+    expect(chooseJevPacedTier({ windows: [short], series: ended, permitted: ["fast"], now: NOW }).tier).toBe("fast");
+  });
+
+  test("only the current reset period counts: an older period cannot stand in for missing history", () => {
+    const previous = ramp(NOW - 2 * HOUR, NOW - 3 * HOUR, 4 * DAY, 0, 1, 40);
+    const current = [{ at: NOW - HOUR, percent: 0, resetAt: weeklyReset }, { at: NOW, percent: 1, resetAt: weeklyReset }];
+    const windows = [reading("weekly", 1, weeklyReset)];
+    expect(chooseJevPacedTier({ windows, series: { weekly: [...previous, ...current] }, permitted: ["fast"], now: NOW }).reason).toBe("insufficient_history");
+    // With enough current-period history the older period is still ignored, not averaged in.
+    const enough = ramp(weeklyReset, NOW, 12 * HOUR, 0, 30);
+    const forecast = forecastJevPacingWindow("weekly", { percent: 30, resetAt: weeklyReset, observedAt: NOW }, [...previous, ...enough], NOW)!;
+    expect(forecast.spanMs).toBe(12 * HOUR);
+    expect(forecast.projected.standard).toBeCloseTo(30 + 30 / 12 * 72, 5);
+  });
+
+  test("a reading that drops inside a period restarts the verifiable history", () => {
+    const before = ramp(weeklyReset, NOW - 2 * HOUR, DAY, 30, 40);
+    const after = ramp(weeklyReset, NOW, HOUR, 10, 10, 4);
+    expect(forecastJevPacingWindow("weekly", { percent: 10, resetAt: weeklyReset, observedAt: NOW }, [...before, ...after], NOW)).toBeUndefined();
+  });
+
+  test("a recent burst counts even when the long average is calm", () => {
+    const shortReset = NOW + 2 * HOUR;
+    // Flat for two and a half hours, then 12% in the last half hour: 4.8%/h on average, 24%/h recently.
+    const series = [...ramp(shortReset, NOW - 30 * MIN, 2 * HOUR, 10, 10, 9), { at: NOW - 15 * MIN, percent: 16, resetAt: shortReset }, { at: NOW, percent: 22, resetAt: shortReset }];
+    const forecast = forecastJevPacingWindow("5h", { percent: 22, resetAt: shortReset, observedAt: NOW }, series, NOW)!;
+    expect(forecast.projected.standard).toBeCloseTo(22 + 24 * 2, 5);
+    expect(chooseJevPacedTier({ windows: [reading("5h", 22, shortReset)], series: { "5h": series }, permitted: ["fast"], now: NOW }).tier).toBe("standard");
+  });
+
+  test("the current reading is part of the history even before a point is stored for it", () => {
+    const stored = ramp(weeklyReset, NOW - 10 * MIN, DAY, 19, 20);
+    const forecast = forecastJevPacingWindow("weekly", { percent: 26, resetAt: weeklyReset, observedAt: NOW }, stored, NOW)!;
+    expect(forecast.usedPercent).toBe(26);
+    // 7% over a day and ten minutes on average, but 6% in the latest eighteen hours' worth of points.
+    expect(forecast.projected.standard).toBeGreaterThan(26 + 7 * 3 * 0.99);
+  });
+
+  test("measured same-tier consumption replaces the planning factor, and the observed rate is never reduced", () => {
+    // 10% a day with three days left: 20 + 30 = 50% as observed.
+    const windows = [reading("weekly", 20, weeklyReset)];
+    const unlabelled = forecastJevPacingWindow("weekly", { percent: 20, resetAt: weeklyReset, observedAt: NOW }, ramp(weeklyReset, NOW, DAY, 10, 20), NOW)!;
+    expect(unlabelled.projected.standard).toBeCloseTo(50, 5);
+    expect(unlabelled.projected.fast).toBeCloseTo(110, 5);
+    expect(chooseJevPacedTier({ windows, series: { weekly: ramp(weeklyReset, NOW, DAY, 10, 20) }, permitted: ["fast", "ultrafast"], now: NOW }).tier).toBe("standard");
+    // The same consumption, all of it observed while only Fast was being sent.
+    const measured = ramp(weeklyReset, NOW, DAY, 10, 20, 13, 1);
+    const fast = forecastJevPacingWindow("weekly", { percent: 20, resetAt: weeklyReset, observedAt: NOW }, measured, NOW)!;
+    expect(fast.projected.fast).toBeCloseTo(50, 5);
+    expect(fast.projected.standard).toBeCloseTo(50, 5); // not discounted for having been Fast
+    expect(fast.projected.ultrafast).toBeCloseTo(20 + 30 * 8, 5); // Fast evidence says nothing about Ultrafast
+    expect(chooseJevPacedTier({ windows, series: { weekly: measured }, permitted: ["fast", "ultrafast"], now: NOW }).tier).toBe("fast");
+    // Consumption measured at Ultrafast is at least what Fast would have cost.
+    const ultra = forecastJevPacingWindow("weekly", { percent: 20, resetAt: weeklyReset, observedAt: NOW }, ramp(weeklyReset, NOW, DAY, 10, 20, 13, 2), NOW)!;
+    expect(ultra.projected.fast).toBeCloseTo(50, 5);
+    expect(ultra.projected.ultrafast).toBeCloseTo(50, 5);
+  });
+});
+
+describe("JEV quota pacing history", () => {
+  let home = "";
+  const previousHome = process.env.OPENCODEX_HOME;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "ocx-jev-pacing-"));
+    process.env.OPENCODEX_HOME = home;
+    resetJevPacingHistoryForTests();
+  });
+  afterEach(async () => {
+    deactivateJevQuotaActivation();
+    await settleJevPacingHistoryPersistenceForTests();
+    resetJevPacingHistoryForTests();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(home);
+  });
+  const reset = NOW + 3 * DAY;
+  const weekly = (percent: number, observedAt: number, resetAt = reset) => [{ window: "weekly" as const, percent, observedAt, resetAt }];
+
+  test("accounts are isolated, and a sample needs a registered account at the listed generation", () => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }, { id: "b", lineage: "lineage-b", generation: 7 }]);
+    recordJevPacingWindows("codex", "a", 1, weekly(10, NOW - HOUR), NOW);
+    recordJevPacingWindows("codex", "a", 2, weekly(90, NOW - 30 * MIN), NOW); // a credential the roster does not list
+    recordJevPacingWindows("codex", "c", 1, weekly(50, NOW - HOUR), NOW); // never registered
+    recordJevPacingWindows("codex-main", "a", 1, weekly(70, NOW - HOUR), NOW); // another provider's id space
+    recordJevPacingWindows("codex", "b", 7, weekly(30, NOW - HOUR), NOW);
+    expect(readJevPacingSeries("codex", "a")?.weekly).toEqual([{ at: NOW - HOUR, percent: 10, resetAt: reset }]);
+    expect(readJevPacingSeries("codex", "b")?.weekly).toEqual([{ at: NOW - HOUR, percent: 30, resetAt: reset }]);
+    expect(readJevPacingSeries("codex", "c")).toBeUndefined();
+    expect(readJevPacingSeries("codex-main", "a")).toBeUndefined();
+  });
+
+  test("history survives a credential refresh of the same account and never crosses to a different one", () => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    recordJevPacingWindows("codex", "a", 1, weekly(10, NOW - HOUR), NOW);
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 2 }]);
+    recordJevPacingWindows("codex", "a", 2, weekly(11, NOW - 30 * MIN), NOW);
+    expect(readJevPacingSeries("codex", "a")?.weekly).toHaveLength(2);
+    // The same id now names another ChatGPT account.
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-other", generation: 3 }]);
+    expect(readJevPacingSeries("codex", "a")).toBeUndefined();
+    recordJevPacingWindows("codex", "a", 3, weekly(80, NOW - MIN), NOW);
+    expect(readJevPacingSeries("codex", "a")?.weekly).toEqual([{ at: NOW - MIN, percent: 80, resetAt: reset }]);
+    // An account without a lineage, or one that left the roster, has no history at all.
+    replaceJevPacingRoster("codex", [{ id: "a", generation: 3 }]);
+    expect(readJevPacingSeries("codex", "a")).toBeUndefined();
+  });
+
+  test("readings are thinned to one point per resolution step plus the newest", () => {
+    replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "main", generation: 1 }]);
+    for (let minute = 60; minute >= 0; minute--) recordJevPacingWindows("codex-main", "__main__", 1, weekly(60 - minute, NOW - minute * MIN), NOW);
+    const points = readJevPacingSeries("codex-main", "__main__")!.weekly!;
+    expect(points.length).toBeLessThanOrEqual(8);
+    expect(points[0]).toMatchObject({ at: NOW - HOUR, percent: 0 });
+    expect(points.at(-1)).toMatchObject({ at: NOW, percent: 60 });
+    // Out-of-order and reset-less readings are not history.
+    recordJevPacingWindows("codex-main", "__main__", 1, weekly(5, NOW - 30 * MIN), NOW);
+    recordJevPacingWindows("codex-main", "__main__", 1, [{ window: "weekly", percent: 61, observedAt: NOW }], NOW);
+    expect(readJevPacingSeries("codex-main", "__main__")!.weekly!.at(-1)).toMatchObject({ at: NOW, percent: 60 });
+  });
+
+  test("an interval is labelled with the slowest tier sent while it accumulated, or left unlabelled", () => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    const at = (hours: number) => NOW - 10 * HOUR + hours * HOUR;
+    noteJevPacingSend("codex", "a", 0, at(0) - HOUR); // creates the bucket well before the first interval
+    recordJevPacingWindows("codex", "a", 1, weekly(1, at(0)), NOW);
+    noteJevPacingSend("codex", "a", 1, at(0.5));
+    recordJevPacingWindows("codex", "a", 1, weekly(2, at(1)), NOW); // only Fast
+    noteJevPacingSend("codex", "a", 2, at(1.5));
+    noteJevPacingSend("codex", "a", 1, at(1.6));
+    recordJevPacingWindows("codex", "a", 1, weekly(3, at(2)), NOW); // Ultrafast and Fast: Fast
+    recordJevPacingWindows("codex", "a", 1, weekly(4, at(3)), NOW); // no send: not this proxy's traffic
+    noteJevPacingSend("codex", "a", 2, at(3.5));
+    noteJevPacingSend("codex", "a", 0, at(3.9));
+    recordJevPacingWindows("codex", "a", 1, weekly(5, at(4)), NOW); // a standard send in the interval
+    noteJevPacingSend("codex", "a", 2, at(4.1)); // within the carry of the standard send above
+    recordJevPacingWindows("codex", "a", 1, weekly(6, at(4.2)), NOW);
+    noteJevPacingSend("codex", "a", 2, at(5));
+    noteJevPacingSend("codex", "a", null, at(5.1));
+    recordJevPacingWindows("codex", "a", 1, weekly(7, at(5.5)), NOW); // a send whose tier is unknown
+    expect(readJevPacingSeries("codex", "a")!.weekly!.map(point => point.tier)).toEqual([undefined, 1, 1, undefined, 0, 0, undefined]);
+  });
+
+  test("history persists across a restart for the same account only", async () => {
+    replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "main-lineage", generation: 1 }]);
+    recordJevPacingWindows("codex-main", "__main__", 1, weekly(10, NOW - HOUR), NOW);
+    recordJevPacingWindows("codex-main", "__main__", 1, weekly(12, NOW - 30 * MIN), NOW);
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    const path = join(home, JEV_PACING_HISTORY_FILENAME);
+    expect(existsSync(path)).toBe(true);
+    expect(readFileSync(path, "utf8")).not.toContain("accessToken");
+    resetJevPacingHistoryForTests();
+    loadJevPacingHistory(NOW);
+    expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined(); // not until the account is registered again
+    replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "main-lineage", generation: 9 }]);
+    expect(readJevPacingSeries("codex-main", "__main__")?.weekly).toHaveLength(2);
+    resetJevPacingHistoryForTests();
+    loadJevPacingHistory(NOW);
+    replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "another-login", generation: 9 }]);
+    expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined();
+    // Points past the retention age are dropped at the disk boundary.
+    resetJevPacingHistoryForTests();
+    loadJevPacingHistory(NOW + 9 * DAY);
+    replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "main-lineage", generation: 9 }]);
+    expect(readJevPacingSeries("codex-main", "__main__")?.weekly).toBeUndefined();
+  });
+
+  test("a pacing combo feeds main and Pool history from the live quota publications", () => {
+    const pacing = { port: 0, defaultProvider: "openai", providers: {},
+      combos: { auto: { strategy: "jev", jevQuotaPacing: true, targets: [{ provider: "openai", model: "m", speedTiers: ["fast"] }] } } } as unknown as OcxConfig;
+    const now = Date.now();
+    const liveReset = now + 3 * DAY;
+    const publish = (provider: string, id: string, generation: number, percentAt: (hoursAgo: number) => number) => {
+      for (const hoursAgo of [8, 6, 4, 2, 0]) {
+        publishDecisionAccountQuota(provider, id, generation, [{ window: "weekly", percent: percentAt(hoursAgo), observedAt: now - hoursAgo * HOUR - 1000, resetAt: liveReset }], false);
+      }
+    };
+    const pool = { generation: 4, quotaHistoryIdentity: crypto.randomUUID(),
+      credential: { accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account" } } as unknown as CodexAccountCredentialRecord;
+
+    // Signals alone do not collect pacing history.
+    reconcileJevQuotaActivation({ ...pacing, combos: { auto: { ...pacing.combos!.auto!, jevQuotaPacing: undefined, decisionQuotaSignals: true } } } as OcxConfig);
+    notifyMainRosterChanged(() => ({ generation: 1, usable: true, lineage: "main-lineage" }));
+    publish("codex-main", "__main__", 1, () => 10);
+    expect(jevPacedTierForAccount({ provider: "codex-main", id: "__main__" }, ["fast"])).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+
+    reconcileJevQuotaActivation(pacing);
+    notifyMainRosterChanged(() => ({ generation: 1, usable: true, lineage: "main-lineage" }));
+    notifyCodexStoreLoaded({ "pool-1": pool, "pool-2": { ...pool, quotaHistoryIdentity: crypto.randomUUID() } });
+    publish("codex-main", "__main__", 1, () => 10); // calm main
+    publish("codex", "pool-1", 4, hoursAgo => 60 - hoursAgo * 5); // a Pool account burning 5% an hour
+    expect(jevPacedTierForAccount({ provider: "codex-main", id: "__main__" }, ["fast"])).toMatchObject({ tier: "fast", reason: "sustainable" });
+    expect(jevPacedTierForAccount({ provider: "codex", id: "pool-1" }, ["fast"])).toMatchObject({ tier: "standard", reason: "no_sustainable_accelerated_tier" });
+    expect(jevPacedTierForAccount({ provider: "codex", id: "pool-2" }, ["fast"])).toMatchObject({ tier: "standard", reason: "unknown_account" });
+    expect(jevPacedTierForAccount(undefined, ["fast"]).reason).toBe("unknown_account");
+
+    // An unusable account is unknown, and turning pacing off forgets the history.
+    notifyMainRosterChanged(() => ({ generation: 1, usable: false, lineage: "main-lineage" }));
+    expect(jevPacedTierForAccount({ provider: "codex-main", id: "__main__" }, ["fast"]).reason).toBe("unknown_account");
+    reconcileJevQuotaActivation({ ...pacing, combos: {} });
+    expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined();
+  });
+});

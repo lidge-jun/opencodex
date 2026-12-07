@@ -16,6 +16,7 @@ import { Notice, Switch } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect, StrategySeg, TargetEditor } from "./combo-workspace-controls";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
+import { ComboJevRoutingOptions } from "./combo-workspace-jev-routing-options";
 import { applySavedTargetOrder, mergeComboDraft } from "./combo-workspace-merge";
 import { COMBO_STRATEGY_HINT_KEYS, COMBO_TARGETS_HINT_KEYS } from "../combo-workspace-data";
 import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
@@ -108,7 +109,7 @@ export function DetailPanel({
   const [conflicts, setConflicts] = useState<string[]>([]);
   const dirty = !draftEquals(draft, baseline);
   const allTargetsExhausted = comboQuotaState(draft.targets, providerQuotaStates, providerMap) === "exhausted";
-  const baselineSyncKey = JSON.stringify([baseline.revision, baseline.id, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, Boolean(baseline.allowMeteredTargets), Boolean(baseline.quotaOnlyFallback), Boolean(baseline.preserveFallbackModel), baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.speedTiers, t.modelProfile, Boolean(t.metered)])]);
+  const baselineSyncKey = JSON.stringify([baseline.revision, baseline.id, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, Boolean(baseline.jevSubscriptionFallback), Boolean(baseline.jevQuotaPacing), Boolean(baseline.allowMeteredTargets), Boolean(baseline.quotaOnlyFallback), Boolean(baseline.preserveFallbackModel), baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.speedTiers, t.modelProfile, Boolean(t.metered)])]);
   const syncedBaseline = useRef({ key: baselineSyncKey, item: baseline });
   const effortMap = useMemo(() => {
     const map = new Map<string, string[] | undefined>();
@@ -368,20 +369,27 @@ export function DetailPanel({
               </p>
             </div>
             {draft.strategy === "jev" && (
-              <ComboJevDecisionSection
-                idPrefix="cwi-edit"
-                apiBase={apiBase}
-                combo={draft}
-                combos={combos}
-                providers={providers}
-                models={models}
-                decisionProvider={draft.decisionProvider ?? null}
-                decisionModel={draft.decisionModel ?? null}
-                decisionTimeoutMs={draft.decisionTimeoutMs ?? null}
-                sessionPin={draft.sessionPin}
-                disabled={busy}
-                onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
-              />
+              <>
+                <ComboJevRoutingOptions
+                  draft={draft}
+                  disabled={busy}
+                  onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
+                />
+                              <ComboJevDecisionSection
+                  idPrefix="cwi-edit"
+                  apiBase={apiBase}
+                  combo={draft}
+                  combos={combos}
+                  providers={providers}
+                  models={models}
+                  decisionProvider={draft.decisionProvider ?? null}
+                  decisionModel={draft.decisionModel ?? null}
+                  decisionTimeoutMs={draft.decisionTimeoutMs ?? null}
+                  sessionPin={draft.sessionPin}
+                  disabled={busy}
+                  onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
+                />
+              </>
             )}
             <div className="cwi-field">
               <label htmlFor="cwi-effort">{t("cws.field.defaultEffort")}</label>

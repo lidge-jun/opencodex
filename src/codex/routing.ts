@@ -46,6 +46,7 @@ import {
   deleteAllScopedHealth,
   deleteScopedHealth,
   dropSpentCredentialFailure,
+  ownedMainHold,
   getAccountHealth,
   getCodexAccountCooldownUntil,
   getCodexAccountSoftAvoidUntil,
@@ -1457,7 +1458,7 @@ export function recordCodexUpstreamOutcome(
       const prior = scopedHealthFor(accountId, quotaScope);
       const cooldownGeneration = (prior?.cooldownGeneration ?? 0) + 1;
       const ownsLease = meta.probeQuotaScope === quotaScope && ownsProbeLease(prior, meta);
-      setScopedHealth(accountId, quotaScope, {
+      setScopedHealth(accountId, quotaScope, ownedMainHold({
         consecutiveFailures: 0,
         lastFailureStatus,
         lastFailureAt: now,
@@ -1473,7 +1474,7 @@ export function recordCodexUpstreamOutcome(
             ...(prior?.probeLeaseGeneration !== undefined ? { probeLeaseGeneration: prior.probeLeaseGeneration } : {}),
             ...(prior?.lastProbeAt !== undefined ? { lastProbeAt: prior.lastProbeAt } : {}),
         }),
-      });
+      }, meta.mainFailureWindowDispatch));
       // The shared native scope is the existing account-wide native behavior:
       // threads must leave it and new requests should prefer an eligible account.
       // Reserve remains isolated so a same-account Terra/Luna combo fallback can run.
@@ -1506,7 +1507,7 @@ export function recordCodexUpstreamOutcome(
     const cooldownGeneration = (prior?.cooldownGeneration ?? 0) + 1;
     // A failed probe concludes its lease; an unrelated 429 leaves the live probe alone.
     const ownsLease = ownsProbeLease(prior, meta);
-    setAccountHealth(accountId, {
+    setAccountHealth(accountId, ownedMainHold({
       consecutiveFailures: 0,
       lastFailureStatus,
       lastFailureAt: now,
@@ -1522,7 +1523,7 @@ export function recordCodexUpstreamOutcome(
           ...(prior?.probeLeaseGeneration !== undefined ? { probeLeaseGeneration: prior.probeLeaseGeneration } : {}),
           ...(prior?.lastProbeAt !== undefined ? { lastProbeAt: prior.lastProbeAt } : {}),
         }),
-    });
+    }, meta.mainFailureWindowDispatch));
     if (!meta.fixedAccount) {
       clearThreadAccountMapForAccount(accountId, "quota_refusal");
       // An independent native quota request may discover an account-wide throttle,

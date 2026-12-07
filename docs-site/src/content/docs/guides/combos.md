@@ -362,6 +362,39 @@ API `false` disables the switch. Omitted fields survive JEV updates, target repl
 rename, including saves through the existing editor. Switching away from JEV removes both
 quota settings. No new editor controls or background quota work are enabled.
 
+### Subscription-first fallback and automatic speed for JEV
+
+Existing JEV Combos keep their behavior until you enable either policy:
+
+```bash
+ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on
+```
+
+**Require subscription exhaustion before paid fallback** restricts metered inference to
+configured API targets with confirmed exhaustion of their corresponding subscription route.
+Matching uses the actual provider family and model, after routing. JEV still compares different models
+by task suitability; the fallback order prefers subscriptions if the decision service is unavailable.
+A route that bypasses the full JEV decision can use a subscription but cannot initiate paid fallback.
+The original paid-call permission still applies. A nearly exhausted quota indicator, a
+forecast, unavailable quota data, or a transient provider error does not unlock paid inference.
+The hosted decision service or configured decision model is a separate call.
+
+**Adjust speed to subscription quota** chooses the fastest supported speed permitted by the
+target's speed settings on a supported Codex subscription account. It measures changes in the
+used quota percentage, not output tokens per second. Each applicable window must be projected
+to use at most 95% by its own reset. If Ultrafast would exceed that ceiling, the proxy tries
+Fast when permitted; if neither fits or the evidence is stale or incomplete, it uses Standard.
+
+History is local to the account. The proxy needs at least three readings in the current reset
+period spanning 30 minutes for a five-hour window or six hours for a weekly or monthly window.
+It considers long-term consumption and recent bursts. Without observations at the proposed speed,
+it uses planning factors of 3 for Fast and 8 for Ultrafast; these are estimates, not billing rates.
+Other routes, including Anthropic subscriptions and metered APIs, use Standard. An operator-wide
+Fast disable still applies. A speed forecast never blocks a subscription or unlocks paid inference.
+
+Both switches are independently reversible with `off`; they do not enable advisory quota
+sharing with the decision service.
+
 ### Session pin for JEV
 
 A JEV Combo decides a target for every request, so consecutive turns of one conversation can move

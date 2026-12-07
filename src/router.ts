@@ -1,3 +1,4 @@
+import { jevSubscriptionTargetAllowed } from "./combos/jev-subscription-fallback";
 import { isBareOpenAiFamilyModel } from "./codex/control-plane-models";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "./types";
 import { createHash } from "node:crypto";
@@ -552,7 +553,7 @@ function routeModelInternal(
     const combo = tryPickComboModel(config, modelId, preview, (target, now) => comboDestinationQuotaExhausted(config, target, now),
       Array.isArray(config.deniedModels) && config.deniedModels.length > 0
         ? target => !comboMemberDenied(config, target)
-        : undefined);
+        : undefined, (definition, target, now) => jevSubscriptionTargetAllowed(config, definition, target, { resolveTarget: routeConcreteModel, paidConsent: false, now }));
     if (combo) {
       const concrete = `${combo.target.provider}/${combo.target.model}`;
       // The selected target is already a concrete provider/model reference. Resolve it without

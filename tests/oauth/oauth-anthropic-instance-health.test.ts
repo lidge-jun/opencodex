@@ -235,3 +235,71 @@ test("an uncovered reset-derived cooldown can still be recovered by the reset re
   await admitAnthropicAccountAfterReset("anthropic", id, { claimedAt: now + 1, cleared: ["five_hour"] });
   expect(projectStoredOAuthAccountHealth("anthropic", account, Date.now(), { observeOnly: true }).status).toBe("healthy");
 });
+
+test("JEV authorizes only the native API for the spent model and keeps independent OAuth pools separate", async () => {
+  const { jevSubscriptionTargetAllowed } = await import("../../src/combos/jev-subscription-fallback");
+  const { routeConcreteModel } = await import("../../src/router");
+  const { handleResponses } = await import("../../src/server/responses");
+  const { config } = f, model = "claude-sonnet-4-6";
+  const paid = { provider: "anthropic-apikey", model };
+  const one = { provider: "anthropic", model }, two = { provider: "anthropic2", model };
+  const sent: string[] = [];
+  config.providers["anthropic-apikey"] = { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", apiKey: "synthetic-paid",
+    fetch: (async (_url, init) => {
+      expect(new Headers(init?.headers).get("x-api-key")).toBe("synthetic-paid");
+      sent.push(JSON.parse(String(init?.body)).model);
+      return Response.json({ type: "error", error: { type: "invalid_request_error", message: "fixture stop" } }, { status: 400 });
+    }) as typeof fetch };
+  const combo = { strategy: "jev" as const, jevSubscriptionFallback: true, allowMeteredTargets: true, targets: [paid, one, two] };
+  config.combos = { auto: combo };
+  const now = Date.now();
+  const headers = new Headers({ "anthropic-ratelimit-unified-5h-status": "rejected" });
+  const admitted = () => jevSubscriptionTargetAllowed(config, combo, paid, { resolveTarget: routeConcreteModel, paidConsent: true });
+  for (const id of f.ids) f.routing.anthropicRoutingFor("anthropic").recordAnthropicAccount429(config, id, "60", now, headers);
+  expect(admitted()).toBe(false);
+  for (const id of f.ids) f.routing.anthropicRoutingFor("anthropic2").recordAnthropicAccount429(config, id, "60", now);
+  expect(admitted()).toBe(false); // Retry-After only.
+  for (const id of f.ids) f.routing.anthropicRoutingFor("anthropic2").recordAnthropicAccount429(config, id, "120", now, headers);
+  expect(admitted()).toBe(true);
+  const planned = routeConcreteModel(config, paid.provider + "/" + model);
+  expect(jevSubscriptionTargetAllowed(config, combo, paid, { resolveTarget: routeConcreteModel, paidConsent: true, actual: { ...planned, modelId: "claude-opus-5-5" } })).toBe(false);
+  const other = { ...planned, provider: { ...planned.provider, baseUrl: "https://relay.example.test" } };
+  expect(jevSubscriptionTargetAllowed(config, combo, paid, { resolveTarget: routeConcreteModel, paidConsent: true, actual: other })).toBe(false);
+  const request = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "combo/auto", input: "hello" }) });
+  const { acquireOwnedSpendHome } = await import("../helpers/owned-spend-home");
+  const release = acquireOwnedSpendHome();
+  try {
+    const response = await handleResponses(request, config, { model: "", provider: "" }, { admission: { kind: "loopback", source: "loopback" } });
+    await response.text();
+    expect(sent).toEqual([model]);
+  } finally { release(); }
+});
+
+test("JEV rechecks a model's pool after the subscription rejects the physical request", async () => {
+  const { handleResponses } = await import("../../src/server/responses");
+  const { acquireOwnedSpendHome } = await import("../helpers/owned-spend-home");
+  const release = acquireOwnedSpendHome();
+  const model = "claude-sonnet-4-6";
+  const sent: string[] = [];
+  const headers = { "anthropic-ratelimit-unified-5h-status": "rejected", "retry-after": "60" };
+  f.routing.anthropicRoutingFor("anthropic").recordAnthropicAccount429(f.config, f.ids[1], "60", Date.now(), new Headers(headers));
+  f.config.providers.anthropic!.fetch = (async () => {
+    sent.push("subscription");
+    return Response.json({ type: "error", error: { type: "rate_limit_error", message: "Plan window exhausted" } }, { status: 429, headers });
+  }) as typeof fetch;
+  f.config.providers["anthropic-apikey"] = { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", apiKey: "synthetic-paid",
+    fetch: (async (_url, init) => {
+      sent.push(new Headers(init?.headers).get("x-api-key") === "synthetic-paid" ? "paired API" : "wrong identity");
+      return Response.json({ type: "error", error: { type: "invalid_request_error", message: "fixture" } }, { status: 400 });
+    }) as typeof fetch };
+  f.config.combos = { auto: { strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true,
+    targets: [{ provider: "anthropic", model }, { provider: "anthropic-apikey", model }] } };
+  try {
+    const response = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/auto", input: "hello" }) }), f.config, { model: "", provider: "" },
+      { admission: { kind: "loopback", source: "loopback" } });
+    await response.text();
+    expect(sent).toEqual(["subscription", "paired API"]);
+  } finally { release(); }
+});

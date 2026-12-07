@@ -288,11 +288,15 @@ export interface HandleResponsesOptions {
   comboAttempt?: boolean;
   /** Explicit speeds the selected Combo target permits for this concrete attempt. */
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
+  /** The Combo attempt belongs to a JEV combo with `jevQuotaPacing`: the speed tier is paced, not requested. */
+  jevQuotaPacing?: boolean;
   /**
    * Filled by a Combo bridge child with the route it settled on and that route's identity, so the Combo loop
    * checks paid consent and a pinned continuation's route against the destination the child sends to.
    */
   comboChildRoute?: { route?: RouteResult; identity?: string };
+  /** Recheck the settled physical route against the subscription gate just before inference. */
+  comboSubscriptionSendAllowed?: (settled: RouteResult) => boolean;
   /** `union` combo with no member whose window fits: the child keeps the loose direct admission. */
   comboContextDegraded?: boolean;
   /** A union combo admitted this image-bearing child through a dispatchable vision plan. */

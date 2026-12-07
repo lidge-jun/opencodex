@@ -119,3 +119,27 @@ test("Classic preserves a conflicting draft until the editor chooses which value
   expect(editor.writes[0]?.combo.alias).toBe("local-alias");
   expect(editor.writes[0]?.combo.targets[0]?.speedTiers).toEqual([]);
 });
+
+test("Classic can switch JEV quota rules off and preserves independent changes from a refresh", async () => {
+  const editor = createEditor();
+  const original = { ...baseline(["fast"]), strategy: "jev" as const, jevSubscriptionFallback: true };
+  const routingSwitch = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")]
+    .find(button => button.textContent === label)!;
+  await editor.render(original);
+  const subscriptionFallback = routingSwitch("Require confirmed exhaustion before paid fallback");
+  const quotaPacing = routingSwitch("Adjust speed to projected quota");
+  expect((subscriptionFallback.getAttribute("aria-checked") ?? subscriptionFallback.getAttribute("aria-pressed"))).toBe("true");
+  expect((quotaPacing.getAttribute("aria-checked") ?? quotaPacing.getAttribute("aria-pressed"))).toBe("false");
+
+  await act(async () => { subscriptionFallback.click(); });
+  await editor.render({ ...original, jevQuotaPacing: true });
+  expect((subscriptionFallback.getAttribute("aria-checked") ?? subscriptionFallback.getAttribute("aria-pressed"))).toBe("false");
+  expect((quotaPacing.getAttribute("aria-checked") ?? quotaPacing.getAttribute("aria-pressed"))).toBe("true");
+  await act(async () => { editor.save().click(); });
+  expect(editor.writes[0]?.combo).toMatchObject({
+    jevSubscriptionFallback: false,
+    jevQuotaPacing: true,
+    targets: [{ provider: "openai", model: "gpt-6.2-sol", speedTiers: ["fast"] }],
+  });
+  expect(editor.writes[0]?.combo).not.toHaveProperty("allowMeteredTargets");
+});

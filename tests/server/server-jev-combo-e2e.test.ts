@@ -759,3 +759,24 @@ test("JEV quota uses ordinary native alias resolution but preserves the configur
     expect(questions.route.criteria["astra/neutral:low"]!.quota).toMatchObject({ tier: "healthy", used_percent: 20 });
   } finally { deactivateJevQuotaEvidence(); home.remove(); }
 });
+
+test("JEV service receives only included targets while their same-model API alternatives are locked", async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  const model = "gpt-6-astra";
+  const config = makeConfig({ jevFetch: choiceFetch("openai-apikey/gpt-6-astra:medium", seen) });
+  config.providers.openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
+  config.providers["openai-apikey"] = { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture" };
+  config.providers.anthropic = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" };
+  config.combos!.auto = { strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true, targets: [
+    { provider: "openai-apikey", model }, { provider: "openai", model }, { provider: "anthropic", model: "claude-opus-5-5" },
+  ] };
+  const dispatches: string[] = [];
+  const result = await execute(config, body => { dispatches.push(String(body.model)); return success(String(body.model)); });
+  expect(result.status).toBe(200);
+  expect(seen).toHaveLength(1);
+  const options = JSON.stringify(seen[0]!.questions);
+  expect(options).toContain("openai/gpt-6-astra");
+  expect(options).toContain("anthropic/claude-opus-5-5");
+  expect(options).not.toContain("openai-apikey");
+  expect(dispatches).toEqual(["openai/gpt-6-astra"]);
+});

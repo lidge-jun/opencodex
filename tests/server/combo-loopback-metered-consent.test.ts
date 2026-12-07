@@ -1022,3 +1022,68 @@ test("a router-collapsed send keeps the consent its prepared paid destination ne
   expect(await refused.json()).toMatchObject({ error: { code: "combo_metered_consent_required" } });
   expect(sent).toEqual(["paid"]);
 });
+
+test("JEV paid candidates require current same-model subscription proof and existing consent", async () => {
+  const cfg = config(true, "jev");
+  const model = "gpt-5.6-luna";
+  const paid = { provider: "openai-apikey", model, metered: true };
+  cfg.providers.openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward",
+    codexAccountMode: "pool", fetch: (async () => {
+      sent.push("subscription");
+      return Response.json({ error: { code: "rate_limit_exceeded", message: "temporarily busy" } }, { status: 429 });
+    }) as typeof fetch };
+  cfg.providers["openai-apikey"] = { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture-paid",
+    fetch: (async (_url, init) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-paid");
+      const body = JSON.parse(String(init?.body));
+      expect(body.model).toBe(model);
+      sent.push("paid");
+      return Response.json({ error: { code: "invalid_request_error", message: "fixture stop" } }, { status: 400 });
+    }) as typeof fetch };
+  const subscription = { provider: "openai", model };
+  cfg.combos!.chain = { strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true, targets: [paid, subscription] };
+  // The canonical Codex transport owns its fetch; intercept that transport as well as the API adapter.
+  spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === "chatgpt.com" && url.pathname.endsWith("/responses")) return cfg.providers.openai!.fetch!(input, init);
+    return Response.json({});
+  }) as typeof fetch);
+  const id = "jev-paid-pool";
+  cfg.codexPool = { poolOnly: true };
+  cfg.codexAccounts = [{ id, email: "fixture@example.test", isMain: false, logLabel: "pjev" }];
+  cfg.activeCodexAccountId = id;
+  saveCodexAccountCredential(id, { accessToken: "fixture-access", refreshToken: "fixture-refresh",
+    expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-workspace" });
+  const reset = Math.floor((Date.now() + 600_000) / 1000);
+  try {
+    setAccountQuotaFromParsed(id, { weeklyPercent: 99, weeklyResetAt: reset });
+    await post("responses", cfg, local);
+    expect(sent).not.toContain("paid");
+    setAccountQuotaFromParsed(id, { weeklyPercent: 100, weeklyResetAt: reset });
+    expect(comboDestinationQuotaExhausted(cfg, subscription, Date.now())).toBe(true);
+    sent.length = 0;
+    expect(await post("responses", cfg, keyed)).toBe(403);
+    expect(sent).toEqual([]);
+    cfg.combos!.chain!.targets = [{ ...paid, model: "gpt-6-astra" }, subscription];
+    await post("responses", cfg, local);
+    expect(sent).toEqual([]);
+    cfg.combos!.chain!.targets = [paid, subscription];
+    cfg.fallback = { providers: { openai: { provider: false } } };
+    expect(await post("responses", cfg, local)).toBe(429);
+    expect(sent).toEqual([]);
+    delete cfg.fallback;
+    await post("responses", cfg, local);
+    expect(sent).toEqual(["paid"]);
+    const pacing = secondPacingWait("openai-apikey");
+    const send = () => handleResponses(request("responses"), cfg, { model: "", provider: "" }, { admission: local });
+    await (await send()).text();
+    const waiting = send();
+    await pacingStarted(pacing, waiting);
+    setAccountQuotaFromParsed(id, { weeklyPercent: 12, weeklyResetAt: reset });
+    pacing.release();
+    const refused = await waiting;
+    expect(refused.status).toBe(429);
+    await refused.text();
+    expect(sent.filter(provider => provider === "paid")).toHaveLength(2);
+  } finally { clearAccountQuota(id); clearCodexUpstreamHealth(); }
+});

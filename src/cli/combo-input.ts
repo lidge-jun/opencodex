@@ -11,6 +11,8 @@ type ComboInput = {
   jevEffortMode?: "decide" | "client";
   nativeAlias?: boolean;
   allowMeteredTargets?: boolean;
+  jevSubscriptionFallback?: boolean;
+  jevQuotaPacing?: boolean;
   quotaOnlyFallback?: boolean;
   preserveFallbackModel?: boolean;
 };
@@ -91,6 +93,8 @@ export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {
   const jevEffort = takeOptionWithSyntax(args, "--jev-effort-mode")?.value;
   const nativeAlias = takeNativeAlias(args);
   const metered = takeOnOff(args, "--allow-metered-targets");
+  const jevSubscriptionFallback = takeOnOff(args, "--jev-subscription-fallback");
+  const jevQuotaPacing = takeOnOff(args, "--jev-quota-pacing");
   const quotaOnlyFallback = takeOnOff(args, "--quota-only-fallback");
   const preserveFallbackModel = takeOnOff(args, "--preserve-fallback-model");
   if (file !== undefined && args.some(arg => arg === "--targets" || arg.startsWith("--targets="))) {
@@ -122,6 +126,8 @@ export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {
     ...(jevEffort === undefined ? {} : { jevEffortMode: jevEffort }),
     ...(nativeAlias === undefined ? {} : { nativeAlias }),
     ...(metered === undefined ? {} : { allowMeteredTargets: metered }),
+    ...(jevSubscriptionFallback === undefined ? {} : { jevSubscriptionFallback }),
+    ...(jevQuotaPacing === undefined ? {} : { jevQuotaPacing }),
     ...(quotaOnlyFallback === undefined ? {} : { quotaOnlyFallback }),
     ...(preserveFallbackModel === undefined ? {} : { preserveFallbackModel }),
   };

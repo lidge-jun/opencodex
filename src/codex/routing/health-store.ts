@@ -1,3 +1,4 @@
+import type { MainQuotaDispatch } from "../main-account-cache";
 import { isCodexAccountGenerationLive } from "../account-store";
 import { NATIVE_RESERVE_MODEL } from "../catalog/native-models";
 import { MAIN_CODEX_ACCOUNT_ID } from "../account-id";
@@ -331,6 +332,17 @@ export function getCodexAccountSoftAvoidUntil(accountId: string, now = Date.now(
 
 export function isCodexAccountSoftAvoided(accountId: string, now = Date.now()): boolean {
   return getCodexAccountSoftAvoidUntil(accountId, now) !== null;
+}
+
+// Keep credential provenance out of dashboard snapshots and persisted health. Replacement,
+// recovery or clearing drops the exact row that a paid-route verifier may consult.
+const mainHoldDispatches = new WeakMap<CodexUpstreamHealth, MainQuotaDispatch>();
+export function ownedMainHold(health: CodexUpstreamHealth, dispatch?: MainQuotaDispatch | null): CodexUpstreamHealth {
+  if (dispatch) mainHoldDispatches.set(health, dispatch);
+  return health;
+}
+export function mainHoldBelongsTo(health: CodexUpstreamHealth, dispatch: MainQuotaDispatch): boolean {
+  return mainHoldDispatches.get(health) === dispatch;
 }
 
 /**

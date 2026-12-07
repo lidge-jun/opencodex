@@ -4,8 +4,13 @@
  * The decision snapshot (`src/providers/quota-decision-snapshot.ts`) is imported here and by
  * nothing on the core path. Core credential stores and quota producers call the slot in
  * `src/lib/decision-quota-sink.ts`; this module registers the snapshot-backed sink only while the
- * live config has a JEV combo with `decisionQuotaSignals: true`, and withdraws everything when the
- * last such combo is turned off, deleted or the config root changes.
+ * live config has a JEV combo with `decisionQuotaSignals: true` or `jevQuotaPacing: true`, and
+ * withdraws everything when the last such combo is turned off, deleted or the config root changes.
+ *
+ * While a pacing combo is live the same publications also feed the per-account pacing history
+ * (`jev-quota-pacing-history.ts`): rosters register the lineage of each account, and every
+ * accepted window publication appends a sample. The history is loaded from disk once, here, at
+ * activation.
  *
  * Activation replays the current stores through observe-only reads (`peekAuthStore`,
  * `peekCodexAccountRecordStore`, `peekMainDecisionRow`): no hardening, backup, write, credential
@@ -26,6 +31,9 @@ import { peekAuthStore } from "../oauth/store";
 import { peekCodexAccountRecordStore } from "../codex/account-store";
 import { peekMainDecisionRow } from "../codex/main-account-cache";
 import { createHash } from "node:crypto";
+import { MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
+import { poolQuotaHistoryIdentityOf } from "../codex/account-store";
+import { deactivateJevPacingHistory, loadJevPacingHistory, recordJevPacingWindows, replaceJevPacingRoster } from "./jev-quota-pacing-history";
 import type { AuthStore } from "../oauth/store";
 import type { CodexAccountCredentialRecord, OcxConfig } from "../types";
 
@@ -52,23 +60,33 @@ function publishCodexDecisionQuotaRoster(store: Readonly<Record<string, CodexAcc
       id, generation: row.generation,
       usable: !!row.credential && row.deletedAt == null && !row.codexValidationPending && !row.lastCodexValidationTerminal,
     })));
+    if (active?.pacing) replaceJevPacingRoster("codex", Object.entries(store).map(([id, row]) => ({ id, generation: row.generation, lineage: poolQuotaHistoryIdentityOf(row) })));
   } catch {
     try { withdrawDecisionQuotaRoster("codex"); } catch { /* unknown */ }
+    if (active?.pacing) replaceJevPacingRoster("codex", []);
   }
 }
 
-/** Whether a config enables advisory quota signals on at least one JEV combo. */
+/** Whether a config enables quota pacing on at least one JEV combo. */
+export function jevQuotaPacingWanted(config: Pick<OcxConfig, "combos"> | null | undefined): boolean {
+  return Object.values(config?.combos ?? {}).some(combo => combo?.strategy === "jev" && combo.jevQuotaPacing === true);
+}
+
+/** Whether a config needs loaded quota evidence: advisory signals or pacing on at least one JEV combo. */
 export function jevQuotaSignalsWanted(config: Pick<OcxConfig, "combos"> | null | undefined): boolean {
-  return Object.values(config?.combos ?? {}).some(combo => combo?.strategy === "jev" && combo.decisionQuotaSignals === true);
+  return jevQuotaPacingWanted(config)
+    || Object.values(config?.combos ?? {}).some(combo => combo?.strategy === "jev" && combo.decisionQuotaSignals === true);
 }
 
 /** Publish the native-main row, or withdraw it; a failed publication withdraws so a previous row cannot linger (same guard as the auth/Codex projections). */
 function publishMainRow(row: MainDecisionRow | undefined): void {
   try {
-    if (row) publishDecisionQuotaRoster("codex-main", [{ id: "__main__", generation: row.generation, usable: row.usable }]);
+    if (row) publishDecisionQuotaRoster("codex-main", [{ id: MAIN_CODEX_ACCOUNT_ID, generation: row.generation, usable: row.usable }]);
     else withdrawDecisionQuotaRoster("codex-main");
+    if (active?.pacing) replaceJevPacingRoster("codex-main", row ? [{ id: MAIN_CODEX_ACCOUNT_ID, generation: row.generation, lineage: row.lineage }] : []);
   } catch {
     try { withdrawDecisionQuotaRoster("codex-main"); } catch { /* best-effort; the pool reads as unknown */ }
+    if (active?.pacing) replaceJevPacingRoster("codex-main", []);
   }
 }
 
@@ -76,7 +94,10 @@ const snapshotSink: DecisionQuotaSink = {
   observeKeyCredential: observeDecisionKeyCredential,
   invalidateKeyQuotas: invalidateDecisionKeyQuotas,
   publishKeyQuota: publishDecisionKeyQuota,
-  publishAccountQuota: (provider, id, generation, windows, partial) => publishDecisionAccountQuota(provider, id, generation, windows, partial),
+  publishAccountQuota: (provider, id, generation, windows, partial) => {
+    publishDecisionAccountQuota(provider, id, generation, windows, partial);
+    if (active?.pacing && (provider === "codex" || provider === "codex-main")) recordJevPacingWindows(provider, id, generation, windows);
+  },
   setAccountUsable: setDecisionAccountUsable,
   clearAccountQuotas: clearDecisionAccountQuotas,
   authStoreLoaded: publishAuthDecisionQuotaRoster,
@@ -88,7 +109,7 @@ const snapshotSink: DecisionQuotaSink = {
   replaceCollectedQuotas: (keys, oauth) => { replaceDecisionKeyQuotas(keys); replaceAntigravityQuotas(oauth); },
 };
 
-let active: { detach: () => void; root: string } | undefined;
+let active: { detach: () => void; root: string; pacing: boolean } | undefined;
 
 function withdrawAll(): void {
   for (const provider of POOL_PROVIDERS) withdrawDecisionQuotaRoster(provider);
@@ -115,6 +136,7 @@ export function deactivateJevQuotaActivation(): void {
   active = undefined;
   current.detach();
   try { withdrawAll(); } catch { /* the snapshot is unreachable once detached */ }
+  if (current.pacing) { try { deactivateJevPacingHistory(); } catch { /* optional evidence */ } }
 }
 
 /** Converge activation with a live config: register on the first enabling combo, withdraw after the last, and restart on a config root change. Never throws. */
@@ -122,10 +144,13 @@ export function reconcileJevQuotaActivation(config: OcxConfig): void {
   try {
     const wanted = jevQuotaSignalsWanted(config);
     const root = getConfigDir();
-    if (active && (!wanted || active.root !== root)) deactivateJevQuotaActivation();
+    const pacing = jevQuotaPacingWanted(config);
+    // Pacing changes what a replay registers, so a pacing toggle restarts the owner like a root change.
+    if (active && (!wanted || active.root !== root || active.pacing !== pacing)) deactivateJevQuotaActivation();
     if (!wanted || active) return;
-    const owner = { detach: registerDecisionQuotaSink(snapshotSink), root };
+    const owner = { detach: registerDecisionQuotaSink(snapshotSink), root, pacing };
     active = owner;
+    if (pacing) loadJevPacingHistory();
     replayCurrentStores(owner);
   } catch {
     deactivateJevQuotaActivation();

@@ -107,6 +107,8 @@ export interface NormalizedComboConfig {
   /** JEV decision deadline override; absent keeps the default four-second deadline. */
   decisionTimeoutMs?: number;
   decisionQuotaSignals?: boolean;
+  jevSubscriptionFallback?: boolean;
+  jevQuotaPacing?: boolean;
   decisionQuotaTiers?: ResolvedJevQuotaTiers;
   /** JEV only, opt-in: keep a session on the target JEV chose for it (#7525). */
   sessionPin?: JevSessionPinConfig;
@@ -380,11 +382,11 @@ export function comboConfigIssues(
   if (nativeAlias && (typeof body.displayName !== "string" || body.displayName.trim().length === 0)) {
     issues.push({ path: ["displayName"], message: "displayName is required for native aliases" });
   }
-  for (const field of ["decisionQuotaSignals", "decisionQuotaTiers"] as const) {
+  for (const field of ["decisionQuotaSignals", "jevSubscriptionFallback", "jevQuotaPacing", "decisionQuotaTiers"] as const) {
     if (body[field] === undefined || body[field] === null) continue;
     if (body.strategy !== "jev") issues.push({ path: [field], message: `${field} is only valid with strategy "jev"` });
-    if (field === "decisionQuotaSignals" ? typeof body[field] !== "boolean" : !normalizeJevQuotaTiers(body[field]))
-      issues.push({ path: [field], message: field === "decisionQuotaSignals" ? "decisionQuotaSignals must be a boolean" : "decisionQuotaTiers must contain finite 0..100 strictly ascending thresholds" });
+    if (field !== "decisionQuotaTiers" ? typeof body[field] !== "boolean" : !normalizeJevQuotaTiers(body[field]))
+      issues.push({ path: [field], message: field !== "decisionQuotaTiers" ? `${field} must be a boolean` : "decisionQuotaTiers must contain finite 0..100 strictly ascending thresholds" });
   }
   if (body.sessionPin !== undefined && body.sessionPin !== null) {
     if (body.strategy !== "jev") {
@@ -634,6 +636,8 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
     ...(decisionProvider && decisionProvider !== CANONICAL_JEV_DECISION_PROVIDER ? { decisionProvider } : {}),
     ...(decisionModel ? { decisionModel } : {}),
     ...(typeof raw.decisionTimeoutMs === "number" ? { decisionTimeoutMs: raw.decisionTimeoutMs } : {}),
+    ...(raw.strategy === "jev" && raw.jevSubscriptionFallback === true ? { jevSubscriptionFallback: true } : {}),
+    ...(raw.strategy === "jev" && raw.jevQuotaPacing === true ? { jevQuotaPacing: true } : {}),
     ...(raw.strategy === "jev" && raw.decisionQuotaSignals === true ? { decisionQuotaSignals: true } : {}),
     ...(raw.strategy === "jev" && normalizeJevQuotaTiers(raw.decisionQuotaTiers) ? { decisionQuotaTiers: normalizeJevQuotaTiers(raw.decisionQuotaTiers)! } : {}),
     ...(raw.strategy === "jev" && normalizeJevSessionPin(raw.sessionPin) ? { sessionPin: normalizeJevSessionPin(raw.sessionPin)! } : {}),
