@@ -149,7 +149,7 @@ are not revoked by this new-connection check.
 
 ### First-party model bindings
 
-`src/claude/intercept/model-bindings.ts` owns `claudeCode.intercept.modelMap`. In first-party mode the
+The intercept preserves the original peer address across Messages request rewrites for local-only provider classification; see the [runtime contract](../runtime.md#claude-intercept-pair). `src/claude/intercept/model-bindings.ts` owns `claudeCode.intercept.modelMap`. In first-party mode the
 Code tab picker is filled by claude.ai's model selector config, so no local file can add an opencodex
 row; the only lever is the picker's Anthropic id on each request. A binding maps such an id
 (`claude-sonnet-4-6`) to a route in the Desktop route vocabulary (`provider/model` or `native/<slug>`).
