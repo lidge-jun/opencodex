@@ -1681,6 +1681,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 407
-- of those, state-changing: 255
+- declared capabilities: 408
+- of those, state-changing: 256
 - head-resolved invocations: 2
