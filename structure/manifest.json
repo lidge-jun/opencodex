@@ -1266,6 +1266,18 @@
       ]
     },
     {
+      "path": "clients/claude-remote-1p.md",
+      "tier": 5,
+      "title": "Claude First-Party Remote & Linked Child Intercept",
+      "scope": "Headless Linux SSH desktop-entrypoint routing, Linked Child 1P intercept, ocx claude remote reverse SSH tunnels and provisioning, and unified 1P doctor diagnostics.",
+      "documents": [
+        "src/claude/",
+        "src/client/",
+        "src/cli/",
+        "src/server/"
+      ]
+    },
+    {
       "path": "clients/connections.md",
       "tier": 5,
       "title": "Client Connections",
