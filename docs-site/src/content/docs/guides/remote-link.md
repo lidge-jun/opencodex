@@ -124,6 +124,8 @@ A Child runs on the Home's providers, accounts and settings, so the Home is wher
 
 An import that would replace or remove an active client connection is refused. Disconnect that client first, or import a file that preserves its connection record exactly.
 
+For Aside on a Child, use `ocx route to status` and `ocx route to sync` on that Child. On the Home, use `ocx route to status --device <child-link-id>` to inspect its decisions. The Home's integration profiles describe the Home's own Aside accounts, not the Child's. If an Aside integration sync reports an unknown outcome, inspect the Child's route status before retrying.
+
 These reads need an OpenCodex version with the Remote Link management relay on both the Home and the Child. An older Home answers with a message asking you to upgrade it.
 
 ## Remove a Child
