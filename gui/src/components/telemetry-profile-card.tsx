@@ -1,3 +1,5 @@
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
 import { useEffect, useMemo, useState } from "react";
 import { isConnectedRuntime } from "../api-targets";
 import { setClientResourceData, useKeyedClientResource } from "../client-resource";
@@ -69,9 +71,10 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   const [confirmedForBase, setConfirmedForBase] = useState<{ apiBase: string; handle: string } | null>(null);
   const status = useKeyedClientResource(statusKey, [apiBase],
     async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
       try {
         const next = await fetchProfileStatus(apiBase, signal);
-        if (!signal.aborted) {
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) {
           writeTelemetryProfileStatusCache(apiBase, next);
           const nextHandle = next.profile && !next.profile.pendingDelete && !next.profile.revoked
             ? next.profile.handle
@@ -80,7 +83,7 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
         }
         return next;
       } catch (error) {
-        if (!signal.aborted && error instanceof ProfileRequestError && error.status === 403) {
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration) && error instanceof ProfileRequestError && error.status === 403) {
           clearTelemetryProfileStatusCache(apiBase);
           setConfirmedForBase({ apiBase, handle: "" });
         }
@@ -100,13 +103,14 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   const rankKey = `telemetry-profile-rank:${apiBase}:${rankHandle}`;
   const rank = useKeyedClientResource<ProfileRank | null>(rankKey, [apiBase, rankHandle],
     async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
       if (!confirmedRankHandle) return null;
       try {
         const next = await fetchProfileRank(apiBase, signal);
-        if (!signal.aborted) writeTelemetryProfileRankCache(apiBase, confirmedRankHandle, next);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) writeTelemetryProfileRankCache(apiBase, confirmedRankHandle, next);
         return next;
       } catch (error) {
-        if (!signal.aborted) clearTelemetryProfileRankCache(apiBase, confirmedRankHandle);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearTelemetryProfileRankCache(apiBase, confirmedRankHandle);
         throw error;
       }
     },
@@ -144,10 +148,12 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
 
   const submit = async () => {
     if (!canConnect || !avatar) return;
+    const sessionGeneration = usageSessionSnapshot().generation;
     setBusy(true);
     setFailure(null);
     try {
       await connectProfile(apiBase, { handle: normalizedHandle, displayName: displayName.trim(), avatar });
+      if (!homeSessionCurrent(sessionGeneration)) return;
       setClientResourceData<ProfileStatus>(statusKey, {
         connected: true,
         unreadable: false,
@@ -175,10 +181,12 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   };
 
   const disconnect = async () => {
+    const sessionGeneration = usageSessionSnapshot().generation;
     setBusy(true);
     setFailure(null);
     try {
       const outcome = await disconnectProfile(apiBase);
+      if (!homeSessionCurrent(sessionGeneration)) return;
       if (outcome === "deletion_pending" && profile) {
         setClientResourceData<ProfileStatus>(statusKey, {
           ...s,

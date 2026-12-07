@@ -1,3 +1,5 @@
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
 import { useMemo, useRef, useState } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { useT, getActiveLocale } from "../i18n/shared";
@@ -74,30 +76,32 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
   // The authenticated management health route: a hub's management ingress denies /healthz (#8506).
   const health = useKeyedClientResource(`home-health:${apiBase}`, [apiBase],
     async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
       try {
         const next = await readManagementHealth(apiBase, "/api/system/health", signal);
         if (next && (next.version !== null || next.uptime !== null)) {
-          if (!signal.aborted) writeHomeHealthCache(apiBase, next);
-        } else if (!signal.aborted) {
+          if (!signal.aborted && homeSessionCurrent(sessionGeneration)) writeHomeHealthCache(apiBase, next);
+        } else if (!signal.aborted && homeSessionCurrent(sessionGeneration)) {
           clearHomeHealthCache(apiBase);
         }
         return next;
       } catch (error) {
-        if (!signal.aborted) clearHomeHealthCache(apiBase);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeHealthCache(apiBase);
         throw error;
       }
     },
     { pollMs: 30_000, ...(cachedHealth ? { initialData: cachedHealth } : {}) });
   const usage = useKeyedClientResource<HomeUsageSummary | null>(`home-usage:${apiBase}`, [apiBase],
     async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
       const res = await fetch(`${apiBase}/api/usage?range=7d`, { signal });
       if (!res.ok) {
-        if (!signal.aborted) clearHomeUsageCache(apiBase);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeUsageCache(apiBase);
         return null;
       }
       const body = (await res.json()) as UsageBody | null;
       const next = normalizeUsageSummary(body);
-      if (!signal.aborted && body && typeof body === "object" && "summary" in body && body.summary != null) {
+      if (!signal.aborted && homeSessionCurrent(sessionGeneration) && body && typeof body === "object" && "summary" in body && body.summary != null) {
         writeHomeUsageCache(apiBase, next);
       }
       return next;
@@ -108,16 +112,17 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
   // The 24-hour window is cut when the rows arrive, so render never reads the clock.
   const failureRead = useKeyedClientResource<HomeFailureRowSummary[]>(`home-failures:${apiBase}`, [apiBase],
     async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
       try {
         const response = await fetch(`${apiBase}/api/logs?limit=500`, { signal });
         if (!response.ok) throw new Error("logs unavailable");
         const body: unknown = await response.json();
         if (!body || typeof body !== "object" || !("logs" in body) || !Array.isArray(body.logs)) throw new Error("logs unavailable");
         const summary = toHomeFailureSummaries(recentFailures(body.logs as LogRow[], Date.now() - HOME_DAY_MS));
-        if (!signal.aborted) writeHomeFailuresCache(apiBase, summary);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) writeHomeFailuresCache(apiBase, summary);
         return summary;
       } catch (error) {
-        if (!signal.aborted) clearHomeFailuresCache(apiBase);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeFailuresCache(apiBase);
         throw error;
       }
     },

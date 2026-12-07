@@ -1,3 +1,5 @@
+import { usageSessionSnapshot } from "./api";
+export { purgeHomeSessionCaches } from "./home-session-purge";
 import type { ManagementHealth } from "./lib/proxy-health";
 import {
   clearSessionListCache,
@@ -71,21 +73,23 @@ function isPageUnloading(): boolean {
 
 function readCache<T>(key: string): T | null {
   ensureUnloadWatch();
+  if (usageSessionSnapshot().blocked) return null;
   return readSessionListCache<T>(key);
 }
 
 function readCacheEntry<T>(key: string): SessionListEntry<T> | null {
   ensureUnloadWatch();
+  if (usageSessionSnapshot().blocked) return null;
   return readSessionListCacheEntry<T>(key);
 }
 
 function writeCache<T>(key: string, data: T): void {
-  if (isPageUnloading()) return;
+  if (usageSessionSnapshot().blocked || isPageUnloading()) return;
   writeSessionListCacheEntry(key, data);
 }
 
 function clearCache(key: string): void {
-  if (isPageUnloading()) return;
+  if (usageSessionSnapshot().blocked || isPageUnloading()) return;
   clearSessionListCache(key);
 }
 
@@ -372,4 +376,10 @@ export function writeTelemetryProfileRankCache(apiBase: string, handle: string, 
 export function clearTelemetryProfileRankCache(apiBase: string, handle: string): void {
   if (!handle) return;
   clearCache(`${TELEMETRY_PROFILE_RANK_PREFIX}${apiBase}:${handle}`);
+}
+
+/** Bind asynchronous cache mutations to the session that started the request. */
+export function homeSessionCurrent(generation: number): boolean {
+  const session = usageSessionSnapshot();
+  return !session.blocked && session.generation === generation;
 }

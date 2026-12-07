@@ -1,3 +1,5 @@
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
 import { useMemo, useRef, useState } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { useT } from "../i18n/shared";
@@ -54,9 +56,10 @@ export default function SetupHub({ apiBase, navigate }: SetupHubProps) {
   const config = useHomeConfigSummary(apiBase);
   const usage = useKeyedClientResource<SetupUsageSummary | null>(`setup-usage:${apiBase}`, [apiBase],
     async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
       const res = await fetch(`${apiBase}/api/usage?range=all`, { signal });
       if (!res.ok) {
-        if (!signal.aborted) clearSetupUsageCache(apiBase);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearSetupUsageCache(apiBase);
         return null;
       }
       const body = (await res.json()) as UsageBody | null;
@@ -66,7 +69,7 @@ export default function SetupHub({ apiBase, navigate }: SetupHubProps) {
           requests: typeof rawRequests === "number" && Number.isFinite(rawRequests) && rawRequests >= 0 ? rawRequests : 0,
         },
       };
-      if (!signal.aborted && body && typeof body === "object" && "summary" in body && body.summary != null) {
+      if (!signal.aborted && homeSessionCurrent(sessionGeneration) && body && typeof body === "object" && "summary" in body && body.summary != null) {
         writeSetupUsageCache(apiBase, next);
       }
       return next;

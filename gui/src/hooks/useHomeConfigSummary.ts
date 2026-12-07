@@ -1,3 +1,5 @@
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
 import { useMemo } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import {
@@ -17,15 +19,16 @@ export function useHomeConfigSummary(apiBase: string) {
     `home-config:${apiBase}`,
     [apiBase],
     async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
       const response = await fetch(`${apiBase}/api/config`, { signal });
       if (!response.ok) {
-        if (!signal.aborted) clearHomeConfigSummaryCache(apiBase);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeConfigSummaryCache(apiBase);
         return null;
       }
       const body: unknown = await response.json();
       if (isPlainObject(body) && isPlainObject(body.providers)) {
         const summary: HomeConfigSummary = { providerCount: Object.keys(body.providers).length };
-        if (!signal.aborted) writeHomeConfigSummaryCache(apiBase, summary);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) writeHomeConfigSummaryCache(apiBase, summary);
         return summary;
       }
       return { providerCount: 0 };

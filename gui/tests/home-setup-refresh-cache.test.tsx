@@ -890,3 +890,36 @@ test("TelemetryProfileCard waits for live status confirmation before fetching ra
   expect(win.sessionStorage.getItem(`ocx.telemetry-profile.rank.v1:${apiBase}:alice`)).toContain('"rank":1,"of":10');
   expect(win.sessionStorage.getItem(`ocx.telemetry-profile.rank.v1:${apiBase}:bob`)).toContain('"rank":9,"of":99');
 });
+
+test("session invalidation purges warm caches and a subsequent Home mount stays cold", async () => {
+  const { denyUsageSession, resetApiAuthFetchForTests, usageSessionSnapshot } = await import("../src/api");
+  resetApiAuthFetchForTests();
+  globalThis.fetch = fullMockFetch();
+  await mount(<Home apiBase="" navigate={() => {}} />);
+  await flush();
+  expect(sessionStorage.getItem("ocx.home.config-summary.v1:")).not.toBeNull();
+  await unmount();
+  const otherKeys = ["ocx.startup-checklist.v1:", "ocx.startup.page.v1:", "ocx.home.health.v1:", "ocx.setup.usageAll.v1:", "ocx.home.failures.v1:", "ocx.telemetry-profile.status.v1:", "ocx.telemetry-profile.rank.v1::alice"];
+  for (const key of otherKeys) sessionStorage.setItem(key, "{}");
+  denyUsageSession(usageSessionSnapshot().generation);
+  for (const key of otherKeys) expect(sessionStorage.getItem(key)).toBeNull();
+  expect(sessionStorage.getItem("ocx.home.config-summary.v1:")).toBeNull();
+  expect(sessionStorage.getItem("ocx.home.usage7d.v1:")).toBeNull();
+  globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch;
+  const host = await mount(<Home apiBase="" navigate={() => {}} />);
+  expect(host.textContent).not.toContain("12.5K");
+  resetApiAuthFetchForTests();
+});
+
+test("a Home response from an earlier session cannot repopulate its cache", async () => {
+  const { denyUsageSession, resetApiAuthFetchForTests, usageSessionSnapshot } = await import("../src/api");
+  resetApiAuthFetchForTests();
+  let resolveUsage!: (response: Response) => void;
+  globalThis.fetch = fullMockFetch({ onPath: path => path === "/api/usage" ? new Promise<Response>(resolve => { resolveUsage = resolve; }) : undefined });
+  await mount(<Home apiBase="" navigate={() => {}} />);
+  denyUsageSession(usageSessionSnapshot().generation);
+  resetApiAuthFetchForTests(); // A new session exists before the older response arrives.
+  await act(async () => { resolveUsage(Response.json({ summary: { requests: 99, totalTokens: 123 } })); });
+  expect(sessionStorage.getItem("ocx.home.usage7d.v1:")).toBeNull();
+  resetApiAuthFetchForTests();
+});

@@ -1,3 +1,5 @@
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
 import { useMemo } from "react";
 import { useClientResource, useKeyedClientResource } from "../client-resource";
 import {
@@ -14,19 +16,20 @@ export function useStartupChecklist(apiBase: string, options?: { enabled?: boole
   const key = `home-startup:${apiBase}`;
   const cached = useMemo(() => (enabled ? readStartupChecklistCache(apiBase) : null), [apiBase, enabled]);
   const load = async (signal: AbortSignal): Promise<StartupBody | null> => {
+    const sessionGeneration = usageSessionSnapshot().generation;
     try {
       const response = await fetch(`${apiBase}/api/startup-health`, { signal });
       if (!response.ok) {
-        if (!signal.aborted) clearStartupChecklistCache(apiBase);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearStartupChecklistCache(apiBase);
         return null;
       }
       const next = (await response.json()) as StartupBody | null;
-      if (!signal.aborted && next && next.diagnosticStale !== true) {
+      if (!signal.aborted && homeSessionCurrent(sessionGeneration) && next && next.diagnosticStale !== true) {
         writeStartupChecklistCache(apiBase, next);
       }
       return next;
     } catch (error) {
-      if (!signal.aborted) clearStartupChecklistCache(apiBase);
+      if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearStartupChecklistCache(apiBase);
       throw error;
     }
   };
