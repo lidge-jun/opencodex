@@ -937,9 +937,9 @@ and for `claude-opus-5` its regular family is quarantined upstream.
 Requests are promoted either way: with `fastMode: true`, picking the umbrella id still
 resolves to the fast variant, so a client whose saved config predates the switch does not
 need to rediscover. Every legacy variant id keeps routing unchanged.
+**Resuming an xAI Responses conversation:** If a continuation would send both a previous response ID and instructions, OpenCodex stops it before sending it to xAI. The client receives `previous_response_not_found` (HTTP 400 or a WebSocket error). To continue, resend the complete conversation with the current instructions and without `previous_response_id`. A continuation that only uses the ID is unchanged.
 
 ### xAI Priority Processing
-
 The built-in `xai` preset supports Fast on both of its transports, with different scope.
 API-key mode targets `https://api.x.ai/v1`; routes resolved to `openai-chat` send
 `service_tier: "priority"` through Chat Completions, while model defaults and overrides can
