@@ -101,6 +101,15 @@ El panel actual abre **Inicio**. La barra lateral agrupa las páginas en **Uso d
 
 Las filas descritas en [Distribución del dashboard](#dashboard-layout) corresponden al clásico.
 
+### Barra lateral contraíble
+
+En pantallas de más de `760px`, contraer la barra lateral (con el botón de la franja superior o con `Cmd+B` en macOS / `Ctrl+B` en Windows y Linux en la aplicación de escritorio) reduce la columna de navegación de `232px` a una barra fija de iconos de `56px` a la izquierda, sin ocultar la navegación:
+
+- **Marca y botón superiores**: en Windows, Linux y el navegador, la marca queda centrada en la franja superior de `56px` y el botón para expandir pasa al pie de la barra. La aplicación de escritorio de macOS mantiene los botones de ventana y el botón de contraer en la franja superior.
+- **Navegación y búsqueda**: la barra centra el botón de búsqueda del menú (`Cmd+K` / `Ctrl+K`; se cierra con `Escape`, con el botón de cerrar o al hacer clic fuera) sobre los iconos centrados de **Uso diario**, con descripciones emergentes y una barra izquierda que marca la página activa.
+- **Menú de ajustes avanzados**: el botón **Ajustes avanzados** contraído abre un menú flotante con **Detalles del proxy**, **Asesor** y **Toda la configuración**, que se recorre con las flechas, se abandona con `Tab` y se cierra con `Escape`.
+- **Ventanas del pie**: los botones compactos **Proxy** y **Preferencias y enlaces** (`...`) abren ventanas flotantes con el estado y los controles del proxy (incluidas las etiquetas de detención y recarga), el selector de idioma, el cambio al dashboard clásico, el selector de tema, la fila de GitHub y versión, y el indicador de actualización. Las pantallas estrechas (`760px` o menos) conservan el panel lateral deslizante para móviles.
+
 <a id="dashboard-layout"></a>
 
 ## Diseño de panel
@@ -377,6 +386,8 @@ Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa A
 **Interceptación modelo**, **Modelos disponibles**, y finalmente **Conexión Claude**. Una pegajosa barra de Guardar muestra **Sin cambios** o **Cambios no guardados**, con **Reversión** para descartar ediciones y **Guardar** Comprometer A ellos. Ambos interruptores se aplican inmediatamente; **Guardar** Nunca los cambia. Cuando se detiene la interceptación, la página muestra por qué y ofrece **Iniciar interceptación**, que lo inicia en su lugar sin reiniciar OpenCodex. Las subpestañas de Código, Configuración y Cuenta anteriores han desaparecido; todo lo que mostraba la vista Configuración de solo lectura, excepto el número de puerto de intercepción, está en esta página.
 
 **Claude Desktop** tiene su propia pestaña en Conectar, `#claude/desktop`. Incluye el selector de modo, una lista por modelo que determina qué muestra Claude Desktop (consulta [Elegir los modelos que muestra Claude Desktop](/es/guides/claude-code/#choose-which-models-claude-desktop-lists)) y las familias de modelos en **Avanzado**. Una fila indica si Desktop ejecuta el perfil; una insignia aparte muestra si los cambios del dashboard están guardados, junto a **Guardar** y **Guardar y aplicar**.
+
+En la vista general de Conectar, selecciona **Actualización necesaria** en una tarjeta de Claude Desktop habilitada para volver a aplicar sus ajustes. Si los ajustes se aplican pero OpenCodex no puede guardar el estado de la integración, la tarjeta avisa de que el estado mostrado puede estar desactualizado.
 
 Las cuentas Claude/Anthropic se administran solo en **Proveedores > Anthropic > Cuentas**: inicio de sesión y la opción del navegador, la lista de cuentas con interruptor, pausa, eliminar y volver a autenticar, el campo de código de pegado, la configuración del grupo de cuentas y la cuota. Claude ya no tiene una subpestaña Cuenta. Controles a nivel de proveedor, como el proveedor predeterminado, la eliminación y la opción habilitada permanecer en proveedores.
 

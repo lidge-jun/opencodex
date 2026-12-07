@@ -67,16 +67,15 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     const seq = ++requestSeqRef.current;
     const pending = pendingLoadRef.current;
     pendingLoadRef.current = null;
-    const cached = getLoadedCatalog(requestedLocale);
-    if (cached) {
-      commitDisplayed(requestedLocale, cached);
-      return;
-    }
-
     let cancelled = false;
-    const promise = pending && pending.locale === requestedLocale
-      ? pending.promise
-      : loadLocaleCatalog(requestedLocale);
+    // A cached catalog still commits through the promise callback: the effect only synchronizes
+    // with the loader, and setState inside an effect body would cascade a second render.
+    const cached = getLoadedCatalog(requestedLocale);
+    const promise = cached
+      ? Promise.resolve(cached)
+      : pending && pending.locale === requestedLocale
+        ? pending.promise
+        : loadLocaleCatalog(requestedLocale);
     void promise.then(
       loaded => {
         if (!cancelled && requestSeqRef.current === seq) {

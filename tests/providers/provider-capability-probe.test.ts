@@ -163,6 +163,18 @@ describe("capability probe: apply", () => {
       expect(f.saves[0]!.providers.fixture!.modelCapabilities?.["test-model"]?.inputModalities).toEqual(expected);
     });
   }
+  const legacyDeclarations: [string, Partial<OcxProviderConfig>][] = [
+    ["modelInputModalities", { modelInputModalities: { "test-model": ["text", "audio", "video"] } }],
+    ["provider-wide inputModalities", { inputModalities: ["text", "audio", "video"] }],
+  ];
+  for (const [source, overrides] of legacyDeclarations) {
+    test(`applying an image probe keeps audio and video declared through ${source}`, async () => {
+      const f = probeFixture(() => ok(), overrides);
+      const result = await f.probe({ name: "fixture", model: "test-model", checks: ["image"], confirmMetered: true, apply: true });
+      expect(result.body.applied.inputModalities).toEqual(["text", "audio", "video", "image"]);
+      expect(f.saves[0]!.providers.fixture!.modelCapabilities?.["test-model"]?.inputModalities).toEqual(["text", "audio", "video", "image"]);
+    });
+  }
   test("an alias without explicit efforts probes the native model's reasoning ladder", async () => {
     const f = probeFixture(ok, {
       models: ["house-model"], modelAliases: { "house-model": "short" },

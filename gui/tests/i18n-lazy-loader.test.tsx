@@ -125,7 +125,9 @@ describe("LanguageProvider async race and error handling", () => {
 
   function Harness() {
     const { locale, setLocale, t } = useI18n();
-    switchLocale = setLocale;
+    useEffect(() => {
+      switchLocale = setLocale;
+    }, [setLocale]);
     return (
       <div>
         <span data-locale>{locale}</span>

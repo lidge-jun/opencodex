@@ -11,7 +11,7 @@
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { PROVIDER_REGISTRY } from "../../providers/registry";
 import { assessUrlDestination } from "../../lib/destination-policy";
-import { canonicalizeReasoningEfforts, isDeclaredReasoningEffort } from "../../reasoning-effort";
+import { canonicalizeReasoningEfforts, isDeclaredReasoningEffort, modelRecordValue } from "../../reasoning-effort";
 import { isValidModelDiscoveryModelId } from "../../providers/model-discovery-limits";
 import {
   mergeModelCapabilities, modelCapabilitiesConfigError, modelCapabilityProbesConfigError, pruneModelCapabilityProbes,
@@ -124,7 +124,9 @@ function writeBack(
   if (applied.inputModalities) {
     const capabilities = live.modelCapabilities;
     const declared = capabilities && Object.hasOwn(capabilities, model) ? capabilities[model]?.inputModalities : undefined;
-    const modalities = declared ?? ["text"];
+    // Same fallback chain the request path reads (video-input-carrier, vision eligibility): the
+    // written modelCapabilities entry outranks both legacy fields, so it must start from them.
+    const modalities = declared ?? modelRecordValue(live.modelInputModalities, model) ?? live.inputModalities ?? ["text"];
     if (applied.inputModalities.includes("image")) {
       applied.inputModalities = [...new Set([...modalities, "image"])];
     } else {
