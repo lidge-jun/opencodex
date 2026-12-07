@@ -1131,21 +1131,41 @@ Ultrafast row.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
-- `runTurn` only: one ACP session per turn (`initialize`, `session/new`, `session/set_config_option`, `session/prompt`).
+- `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
+  When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 2 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
   confirmed before the prompt and stay selected during it, or the turn fails closed.
-- The conversation is flattened into one text prompt; system text travels on `session/new` when the CLI advertises
-  system prompt support. The flattened prompt keeps the newest 200,000 characters and adds a `[truncated]` marker
-  when it cuts older text. When the CLI lacks separate system prompt support, the system block is prepended to the
-  flattened prompt and can be partly or wholly truncated.
+- The conversation is flattened into one text prompt; system and client-tool instructions travel on `session/new` when
+  the CLI advertises either `sessionCapabilities.systemPrompt` or `_meta.antigravity.systemPrompt.append`. The flattened
+  prompt bounds total text (including any fallback instruction prefix) to 180,000 UTF-8 bytes so multi-byte histories stay
+  within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
+  backwards, and adds a `[truncated]` marker when older history is cut. When the CLI lacks separate system prompt
+  support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
+- When the CLI advertises `sessionCapabilities.resume`, completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace in memory (up to 64 entries, 30 min TTL)
+  so a follow-up that continues the same conversation with the same model, selected Antigravity account, and system text
+  either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
+  or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
+  the turn falls back to `session/new` with full replay.
+- For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
+  `agy-acp:prompt-budget` diagnostic reports byte and block counts, image count, and whether the latest user block was
+  preserved or clipped. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
   errors carry fixed text: the CLI's stderr and its error messages are never returned.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
   For quoted JSON OAuth fields, whitespace and line breaks around the colon can also span frames.
-- Each turn starts in a fresh, empty private workspace containing only its own empty temp directory.
+- A private workspace starts empty when created (containing only its own empty temp directory) and may persist across matched follow-ups of the same session.
+  Before a retained workspace is removed or handed to a new child, cleanup waits for the previous child's process tree to exit; when that cannot be confirmed, the workspace is retained.
   On POSIX, cleanup confirms that the CLI's process group is gone before removing the workspace.
   A descendant that deliberately leaves the group is outside that check. Removing the workspace exposes no
   pre-existing user files.
+- Offline `agy --version` probes use only the minimal scoped environment allowlist. Networked `agy acp --sandbox`
+  subprocesses (turns and live model discovery) inherit host proxy and CA trust variables (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) with loopback bypass (forwarded without
+  provider-egress validation) or apply the provider row's validated `proxy`/`noProxy` override (see
+  [provider proxy settings](/reference/configuration/providers/)). Malformed provider `proxy`/`noProxy` settings prevent
+  launching the networked ACP subprocess (the offline version probe may already have run): inference turns fail with
+  fixed HTTP `400 agy_acp_invalid_proxy` without exposing URLs or credentials, while live discovery reports a provider
+  failure so the catalog records `provider` and falls back to the stale or configured catalog.
 - `end_turn` completes; `max_tokens` truncates the answer. A `refusal` ends a Responses stream with `response.failed` and `invalid_prompt` so Codex stops retrying.
   `max_turn_requests`, an unrequested `cancelled` and an unknown stop reason fail the turn.
 - Refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and

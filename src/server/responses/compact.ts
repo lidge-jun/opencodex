@@ -36,7 +36,7 @@ import { applyReasoningRetention, appendRetentionNotice, type ReasoningRetention
 import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
 import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
 import { agyAcpPreflightResponse } from "./agy-acp-preflight";
-import { repairUrlCitationAnnotations, stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
+import { repairUrlCitationAnnotations, stripCanonicalOnlyChatgptTopLevelFields, stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { repairLegacyDottedToolCallNames } from "../../responses/legacy-dotted-tool-name-repair";
 import { NoEligiblePolicyCandidateError, routeCompactionModel } from "../../router";
@@ -1116,8 +1116,8 @@ export async function handleResponsesCompact(
           replayBody = isolateCodexPoolClientMetadata(replayBody, sendAuthCtx.chatgptAccountId) as typeof replayBody;
         }
         // A queued key selection can refresh the destination; project only for this send.
-        replayBody = isOpenAiOperatedResponsesDestination(sendProvider)
-          ? repairUrlCitationAnnotations(replayBody) : stripCanonicalOnlyInputItems(stripCanonicalOnlyTopLevelFields(replayBody));
+        const projected = isOpenAiOperatedResponsesDestination(sendProvider) ? repairUrlCitationAnnotations(replayBody) : stripCanonicalOnlyInputItems(stripCanonicalOnlyTopLevelFields(replayBody));
+        replayBody = (isCanonicalOpenAiForwardProvider(sendProvider) ? projected : stripCanonicalOnlyChatgptTopLevelFields(projected)) as typeof replayBody;
         // Only an explicit `false` lowers custom tools here; with no declaration, native compact
         // forwards every custom tool and its history exactly as before this capability existed.
         if (sendProvider.supportsResponsesCustomTools === false && !isCanonicalOpenAiForwardProvider(sendProvider)) {

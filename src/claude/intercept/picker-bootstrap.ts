@@ -19,12 +19,31 @@ export interface PickerModelEntry {
 export const BOOTSTRAP_MAX_ENCODED_BYTES = 4 * 1024 * 1024;
 export const BOOTSTRAP_MAX_DECODED_BYTES = PICKER_MAX_OUTPUT_BYTES;
 const BOOTSTRAP_PATH = /^\/(?:edge-api|api)\/bootstrap(?:\/[A-Za-z0-9-]+\/app_start)?\/?$/;
+const MODEL_SELECTOR_PATH = /^\/(?:edge-api|api)\/organizations\/[^/]+\/model_selector\/(?:ccd|code|code_projects_coordinator|code_projects_threads)\/?$/;
 const REWRITE_REMOVED_HEADERS = new Set([
   "content-encoding", "content-length", "etag", "digest", "content-md5", "transfer-encoding",
 ]);
 
+export type PickerCatalogRequestKind = "bootstrap" | "model_selector";
+
 export function isPickerBootstrapRequest(method: string, pathname: string): boolean {
   return method === "GET" && BOOTSTRAP_PATH.test(pathname);
+}
+
+/**
+ * Recent Claude Desktop polls `GET /api/organizations/<org>/model_selector/<surface>` on focus / 10m
+ * refresh to diff its cached `model_selector_config` (which carries the same top-level
+ * `{ model_selector_config, model_selector_state }` JSON shape as `/bootstrap`). Only local Code
+ * surfaces are matched; `ccr` and `cowork` relay untouched.
+ */
+export function isPickerModelSelectorRequest(method: string, pathname: string): boolean {
+  return method === "GET" && MODEL_SELECTOR_PATH.test(pathname);
+}
+
+export function pickerCatalogRequestKind(method: string, pathname: string): PickerCatalogRequestKind | null {
+  if (isPickerBootstrapRequest(method, pathname)) return "bootstrap";
+  if (isPickerModelSelectorRequest(method, pathname)) return "model_selector";
+  return null;
 }
 
 export function narrowBootstrapAcceptEncoding(): string {
@@ -42,13 +61,20 @@ export type PickerInjectionOutcome =
   | { kind: "unchanged"; reason: string };
 
 /**
- * Surfaces whose picker the local Desktop Code tab can show. Desktop reads "ccd" and falls back to
- * "code" only when "ccd" carries no catalog; "ccr" (remote sessions) is left alone because a
- * remote session never reaches this machine's proxy, so an opencodex route could not run there.
+ * Surfaces whose picker local Desktop Code tabs can show. Recent Claude Desktop reads "ccd" (falling
+ * back to "code") for Code sessions, "code_projects_coordinator" for Code Projects coordinator
+ * chats, and "code_projects_threads" for Code Projects threads. "ccr" (remote sessions) is left
+ * alone because remote sessions never reach this machine's proxy. "cowork" stays excluded by
+ * default because VM-backed Cowork sessions bypass the host loopback proxy (`hostLoopMode` is not
+ * guaranteed). Desktop's 3P gateway-mode state
+ * updates travel over local IPC, not a `claude.ai` SSE push frame.
  */
-export const PICKER_SURFACE_IDS = ["ccd", "code"] as const;
+export const PICKER_SURFACE_IDS = ["ccd", "code", "code_projects_coordinator", "code_projects_threads"] as const;
 /** Surface names the log may print; anything else from the body is counted, never echoed. */
-const KNOWN_SURFACE_IDS = new Set(["ccd", "code", "cc", "ccr", "cowork", "chat", "design"]);
+const KNOWN_SURFACE_IDS = new Set([
+  "ccd", "code", "code_projects_coordinator", "code_projects_threads",
+  "cc", "ccr", "cowork", "chat", "design",
+]);
 const TEMPLATE_STRIPPED_KEYS = ["disabled", "disabled_reason", "badge", "tooltip", "description", "fast_mode"];
 
 /** Which surfaces to rewrite and which extra template keys to drop; the defaults are Desktop's. */

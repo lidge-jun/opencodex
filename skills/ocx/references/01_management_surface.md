@@ -29,7 +29,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [providers-models](01_surface_providers-models.md) | 55 |
 | [accounts](01_surface_accounts.md) | 45 |
 | [agents-routing](01_surface_agents-routing.md) | 73 |
-| [integrations](01_surface_integrations.md) | 41 |
+| [integrations](01_surface_integrations.md) | 45 |
 | [observe-system](01_surface_observe-system.md) | 105 |
 | [access-remote](01_surface_access-remote.md) | 55 |
 | [lab](01_surface_lab.md) | 21 |
@@ -1015,6 +1015,22 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_integrations.md#ocx-claude-config-set)
 
+### `ocx claude remote add`
+
+[State-changing task](01_surface_integrations.md#ocx-claude-remote-add)
+
+### `ocx claude remote remove`
+
+[State-changing task](01_surface_integrations.md#ocx-claude-remote-remove)
+
+### `ocx claude remote list`
+
+[Read-oriented task](01_surface_integrations.md#ocx-claude-remote-list)
+
+### `ocx claude remote status`
+
+[Read-oriented task](01_surface_integrations.md#ocx-claude-remote-status)
+
 ### `ocx claude desktop show`
 
 [Read-oriented task](01_surface_integrations.md#ocx-claude-desktop-show)
@@ -1685,6 +1701,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 409
-- of those, state-changing: 256
+- declared capabilities: 413
+- of those, state-changing: 258
 - head-resolved invocations: 2

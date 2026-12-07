@@ -141,3 +141,12 @@ test("picker bind failure with unknown port uses a complete fallback message", a
   expect(container.textContent).toContain("Interception could not start.");
   expect(container.textContent).not.toContain("Port  is in use");
 });
+
+test("accepts and renders ca_unverified picker status without failing validation", async () => {
+  const unverified = { ...basePicker, effective: false, trust: "untrusted" as const, reason: "ca_unverified" as DesktopPickerStatus["reason"] };
+  installFetch(() => ({ status: 200, body: { ok: true, picker: unverified } }));
+  await mount();
+  await act(async () => { (container.querySelector("[role=switch]") as HTMLButtonElement).click(); });
+  expect(container.querySelector(".notice-err")?.textContent ?? null).toBeNull();
+  expect(container.querySelector(".claude-picker-state-ca_unverified")?.textContent).toContain("Picker certificate could not be verified");
+});

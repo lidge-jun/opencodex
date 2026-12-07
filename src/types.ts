@@ -77,7 +77,9 @@ export type {
 export type {
   OcxApiSurfacesConfig,
   OcxProtocolsConfig,
+  OcxClaudeClassifierEffort,
   OcxClaudeCodeConfig,
+  OcxClaudeRemoteHostConfig,
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopAssignment,
   OcxClaudeDesktopModelVisibility,
@@ -148,6 +150,7 @@ export type {
   TierDecision,
   OcxProviderConfig,
   ModelCapabilities,
+  ModelCapabilityProbeRecord,
   ReasoningCapabilities,
 } from "./types/provider";
 

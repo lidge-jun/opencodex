@@ -11,6 +11,7 @@ import { vi } from "./vi";
 import { pt } from "./pt";
 import { es } from "./es";
 import { LAB_CATALOG_OVERRIDES, type LabLocale } from "./lab-translations";
+import { localeDisplayName } from "./loader";
 
 /** React-free locale catalog registry for formatters and other shared helpers. */
 export type Locale = LabLocale;
@@ -25,24 +26,21 @@ function withLabTranslations(locale: Locale, catalog: Record<TKey, string>): Rec
  * catalogs; this overlay is deliberately limited to the closed `lab.*` namespace.
  */
 export const DICTS: Record<Locale, Record<TKey, string>> = {
-  en: withLabTranslations("en", en),
-  de: withLabTranslations("de", de),
-  fr: withLabTranslations("fr", fr),
-  ko: withLabTranslations("ko", ko),
-  zh: withLabTranslations("zh", zh),
-  "zh-TW": withLabTranslations("zh-TW", zhTW),
-  ru: withLabTranslations("ru", ru),
-  ja: withLabTranslations("ja", ja),
-  tr: withLabTranslations("tr", tr),
-  vi: withLabTranslations("vi", vi),
-  pt: withLabTranslations("pt", pt),
-  es: withLabTranslations("es", es),
+  en: /*#__PURE__*/ withLabTranslations("en", en),
+  de: /*#__PURE__*/ withLabTranslations("de", de),
+  fr: /*#__PURE__*/ withLabTranslations("fr", fr),
+  ko: /*#__PURE__*/ withLabTranslations("ko", ko),
+  zh: /*#__PURE__*/ withLabTranslations("zh", zh),
+  "zh-TW": /*#__PURE__*/ withLabTranslations("zh-TW", zhTW),
+  ru: /*#__PURE__*/ withLabTranslations("ru", ru),
+  ja: /*#__PURE__*/ withLabTranslations("ja", ja),
+  tr: /*#__PURE__*/ withLabTranslations("tr", tr),
+  vi: /*#__PURE__*/ withLabTranslations("vi", vi),
+  pt: /*#__PURE__*/ withLabTranslations("pt", pt),
+  es: /*#__PURE__*/ withLabTranslations("es", es),
 };
 
-/** Native language names shown by the language picker, kept inside i18n rather than UI metadata. */
-export function localeDisplayName(locale: Locale): string {
-  return DICTS[locale]["lang.nativeName"];
-}
+export { localeDisplayName };
 
 export function catalogValue(locale: Locale, key: TKey): string {
   return DICTS[locale][key];

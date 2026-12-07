@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   realpathSync,
   statSync,
   symlinkSync,
@@ -31,6 +32,8 @@ import {
   selectChangedComparisonRef,
   serialFullSuiteBatchManifest,
   SERIAL_FULL_SUITE_FILES,
+  defaultTestParallelism,
+  writeDefaultTestTimings,
 } from "../../scripts/test";
 import {
   NESTED_LIVE_LOCK_RECEIPT_KEY,
@@ -742,20 +745,40 @@ describe("Windows test TEMP recovery", () => {
 /**
  * Without `--parallel`, `--isolate` re-evaluates the module graph once per file on a single
  * core. Past ~900 files that stops reading as slow and starts reading as hung: measured at
- * 1 h 29 m with zero output, ~57 % CPU and 8.5 MB RSS. Four workers keep the suite inside a
- * few minutes without the deadline-sensitive failures observed when Bun selected all ten cores.
+ * 1 h 29 m with zero output, ~57 % CPU and 8.5 MB RSS. A bounded worker count keeps the suite inside
+ * a few minutes without the deadline-sensitive failures observed when Bun selected every core.
  * These pin the argv so the bound cannot be dropped again silently.
  */
+const DEFAULT_PARALLEL = `--parallel=${defaultTestParallelism()}`;
 describe("bun test argv", () => {
+  // GitHub Actions exports CI=true and resolveBunTestArgs reads it per call: pin the local argv, test CI on its own.
+  const inheritedCi = process.env.CI;
+  beforeAll(() => { delete process.env.CI; });
+  afterAll(() => { if (inheritedCi === undefined) delete process.env.CI; else process.env.CI = inheritedCi; });
+  test("under CI the wrapper leaves the per-test timeout to the CI lane", () => {
+    process.env.CI = "true";
+    try { expect(resolveBunTestArgs(["tests/foo.test.ts"])).toEqual(["--isolate", DEFAULT_PARALLEL, "tests/foo.test.ts"]); }
+    finally { delete process.env.CI; }
+  });
+
+  test("local parallelism is bounded by CPU and memory while CI keeps four workers", () => {
+    expect([1, 2, 4, 8, 9, 10, 16, 24, 32, 128].map(cpus => defaultTestParallelism(cpus, 128 * 1024 ** 3, false)))
+      .toEqual([4, 4, 4, 4, 4, 5, 8, 12, 12, 12]);
+    expect(defaultTestParallelism(4, 15 * 1024 ** 3, false)).toBe(4);
+    expect(defaultTestParallelism(32, 2 * 1024 ** 3, false)).toBe(4);
+    expect(defaultTestParallelism(32, 20 * 1024 ** 3, false)).toBe(5);
+    expect(defaultTestParallelism(32, 2 * 1024 ** 3, true)).toBe(4);
+  });
+
   test("a filter-less run gets isolate, bounded parallelism and the suite path", () => {
-    expect(resolveBunTestArgs([])).toEqual(["--isolate", "--parallel=4", "./tests/"]);
+    expect(resolveBunTestArgs([])).toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "./tests/"]);
   });
 
   test("the default full suite quarantines load-sensitive files into one-worker lanes", () => {
     const plan = resolveBunTestPlan([]);
     expect(plan).toHaveLength(SERIAL_FULL_SUITE_FILES.length + 1);
     expect(plan[0]?.label).toBe("parallel suite");
-    expect(plan[0]?.args).toContain("--parallel=4");
+    expect(plan[0]?.args).toContain(DEFAULT_PARALLEL);
     expect(plan[0]?.args).toContain("./tests/");
     for (const file of SERIAL_FULL_SUITE_FILES) {
       // The ignore glob and the lane label use the basename; only the lane argv carries the
@@ -763,6 +786,7 @@ describe("bun test argv", () => {
       expect(plan[0]?.args).toContain(`**/${basename(file)}`);
       expect(plan.find(lane => lane.label === basename(file))?.args).toEqual([
         "--isolate",
+        "--timeout=60000",
         "--parallel=1",
         `./tests/${file}`,
       ]);
@@ -799,7 +823,7 @@ describe("bun test argv", () => {
     const plan = resolveBunTestPlan([]);
     expect(plan[0]?.args).toContain("**/active-registry-admission.test.ts");
     expect(plan.find(lane => lane.label === "active-registry-admission.test.ts")?.args).toEqual([
-      "--isolate", "--parallel=1", "./tests/codex-integration/active-registry-admission.test.ts",
+      "--isolate", "--timeout=60000", "--parallel=1", "./tests/codex-integration/active-registry-admission.test.ts",
     ]);
   });
 
@@ -821,44 +845,69 @@ describe("bun test argv", () => {
 
   test("a file filter keeps isolate and bounded parallelism but no suite path", () => {
     expect(resolveBunTestArgs(["tests/foo.test.ts"]))
-      .toEqual(["--isolate", "--parallel=4", "tests/foo.test.ts"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "tests/foo.test.ts"]);
     expect(resolveBunTestArgs(["-"]))
-      .toEqual(["--isolate", "--parallel=4", "-"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "-"]);
   });
 
   test("a caller-supplied concurrency is left alone", () => {
     expect(resolveBunTestArgs(["--parallel=2"]))
-      .toEqual(["--isolate", "--parallel=2", "./tests/"]);
+      .toEqual(["--isolate", "--timeout=60000", "--parallel=2", "./tests/"]);
     expect(resolveBunTestArgs(["--parallel"]))
-      .toEqual(["--isolate", "--parallel", "./tests/"]);
+      .toEqual(["--isolate", "--timeout=60000", "--parallel", "./tests/"]);
     expect(resolveBunTestArgs(["--parallel", "tests/foo.test.ts"]))
-      .toEqual(["--isolate", "--parallel", "tests/foo.test.ts"]);
+      .toEqual(["--isolate", "--timeout=60000", "--parallel", "tests/foo.test.ts"]);
     expect(resolveBunTestArgs(["--parallel=2", "tests/foo.test.ts"]))
-      .toEqual(["--isolate", "--parallel=2", "tests/foo.test.ts"]);
+      .toEqual(["--isolate", "--timeout=60000", "--parallel=2", "tests/foo.test.ts"]);
+  });
+
+  test("a caller timeout replaces the CI-parity default", () => {
+    expect(resolveBunTestArgs(["--timeout=5000", "tests/foo.test.ts"])).toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=5000", "tests/foo.test.ts"]);
+  });
+
+  test("default timings come from the committed durations table of the platform", () => {
+    const directory = mkdtempSync(join(tmpdir(), "opencodex-default-timings-"));
+    try {
+    for (const [platform, table] of [["win32", "test-durations.windows.tsv"], ["linux", "test-durations.tsv"]] as const) {
+      const rows = readFileSync(repoPath("scripts", "ci", table), "utf8").split(/\r?\n/).filter(line => /^\d+\t/.test(line));
+      const [ms, path] = rows[0]!.split("\t");
+      const file = writeDefaultTestTimings(directory, platform, [path!, "tests\\unrecorded\\fixture.test.ts"]);
+      expect(file).toBe(join(directory, "bun-test-timings.json"));
+      const timings = JSON.parse(readFileSync(file!, "utf8")) as { version: number; files: Record<string, number> };
+      const recorded = rows.map(row => Number(row.split("\t")[0])).sort((left, right) => left - right);
+      expect(timings.version).toBe(1);
+      expect(Object.keys(timings.files)).toHaveLength(rows.length + 1);
+      expect(timings.files[path!]).toBe(Number(ms));
+      // A file the table does not know weighs the median, as in the CI shard balancer.
+      expect(timings.files["tests/unrecorded/fixture.test.ts"]).toBe(recorded[Math.floor((recorded.length - 1) / 2)]);
+    }
+    const listed = writeDefaultTestTimings(directory, "linux");
+    const listedFiles = (JSON.parse(readFileSync(listed!, "utf8")) as { files: Record<string, number> }).files;
+    expect(listedFiles["tests/ci-workflows/test-runner.test.ts"]).toBeGreaterThan(0);
+    // An unwritable destination must fail rather than silently changing scheduling.
+    expect(() => writeDefaultTestTimings(join(directory, "missing", "nested"))).toThrow();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   test("option-only arguments still count as a full suite run", () => {
     expect(resolveBunTestArgs(["--timeout=30000"]))
-      .toEqual(["--isolate", "--parallel=4", "--timeout=30000", "./tests/"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=30000", "./tests/"]);
     expect(resolveBunTestArgs(["--timeout", "30000"]))
-      .toEqual(["--isolate", "--parallel=4", "--timeout", "30000", "./tests/"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout", "30000", "./tests/"]);
     expect(resolveBunTestArgs(["--timeout", "30000", "tests/foo.test.ts"]))
-      .toEqual(["--isolate", "--parallel=4", "--timeout", "30000", "tests/foo.test.ts"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout", "30000", "tests/foo.test.ts"]);
     expect(resolveBunTestArgs(["--timings", ".bun-test-timings/current.json"]))
-      .toEqual([
-        "--isolate",
-        "--parallel=4",
-        "--timings",
-        ".bun-test-timings/current.json",
-        "./tests/",
-      ]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "--timings", ".bun-test-timings/current.json", "./tests/"]);
     for (const configFlag of ["-c", "--config"]) {
       expect(resolveBunTestArgs([configFlag, "ci.bunfig.toml"]))
-        .toEqual(["--isolate", "--parallel=4", configFlag, "ci.bunfig.toml", "./tests/"]);
+        .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", configFlag, "ci.bunfig.toml", "./tests/"]);
     }
     expect(resolveBunTestArgs(["-t", "serial test"])).toEqual([
       "--isolate",
-      "--parallel=4",
+      DEFAULT_PARALLEL,
+      "--timeout=60000",
       "-t",
       "serial test",
       "./tests/",
@@ -867,19 +916,19 @@ describe("bun test argv", () => {
 
   test("arguments after the delimiter are passed through instead of parsed as wrapper flags", () => {
     expect(resolveBunTestArgs(["--", "--parallel=2"]))
-      .toEqual(["--isolate", "--parallel=4", "--", "--parallel=2"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "--", "--parallel=2"]);
     const mergeBase = "0123456789abcdef0123456789abcdef01234567";
     expect(resolveBunTestArgs(["--", "--changed=fixture"], mergeBase))
-      .toEqual(["--isolate", "--parallel=4", "--", "--changed=fixture"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "--", "--changed=fixture"]);
     expect(inspectChangedRun(["--", "--changed=fixture"])).toBeNull();
   });
 
   test("changed-mode stays explicitly filtered without redundant arguments", () => {
     expect(resolveBunTestArgs(["--changed=dev"]))
-      .toEqual(["--isolate", "--parallel=4", "--changed=dev"]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "--changed=dev"]);
     const mergeBase = "0123456789abcdef0123456789abcdef01234567";
     expect(resolveBunTestArgs(["--changed=dev"], mergeBase))
-      .toEqual(["--isolate", "--parallel=4", "--changed=" + mergeBase]);
+      .toEqual(["--isolate", DEFAULT_PARALLEL, "--timeout=60000", "--changed=" + mergeBase]);
     expect(resolveBunTestPlan(["--changed=dev"])).toHaveLength(1);
   });
 

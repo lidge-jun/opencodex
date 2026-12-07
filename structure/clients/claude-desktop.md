@@ -129,7 +129,7 @@ Surfaces: `ocx claude desktop apply [--first-party|--gateway]` in `src/cli/claud
 `POST /api/claude-desktop/apply` with `mode` ∈ `first-party|gateway|static|hybrid|discovery` and
 `GET /api/claude-desktop/status` (`mode`, `riskWarning`, `firstParty.{applied,stale,interceptEnabled,interceptRunning,proxyPort,caCertPath}`)
 in `src/server/management/agent-settings-routes.ts`; the native toggle in
-`src/server/management/native-integration-routes.ts` applies the resolved mode on enable. Managed
+`src/server/management/native-integration-routes.ts` applies the resolved mode on enable. Successful toggles with unsaved state return `reason: "first_party_mode_unsaved"` (mode marker) or `reason: "gateway_state_unsaved"` (mode and profile fingerprint); Connect re-apply warns and refreshes observed status. Managed
 Windows policy health only applies in gateway mode, because first-party never touches Desktop's own
 configuration. Ordinary Chat-tab traffic is out of scope for both modes.
 
@@ -302,18 +302,16 @@ intent stay untouched. A port held by another process is not taken over; the rel
 a warning and the row stays for the next start. The relay is chosen over restoring the pre-picker
 profile because a restore is an ownership-sensitive Desktop write that would discard the retry
 intent and cannot repair the URL a running Desktop already pinned. The `claude.ai` relay verifies the upstream
-certificate, streams every body and upgrade unchanged, and rewrites only the bootstrap response's
-local Code picker surfaces, `ccd` (what the Desktop Code tab reads) and its `code` fallback, never the
-remote `ccr` (`picker-bootstrap.ts`), failing open to the original bytes; the model list
-comes from a persisted snapshot (`picker-models.ts`), so a bootstrap never waits on discovery. Picker aliases carry `[1m]` for long windows (`src/claude/long-context.ts`: at least 1M, or at least the 829,800 default compact window), and Claude models on either Anthropic pool only at a genuine 1M. The picker cannot guarantee the Desktop runner's compaction environment, so an 872k route that outgrows its window relies on the `prompt is too long` envelope, which Claude Code compacts on; Desktop 3P `supports1m`/`prefer1m`, discovery `· 1M` rows and generated subagent markers use the same rule. `claudeCode.contextAccounting` (`src/types/config.ts`) is absent for the 1m default; the only stored value is `"200k"`, which stops automatic `[1m]` marking and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` injection, drops Desktop 3P `prefer1m` while keeping `supports1m`, and still lists genuine 1M discovery rows. An explicit `[1m]` selector stays. `ocx claude config set --context-accounting` and `PUT /api/claude-code` write it (`"1m"` deletes the key). A
+certificate, streams every body and upgrade unchanged, and rewrites only `/bootstrap` and `GET /api/organizations/<org>/model_selector/<surface>` responses for local Desktop Code surfaces (`ccd`, `code`, `code_projects_coordinator`, `code_projects_threads`), never remote `ccr` or VM-backed `cowork` (`picker-bootstrap.ts`; 3P gateway-mode state updates use local IPC, not a `claude.ai` SSE frame), failing open to the original bytes; the model list
+comes from a persisted snapshot (`picker-models.ts`), filtered by `resolveAdmittedCodexModelEntitlements` and `claudeCode.desktopModelVisibility` in `src/server/index/claude-intercept-lifecycle.ts` (whose `buildInterceptDesiredClients` observes Desktop mode live), so a catalog fetch never waits on discovery. Picker aliases carry `[1m]` for long windows (`src/claude/long-context.ts`: at least 1M, or at least the 829,800 default compact window), and Claude models on either Anthropic pool only at a genuine 1M. The picker cannot guarantee the Desktop runner's compaction environment, so an 872k route that outgrows its window relies on the `prompt is too long` envelope, which Claude Code compacts on; Desktop 3P `supports1m`/`prefer1m`, discovery `· 1M` rows and generated subagent markers use the same rule. `claudeCode.contextAccounting` (`src/types/config.ts`) is absent for the 1m default; the only stored value is `"200k"`, which stops automatic `[1m]` marking and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` injection, drops Desktop 3P `prefer1m` while keeping `supports1m`, and still lists genuine 1M discovery rows. An explicit `[1m]` selector stays. `ocx claude config set --context-accounting` and `PUT /api/claude-code` write it (`"1m"` deletes the key). A
 CONNECT to claude.ai that arrives before the first refresh waits at most 3 s, then goes blind. A
 picker proxy bind failure only disables picker mode; a picker construction or start failure closes
 every socket the start had bound before rethrowing. Ordinary session cookies within the header
 allowance relay unchanged. Upstream header overflow returns an empty 502 and logs the fixed
-reason `upstream:headers-too-large`; other records contain only method, bootstrap or other,
-status, and fixed bootstrap rewrite outcomes. Header values and request paths are not logged.
+reason `upstream:headers-too-large`; other records contain only method, `bootstrap` / `model_selector` / `other`,
+status, and fixed rewrite outcomes. Header values and request paths are not logged.
 Upgraded connections retain raw TLS relay semantics; their upstream bytes do not pass through
-the ordinary HTTP response parser.
+the ordinary HTTP response parser. In `src/claude/desktop-3p-startup.ts`, `ensureDesktop3pRegistry` and Messages ingress miss-recovery (`recoverDesktop3pAliasIfNeeded`) rebuild a nonempty partial registry in one bounded, cooldown-guarded flight when a configured `desktopProfile` alias is missing (#9369), failing closed with recoverable HTTP 503 (`desktop_model_mapping_unavailable`) when discovery cannot establish that route and HTTP 400 for aliases outside the active profile (`tests/claude-integration/claude-desktop-alias-recovery.test.ts`).
 
 ### Picker catalog rewrite bounds
 

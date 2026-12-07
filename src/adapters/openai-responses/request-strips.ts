@@ -297,6 +297,33 @@ export function stripCanonicalOnlyTopLevelFields(body: unknown): unknown {
 }
 
 /**
+ * Top-level keys emitted only by the ChatGPT Codex client (`chatgpt.com/backend-api/codex`) that
+ * neither third-party Responses gateways nor the public OpenAI API (`api.openai.com/v1/responses`)
+ * accept:
+ * - `request_country`: geo hint attached by codex-cli 0.174+ / ChatGPT Desktop from ChatGPT auth.
+ * - `client_metadata`: Codex WebSocket `response.create` per-turn header envelope (thread/turn ids,
+ *   `x-codex-turn-state`, `ws_request_header_x_openai_internal_codex_responses_lite`, etc.).
+ *
+ * Strip these on every non-canonical destination (including `api.openai.com/v1` and third-party
+ * Responses gateways) in both `passthrough.ts` and `compact.ts`, while keeping them intact on the
+ * canonical ChatGPT forward backend.
+ */
+const CANONICAL_CHATGPT_ONLY_TOP_LEVEL_FIELDS: readonly string[] = [
+  "request_country",
+  "client_metadata",
+];
+
+/** Remove ChatGPT-Codex-only top-level keys without mutating the caller-owned body. */
+export function stripCanonicalOnlyChatgptTopLevelFields(body: unknown): unknown {
+  if (!isPlainObject(body)) return body;
+  if (!CANONICAL_CHATGPT_ONLY_TOP_LEVEL_FIELDS.some(field => Object.hasOwn(body, field))) return body;
+
+  const next = { ...body };
+  for (const field of CANONICAL_CHATGPT_ONLY_TOP_LEVEL_FIELDS) delete next[field];
+  return next;
+}
+
+/**
  * OpenAI-private input item TYPES, the item-level sibling of the two tables above.
  *
  * Each one is a positional control the OpenAI Responses backend interprets where it sits in

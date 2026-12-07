@@ -193,7 +193,7 @@ Console Go answers with an unknown-parameter error naming the field, and every t
 fails (#4853). The key is scoped by DESTINATION rather than by the canonical surface, because
 `src/server/responses/compact.ts` spreads the caller's raw body into the native
 `/responses/compact` request without passing through this adapter and applies the same destination strip: official destinations keep it, including native v1; opted-in custom gateways do not. Stripping on the canonical predicate would make
-`openai-apikey` behave differently on its two endpoints. Native compact also applies the [Google replay projection](../providers/google.md#google-tool-call-thought-signature-replay) before its direct send.
+`openai-apikey` behave differently on its two endpoints. Native compact also applies the [Google replay projection](../providers/google.md#google-tool-call-thought-signature-replay) before its direct send. ChatGPT-only top-level keys (`request_country`, `client_metadata`) live in `CANONICAL_CHATGPT_ONLY_TOP_LEVEL_FIELDS` (`stripCanonicalOnlyChatgptTopLevelFields` in `src/adapters/openai-responses/request-strips.ts`, applied to every `!isCanonicalOpenAiForwardProvider` send in `passthrough.ts` and `compact.ts`); inbound WebSocket frames use `buildWsTurnForwardHeaders` (`src/server/ws-bridge.ts`) so Turn-1 handshake headers never poison later turns or model switches (`tests/responses/responses-chatgpt-model-switch.test.ts`).
 
 This table is not an unknown-parameter sanitizer, and the distinction is the point. It lists keys a
 client is observed to send, so an unrecognized top-level key reaches the wire untouched rather than

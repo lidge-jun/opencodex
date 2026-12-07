@@ -49,8 +49,8 @@ export function isRetryableCursorError(err: unknown): boolean {
   const code = typeof err === "object" && err && "code" in err ? String((err as { code?: unknown }).code ?? "") : "";
   const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
   const haystack = `${code} ${message}`.toLowerCase();
-  if (/auth|unauthor|forbidden|invalid|permission|denied|not found|unsupported/.test(haystack)) return false;
-  if (/resource.exhausted|resource_exhausted|rate limit|too many requests|throttl/.test(haystack)) return false;
+  if (/auth|unauthor|forbidden|invalid|permission|denied|not found|unsupported|failed_precondition|failed precondition|context limit|conversation_too_long|error_max_tokens|outdated_client|bad_model_name|model_no_longer_supported|max_mode_required|account_closed|failed with http 400|failed with http 404/.test(haystack)) return false;
+  if (/resource.exhausted|resource_exhausted|rate limit|too many requests|throttl|usage_limit|usage_pricing_required|error_rate_limited/.test(haystack)) return false;
   if (haystack.includes("nghttp2_cancel") || haystack.includes("stream suspended")) return false;
   return (
     haystack.includes("econnreset") ||
@@ -63,7 +63,12 @@ export function isRetryableCursorError(err: unknown): boolean {
     haystack.includes("socket hang up") ||
     haystack.includes("connection reset") ||
     haystack.includes("unavailable") ||
-    haystack.includes("timed out")
+    haystack.includes("timed out") ||
+    haystack.includes("error_network_error") ||
+    haystack.includes("failed with http 408") ||
+    haystack.includes("failed with http 502") ||
+    haystack.includes("failed with http 503") ||
+    haystack.includes("failed with http 504")
   );
 }
 

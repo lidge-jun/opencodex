@@ -1,4 +1,4 @@
-import { contextTierRecordConfigError, modelCapabilitiesConfigError, mergeModelCapabilities } from "../../config/provider-validation";
+import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import { randomUUID } from "node:crypto";
@@ -42,7 +42,6 @@ import {
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
-import { canonicalAutoReviewModelKey } from "../../config/provider-validation";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
 import { captureModelsOAuthTarget, mayResolveModelsOAuth, modelsOAuthTargetMatches } from "../../oauth/model-discovery-auth";
@@ -56,7 +55,7 @@ import { parseAntigravityAvailableModels } from "../../providers/antigravity-mod
 import { enrichProviderFromCatalog, listKeyLoginProviders } from "../../oauth/key-providers";
 import {
   applyProviderCompatPatchFields,
-  carryProviderCompatFields,
+  carryProviderCompatFields, dropStaleEditorProbeProvenance,
   providerCompatFieldConfigError,
   providerOverwriteKeepsDestination,
   sampleProviderOverwrite,
@@ -268,6 +267,7 @@ function providerEditorCandidate(
     const namespaceCollision = codexAccountNamespaceProviderCollisionError(candidate.codexAccountNamespaces, name);
     if (namespaceCollision) return { ok: false, status: 409, error: namespaceCollision, code: "provider_namespace_conflict" };
     const merged = mergeProviderEditorRow(persisted.providers[name], baseline.providers[name], publicProvider);
+    dropStaleEditorProbeProvenance(merged, persisted.providers[name]);
     const markerCollision = anthropicInstancePublicationError(name, merged, persisted.providers[name]);
     if (markerCollision) return { ok: false, status: 409, error: markerCollision, code: "anthropic_instance_collision" };
     const transportCandidate = providerTransportValidationCandidate(merged as unknown as Record<string, unknown>);
@@ -521,6 +521,7 @@ function applyProviderPatchFields(
     const capabilities = mergeModelCapabilities(next.modelCapabilities, rawBody.modelCapabilities);
     if (capabilities === undefined) delete next.modelCapabilities;
     else next.modelCapabilities = capabilities;
+    dropPatchedModelCapabilityProbes(next, rawBody.modelCapabilities);
     touched = true;
   }
   if (Object.hasOwn(rawBody, "modelContextTiers")) {
@@ -841,6 +842,9 @@ function applyProviderPatchFields(
     // was ignored for the DNS probe so it cannot linger on the live row.
     delete next.allowPrivateNetwork;
   }
+  if (next.modelCapabilityProbes && !providerOverwriteKeepsDestination(next, provider, sampleProviderOverwrite(rawBody))) {
+    delete next.modelCapabilityProbes;
+  }
   return { next, touched, editorTouched, enablingOpenAi, headersTouched };
 }
 
@@ -902,17 +906,12 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       liveModels: p.liveModels !== false,
       requestPacing: p.requestPacing,
       models: p.models ?? [],
-      contextWindow: p.contextWindow,
-      inferContextWindow: p.inferContextWindow,
-      modelContextWindows: p.modelContextWindows,
-      modelContextTiers: p.modelContextTiers,
-      modelCapabilities: p.modelCapabilities,
-      pinnedReasoningEffort: p.pinnedReasoningEffort,
-      modelPinnedReasoningEfforts: p.modelPinnedReasoningEfforts,
-      modelAutoCompactTokenLimits: p.modelAutoCompactTokenLimits,
-      modelSupportsServiceTier: p.modelSupportsServiceTier,
-      modelSuppressSyntheticMax: p.modelSuppressSyntheticMax,
-      noStructuredOutputModels: p.noStructuredOutputModels,
+      contextWindow: p.contextWindow, inferContextWindow: p.inferContextWindow,
+      modelContextWindows: p.modelContextWindows, modelContextTiers: p.modelContextTiers,
+      modelCapabilities: p.modelCapabilities, modelCapabilityProbes: p.modelCapabilityProbes,
+      pinnedReasoningEffort: p.pinnedReasoningEffort, modelPinnedReasoningEfforts: p.modelPinnedReasoningEfforts,
+      modelAutoCompactTokenLimits: p.modelAutoCompactTokenLimits, modelSupportsServiceTier: p.modelSupportsServiceTier,
+      modelSuppressSyntheticMax: p.modelSuppressSyntheticMax, noStructuredOutputModels: p.noStructuredOutputModels,
       noJsonSchemaModels: p.noJsonSchemaModels,
       unsupportedHostedTools: p.unsupportedHostedTools,
       unsupportedHostedToolsWithClientTools: p.unsupportedHostedToolsWithClientTools,
@@ -1222,6 +1221,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // erase hand-edited per-model prices from Logs/Usage estimates.
     const existingCosts = config.providers[name]?.modelCosts;
     if (existingCosts && !prov.modelCosts) prov.modelCosts = existingCosts;
+    if (prov.priceMultiplier === undefined && config.providers[name]?.priceMultiplier !== undefined) prov.priceMultiplier = config.providers[name]!.priceMultiplier;
     // The add/edit form also omits auto-review selectors. Preserve hand-configured
     // provider-wide and per-model targets across an unrelated overwrite; clearing is
     // explicit through PATCH with null.
@@ -1314,6 +1314,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       : mergeModelCapabilities(config.providers[name]?.modelCapabilities, undefined);
     if (capabilities === undefined) delete prov.modelCapabilities;
     else prov.modelCapabilities = capabilities;
+    carryModelCapabilityProbes(prov, rawProvider, config.providers[name], providerOverwriteKeepsDestination(prov, config.providers[name], overwriteSample));
     // The add/edit form omits wire choices. Read after DNS so a concurrent switch
     // remains authoritative, including the marker that protects it on the next boot.
     if (name === "xai") {
@@ -1611,6 +1612,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     return (await import("./openrouter-endpoints-route")).handleOpenRouterEndpointsRoute(ctx);
   }
   if (url.pathname === "/api/providers/test-completion" && req.method === "POST") return (await import("./provider-completion-test")).handleProviderCompletionTestRoute(ctx);
+  if (url.pathname === "/api/providers/probe-capabilities" && req.method === "POST") return (await import("./provider-capability-probe")).handleProviderCapabilityProbeRoute(ctx);
 
   // Lightweight connectivity probe: perform the provider's live /models fetch DIRECTLY and
   // report only real upstream evidence. The catalog aggregate (fetchAllModels) deliberately
@@ -1647,6 +1649,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       const { staticCatalogConnectionTest } = await import("./static-catalog-probe");
       return jsonResponse(await staticCatalogConnectionTest(name, prov, req.signal));
     }
+    if (prov.adapter === "agy-acp") return jsonResponse(await (await import("../../adapters/agy-acp/live-models")).testAgyProvider(prov));
     const { buildModelsRequest, getModelsOAuthAccessSnapshot, resolveModelsAuthToken } = await import("../../oauth");
     const antigravity = effectiveGoogleMode(name, prov) === "cloud-code-assist";
     const snapshot = prov.authMode === "oauth" && mayResolveModelsOAuth(name, config.providers[name])

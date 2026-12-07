@@ -174,6 +174,12 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/claude-intercept-routes
   { method: "POST", path: "/api/claude-intercept/start", module: "server/management/claude-intercept-routes", mutates: true },
 
+  // server/management/claude-remote-routes
+  { method: "GET", path: "/api/claude-remote", module: "server/management/claude-remote-routes", mutates: false, mechanism: "path-constant" },
+  { method: "GET", path: "/api/claude-remote/status", module: "server/management/claude-remote-routes", mutates: false, mechanism: "path-constant" },
+  { method: "POST", path: "/api/claude-remote", module: "server/management/claude-remote-routes", mutates: true, mechanism: "path-constant" },
+  { method: "DELETE", path: "/api/claude-remote/{host}", module: "server/management/claude-remote-routes", mutates: true, mechanism: "prefix-decode" },
+
   // server/management/claude-desktop-picker-routes
   { method: "GET", path: "/api/claude-desktop/picker", module: "server/management/claude-desktop-picker-routes", mutates: false },
   { method: "PUT", path: "/api/claude-desktop/picker", module: "server/management/claude-desktop-picker-routes", mutates: true },
@@ -415,6 +421,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
   { method: "POST", path: "/api/providers/test-completion", module: "server/management/provider-routes", mutates: true },
   { method: "GET", path: "/api/providers/openrouter-endpoints", module: "server/management/provider-routes", mutates: false, exempt: { reason: "gui-only", why: "Feeds the dashboard's OpenRouter routing picker with each endpoint's prices; the CLI writes the same openRouterRouting fields through ocx config set or ocx provider apply, and OpenRouter publishes the list itself at /api/v1/models/{id}/endpoints." } },
+  { method: "POST", path: "/api/providers/probe-capabilities", module: "server/management/provider-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Capability probing uses the dashboard's model selection and metered-request confirmation; no CLI verb exposes that workflow yet.", owner: "provider capability probe", ownerDoc: "structure/provider-completion-diagnostic.md" } },
   { method: "POST", path: "/api/providers/test", module: "server/management/provider-routes", mutates: true },
   { method: "PUT", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
   { method: "PUT", path: "/api/provider-context-caps", module: "server/management/provider-routes", mutates: true },
@@ -516,6 +523,8 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/providers/{provider}/alias-template", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
   { method: "GET", path: "/api/providers/{provider}/model-costs", module: "server/management/model-routes", mutates: false, mechanism: "regex" },
   { method: "PUT", path: "/api/providers/{provider}/model-costs", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/providers/{provider}/price-multiplier", module: "server/management/model-routes", mutates: true, mechanism: "regex", exempt: { reason: "deferred-verb", why: "The relay price multiplier is dashboard-edited; a CLI verb is not built yet.", owner: "price-catalog", ownerDoc: "structure/pricing.md" } },
+  { method: "POST", path: "/api/pricing/refresh", module: "server/management/model-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Forcing a public price-list refresh is a dashboard button; a CLI verb is not built yet.", owner: "price-catalog", ownerDoc: "structure/pricing.md" } },
   { method: "PUT", path: "/api/providers/{provider}/model-display-names", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
   { method: "PUT", path: "/api/custom-models/{id}", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
   { method: "DELETE", path: "/api/custom-models/{id}", module: "server/management/model-routes", mutates: true, mechanism: "regex" },

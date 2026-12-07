@@ -97,12 +97,20 @@ export function buildStableClaudeConversationInput(
     while (omitted < historySizes.length && removedChars < dropTarget) removedChars += historySizes[omitted++]!;
     // Do not retain orphaned historical results at the beginning of a truncated replay.
     while (omitted < historySizes.length && messages[omitted]!.role === "toolResult") omitted++;
-    // The current result must keep its originating call, even if that group exceeds the soft cap.
-    const current = messages.at(-1);
-    if (current?.role === "toolResult") {
-      const callIndex = messages.slice(0, -1).findLastIndex(message => message.role === "assistant"
-        && message.content.some(part => part.type === "toolCall" && part.id === current.toolCallId));
-      if (callIndex >= 0 && omitted > callIndex) omitted = callIndex;
+    // Every result in the trailing toolResult batch must keep its originating call, even if that
+    // group exceeds the soft cap (including when a later result in the batch carries an unknown ID).
+    let trailingStart = messages.length;
+    while (trailingStart > 0 && messages[trailingStart - 1]!.role === "toolResult") trailingStart--;
+    if (trailingStart < messages.length) {
+      let earliestCall = omitted;
+      for (let i = trailingStart; i < messages.length; i++) {
+        const resultMsg = messages[i]!;
+        if (resultMsg.role !== "toolResult") continue;
+        const callIndex = messages.slice(0, trailingStart).findLastIndex(message => message.role === "assistant"
+          && message.content.some(part => part.type === "toolCall" && part.id === resultMsg.toolCallId));
+        if (callIndex >= 0 && callIndex < earliestCall) earliestCall = callIndex;
+      }
+      if (earliestCall < omitted) omitted = earliestCall;
     }
   }
   const content: Array<Record<string, unknown>> = [];

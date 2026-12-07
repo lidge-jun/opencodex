@@ -1,4 +1,5 @@
 import { aliasTemplateError } from "../providers/alias-template";
+import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import { redactSecretString } from "../lib/redact";
 import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
 import { readExistingSpendSalt, spendPoolAliasesError, validatePoolAliasOwners } from "../lib/spend-pool-alias-validation";
@@ -47,6 +48,8 @@ import {
   CLAUDE_SUBAGENT_EFFORTS,
   isClaudeSubagentEffort,
   rawClaudeSubagentEffort,
+  rawClaudeCodeField,
+  malformedClaudeClassifierWarnings,
   normalizeClaudeSubagentEffort,
   malformedUpstreamHostCircuitThresholdWarning,
   malformedPlaintextV2AgentMessagesWarning,
@@ -174,6 +177,7 @@ function validFileConfigDiagnostics(config: OcxConfig, rawParsed: unknown, repai
   if (rawEffort !== undefined && !isClaudeSubagentEffort(rawEffort)) {
     warnings.push(`claudeCode.subagentEffort ignored: expected one of ${CLAUDE_SUBAGENT_EFFORTS.join(", ")}`);
   }
+  warnings.push(...malformedClaudeClassifierWarnings(rawParsed));
   warnings.push(...malformedNativeSubagentFields(rawParsed).map(malformedNativeSubagentFieldWarning));
   const pickerWarning = malformedCodexAccountPickerWarning(rawParsed);
   if (pickerWarning) warnings.push(pickerWarning);
@@ -271,6 +275,22 @@ function claudeSubagentEffortError(value: unknown): string | null {
   const effort = rawClaudeSubagentEffort(value);
   if (effort === undefined || isClaudeSubagentEffort(effort)) return null;
   return `schema_invalid: claudeCode.subagentEffort: must be one of ${CLAUDE_SUBAGENT_EFFORTS.join(", ")}`;
+}
+
+function claudeClassifierConfigError(value: unknown): string | null {
+  const stage1 = rawClaudeCodeField(value, "classifierStage1");
+  if (stage1 !== undefined && (typeof stage1 !== "string" || stage1.trim().length === 0)) {
+    return "schema_invalid: claudeCode.classifierStage1: must be a nonblank provider/model route or \"native\"";
+  }
+  const effort = rawClaudeCodeField(value, "classifierEffort");
+  if (effort !== undefined && !isClaudeClassifierEffort(effort)) {
+    return `schema_invalid: claudeCode.classifierEffort: must be one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`;
+  }
+  const stage1Effort = rawClaudeCodeField(value, "classifierStage1Effort");
+  if (stage1Effort !== undefined && !isClaudeClassifierEffort(stage1Effort)) {
+    return `schema_invalid: claudeCode.classifierStage1Effort: must be one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`;
+  }
+  return null;
 }
 
 function appOwnedMemoryBudgetError(value: unknown): string | null {
@@ -832,6 +852,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? blankHostnameError(value)
     ?? (rawSubagentModelForce(value) !== undefined && !isSubagentModelEntry(rawSubagentModelForce(value)) ? "schema_invalid: claudeCode.subagentModelForce: expected a safe roster-style model id" : null)
     ?? claudeSubagentEffortError(value)
+    ?? claudeClassifierConfigError(value)
     ?? appOwnedMemoryBudgetError(value)
     ?? upstreamHostCircuitThresholdError(value)
     ?? upstreamRequestCompressionError(value)

@@ -25,7 +25,7 @@ export function resolveAgyBinary(env: NodeJS.ProcessEnv = process.env, which: (n
 /** agy --version prints a single line containing the numeric version. */
 export function parseAgyVersion(output: string): [number, number, number] | undefined {
   if (output.length > MAX_AGY_VERSION_OUTPUT_LENGTH) return undefined;
-  const match = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(output.trim());
+  const match = /^(?:v|agy_acp_server_)?(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(output.trim());
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined;
 }
 

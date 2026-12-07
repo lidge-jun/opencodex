@@ -13,6 +13,8 @@ const CLIENT_LABELS = {
   opencode: "OpenCode",
   hermes: "Hermes Agent",
   aside: "Aside",
+  antigravity: "Antigravity",
+  agy: "Antigravity CLI (agy)",
   "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot",
   other: "logsV2.clientOther",
   unknown: "logsV2.clientUnknown",
@@ -21,7 +23,8 @@ const CLIENT_LABELS = {
 const CLIENT_ICONS: Record<UsageClient, string | null> = {
   codex_cli: "openai.svg", codex_desktop: "openai.svg", codex_ide: "openai.svg",
   claude_code: "claude-color.svg", claude_desktop: "claude-color.svg",
-  grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg", "openviking-vlm": null, "openviking-planner": null, vikingbot: null, other: null, unknown: null,
+  grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg",
+  antigravity: "antigravity-color.svg", agy: "antigravity-color.svg", "openviking-vlm": null, "openviking-planner": null, vikingbot: null, other: null, unknown: null,
 };
 
 /** Render only classified enum values, including when reading older or malformed cached rows. */
