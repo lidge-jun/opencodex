@@ -1,4 +1,3 @@
-import { debugProviderDiagnostic } from "../../lib/debug";
 /**
  * Antigravity CLI over the Agent Client Protocol (`agy acp`): one ACP session per turn (plan 080).
  *
@@ -13,9 +12,11 @@ import { debugProviderDiagnostic } from "../../lib/debug";
  * that it has no effect where the sandbox is unavailable, so it is not promised. Allow rules the user
  * set in their own agy settings still apply.
  *
- * Errors carry fixed text only: the child's stderr is drained and discarded, and child-authored error
- * messages, permission titles and frames never reach a client or a log.
+ * Errors carry fixed text only: the child's stderr is drained and only matched against fixed harness
+ * failure patterns (./stderr.ts, nothing retained), and child-authored error messages, permission
+ * titles and frames never reach a client or a log. Debug diagnostics carry fixed codes and numbers.
  */
+import { debugProviderDiagnostic } from "../../lib/debug";
 import { trackAgyProcess } from "./shutdown";
 import { createHarnessFailureScanner } from "./stderr";
 import { createHash } from "node:crypto";
@@ -32,7 +33,7 @@ import {
   acpPromptBlocks, UnsupportedAcpMedia, classifyFrame, detectAcpSystemPromptMode, initializeFrame, mapAcpUsage, methodNotFoundFrame, permissionCancelledFrame,
   sessionCancelFrame, sessionNewFrame, sessionPromptFrame, sessionResumeFrame, setConfigOptionFrame, type AcpFailureCode, type JsonRpcId,
 } from "./acp";
-import { mapAcpUsageUpdate } from "./acp";
+import { mapAcpUsageUpdate, type AcpPromptStats } from "./acp";
 import {
   currentSelection, effortLabels, findSelector, matchValue, parseConfigOptions, proveModel,
   type AcpConfigOption, type AcpSelectValue,
@@ -939,7 +940,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const refuse = (error: unknown): void => finish(undefined, false, { error });
       try {
         // A resumed session already holds the system text, tool instruction and history: send only what is new.
-        const logBudget = (stats: import("./acp").AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
+        const logBudget = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
         const prompt = resumeFrom ? acpPromptBlocks(resumeFrom.delta, false, undefined, logBudget)
           : acpPromptBlocks(parsed, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
         if (!allowsImage && prompt.some(block => block.type === "image")) {

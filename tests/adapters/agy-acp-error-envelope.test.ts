@@ -64,3 +64,17 @@ test("policy failures also emit only their fixed reason code", async () => {
     expect(JSON.parse(entry!.line.split("] ")[1]!)).toEqual({ code });
   } finally { clearDebugSettings(); resetDebugLogBufferForTests(); }
 });
+test("the envelope check stays linear on adversarial bullet text", async () => {
+  const { AcpInvalidArgumentGate } = await import("../../src/adapters/agy-acp/error-envelope");
+  for (const tail of ["\n*", "\n* ok"]) {
+    const released: string[] = [];
+    const gate = new AcpInvalidArgumentGate(text => { released.push(text); return true; });
+    const text = "INVALID_ARGUMENT (code 400): " + "* a ".repeat(1500) + tail;
+    gate.pushText(text);
+    const started = performance.now();
+    const matched = gate.finish();
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(matched).toBe(tail === "\n* ok");
+    expect(released.join("")).toBe(matched ? "" : text);
+  }
+});
