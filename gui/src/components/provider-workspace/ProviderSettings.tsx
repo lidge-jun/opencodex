@@ -27,6 +27,8 @@ import type { CatalogPreset } from "../provider-catalog/provider-presets";
 import { authModeLabel } from "./ProviderRail";
 import { ProviderProtocolPanel } from "./ProviderProtocolPanel";
 import ProviderModelDiscovery from "./ProviderModelDiscovery";
+import OpenRouterRoutingPanel from "./OpenRouterRoutingPanel";
+import { isCanonicalOpenRouterTarget } from "../../../../src/providers/openrouter-routing-contract";
 import { ProviderKeyPacing, type KeyPacingDraft, type KeyPacingStatus } from "./ProviderKeyPacing";
 import type { WorkspaceItem, ProviderUpdateCallback } from "./types";
 import {
@@ -751,6 +753,16 @@ function ProviderSettingsForm({
       </label>
       {apiBase !== undefined && liveModelDiscoverySupported && item.liveModels !== false && (
         <ProviderModelDiscovery key={JSON.stringify([targetKey, apiBase, item.name])} apiBase={apiBase} provider={item.name} />
+      )}
+      {apiBase !== undefined && isCanonicalOpenRouterTarget(item.baseUrl) && (
+        <OpenRouterRoutingPanel
+          key={JSON.stringify(["openrouter-routing", targetKey, apiBase, item.name])}
+          item={item}
+          availableModels={availableModels}
+          apiBase={apiBase}
+          targetKey={targetKey}
+          onUpdateProvider={onUpdateProvider}
+        />
       )}
       <section className="pwi-pacing-card" aria-labelledby="pwi-pacing-title">
         <div className="pwi-pacing-head">

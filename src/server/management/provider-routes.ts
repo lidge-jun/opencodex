@@ -42,7 +42,8 @@ import {
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
-import { canonicalAutoReviewModelKey, mergeModelPinnedEfforts, modelPinnedEffortsConfigError, pinnedReasoningEffortConfigError } from "../../config/provider-validation";
+import { canonicalAutoReviewModelKey } from "../../config/provider-validation";
+import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
 import { captureModelsOAuthTarget, mayResolveModelsOAuth, modelsOAuthTargetMatches } from "../../oauth/model-discovery-auth";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
@@ -133,6 +134,7 @@ import {
 import { codexDaybreakModelOptionsResponse, codexDaybreakProviderSummary, providerCatalogCapabilityConfigError } from "./provider-capability-config";
 import { providerEmptyToolOutputConfigError } from "../../config/provider-validation";
 import { applyThinkingDisplayPatchFields } from "./provider-thinking-display-patch";
+import { applyOpenRouterRoutingPatchFields } from "./provider-openrouter-routing-patch";
 import { applySystemEnvToggle } from "../system-env";
 import {
   LOCAL_PROVIDER_RELOAD_NAME_HEADER,
@@ -331,27 +333,6 @@ function adoptProviderEditorCandidate(live: OcxConfig, persisted: OcxConfig): vo
   else live.disabledModels = [...persisted.disabledModels];
   if (persisted.modelDiscovery === undefined) delete live.modelDiscovery;
   else live.modelDiscovery = structuredClone(persisted.modelDiscovery);
-}
-
-/** Share pin merge/clear semantics between POST and the PATCH mask. */
-function applyProviderPinFields(
-  next: OcxProviderConfig,
-  patch: Record<string, unknown>,
-  current: OcxProviderConfig | undefined,
-): string | null {
-  const scalarError = pinnedReasoningEffortConfigError(patch.pinnedReasoningEffort, true);
-  const mapError = modelPinnedEffortsConfigError(patch.modelPinnedReasoningEfforts, "modelPinnedReasoningEfforts", true);
-  if (scalarError || mapError) return scalarError ?? mapError;
-  const scalar = Object.hasOwn(patch, "pinnedReasoningEffort")
-    ? patch.pinnedReasoningEffort : current?.pinnedReasoningEffort;
-  const map = Object.hasOwn(patch, "modelPinnedReasoningEfforts")
-    ? mergeModelPinnedEfforts(current?.modelPinnedReasoningEfforts, patch.modelPinnedReasoningEfforts)
-    : current?.modelPinnedReasoningEfforts;
-  if (scalar === undefined || scalar === null || scalar === "") delete next.pinnedReasoningEffort;
-  else next.pinnedReasoningEffort = scalar as string;
-  if (map === undefined) delete next.modelPinnedReasoningEfforts;
-  else next.modelPinnedReasoningEfforts = { ...map };
-  return null;
 }
 
 /**
@@ -711,6 +692,11 @@ function applyProviderPatchFields(
   if (Object.hasOwn(rawBody, "thinkingDisplay") || Object.hasOwn(rawBody, "modelThinkingDisplay")) {
     const displayError = applyThinkingDisplayPatchFields(next, rawBody);
     if (displayError) return displayError;
+    touched = true;
+  }
+  if (Object.hasOwn(rawBody, "openRouterRouting") || Object.hasOwn(rawBody, "modelOpenRouterRouting")) {
+    const routingError = applyOpenRouterRoutingPatchFields(next, rawBody);
+    if (routingError) return routingError;
     touched = true;
   }
   if (Object.hasOwn(rawBody, "noStructuredOutputModels")) {
@@ -1621,6 +1607,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     });
   }
 
+  if (url.pathname === "/api/providers/openrouter-endpoints" && req.method === "GET") {
+    return (await import("./openrouter-endpoints-route")).handleOpenRouterEndpointsRoute(ctx);
+  }
   if (url.pathname === "/api/providers/test-completion" && req.method === "POST") return (await import("./provider-completion-test")).handleProviderCompletionTestRoute(ctx);
 
   // Lightweight connectivity probe: perform the provider's live /models fetch DIRECTLY and

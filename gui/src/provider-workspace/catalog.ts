@@ -26,6 +26,7 @@
 
 import { isSubscriptionCliProvider } from "./subscription-cli";
 import type { ProviderDiscoverySummary } from "../models-groups";
+import type { OpenRouterProviderRouting } from "../../../src/providers/openrouter-routing-contract";
 
 /**
  * Shape of a single provider value as it appears in the proxy config map.
@@ -78,6 +79,9 @@ export interface WorkspaceProvider {
   xaiResponsesOptInState?: boolean | "mixed";
   initialModelSelection?: { status: "pending" | "ready" | "all-off"; modelCount?: number };
   discovery?: ProviderDiscoverySummary;
+  /** OpenRouter provider routing (canonical OpenRouter rows only). */
+  openRouterRouting?: OpenRouterProviderRouting;
+  modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting>;
 }
 
 /** Three-way pricing/ownership tier for a ready provider row. */

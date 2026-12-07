@@ -104,6 +104,17 @@ type ProviderDisplayCarryField = typeof PROVIDER_DISPLAY_CARRY_FIELDS[number];
 export const PROVIDER_DISCOVERY_CARRY_FIELDS = ["modelDiscovery"] as const satisfies readonly (keyof OcxProviderConfig)[];
 type ProviderDiscoveryCarryField = typeof PROVIDER_DISCOVERY_CARRY_FIELDS[number];
 
+/**
+ * OpenRouter provider routing. The dashboard form cannot send it (the routing panel saves it through
+ * PATCH), and it names inference providers of one upstream, so it follows the compatibility
+ * settings' destination rule: kept on a same-destination overwrite that omits it, dropped when the
+ * provider moves, where the validator would refuse it anyway (canonical OpenRouter over
+ * `openai-chat` only). A separate group because the compatibility cases probe a generic relay.
+ */
+export const PROVIDER_ROUTING_CARRY_FIELDS = ["openRouterRouting", "modelOpenRouterRouting"] as const satisfies
+  readonly (keyof OcxProviderConfig)[];
+type ProviderRoutingCarryField = typeof PROVIDER_ROUTING_CARRY_FIELDS[number];
+
 /** The only `reasoningWireFormat` value the adapters understand. */
 export const PROVIDER_REASONING_WIRE_FORMATS: readonly NonNullable<OcxProviderConfig["reasoningWireFormat"]>[] = [
   "gateway-object",
@@ -114,14 +125,20 @@ export const PROVIDER_REASONING_WIRE_FORMATS: readonly NonNullable<OcxProviderCo
  * omitted this" and "the registry supplied it" look the same.
  */
 export interface ProviderOverwriteSample {
-  readonly submitted: ReadonlySet<ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField>;
+  readonly submitted: ReadonlySet<
+    ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField | ProviderRoutingCarryField
+  >;
   readonly namesAuthMode: boolean;
 }
 
 export function sampleProviderOverwrite(provider: object): ProviderOverwriteSample {
   return {
-    submitted: new Set([...PROVIDER_COMPAT_CARRY_FIELDS, ...PROVIDER_DISPLAY_CARRY_FIELDS, ...PROVIDER_DISCOVERY_CARRY_FIELDS]
-      .filter(field => Object.hasOwn(provider, field))),
+    submitted: new Set([
+      ...PROVIDER_COMPAT_CARRY_FIELDS,
+      ...PROVIDER_DISPLAY_CARRY_FIELDS,
+      ...PROVIDER_DISCOVERY_CARRY_FIELDS,
+      ...PROVIDER_ROUTING_CARRY_FIELDS,
+    ].filter(field => Object.hasOwn(provider, field))),
     namesAuthMode: Object.hasOwn(provider, "authMode"),
   };
 }
@@ -175,7 +192,7 @@ export function carryProviderCompatFields(
     if (stored !== undefined) target[field] = stored !== null && typeof stored === "object" ? structuredClone(stored) : stored;
   }
   if (!providerOverwriteKeepsDestination(candidate, live, sample)) return;
-  for (const field of [...PROVIDER_COMPAT_CARRY_FIELDS, ...PROVIDER_DISCOVERY_CARRY_FIELDS]) {
+  for (const field of [...PROVIDER_COMPAT_CARRY_FIELDS, ...PROVIDER_DISCOVERY_CARRY_FIELDS, ...PROVIDER_ROUTING_CARRY_FIELDS]) {
     if (sample.submitted.has(field)) continue;
     const stored = live[field];
     if (stored === undefined) continue;

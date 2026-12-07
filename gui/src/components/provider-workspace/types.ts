@@ -1,5 +1,6 @@
 import type { QuotaFailureCode, QuotaUnknownReason } from "../../../../src/providers/quota-types";
 import type { AccountPauseEvidence } from "../../../../src/types/account-auto-pause";
+import type { OpenRouterProviderRouting } from "../../../../src/providers/openrouter-routing-contract";
 /**
  * provider-workspace/types.ts — shared view-model types for the Providers
  * workspace shell/rail/detail (WP080a). Data shapes only; no React.
@@ -160,6 +161,10 @@ export type ProviderUpdatePatch = {
   codexDaybreakModel?: string | null;
   /** Management-only write that atomically owns the two supported xAI Grok adapter rows. */
   xaiResponsesOptIn?: boolean;
+  /** Provider-wide OpenRouter routing preference; null clears it. */
+  openRouterRouting?: OpenRouterProviderRouting | null;
+  /** Merged per model: an entry replaces that model's rule, a null entry removes it. */
+  modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting | null> | null;
 };
 
 export type ProviderUpdateResult = {
