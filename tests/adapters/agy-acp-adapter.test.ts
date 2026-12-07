@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-budget";
 import { createAgyAcpAdapter, AGY_ACP_ARGS, type AgyAcpDeps } from "../../src/adapters/agy-acp/adapter";
+import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
   MAX_ACP_IMAGE_ENCODED_BYTES,
@@ -1379,6 +1380,53 @@ describe("host tools and multimodal replay", () => {
     }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
     expect(result.events.some(event => event.type === "tool_call_start")).toBe(false);
     expect(terminal(result)).toMatchObject([{ type: "done" }]);
+  });
+
+  test("sanitizes staged client tool schemas for Gemini while preserving raw capture behavior", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-"));
+    try {
+      const request = parsed();
+      request.context.tools = [{
+        name: "patch_file",
+        description: "Apply edits",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string" },
+            edits: { type: "array" },
+          },
+          required: ["path", "edits"],
+          additionalProperties: false,
+        },
+      }];
+      const staged = await stageClientTools(request, root);
+      const catalog = JSON.parse(await fsPromises.readFile(join(root, "client-tools.json"), "utf8")) as Array<{
+        name: string;
+        inputSchema: Record<string, unknown>;
+      }>;
+      expect(catalog).toHaveLength(1);
+      expect(catalog[0]!.inputSchema).toEqual({
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          edits: { type: "array", items: { type: "string" } },
+        },
+        required: ["path", "edits"],
+      });
+
+      const captured = staged.capture({
+        toolCallId: "local-1",
+        name: `mcp_opencodex_${catalog[0]!.name}`,
+        rawInput: { path: "a.ts", edits: [{ old: "x", new: "y" }], toolSummary: "Patch a.ts" },
+      });
+      expect(captured?.events).toMatchObject([
+        { type: "tool_call_start", name: "patch_file" },
+        { type: "tool_call_delta", arguments: JSON.stringify({ path: "a.ts", edits: [{ old: "x", new: "y" }] }) },
+        { type: "tool_call_end" },
+      ]);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
   });
 });
 

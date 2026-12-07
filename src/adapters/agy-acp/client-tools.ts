@@ -7,6 +7,7 @@ import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../lib/translator-budget";
 import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_TOOL_PREFIX, CODEBUDDY_MCP_SERVER_NAME } from "../codebuddy/tool-bridge";
 import { codeBuddyMcpInvocation } from "../coding-agent/turn";
+import { sanitizeGeminiToolParameters } from "../google-tool-schema";
 
 const TOOL_ARGUMENT_SHAPE = { maxDepth: 64, maxNodes: 10_000 };
 
@@ -21,7 +22,9 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
   const servers = [];
   if (names.size) {
     const catalog = join(tmp, "client-tools.json");
-    await writeFile(catalog, JSON.stringify(bridge.tools), { mode: 0o600, flag: "wx" });
+    // Gemini rejects valid JSON Schema forms such as arrays without `items`; sanitize only the staged catalog.
+    const tools = bridge.tools.map(tool => ({ ...tool, inputSchema: sanitizeGeminiToolParameters(tool.inputSchema) }));
+    await writeFile(catalog, JSON.stringify(tools), { mode: 0o600, flag: "wx" });
     const helper = fileURLToPath(new URL("../codebuddy/mcp-server.ts", import.meta.url));
     servers.push({ name: CODEBUDDY_MCP_SERVER_NAME, command: process.execPath, args: codeBuddyMcpInvocation(helper, catalog), env: [] });
   }
