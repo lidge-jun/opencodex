@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url'
 // `/healthz` version is not reachable yet.
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const proxyTarget = process.env.OPENCODEX_PROXY_TARGET
+// Only pure static locale catalog/data files under src/i18n/ are side-effect-free; stateful
+// runtime modules (provider.tsx, shared.ts, loader.ts) keep default side-effect semantics.
+const PURE_I18N_DATA_RE =
+  /\/src\/i18n\/(?:catalogs|lab-translations|lab-en-overrides|en|de|fr|ko|zh|zh-TW|ru|ja|tr|vi|pt|es|[^/]+-(?:copy|labels|translations)|v2-pages\/[^/]+)\.ts$/
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -15,6 +19,16 @@ export default defineConfig({
   // `@/` mirrors the registry blocks' import style (React Bits, Aceternity) so they drop in unchanged.
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   define: { __APP_VERSION__: JSON.stringify(version) },
+  build: {
+    rolldownOptions: {
+      treeshake: {
+        // `src/i18n/shared.ts` re-exports `DICTS` from `catalogs.ts` for test compatibility;
+        // marking only pure i18n data modules side-effect-free drops unused static locale
+        // catalogs and emits the 11 non-English locales purely as lazy chunks.
+        moduleSideEffects: (id) => !PURE_I18N_DATA_RE.test(id.replaceAll('\\', '/')),
+      },
+    },
+  },
   /* [Decision Log]
   - 목적: 로컬 Vite GUI가 실행 중인 opencodex API를 same-origin으로 호출해 CORS 잡음 없이 실제 데이터를 보여준다.
   - 대안 분석: API 없이 정적 화면만 띄우면 기능 검증이 불가능하고, 별도 프록시 서버는 유지보수 대상이 늘며, Vite 내장 proxy는 개발 시에만 기존 서버를 재사용한다.
