@@ -50,7 +50,10 @@ describe("agy usage runner", () => {
   });
 });
 
-test("quota dispatch probes an agy-acp adapter", async () => {
+// The fake CLI is an extensionless shebang script; Windows cannot spawn one without a shell,
+// so like the other real-process cases below this runs on POSIX. Windows child handling is
+// covered by the injected-platform runAgyChild cases.
+test.skipIf(process.platform === "win32")("quota dispatch probes an agy-acp adapter", async () => {
   const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
