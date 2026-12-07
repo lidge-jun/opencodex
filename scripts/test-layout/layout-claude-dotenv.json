@@ -1,0 +1,4 @@
+{
+  "claude-dotenv-provenance-transport.test.ts": "claude-integration",
+  "claude-project-dotenv.test.ts": "claude-integration"
+}
