@@ -407,6 +407,10 @@ export async function consumeComboFailure(
       const verdict = replayRefusalBodyVerdict(body.text);
       wireRefusalCode ??= verdict.refusalCode;
       bodyVeto = verdict.explicitVeto;
+      if (bodyVeto) {
+        requireClientReplayVeto(response);
+        nonReplayable = true;
+      }
       if (!syntheticRefusal && !wireRefusalCode
         && (isXaiPrivacyModeRefusal(response) || (grokOAuth && isXaiLegacyPrivacyError(response.status, body.text)))) {
         const refusal = carryReplayRefusal(response, xaiPrivacyModeRefusal(logCtx));

@@ -60,7 +60,7 @@ export async function deliverAdapterResponse(
   >,
   completionPolicy: Pick<ResponsesCompletionPolicy, "emptyCompletionGuardEnabled">,
   adapterExchange: Pick<AdapterExchange, "upstreamResponse" | "upstream" | "cleanupUpstreamAbort" | "localUpstream" | "thinkingSignatureRecovery" | "refetchThinkingSignature">,
-  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
+  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "observeContinuationResponse" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
 ): Promise<Response> {
   const { logCtx, options, config } = requestContext;
   const {
@@ -100,6 +100,7 @@ export async function deliverAdapterResponse(
     thinkingSignatureRecovery.wrap(events, async function* () {
       const result = await refetchThinkingSignature();
       let response = "failed" in result ? result.failed : result;
+      continuationState.observeContinuationResponse(response);
       // A replacement can be an HTTP/auth/budget refusal; never feed its JSON body to an SSE parser.
       if (!response.ok) {
         // A local refusal closes the upstream signal before returning its generated JSON.

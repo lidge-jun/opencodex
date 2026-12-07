@@ -348,7 +348,7 @@ export async function runWithCompactionRecovery(
     }
     const completed = await bufferedJson(fallback, signal);
     const json = completed.json;
-    if (json?.status === "failed") {
+    if (json?.status === "failed" || json?.status === "incomplete") {
       const errors = [json.error, json.last_error, json].filter(record);
       const verdict = replayRefusalVerdict(json);
       const refusalCode = verdict.refusalCode ?? observedReplayRefusalCode(completed.response);

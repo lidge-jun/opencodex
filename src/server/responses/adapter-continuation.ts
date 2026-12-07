@@ -189,6 +189,9 @@ export function createAdapterContinuations(
       || (transportState.activeAdapter.name === "openai-chat" && route.provider.terminalContinuationGuard === true))
     && !options.comboAttempt && !routedCompaction;
   let continuationReplayVetoed = false;
+  const observeContinuationResponse = (response: Response): void => {
+    continuationReplayVetoed ||= isAutomaticReplayBlocked(response);
+  };
   /**
    * One bounded internal re-ask for Anthropic end_turn-without-tool-call turns. Replays the
    * continuation on a 429 with the same-key retry budget (hoisted per request), then falls
@@ -361,7 +364,7 @@ export function createAdapterContinuations(
     const fetchObservedContinuation = async (recoveryKind?: AttemptRecoveryKind): Promise<Response> => {
       const current = await fetchContinuation(recoveryKind);
       await hasUpstreamReplayRefusal(current, upstream.signal, { requireCompleteBody: true });
-      continuationReplayVetoed ||= isAutomaticReplayBlocked(current);
+      observeContinuationResponse(current);
       return current;
     };
     while (true) {
@@ -903,6 +906,7 @@ export function createAdapterContinuations(
 
   return {
     terminalGuardEnabled,
+    observeContinuationResponse,
     fetchTerminalGuardContinuation,
     fetchGuardedEmptyCompletionRetry,
     isContinuationBodyStall: (event: AdapterEvent): boolean => continuationBodyStall in event,

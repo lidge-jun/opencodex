@@ -859,6 +859,7 @@ export async function runNativeChatAttempt(
 
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   const reasoningCapture = nativeChatReasoningCapture(activeProvider, route.modelId, replayScope, translatorBudget);
+  const failReceived = (...args: Parameters<typeof failUpstream>) => carryReplayRefusalToClient(response, failUpstream(...args));
   if (contentType.includes("text/event-stream") && response.body) {
     if (requestedStream) transferTurnToStream();
     let terminalStatus: number | undefined;
@@ -965,9 +966,9 @@ export async function runNativeChatAttempt(
         return failLocal(499, "Client cancelled request", "client_cancelled");
       }
       if (isChatCompletionsStreamError(error)) {
-        return failUpstream(error.status, error.message, error.type, error.code);
+        return failReceived(error.status, error.message, error.type, error.code);
       }
-      return failUpstream(502, error instanceof Error ? error.message : String(error), "upstream_error", undefined, "transport_failed");
+      return failReceived(502, error instanceof Error ? error.message : String(error), "upstream_error", undefined, "transport_failed");
     }
   }
 
@@ -984,18 +985,18 @@ export async function runNativeChatAttempt(
     cleanupAbort();
     upstream.abort();
     if (req.signal.aborted) return failLocal(499, "Client cancelled request", "client_cancelled");
-    return failUpstream(502, error instanceof Error ? error.message : String(error), "upstream_error", undefined, "transport_failed");
+    return failReceived(502, error instanceof Error ? error.message : String(error), "upstream_error", undefined, "transport_failed");
   }
   cleanupAbort();
   if (body.oversized) {
     upstream.abort();
-    return failUpstream(502, "upstream response exceeded the safe limit", "upstream_error", "translation_buffer_limit");
+    return failReceived(502, "upstream response exceeded the safe limit", "upstream_error", "translation_buffer_limit");
   }
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(body.text);
   } catch {
-    return failUpstream(502, "upstream returned malformed Chat Completions JSON", "upstream_error");
+    return failReceived(502, "upstream returned malformed Chat Completions JSON", "upstream_error");
   }
   const usage = isRec(parsedJson) ? usageFromChat(parsedJson.usage) : undefined;
   if (usage) {
@@ -1014,14 +1015,14 @@ export async function runNativeChatAttempt(
   const error = structuredError(parsedJson);
   if (error) {
     if (verdict.explicitVeto) requireClientReplayVeto(response);
-    return carryReplayRefusalToClient(response, failUpstream(error.status ?? 502, error.message, error.type, error.code));
+    return failReceived(error.status ?? 502, error.message, error.type, error.code);
   }
   const originalCompletion = chatCompletionJson(parsedJson);
   const completion = originalCompletion ? normalizeChatChoiceErrors(originalCompletion) : null;
-  if (!completion) return failUpstream(502, "upstream response contained no choices", "upstream_error");
+  if (!completion) return failReceived(502, "upstream response contained no choices", "upstream_error");
   reasoningCapture.json(completion);
   if (clientDeclaredEmptyToolCatalog && chatResponseHasUndeclaredToolCalls(completion, declaredLegacyFunctionNames)) {
-    return failUpstream(502, UNDECLARED_CHAT_TOOL_MESSAGE, "upstream_error", UNDECLARED_TOOL_CALL_ERROR_CODE);
+    return failReceived(502, UNDECLARED_CHAT_TOOL_MESSAGE, "upstream_error", UNDECLARED_TOOL_CALL_ERROR_CODE);
   }
   onFirstOutput?.();
   try {
@@ -1038,7 +1039,7 @@ export async function runNativeChatAttempt(
     });
   } catch (error) {
     if (isTranslatorBudgetExceededError(error)) {
-      return failUpstream(502, "upstream translation buffer exceeded the safe limit", "upstream_error", "translation_buffer_limit");
+      return failReceived(502, "upstream translation buffer exceeded the safe limit", "upstream_error", "translation_buffer_limit");
     }
     throw error;
   }

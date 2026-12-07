@@ -489,6 +489,29 @@ describe("routed compaction emergency integration", () => {
     }
   });
 
+  test.each([false, true])("incomplete compaction replacement preserves its veto when present (%s)", async blocked => {
+    sourceEvents = [{ type: "error", status: 502, code: "server_error", message: "Source unavailable fixture" }];
+    const original = request(body(false));
+    const translatorBudget = createTranslatorBudget();
+    const log: RequestLogContext = { model: "", provider: "" };
+    try {
+      const response = await runWithCompactionRecovery(original, settings(), log,
+        { translatorBudget, sendBudget: createRequestExecutionBudget() }, async (sent, config, ctx, options) => {
+          const result = await handleResponses(sent, config, ctx, { ...options, compactionRecoveryAttempted: true });
+          if (sent === original) return result;
+          await result.body?.cancel();
+          return Response.json({ status: "incomplete", output: [], incomplete_details: { reason: "private fixture" } },
+            { headers: blocked ? { "x-should-retry": "false" } : {} });
+        });
+      expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+      expect(response.headers.get("x-should-retry")).toBe(blocked ? "false" : null);
+      expect(log.provider).toBe(blocked ? "emergency" : "source");
+      const json = await response.json();
+      if (blocked) expect(json).toMatchObject({ status: "failed", output: [], retryable: false });
+      expect(JSON.stringify(json)).not.toContain("private fixture");
+    } finally { translatorBudget.dispose(); }
+  });
+
   test.each([false, true])("projects a generic fallback replay veto (buffered=%s)", async buffered => {
     sourceEvents = [{ type: "error", status: 502, code: "server_error", message: "Source unavailable fixture" }];
     const original = request(body(false));

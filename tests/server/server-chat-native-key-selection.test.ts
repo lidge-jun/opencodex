@@ -270,11 +270,11 @@ function boundaryFixture(): OcxConfig {
   return config;
 }
 
-test("an inconclusive 503 body vetoes Native Chat client retries after one send", async () => {
+test.each([429, 503])("an inconclusive %i body vetoes Native Chat client retries after one send", async status => {
   const config = boundaryFixture();
   config.providers[NAME]!.transientRetryOn5xx = { attempts: 2 };
   const raw = Response.json({ padding: "x".repeat(17_000), error: { type: "server_error" } }, {
-    status: 503, headers: { "retry-after": "1" },
+    status, headers: { "retry-after": "1" },
   });
   const reply = globalThis.fetch;
   globalThis.fetch = (async (input, init) => {
@@ -285,7 +285,11 @@ test("an inconclusive 503 body vetoes Native Chat client retries after one send"
   }) as typeof fetch;
   const { response } = await start(config, new AbortController());
   expect(seen).toHaveLength(1);
-  expect(response.status).toBe(503);
+  expect(response.status).toBe(status);
+  if (status === 429) {
+    expect(getKeyCooldownUntil(NAME, "k1")).toBeGreaterThan(Date.now());
+    expect(getKeyCooldownUntil(NAME, "k2")).toBeNull();
+  }
   expect(response.headers.get("x-should-retry")).toBe("false");
   expect(response.headers.get("retry-after")).toBeNull();
   expect(raw.headers.get("retry-after")).toBe("1");
@@ -315,9 +319,25 @@ for (const stream of [false, true]) for (const blocked of [false, true]) {
     expect(seen).toHaveLength(blocked ? 1 : 2);
     expect(result.text.includes("fixture recovered")).toBe(!blocked);
     if (!blocked) expect(result.response.status).toBe(200);
+    else if (!stream) expect(result.response.headers.get("x-should-retry")).toBe("false");
     unchanged(config); noLeaks(config);
   });
 }
+
+test.each([false, true])("buffered Chat JSON read failure preserves the head veto (%s)", async blocked => {
+  const config = boundaryFixture();
+  let sends = 0;
+  globalThis.fetch = (async () => {
+    sends++;
+    return new Response(new ReadableStream({ pull(controller) { controller.error(new Error("fixture reset")); } }), {
+      headers: { "content-type": "application/json", ...(blocked ? { "x-should-retry": "false" } : {}) },
+    });
+  }) as typeof fetch;
+  const { response } = await start(config, new AbortController(), false);
+  expect(sends).toBe(1);
+  expect(response.status).toBe(502);
+  expect(response.headers.get("x-should-retry")).toBe(blocked ? "false" : null);
+});
 
 for (const code of ["upstream_response_refused", "upstream_reset_replay_refused"] as const) for (const rootCode of [false, true]) {
   test(`replay boundary: buffered native Chat projects a coded HTTP 200 (${code}, root=${rootCode})`, async () => {

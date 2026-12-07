@@ -2,7 +2,7 @@ import type { OcxConfig, OcxProviderConfig } from "../types";
 import { isEgressTransparentExecutor, markEgressTransparentExecutor } from "../lib/provider-egress";
 import { inheritPassiveKeyProof } from "../lib/passive-key-fetch-proof";
 import { inheritTlsContextProof } from "../lib/tls-context-proof";
-import { isNonReplayableResponse } from "../lib/upstream-retry";
+import { isReplayRefusalResponse } from "../lib/upstream-retry";
 import { providerApiKeySelectionOwnsFailure } from "./api-key-selection";
 import { recordDistributedKeyFailure } from "./key-failover";
 import { registerProviderResponseProvenance } from "./request-pacing";
@@ -63,7 +63,7 @@ export function distributedKeyResponseOwner(
 export function recordDistributedResponseFailure(
   response: Response, config: OcxConfig, providerName: string, signal?: AbortSignal,
 ): void {
-  if (signal?.aborted || isNonReplayableResponse(response) || (response.status !== 401 && response.status !== 429)) return;
+  if (signal?.aborted || isReplayRefusalResponse(response) || (response.status !== 401 && response.status !== 429)) return;
   const owner = distributedKeyResponseOwner(response, config, providerName);
   if (!owner) return;
   recordDistributedKeyFailure(config, providerName, owner._apiKeyAttempt,
