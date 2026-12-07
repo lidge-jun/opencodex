@@ -1684,6 +1684,38 @@ describe("host tools and multimodal replay", () => {
     }
   });
 
+  test("repairs schema positions while preserving literal values and caller tools", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-schema-positions-"));
+    try {
+      const literal = { type: "array" };
+      const schema = {
+        type: "object", default: literal, const: literal, examples: [literal], enum: [literal], custom: literal,
+        properties: { p: { type: ["array", "null"] } }, patternProperties: { x: literal },
+        $defs: { d: literal }, definitions: { d: literal }, items: [literal], prefixItems: [literal],
+        additionalProperties: literal, unevaluatedProperties: literal, additionalItems: literal,
+        anyOf: [literal], oneOf: [literal], allOf: [literal], not: literal, if: literal,
+        then: literal, else: literal, contains: literal, propertyNames: literal,
+      };
+      const request = parsed();
+      request.context.tools = [{ name: "schema_tool", description: "Schema tool", parameters: schema }];
+      const original = structuredClone(request.context.tools);
+      await stageClientTools(request, root);
+      const catalog = JSON.parse(await fsPromises.readFile(join(root, "client-tools.json"), "utf8"));
+      const staged = catalog[0].inputSchema;
+      for (const key of ["default", "const", "examples", "enum", "custom"] as const) {
+        expect(JSON.stringify(staged[key])).toBe(JSON.stringify(schema[key]));
+      }
+      const repaired = { type: "array", items: {} };
+      for (const key of ["additionalProperties", "unevaluatedProperties", "additionalItems", "not", "if", "then", "else", "contains", "propertyNames"]) expect(staged[key]).toEqual(repaired);
+      for (const key of ["items", "prefixItems", "anyOf", "oneOf", "allOf"]) expect(staged[key]).toEqual([repaired]);
+      for (const key of ["patternProperties", "$defs", "definitions"]) expect(Object.values(staged[key])).toEqual([repaired]);
+      expect(staged.properties.p).toEqual({ type: ["array", "null"], items: {} });
+      expect(request.context.tools).toEqual(original);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
+  });
+
   test("rejects a boundary schema that exceeds maxSchemaBytes after filling missing array items without writing a catalog", async () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-limit-"));
     try {

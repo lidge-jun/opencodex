@@ -13,10 +13,22 @@ const TOOL_ARGUMENT_SHAPE = { maxDepth: 64, maxNodes: 10_000 };
 
 // Gemini requires `items` on array parameters; `{}` keeps the client's element contract open instead of guessing a type.
 function fillMissingArrayItems(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(fillMissingArrayItems);
-  if (!value || typeof value !== "object") return value;
-  const copy: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) copy[key] = fillMissingArrayItems(entry);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const copy: Record<string, unknown> = { ...value };
+  for (const key of ["properties", "patternProperties", "$defs", "definitions"]) {
+    const entries = copy[key];
+    if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+      copy[key] = Object.fromEntries(Object.entries(entries).map(([name, schema]) => [name, fillMissingArrayItems(schema)]));
+    }
+  }
+  for (const key of ["items", "prefixItems", "anyOf", "oneOf", "allOf"]) {
+    const entry = copy[key];
+    if (Array.isArray(entry)) copy[key] = entry.map(fillMissingArrayItems);
+    else if (key === "items") copy[key] = fillMissingArrayItems(entry);
+  }
+  for (const key of ["additionalProperties", "unevaluatedProperties", "additionalItems", "not", "if", "then", "else", "contains", "propertyNames"]) {
+    if (key in copy) copy[key] = fillMissingArrayItems(copy[key]);
+  }
   const type = copy.type;
   if ((type === "array" || (Array.isArray(type) && type.includes("array"))) && copy.items === undefined) copy.items = {};
   return copy;

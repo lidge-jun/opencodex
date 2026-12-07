@@ -100,6 +100,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   until it has a session ID and accepts updates only for that session. Permission requests are answered `cancelled`.
   Caller-advertised tools use the capture-only CodeBuddy MCP helper. Each leg returns at most one
   matching call to the host after child cleanup; the host executes it under its own tool permissions.
+  Staged tool schemas fill missing array items at schema positions while preserving literal values and the caller's definitions; the resulting catalog is revalidated before writing.
   Both argument aliases are limited to depth 64, 10,000 JSON values, and 2 MiB of serialized UTF-8.
   A frame handling error fails the current turn through the usual child cleanup.
   Updates are tracked by call ID so a same-batch failure or non-permission cancellation drops a pending call.
