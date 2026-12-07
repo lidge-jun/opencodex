@@ -37,9 +37,10 @@ import {
   planMessagesAntigravityDirect,
   type MessagesDirectPlan,
 } from "./messages-antigravity-direct";
-import { AnthropicRequestError, callerCacheRetention, DesktopModelMappingUnavailableError, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
+import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
 import { nativeReasoningTag, type NativeReasoningOwner } from "../responses/reasoning-replay-cache";
 import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/desktop-3p";
+import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
 import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../claude/alias";
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
@@ -270,10 +271,11 @@ function wantsNativePassthrough(
   requestPolicy: RequestPolicyView,
   model: unknown,
   cc: OcxConfig["claudeCode"] = config.claudeCode,
+  classifierNativePassthrough = false,
 ): model is string {
   if (cc?.nativePassthrough === false) return false;
   if (typeof model !== "string" || !/^(claude|anthropic)/i.test(model)) return false;
-  if (messagesSelectorTargetsSecondaryInstance(config, model, cc)) return false;
+  if (!classifierNativePassthrough && messagesSelectorTargetsSecondaryInstance(config, model, cc)) return false;
   // Authorization and x-api-key both belong to the upstream on this branch. An exposed listener
   // therefore requires the dedicated admission header even though the routed Messages surface
   // keeps accepting all three legacy admission forms.
@@ -282,6 +284,7 @@ function wantsNativePassthrough(
     if (!isDataPlaneAdmissionSecret(dedicated, config)) return false;
   }
   if (!hasAnthropicNativeCredential(req, config)) return false;
+  if (classifierNativePassthrough) return true;
   // An alias or modelMap hit means the user asked for a ROUTED model: translate instead.
   // `cc` carries first-party intercept bindings for requests on the claude-intercept ingress.
   return resolveInboundModel(model, cc) === model;
@@ -701,7 +704,9 @@ async function handleClaudeMessagesWithBudget(
     // marker themselves; the 1M signal we act on is the anthropic-beta header.
     // Case-insensitive — the CLI matches /\[1m\]/i (audit 021 #7).
     if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
-      anthropicBody.model = stripOneMillionMarker(anthropicBody.model);
+      const strippedModel = stripOneMillionMarker(anthropicBody.model);
+      anthropicBody.model = strippedModel;
+      await recoverDesktop3pAliasIfNeeded(strippedModel, config, cc);
     }
     // ocx-route override (devlog 072): injected agent bodies pin their model via a
     // system-prompt directive because 2.1.207 ignores custom ids in agent
@@ -734,10 +739,27 @@ async function handleClaudeMessagesWithBudget(
       }
       if (fastRow) anthropicBody.model = fastRow.baseId;
     }
+    // Claude Code Auto Mode 2-stage local classifier routing.
+    // Detected strictly by the tool-free security-monitor system prompt (never user messages).
+    let classifierNativePassthrough = false;
+    let classifierEffortOverride: NonNullable<OcxConfig["claudeCode"]>["classifierEffort"] | null = null;
+    const classifierDecision = !effortRow && !fastRow && isRec(anthropicBody) && typeof anthropicBody.model === "string"
+      ? resolveClaudeClassifierRoute(anthropicBody, cc)
+      : null;
+    if (classifierDecision && isRec(anthropicBody) && typeof anthropicBody.model === "string") {
+      if (classifierDecision.nativePassthrough) {
+        classifierNativePassthrough = true;
+      } else if (classifierDecision.target) {
+        anthropicBody.model = classifierDecision.target;
+      }
+      if (classifierDecision.effort) {
+        classifierEffortOverride = classifierDecision.effort;
+      }
+    }
     // Only caller-forward subscription requests may act on caller-forward observations.
     // A selected target deliberately bypasses passthrough, even if its provider starts with "anthropic".
     let reserveDowngraded = false;
-    if (config.subscriptionReserve?.enabled === true && !effortRow && !fastRow && isRec(anthropicBody)
+    if (config.subscriptionReserve?.enabled === true && !classifierDecision && !effortRow && !fastRow && isRec(anthropicBody)
       && typeof anthropicBody.model === "string" && !anthropicBody.model.includes("/")
       && !carriesMessageThread(anthropicBody)
       && isSubscriptionBackground(req.headers) && wantsNativePassthrough(req, config, requestPolicy, anthropicBody.model, cc)) {
@@ -766,7 +788,7 @@ async function handleClaudeMessagesWithBudget(
       "messages",
       anthropicBody,
       isRec(anthropicBody) && typeof anthropicBody.model === "string"
-        ? resolveInboundModel(anthropicBody.model, cc)
+        ? (classifierNativePassthrough ? anthropicBody.model : resolveInboundModel(anthropicBody.model, cc))
         : undefined,
       req.headers.get("anthropic-beta") ?? undefined,
     );
@@ -792,7 +814,7 @@ async function handleClaudeMessagesWithBudget(
     const messagesBody = anthropicBody;
     // An effort override rewrites the body below, so only an unrewritten body is a replay source;
     // the envelope then keeps it by reference and charges no ingress copy.
-    nativeComboSource = !effortOverride && isRec(messagesBody) && typeof messagesBody.model === "string"
+    nativeComboSource = !effortOverride && !classifierEffortOverride && isRec(messagesBody) && typeof messagesBody.model === "string"
       && resolveComboId(config, resolveInboundModel(messagesBody.model, cc)) !== null
       && Object.keys(config.providers).some(name => resolveProtocolSettings(config, name).rollout.managedMessagesNative);
     if (isRec(messagesBody) && (resolveProtocolSettings(config).unrepresentable === "reject" || nativeComboSource)) {
@@ -806,9 +828,10 @@ async function handleClaudeMessagesWithBudget(
     messagesFeatures = sourceEnvelope
       ? () => sourceEnvelope.features()
       : () => (scannedFeatures ??= featuresFromMessagesBody(messagesBody));
-    if (!reserveDowngraded && !effortRow && !fastRow && isRec(anthropicBody) && wantsNativePassthrough(req, config, requestPolicy, anthropicBody.model, cc)) {
+    if (!reserveDowngraded && !effortRow && !fastRow && isRec(anthropicBody) && wantsNativePassthrough(req, config, requestPolicy, anthropicBody.model, cc, classifierNativePassthrough)) {
       markProtocolEntry(logCtx, { inbound: "messages", lane: "native", features: messagesFeatures });
       recordProtocolShadowPlan(logCtx, config, { inbound: "messages", model: requestedModel });
+      if (classifierEffortOverride) applyClassifierEffortOverride(anthropicBody, classifierEffortOverride);
       let projectedBody: Rec;
       try {
         projectedBody = nativeAnthropicProjection(anthropicBody, translatorBudget);
@@ -865,7 +888,9 @@ async function handleClaudeMessagesWithBudget(
       features: messagesFeatures,
     });
     recordProtocolShadowPlan(logCtx, config, { inbound: "messages", model: requestedModel });
-    if (isRec(anthropicBody) && effortOverride) {
+    if (isRec(anthropicBody) && classifierEffortOverride) {
+      applyClassifierEffortOverride(anthropicBody, classifierEffortOverride);
+    } else if (isRec(anthropicBody) && effortOverride) {
       anthropicBody.output_config = {
         ...(isRec(anthropicBody.output_config) ? anthropicBody.output_config : {}),
         effort: effortOverride,
@@ -1722,6 +1747,7 @@ async function handleClaudeCountTokensInner(
       model = stripped;
       raw.model = model;
     }
+    await recoverDesktop3pAliasIfNeeded(model, config, cc);
     // ocx-route override (devlog 072): keep count_tokens consistent with messages.
     const countRoute = extractOcxRouteDirective(raw);
     if (countRoute) {

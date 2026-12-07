@@ -17,6 +17,21 @@ import { claudeSessionUserId } from "../server/request-log-conversation";
 
 export { AnthropicRequestError, DesktopModelMappingUnavailableError } from "./inbound-records";
 export { resolveInboundModel, effortForThinkingBudget, effortFromOutputConfig, extractOcxRouteDirective, extractOcxEffortDirective } from "./inbound-model-options";
+export {
+  CLAUDE_CLASSIFIER_EFFORTS,
+  CLASSIFIER_NATIVE_TARGET,
+  CLASSIFIER_STAGE1_MAX_TOKENS_CEILING,
+  CLASSIFIER_STAGE1_STOP_SEQUENCE,
+  applyClassifierEffortOverride,
+  configuredClassifierRoute,
+  detectClaudeClassifierStage,
+  isClaudeClassifierEffort,
+  isSecurityMonitorSystemPrompt,
+  normalizeClassifierStage1Target,
+  resolveClaudeClassifierRoute,
+  type ClaudeClassifierRouteDecision,
+  type ClaudeClassifierStage,
+} from "./classifier-routing";
 import { AnthropicRequestError, isRec, type Rec } from "./inbound-records";
 import { resolveInboundModel, effortForThinkingBudget, effortFromOutputConfig, formatFromOutputConfig } from "./inbound-model-options";
 import { systemToInstructions, toolsToResponses, toolChoiceToResponses } from "./inbound-content-options";

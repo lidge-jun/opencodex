@@ -18,6 +18,7 @@ import {
 } from "./claude-code-sections";
 import { AUTO_COMPACT_WINDOW_DEFAULT, formatCompactWindow, newClientId, normalizeContextAccounting, type ClaudeCodeState, type MapRow } from "./claude-code-types";
 import { SmallFastModelSetting } from "./claude-code-settings";
+import { ClaudeCodeClassifierSection } from "./claude-code-classifier";
 import { ClaudeCodeTierDefaults } from "./claude-code-tier-defaults";
 import { interceptReasonKey, normalizeSharedProxy, selectFirstPartyNotice, type FirstPartyNotice } from "./claude-code-first-party";
 import FirstPartyPreviewDialog from "./FirstPartyPreviewDialog";
@@ -63,6 +64,10 @@ function normalizeFirstPartyState(state: ClaudeCodeState): ClaudeCodeState {
     // The GET has no separate field: the env on this read was built under the accounting it reports.
     servedContextAccounting: normalizeContextAccounting(state.servedContextAccounting ?? state.contextAccounting),
     servedFableModel: state.servedFableModel ?? (state.tierModels && (state.tierModels.fable ?? "")),
+    classifierModel: state.classifierModel ?? "",
+    classifierStage1: state.classifierStage1 ?? "",
+    classifierEffort: state.classifierEffort ?? null,
+    classifierStage1Effort: state.classifierStage1Effort ?? null,
   };
 }
 
@@ -507,6 +512,14 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
           tierHaikuModel={state.tierModels?.haiku}
           options={modelOptions}
           onChange={smallFastModel => setState({ ...state, smallFastModel })}
+        />
+      </CcwSection>
+
+      <CcwSection title={t("claude.classifier.title")}>
+        <ClaudeCodeClassifierSection
+          state={state}
+          availableModels={state.available ?? []}
+          onChange={setState}
         />
       </CcwSection>
 

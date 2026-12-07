@@ -556,6 +556,7 @@
   "claude-desktop-first-party.test.ts": "claude-integration",
   "claude-desktop-first-party-guards.test.ts": "claude-integration",
   "claude-desktop-mode-explanation.test.ts": "claude-integration",
+  "claude-desktop-alias-recovery.test.ts": "claude-integration",
   "claude-desktop-picker.test.ts": "claude-integration", "claude-desktop-picker-profile.test.ts": "claude-integration",
   "claude-desktop-picker-routes.test.ts": "claude-integration",
   "claude-desktop-native-context.test.ts": "claude-integration", "claude-desktop-policy.test.ts": "claude-integration",
@@ -577,6 +578,7 @@
   "claude-inbound-debug.test.ts": "claude-integration", "claude-inbound.test.ts": "claude-integration",
   "claude-inbound-tool-loading.test.ts": "claude-integration", "claude-chat-tool-dispatch.test.ts": "claude-integration",
   "claude-chat-tool-dispatch-routes.test.ts": "claude-integration",
+  "claude-classifier-routing.test.ts": "claude-integration",
   "claude-inbound-tool-reference.test.ts": "claude-integration", "claude-native-reasoning-continuity.test.ts": "claude-integration", "claude-native-reasoning-provenance.test.ts": "claude-integration",
   "claude-output-schema-strict.test.ts": "claude-integration", "claude-intercept-integration.test.ts": "server",
   "claude-intercept-local-ca.test.ts": "claude-integration",
@@ -1429,6 +1431,7 @@
   "responses-anthropic-legal-history.test.ts": "responses",
   "responses-azure-opaque-blob-recovery.test.ts": "responses", "responses-bare-echo-helper-fence.test.ts": "responses",
   "responses-canonical-only-top-level-fields.test.ts": "responses",
+  "responses-chatgpt-model-switch.test.ts": "responses",
   "responses-chatgpt-web-replay-metadata.test.ts": "responses", "responses-code-mode-goal-helpers.test.ts": "responses",
   "responses-code-mode-mcp-direct.test.ts": "responses", "local-read-response-proof.test.ts": "server",
   "responses-code-mode-patch-compile.test.ts": "responses", "responses-code-mode-shell-compile.test.ts": "responses",
@@ -1893,5 +1896,9 @@
   "link-ws-autobahn.test.ts": "clients",
   "routing-profile-types-reexport.test.ts": "config",
   "provider-quota-probe-isolation.test.ts": "providers",
-  "api-key-cooldown-store.test.ts": "providers"
+  "api-key-cooldown-store.test.ts": "providers",
+  "claude-intercept-headless-remote.test.ts": "claude-integration",
+  "claude-intercept-linked-child.test.ts": "claude-integration",
+  "claude-remote-tunnel.test.ts": "claude-integration",
+  "cli-doctor-claude-first-party.test.ts": "cli"
 }

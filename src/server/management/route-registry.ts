@@ -174,6 +174,12 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/claude-intercept-routes
   { method: "POST", path: "/api/claude-intercept/start", module: "server/management/claude-intercept-routes", mutates: true },
 
+  // server/management/claude-remote-routes
+  { method: "GET", path: "/api/claude-remote", module: "server/management/claude-remote-routes", mutates: false, mechanism: "path-constant" },
+  { method: "GET", path: "/api/claude-remote/status", module: "server/management/claude-remote-routes", mutates: false, mechanism: "path-constant" },
+  { method: "POST", path: "/api/claude-remote", module: "server/management/claude-remote-routes", mutates: true, mechanism: "path-constant" },
+  { method: "DELETE", path: "/api/claude-remote/{host}", module: "server/management/claude-remote-routes", mutates: true, mechanism: "prefix-decode" },
+
   // server/management/claude-desktop-picker-routes
   { method: "GET", path: "/api/claude-desktop/picker", module: "server/management/claude-desktop-picker-routes", mutates: false },
   { method: "PUT", path: "/api/claude-desktop/picker", module: "server/management/claude-desktop-picker-routes", mutates: true },

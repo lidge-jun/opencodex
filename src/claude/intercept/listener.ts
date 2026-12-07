@@ -106,6 +106,12 @@ export interface ClaudeInterceptListenerOptions<T = undefined> {
   /** Per-request decision for every path; absent preserves the existing path split. */
   route?: (req: Request) => "router" | "relay-native";
   /**
+   * Async per-request route decision with lazy body `model` peeking. Calling `peekModel()`
+   * buffers the request body once and reconstructs the Request transparently for downstream
+   * dispatch or upstream relay; leaving it uncalled preserves streaming zero-copy behavior.
+   */
+  routeRequest?: (req: Request, peekModel: () => Promise<string | null>) => Promise<"router" | "relay-native"> | "router" | "relay-native";
+  /**
    * Rows to merge into a relayed Claude Code CLI picker catalog, or null to relay it unchanged.
    * Consulted for every catalog GET, including ones `route` sends to the native upstream.
    */
@@ -136,26 +142,57 @@ export function startClaudeInterceptListener<T = undefined>(options: ClaudeInter
     },
     async fetch(req, requestServer) {
       if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
-        return upgradeRelay(req, requestServer, options.route?.(req) === "relay-native" ? CLAUDE_INTERCEPT_UPSTREAM : upstreamBase);
+        // An upgrade carries no body, so the async decision sees no model.
+        const decision = options.routeRequest ? await options.routeRequest(req, async () => null) : options.route?.(req);
+        return upgradeRelay(req, requestServer, decision === "relay-native" ? CLAUDE_INTERCEPT_UPSTREAM : upstreamBase);
       }
       const url = new URL(req.url);
-      const native = options.route?.(req) === "relay-native";
-      if (!native && isClaudeInterceptedPath(url.pathname, req.method)) {
-        const rewritten = rewriteInterceptedRequest(req, loopbackOrigin);
+      const intercepted = isClaudeInterceptedPath(url.pathname, req.method);
+      let activeReq = req;
+      let native: boolean;
+      if (options.routeRequest) {
+        let bufferedBody: Uint8Array | null = null;
+        const peekModel = async (): Promise<string | null> => {
+          if (!intercepted) return null;
+          if (bufferedBody === null) {
+            bufferedBody = new Uint8Array(await req.arrayBuffer());
+          }
+          try {
+            const parsed = JSON.parse(new TextDecoder().decode(bufferedBody)) as { model?: unknown };
+            return typeof parsed?.model === "string" ? parsed.model : null;
+          } catch {
+            return null;
+          }
+        };
+        native = (await options.routeRequest(req, peekModel)) === "relay-native";
+        if (bufferedBody !== null) {
+          activeReq = new Request(req.url, {
+            method: req.method,
+            headers: new Headers(req.headers),
+            body: bufferedBody,
+            signal: req.signal,
+            redirect: "manual",
+          });
+        }
+      } else {
+        native = options.route?.(req) === "relay-native";
+      }
+      if (!native && intercepted) {
+        const rewritten = rewriteInterceptedRequest(activeReq, loopbackOrigin);
         const peerAddress = requestServer.requestIP?.(req)?.address;
         if (peerAddress) rewrittenRequestPeers.set(rewritten, peerAddress);
         return options.dispatch(rewritten, requestServer);
       }
       const upstream = native ? CLAUDE_INTERCEPT_UPSTREAM : upstreamBase;
-      const catalog = options.cliCatalog ? cliCatalogKind(req.method, url.pathname) : null;
+      const catalog = options.cliCatalog ? cliCatalogKind(activeReq.method, url.pathname) : null;
       if (catalog) {
         let models: readonly PickerModelEntry[] | null = null;
-        try { models = await options.cliCatalog!(req, catalog); } catch { /* Fail open: relay unchanged. */ }
+        try { models = await options.cliCatalog!(activeReq, catalog); } catch { /* Fail open: relay unchanged. */ }
         if (models && models.length > 0) {
-          return rewriteCliCatalogResponse(await relayToUpstream(req, upstream, options.fetchImpl), catalog, models);
+          return rewriteCliCatalogResponse(await relayToUpstream(activeReq, upstream, options.fetchImpl), catalog, models);
         }
       }
-      return relayToUpstream(req, upstream, options.fetchImpl);
+      return relayToUpstream(activeReq, upstream, options.fetchImpl);
     },
   });
   loopbackOrigin = `http://127.0.0.1:${server.port}`;

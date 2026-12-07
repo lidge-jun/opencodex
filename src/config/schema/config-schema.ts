@@ -477,7 +477,7 @@ export const configSchema = z.object({
   if (claudeCode !== undefined && (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode))) {
     ctx.addIssue({ code: "custom", path: ["claudeCode"], message: "claudeCode must be an object" });
   } else if (claudeCode) {
-    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
+    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
     if (claude.appendOnlyToolLoadingModels !== undefined && !isToolLoadingModelSelectors(claude.appendOnlyToolLoadingModels)) {
       ctx.addIssue({ code: "custom", path: ["claudeCode", "appendOnlyToolLoadingModels"], message: "appendOnlyToolLoadingModels must be up to 128 provider/model selectors (max 512 characters each), optionally ending in a single wildcard" });
     }
@@ -492,12 +492,15 @@ export const configSchema = z.object({
       if (!intercept || typeof intercept !== "object" || Array.isArray(intercept)) {
         ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept"], message: "intercept must be an object" });
       } else {
-        const { enabled, port, picker, modelMap } = intercept as { enabled?: unknown; port?: unknown; picker?: unknown; modelMap?: unknown };
+        const { enabled, port, picker, routeRemoteDesktopAsCli, modelMap } = intercept as { enabled?: unknown; port?: unknown; picker?: unknown; routeRemoteDesktopAsCli?: unknown; modelMap?: unknown };
         if (enabled !== undefined && typeof enabled !== "boolean") {
           ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "enabled"], message: "intercept.enabled must be a boolean" });
         }
         if (picker !== undefined && typeof picker !== "boolean") {
           ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "picker"], message: "intercept.picker must be a boolean" });
+        }
+        if (routeRemoteDesktopAsCli !== undefined && typeof routeRemoteDesktopAsCli !== "boolean") {
+          ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "routeRemoteDesktopAsCli"], message: "intercept.routeRemoteDesktopAsCli must be a boolean" });
         }
         if (port !== undefined && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535)) {
           ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "port"], message: "intercept.port must be an integer between 1 and 65535" });
@@ -515,6 +518,36 @@ export const configSchema = z.object({
             }
           }
         }
+      }
+    }
+    if (claude.remoteHosts !== undefined) {
+      if (!Array.isArray(claude.remoteHosts) || claude.remoteHosts.length > 64) {
+        ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts"], message: "remoteHosts must be an array of up to 64 remote host entries" });
+      } else {
+        const seenHosts = new Set<string>();
+        claude.remoteHosts.forEach((entry, index) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index], message: "remote host entry must be an object" });
+            return;
+          }
+          const rec = entry as { host?: unknown; remotePort?: unknown; enabled?: unknown; provisionedAt?: unknown };
+          if (typeof rec.host !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._@%+:\[\]-]{0,252}$/.test(rec.host)) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "host"], message: "remote host must be a valid SSH host alias without leading '-'" });
+          } else if (seenHosts.has(rec.host)) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "host"], message: "duplicate remote host alias" });
+          } else {
+            seenHosts.add(rec.host);
+          }
+          if (typeof rec.remotePort !== "number" || !Number.isInteger(rec.remotePort) || rec.remotePort < 1 || rec.remotePort > 65535) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "remotePort"], message: "remotePort must be an integer between 1 and 65535" });
+          }
+          if (rec.enabled !== undefined && typeof rec.enabled !== "boolean") {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "enabled"], message: "enabled must be a boolean" });
+          }
+          if (rec.provisionedAt !== undefined && typeof rec.provisionedAt !== "string") {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "provisionedAt"], message: "provisionedAt must be an ISO string" });
+          }
+        });
       }
     }
     if (claude.desktopProfile !== undefined) {

@@ -6,11 +6,13 @@ import type { OcxFallbackConfig } from "./fallback";
 import type { MultiAgentMode } from "./multi-agent";
 import type { OcxTelemetryConfig } from "./telemetry";
 import type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
+import type { OcxClaudeClassifierEffort, OcxClaudeRemoteHostConfig } from "./claude-code-options";
 import type { OcxLinkHomeConfig, OcxLinkTransportConfig } from "./link";
 import type { OcxRoutingProfileConfig } from "./routing-profile";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
+export type { OcxClaudeClassifierEffort, OcxClaudeRemoteHostConfig } from "./claude-code-options";
 export type {
   OcxRoutingUnknownEvidenceMode, OcxRoutingProfileCandidate, OcxRoutingProfileRequirements, OcxRoutingProfileOptimize,
   OcxRoutingUnknownCostCapMode, OcxRoutingProfileLimits, OcxRoutingProfileUnknownEvidence,
@@ -111,8 +113,8 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
   modelMap?: Record<string, string>;
   /**
    * Explicit classifier model for Claude Code Auto Mode safety checks (e.g. "RelayA/claude-opus-5").
-   * When unset, bare classifier requests check modelMap, then same-provider affinity from
-   * `claudeCode.model`, then compatible Anthropic-adapter providers, and finally fallbacks.
+   * Applies to Stage 2 / general classifier turns and serves as fallback for Stage 1 when
+   * `classifierStage1` is unset.
    */
   classifierModel?: string;
   /**
@@ -120,6 +122,22 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * classifier route is not available.
    */
   classifierFallbacks?: string[];
+  /**
+   * Optional Stage-1 (fast screen) target for Claude Code Auto Mode 2-stage classifier requests:
+   * a qualified `provider/model` route, or `"native"` to pass Stage 1 through natively to Anthropic.
+   * When unset, Stage 1 falls back to `classifierModel` / `classifierFallbacks`.
+   */
+  classifierStage1?: string;
+  /**
+   * Optional reasoning/thinking effort override for Stage-2 / general Auto Mode classifier turns.
+   * `"none"` disables thinking; other levels set `output_config.effort`.
+   */
+  classifierEffort?: OcxClaudeClassifierEffort;
+  /**
+   * Optional reasoning/thinking effort override for Stage-1 (fast screen) Auto Mode classifier turns.
+   * When unset, Stage 1 keeps the inbound request's own thinking settings.
+   */
+  classifierStage1Effort?: OcxClaudeClassifierEffort;
   /**
   * Inject ANTHROPIC_BASE_URL etc. into the macOS user domain via `launchctl setenv`
   * so plain `claude` commands route through the proxy without `ocx claude`. Reverted
@@ -204,6 +222,12 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
     port?: number;
     /** First-party Desktop Code-tab picker injection; unset enables it when eligible. */
     picker?: boolean;
+    /**
+     * Route desktop-entrypoint Claude Code requests (`claude-desktop`, `claude-desktop-3p`,
+     * `local-agent`) through CLI first-party intent when `desktopMode` is not `first-party`.
+     * Defaults to true on headless Linux hosts (no DISPLAY/WAYLAND_DISPLAY) and false elsewhere.
+     */
+    routeRemoteDesktopAsCli?: boolean;
     modelMap?: Record<string, string>;
   };
   /**
@@ -260,6 +284,11 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * provider-wide disabledModels; other clients are unaffected.
    */
   desktopModelVisibility?: OcxClaudeDesktopModelVisibility;
+  /**
+   * Host-less remote Linux/macOS SSH targets provisioned for 1P Claude intercept
+   * via reverse SSH tunnel (`ocx claude remote`).
+   */
+  remoteHosts?: OcxClaudeRemoteHostConfig[];
 }
 
 /** `include`: only `routes` (new models hidden). `exclude`: all but `routes` (new models listed). */
