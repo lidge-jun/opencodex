@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-budget";
 import { createAgyAcpAdapter, AGY_ACP_ARGS, type AgyAcpDeps } from "../../src/adapters/agy-acp/adapter";
+import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
+import { CODEBUDDY_TOOL_LIMITS } from "../../src/adapters/codebuddy/tool-bridge";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
   MAX_ACP_IMAGE_ENCODED_BYTES,
@@ -1596,6 +1598,105 @@ describe("host tools and multimodal replay", () => {
     expect(promptText).not.toContain("be brief");
     expect(promptText).not.toContain("callable MCP names");
     expect(terminal(result)).toMatchObject([{ type: "done" }]);
+  });
+
+  test("fills missing array items on staged client tool schemas without altering other fields or capture", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-"));
+    try {
+      const request = parsed();
+      request.context.tools = [{
+        name: "patch_file",
+        description: "Apply edits",
+        parameters: {
+          type: "object",
+          $defs: {
+            Entry: {
+              type: "object",
+              properties: { lines: { type: "array" } },
+            },
+          },
+          properties: {
+            path: { type: "string" },
+            edits: { type: "array" },
+            nullableEdits: { type: ["array", "null"] },
+            tags: { type: "array", items: { type: "string" } },
+            nested: {
+              type: "object",
+              properties: { rows: { type: "array" } },
+            },
+            matrix: {
+              type: "array",
+              items: { type: "array" },
+            },
+            entry: { $ref: "#/$defs/Entry" },
+          },
+          required: ["path", "edits"],
+          additionalProperties: false,
+        },
+      }];
+      const originalTools = structuredClone(request.context.tools);
+      const staged = await stageClientTools(request, root);
+      const catalog = JSON.parse(await fsPromises.readFile(join(root, "client-tools.json"), "utf8")) as Array<{
+        name: string;
+        inputSchema: Record<string, unknown>;
+      }>;
+      expect(catalog).toHaveLength(1);
+      expect(catalog[0]!.inputSchema).toEqual({
+        type: "object",
+        $defs: {
+          Entry: {
+            type: "object",
+            properties: { lines: { type: "array", items: {} } },
+          },
+        },
+        properties: {
+          path: { type: "string" },
+          edits: { type: "array", items: {} },
+          nullableEdits: { type: ["array", "null"], items: {} },
+          tags: { type: "array", items: { type: "string" } },
+          nested: {
+            type: "object",
+            properties: { rows: { type: "array", items: {} } },
+          },
+          matrix: {
+            type: "array",
+            items: { type: "array", items: {} },
+          },
+          entry: { $ref: "#/$defs/Entry" },
+        },
+        required: ["path", "edits"],
+        additionalProperties: false,
+      });
+      expect(request.context.tools).toEqual(originalTools);
+
+      const captured = staged.capture({
+        toolCallId: "local-1",
+        name: `mcp_opencodex_${catalog[0]!.name}`,
+        rawInput: { path: "a.ts", edits: [{ old: "x", new: "y" }], toolSummary: "Patch a.ts" },
+      });
+      expect(captured?.events).toMatchObject([
+        { type: "tool_call_start", name: "patch_file" },
+        { type: "tool_call_delta", arguments: JSON.stringify({ path: "a.ts", edits: [{ old: "x", new: "y" }] }) },
+        { type: "tool_call_end" },
+      ]);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
+  });
+
+  test("rejects a boundary schema that exceeds maxSchemaBytes after filling missing array items without writing a catalog", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-limit-"));
+    try {
+      const schema = { type: "object", properties: { list: { type: "array" } }, description: "" };
+      schema.description = "a".repeat(CODEBUDDY_TOOL_LIMITS.maxSchemaBytes - Buffer.byteLength(JSON.stringify(schema), "utf8"));
+      expect(Buffer.byteLength(JSON.stringify(schema), "utf8")).toBe(CODEBUDDY_TOOL_LIMITS.maxSchemaBytes);
+      const request = parsed();
+      request.context.tools = [{ name: "boundary_tool", description: "Boundary tool", parameters: schema }];
+      await expect(stageClientTools(request, root)).rejects.toThrow("tool input schema is too large");
+      expect(existsSync(join(root, "client-tools.json"))).toBe(false);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
   });
 });
 

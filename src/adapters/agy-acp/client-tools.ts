@@ -5,10 +5,22 @@ import { randomUUID } from "node:crypto";
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../lib/translator-budget";
+import { parseToolCatalog } from "../codebuddy/mcp-server";
 import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_TOOL_PREFIX, CODEBUDDY_MCP_SERVER_NAME } from "../codebuddy/tool-bridge";
 import { codeBuddyMcpInvocation } from "../coding-agent/turn";
 
 const TOOL_ARGUMENT_SHAPE = { maxDepth: 64, maxNodes: 10_000 };
+
+// Gemini requires `items` on array parameters; `{}` keeps the client's element contract open instead of guessing a type.
+function fillMissingArrayItems(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(fillMissingArrayItems);
+  if (!value || typeof value !== "object") return value;
+  const copy: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) copy[key] = fillMissingArrayItems(entry);
+  const type = copy.type;
+  if ((type === "array" || (Array.isArray(type) && type.includes("array"))) && copy.items === undefined) copy.items = {};
+  return copy;
+}
 
 // Adapt the capture-only MCP transport from OpenCodex PR 8776. The client
 // executes the resulting structured call with its regular sandbox and approvals.
@@ -21,7 +33,11 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
   const servers = [];
   if (names.size) {
     const catalog = join(tmp, "client-tools.json");
-    await writeFile(catalog, JSON.stringify(bridge.tools), { mode: 0o600, flag: "wx" });
+    const tools = bridge.tools.map(tool => ({ ...tool, inputSchema: fillMissingArrayItems(tool.inputSchema) }));
+    const text = JSON.stringify(tools);
+    // Filling missing `items` can grow a schema past the capture helper's limits.
+    parseToolCatalog(text);
+    await writeFile(catalog, text, { mode: 0o600, flag: "wx" });
     const helper = fileURLToPath(new URL("../codebuddy/mcp-server.ts", import.meta.url));
     servers.push({ name: CODEBUDDY_MCP_SERVER_NAME, command: process.execPath, args: codeBuddyMcpInvocation(helper, catalog), env: [] });
   }
