@@ -689,7 +689,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           output.flush();
         }
       }).then(() => {
-        if (stderrState.failed && !aborted) terminal = failure("agy_acp_harness_failed");
+        if (stderrState.failed && !aborted) {
+          terminal = failure("agy_acp_harness_failed");
+          if (endLive) void endLive.release().then(() => workspace.remove()).catch(() => {});
+        }
         if (keepEndTurn && endTurnReapedOk && !stderrState.failed) {
           const endKey = !aborted && !incoming.abortSignal?.aborted
             ? endTurnSessionKey(requested, [...canonicalMessages(parsed.context.messages), { role: "assistant", text: emittedText }])
@@ -710,7 +713,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }).catch(rejectTurn);
     }
     const fail = (code: AcpFailureCode, detail?: string): void => finish(failure(code, detail));
-    stderrState.onFailure = () => fail("agy_acp_harness_failed");
+    let stopCancelSettlement = (): void => {};
+    stderrState.onFailure = () => { if (settled) stopCancelSettlement(); else fail("agy_acp_harness_failed"); };
 
     /** After a completed end_turn reply keep the child alive when possible, else stop it; the workspace stays for resume. */
     async function keepAfterEndTurn(): Promise<LiveAgy | undefined> {
@@ -797,6 +801,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const reply = promptReplied ? undefined : await new Promise<Record<string, unknown> | undefined>(resolve => {
         const onEnd = (): void => done();
         const done = (value?: Record<string, unknown>): void => {
+          stopCancelSettlement = () => {};
           clearTimeout(timer);
           stdout?.off("data", onData);
           stdout?.off("end", onEnd);
@@ -805,6 +810,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           resolve(value);
         };
         const timer = setTimeout(done, CANCEL_SETTLE_MS);
+        stopCancelSettlement = () => done();
         const onData = (chunk: string): void => {
           tail += chunk;
           for (let i = tail.indexOf("\n"); i >= 0; i = tail.indexOf("\n")) {

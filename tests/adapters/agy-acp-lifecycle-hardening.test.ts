@@ -117,3 +117,28 @@ test("idle harness failure reaps a retained child and forces a cold resume", asy
     expect(after.sent.map(frame => frame.method)).toContain("session/resume");
   } finally { clearKeptSessionsForTests(); }
 });
+
+test("harness failure during tool cancellation stops settlement and fails the turn", async () => {
+  const { createTurnWorkspace } = await import("../../src/adapters/agy-acp/process");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { removeTreeWithRetry } = await import("../helpers/remove-tree");
+  const home = mkdtempSync(join(tmpdir(), "agy-settle-"));
+  const request = parsed();
+  request.context.tools = [{ name: "read_fixture", description: "Read a fixture", parameters: { type: "object", properties: {} } }];
+  const start = Date.now();
+  const h = await run(script((frame, api) => {
+    if (frame.method === "session/prompt") {
+      api.notify({ sessionUpdate: "tool_call", toolCallId: "call-1", name: "mcp_opencodex_read_fixture", rawInput: {} });
+      return true;
+    }
+    if (frame.method === "session/cancel") {
+      setTimeout(() => api.stderr("E1234 12:34:56.789 1 server.py:1] Agent connection lost for session private\n"), 10);
+      return true;
+    }
+  }, { resume: true }), { parsed: request, deps: { createWorkspace: () => createTurnWorkspace(home) } });
+  await removeTreeWithRetry(home);
+  expect(errorCode(h)).toBe("agy_acp_harness_failed");
+  expect(Date.now() - start).toBeLessThan(1000);
+});
