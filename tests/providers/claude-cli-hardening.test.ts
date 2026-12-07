@@ -508,7 +508,9 @@ describe("5. Binary discovery, POSIX process-group reap, pre-abort & stderr tail
     expect(findClaudeCliBinary("claude", () => "C:\\bin\\claude.exe", home, "win32")).toBe("C:\\bin\\claude.exe");
   });
 
-  test("whichFromPath skips directories that share the candidate name on POSIX", () => {
+  // Real temp directories on Windows carry a drive-letter colon, which the POSIX ":" PATH
+  // delimiter splits; the POSIX lookup is only meaningful against a POSIX filesystem.
+  test.skipIf(process.platform === "win32")("whichFromPath skips directories that share the candidate name on POSIX", () => {
     const dir = makeTempDir("ocx-which-dir-");
     const first = join(dir, "first");
     const second = join(dir, "second");
