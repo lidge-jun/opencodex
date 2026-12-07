@@ -19,7 +19,7 @@ import type { AdapterEvent } from "../types";
 import { clearableDeadline, withPausedResponseHeaderDeadline } from "./abort";
 import { isDefiniteContextOverflow } from "./context-overflow-verdict";
 import { errorDestinationLabel, errorDestinationText, type ErrorDestinationLabel } from "./error-destination";
-import { recognizedUpstreamError } from "./errors";
+import { recognizedUpstreamError } from "./recognized-upstream-error";
 export { errorDestinationLabel, providerErrorDestinationLabel, errorDestinationText } from "./error-destination";
 import { redactSecretString } from "./redact";
 import { sseFieldValue } from "./sse-fields";

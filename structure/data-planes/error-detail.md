@@ -48,7 +48,7 @@ through the disk reader. A row keeps:
   `src/combos/failover.ts`), including bounded provider wording that a conversation/input has reached or passed the model context limit, that a prompt is too long for that window, or that the window is full/exhausted/over its limit, and a string-valued JSON `error` field. A negator governing that wording, and capacity prose about the service, stay outside the verdict, so a validation error that quotes "prompt is too long" stays rejected, a 429 that
   names a rate limit stays `rate_limited` even when it also mentions quota, a 5xx stays a server failure
   whatever its text says, and a bare status maps to a fixed condition. It is presentation-only; routing,
-  retry and recovery keep their own classifiers in `src/lib/errors.ts`. `upstreamConditionMessage` holds the
+  retry and recovery share the structured error classes in `src/lib/recognized-upstream-error.ts`. `upstreamConditionMessage` holds the
   proxy-written sentence for each member and names only a well-formed configured provider id. Claude’s exact verification notice on HTTP 403 maps to `account_verification_required`; Messages serves a fixed Anthropic portal link, without upstream URL parameters or account IDs.
 - `rateLimitResetAt`, finite epoch milliseconds after the request and at most eight days later, derived
   server-side from the exact Meta Muse quota sentence on a Muse 429; the dashboard quota observation in
