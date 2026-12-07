@@ -482,6 +482,8 @@ export async function buildClaudeDesktopState(config: OcxConfig, stored?: OcxCla
   const { filterCatalogVisibleModels, nativeContextLimits, nativeOpenAiContextWindow, desktopVisibleNativeSlugs } = await import("../../codex/catalog");
   const { routeSupportsOneMillion } = await import("../../claude/long-context");
   const { reconcileDesktopProfile, renderDesktopProfile } = await import("../../claude/desktop-profile");
+  const { isDesktop3pLabelValid } = await import("../../claude/desktop-3p-guard");
+  const { configuredRoutedModelLabel } = await import("../../codex/catalog/model-hints");
   const routed = filterCatalogVisibleModels(await fetchAllModels(config), config);
   const profileModels: DesktopProfileModel[] = [
     // Native rows carry their real context window from the same accessor the Grok sync
@@ -493,7 +495,7 @@ export async function buildClaudeDesktopState(config: OcxConfig, stored?: OcxCla
     }),
     ...routed.map(model => ({
       route: `${model.provider}/${model.id}`,
-      label: `${model.id} (${model.provider})`,
+      label: configuredRoutedModelLabel(config, model.provider, model.id, isDesktop3pLabelValid) ?? `${model.id} (${model.provider})`,
       ...(typeof model.contextWindow === "number" ? { contextWindow: model.contextWindow } : {}),
     })),
   ];

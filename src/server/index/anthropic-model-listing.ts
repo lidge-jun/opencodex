@@ -34,7 +34,7 @@ export async function renderAnthropicModelListing(options: {
     const models = enabled ? generateDesktop3pModels(
       desktopInputs.nativeSlugs, desktopInputs.routedModels,
       config.claudeCode?.desktopProfile, desktopInputs.nativeContextCap,
-      desktop3pModelOptions(config.claudeCode),
+      desktop3pModelOptions(config.claudeCode, config),
     ) : [];
     const response = jsonResponse({ version: 1, models }, 200, req, policy);
     response.headers.set("Cache-Control", "no-store");

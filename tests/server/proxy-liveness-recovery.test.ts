@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findLiveProxy, observeProxyLiveness, START_OWNERSHIP_LIVENESS, type LivenessIo } from "../../src/server/proxy-liveness";
+import { findLiveProxy, observeProxyLiveness, probeEndpointLiveness, START_OWNERSHIP_LIVENESS, type LivenessIo } from "../../src/server/proxy-liveness";
 import { localConnectTimeoutFetch } from "../helpers/local-connect-timeout";
 import { decideStartWithLiveOwner } from "../../src/cli/dispatch";
 
@@ -212,3 +212,27 @@ test.each([["EACCES", null], ["EACCES", "bind"], ["EPERM", "connect"]] as const)
     expect(binds).toBe(0);
   },
 );
+
+test("probeEndpointLiveness honors Windows loopback bind proof for connect timeout and EACCES (#9340)", async () => {
+  const binds: string[] = [];
+  const timeoutAndDenied = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input)).hostname === "[::1]") {
+      throw Object.assign(new Error("connect EACCES ::1:10100"), { code: "EACCES", syscall: "connect" });
+    }
+    return localConnectTimeoutFetch(() => "timeout")(input, init);
+  }) as typeof fetch;
+  const io = {
+    ...START_OWNERSHIP_LIVENESS,
+    timeoutMs: 10,
+    platform: "win32" as NodeJS.Platform,
+    fetchFn: timeoutAndDenied,
+    bindProofFn: async (address: string) => { binds.push(address); return true; },
+  };
+  expect(await probeEndpointLiveness({ port: 10100 }, io)).toBe("dead");
+  expect(binds).toEqual(["127.0.0.1", "0.0.0.0", "::1", "::"]);
+  // Without windowsLoopbackBindProof or on non-Windows, loopback stays unknown.
+  expect(await probeEndpointLiveness({ port: 10100 }, { ...io, windowsLoopbackBindProof: false })).toBe("unknown");
+  expect(await probeEndpointLiveness({ port: 10100 }, { ...io, platform: "darwin" })).toBe("unknown");
+  // When any exclusive bind fails, duplicate-runtime safeguard keeps verdict unknown.
+  expect(await probeEndpointLiveness({ port: 10100 }, { ...io, bindProofFn: async address => address !== "0.0.0.0" })).toBe("unknown");
+});
