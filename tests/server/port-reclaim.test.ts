@@ -165,10 +165,14 @@ describe("exact IPv4 loopback listener ownership", () => {
     ["an IPv4-mapped exact owner", [darwinRow("::ffff:127.0.0.1.25000", "ssh:42", "tcp6")], "match"],
     ["a process name with spaces", [darwinRow("127.0.0.1.25000", "GOAT (Nightly):42")], "match"],
     ["duplicate rows for one socket", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:42")], "match"],
+    ["an idle socket with no process name beside the listener", [darwinRow("127.0.0.1.25000", ":42"), darwinRow("*.0", ":0", "tcp4", "CLOSED")], "match"],
     ["a foreign ::1 listener beside the owner", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("::1.25000", "bun:99", "tcp6")], "match"],
     ["only a wildcard bind", [darwinRow("*.25000", "ssh:42", "tcp46")], "mismatch"],
     ["only an established connection", [darwinRow("127.0.0.1.25000", "ssh:42", "tcp4", "ESTABLISHED", "127.0.0.1.51000")], "mismatch"],
-    ["a neighbouring port", [darwinRow("127.0.0.1.250001", "ssh:42"), darwinRow("127.0.0.1.2500", "ssh:42")], "mismatch"],
+    ["a neighbouring port", [darwinRow("127.0.0.1.25001", "ssh:42"), darwinRow("127.0.0.1.2500", "ssh:42")], "mismatch"],
+    ["an invalid port", [darwinRow("127.0.0.1.250001", "ssh:42")], "lookup_error"],
+    ["an abbreviated IPv6 host and numeric state", [darwinRow("2001:db8:1234:56.0", ":0", "tcp6", "12")], "mismatch"],
+    ["an IPv6 zone", [darwinRow("fe80::1%en0.0", ":0", "tcp6", "CLOSED")], "mismatch"],
     ["conflicting owners", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:43")], "mismatch"],
     ["a missing PID", [darwinRow("127.0.0.1.25000", "ssh")], "lookup_error"],
     ["a zero PID", [darwinRow("127.0.0.1.25000", "ssh:0")], "lookup_error"],
@@ -181,15 +185,47 @@ describe("exact IPv4 loopback listener ownership", () => {
     expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe(kind);
   });
 
+  test.each([
+    ["a truncated neighbouring row", [darwinRow("127.0.0.1.25001", "ssh:71").slice(0, 45), darwinRow("127.0.0.1.25000", "ssh:42")]],
+    ["an incomplete statistics field after the listener", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25001", "ssh:71").slice(0, -2)]],
+    ["a socket-list change notice", [darwinRow("127.0.0.1.25000", "ssh:42"), "Some tcp sockets may have been deleted."]],
+    ["a missing foreign port", [darwinRow("127.0.0.1.25001", "ssh:71", "tcp4", "ESTABLISHED", "127.0.0.1.")]],
+    ["an unknown TCP state", [darwinRow("127.0.0.1.25000", "ssh:42", "tcp4", "INCOMPLETE")]],
+  ] as const)("darwin requires a complete table when it contains %s", async (_label, rows) => {
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => darwinNetstat([...rows]) };
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("lookup_error");
+  });
+
   test("darwin netstat with an older plain pid column still proves the owner", async () => {
     const header = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)     rhiwat shiwat    pid   epid  state    options";
     const table = [
       "Active Internet connections (including servers)", header,
       "tcp4       0      0  127.0.0.1.25000        *.*                    LISTEN      131072 131072     42      0 0x0100 0x00000006",
-    ].join("\n");
+    ].join("\n") + "\n";
     const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => table };
     expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("match");
     expect((await inspectIpv4LoopbackListener(25000, 43, io)).kind).toBe("mismatch");
+    for (const incomplete of [table.slice(0, -2) + "\n", table.replace("0 0x0100", "none 0x0100")]) {
+      expect((await inspectIpv4LoopbackListener(25000, 42, { ...io, run: async () => incomplete })).kind).toBe("lookup_error");
+    }
+  });
+
+  test("darwin rejects a table cut off inside a variable-width final statistic", async () => {
+    const row = darwinRow("127.0.0.1.25000", "ssh:42").replace(/000000$/, "12345678");
+    const output = darwinNetstat([row]).slice(0, -2);
+    const result = await inspectIpv4LoopbackListener(25000, 42, { platform: "darwin", run: async () => output });
+    expect(result.kind).toBe("lookup_error");
+  });
+
+  test.each(["usscnt", "usecnt"])("darwin accepts the extended numeric layout with %s", async label => {
+    const header = DARWIN_NETSTAT_HEADER.replace("process:pid", "pid epid").replace("usecnt", label)
+      .replace("rxbytes      txbytes", "");
+    const row = "tcp4 0 0 127.0.0.1.25000 *.* LISTEN 131072 131072 42 0 00100 00000006 000000001d9ca5b6 00000000 00000800 1 0 000000";
+    const lookup = (rows: string[]) => inspectIpv4LoopbackListener(25000, 42, {
+      platform: "darwin", run: async () => [header, ...rows, ""].join("\n"),
+    });
+    expect((await lookup([row])).kind).toBe("match");
+    expect((await lookup([row, row.replace(".25000", ".25001").slice(0, -1)])).kind).toBe("lookup_error");
   });
 
   test.each([
