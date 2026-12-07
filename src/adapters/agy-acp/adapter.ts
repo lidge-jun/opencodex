@@ -640,6 +640,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     function goLive(pending: string): LiveAgy | undefined {
       if (!stdin || !stdout || stdin.destroyed || stdin.writableEnded || stdout.destroyed || stdout.readableEnded
         || child.exitCode !== null || child.signalCode !== null) return undefined;
+      if (!parseConfigOptions(lastConfigOptions)) return undefined;
       detachTurn();
       buffer = "";
       const seen = new Set<string>([...rejectedToolCalls, ...batchIds, ...permissionCancelledCalls]);
@@ -684,9 +685,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             if (typeof update?.toolCallId === "string") seen.add(update.toolCallId);
             if (frame.method === "session/update"
               && (frame.params?.sessionId === undefined || frame.params.sessionId === sessionId)
-              && update?.sessionUpdate === "config_option_update"
-              && update.configOptions !== undefined) {
+              && update?.sessionUpdate === "config_option_update") {
               liveHandle.configOptions = update.configOptions;
+              if (!parseConfigOptions(update.configOptions)) gone = true;
             }
           } catch { /* not a frame */ }
         }
@@ -730,6 +731,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
                 const sib = tools.capture(u, true);
                 if (sib) { batchIds.add(u.toolCallId); batchTools.push(sib); }
               }
+              if (u?.sessionUpdate === "config_option_update") lastConfigOptions = u.configOptions;
               if (frame.id === promptIdSent && frame.result && typeof frame.result === "object") return done(frame.result as Record<string, unknown>);
             } catch { /* banner or partial line */ }
           }
