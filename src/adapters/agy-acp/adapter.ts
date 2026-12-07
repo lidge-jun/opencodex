@@ -1,3 +1,4 @@
+import { debugProviderDiagnostic } from "../../lib/debug";
 /**
  * Antigravity CLI over the Agent Client Protocol (`agy acp`): one ACP session per turn (plan 080).
  *
@@ -70,6 +71,7 @@ const FAILURE_MESSAGES: Record<Exclude<AcpFailureCode, "agy_login_required">, st
 };
 
 function failure(code: AcpFailureCode, detail?: string): ErrorEvent {
+  debugProviderDiagnostic("agy-acp", "failure", { code });
   if (code === "agy_login_required") return { type: "error", status: 401, errorType: "authentication_error", code, message: LOGIN_MESSAGE };
   const status = code === "agy_acp_unavailable" ? 503 : 502;
   const message = detail ? `${FAILURE_MESSAGES[code]} (${detail})` : FAILURE_MESSAGES[code];
@@ -82,11 +84,13 @@ function emitVersionFailure(version: Exclude<AgyVersionProbe, { ok: true }>, emi
     : "the Antigravity CLI version could not be read"));
 }
 
-function invalidRequest(code: string, message: string): ErrorEvent {
+function invalidRequest(code: "agy_acp_model_not_gemini" | "agy_acp_effort_not_offered" | "agy_acp_tool_catalog" | "agy_acp_invalid_proxy" | "unsupported_input_modality" | "agy_acp_model_not_offered" | "agy_acp_upstream_invalid_argument", message: string): ErrorEvent {
+  debugProviderDiagnostic("agy-acp", "failure", { code });
   return { type: "error", status: 400, errorType: "invalid_request_error", code, message };
 }
 
 function quotaExhausted(): ErrorEvent {
+  debugProviderDiagnostic("agy-acp", "failure", { code: AGY_ACP_QUOTA_EXHAUSTED_CODE });
   return {
     type: "error",
     status: 429,
@@ -935,8 +939,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const refuse = (error: unknown): void => finish(undefined, false, { error });
       try {
         // A resumed session already holds the system text, tool instruction and history: send only what is new.
-        const prompt = resumeFrom ? acpPromptBlocks(resumeFrom.delta, false)
-          : acpPromptBlocks(parsed, !systemOnSession, systemOnSession ? undefined : tools.instruction);
+        const logBudget = (stats: import("./acp").AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
+        const prompt = resumeFrom ? acpPromptBlocks(resumeFrom.delta, false, undefined, logBudget)
+          : acpPromptBlocks(parsed, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
         if (!allowsImage && prompt.some(block => block.type === "image")) {
           return finish(invalidRequest("unsupported_input_modality", "This ACP session did not advertise image input."));
         }

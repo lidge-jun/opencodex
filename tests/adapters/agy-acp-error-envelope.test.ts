@@ -25,3 +25,29 @@ describe("upstream invalid argument envelope", () => {
     expect(terminal(result)[0]?.type).toBe("done");
   });
 });
+
+test("diagnostics report only fixed codes and numeric budget facts when history is clipped", async () => {
+  const { setDebugSettings, clearDebugSettings } = await import("../../src/lib/debug-settings");
+  const { getDebugLogEntries, resetDebugLogBufferForTests } = await import("../../src/lib/debug-log-buffer");
+  const { parsed } = await import("../fixtures/agy-acp/harness");
+  setDebugSettings({ debug: true });
+  resetDebugLogBufferForTests();
+  try {
+    await turn(envelope);
+    const request = parsed();
+    request.context.messages = [{ role: "user", content: "SECRET".repeat(40000) }, { role: "assistant", content: [{ type: "text", text: "history" }] }, { role: "user", content: "latest" }];
+    await run(script(), { parsed: request });
+    const lines = getDebugLogEntries().filter(e => e.line.startsWith("[ocx:agy-acp:"));
+    const failure = lines.find(e => e.line.includes(":failure]"));
+    expect(JSON.parse(failure!.line.split("] ")[1]!)).toEqual({ code: "agy_acp_upstream_invalid_argument" });
+    const budget = lines.find(e => e.line.includes(":prompt-budget]"));
+    const data = JSON.parse(budget!.line.split("] ")[1]!);
+    expect(data.blocksClipped + data.blocksDropped).toBeGreaterThan(0);
+    expect(data.latestUserPreserved).toBe(true);
+    expect(Object.values(data).every(v => typeof v === "number" || typeof v === "boolean")).toBe(true);
+    expect(JSON.stringify(lines)).not.toContain("SECRET");
+    resetDebugLogBufferForTests();
+    await run(script());
+    expect(getDebugLogEntries().some(e => e.line.includes(":prompt-budget]"))).toBe(false);
+  } finally { clearDebugSettings(); resetDebugLogBufferForTests(); }
+});

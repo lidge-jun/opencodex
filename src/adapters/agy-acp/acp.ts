@@ -309,11 +309,18 @@ function tryClipBoundaryBlock(
  * multi-message history on session/prompt. System text is included only when the CLI did not
  * advertise session-level system prompt support (then it travels on session/new instead, never both).
  */
+export interface AcpPromptStats {
+  promptBytes: number; budgetBytes: number; blocksTotal: number; blocksKept: number;
+  blocksDropped: number; blocksClipped: number; latestUserPreserved: boolean;
+  latestUserClipped: boolean; images: number;
+}
+
 export function buildAcpPrompt(
   parsed: OcxParsedRequest,
   includeSystem: boolean,
   imagePattern?: RegExp,
   budgetBytes = MAX_ACP_PROMPT_BYTES,
+  onClipped?: (stats: AcpPromptStats) => void,
 ): string {
   const messages = parsed.context.messages;
   const latestUser = messages.findLastIndex(message => message.role === "user");
@@ -507,7 +514,16 @@ export function buildAcpPrompt(
     if (clipped !== undefined) keep(i, clipped);
     break;
   }
-  return header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
+  const result = header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
+  onClipped?.({
+    promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
+    blocksKept: kept.size, blocksDropped: blocks.length - kept.size,
+    blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
+    latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
+    latestUserClipped: latestUserBlock >= 0 && kept.has(latestUserBlock) && kept.get(latestUserBlock) !== blocks[latestUserBlock]!.text,
+    images: 0,
+  });
+  return result;
 }
 
 export type AcpPromptBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -520,7 +536,7 @@ const VALID_ACP_IMAGE_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 /** Preserve the transcript positions of images, including MCP tool results.
  * Compact text with the existing history policy before substituting image bytes.
  */
-export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string): AcpPromptBlock[] {
+export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
   const images: AcpPromptBlock[] = [];
   let totalImageBytes = 0;
   const marker = crypto.randomUUID();
@@ -567,6 +583,7 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     includeSystem,
     images.length ? pattern : undefined,
     bodyBudget,
+    stats => onClipped?.({ ...stats, promptBytes: stats.promptBytes + prefixBytes, budgetBytes: MAX_ACP_PROMPT_BYTES, images: images.length }),
   );
   const blocks: AcpPromptBlock[] = [];
   if (prefixText) blocks.push({ type: "text", text: prefixText });
