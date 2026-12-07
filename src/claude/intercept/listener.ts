@@ -31,6 +31,14 @@ const RESPONSE_STRIP_HEADERS = new Set([
   "connection", "keep-alive", "transfer-encoding", "content-encoding", "content-length",
 ]);
 
+// Bun's server.requestIP() returns null for a newly constructed Request, so keep the
+// kernel-observed peer address keyed by the rewritten Request for downstream local-only checks.
+const rewrittenRequestPeers = new WeakMap<Request, string>();
+
+export function interceptedRequestPeerAddress(req: Request): string | undefined {
+  return rewrittenRequestPeers.get(req);
+}
+
 export function isClaudeInterceptedPath(pathname: string, method: string): boolean {
   return method === "POST" && INTERCEPTED_PATHS.has(pathname);
 }
@@ -123,7 +131,10 @@ export function startClaudeInterceptListener<T = undefined>(options: ClaudeInter
       const url = new URL(req.url);
       const native = options.route?.(req) === "relay-native";
       if (!native && isClaudeInterceptedPath(url.pathname, req.method)) {
-        return options.dispatch(rewriteInterceptedRequest(req, loopbackOrigin), requestServer);
+        const rewritten = rewriteInterceptedRequest(req, loopbackOrigin);
+        const peerAddress = requestServer.requestIP?.(req)?.address;
+        if (peerAddress) rewrittenRequestPeers.set(rewritten, peerAddress);
+        return options.dispatch(rewritten, requestServer);
       }
       const upstream = native ? CLAUDE_INTERCEPT_UPSTREAM : upstreamBase;
       const catalog = options.cliCatalog ? cliCatalogKind(req.method, url.pathname) : null;
