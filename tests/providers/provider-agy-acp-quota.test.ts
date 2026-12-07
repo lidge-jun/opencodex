@@ -25,3 +25,27 @@ describe("agy usage parsing", () => {
       { ...valid, command: { name: "usage", data: {} } }]) expect(await parse(value)).toBeNull();
   });
 });
+
+describe("agy usage runner", () => {
+  test("old and unreadable versions never launch usage", async () => {
+    const mod = await import(modulePath);
+    expect(typeof mod.runAgyUsage).toBe("function");
+    for (const version of ["1.5.19", undefined]) {
+      let calls = 0;
+      const result = await mod.runAgyUsage({ binary: process.execPath, version: async () => version, run: async () => { calls++; return ""; } });
+      expect(result.ok).toBe(false);
+      expect(result.detail).toBe(version ? "agy 1.5.19 < 1.5.20 — run agy update" : "agy CLI < 1.5.20 — run agy update");
+      expect(calls).toBe(0);
+    }
+  });
+  test("launches exact usage command with scoped profile environment", async () => {
+    const mod = await import(modulePath);
+    let captured: any;
+    const result = await mod.runAgyUsage({ binary: process.execPath, version: async () => "1.5.20", profileEnv: { GEMINI_HOME: "/private/profile", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" }, hostEnv: { SECRET_TEST: "secret" }, run: async (...args: any[]) => { captured = args; return JSON.stringify(valid); } });
+    expect(result.ok).toBe(true);
+    expect(captured[1]).toEqual(["-p", "/usage", "--output-format", "json", "--print-timeout", "25s"]);
+    expect(captured[2].env.GEMINI_HOME).toBe("/private/profile");
+    expect(captured[2].env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+    expect(captured[2].env.SECRET_TEST).toBeUndefined();
+  });
+});

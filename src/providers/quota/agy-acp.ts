@@ -25,3 +25,95 @@ export function parseAgyUsage(value: unknown): ProviderQuota | null {
   }
   return windows.size ? markDisplayOnlyQuota({ customWindows: [...windows.values()], updatedAt: Date.now() }) : null;
 }
+
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { getConfigDir } from "../../config/paths";
+import { agyAcpNetworkEnv, agyAcpProbeEnv } from "../../adapters/agy-acp/env";
+import { parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "../../adapters/agy-acp/binary";
+import { createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild } from "../../adapters/agy-acp/process";
+import { agyCatalogSelection, launchForProfile } from "../../adapters/agy-acp/profiles";
+import type { OcxProviderConfig } from "../../types";
+
+export const MIN_USAGE_VERSION = [1, 5, 20] as const;
+const failed = { ok: false, detail: "agy usage check failed or timed out" } as const;
+type UsageResult = { ok: true; quota: ProviderQuota } | { ok: false; detail: string };
+type Run = (binary: string, args: string[], options: { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }) => Promise<string | undefined>;
+const exec = promisify(execFile);
+
+/** Collect a bounded response; stderr is drained without being retained. */
+async function runChild(binary: string, args: string[], options: { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }): Promise<string | undefined> {
+  let child: AgyAcpChild | undefined;
+  try {
+    child = defaultAgyAcpSpawn(binary, args, options);
+    const active = child;
+    return await new Promise<string | undefined>(resolve => {
+      let output = "", size = 0, done = false;
+      const finish = (result?: string) => { if (done) return; done = true; clearTimeout(timer); options.signal?.removeEventListener("abort", abort); resolve(result); };
+      const abort = () => finish();
+      const timer = setTimeout(abort, Math.max(0, options.timeout));
+      if (options.signal?.aborted) finish(); else options.signal?.addEventListener("abort", abort, { once: true });
+      active.stderr?.resume();
+      active.stdin?.on("error", () => {});
+      active.stdin?.end();
+      active.stdout?.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 256 * 1024) finish(); else output += chunk.toString("utf8"); });
+      active.once("error", () => finish());
+      active.once("close", (code: number | null) => finish(code === 0 ? output : undefined));
+    });
+  } finally {
+    if (child?.pid !== undefined) await reapProcessTree(child, { graceMs: 0, reapTimeoutMs: 5000 });
+  }
+}
+
+export interface AgyUsageDeps {
+  binary?: string;
+  version?: (binary: string, env: Record<string, string>, cwd: string) => Promise<string | undefined>;
+  run?: Run;
+  profileEnv?: Record<string, string>;
+  hostEnv?: NodeJS.ProcessEnv;
+  provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">;
+  configDir?: string;
+  profile?: string;
+  signal?: AbortSignal;
+  budgetMs?: number;
+}
+
+/** A local CLI probe, isolated from turn execution and bounded by one deadline. */
+export async function runAgyUsage(deps: AgyUsageDeps = {}): Promise<UsageResult> {
+  const started = Date.now(), budget = deps.budgetMs ?? 30_000;
+  const binary = deps.binary ?? resolveAgyBinary();
+  const executable = binary && readAgyExecutable(binary);
+  if (!executable) return { ok: false, detail: "agy CLI < 1.5.20 — run agy update" };
+  let workspace: Awaited<ReturnType<typeof createTurnWorkspace>> | undefined;
+  try {
+    workspace = await createTurnWorkspace(deps.configDir ?? getConfigDir());
+    const offline = agyAcpProbeEnv(workspace, deps.hostEnv);
+    const verdict = deps.version
+      ? await deps.version(executable.path, offline, workspace.dir)
+      : await probeAgyVersion(executable.path, path => exec(path, ["--version"], { cwd: workspace!.dir, env: offline, timeout: Math.min(5000, Math.max(1, budget - (Date.now() - started))), killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true }).then(result => result.stdout, () => undefined)).then(v => v.ok || v.reason === "too_old" ? v.version : undefined);
+    const parsed = verdict && parseAgyVersion(verdict);
+    if (!parsed || !versionAtLeast(parsed, MIN_USAGE_VERSION)) return { ok: false, detail: `agy ${parsed ? parsed.join(".") : "CLI"} < 1.5.20 — run agy update` };
+    if (readAgyExecutable(binary!)?.identity !== executable.identity || deps.signal?.aborted) return failed;
+    const remaining = budget - (Date.now() - started);
+    if (remaining <= 0) return failed;
+    const profile = deps.profileEnv ?? launchForProfile(deps.profile ?? "default", verdict!).env;
+    const env = { ...agyAcpNetworkEnv(workspace, deps.provider, deps.hostEnv), ...profile };
+    const output = await (deps.run ?? runChild)(executable.path, ["-p", "/usage", "--output-format", "json", "--print-timeout", "25s"], { cwd: workspace.dir, env, timeout: remaining, signal: deps.signal });
+    if (output === undefined) return failed;
+    const quota = parseAgyUsage(JSON.parse(output));
+    return quota ? { ok: true, quota } : failed;
+  } catch { return failed; }
+  finally { if (workspace) await workspace.remove(); }
+}
+
+const flights = new Map<string, Promise<UsageResult>>();
+export function probeAgyUsage(provider: Pick<OcxProviderConfig, "proxy" | "noProxy">, configDir = getConfigDir()): Promise<UsageResult> {
+  const selection = agyCatalogSelection(configDir), binary = resolveAgyBinary(), executable = binary && readAgyExecutable(binary);
+  if (!selection || !executable) return Promise.resolve(failed);
+  const key = JSON.stringify([selection.authority, executable.identity, provider.proxy, provider.noProxy]);
+  const existing = flights.get(key);
+  if (existing) return existing;
+  const pending = runAgyUsage({ binary, configDir, profile: selection.name, provider }).finally(() => flights.delete(key));
+  flights.set(key, pending);
+  return pending;
+}
