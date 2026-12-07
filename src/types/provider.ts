@@ -1259,6 +1259,12 @@ export interface OcxProviderConfig {
   /** Opt in to one owner-bound image-context recovery after an upstream 413. */
   anthropicImageContextRecovery?: boolean;
   /**
+   * Opt in to prompt-cache-stable image history (#7307): over the 100-image cap or the
+   * image byte budget, drop and demote older images in blocks so appending an image
+   * does not change earlier history. Omits up to 19 more older images. Absent = off.
+   */
+  anthropicStableImageHistory?: boolean;
+  /**
    * Claude Code's typed Advisor server tool (`advisor_20260301`) on the translated Messages lane.
    * Absent: forwarded only to an `anthropic`-adapter provider on first-party `api.anthropic.com`.
    * `true`: an Anthropic-compatible gateway that runs it receives the declaration, its history and
