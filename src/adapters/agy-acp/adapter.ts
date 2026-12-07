@@ -689,7 +689,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           output.flush();
         }
       }).then(() => {
-        if (keepEndTurn && endTurnReapedOk) {
+        if (stderrState.failed && !aborted) terminal = failure("agy_acp_harness_failed");
+        if (keepEndTurn && endTurnReapedOk && !stderrState.failed) {
           const endKey = !aborted && !incoming.abortSignal?.aborted
             ? endTurnSessionKey(requested, [...canonicalMessages(parsed.context.messages), { role: "assistant", text: emittedText }])
             : undefined;

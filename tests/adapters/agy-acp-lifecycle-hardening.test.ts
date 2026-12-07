@@ -74,3 +74,46 @@ test("shutdown fallback kills only tracked process groups and forgets reaped chi
   registry.killAll();
   expect(killed).toEqual([202]);
 });
+
+for (const trigger of ["internal error", "stderr", "timeout", "abort"] as const) {
+  test(`poisoned retained child is not reused after ${trigger}`, async () => {
+    const { clearKeptSessionsForTests } = await import("../../src/adapters/agy-acp/adapter");
+    const controller = new AbortController();
+    let prompts = 0;
+    let reaped = 0;
+    try {
+      const first = await run(script((frame, api) => {
+        if (frame.method === "session/cancel") { api.exit(0); return true; }
+        if (frame.method !== "session/prompt" || ++prompts === 1) return;
+        if (trigger === "internal error") api.error(frame.id, -32603, "private");
+        if (trigger === "stderr") api.stderr("E1234 12:34:56.789 1 server.py:1] Agent connection lost for session private\n");
+        if (trigger === "abort") setTimeout(() => controller.abort(), 0);
+        return true;
+      }, { resume: true }));
+      expect(errorCode(first)).toBeUndefined();
+      const next = parsed();
+      next.context.messages = [{ role: "user", content: "hi there" }, { role: "assistant", content: [{ type: "text", text: "hello" }] }, { role: "user", content: "next" }];
+      const failed = await run(script(), { parsed: next, abort: controller, deps: { turnTimeoutMs: 30, reap: async () => { reaped++; } } });
+      expect(failed.spawned).toBe(0);
+      expect(reaped).toBe(1);
+      const after = await run(script(undefined, { resume: true }), { parsed: next });
+      expect(after.spawned).toBe(1);
+    } finally { clearKeptSessionsForTests(); }
+  });
+}
+
+test("idle harness failure reaps a retained child and forces a cold resume", async () => {
+  const { clearKeptSessionsForTests } = await import("../../src/adapters/agy-acp/adapter");
+  let child: import("../fixtures/agy-acp/harness").FakeChild | undefined;
+  let reaped = 0;
+  try {
+    await run(script(undefined, { resume: true }), { beforeRun: value => { child = value; }, deps: { reap: async () => { reaped++; } } });
+    child!.stderr.write("W1234 12:34:56.789 1 server.py:1] Failed to rebuild agent for session private\n");
+    expect(reaped).toBe(1);
+    const next = parsed();
+    next.context.messages = [{ role: "user", content: "hi there" }, { role: "assistant", content: [{ type: "text", text: "hello" }] }, { role: "user", content: "next" }];
+    const after = await run(script(undefined, { resume: true }), { parsed: next });
+    expect(after.spawned).toBe(1);
+    expect(after.sent.map(frame => frame.method)).toContain("session/resume");
+  } finally { clearKeptSessionsForTests(); }
+});
