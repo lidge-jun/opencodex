@@ -17,7 +17,7 @@
  * titles and frames never reach a client or a log. Debug diagnostics carry fixed codes and numbers.
  */
 import { debugProviderDiagnostic } from "../../lib/debug";
-import { trackAgyProcess } from "./shutdown";
+import { trackAgyChild } from "./shutdown";
 import { createHarnessFailureScanner } from "./stderr";
 import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
@@ -403,7 +403,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
   const untrack = new WeakMap<AgyAcpChild, () => void>();
   const spawnChild: AgyAcpSpawn = (binary, args, options) => {
     const child = (deps.spawn ?? defaultAgyAcpSpawn)(binary, args, options);
-    if (!deps.spawn && child.pid !== undefined) untrack.set(child, trackAgyProcess(child.pid));
+    if (!deps.spawn && child.pid !== undefined) untrack.set(child, trackAgyChild(child));
     return child;
   };
   const resolveBinary = deps.resolveBinary ?? (() => resolveAgyBinary());
@@ -722,6 +722,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     }
     const fail = (code: AcpFailureCode, detail?: string): void => finish(failure(code, detail));
     let stopCancelSettlement = (): void => {};
+    let cancelSettleAbortCleanup = (): void => {};
     stderrState.onFailure = () => { if (settled) stopCancelSettlement(); else fail("agy_acp_harness_failed"); };
 
     /** After a completed end_turn reply keep the child alive when possible, else stop it; the workspace stays for resume. */
@@ -810,6 +811,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         const onEnd = (): void => done();
         const done = (value?: Record<string, unknown>): void => {
           stopCancelSettlement = () => {};
+          cancelSettleAbortCleanup();
           clearTimeout(timer);
           stdout?.off("data", onData);
           stdout?.off("end", onEnd);
@@ -819,6 +821,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         };
         const timer = setTimeout(done, CANCEL_SETTLE_MS);
         stopCancelSettlement = () => done();
+        // finish() already detached the turn's abort listener; a caller abort here ends the wait at once.
+        const onCallerAbort = (): void => done();
+        incoming.abortSignal?.addEventListener("abort", onCallerAbort, { once: true });
+        cancelSettleAbortCleanup = () => incoming.abortSignal?.removeEventListener("abort", onCallerAbort);
         const onData = (chunk: string): void => {
           tail += chunk;
           for (let i = tail.indexOf("\n"); i >= 0; i = tail.indexOf("\n")) {
@@ -848,7 +854,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       if (replyUsage && terminal.type === "done") terminal.usage = replyUsage;
       if (incoming.abortSignal?.aborted || stderrState.failed) {
         try { stdout?.destroy(); } catch { /* already closed */ }
-        try { await reap(child); } catch (error) {
+        // session/cancel was already sent: an aborted or harness-failed child is torn down without grace.
+        try { await reap(child, true); } catch (error) {
           if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => {});
           throw error;
         }

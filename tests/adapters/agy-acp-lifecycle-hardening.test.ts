@@ -142,3 +142,44 @@ test("harness failure during tool cancellation stops settlement and fails the tu
   expect(errorCode(h)).toBe("agy_acp_harness_failed");
   expect(Date.now() - start).toBeLessThan(1000);
 });
+test("caller abort during tool cancellation settlement tears down at once", async () => {
+  const { createTurnWorkspace } = await import("../../src/adapters/agy-acp/process");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { removeTreeWithRetry } = await import("../helpers/remove-tree");
+  const home = mkdtempSync(join(tmpdir(), "agy-settle-abort-"));
+  const request = parsed();
+  request.context.tools = [{ name: "read_fixture", description: "Read a fixture", parameters: { type: "object", properties: {} } }];
+  const controller = new AbortController();
+  let abortedAt = 0;
+  let reapedAt = 0;
+  const h = await run(script((frame, api) => {
+    if (frame.method === "session/prompt") {
+      api.notify({ sessionUpdate: "tool_call", toolCallId: "call-1", name: "mcp_opencodex_read_fixture", rawInput: {} });
+      return true;
+    }
+    if (frame.method === "session/cancel") {
+      setTimeout(() => { abortedAt = Date.now(); controller.abort(); }, 10);
+      return true;
+    }
+  }, { resume: true }), { parsed: request, abort: controller, deps: { createWorkspace: () => createTurnWorkspace(home), reap: async () => { reapedAt = Date.now(); } } });
+  await removeTreeWithRetry(home);
+  expect(abortedAt).toBeGreaterThan(0);
+  expect(reapedAt - abortedAt).toBeLessThan(500);
+  expect(h.events.some(event => event.type === "tool_call_start")).toBe(false);
+});
+
+test("a Windows PID leaves the shutdown fallback once its leader exits", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { createAgyProcessRegistry, trackAgyChild } = await import("../../src/adapters/agy-acp/shutdown");
+  for (const platform of ["win32", "linux"] as const) {
+    const killed: number[] = [];
+    const registry = createAgyProcessRegistry(pid => killed.push(pid));
+    const child = Object.assign(new EventEmitter(), { pid: 303 });
+    trackAgyChild(child, platform, registry);
+    child.emit("exit", 0);
+    registry.killAll();
+    expect(killed).toEqual(platform === "win32" ? [] : [303]);
+  }
+});
