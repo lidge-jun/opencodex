@@ -81,6 +81,32 @@ Un destino que nombra explícitamente un **proveedor configurado diferente** (po
 }
 ```
 
+<a id="denied-models"></a>
+
+### Modelos denegados
+
+`deniedModels` es una matriz opcional de nivel superior con selectores de modelo que este proxy se niega a enrutar; no está configurada por defecto. Es el límite de permisos que `disabledModels` no ofrece: `disabledModels` decide qué filas muestran el selector y el catálogo de un cliente, y un cliente que ya conoce un identificador (un modelo fijado en un perfil de Codex, la configuración de un agente, un script envoltorio o una solicitud escrita a mano) sigue enrutando después de que la fila desaparezca de la lista. Un modelo denegado, en cambio, falla de forma cerrada.
+
+La comprobación se ejecuta después de resolver alias, combos, políticas y `blockedModelRedirects`, en el punto en que una ruta se vuelve concreta, de modo que cubre cada camino que produce una ruta: un selector explícito `provider/model`, el slug de una sola barra que imprime una fila del catálogo, un alias de proveedor, un hijo de combo, un candidato de política, una alternativa de subagente y una llamada de compactación o auxiliar. Un rechazo es un `403` con el tipo `model_denied` y devuelve el selector solicitado; deliberadamente no es un `404`, que invitaría al cliente a reintentar otra forma de escribir el mismo destino denegado.
+
+Un modelo denegado nunca se reescribe como uno permitido. Configura `blockedModelRedirects` cuando quieras una sustitución: se evalúa primero, de modo que un destino de redirección que también esté denegado sigue fallando de forma cerrada.
+
+Dentro de un Combo, un miembro denegado se trata como un proveedor deshabilitado: se omite durante la selección y un hermano elegible sigue atendiendo el turno. El `403` anterior se reserva para una escala sin ningún destino permitido, así que un combo cuyos miembros están todos denegados responde `model_denied` en lugar de `combo_unavailable`; un rechazo por disponibilidad se leería como una interrupción transitoria e invitaría a reintentar en el destino que la política rechazó.
+
+Las entradas se comparan con el destino resuelto, en cualquiera de sus formas enrutadas:
+
+- `provider/model`: el selector sin procesar calificado por el proveedor.
+- `provider/encoded-model`: el slug de una sola barra que ve Codex, de modo que un valor copiado de un catálogo o selector coincide con el mismo destino.
+- un identificador desnudo: un identificador de modelo nativo sin barra, denegado en cualquier proveedor. Una entrada desnuda nunca coincide con la mitad de modelo de un destino enrutado, así que `gemini-3.8-flash` no deniega silenciosamente `vertex/google/gemini-3.8-flash`.
+
+Las listas mal formadas se ignoran con una advertencia al cargar y se rechazan en las escrituras de configuración.
+
+```json
+{
+  "deniedModels": ["command-code/google/gemini-3.8-flash", "claude-haiku-5-5"]
+}
+```
+
 <a id="exact-codex-account-selectors"></a>
 
 ## Selectores de cuenta Codex exactos
