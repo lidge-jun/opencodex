@@ -530,6 +530,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     try {
       baseEnv = agyAcpNetworkEnv(workspace, provider);
     } catch (error) {
+      if (resumeFrom?.live) await resumeFrom.live.release();
       await cleanup(workspace);
       if (error instanceof InvalidProviderEgressError) {
         emit(invalidRequest("agy_acp_invalid_proxy", "The Antigravity CLI (ACP) provider proxy configuration is invalid."));

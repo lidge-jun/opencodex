@@ -132,6 +132,52 @@ describe("session resume", () => {
     expect(methods(replay)).not.toContain("session/resume");
   });
 
+  test("concurrent identical follow-ups claim a retained end-turn session once", async () => {
+    const first = await run(script(undefined, { resume: true }), { parsed: parsed() });
+    const followUp = parsed();
+    followUp.context.messages = [
+      { role: "user", content: "hi there" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "next" },
+    ];
+    const results = await Promise.all([
+      run(script(undefined, { resume: true }), { parsed: followUp }),
+      run(script(undefined, { resume: true }), { parsed: followUp }),
+    ]);
+    expect(results.map(result => result.spawned).sort()).toEqual([0, 1]);
+    expect(methods(first).filter(method => method === "session/prompt")).toHaveLength(2);
+    expect(results.every(result => terminal(result).some(event => event.type === "done"))).toBe(true);
+  });
+
+  test("concurrent tool-result follow-ups claim a retained tool session once", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "ocx-agy-claim-"));
+    let promptId: unknown;
+    let firstPrompt = true;
+    const firstRequest = parsed();
+    firstRequest.context.tools = [tool];
+    const first = await run(script((frame, api) => {
+      if (frame.method === "session/prompt" && firstPrompt) { firstPrompt = false; promptId = frame.id; api.notify({ sessionUpdate: "tool_call", ...call }); return true; }
+      if (frame.method === "session/cancel") { api.reply(promptId, { stopReason: "cancelled" }); return true; }
+    }, { resume: true }), { parsed: firstRequest, deps: { createWorkspace: () => createTurnWorkspace(fakeHome) } });
+    const start = first.events.find((event): event is Extract<AdapterEvent, { type: "tool_call_start" }> => event.type === "tool_call_start")!;
+    expect(start).toBeDefined();
+    const followUp = parsed();
+    followUp.context.tools = [tool];
+    followUp.context.messages = [
+      { role: "user", content: "hi there" },
+      { role: "assistant", content: [{ type: "toolCall", id: start.id, name: "read_fixture", arguments: {} }] },
+      { role: "toolResult", toolCallId: start.id, toolName: "read_fixture", content: "result", isError: false },
+    ];
+    const results = await Promise.all([
+      run(script(undefined, { resume: true }), { parsed: followUp, deps: { createWorkspace: () => createTurnWorkspace(fakeHome) } }),
+      run(script(undefined, { resume: true }), { parsed: followUp, deps: { createWorkspace: () => createTurnWorkspace(fakeHome) } }),
+    ]);
+    expect(results.map(result => result.spawned).sort()).toEqual([0, 1]);
+    expect(results.every(result => terminal(result).some(event => event.type === "done"))).toBe(true);
+    clearKeptSessionsForTests();
+    await removeTreeWithRetry(fakeHome);
+  });
+
   test("session/resume error falls back to session/new with full replay", async () => {
     const firstRequest = parsed();
     firstRequest.context.messages = [{ role: "user", content: "FIRST-TURN-HISTORY" }];

@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync, realpathSync, rena
 import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-budget";
 import {
   createAgyAcpAdapter, AGY_ACP_ARGS, clearKeptSessionsForTests, type AgyAcpDeps,
