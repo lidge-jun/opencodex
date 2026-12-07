@@ -126,6 +126,7 @@ describe("Anthropic fast refusal in Responses dispatch", () => {
   test.each([
     { name: "confirmed Fast", speed: "fast", multiplier: 2 },
     { name: "confirmed Fast on explicit default port", speed: "fast", multiplier: 2, baseUrl: "https://api.anthropic.com:443" },
+    { name: "confirmed Fast on v1 base path", speed: "fast", multiplier: 2, baseUrl: "https://api.anthropic.com:443/v1/" },
     { name: "Standard", speed: "standard", multiplier: 1 },
     { name: "unconfirmed Fast", speed: undefined, multiplier: 1 },
     { name: "third-party Fast", speed: "fast", multiplier: 1, thirdParty: true },
@@ -170,6 +171,8 @@ describe("Anthropic fast refusal in Responses dispatch", () => {
     { name: "off", fastEnabled: false, fast: false },
     { name: "unset", fast: false },
     { name: "on at an unrelated endpoint", fastEnabled: true, baseUrl: "https://anthropic-compatible.example.test", fast: false },
+    { name: "on at official v1 path", fastEnabled: true, baseUrl: "https://api.anthropic.com/v1/", fast: true },
+    { name: "on at unrelated path", fastEnabled: true, baseUrl: "https://api.anthropic.com/custom", fast: false },
   ])("a renamed Anthropic API route honors Fast opt-in $name", async ({ fastEnabled, baseUrl, fast }) => {
     const sends = fakeUpstream(() => success());
     const cfg = config();
