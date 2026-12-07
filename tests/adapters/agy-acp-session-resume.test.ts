@@ -178,6 +178,53 @@ describe("session resume", () => {
     await removeTreeWithRetry(fakeHome);
   });
 
+  test("a retained process does not carry usage snapshots into the next turn", async () => {
+    let prompts = 0;
+    const first = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      prompts++;
+      if (prompts === 1) {
+        api.notify({ sessionUpdate: "usage_update", used: 9600, usage: { inputTokens: 9500, outputTokens: 100, cachedReadTokens: 4000 } });
+      }
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      return true;
+    }, { resume: true }), { parsed: parsed() });
+    expect(terminal(first)).toMatchObject([{ type: "done", usage: { inputTokens: 9500, cacheReadInputTokens: 4000 } }]);
+    const followUp = parsed();
+    followUp.context.messages = [
+      { role: "user", content: "hi there" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "next" },
+    ];
+    const second = await run(script(undefined, { resume: true }), { parsed: followUp });
+    expect(second.spawned).toBe(0);
+    expect(terminal(second)).toEqual([{ type: "done" }]);
+  });
+
+  test("a changed forwarded CA environment replaces a retained process", async () => {
+    const previous = process.env.SSL_CERT_FILE;
+    try {
+      process.env.SSL_CERT_FILE = "/tmp/ocx-test-ca-one";
+      const first = await run(script(undefined, { resume: true }), { parsed: parsed() });
+      expect(first.env.SSL_CERT_FILE).toBe("/tmp/ocx-test-ca-one");
+      process.env.SSL_CERT_FILE = "/tmp/ocx-test-ca-two";
+      const followUp = parsed();
+      followUp.context.messages = [
+        { role: "user", content: "hi there" },
+        { role: "assistant", content: [{ type: "text", text: "hello" }] },
+        { role: "user", content: "next" },
+      ];
+      const second = await run(script(undefined, { resume: true }), { parsed: followUp });
+      expect(second.spawned).toBe(1);
+      expect(second.env.SSL_CERT_FILE).toBe("/tmp/ocx-test-ca-two");
+      expect(methods(second)).toContain("session/new");
+    } finally {
+      if (previous === undefined) delete process.env.SSL_CERT_FILE;
+      else process.env.SSL_CERT_FILE = previous;
+    }
+  });
+
   test("session/resume error falls back to session/new with full replay", async () => {
     const firstRequest = parsed();
     firstRequest.context.messages = [{ role: "user", content: "FIRST-TURN-HISTORY" }];
