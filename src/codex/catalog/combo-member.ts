@@ -101,7 +101,8 @@ import type {
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
 import { applyProviderConfigHints, configuredAutoCompactTokenLimit, positiveSafeInteger, withVisionSidecarInput } from "./model-hints";
-import { routeConcreteModel } from "../../router";
+import type { RouteResult } from "../../router";
+import { resolveConcreteRoute } from "./concrete-route";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import { NATIVE_ULTRAFAST_MODELS } from "./native-ultrafast";
 import { supportsConfiguredUltraFast } from "./configured-tiers";
@@ -120,9 +121,9 @@ export function comboMemberSpeed(
   nativeUltraFastEnabled: boolean,
 ): ComboMemberSpeed {
   const unsupported = { supportsServiceTier: false, supportsUltraFastTier: false };
-  let route: ReturnType<typeof routeConcreteModel>;
+  let route: RouteResult;
   try {
-    route = routeConcreteModel(config, targetKey(target));
+    route = resolveConcreteRoute(config, targetKey(target));
   } catch {
     return unsupported;
   }

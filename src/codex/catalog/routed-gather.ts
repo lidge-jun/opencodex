@@ -106,6 +106,7 @@ import type {
 import type { CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, GatherFlightCapture, ModelsAuthResolverFactory } from "./gather-capture";
 import { applyProviderConfigHints, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
 import { comboMemberSpeed, resolveComboCatalogMember } from "./combo-member";
+import { hasConcreteRouteResolver, loadConcreteRouteResolver } from "./concrete-route";
 import { comboHasSpeedPolicy } from "../../combos/speed";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { captureGatherFlight, captureTrustedOpenAiApiPolicy, gatherFlightKey, keyedGatherBytesIdentity, withCanonicalOpenAiForwardAuthDefault } from "./gather-capture";
@@ -338,6 +339,11 @@ async function gatherRoutedModelsUncached(
   capture: GatherFlightCapture,
   onlyProvider?: string,
 ): Promise<GatherFlightResult> {
+  // Combo speed resolves members through the router. A serving process has already loaded it,
+  // so this only yields in a process that has not, and before any flight-local state is read.
+  if (onlyProvider === undefined && !hasConcreteRouteResolver() && listComboIds(config).length > 0) {
+    await loadConcreteRouteResolver();
+  }
   // Flight-local list: joiners copy from the resolved promise, not a process-global last write.
   const localOmissions: ComboCatalogOmission[] = [];
   const localProviderAuthOutcomes = capture.providerAuthOutcomes;

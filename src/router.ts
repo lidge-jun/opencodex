@@ -53,6 +53,7 @@ import { getRoutingProfile, resolvePolicyProfileId, POLICY_NAMESPACE } from "./r
 import { evaluatePolicyProfile, type PolicyRequestEvidence } from "./routing/evaluator";
 import { assemblePolicyCandidateEvidence } from "./routing/compatibility/assemble";
 import { resolveModelPolicy, type ResolvedModelPolicy } from "./providers/resolved-model-policy";
+import { registerConcreteRouteResolver } from "./codex/catalog/concrete-route";
 
 /** Explicit Pool 2 admission refusal; ingress must not recover it through default routing. */
 export class AnthropicSecondaryInstanceUnavailableError extends Error {
@@ -788,6 +789,7 @@ export function routeCompactionModel(
 export function routeConcreteModel(config: OcxConfig, modelId: string): RouteResult {
   return routeModelInternal(config, modelId, true, undefined);
 }
+registerConcreteRouteResolver(routeConcreteModel);
 
 /** True when this combo member's RESOLVED destination is denied by the operator policy. */
 function comboMemberDenied(config: OcxConfig, target: { provider: string; model: string }): boolean {
