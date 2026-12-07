@@ -1146,6 +1146,9 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
   or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
   the turn falls back to `session/new` with full replay.
+- For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
+  `agy-acp:prompt-budget` diagnostic reports byte and block counts, image count, and whether the latest user block was
+  preserved or clipped. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
   errors carry fixed text: the CLI's stderr and its error messages are never returned.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
