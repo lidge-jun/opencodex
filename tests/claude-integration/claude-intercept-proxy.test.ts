@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { connect, createServer, Socket } from "node:net";
 import { CLAUDE_INTERCEPT_HOSTS, isLoopbackTarget, parseConnectRequestLine, startConnectProxy, type ConnectProxyHandle } from "../../src/claude/intercept/connect-proxy";
-import { interceptedRequestPeerAddress, startClaudeInterceptListener, rewriteInterceptedRequest } from "../../src/claude/intercept/listener";
+import { interceptedRequestPeerAddress, relayToUpstream, startClaudeInterceptListener, rewriteInterceptedRequest } from "../../src/claude/intercept/listener";
+import { relayUpstreamUrl } from "../../src/claude/intercept/websocket-relay";
 import { createLocalInterceptCa, issueLocalInterceptLeaf } from "../../src/claude/intercept/local-ca";
 import { classifyRequestPeer, currentRequestIsLocal } from "../../src/lib/request-peer-scope";
 import { requestPolicyView } from "../../src/server/auth-cors";
@@ -169,7 +170,7 @@ test("Remote Control WebSocket upgrades through CONNECT and relays frames and cl
     },
   });
   cleanups.push(() => upstream.stop(true));
-  const listener = startClaudeInterceptListener({ leaf, upstreamBase: `http://127.0.0.1:${upstream.port}`, dispatch: async () => new Response("unexpected dispatch", { status: 500 }) });
+  const listener = startClaudeInterceptListener({ leaf, upstreamBase: `http://127.0.0.1:${upstream.port}/gateway`, dispatch: async () => new Response("unexpected dispatch", { status: 500 }) });
   cleanups.push(() => listener.stop(true));
   const proxy = await startConnectProxy(0, { interceptPort: listener.port!, authToken: AUTH_TOKEN });
   cleanups.push(proxy.close);
@@ -195,11 +196,27 @@ test("Remote Control WebSocket upgrades through CONNECT and relays frames and cl
     ws.send(new Uint8Array([0, 127, 255]));
     expect([...new Uint8Array(await binary.promise)]).toEqual([0, 127, 255]);
     expect(ws.protocol).toBe("session");
-    expect(await received.promise).toEqual({ path: "/v1/session_ingress/ws/session_test", auth: "Bearer test", beta: "test-beta", protocol: "session" });
+    expect(await received.promise).toEqual({ path: "/gateway/v1/session_ingress/ws/session_test", auth: "Bearer test", beta: "test-beta", protocol: "session" });
     ws.close(4001, "done");
     expect(await upstreamClosed.promise).toBe(4001);
   } finally { ws.close(); }
 }, 10000);
+
+test("Remote Control WebSocket relay keeps the anthropicBaseUrl path, like the HTTP relay", async () => {
+  const url = "https://api.anthropic.com/v1/session_ingress/ws/session_test?x=1";
+  for (const base of ["https://gateway.example/anthropic", "https://gateway.example/anthropic/", "http://127.0.0.1:8080", "https://api.anthropic.com/"]) {
+    let httpTarget = "";
+    await relayToUpstream(new Request(url), base, (async (input: string | URL | Request) => {
+      httpTarget = String(input);
+      return new Response(null);
+    }) as typeof fetch);
+    const expected = new URL(httpTarget);
+    expected.protocol = expected.protocol === "https:" ? "wss:" : "ws:";
+    expect(relayUpstreamUrl(url, base).href).toBe(expected.href);
+  }
+  expect(relayUpstreamUrl(url, "https://gateway.example/anthropic").href)
+    .toBe("wss://gateway.example/anthropic/v1/session_ingress/ws/session_test?x=1");
+});
 
 test("other CONNECT targets are relayed blind, including pipelined bytes after the head", async () => {
   const { proxy } = await startPair();
