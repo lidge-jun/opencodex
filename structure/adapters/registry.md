@@ -153,6 +153,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   A completed Windows version probe can supply its version when the exited leader prevents taskkill from confirming
   cleanup. A POSIX probe requires group cleanup confirmation before supplying a version.
   `mapAcpUsage` and `mapAcpUsageUpdate` in `src/adapters/agy-acp/acp.ts` map ACP prompt usage (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and mid-turn `usage_update` snapshots (`used`/`usage`) onto `OcxUsage`, so tool-use turns keep mid-turn context counts and final prompt replies supersede provisional updates.
+  Headless browser-unavailable authentication failures map to the fixed login-required response; child error text is discarded. A bounded stderr line scanner detects known harness failures without exposing child output, fails the turn and retires the child; an idle failure forces a cold resume. Prompt errors, timeouts and caller cancellation do not retain the affected child. Caller cancellation waits up to 1.5 seconds for prompt settlement before forced process-tree cleanup. Tracked child process trees also have a synchronous best-effort shutdown and process-exit fallback.
   The terminal event is published after cleanup settles. Coverage:
   `tests/adapters/agy-acp-adapter.test.ts`, `tests/adapters/agy-acp-protocol.test.ts`,
   `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
