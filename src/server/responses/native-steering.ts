@@ -82,8 +82,12 @@ function outputRequirement(item: unknown): Frame | undefined {
 function matchesRequirement(item: Frame, stub: Frame): boolean {
   // The wire may label a required result with its tool name, but the ordinary
   // function/custom output schema identifies the result by call_id, not name.
+  // A local_shell_call advertises local_shell_call_output. codex-rs answers it with
+  // function_call_output, and that is the same saved result.
   return Object.entries(stub).every(([key, value]) =>
-    key === "name" && item[key] === undefined || stable(item[key]) === stable(value));
+    (key === "name" && item[key] === undefined)
+    || (key === "type" && value === "local_shell_call_output" && item.type === "function_call_output")
+    || stable(item[key]) === stable(value));
 }
 
 /**
