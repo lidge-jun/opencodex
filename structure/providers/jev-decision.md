@@ -348,3 +348,5 @@ and eviction path as ordinary usage aggregates. Read failure returns HTTP 500 ra
 projection.
 
 Union admission shares the hosted Advisor eligibility check with child preparation. The detached admission snapshot includes the destination’s `forwardAdvisorTool` policy; a change made after the request starts applies to the next request.
+
+`src/server/responses/compact-fast-tier.ts` applies Fast intent and destination tier mapping for compact requests, leaving Combo child policy to the dispatcher.
