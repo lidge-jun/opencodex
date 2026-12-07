@@ -1635,7 +1635,7 @@ saved-tool-result continuations. Acceptance means queued, not yet applied.
 Supply the required tool results or approval decisions **once per parent**, on the same lane.
 Results can arrive before `response.steer.pending`: the relay also matches the completed
 parent's advertised calls and approvals. A `name` on a pending function-output stub is
-optional on the result, as in the native schema. Additional user messages may accompany
+optional on the result, as in the native schema. A `local_shell_call` accepts its saved result as either `local_shell_call_output` or `function_call_output` with the same `call_id`. A `function_call` still requires `function_call_output`. Additional user messages may accompany
 these results; system/developer messages, duplicate results and unrelated call IDs are refused.
 Do not rerun tools or resend accepted steering text. Model, account, tool declarations and routing stay unchanged. Validated generation settings
 may change in an explicit saved-result continuation as described below. Other changes

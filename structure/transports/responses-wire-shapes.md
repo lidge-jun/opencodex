@@ -172,7 +172,7 @@ no new destination-based migration. The existing stateless pass sets `store: fal
 stored continuation parameters, and repairs orphan calls/results without claiming execution
 success. A local replay-cache hit supplies history; a miss cannot reconstruct it, so callers
 receive `previous_response_not_found` before upstream dispatch and must resend complete history
-without `previous_response_id`. That refusal is not specific to the stateless flag: it covers every
+without `previous_response_id`. An xAI Responses body that still has both that id and `instructions` after normalization is refused the same way, before any upstream send, so the current instructions are not dropped and nothing is sent. That refusal is not specific to the stateless flag: it covers every
 destination that cannot see the prefix this process failed to restore, which is every destination
 except the native Responses passthrough. The passthrough forwards the id and keeps its
 upstream-owned state. A task-scope mismatch uses the same generic refusal even when the supplied
@@ -531,7 +531,7 @@ request-log accounting without promoting a truncated repair candidate. Terminal 
 
 OpenGateway result-array and image-detail projection follows the [OpenGateway transport contract](../providers/opengateway.md).
 Inbound function-call history with a missing JSON object prefix is repaired for every provider when restoring it produces an object. A terminal MiMo `</function></tool_call>` suffix is removed only when the remaining text parses as an object unchanged or after restoring a closing brace or quote and brace. Valid JSON containing these tags stays opaque; unrelated malformed arguments replay as `{}` without logging their content (`src/responses/parser.ts`). Regression coverage lives in `tests/responses/responses-mimo-envelope.test.ts`.
-Function-wrapper restoration supports `default.`-prefixed `exec` and `apply_patch` aliases while retaining the existing ambiguity and foreign-grammar boundaries.
+The parser tracks outstanding tool calls as it builds the conversation, so hosted shell output replayed as text stays on the assistant side until the batch drains or a user or developer message starts a new turn. Function-wrapper restoration supports `default.`-prefixed `exec` and `apply_patch` aliases while retaining the existing ambiguity and foreign-grammar boundaries.
 For routed canonical `apply_patch`, an exact LF or CRLF opening marker unlocks only a monotonic completion-stable preview; a terminal decoration that normalization could remove stays buffered. Every success boundary verifies that authoritative repaired input retains an emitted preview as a prefix; disagreement fails the rewrite before completion or execution.
 
 For a verified code-mode catalog, `src/responses/code-mode-shell-input.ts` recognizes a structured

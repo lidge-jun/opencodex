@@ -850,13 +850,6 @@ async function gatherRoutedModelsUncached(
         : [];
     });
   }));
-  const providerModelOutcomes = providerResults.map(result => (
-    result.outcome.provider === OPENAI_API_PROVIDER_ID
-      && capture.openAiApiPolicy.state === "captured"
-      && capture.openAiApiPolicy.models !== undefined
-      ? { provider: result.outcome.provider, state: "authoritative" as const }
-      : result.outcome
-  ));
   return {
     models: models.map(model => {
       const displayName = aliasDisplayNames.get(`${model.provider}/${model.id}`);
@@ -873,7 +866,7 @@ async function gatherRoutedModelsUncached(
     }),
     comboOmissions: localOmissions,
     providerAuthOutcomes: localProviderAuthOutcomes,
-    providerModelOutcomes,
+    providerModelOutcomes: providerResults.map(result => result.outcome),
     discoveryPolicySnapshots: capture.discoveryPolicySnapshots,
     // Stamped by each provider at the moment it chose its rows, not sampled here.
     providerContentRevisions: new Map(providerResults.map(result => [result.outcome.provider, result.contentRevision])),
@@ -954,6 +947,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   for (const trusted of trustedRows) {
     const live = existingById.get(trusted.id);
     if (!live) continue;
+    existingById.delete(trusted.id);
     const liveSignature = normalizedOpenAiApiSignature(live);
     const trustedSignature = normalizedOpenAiApiSignature(trusted);
     if (liveSignature === trustedSignature) continue;
@@ -966,6 +960,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   return [
     ...models.filter(model => model.provider !== OPENAI_API_PROVIDER_ID),
     ...trustedRows,
+    ...existingById.values(),
   ];
 }
 

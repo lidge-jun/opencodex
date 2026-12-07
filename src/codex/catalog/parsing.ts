@@ -230,6 +230,20 @@ export function isMediaGenerationModelId(id: string): boolean {
   return MEDIA_GEN_ID_RE.test(id);
 }
 
+/** OpenAI fine-tune IDs have the form ft:<base>:<organization>:<suffix>:<id>. */
+function openAiBaseModelId(id: string): string {
+  return id.startsWith("ft:") ? id.slice(3).split(":", 1)[0]! : id;
+}
+
+/** OpenAI lists dedicated endpoint models alongside models that accept Responses requests. */
+export function isOpenAiResponsesCatalogModel(id: string): boolean {
+  const base = openAiBaseModelId(id);
+  if (!base || isMediaGenerationModelId(base)) return false;
+  if (/^(?:text-embedding|(?:text|omni)-moderation|whisper|tts|gpt-(?:audio|realtime|live|transcribe|translate)|csam-classifier)(?:-|$)/i.test(base)) return false;
+  if (/^gpt-4o(?:-mini)?-(?:transcribe|tts|audio|realtime|search-preview)(?:-|$)/i.test(base)) return false;
+  return !/^(?:(?:text-)?(?:ada|babbage|curie|davinci)|gpt-3[.]5-turbo-instruct|gpt-5-search-api)(?:-|$)/i.test(base);
+}
+
 /**
  * Gemini image-capable chat models produce inline images within text responses
  * via the Responses API. Explicit allowlist only — a broad `/gemini/ && /image/`
@@ -248,7 +262,7 @@ function isGeminiImageChatModel(id: string): boolean {
 export function shouldExposeRoutedModel(model: CatalogModel): boolean {
   if (isRoutedModelCompatibilityExcluded(`${model.provider}/${model.id}`)) return false;
   if (isGeminiImageChatModel(model.id)) return true;
-  return !isMediaGenerationModelId(model.id);
+  return !isMediaGenerationModelId(model.provider === OPENAI_API_PROVIDER_ID ? openAiBaseModelId(model.id) : model.id);
 }
 
 /**

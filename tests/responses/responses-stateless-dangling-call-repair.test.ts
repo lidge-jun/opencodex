@@ -107,6 +107,16 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(input[1]).toMatchObject({ call_id: "hosted-shell", output: "ok" });
   });
 
+  test("keeps a local_shell_call_output instead of synthesizing a second result", async () => {
+    const { body } = await drive([
+      { type: "local_shell_call", call_id: "call_sh", status: "completed", action: { type: "exec", command: ["pwd"] } },
+      { type: "local_shell_call_output", call_id: "call_sh", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type)).toEqual(["local_shell_call", "local_shell_call_output"]);
+    expect(input[1]).toMatchObject({ call_id: "call_sh", output: "ok" });
+  });
+
   test("lowers an orphaned shell_call_output to a labeled user message with its text", async () => {
     const { body } = await drive([
       { type: "shell_call_output", call_id: "gone-shell", output: [
@@ -118,6 +128,24 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(input.some(item => item.type === "shell_call_output")).toBe(false);
     expect(input[0]).toMatchObject({ type: "message", role: "user" });
     expect(JSON.stringify(input[0])).toContain("[tool output for gone-shell]\\nlisting\\n[exit 0]");
+  });
+
+  test("an orphan local_shell_call_output does not block another pair", async () => {
+    const { body } = await drive([
+      { type: "function_call", id: "fc_a", call_id: "call_a", name: "exec_command", arguments: "{}" },
+      { type: "local_shell_call_output", call_id: "gone-local", output: "{\"ok\":true}" },
+      { type: "message", role: "developer", content: [{ type: "input_text", text: "hook" }] },
+      { type: "function_call_output", call_id: "call_a", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type === "message" ? item.type : item.type + ":" + item.call_id)).toEqual([
+      "function_call:call_a",
+      "function_call_output:call_a",
+      "message",
+      "message",
+    ]);
+    expect(JSON.stringify(input)).toContain("[tool output for gone-local]\\n{\\\"ok\\\":true}");
+    expect(input.some(item => item.type === "local_shell_call_output")).toBe(false);
   });
 
   test("a dangling shell placeholder does not block function-call adjacency", async () => {
@@ -159,6 +187,42 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     ]);
     expect(repaired.input[4]).toMatchObject({ output: "pwd-out" });
     expect(String(repaired.input[3]?.output)).toContain("no tool result was recorded");
+  });
+
+  test("keeps recorded results with their typed owners when two call types share an ID", () => {
+    const hostedResult = { type: "shell_call_output", call_id: "shared", output: ["hosted-history"] };
+    const functionResult = { type: "function_call_output", call_id: "shared", output: "function-history" };
+    const repaired = repairOrphanedInputItems({
+      input: [
+        { type: "function_call", call_id: "shared", name: "inert_fixture", arguments: "{}" },
+        { type: "shell_call", call_id: "shared" },
+        { type: "custom_tool_call", call_id: "unrecorded", name: "inert_fixture", input: "" },
+        hostedResult,
+        functionResult,
+      ],
+    }, false, true, true) as { input: Array<Record<string, unknown>> };
+    expect(repaired.input[3]).toEqual(functionResult);
+    expect(repaired.input[4]).toEqual(hostedResult);
+    expect(String(repaired.input[5]?.output)).toContain("execution status unknown");
+  });
+
+  test("does not infer typed ownership across a user turn", () => {
+    const first = { type: "function_call_output", call_id: "shared", output: "first recorded result" };
+    const second = { type: "shell_call_output", call_id: "shared", output: ["second recorded result"] };
+    const turn = { type: "message", role: "user", content: [{ type: "input_text", text: "next turn" }] };
+    const repaired = repairOrphanedInputItems({
+      input: [
+        { type: "shell_call", call_id: "shared" },
+        { type: "custom_tool_call", call_id: "unrecorded", name: "inert_fixture", input: "" },
+        first,
+        turn,
+        { type: "function_call", call_id: "shared", name: "inert_fixture", arguments: "{}" },
+        second,
+      ],
+    }, false, true, true) as { input: Array<Record<string, unknown>> };
+    expect(repaired.input[2]).toEqual(first);
+    expect(String(repaired.input[3]?.output)).toContain("execution status unknown");
+    expect(repaired.input.indexOf(turn)).toBeLessThan(repaired.input.indexOf(second));
   });
 
   test("synthesizes a custom_tool_call_output after a dangling custom_tool_call", async () => {

@@ -33,6 +33,9 @@ describe("openai-responses forwardClientHeaders", () => {
   const codexMetadata = {
     "x-codex-window-id": "caller-window-fixture",
     "x-codex-installation-id": "caller-installation-fixture",
+    "session-id": "caller-session-fixture",
+    "session_id": "caller-session-underscore-fixture",
+    "thread-id": "caller-thread-fixture",
   };
   const gateway: OcxProviderConfig = {
     adapter: "openai-responses", baseUrl: "https://gateway.example.test/v1",
@@ -40,7 +43,7 @@ describe("openai-responses forwardClientHeaders", () => {
   };
 
   test.each(["key", "forward"] as const)("preserves opted-in Codex identifiers on a custom %s route", authMode => {
-    const selected = ["originator", " X-Codex-Window-ID ", "X-Codex-Installation-Id"];
+    const selected = ["originator", " X-Codex-Window-ID ", "X-Codex-Installation-Id", "Session-Id", "session_id", "Thread-Id"];
     expect(providerForwardClientHeadersConfigError(selected)).toBeNull();
     expect(providerManagementConfigError("gateway", { ...gateway, forwardClientHeaders: selected })).toBeNull();
     const headers = buildHeaders({ ...gateway, authMode, forwardClientHeaders: selected }, {
@@ -95,6 +98,8 @@ describe("openai-responses forwardClientHeaders", () => {
       expect(compact.has(name)).toBe(false);
     }
     expect(providerForwardClientHeadersConfigError(["x-codex-window-id", "X-Codex-Window-Id"]))
+      .toContain("must not repeat");
+    expect(providerForwardClientHeadersConfigError(["session-id", "Session-Id"]))
       .toContain("must not repeat");
   });
 

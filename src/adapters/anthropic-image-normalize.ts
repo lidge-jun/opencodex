@@ -65,6 +65,9 @@ export async function enterImageDecode(signal?: AbortSignal): Promise<() => void
 }
 
 const UNDECODABLE_TEXT = "[image omitted: undecodable or corrupt image data]";
+
+/** Demotion target under `stableHistory`: leaves 20% of the image budget for later appends. */
+export const STABLE_IMAGE_DEMOTION_RATIO = 0.8;
 const BOMB_TEXT = "[image omitted: image too large to process safely]";
 const OVERFLOW_DROP_TEXT = "[image omitted: total image payload exceeded the provider request budget; older images were dropped]";
 
@@ -122,6 +125,13 @@ export interface NormalizeTargetsOptions extends NormalizeOptions {
   overflowAction?: "none" | "drop";
   /** Only the newest N images are processed (older ones skipped). Default: unlimited. */
   processLimit?: number;
+  /**
+   * Once the total exceeds `budget`, keep demoting until it is at or below this lower
+   * target (default: `budget`). Emitted positions are remembered per image, so a
+   * lower target leaves headroom that later appended images fill without
+   * re-encoding history (#7307, `anthropicStableImageHistory`).
+   */
+  demotionTarget?: number;
 }
 
 /**
@@ -136,6 +146,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   const budget = options.budget ?? TOTAL_IMAGE_BASE64_BUDGET;
   const overflowAction = options.overflowAction ?? "none";
   const processLimit = options.processLimit ?? Number.POSITIVE_INFINITY;
+  const demotionTarget = Math.min(budget, options.demotionTarget ?? budget);
   const abortSignal = options.abortSignal;
   const n = targets.length;
 
@@ -264,7 +275,8 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   // budget, demote the OLDEST not-yet-terminal image one position and re-encode.
   let sum = 0;
   for (const e of entries) if (e) sum += e.size;
-  while (sum > budget) {
+  const demoteTo = sum > budget ? demotionTarget : budget;
+  while (sum > demoteTo) {
     const entry = entries.find((e): e is Entry => e !== null && !e.done);
     if (!entry) break; // all terminal — overflowAction below decides
     const result = await process(entry.sourceB64, entry.pos + 1, entry.sourceMedia);
@@ -324,8 +336,13 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
 /**
  * Normalize every base64 image in already-built Anthropic wire messages (mutates in
  * place). URL-source images pass through untouched. See module header for the contract.
+ * `stableHistory` (provider opt-in `anthropicStableImageHistory`) demotes to
+ * STABLE_IMAGE_DEMOTION_RATIO of the budget once the budget is exceeded.
  */
-export async function normalizeAnthropicImages(messages: unknown[], options: NormalizeOptions = {}): Promise<void> {
+export async function normalizeAnthropicImages(
+  messages: unknown[],
+  options: NormalizeOptions & { stableHistory?: boolean } = {},
+): Promise<void> {
   const refs = collectImageRefs(messages);
   if (refs.length === 0) return;
   const targets: NormalizeTarget[] = refs.map(ref => ({
@@ -337,5 +354,11 @@ export async function normalizeAnthropicImages(messages: unknown[], options: Nor
   // Anthropic hard-caps 100 images/request and its guard textifies the surplus, so
   // processing beyond the newest 100 is pure waste; terminal overflow stays with the
   // guard's Rule 4 backstop (overflowAction "none").
-  await normalizeImageTargets(targets, { ...options, processLimit: 100, overflowAction: "none" });
+  const { stableHistory, ...normalizeOptions } = options;
+  await normalizeImageTargets(targets, {
+    ...normalizeOptions,
+    processLimit: 100,
+    overflowAction: "none",
+    ...(stableHistory ? { demotionTarget: Math.floor(TOTAL_IMAGE_BASE64_BUDGET * STABLE_IMAGE_DEMOTION_RATIO) } : {}),
+  });
 }

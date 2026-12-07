@@ -340,13 +340,11 @@ GPT-5.6 and the Daybreak Blue selectors. No subscription-specific exception or c
 enters the estimate. Explicit user price overrides remain authoritative. See the public provider
 reference for the dated source table.
 
-Native bare OpenAI entries form one `openai` group. The provider's Pool(default)/Direct option
-changes account selection without changing those ids; `openai-apikey/<model>` creates the separate
-API-key identity. The API GPT-5.6 rows use 1,050,000 context / 922,000 max input; their `*-pro` virtual rows
-rewrite to the base upstream model with `reasoning.mode: "pro"` while public state keeps the virtual
-slug. Routed non-OpenAI models must not
-inherit native-only service tier or WebSocket metadata unless the user explicitly enables that
-capability. Detailed invariants live in [`openai-tiers.md`](providers/openai-tiers.md).
+Native bare OpenAI entries form the `openai` group. Pool/Direct controls account selection. The separate `openai-apikey/<model>` group
+combines registry rows with models discovered on the canonical API. Known rows keep trusted limits and virtual rewrites. New rows keep their discovered metadata.
+A failed fetch retains previously published rows. A successful empty listing clears live-only rows. The operator's model selections govern picker visibility.
+API GPT-5.6 rows use 1,050,000 context / 922,000 max input. The `*-pro` virtual rows send `reasoning.mode: "pro"` on the base model and keep their public slug.
+Routed non-OpenAI models require explicit opt-in to inherit native-only service tier or WebSocket metadata. Detailed invariants live in [`openai-tiers.md`](providers/openai-tiers.md).
 
 Native passthrough entries depend on the enabled provider set. With at least one enabled provider,
 they appear only while an enabled canonical OpenAI forward provider exists — disabling every such
