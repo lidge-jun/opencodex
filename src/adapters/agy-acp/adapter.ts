@@ -203,6 +203,7 @@ type LiveAgy = {
 };
 type StderrState = { onFailure: () => void; failed: boolean };
 type KeptSession = {
+  lifetime: AbortSignal;
   sessionId: string;
   workspace: TurnWorkspace;
   model: string;
@@ -215,6 +216,8 @@ type KeptSession = {
 type ResumeFrom = { sessionId: string; profileKey: string; delta: OcxParsedRequest; live?: LiveAgy; liveTail?: string };
 type CanonicalMessage = { role: string; text: string };
 const keptSessions = new Map<string, KeptSession>();
+const observedLifetimes = new WeakSet<AbortSignal>();
+type ResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
 
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -278,7 +281,8 @@ function endTurnSessionKey(model: string, history: readonly CanonicalMessage[]):
 }
 
 function keepSession(
-  key: string,
+  owner: ResumeOwner,
+  continuation: string,
   sessionId: string,
   workspace: TurnWorkspace,
   model: string,
@@ -286,6 +290,23 @@ function keepSession(
   profileKey: string,
   live?: LiveAgy,
 ): void {
+  if (owner.signal.aborted) {
+    const released = live?.release() ?? Promise.resolve();
+    void released.then(() => workspace.remove()).catch(() => { /* retain on failed cleanup */ });
+    return;
+  }
+  if (!observedLifetimes.has(owner.signal)) {
+    const lifetime = owner.signal;
+    observedLifetimes.add(lifetime);
+    lifetime.addEventListener("abort", () => {
+      for (const [key, entry] of keptSessions) {
+        if (entry.lifetime !== lifetime) continue;
+        keptSessions.delete(key);
+        retireKept(entry);
+      }
+    }, { once: true });
+  }
+  const key = JSON.stringify([owner.key, continuation]);
   const existing = keptSessions.get(key);
   if (existing) {
     keptSessions.delete(key);
@@ -305,7 +326,7 @@ function keepSession(
     else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
   }, RESUME_TTL_MS);
   timer.unref?.();
-  const entry: KeptSession = { sessionId, workspace, model, systemKey, profileKey, timer };
+  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, timer };
   if (live) {
     const lives = [...keptSessions.values()].filter(other => other.live);
     for (let i = 0; i <= lives.length - MAX_LIVE; i++) void dropLive(lives[i]!);
@@ -352,6 +373,8 @@ export function takeKeptSession(
   parsed: OcxParsedRequest,
   model: string,
 ): (ResumeFrom & { workspace: TurnWorkspace; reaping?: Promise<void> }) | undefined {
+  const owner = parsed._acpResumeOwner;
+  if (!owner || owner.signal.aborted) return undefined;
   const messages = parsed.context.messages;
   const at = messages.findLastIndex(message => message.role === "assistant");
   const last = messages[at];
@@ -362,9 +385,10 @@ export function takeKeptSession(
     for (const part of last.content) {
       if (part.type !== "toolCall") continue;
       hasToolCall = true;
-      const kept = keptSessions.get(part.id);
+      const key = JSON.stringify([owner.key, part.id]);
+      const kept = keptSessions.get(key);
       if (!kept || kept.model !== model || kept.systemKey !== systemKey) continue;
-      keptSessions.delete(part.id);
+      keptSessions.delete(key);
       const calls = { ...last, content: last.content.filter(p => p.type === "toolCall") };
       const delta = { ...parsed, context: { ...parsed.context, messages: [calls, ...messages.slice(at + 1)] } };
       return { sessionId: kept.sessionId, profileKey: kept.profileKey, workspace: kept.workspace, delta, ...claimKept(kept) };
@@ -372,9 +396,11 @@ export function takeKeptSession(
   }
   if (!hasToolCall) {
     const endKey = endTurnSessionKey(model, canonicalMessages(messages.slice(0, at + 1)));
-    const kept = endKey ? keptSessions.get(endKey) : undefined;
+    if (!endKey) return undefined;
+    const key = JSON.stringify([owner.key, endKey]);
+    const kept = keptSessions.get(key);
     if (kept && kept.model === model && kept.systemKey === systemKey) {
-      keptSessions.delete(endKey!);
+      keptSessions.delete(key);
       const delta = { ...parsed, context: { ...parsed.context, messages: messages.slice(at + 1) } };
       return { sessionId: kept.sessionId, profileKey: kept.profileKey, workspace: kept.workspace, delta, ...claimKept(kept) };
     }
@@ -384,6 +410,7 @@ export function takeKeptSession(
 
 /** Test hook: register a kept session without a live turn. */
 export function keepSessionForTests(
+  owner: ResumeOwner,
   callId: string,
   sessionId: string,
   workspace: TurnWorkspace,
@@ -391,7 +418,7 @@ export function keepSessionForTests(
   systemKey = DEFAULT_SYSTEM_KEY,
   profileKey = DEFAULT_PROFILE_KEY,
 ): void {
-  keepSession(callId, sessionId, workspace, model, systemKey, profileKey);
+  keepSession(owner, callId, sessionId, workspace, model, systemKey, profileKey);
 }
 
 /** Test hook: drop all kept sessions and cancel their expiry timers. */
@@ -539,6 +566,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     resumeFrom?: ResumeFrom; toolsKey: string;
   }): Promise<void> {
     const { tools, workspace, parsed, incoming, emit, requested, thoughtWanted } = turn;
+    const owner = parsed._acpResumeOwner;
     let resumeFrom = turn.resumeFrom;
     let profile: ReturnType<typeof selectedLaunch>;
     try {
@@ -677,7 +705,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         ? pendingTool?.events[0]
         : undefined;
       const keepFor = first?.type === "tool_call_start" ? first.id : undefined;
-      const keepEndTurn = supportsResume && !keepFor && terminal?.type === "done" && !terminal.stopReason && promptReplied && !!sessionId && !aborted && !incoming.abortSignal?.aborted;
+      const keepEndTurn = owner && supportsResume && !keepFor && terminal?.type === "done" && !terminal.stopReason && promptReplied && !!sessionId && !aborted && !incoming.abortSignal?.aborted;
       let endTurnReapedOk = false;
       let endLive: LiveAgy | undefined;
       const reaped = (
@@ -707,7 +735,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           const endKey = !aborted && !incoming.abortSignal?.aborted
             ? endTurnSessionKey(requested, [...canonicalMessages(parsed.context.messages), { role: "assistant", text: emittedText }])
             : undefined;
-          if (endKey) keepSession(endKey, sessionId!, workspace, requested, systemKey, profileKey, endLive);
+          if (endKey) keepSession(owner, endKey, sessionId!, workspace, requested, systemKey, profileKey, endLive);
           else if (endLive) void endLive.release().then(() => workspace.remove().catch(() => { /* best-effort workspace removal */ }), () => { /* reaper retains workspace */ });
           else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
         }
@@ -865,14 +893,15 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         return;
       }
       // Only a process that answered the cancelled prompt is in a known state for the next one.
+      if (!owner || owner.signal.aborted) return cleanup(workspace, child);
       const lv = replied ? goLive(tail) : undefined;
-      if (lv) return keepSession(callId, sessionId!, workspace, requested, systemKey, profileKey, lv);
+      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv);
       try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => { /* best-effort workspace removal */ });
         throw error;
       }
-      keepSession(callId, sessionId!, workspace, requested, systemKey, profileKey);
+      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey);
     }
 
     function emitOutput(type: "text_delta" | "thinking_delta", text: string): void {

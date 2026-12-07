@@ -17,11 +17,53 @@ import { join } from "node:path";
 import { contextRelayActivated } from "../../src/codex/context-compat";
 import { saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
-import { buildResponsesWsData } from "../../src/server/ws-bridge";
+import { acpResumeConnectionForFrame, buildResponsesWsData } from "../../src/server/ws-bridge";
+import { acpResumeOwner } from "../../src/server/responses/replay-owner";
 import type { OcxConfig } from "../../src/types";
 import { OPENAI_PROVIDER_TIER_VERSION } from "../../src/types";
 import { DEFAULT_SUBAGENT_MODELS, SUBAGENT_MODELS_VERSION } from "../../src/config/subagent-models";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+test("ACP continuation authority requires a verified principal and the same thread-bound socket", () => {
+  const headers = new Headers({ "thread-id": "fixture-thread" });
+  const admission = { kind: "loopback", source: "loopback" } as const;
+  const first = buildResponsesWsData(headers, admission).acpResumeConnection;
+  const second = buildResponsesWsData(headers, admission).acpResumeConnection;
+  const config = remoteConfig();
+  const principal = (index: number) => resolveContextPrincipal(request({ "x-api-key": config.apiKeys![index]!.key }), config, admission);
+  const a = principal(0);
+  const b = principal(1);
+  const key = acpResumeOwner(a, "fixture-thread", first, config)?.key;
+  expect(key).toBeDefined();
+  expect(acpResumeOwner(a, "fixture-thread", first, config)?.key).toBe(key);
+  expect(acpResumeOwner(b, "fixture-thread", first, config)?.key).not.toBe(key);
+  expect(acpResumeOwner(a, "fixture-thread", second, config)?.key).not.toBe(key);
+  expect(acpResumeOwner(undefined, "fixture-thread", first, config)).toBeUndefined();
+  expect(acpResumeOwner(a, "different-thread", first, config)).toBeUndefined();
+  expect(acpResumeOwner(a, "fixture-thread", undefined, config)).toBeUndefined();
+  expect(acpResumeOwner(a, "fixture-thread", first, { apiKeys: [] })).toBeUndefined();
+  expect(buildResponsesWsData(new Headers(), admission).acpResumeConnection).toBeUndefined();
+});
+
+test("an explicit continuation or new history retires only its prior ACP socket generation", () => {
+  const headers = new Headers({ "thread-id": "fixture-thread" });
+  const admission = { kind: "loopback", source: "loopback" } as const;
+  const data = buildResponsesWsData(headers, admission);
+  const other = buildResponsesWsData(headers, admission);
+  for (const frame of [{ conversation: "fixture-conversation" }, { previous_response_id: "fixture-response" }, { stream_id: "fixture-stream" }]) {
+    const previous = acpResumeConnectionForFrame(data, {}, headers)!;
+    expect(acpResumeConnectionForFrame(data, frame, headers)).toBeUndefined();
+    expect(previous.lifetime.signal.aborted).toBe(true);
+    expect(acpResumeConnectionForFrame(data, {}, headers)?.id).not.toBe(previous.id);
+  }
+  const previous = data.acpResumeConnection!;
+  const fresh = acpResumeConnectionForFrame(data, {
+    client_metadata: { "x-codex-turn-metadata": JSON.stringify({ history_initialization: "New" }) },
+  }, headers);
+  expect(previous.lifetime.signal.aborted).toBe(true);
+  expect(fresh?.id).not.toBe(previous.id);
+  expect(other.acpResumeConnection?.lifetime.signal.aborted).toBe(false);
+});
 
 // The admission path already knew WHICH key matched and threw it away. These
 // tests pin two things at once: the id now survives, and no admission decision

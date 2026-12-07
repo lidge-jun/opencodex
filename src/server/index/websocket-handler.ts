@@ -26,6 +26,7 @@ import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
   buildWsTurnForwardHeaders,
+  acpResumeConnectionForFrame,
   selectForwardHeaders,
   sendJsonFrame,
   buildResponsesWsData,
@@ -362,6 +363,7 @@ export function createWebsocketHandler(
           // socket's activity book reads again later, for the array's identity and each result's type and ids only.
           const turnBody = { ...payload, stream: true };
           const linkSocket = ws.data.link !== undefined;
+          const acpResumeConnection = acpResumeConnectionForFrame(ws.data, frame, fwd);
           const req = new Request("http://localhost/v1/responses", {
             method: "POST",
             headers: fwd,
@@ -396,6 +398,7 @@ export function createWebsocketHandler(
               ...(replayPrincipal ? { replayPrincipal } : {}),
               ...(!replayPrincipal && ws.data.shadowFollowLocalScope ? { shadowFollowLocalScope: ws.data.shadowFollowLocalScope } : {}),
               ...(replayScope ? { replayScope } : {}),
+              acpResumeConnection,
               forceEmptyResponseId: true,
               inboundTransport: "websocket",
               nativeControl,
@@ -505,6 +508,7 @@ export function createWebsocketHandler(
         // Close the connection scope before cancelling the turn so a late completion
         // write is refused; then drop every entry this socket still owns.
         releaseConnectionReplayScope(ws.data.replayScope);
+        ws.data.acpResumeConnection?.lifetime.abort();
         ws.data.replayScope = undefined;
         ws.data.cancel?.(); // RC2: abort the upstream when the client disconnects
       },

@@ -7,6 +7,7 @@ import {
 } from "../codex/forward-transport-headers";
 import { isUntypedBareUpstreamError } from "./bare-upstream-error";
 import type { NativeResponseControl } from "./responses/native-response-control";
+import { codexTurnStartsNewHistory } from "../adapters/anthropic/per-message-effort";
 import type { ConnectionReplayScope } from "../responses/state/connection-scope";
 import type { HandleResponsesOptions } from "./responses/core-options";
 import type { ServerWebSocket } from "bun";
@@ -54,6 +55,7 @@ export interface WsData {
   admission?: DataPlaneAdmission;
   /** Local-only loopback replay identity; revalidated each turn without retaining its secret. */
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"];
+  acpResumeConnection?: HandleResponsesOptions["acpResumeConnection"];
   /** Original loopback shadow scope, when the handshake had no named caller. */
   shadowFollowLocalScope?: string;
   /**
@@ -170,17 +172,34 @@ export function buildResponsesWsData(
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"],
   replayScope?: ConnectionReplayScope,
 ): WsData {
+  const ownThread = headers.get("thread-id")?.trim();
   // Auth is handshake-time only on this path: the per-frame contexts have no
   // request headers left to re-resolve from, so the decision rides along here.
   return {
     headers,
     admission,
+    ...(ownThread ? { acpResumeConnection: newAcpResumeConnection(ownThread) } : {}),
     ...(replayPrincipal ? { replayPrincipal } : {}),
     ...(replayScope ? { replayScope } : {}),
     ...(client ? { client } : {}),
     ...(admissionLease ? { admissionLease } : {}),
     ...(sessionLaneId ? { sessionLaneId } : {}),
   };
+}
+
+function newAcpResumeConnection(thread: string) {
+  return { id: crypto.randomUUID(), thread, lifetime: new AbortController() };
+}
+
+export function acpResumeConnectionForFrame(data: WsData, frame: Record<string, unknown>, headers: Headers) {
+  const current = data.acpResumeConnection;
+  if (!current || current.lifetime.signal.aborted || data.link) return undefined;
+  const alternate = frame.conversation != null || frame.previous_response_id != null || Object.hasOwn(frame, "stream_id");
+  if (alternate || codexTurnStartsNewHistory(frame, headers, "websocket")) {
+    current.lifetime.abort();
+    data.acpResumeConnection = newAcpResumeConnection(current.thread);
+  }
+  return alternate ? undefined : data.acpResumeConnection;
 }
 
 export class WsSendDroppedError extends Error {
