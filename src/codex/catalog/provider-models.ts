@@ -274,9 +274,6 @@ async function fetchProviderModelsUncached(
     ...(prov.models ?? []),
     ...(prov.retainModels ?? []),
   ])];
-  const apiRegistryIds = captured.policy.trustedOpenAiApi.models;
-  // Registry membership limits the live rows below. An explicit models or retainModels id
-  // still has to reach the static catalog and the retained-row merge.
   const configured: CatalogModel[] = configuredIds.map(id => applyProviderConfigHints(
     name, prov, { id, provider: name }, contextCap, metadataModelIdCaseFold,
     captured.effectiveAlias, metadataConfigDir, false,
@@ -1009,6 +1006,9 @@ async function fetchProviderModelsUncached(
         `[opencodex] Provider model discovery for "${name}" skipped ${skippedInvalidRows} invalid of ${extracted.rawCount} rows (modelDiscovery.skipInvalidRows) [status=${res.status}, urlClass=${urlClass}].`,
       );
     }
+    // Registry membership limits live rows only (read here, so static and forward gathers never
+    // touch it); an explicit models or retainModels id still reaches the retained-row merge.
+    const apiRegistryIds = captured.policy.trustedOpenAiApi.models;
     const items = apiRegistryIds ? extracted.items.filter(item => isOpenAiResponsesCatalogModel(item.id)) : extracted.items;
     // Ollama Cloud enrichment: /v1/models carries no per-model context or capability metadata,
     // so a newly announced id would otherwise publish generic defaults. /api/show fills that
