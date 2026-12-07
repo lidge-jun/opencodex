@@ -1319,7 +1319,7 @@ for (const stream of [false, true]) test.each([
       expect(event).toBe("event: error");
       expect(rest).toHaveLength(0);
       expect(data).toStartWith("data: ");
-      expect(JSON.parse(data!.slice("data: ".length))).toEqual(expected);
+      expect(JSON.parse(data!.slice("data: ".length))).toEqual({ ...expected, retryable: false });
     } else {
       expect(response.headers.get("x-should-retry")).toBe("false");
       expect(response.headers.get("retry-after")).toBeNull();
