@@ -595,13 +595,44 @@ export function acpUpdateToEvents(update: Record<string, unknown>): AdapterEvent
   return [];
 }
 
+function nonNegativeToken(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 export function mapAcpUsage(raw: unknown): OcxUsage | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const u = raw as Record<string, unknown>;
-  const input = typeof u.inputTokens === "number" && u.inputTokens >= 0 ? u.inputTokens : 0;
-  const output = typeof u.outputTokens === "number" && u.outputTokens >= 0 ? u.outputTokens : 0;
-  if (input === 0 && output === 0) return undefined;
-  return { inputTokens: input, outputTokens: output };
+  const input = nonNegativeToken(u.inputTokens);
+  const output = nonNegativeToken(u.outputTokens);
+  const cachedRead = nonNegativeToken(u.cachedReadTokens);
+  const cachedWrite = nonNegativeToken(u.cachedWriteTokens);
+  const thought = nonNegativeToken(u.thoughtTokens);
+  const inputTokens = input ?? 0;
+  const outputTokens = output ?? 0;
+  const hasPositive = inputTokens > 0 || outputTokens > 0
+    || (cachedRead ?? 0) > 0 || (cachedWrite ?? 0) > 0 || (thought ?? 0) > 0;
+  if (!hasPositive || !Number.isSafeInteger(inputTokens + outputTokens)) return undefined;
+  return {
+    inputTokens,
+    outputTokens,
+    ...(cachedRead !== undefined ? { cachedInputTokens: cachedRead, cacheReadInputTokens: cachedRead } : {}),
+    ...(cachedWrite !== undefined ? { cacheCreationInputTokens: cachedWrite } : {}),
+    ...(thought !== undefined ? { reasoningOutputTokens: thought } : {}),
+  };
+}
+
+/** Extract mid-turn token or context-size accounting from an ACP `usage_update` notification. */
+export function mapAcpUsageUpdate(update: Record<string, unknown>, current?: OcxUsage): OcxUsage | undefined {
+  if (update.sessionUpdate !== "usage_update") return undefined;
+  const mapped = mapAcpUsage(update.usage);
+  const used = nonNegativeToken(update.used);
+  if (mapped) {
+    return used !== undefined && used > 0 ? { ...mapped, contextTotalTokens: used } : mapped;
+  }
+  if (used !== undefined && used > 0) {
+    return current ? { ...current, contextTotalTokens: used } : { inputTokens: used, outputTokens: 0, contextTotalTokens: used };
+  }
+  return undefined;
 }
 
 export type AcpFailureCode =

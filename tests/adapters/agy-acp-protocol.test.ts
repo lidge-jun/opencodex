@@ -282,6 +282,47 @@ describe("config options and the Gemini/Claude proof", () => {
   });
 });
 
+describe("ACP usage mapping", () => {
+  test("maps input, output, cached read/write, and thought tokens while rejecting non-integer or negative values", async () => {
+    const { mapAcpUsage, mapAcpUsageUpdate } = await import("../../src/adapters/agy-acp/acp");
+    expect(mapAcpUsage({
+      inputTokens: 12_000,
+      outputTokens: 450,
+      cachedReadTokens: 8_000,
+      cachedWriteTokens: 500,
+      thoughtTokens: 180,
+    })).toEqual({
+      inputTokens: 12_000,
+      outputTokens: 450,
+      cachedInputTokens: 8_000,
+      cacheReadInputTokens: 8_000,
+      cacheCreationInputTokens: 500,
+      reasoningOutputTokens: 180,
+    });
+    expect(mapAcpUsage({ inputTokens: -1, outputTokens: 0 })).toBeUndefined();
+    expect(mapAcpUsage({ inputTokens: 1.5, outputTokens: 0 })).toBeUndefined();
+    expect(mapAcpUsage({ inputTokens: 0, outputTokens: 0 })).toBeUndefined();
+
+    expect(mapAcpUsageUpdate({ sessionUpdate: "usage_update", used: 9_600, size: 1_000_000 })).toEqual({
+      inputTokens: 9_600,
+      outputTokens: 0,
+      contextTotalTokens: 9_600,
+    });
+    expect(mapAcpUsageUpdate({
+      sessionUpdate: "usage_update",
+      used: 9_600,
+      usage: { inputTokens: 9_500, outputTokens: 100, cachedReadTokens: 4_000 },
+    })).toEqual({
+      inputTokens: 9_500,
+      outputTokens: 100,
+      cachedInputTokens: 4_000,
+      cacheReadInputTokens: 4_000,
+      contextTotalTokens: 9_600,
+    });
+    expect(mapAcpUsageUpdate({ sessionUpdate: "usage_update", used: 0, size: 1_000_000 })).toBeUndefined();
+  });
+});
+
 describe("binary and version", () => {
   test("version parsing and comparison", () => {
     expect(parseAgyVersion("1.5.2\n")).toEqual([1, 5, 2]);
