@@ -246,7 +246,8 @@ if the caller sends none, OpenCodex does not invent one. Additional caller metad
 with `forwardClientHeaders`; provider `headers` win for this option, and credential or transport-owned
 names are refused. Canonical ChatGPT forward auth retains its separate fixed header allowlist.
 Only `originator`, `x-client-request-id`, `x-codex-app-version`, `user-agent`,
-`x-codex-window-id`, and `x-codex-installation-id` are supported by `forwardClientHeaders`;
+`x-codex-window-id`, `x-codex-installation-id`, `session-id`, `session_id`, and `thread-id` are
+supported by `forwardClientHeaders`;
 arbitrary names and wildcard prefixes are rejected on load/write and ignored at runtime.
 
 For a custom gateway that requires original Codex client metadata (for example, a sub2api
