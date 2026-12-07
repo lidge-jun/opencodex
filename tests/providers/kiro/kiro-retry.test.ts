@@ -5,7 +5,7 @@ import {
   noteKiroTransientThrottle,
   resetKiroThrottleStateForTests,
 } from "../../../src/adapters/kiro-retry";
-import { hasClientReplayVeto, isReplayRefusalResponse, REPLAY_REFUSAL_MESSAGE } from "../../../src/lib/upstream-retry";
+import { hasClientReplayVeto, isReplayRefusalResponse, REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable } from "../../../src/lib/upstream-retry";
 
 const realFetch = globalThis.fetch;
 
@@ -348,24 +348,30 @@ describe("kiro retry fetch", () => {
     } });
   });
 
-  test.each([
-    { code: "upstream_response_refused", padding: "" },
-    { code: "upstream_reset_replay_refused", padding: "x".repeat(17_000) },
+  for (const retryable of [false, true]) test.each([
+    { code: "upstream_response_refused", padding: "", veto: "header" },
+    { code: "upstream_reset_replay_refused", padding: "x".repeat(17_000), veto: "header" },
+    { code: "upstream_reset_replay_refused", padding: "", veto: "body" },
+    { code: "upstream_reset_replay_refused", padding: "", veto: "none" },
   ])(
-    "a Kiro 503 with both a header veto and $code projects the exact refusal code",
-    async ({ code, padding }) => {
-      const payload = { padding, error: { code, message: "fixture diagnostic" } };
-      const upstream = Response.json(payload, {
-        status: 503, headers: { "x-should-retry": "false", "retry-after": "7" },
-      });
-      const mock = mockFetch([upstream, new Response("duplicate")]);
-      const displayed = await fetchKiroWithRetry(request);
-      expect(mock.urls).toEqual([request.url]);
-      expect(displayed.status).toBe(429);
-      expect(displayed.headers.get("x-should-retry")).toBe("false");
-      expect(displayed.headers.get("retry-after")).toBeNull();
-      expect(isReplayRefusalResponse(displayed)).toBe(false);
-      expect(await displayed.json()).toEqual({ error: { type: "upstream_error", code, message: REPLAY_REFUSAL_MESSAGE } });
+    `Kiro 503 $code honors $veto veto (retryable=${retryable})`,
+    async ({ code, padding, veto }) => {
+      setReplayRefusalRetryable(retryable);
+      try {
+        const payload = { padding, error: { code, message: "fixture diagnostic", ...(veto === "body" ? { retryable: false } : {}) } };
+        const upstream = Response.json(payload, {
+          status: 503, headers: { "retry-after": "7", ...(veto === "header" ? { "x-should-retry": "false" } : {}) },
+        });
+        const mock = mockFetch([upstream, new Response("duplicate")]);
+        const displayed = await fetchKiroWithRetry(request);
+        const allowRetry = retryable && code === "upstream_reset_replay_refused" && veto === "none";
+        expect(mock.urls).toEqual([request.url]);
+        expect(displayed.status).toBe(allowRetry ? 502 : 429);
+        expect(displayed.headers.get("x-should-retry")).toBe(String(allowRetry));
+        expect(displayed.headers.get("retry-after")).toBeNull();
+        expect(isReplayRefusalResponse(displayed)).toBe(false);
+        expect(await displayed.json()).toEqual({ error: { type: "upstream_error", code, message: REPLAY_REFUSAL_MESSAGE } });
+      } finally { setReplayRefusalRetryable(false); }
     },
   );
 

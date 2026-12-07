@@ -22,9 +22,10 @@ import {
   TRANSIENT_RETRY_MAX_ATTEMPTS,
   isConnectionResetError,
   hasClientReplayVeto,
+  hasExplicitClientReplayVeto,
   hasUpstreamReplayRefusal,
   observedReplayRefusalCode,
-  replayRefusalBodyCode,
+  replayRefusalBodyVerdict,
   projectReplayRefusal,
   carryReplayRefusal,
   carryReplayRefusalToClient,
@@ -133,11 +134,13 @@ export async function fetchGoogleWithRetry(
           throw abortError(ctx.abortSignal);
         }
         if (ctx.returnRawErrors) return res;
-        const code = observedReplayRefusalCode(res) ?? (hasClientReplayVeto(res) ? undefined
-          : replayRefusalBodyCode(await readDisplaySafeErrorPayloadText(res.clone(), ctx.abortSignal)));
+        const observed = observedReplayRefusalCode(res);
+        const body = observed || hasClientReplayVeto(res) ? undefined
+          : replayRefusalBodyVerdict(await readDisplaySafeErrorPayloadText(res.clone(), ctx.abortSignal));
+        const code = observed ?? body?.refusalCode;
         if (code) {
           cancelResponseBodyBestEffort(res);
-          return carryReplayRefusal(res, projectReplayRefusal(code));
+          return carryReplayRefusal(res, projectReplayRefusal(code, hasExplicitClientReplayVeto(res) || body?.explicitVeto));
         }
         return normalizeFinalGoogleError(label, res, activeRequest, ctx.abortSignal)
           .then(client => carryReplayRefusalToClient(res, client));

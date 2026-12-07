@@ -7,7 +7,7 @@ import { isRewrittenUpstreamError, markRewrittenUpstreamError } from "../../adap
 import { carryProxyError, isProxyError } from "../../lib/client-error-body";
 import { checkOutboundBodySize } from "./outbound-body-guard";
 import { releaseTranslatedEvent, type TranslatorBudget } from "../../lib/translator-budget";
-import { carryReplayRefusal, hasUpstreamReplayRefusal, isAutomaticReplayBlocked, projectReplayRefusal, replayRefusalBodyCode, SendBudgetExhaustedError } from "../../lib/upstream-retry";
+import { carryReplayRefusal, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, isAutomaticReplayBlocked, projectReplayRefusal, replayRefusalBodyVerdict, SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import { COMPACT_PROMPT, SUMMARY_PREFIX } from "../../responses/compaction";
 import { sameProviderContinuationOwner } from "../../responses/provider-continuation";
 import { deferPhysicalSendReporter } from "./deferred-send-reporter";
@@ -24,6 +24,12 @@ type RecoveryBudget = Pick<ResponsesSendBudget, "remainingTransientSendBudget" |
 type ImageRecoveryTransport = Pick<ResponsesTransport, "pinAnthropicImageRecovery" | "noteRoutedAttemptSend">;
 type RecoveredExchange = { response: Response; request?: AdapterRequest };
 const SUMMARY_MAX_TOKENS = 1024;
+
+function bodyRefusalResponse(response: Response, text: string): Response | undefined {
+  const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(text);
+  return refusalCode && carryReplayRefusal(response, projectReplayRefusal(refusalCode,
+    explicitVeto || hasExplicitClientReplayVeto(response)));
+}
 
 function wireOutputLimit({ body }: AdapterRequest): number | undefined {
   const { max_tokens } = JSON.parse(body) as { max_tokens: number };
@@ -105,8 +111,8 @@ export function createAnthropicImageRecovery(
     if (remaining() < 2) return { response };
     const { response: retained, text } = await retainAdapterFailureResponse(response, signal);
     signal.throwIfAborted();
-    const originalRefusalCode = replayRefusalBodyCode(text);
-    if (originalRefusalCode) return { response: carryReplayRefusal(retained, projectReplayRefusal(originalRefusalCode)) };
+    const originalRefusal = bodyRefusalResponse(retained, text);
+    if (originalRefusal) return { response: originalRefusal };
     // Require a provider size refusal and an actual image-bearing, compactable history.
     if (recoveryAttempted.has(translatorBudget)
       || !/request_too_large|payload_too_large|(?:request|payload|image|body)[^\n]{0,60}too large/i.test(text)) {
@@ -170,14 +176,13 @@ export function createAnthropicImageRecovery(
       if (!summaryResponse.ok) {
         if (await hasUpstreamReplayRefusal(summaryResponse, signal)) return { response: summaryResponse };
         const summaryText = await readDisplaySafeErrorText(summaryResponse, signal, "");
-        const refusalCode = replayRefusalBodyCode(summaryText);
-        if (refusalCode) return { response: carryReplayRefusal(summaryResponse, projectReplayRefusal(refusalCode)) };
+        const refusal = bodyRefusalResponse(summaryResponse, summaryText);
+        if (refusal) return { response: refusal };
         return { response: retained };
       }
       const payload = await readBoundedResponseBody(summaryResponse, { signal });
       if (!payload.displaySafe) return { response: retained };
-      const refusalCode = replayRefusalBodyCode(payload.text);
-      if (refusalCode) terminalSummary = carryReplayRefusal(summaryResponse, projectReplayRefusal(refusalCode));
+      terminalSummary = bodyRefusalResponse(summaryResponse, payload.text);
       const { content } = JSON.parse(payload.text) as { content?: Array<{ type?: unknown }> };
       const textOnly = Array.isArray(content)
         && content.every(block => ["text", "thinking", "redacted_thinking"].includes(String(block?.type)));

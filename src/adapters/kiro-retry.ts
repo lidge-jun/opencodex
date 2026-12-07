@@ -15,6 +15,7 @@ import {
   carryReplayRefusalToClient,
   fetchWithAttemptDeadline,
   hasNoRetryDirective,
+  hasExplicitClientReplayVeto,
   hasUpstreamReplayRefusal,
   isAutomaticReplayBlocked,
   isConnectionResetError,
@@ -285,7 +286,7 @@ export async function normalizeFinalKiroHttpError(res: Response, signal?: AbortS
   let refusalCode = observedReplayRefusalCode(res);
   if (refusalCode !== undefined) {
     cancelResponseBodyBestEffort(res);
-    return carryReplayRefusal(res, projectReplayRefusal(refusalCode));
+    return carryReplayRefusal(res, projectReplayRefusal(refusalCode, hasExplicitClientReplayVeto(res)));
   }
   const normalized = await normalizeUpstreamHttpErrorResponse(res, {
     signal,
@@ -298,7 +299,7 @@ export async function normalizeFinalKiroHttpError(res: Response, signal?: AbortS
   });
   if (refusalCode !== undefined) {
     cancelResponseBodyBestEffort(normalized);
-    return carryReplayRefusal(res, projectReplayRefusal(refusalCode));
+    return carryReplayRefusal(res, projectReplayRefusal(refusalCode, hasExplicitClientReplayVeto(res)));
   }
   return carryReplayRefusalToClient(res, normalized);
 }

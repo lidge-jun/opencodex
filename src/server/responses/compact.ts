@@ -120,12 +120,13 @@ import {
   isNonReplayableResponse,
   isAutomaticReplayBlocked,
   hasUpstreamReplayRefusal,
+  hasExplicitClientReplayVeto,
   observedReplayRefusalCode,
   isReplayRefusalResponse,
   carryReplayRefusal,
   carryReplayRefusalToClient,
   projectReplayRefusal,
-  replayRefusalBodyCode,
+  replayRefusalBodyVerdict,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
   retainPacedRetryResponse,
   SendBudgetExhaustedError, errorDestinationLabel,
@@ -1581,7 +1582,9 @@ export async function handleResponsesCompact(
     // account's quota. Pool accounting keeps reading it as the transport failure it is,
     // which is also what it recorded before the status was corrected for the client.
     const replayRefused = isReplayRefusalResponse(upstream);
-    const refusalCode = observedReplayRefusalCode(upstream) ?? replayRefusalBodyCode(bufferedErrorText);
+    const observedRefusal = observedReplayRefusalCode(upstream);
+    const bodyRefusal = observedRefusal || !bufferedErrorText ? undefined : replayRefusalBodyVerdict(bufferedErrorText);
+    const refusalCode = observedRefusal ?? bodyRefusal?.refusalCode;
     const explicitQuotaStatus = !replayRefused
       && (buffered.status === 429 || buffered.status === 402);
     const bodyInferredQuota = !replayRefused
@@ -1655,7 +1658,8 @@ export async function handleResponsesCompact(
     // A native compact 404 falls back to a regular Responses compaction turn.
     if (buffered.status !== 499 && (refusalCode || replayRefused)) {
       void buffered.body?.cancel().catch(() => undefined);
-      return carryReplayRefusal(upstream, projectReplayRefusal(refusalCode ?? UPSTREAM_RESET_REPLAY_REFUSED_CODE));
+      return carryReplayRefusal(upstream, projectReplayRefusal(refusalCode ?? UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+        hasExplicitClientReplayVeto(upstream) || bodyRefusal?.explicitVeto));
     }
     if (buffered.status !== 404 || isAutomaticReplayBlocked(upstream) || configuredSendBudgetExhausted()) {
       return carryReplayRefusalToClient(upstream, buffered);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { REPLAY_REFUSAL_MESSAGE } from '../../src/lib/upstream-retry';
+import { REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from '../../src/lib/upstream-retry';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
 import { providerFetch } from '../../src/server/responses/fetch-helpers';
@@ -213,6 +213,27 @@ test('an oversized retained full create recovers over HTTP with its original com
   expect(sends).toBe(1); expect(Socket.all[0]!.frames).toHaveLength(2);
   expect(Socket.all[0]!.readyState).toBe(3);
 });
+
+for (const retryable of [false, true]) test.each(['none', 'body', 'header', 'metadata header'])(
+  `WS cache-miss reset refusal honors %s veto (retryable=${retryable})`, async veto => {
+    setReplayRefusalRetryable(retryable);
+    try {
+      await seed();
+      respond = socket => {
+        if (veto === 'metadata header') socket.emit({ type: 'codex.response.metadata', headers: { 'x-should-retry': false } });
+        socket.emit({ ...missing, status: 400, code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+          ...(veto === 'body' ? { retryable: false } : {}),
+          ...(veto === 'header' ? { headers: { 'X-Should-Retry': 'false' } } : {}) });
+      };
+      let sends = 0;
+      const response = await run(follow, 'principal:alice', {}, () => sends++);
+      const allowRetry = retryable && veto === 'none';
+      expect({ sends, status: response.status, retry: response.headers.get('x-should-retry') })
+        .toEqual({ sends: 1, status: allowRetry ? 502 : 429, retry: String(allowRetry) });
+      expect((await response.json()).error.code).toBe(UPSTREAM_RESET_REPLAY_REFUSED_CODE);
+    } finally { setReplayRefusalRetryable(false); }
+  },
+);
 
 test.each([{ error: { ...missing.error, cause: { code: 'upstream_response_refused' } } },
   { error: { ...missing.error, cause: { retryable: false } } },

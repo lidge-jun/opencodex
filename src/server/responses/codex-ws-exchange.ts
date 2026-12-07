@@ -123,17 +123,18 @@ function wrappedRejectionResponse(payload: Record<string, unknown>, prelude: Hea
   }), { status, headers });
 }
 
+function declaredReplayVeto(headers: unknown): boolean {
+  return record(headers) && Object.entries(headers).some(([name, value]) =>
+    name.toLowerCase() === REPLAY_REFUSAL_NO_RETRY_HEADER
+    && (value === false || value === REPLAY_REFUSAL_NO_RETRY_VALUE));
+}
+
 /** Inspect the original cache-miss envelope before dropping fields in HTTP projection. */
-function cacheMissReplayRefusal(payload: Record<string, unknown>, prelude: Headers) {
+function cacheMissReplayRefusal(payload: Record<string, unknown>, preludeVeto: boolean) {
   const { refusalCode, explicitVeto } = replayRefusalVerdict(payload);
-  if (refusalCode !== undefined) return refusalCode;
-  const headers = record(payload.headers) ? payload.headers : {};
-  if (explicitVeto
-    || prelude.get(REPLAY_REFUSAL_NO_RETRY_HEADER) === REPLAY_REFUSAL_NO_RETRY_VALUE
-    || Object.entries(headers).some(([name, value]) =>
-      name.toLowerCase() === REPLAY_REFUSAL_NO_RETRY_HEADER
-      && (value === false || value === REPLAY_REFUSAL_NO_RETRY_VALUE))) return UPSTREAM_RESPONSE_REFUSED_CODE;
-  return undefined;
+  const veto = explicitVeto || preludeVeto || declaredReplayVeto(payload.headers);
+  const code = refusalCode ?? (veto ? UPSTREAM_RESPONSE_REFUSED_CODE : undefined);
+  return code && { code, explicitVeto: veto };
 }
 
 /** The client-facing error of a pre-output refusal projection, from the refusal's own error object. */
@@ -190,6 +191,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
     const encoder = new TextEncoder();
     const metadata = url === CODEX_RESPONSES_HTTP_URL ? new CodexWsMetadata(onQuota, metadataContext) : null;
+    let preludeReplayVeto = false;
     const correlation = session.retainable ? new CodexWsCorrelation(session.reused, id => session.hasCompleted(id)) : null;
     let detachOwner = () => {};
     let detachSteering = () => {};
@@ -727,6 +729,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         try {
           const sanitized = metadata.consume(normalized.payload, rawEncodedText.byteLength);
           if (sanitized !== null) {
+            // Retry policy is per exchange and is not part of public response metadata.
+            if (type === "codex.response.metadata") preludeReplayVeto ||= declaredReplayVeto(normalized.payload.headers);
             relayText = sanitized;
             controlFrame = true;
             controlFrames += 1;
@@ -769,13 +773,13 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           && ((!Object.hasOwn(normalized.payload, "status") && !Object.hasOwn(normalized.payload, "status_code"))
             || (cacheMissStatus !== undefined && cacheMissStatus >= 400 && cacheMissStatus < 500));
         if (cacheMiss) {
-          const refusal = cacheMissReplayRefusal(normalized.payload, metadata?.snapshot() ?? new Headers());
+          const refusal = cacheMissReplayRefusal(normalized.payload, preludeReplayVeto);
           if (refusal) {
             terminal = true;
             cleanup();
             controller.close();
             session.dispose();
-            const projection = projectReplayRefusal(refusal);
+            const projection = projectReplayRefusal(refusal.code, refusal.explicitVeto);
             const declared = normalized.payload.headers;
             const rejection = cacheMissStatus === 429
               ? new Response(projection.body, { status: 429, headers: rejectionHeaders(

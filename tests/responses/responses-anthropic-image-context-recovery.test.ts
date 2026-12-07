@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { registerUpstreamRewriter } from "../../src/plugins/upstream-hooks";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { markResponseNonReplayable, REPLAY_REFUSAL_MESSAGE, UPSTREAM_RESPONSE_REFUSED_CODE } from "../../src/lib/upstream-retry";
+import { markResponseNonReplayable, REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable, UPSTREAM_RESET_REPLAY_REFUSED_CODE, UPSTREAM_RESPONSE_REFUSED_CODE } from "../../src/lib/upstream-retry";
 import { sharedSpendLedger } from "../../src/lib/spend-reservation-ledger";
 import { createAnthropicImageRecovery, recoverAdapterImageContext } from "../../src/server/responses/image-context-recovery";
 import { routeModel } from "../../src/router";
@@ -497,6 +497,23 @@ for (const lane of ["direct", "search", "media"] as const) {
     expect(result.response.headers.get("x-should-retry")).toBe("false");
   });
 }
+
+for (const retryable of [false, true]) test.each(["none", "body", "header"])(
+  `image summary reset refusal honors %s veto (retryable=${retryable})`, async veto => {
+    setReplayRefusalRetryable(retryable);
+    try {
+      const result = await fixture({ enabled: true, handle: (_wire, index) => index === 1 ? image413()
+        : Response.json({ error: { code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+          ...(veto === "body" ? { retryable: false } : {}) } }, {
+          headers: veto === "header" ? { "x-should-retry": "false" } : {},
+        }) });
+      const allowRetry = retryable && veto === "none";
+      expect({ sends: result.sent.length, status: result.response.status, retry: result.response.headers.get("x-should-retry") })
+        .toEqual({ sends: 2, status: allowRetry ? 502 : 429, retry: String(allowRetry) });
+      expect(result.text).toContain(UPSTREAM_RESET_REPLAY_REFUSED_CODE);
+    } finally { setReplayRefusalRetryable(false); }
+  },
+);
 
 test("replay integration: body-coded summary refusal still settles observed usage", async () => {
   const result = await fixture({ enabled: true, maxOutputTokens: 256, spendCeiling: 100_000,
