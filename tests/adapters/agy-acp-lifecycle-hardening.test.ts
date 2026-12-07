@@ -63,3 +63,14 @@ test("caller abort bounds the cancellation wait when the child never replies", a
   expect(reapedAt - abortedAt).toBeGreaterThanOrEqual(1400);
   expect(reapedAt - abortedAt).toBeLessThan(2200);
 });
+
+test("shutdown fallback kills only tracked process groups and forgets reaped children", async () => {
+  const { createAgyProcessRegistry } = await import("../../src/adapters/agy-acp/shutdown");
+  const killed: number[] = [];
+  const registry = createAgyProcessRegistry(pid => killed.push(pid));
+  const first = registry.track(101);
+  registry.track(202);
+  first();
+  registry.killAll();
+  expect(killed).toEqual([202]);
+});

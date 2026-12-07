@@ -15,6 +15,7 @@
  * Errors carry fixed text only: the child's stderr is drained and discarded, and child-authored error
  * messages, permission titles and frames never reach a client or a log.
  */
+import { trackAgyProcess } from "./shutdown";
 import { createHarnessFailureScanner } from "./stderr";
 import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
@@ -393,10 +394,19 @@ export function clearKeptSessionsForTests(): void {
 }
 
 export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDeps = {}): ProviderAdapter {
-  const spawnChild = deps.spawn ?? defaultAgyAcpSpawn;
+  const untrack = new WeakMap<AgyAcpChild, () => void>();
+  const spawnChild: AgyAcpSpawn = (binary, args, options) => {
+    const child = (deps.spawn ?? defaultAgyAcpSpawn)(binary, args, options);
+    if (!deps.spawn && child.pid !== undefined) untrack.set(child, trackAgyProcess(child.pid));
+    return child;
+  };
   const resolveBinary = deps.resolveBinary ?? (() => resolveAgyBinary());
   const makeWorkspace = deps.createWorkspace ?? (() => createTurnWorkspace(getConfigDir()));
-  const reap = deps.reap ?? (child => reapProcessTree(child, { graceMs: KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS }));
+  const reap = async (child: AgyAcpChild, immediate = false): Promise<void> => {
+    await (deps.reap ? deps.reap(child) : reapProcessTree(child, { graceMs: immediate ? 0 : KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS }));
+    untrack.get(child)?.();
+    untrack.delete(child);
+  };
   async function cleanup(workspace: TurnWorkspace, child?: AgyAcpChild): Promise<void> {
     if (child) await reap(child);
     await workspace.remove();
@@ -664,7 +674,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const reaped = (
         keepFor ? keepAfterCancel(keepFor, terminal!)
           : keepEndTurn ? keepAfterEndTurn().then(lv => { endLive = lv; endTurnReapedOk = true; })
-          : aborted && !deps.reap && !spawnFailed ? reapProcessTree(child, { graceMs: 0, reapTimeoutMs: REAP_TIMEOUT_MS }).then(() => workspace.remove())
+          : aborted && !spawnFailed ? reap(child, true).then(() => workspace.remove())
           : cleanup(workspace, spawnFailed ? undefined : child)
       ).catch(error => {
         // The reaper warns and retains the workspace. Keep an existing dispatch refusal.
