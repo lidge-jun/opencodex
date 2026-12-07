@@ -11,6 +11,7 @@ import { PassThrough } from "node:stream";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-budget";
 import { createAgyAcpAdapter, AGY_ACP_ARGS, type AgyAcpDeps } from "../../src/adapters/agy-acp/adapter";
 import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
+import { CODEBUDDY_TOOL_LIMITS } from "../../src/adapters/codebuddy/tool-bridge";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
   MAX_ACP_IMAGE_ENCODED_BYTES,
@@ -1461,6 +1462,21 @@ describe("host tools and multimodal replay", () => {
         { type: "tool_call_delta", arguments: JSON.stringify({ path: "a.ts", edits: [{ old: "x", new: "y" }] }) },
         { type: "tool_call_end" },
       ]);
+    } finally {
+      await removeTreeWithRetry(root);
+    }
+  });
+
+  test("rejects a boundary schema that exceeds maxSchemaBytes after filling missing array items without writing a catalog", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-limit-"));
+    try {
+      const schema = { type: "object", properties: { list: { type: "array" } }, description: "" };
+      schema.description = "a".repeat(CODEBUDDY_TOOL_LIMITS.maxSchemaBytes - Buffer.byteLength(JSON.stringify(schema), "utf8"));
+      expect(Buffer.byteLength(JSON.stringify(schema), "utf8")).toBe(CODEBUDDY_TOOL_LIMITS.maxSchemaBytes);
+      const request = parsed();
+      request.context.tools = [{ name: "boundary_tool", description: "Boundary tool", parameters: schema }];
+      await expect(stageClientTools(request, root)).rejects.toThrow("tool input schema is too large");
+      expect(existsSync(join(root, "client-tools.json"))).toBe(false);
     } finally {
       await removeTreeWithRetry(root);
     }

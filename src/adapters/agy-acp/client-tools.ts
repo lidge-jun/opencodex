@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../lib/translator-budget";
+import { parseToolCatalog } from "../codebuddy/mcp-server";
 import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_TOOL_PREFIX, CODEBUDDY_MCP_SERVER_NAME } from "../codebuddy/tool-bridge";
 import { codeBuddyMcpInvocation } from "../coding-agent/turn";
 
@@ -33,7 +34,10 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
   if (names.size) {
     const catalog = join(tmp, "client-tools.json");
     const tools = bridge.tools.map(tool => ({ ...tool, inputSchema: fillMissingArrayItems(tool.inputSchema) }));
-    await writeFile(catalog, JSON.stringify(tools), { mode: 0o600, flag: "wx" });
+    const text = JSON.stringify(tools);
+    // Filling missing `items` can grow a schema past the capture helper's limits.
+    parseToolCatalog(text);
+    await writeFile(catalog, text, { mode: 0o600, flag: "wx" });
     const helper = fileURLToPath(new URL("../codebuddy/mcp-server.ts", import.meta.url));
     servers.push({ name: CODEBUDDY_MCP_SERVER_NAME, command: process.execPath, args: codeBuddyMcpInvocation(helper, catalog), env: [] });
   }
