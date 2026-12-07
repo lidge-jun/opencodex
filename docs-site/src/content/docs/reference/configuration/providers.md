@@ -5,8 +5,7 @@ description: Provider entries, authentication, endpoints, model catalogs, quotas
 
 <!-- Created: 2026-10-16; Updated: 2026-10-18; Version: 1.1 (Vertex endpoint note) -->
 
-A provider tells opencodex where a model lives, which wire adapter it speaks, and how requests are
-authenticated.
+A provider defines the model endpoint, wire adapter and authentication method.
 
 ## DeepSeek: tokens versus image bytes
 
@@ -400,6 +399,7 @@ Providers can expose a built-in shorthand, such as `agy` for `google-antigravity
 | `modelVercelGatewayRouting?` | `Record<string, VercelGatewayRouting>` | Exact model-id overrides that replace the provider-wide Vercel AI Gateway preference. |
 | `authMode?` | `"key" \| "forward" \| "oauth" \| "local"` | Authentication mode (default `key`). OAuth/subscription credentials are stored outside `config.json`; `local` is limited to providers whose registry entry permits it. |
 | `codexAccountMode?` | `"pool" \| "direct"` | Canonical `openai` only; defaults to Pool. Direct bypasses pool state. |
+| `codexDaybreakModel?` | `string` | Set this only on the built-in Codex login provider (`providers.openai.codexDaybreakModel`). On another provider, writes are rejected and a hand-edited value is ignored with a warning. Concrete model for the Daybreak Blue selector on Codex login. Omit to choose the newest model that the selected account confirms for Blue. An unavailable pin stops the request before generation. The proxy requests `access_programs.cyber=daybreak_blue`. Check the reported program separately from the model name. A malformed pin in a hand-edited file is ignored with a configuration warning. New invalid writes are rejected. |
 | `refreshPolicy?` | `"proactive" \| "lazy-only" \| "disabled"` | Override this OAuth provider's Token Guardian policy. |
 | `reasoningEfforts?` | `string[]` | Provider-wide Codex reasoning labels to advertise and send. For `google`-adapter providers, a configured ladder also asserts `thinkingLevel` capability: direct and Vertex non-image requests send the selected effort as `generationConfig.thinkingConfig.thinkingLevel`, while Cloud Code Assist uses its envelope-specific path. |
 | `modelReasoningEfforts?` | `Record<string, string[]>` | Per-model labels. An empty list hides effort control. As with `reasoningEfforts`, each configured `google`-adapter ladder asserts `thinkingLevel` capability; direct and Vertex non-image requests use the flat Gemini path, while Cloud Code Assist sends it under its request envelope. An adapter that ships its own per-model table (currently `command-code`) lets that table win at the wire for models it knows, so set `modelReasoningEffortsAuthoritative` as well to widen such a row. |

@@ -231,6 +231,18 @@ describe("entitlement freshness admission", () => {
     expect(snapshots).not.toContain(MAIN_CODEX_ACCOUNT_ID);
   });
 
+  test("scoped roster refresh skips main and paused accounts before scheduling any credential reads", async () => {
+    const reads: string[] = [];
+    const accounts = ["active", "paused"].map(id => ({ id, email: `${id}@example.test`, isMain: false }));
+    await ensureCodexEntitlementFreshness({ codexAccounts: accounts }, {
+      clientVersion: "0.146.0", waitMs: 1_000,
+      excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID, "paused"]),
+      credentialSnapshot: async id => { reads.push(id); return null; },
+      nativeMainCredentialAdmission: async () => { throw new Error("unexpected main admission"); },
+    });
+    expect(reads).toEqual(["active"]);
+  });
+
   test("an admitted freshness refresh snapshots main inside the claim", async () => {
     const events: string[] = [];
 

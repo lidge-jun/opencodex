@@ -47,17 +47,20 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   change catalog, selected, requested, or wire model identity.
 - `openai-apikey` exposes namespaced API rows. Its trusted catalog contains `gpt-5.5`, `gpt-5.6`,
   Sol/Terra/Luna, and the three corresponding Pro variants. No generic `gpt-5.6-pro` alias exists.
-- The selector-qualified account-native `*/gpt-daybreak-blue-latest` and API-key
-  `daybreak-blue-latest` are distinct wire surfaces. An observed native row follows the pinned Sol
-  capability metadata, but routing strips only the account selector and keeps
-  `gpt-daybreak-blue-latest` byte-for-byte; it never expands the bare list or substitutes Sol.
+- The Daybreak selector on Codex login and the API-key Daybreak alias use separate credential routes.
+  On Codex login the confirmed account roster must grant the selector and list the concrete model
+  with `daybreak_blue`. The optional `providers.openai.codexDaybreakModel` pins that exact model.
+  Otherwise use the newest eligible numeric GPT version. Sol wins a same-version tie over Astra,
+  Terra and Luna. The API key must allow both selector and concrete model. Before each physical
+  send, including retries, current credential and roster evidence must still authorize the prepared Blue model.
+  Native-main roster reads are bearer-specific; a late result for a replaced token cannot publish over the current roster.
 - Account-gated native rows use each account's authenticated Codex `/models` roster as the
   availability authority. Pool selection excludes accounts whose confirmed roster omits the model;
   selector rows are generated only for the mapped entitled account. The bare row uses any eligible
   account in Pool mode but only main-account evidence in Direct mode; a Direct turn independently
   checks the forwarded caller credential, or stored main when an admission bearer is substituted.
-  Discovery failures fail closed. If an
-  entitled account still receives the exact pre-stream unsupported-model 400, opencodex invalidates
+  Pool refusals cover only checked rosters; inconclusive omissions fail closed without establishing denial.
+  If an entitled account receives the exact pre-stream unsupported-model 400, opencodex invalidates
   that account's roster and permits at most seven additional same-account sends, re-confirming the
   exact rejection and fresh grant before each later send; otherwise ordinary eligible-account
   failover applies.
@@ -96,8 +99,8 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   consumer treats it exactly like a roster denial, so the restore-on-empty and pin-exempt rules
   above continue to hold and no request is refused before dispatch.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
-  `route.modelId`, because `applyCodexAccountGatedWireNormalization` rewrites Daybreak to
-  `gpt-5.6-sol` before dispatch; comparing against the route model alone never matched for the
+  `route.modelId`, because `prepareCodexDaybreakWire` resolves Daybreak to
+  the selected credential's concrete wire model before dispatch; comparing against the route model alone never matched for the
   one wire-normalized account-gated model, which disabled both its alternate-account retry and its
   same-account ladder.
   `getEligiblePoolAccounts` is not the only door, so `preferModelEntitledAccount` applies the same
@@ -111,12 +114,9 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   authority for pause, plan exclusion, quota cooldown and avoidance, soft avoidance, refresh cooling
   and usability, and `codexAccountBlockReason` still reports which of those guards fired.
 
-- `gpt-daybreak-blue-latest` remains the catalog and entitlement identity, but the canonical
-  ChatGPT wire uses `gpt-5.6-sol`, the serving id reported by successful Daybreak responses.
-  Daybreak compaction uses the existing synthetic `/responses` compaction path instead of the
-  native `/responses/compact` endpoint, whose model support is selector-specific. The internal
-  turn stays streaming as required by the canonical ChatGPT backend, and OCX returns the opaque
-  encrypted compaction item without attempting to decrypt or re-encode it.
+- For `gpt-daybreak-blue-latest`, send the chosen model with `access_programs.cyber=daybreak_blue`.
+  Log the wire model, upstream-reported model and observed program separately.
+  Use streaming synthetic `/responses` compaction and return the opaque encrypted item intact.
   The optional `prompt_cache_retention` hint is removed on this route because Daybreak's
   authenticated catalog does not advertise it and upstream rejects it before execution.
 

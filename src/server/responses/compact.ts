@@ -227,7 +227,7 @@ import { rebindPoolCreditPolicy } from "../../codex/pool-credit-policy";
 import { clientCancelledResponse } from "./core-errors";
 
 import {
-  codexAccountGatedCanonicalWireModel,
+  isCodexDaybreakAlias,
   decodeRequestErrorResponse,
   handleResponses,
   preAuthUpstreamHostCircuitKey,
@@ -765,13 +765,7 @@ export async function handleResponsesCompact(
     return formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
   }
   const selectedModelId = route.modelId;
-  // Derive from the RESOLVED route model, not the caller's raw string. An account-qualified
-  // selector like `side/gpt-daybreak-blue-latest` does not match the gated map — `slugsEquivalent`
-  // reads the account namespace as a routed provider prefix — so keying on `raw.model` sent
-  // exactly the selector form back down the native compact endpoint this guard exists to avoid.
-  // `route.modelId` is the same value `applyCodexAccountGatedWireNormalization` uses in core.ts.
-  const accountGatedCompactWireModel = isCanonicalOpenAiForwardProvider(route.provider)
-    ? codexAccountGatedCanonicalWireModel(selectedModelId) : undefined;
+  const daybreakCompact = isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(selectedModelId);
   logCtx.requestedModel = compactRequestedModel;
   logCtx.model = selectedModelId;
   logCtx.routeDecision = route.routeDecision;
@@ -869,7 +863,7 @@ export async function handleResponsesCompact(
   const manualOverrideCrossesProvider = options.compactionRoutingOverride
     ? !compactionRoutingKeepsProviderIdentity(config, options.compactionRoutingOverride, route)
     : false;
-  if (supportsNativeResponsesCompactEndpoint(route.providerName, route.provider) && !accountGatedCompactWireModel && !route.combo
+  if (supportsNativeResponsesCompactEndpoint(route.providerName, route.provider) && !daybreakCompact && !route.combo
     && !manualOverrideCrossesProvider) {
     const configuredAttempts = transientRetryPolicyFor(route.provider)?.attempts;
     if (configuredAttempts !== undefined && isCanonicalOpenAiForwardProvider(route.provider)) {
@@ -1851,7 +1845,7 @@ export async function handleResponsesCompact(
       // the completed event back into the v1 compact JSON contract below. Combo-dispatched
       // turns also go out as SSE: failover can land on a canonical child that rejects a
       // non-streaming turn, and every combo-capable provider already serves streaming traffic.
-      stream: isCanonicalOpenAiForwardProvider(route.provider) || accountGatedCompactWireModel || route.combo ? true : false,
+      stream: isCanonicalOpenAiForwardProvider(route.provider) || daybreakCompact || route.combo ? true : false,
       input: [...inputItems, { type: "compaction_trigger" }],
     };
     const internalHeaders = new Headers({ "content-type": "application/json" });

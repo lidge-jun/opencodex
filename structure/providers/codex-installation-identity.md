@@ -15,6 +15,10 @@ secret-file or creation-directory hardening failures still fail closed.
 Required operations return a sanitized retryable 503 on identity failure; optional helpers disable
 themselves without aborting an independent routed request.
 
+Gated model selection uses the account's observed model list. A local HTTP 400 can report
+unconfirmed access when the list is inconclusive; a confirmed omission establishes denial only
+for the checked account and at an adequate client version.
+
 `src/codex/auth-context.ts` and `src/codex/auth-context-provider.ts` carry the selected Pool identity
 in the runtime provider override. Only `kind: pool` rewrites existing installation headers and
 client-metadata fields; `main` and `main-pool` preserve caller values. Absent surfaces remain absent

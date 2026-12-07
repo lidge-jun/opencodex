@@ -33,6 +33,62 @@ function withHome<T>(run: () => T): T {
   }
 }
 
+describe("upstream program evidence on explicitly requested Daybreak Blue", () => {
+  const event = (type: string, cyber?: string) => JSON.stringify({ type,
+    response: { object: "response", ...(cyber ? { access_programs: { cyber } } : {}) } });
+  const context = (): RequestLogContext => ({ provider: "openai", model: "gpt-daybreak-blue-latest", daybreakProgramOutcome: "unconfirmed" });
+
+  test.each([
+    ["daybreak_blue", "confirmed_blue"],
+    ["standard", "reported_standard"],
+    [undefined, "unconfirmed"],
+    ["unexpected-value", "unconfirmed"],
+  ] as const)("completed requests retain a distinct program verdict for %s", (cyber, expected) => withHome(() => {
+    const ctx = context();
+    inspectResponseLogJson(ctx, event("response.completed", cyber));
+    expect(ctx.daybreakProgramOutcome).toBe(expected);
+    const logs: RequestLogEntry[] = [];
+    addFinalRequestLog("daybreak-outcome", Date.now(), ctx, 200, { closeReason: "terminal" }, log => logs.push(log));
+    addRequestLog(logs[0]!);
+    const hydrated = requestLogEntryFromPersistedUsage(readUsageEntries()[0]!);
+    for (const entry of [getRequestLogEntries()[0]!, hydrated]) {
+      expect(requestLogDto(entry)).toMatchObject({ status: 200, daybreakProgramOutcome: expected });
+    }
+  }));
+
+  test("only response envelopes on an armed request contribute; contradictory declarations stay visible", () => {
+    const ordinary: RequestLogContext = { provider: "openai", model: "gpt-6-sol" };
+    inspectResponseLogJson(ordinary, event("response.completed", "standard"));
+    expect(ordinary.daybreakProgramOutcome).toBeUndefined();
+    const ctx = context();
+    inspectResponseLogJson(ctx, event("response.output_text.delta", "standard"));
+    expect(ctx.daybreakProgramOutcome).toBe("unconfirmed");
+    inspectResponseLogJson(ctx, event("response.created", "standard"));
+    inspectResponseLogJson(ctx, event("response.in_progress"));
+    expect(ctx.daybreakProgramOutcome).toBe("reported_standard");
+    inspectResponseLogJson(ctx, event("response.completed", "daybreak_blue"));
+    inspectResponseLogJson(ctx, event("response.completed", "daybreak_blue"));
+    expect(ctx.daybreakProgramOutcome).toBe("conflicting");
+  });
+
+  test.each(["response", "response.compaction"])("unwrapped %s JSON retains the program", object => {
+    const ctx = context();
+    inspectResponseLogJson(ctx, JSON.stringify({ object, access_programs: { cyber: "daybreak_blue" } }));
+    expect(ctx.daybreakProgramOutcome).toBe("confirmed_blue");
+  });
+
+  test("unrecognized stored verdicts never reach the ring, disk or logs DTO", () => withHome(() => {
+    const raw = log({ requestId: "daybreak-unknown", status: 200 });
+    Object.assign(raw, { daybreakProgramOutcome: PROVIDER_KEY });
+    addRequestLog(raw);
+    const persisted = readUsageEntries()[0]!;
+    for (const entry of [getRequestLogEntries()[0]!, requestLogEntryFromPersistedUsage(persisted)]) {
+      expect(requestLogDto(entry)).not.toHaveProperty("daybreakProgramOutcome");
+    }
+    expect(readFileSync(usageLogPath(), "utf8")).not.toContain(PROVIDER_KEY);
+  }));
+});
+
 describe("response service tier is a closed member", () => {
   test("members are kept (case-folded); anything else is omitted", () => {
     for (const tier of ["auto", "default", "flex", "scale", "priority", "fast", "standard", "ultrafast"]) {

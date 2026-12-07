@@ -1493,6 +1493,26 @@ test.each([
   }
 });
 
+test.each([
+  [undefined, undefined],
+  ["unconfirmed", "The response did not confirm the program."],
+  ["confirmed_blue", "The response confirmed Daybreak Blue."],
+  ["reported_standard", "The response reported the standard program."],
+  ["conflicting", "The stream reported both Daybreak Blue and standard."],
+])("request details distinguish a Daybreak program observation from HTTP success (%s)", async (program, label) => {
+  serveLogSnapshot(() => [{ ...sampleLog, status: 200, ...(program && { daybreakProgramOutcome: program }) }]);
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".log-detail-btn")!.click(); });
+    const detail = container.querySelector("dialog")!.textContent ?? "";
+    expect(detail.includes("Daybreak Blue request")).toBe(label !== undefined);
+    if (label) expect(detail).toContain(label);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
 test("Logs: client chip coexists with rerouting, interception and protocol diagnostics", async () => {
   serveLogSnapshot(() => [{
     ...sampleLog, client: "opencode", model: "requested-model", servedModel: "served-model",

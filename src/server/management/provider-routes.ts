@@ -129,7 +129,7 @@ import {
   safeConfigDTO,
   type ProviderEditorConfigDTO,
 } from "../auth-cors";
-import { providerCatalogCapabilityConfigError } from "./provider-capability-config";
+import { codexDaybreakModelOptionsResponse, codexDaybreakProviderSummary, providerCatalogCapabilityConfigError } from "./provider-capability-config";
 import { providerEmptyToolOutputConfigError } from "../../config/provider-validation";
 import { applyThinkingDisplayPatchFields } from "./provider-thinking-display-patch";
 import { applySystemEnvToggle } from "../system-env";
@@ -787,7 +787,7 @@ function applyProviderPatchFields(
     touched = true;
   }
   // The reasoning-replay lists, foldDeveloperRoleToSystem and reasoningWireFormat (#5563).
-  const compat = applyProviderCompatPatchFields(rawBody, next);
+  const compat = applyProviderCompatPatchFields(rawBody, next, name);
   if ("error" in compat) return { error: compat.error };
   if (compat.touched) touched = true;
 
@@ -900,6 +900,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
   const keyPacingResponse = handleProviderKeyPacingRoutes(ctx);
   if (keyPacingResponse) return keyPacingResponse;
 
+  if (url.pathname === "/api/providers/daybreak-models" && req.method === "GET") return jsonResponse(await codexDaybreakModelOptionsResponse(config), 200, req, config);
   if (url.pathname === "/api/providers" && req.method === "GET") {
     return jsonResponse(Object.entries(config.providers).map(([name, p]) => ({
       name, adapter: p.adapter, baseUrl: publicProviderBaseUrl(p.baseUrl), defaultModel: p.defaultModel,
@@ -937,6 +938,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       apiKeyTransport: p.apiKeyTransport,
       disabled: p.disabled === true,
       codexAccountMode: providerCodexAccountMode(name, p),
+      ...codexDaybreakProviderSummary(name, p),
       ...(name === "xai" ? { xaiResponsesOptInState: xaiResponsesOptInState(p) } : {}),
       // Only opt-in Fast lanes (Anthropic fast mode bills usage credits) get a dashboard switch.
       ...(getProviderRegistryEntry(name)?.fastOptIn === true ? { fastOptIn: { enabled: p.fastEnabled === true } } : {}),

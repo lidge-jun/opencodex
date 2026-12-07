@@ -35,6 +35,7 @@ export interface ProviderSettingsDraft {
   project: string;
   location: string;
   defaultModel: string;
+  codexDaybreakModel: string;
   authMode: string;
   apiKeyTransport: "x-api-key" | "bearer";
   note: string;
@@ -165,6 +166,7 @@ export function providerSettingsDraftFromItem(item: WorkspaceItem): ProviderSett
     project: item.project ?? "",
     location: item.location ?? "",
     defaultModel: item.defaultModel ?? "",
+    codexDaybreakModel: item.codexDaybreakModel ?? "",
     authMode: String(item.authMode ?? (item.keyOptional ? "local" : "key")),
     apiKeyTransport: item.apiKeyTransport ?? "x-api-key",
     note: item.note ?? "",
@@ -312,6 +314,7 @@ export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved:
     || draft.baseUrl.trim() !== saved.baseUrl
     || (vertexSettings && (draft.project.trim() !== (saved.project ?? "") || draft.location.trim() !== (saved.location ?? "")))
     || draft.defaultModel.trim() !== (saved.defaultModel ?? "")
+    || (saved.name === "openai" && draft.codexDaybreakModel !== (saved.codexDaybreakModel ?? ""))
     || draft.authMode !== String(saved.authMode ?? (saved.keyOptional ? "local" : "key"))
     || (adapter === "anthropic" && draft.authMode === "key" && draft.apiKeyTransport !== (saved.apiKeyTransport ?? "x-api-key"))
     || draft.note.trim() !== (saved.note ?? "")
@@ -352,6 +355,9 @@ export function providerSettingsDeltaPatch(
   if (adapter !== baselineAdapter) patch.adapter = adapter;
   if (nextBaseUrl !== baseline.baseUrl.trim()) patch.baseUrl = nextBaseUrl;
   if (draft.defaultModel.trim() !== baseline.defaultModel.trim()) patch.defaultModel = draft.defaultModel.trim();
+  if (saved.name === "openai" && draft.codexDaybreakModel !== baseline.codexDaybreakModel) {
+    patch.codexDaybreakModel = draft.codexDaybreakModel || null;
+  }
   if (draft.authMode !== baseline.authMode) patch.authMode = draft.authMode;
   if (draft.note.trim() !== baseline.note.trim()) patch.note = draft.note.trim();
   if (draft.allowPrivateNetwork !== baseline.allowPrivateNetwork) patch.allowPrivateNetwork = draft.allowPrivateNetwork;
@@ -399,6 +405,7 @@ export function rebaseProviderSettingsDraft(
     project: pick("project"),
     location: pick("location"),
     defaultModel: pick("defaultModel"),
+    codexDaybreakModel: pick("codexDaybreakModel"),
     authMode: pick("authMode"),
     apiKeyTransport: pick("apiKeyTransport"),
     note: pick("note"),

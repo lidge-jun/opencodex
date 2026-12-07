@@ -8,6 +8,8 @@ import {
   availableAccountGatedNativeModels,
   cachedAvailableAccountGatedNativeModels,
   cachedDeniedCodexAccountIdsForModel,
+  daybreakGrantStillCurrent,
+  resolveCredentialDaybreakModel,
   codexModelEntitlementStateForAccount,
   composeGatedClientVersionFloorForTests,
   compareClientVersionsForTests,
@@ -31,6 +33,7 @@ import {
   forceRefreshMainAccountToken,
   MAIN_CODEX_ACCOUNT_ID,
 } from "../../src/codex/main-account";
+import { advanceCodexCredentialMutationEpoch } from "../../src/codex/credential-mutation-epoch";
 import {
   readCodexAccountRecord,
   saveCodexAccountCredential,
@@ -553,6 +556,43 @@ describe("ensureCodexEntitlementFreshness", () => {
       credentialIdentity: `main:${parsed.tokens.account_id}`,
     };
   };
+
+  test.each(["exact", "catalog"])("late %s main roster cannot displace the new bearer in the same workspace", async kind => {
+    const workspace = "fixture-main", alias = "gpt-daybreak-blue-latest", model = "gpt-6-sol", version = "0.160.0";
+    const stored = { accountId: MAIN_CODEX_ACCOUNT_ID, credentialIdentity: `main:${workspace}` };
+    const install = (access: string) => writeFileSync(join(codexHome, "auth.json"),
+      JSON.stringify({ tokens: { account_id: workspace, access_token: access } }));
+    const headers = (access: string) => new Headers({ authorization: "Bearer " + access, "chatgpt-account-id": workspace });
+    const roster = () => Response.json({ models: [alias, model].map(slug => ({
+      slug, visibility: "list", supported_in_api: true, available_access_programs: { cyber: ["daybreak_blue"] },
+    })) });
+    install("token-A");
+    const started = deferred(), older = deferred<Response>();
+    let fetches = 0;
+    const fetcher = (async (_url: URL, init?: RequestInit) => {
+      fetches++;
+      if (new Headers(init?.headers).get("authorization") === "Bearer token-A") {
+        started.resolve(); return await older.promise;
+      }
+      return roster();
+    }) as typeof fetch;
+    const opts = { stored, fetcher, clientVersion: version };
+    const old = kind === "exact"
+      ? resolveCredentialDaybreakModel(headers("token-A"), model, opts).then(() => true, () => false)
+      : resolveCodexModelEntitlements({}, { ...opts, credentials: [{ ...stored, accessToken: "token-A", chatgptAccountId: workspace }] })
+        .then(snapshot => snapshot.confirmedAccountIds.has(MAIN_CODEX_ACCOUNT_ID));
+    try {
+      await started.promise;
+      install("token-B");
+      if (kind === "exact") advanceCodexCredentialMutationEpoch(); // An external file replacement need not signal this process.
+      expect(await resolveCredentialDaybreakModel(headers("token-B"), model, opts)).toBe(model);
+      older.resolve(roster());
+      expect(await old).toBeFalse();
+      expect(daybreakGrantStillCurrent(headers("token-B"), model, stored, Date.now(), version)).toBeTrue();
+      expect(daybreakGrantStillCurrent(headers("token-A"), model, stored, Date.now(), version)).toBeFalse();
+      expect(fetches).toBe(2);
+    } finally { older.resolve(roster()); await old; }
+  });
 
   test("reports an expired roster during outer-flight credential acquisition", async () => {
     const accountId = "pool-outer-flight";

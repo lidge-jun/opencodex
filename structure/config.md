@@ -17,9 +17,7 @@ is scoped to canonical ChatGPT Responses forwarding; other source-area behavior 
 
 Connected-client catalog diagnostics use the [terminal rendering contract](runtime.md#cli-readiness-diagnostics) on the first connection and on every `ocx sync` refresh; stored catalog values are unchanged. The `selectedClients` compatibility field accepts all native and exported route client IDs, including an empty effective selection, while rejecting duplicates. Linked connect and sync derive it from effective route intent and local off-only opt-outs. An explicit provisioning selection persists locally per link with baseline Home client revisions; a Home device write or inherit advances that client revision and clears its initial choice. Home defaults retain their policy knobs. A Home without route intent cannot re-enable a locally opted-out client. Local intent receipts and initial selections contain no credentials or copied Home client configurations. Receipt publication and reads share a 16 MiB bound for the local served roster; local-off records retain a separate 64 KiB bound. A malformed cleanup receipt refuses disconnect, and successful Link cleanup removes common and Home apply receipts before its credential is removed.
 
-Hub management ingress also selects the [local dashboard address](runtime.md#hub-management-dashboard-address) using its configured port.
-
-Native main reauthentication follows the [CLI JSON output contract](runtime.md#native-main-reauth-json-output). Provider-ID consent and URL-only recovery follow the [custom routing contract](codex-provider-routing.md).
+Hub management ingress also selects the [local dashboard address](runtime.md#hub-management-dashboard-address) using its configured port. Native main reauthentication follows the [CLI JSON output contract](runtime.md#native-main-reauth-json-output). Provider-ID consent and URL-only recovery follow the [custom routing contract](codex-provider-routing.md).
 
 The Codex restart command follows the [CLI restart scope contract](runtime.md#cli-codex-restart-scope).
 
@@ -430,9 +428,10 @@ still stores operator intent rather than the frozen result; registry-only policy
 capture/route time and explicit false or empty declarations retain their field-specific meaning.
 
 ## Provider validation ownership
-`src/config/provider-validation.ts` owns the pure provider payload checks shared by persisted config,
-CLI writes, and management DTO validation. `src/config.ts` imports those checks for Zod refinement
-and re-exports them as a compatibility facade; it must not grow a second copy. Validation error text,
+
+The file loader and diagnostics report an invalid `codexDaybreakModel` pin and discard only that field in memory. Stored config bytes are preserved on read. Candidate writes stay strict. A valid model ID missing from the serving account's Blue roster remains pinned and is refused at dispatch.
+`src/config/provider-validation.ts` owns the shared payload checks for persisted config, CLI writes and management DTOs.
+`src/config.ts` uses the same checks for Zod refinement and re-exports them for existing callers. Validation error text,
 ordering, and cross-field rules are part of the write/load contract: management requests and hand-edited `config.json` accept and reject the same provider shapes. Before validation, `src/config/opencode-wire-upgrade.ts` shares the Zen Gemini and Claude upgrade in `src/config/opencode-zen-upgrade.ts` and normalizes saved Chat/Responses overrides for newly pinned Go Gemini and Qwen models, including previously valid Responses-only hosted-tool preferences. Go uses validation's historical fixed-destination and key-auth rules; its older Anthropic pins and overridable Responses defaults retain normal validation. Runtime and diagnostics-backed reads share this upgrade, preserving unrelated providers, accounts and routing. Reads warn without rewriting the file; explicit edits persist the normalized configuration, and new writes still reject incompatible overrides and preferences. Unsupported authentication modes and invalid override values retain normal validation.
 
 Provider `projectContext` accepts `"off"` or `"on"` only for native `command-code`; `src/config/schema/leaf-validators.ts` rejects other adapters on load, while `src/config/provider-validation.ts` and `src/server/auth-cors.ts` reject them on management writes. This editor-owned outbound-file field follows [provider and adapter selection](providers-and-adapters.md).
