@@ -3962,6 +3962,7 @@ export const tr: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "Seçici modu bu işletim sisteminde desteklenmiyor",
   "claudeDesktop.picker.state.notFirstParty": "Seçici yalnızca first-party modunda kullanılabilir",
   "claudeDesktop.picker.state.profileFailed": "Seçici profili uygulanamadı",
+  "claudeDesktop.picker.state.caUnverified": "Seçici sertifikası doğrulanamadı",
   "claudeDesktop.picker.models": "Seçicide {count} model kullanılabilir",
   "claudeDesktop.picker.offlineNote": "Seçici açıkken Claude Desktop ağa OpenCodex üzerinden erişir. OpenCodex durursa Desktop yeniden başlatılana veya seçici kapatılana kadar çevrimdışı kalır.",
   "claudeDesktop.firstParty.bindings.title": "Code sekmesi model bağlantıları",

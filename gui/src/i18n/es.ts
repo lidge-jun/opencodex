@@ -3979,6 +3979,7 @@ export const es = {
   "claudeDesktop.picker.state.unsupported": "El modo Selector no es compatible con este sistema operativo",
   "claudeDesktop.picker.state.notFirstParty": "El selector solo está disponible en modo first party",
   "claudeDesktop.picker.state.profileFailed": "El perfil del selector no se pudo aplicar",
+  "claudeDesktop.picker.state.caUnverified": "No se pudo verificar el certificado del selector",
   "claudeDesktop.picker.models": "Modelos de {count} disponibles en el selector",
   "claudeDesktop.picker.offlineNote": "Con el selector activo, Claude Desktop accede a la red mediante OpenCodex. Si OpenCodex se detiene, Desktop pierde la conexión hasta que se reinicie OpenCodex o se desactive el selector.",
   "claudeDesktop.firstParty.bindings.title": "Encuadernación de modelo de pestaña de código",

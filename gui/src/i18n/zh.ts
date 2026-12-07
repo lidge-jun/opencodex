@@ -3932,6 +3932,7 @@ export const zh: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "此操作系统不支持选择器模式",
   "claudeDesktop.picker.state.notFirstParty": "选择器仅在第一方模式下可用",
   "claudeDesktop.picker.state.profileFailed": "无法应用选择器配置",
+  "claudeDesktop.picker.state.caUnverified": "无法验证选择器证书",
   "claudeDesktop.picker.models": "选择器中有 {count} 个可用模型",
   "claudeDesktop.picker.offlineNote": "启用选择器模式后，Claude Desktop 会通过 OpenCodex 访问网络。如果 OpenCodex 停止，Desktop 将保持离线，直到重启或关闭选择器模式。",
   "claudeDesktop.firstParty.bindings.title": "Code 标签页模型绑定",

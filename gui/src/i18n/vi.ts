@@ -3950,6 +3950,7 @@ export const vi: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "Hệ điều hành này không hỗ trợ chế độ bộ chọn",
   "claudeDesktop.picker.state.notFirstParty": "Bộ chọn chỉ khả dụng trong chế độ first-party",
   "claudeDesktop.picker.state.profileFailed": "Không thể áp dụng hồ sơ bộ chọn",
+  "claudeDesktop.picker.state.caUnverified": "Không thể xác minh chứng chỉ bộ chọn",
   "claudeDesktop.picker.models": "{count} model khả dụng trong bộ chọn",
   "claudeDesktop.picker.offlineNote": "Khi bật chế độ bộ chọn, Claude Desktop truy cập mạng qua OpenCodex. Nếu OpenCodex dừng, Desktop sẽ ngoại tuyến cho đến khi được khởi động lại hoặc tắt chế độ bộ chọn.",
   "claudeDesktop.firstParty.bindings.title": "Liên kết mô hình cho tab Code",

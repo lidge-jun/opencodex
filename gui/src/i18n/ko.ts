@@ -3959,6 +3959,7 @@ export const ko: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "이 운영체제에서는 선택기 모드를 지원하지 않음",
   "claudeDesktop.picker.state.notFirstParty": "선택기는 퍼스트파티 모드에서만 사용할 수 있음",
   "claudeDesktop.picker.state.profileFailed": "선택기 프로필을 적용하지 못함",
+  "claudeDesktop.picker.state.caUnverified": "선택기 인증서를 확인하지 못함",
   "claudeDesktop.picker.models": "선택기에서 {count}개 모델 사용 가능",
   "claudeDesktop.picker.offlineNote": "선택기 모드가 켜져 있는 동안 Claude Desktop은 OpenCodex를 통해 네트워크에 연결됩니다. OpenCodex가 중지되면 Desktop을 다시 시작하거나 선택기 모드를 끌 때까지 오프라인 상태가 됩니다.",
   "claudeDesktop.firstParty.bindings.title": "Code 탭 모델 바인딩",

@@ -3687,6 +3687,7 @@ export const ru: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "Режим выбора не поддерживается в этой ОС",
   "claudeDesktop.picker.state.notFirstParty": "Выбор доступен только в режиме first-party",
   "claudeDesktop.picker.state.profileFailed": "Не удалось применить профиль выбора",
+  "claudeDesktop.picker.state.caUnverified": "Не удалось проверить сертификат выбора",
   "claudeDesktop.picker.models": "В выборе доступно моделей: {count}",
   "claudeDesktop.picker.offlineNote": "При включенном режиме выбора Claude Desktop подключается к сети через OpenCodex. Если OpenCodex остановится, Desktop останется офлайн до перезапуска или отключения режима выбора.",
   "claudeDesktop.firstParty.bindings.title": "Привязки моделей вкладки Code",

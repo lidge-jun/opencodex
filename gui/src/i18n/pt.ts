@@ -3982,6 +3982,7 @@ export const pt: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "O modo seletor não é compatível com este sistema operacional",
   "claudeDesktop.picker.state.notFirstParty": "O seletor só está disponível no modo de primeira parte",
   "claudeDesktop.picker.state.profileFailed": "Não foi possível aplicar o perfil do seletor",
+  "claudeDesktop.picker.state.caUnverified": "Não foi possível verificar o certificado do seletor",
   "claudeDesktop.picker.models": "{count} modelos disponíveis no seletor",
   "claudeDesktop.picker.offlineNote": "Com o modo seletor ativado, o Claude Desktop acessa a rede por meio do OpenCodex. Se o OpenCodex parar, o Desktop fica offline até ele reiniciar ou o modo seletor ser desativado.",
   "claudeDesktop.firstParty.bindings.title": "Vínculos de modelo da aba Code",

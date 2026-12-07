@@ -3912,6 +3912,7 @@ export const de: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "Auswahlmodus wird auf diesem Betriebssystem nicht unterstützt",
   "claudeDesktop.picker.state.notFirstParty": "Die Auswahl ist nur im First-Party-Modus verfügbar",
   "claudeDesktop.picker.state.profileFailed": "Das Auswahlprofil konnte nicht angewendet werden",
+  "claudeDesktop.picker.state.caUnverified": "Das Auswahlzertifikat konnte nicht überprüft werden",
   "claudeDesktop.picker.models": "{count} Modelle in der Auswahl verfügbar",
   "claudeDesktop.picker.offlineNote": "Bei aktiviertem Auswahlmodus erreicht Claude Desktop das Netzwerk über OpenCodex. Wenn OpenCodex stoppt, ist Desktop offline, bis es neu gestartet oder der Auswahlmodus deaktiviert wird.",
   "claudeDesktop.firstParty.bindings.title": "Modellbindungen des Code-Tabs",

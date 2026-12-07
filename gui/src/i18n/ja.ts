@@ -3596,6 +3596,7 @@ export const ja: Record<TKey, string> = {
   "claudeDesktop.picker.state.unsupported": "この OS ではピッカーモードを利用できません",
   "claudeDesktop.picker.state.notFirstParty": "ピッカーはファーストパーティーモードでのみ利用できます",
   "claudeDesktop.picker.state.profileFailed": "ピッカープロファイルを適用できませんでした",
+  "claudeDesktop.picker.state.caUnverified": "ピッカー証明書を検証できませんでした",
   "claudeDesktop.picker.models": "ピッカーで {count} モデルを利用できます",
   "claudeDesktop.picker.offlineNote": "ピッカーモードが有効な間、Claude Desktop は OpenCodex 経由でネットワークに接続します。OpenCodex が停止すると、Desktop を再起動するかピッカーモードをオフにするまでオフラインになります。",
   "claudeDesktop.firstParty.bindings.title": "Code タブのモデルバインディング",

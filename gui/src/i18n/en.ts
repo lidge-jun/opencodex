@@ -4026,6 +4026,7 @@ export const en = {
   "claudeDesktop.picker.state.unsupported": "Picker mode is unsupported on this OS",
   "claudeDesktop.picker.state.notFirstParty": "Picker is available only in first-party mode",
   "claudeDesktop.picker.state.profileFailed": "The picker profile could not be applied",
+  "claudeDesktop.picker.state.caUnverified": "Picker certificate could not be verified",
   "claudeDesktop.picker.models": "{count} models available in the picker",
   "claudeDesktop.picker.offlineNote": "While picker mode is on, Claude Desktop reaches the network through OpenCodex. If OpenCodex stops, Desktop is offline until it restarts or picker mode is turned off.",
   "claudeDesktop.firstParty.bindings.title": "Code tab model bindings",
