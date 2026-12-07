@@ -191,6 +191,8 @@ keeps Codex pointed at its built-in `openai` provider on purpose — leaves it a
 turn is routed. A gateway that validates its top-level schema rejects the request before inference:
 Console Go answers with an unknown-parameter error naming the field, and every turn of that thread
 fails (#4853). The key is scoped by DESTINATION rather than by the canonical surface, because
+`src/server/responses/compact-fast-tier.ts` applies Fast intent and destination tier mapping for compact requests, leaving Combo child policy to the dispatcher.
+
 `src/server/responses/compact.ts` spreads the caller's raw body into the native
 `/responses/compact` request without passing through this adapter and applies the same destination strip: official destinations keep it, including native v1; opted-in custom gateways do not. Stripping on the canonical predicate would make
 `openai-apikey` behave differently on its two endpoints. Native compact also applies the [Google replay projection](../providers/google.md#google-tool-call-thought-signature-replay) before its direct send.

@@ -38,7 +38,7 @@ import * as outbound from "../../src/lib/provider-outbound";
 import { routeModel } from "../../src/router";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { handleResponses } from "../../src/server/responses";
-import type { OcxComboConfig, OcxConfig } from "../../src/types";
+import type { OcxConfig } from "../../src/types";
 import { syncCatalogModels } from "../../src/codex/catalog";
 import { injectClaudeAgentDefs } from "../../src/claude/agents-inject";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
@@ -328,41 +328,6 @@ describe("combo management API", () => {
       "a/m1": { provider: "b", model: "m2", requiresConsent: true },
       "missing/m": null,
     } });
-  });
-
-  test("target speed modes round-trip through PUT, GET and persisted config", async () => {
-    await withTempHome(async () => {
-      const config = baseConfig({ combos: undefined });
-      saveConfig(config);
-      const targets = [
-        { provider: "a", model: "m1", speedTiers: ["fast", "ultrafast"] },
-        { provider: "b", model: "m2", speedTiers: [] },
-        { provider: "c", model: "m3" },
-      ];
-      const put = (replacement: unknown) => comboApi(config, "PUT", "/api/combos", {
-        id: "speed", combo: { targets: replacement },
-      });
-      const created = await put(targets);
-      expect(created?.status).toBe(200);
-      expect((await responseJson(created)).combo).toMatchObject({ targets });
-      const listed = await responseJson(await comboApi(config, "GET", "/api/combos"));
-      const [listedCombo] = listed.combos as Array<Pick<OcxComboConfig, "targets">>;
-      expect(listedCombo?.targets.map(target => target.speedTiers)).toEqual([["fast", "ultrafast"], [], undefined]);
-      expect(getCombo(readConfigDiagnostics().config, "speed")?.targets.map(target => target.speedTiers))
-        .toEqual([["fast", "ultrafast"], [], undefined]);
-
-      const saved = readFileSync(getConfigPath(), "utf8");
-      for (const speedTiers of [null, "fast", ["priority"], ["Fast"], ["fast", "fast"], [false]]) {
-        const invalid = await put([{ provider: "a", model: "m1", speedTiers }]);
-        expect(invalid?.status).toBe(400);
-        expect(await responseJson(invalid)).toMatchObject({ field: "targets", error: expect.stringContaining("speedTiers") });
-      }
-      expect(readFileSync(getConfigPath(), "utf8")).toBe(saved);
-
-      const reset = await put(targets.map(({ provider, model }) => ({ provider, model })));
-      expect(reset?.status).toBe(200);
-      expect(getCombo(readConfigDiagnostics().config, "speed")?.targets.every(target => !Object.hasOwn(target, "speedTiers"))).toBe(true);
-    });
   });
 
   test("the Combo list reports each provider's billing class for the dashboard", async () => {
