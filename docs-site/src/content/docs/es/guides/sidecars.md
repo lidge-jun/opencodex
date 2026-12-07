@@ -33,7 +33,7 @@ Además de ChatGPT y Claude, hay tres backends de búsqueda adicionales. Todos r
 
 ## Sidecar de búsqueda web
 
-Cuando Codex solicita `web_search` para un modelo enrutado sin paso, opencodex:
+Cuando un cliente de Responses solicita `web_search` o `web_search_preview` alojado para un modelo enrutado sin paso, opencodex:
 
 1. **Sustituye** la herramienta alojada `web_search` por una función sintética `web_search(query)` que el modelo enrutado puede invocar. Conserva las opciones originales para la llamada al sidecar.
 2. Ejecuta el modelo en un pequeño **bucle de agente**. Cuando llama a `web_search`, el sidecar OpenAI usa `web_search` con `gpt-5.6-luna` por defecto; el de Anthropic usa `web_search_20250305` con `claude-sonnet-5`. La respuesta y sus citas se convierten en un resultado de herramienta. El backend xAI usa la búsqueda alojada `web_search` con `grok-4.6` por defecto y añade `x_search` a la misma solicitud si está habilitado.
