@@ -478,7 +478,7 @@ server holds the stream open.
 ## Structured ErrorDetails, compressed Connect frames, and H2 GOAWAY
 
 `src/adapters/cursor/error-details.ts` decodes Cursor's `aiserver.v1.ErrorDetails` enum values
-(verified against Cursor 3.31.15) into code-owned classifications without forwarding untrusted
+into code-owned classifications without forwarding untrusted
 upstream text, URLs, or buttons, leaving `ERROR_MODEL_BLOCKED` (58) exclusively with
 `src/adapters/cursor/policy-error.ts`. Connect status-code category gating prevents mismatched
 details from overriding explicit Connect codes. `src/adapters/cursor/http1-bidi.ts` reads a

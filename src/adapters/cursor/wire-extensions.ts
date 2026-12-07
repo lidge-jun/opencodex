@@ -3,12 +3,11 @@ import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
 import type { AgentServerMessage, InteractionUpdate, TurnEndedUpdate } from "./gen/agent_pb";
 
 /**
- * Wire-level decoders for newer `agent.v1` protobuf fields shipped by Cursor 3.31+ /
- * cursor-agent 2026.11+ that are preserved in `@bufbuild/protobuf` `$unknown` entries
+ * Cursor Connect wire extensions for TurnEndedUpdate and InteractionUpdate: decoders for
+ * newer `agent.v1` protobuf fields that are preserved in `@bufbuild/protobuf` `$unknown` entries
  * without modifying the generated `gen/agent_pb.ts` descriptor file.
  *
- * Verified against Cursor 3.31.15 (`cursor-agent-exec/dist/main.js`) and
- * `cursor-agent 2026.11.19` wire descriptors:
+ * Field layout:
  *   - TurnEndedUpdate: 1=input_tokens (int64), 2=output_tokens (int64),
  *     3=cache_read_tokens (int64), 4=cache_write_tokens (int64), 5=reasoning_tokens (int64)
  *   - InteractionUpdate oneof `message` extensions:
@@ -152,7 +151,7 @@ export function addCursorWireTokenUsage(
   return next;
 }
 
-/** Decode Cursor 3.31+ `TurnEndedUpdate` token fields (1..5) from preserved unknown fields. */
+/** Decode Cursor `TurnEndedUpdate` token fields (1..5) from preserved unknown fields. */
 export function decodeTurnEndedUsage(turnEnded: TurnEndedUpdate): CursorWireTokenUsage | undefined {
   const unknown: readonly UnknownField[] | undefined = turnEnded.$unknown;
   if (!unknown || unknown.length === 0) return undefined;

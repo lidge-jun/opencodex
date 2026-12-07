@@ -23,8 +23,7 @@ export interface CursorErrorDetailInfo {
 }
 
 /**
- * Complete read-only mapping of Cursor's `aiserver.v1.ErrorDetails.Error` enum
- * (verified against Cursor 3.31.15 `cursor-always-local/dist/main.js`).
+ * Complete read-only mapping of Cursor's structured `aiserver.v1.ErrorDetails.Error` codes.
  * `ERROR_MODEL_BLOCKED` (58) stays exclusively owned by `policy-error.ts` so its
  * narrow Fable 5 policy gate and malformed-payload fallback invariants remain exact.
  * Every summary is code-owned so untrusted upstream markdown, URLs, or secrets in
