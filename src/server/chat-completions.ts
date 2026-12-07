@@ -54,6 +54,7 @@ import {
 } from "../lib/upstream-retry";
 import { estimateTokens } from "../lib/token-estimate";
 import { AnthropicSecondaryInstanceUnavailableError, captureRouteStaticPolicy, NoEligiblePolicyCandidateError, UnknownRoutingPolicyError, routeModel } from "../router";
+import { MODEL_DENIED, modelDeniedResponse, ModelDeniedError, projectModelDeniedLog } from "../lib/denied-models";
 import { evidenceFromBody } from "../routing/request-evidence";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
 import { resolveOpenCodeGoTransport } from "../providers/opencode-go-transport";
@@ -379,6 +380,14 @@ async function handleChatCompletionsWithBudget(
       projectAdmissionModelDeniedLog(err, logCtx);
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
       return admissionModelDeniedResponse(err);
+    }
+    if (err instanceof ModelDeniedError) {
+      // Operator policy, not a credential or a typo: 403 with its own wire type. `requestedModel`
+      // is read before the `--fast`/effort-row rewrite above, so the refusal echoes the selector
+      // the caller actually sent rather than the synthetic row's base id.
+      const denial = projectModelDeniedLog(err, logCtx, requestedModel);
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
+      return modelDeniedResponse(denial);
     }
     if (err instanceof UnknownRoutingPolicyError) {
       logCtx.requestedModel = requestedModel;
@@ -755,6 +764,8 @@ async function handleChatCompletionsWithBudget(
     // this wrapper still holds, and the code a body kept through an intermediate formatter.
     // Not the status -- a refusal and a real rate limit are both 429, which is the whole
     // reason this surface used to report one as the other.
+    // A denial this proxy authored, as opposed to an upstream 403: it keeps its own identity.
+    const proxyModelDenied = upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED;
     const replayRefusal = isReplayRefusalResponse(upstream) || isReplayRefusalCode(upstreamCode);
     if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
@@ -767,6 +778,9 @@ async function handleChatCompletionsWithBudget(
     } else if (upstreamCode === "claude_subscription_cooldown") {
       classified.code = "claude_subscription_cooldown";
       classified.type = "rate_limit_error";
+    } else if (proxyModelDenied) {
+      classified.code = MODEL_DENIED;
+      classified.type = MODEL_DENIED;
     } else if (upstreamCode === "model_not_found") {
       // Structured model_not_found must win over classifyError's generic remaps.
       classified.code = "model_not_found";
@@ -791,12 +805,15 @@ async function handleChatCompletionsWithBudget(
         message,
         upstreamRetryAfter: upstream.headers.get("retry-after"),
       });
+    // A proxy-authored denial names the selector it refused; every other envelope keeps its
+    // existing shape, and the ingress refusal carries the same `model` field.
     const legacyEnvelope = JSON.stringify({
       error: {
         message: classified.message,
         type: classified.type,
         param: null,
         code: classified.code,
+        ...(proxyModelDenied ? { model: requestedModel } : {}),
       },
     });
     const localReason = logCtx.errorCode ?? (wasAccountAutoPaused(upstream) ? "credentials_paused" : undefined);
