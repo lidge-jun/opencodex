@@ -780,3 +780,23 @@ test("JEV service receives only included targets while their same-model API alte
   expect(options).not.toContain("openai-apikey");
   expect(dispatches).toEqual(["openai/gpt-6-astra"]);
 });
+
+test("subscription fallback still lets a temporary error advance to another included model", async () => {
+  const config = makeConfig({ jevFetch: choiceFetch("openai/gpt-6-astra:medium") });
+  config.providers.openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
+  config.providers.anthropic = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" };
+  config.combos!.auto = { strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true, targets: [
+    { provider: "openai", model: "gpt-6-astra" },
+    { provider: "anthropic", model: "claude-opus-5-5" },
+  ] };
+  const dispatched: string[] = [];
+  const response = await execute(config, body => {
+    const model = String(body.model);
+    dispatched.push(model);
+    return model.startsWith("openai/")
+      ? Response.json({ error: { code: "rate_limit_exceeded", message: "Try later" } }, { status: 429 })
+      : success(model);
+  });
+  expect(response.status).toBe(200);
+  expect(dispatched).toEqual(["openai/gpt-6-astra", "anthropic/claude-opus-5-5"]);
+});

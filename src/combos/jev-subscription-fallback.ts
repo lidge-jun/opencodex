@@ -67,15 +67,15 @@ export function jevSubscriptionTargetAllowed(
   try {
     const planned = options.resolveTarget(config, targetKey(member));
     const route = options.actual ?? planned;
-    if (member.provider !== planned.providerName || planned.providerName !== route.providerName || planned.modelId !== route.modelId
-      || (options.selectedModel !== undefined && options.selectedModel !== route.modelId)) return false;
+    if (member.provider !== planned.providerName || planned.providerName !== route.providerName || planned.modelId !== route.modelId) return false;
     const actual = channel(route, member);
     const intended = channel(planned, member);
     if (!actual || !intended || actual.kind !== intended.kind) return false;
     const now = options.now ?? Date.now();
     if (actual.kind === "subscription") return !spent(config, planned, actual.pair, now);
     if (actual.kind !== "api") return true;
-    if (!options.paidConsent) return false;
+    // Keep included siblings available through ordinary failover; only paid hops pin the model.
+    if (!options.paidConsent || (options.selectedModel !== undefined && options.selectedModel !== route.modelId)) return false;
     let matched: RouteResult | undefined;
     for (const peer of combo.targets) {
       if (peer.metered || !config.providers[peer.provider] || config.providers[peer.provider]!.disabled) continue;
