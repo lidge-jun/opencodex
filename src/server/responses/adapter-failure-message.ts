@@ -12,6 +12,14 @@ import { enrichOpenCodeZenUpstreamMessage } from "../../providers/opencode-zen-r
 import { stampMetaMusePlanRefusal } from "../../providers/meta-muse-plan-refusal";
 import { isCyberPolicyCode, CYBER_POLICY_FALLBACK_MESSAGE } from "../../lib/errors";
 import type { RequestFailureCause } from "../../usage/telemetry-contract";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
+
+/** A free model's endpoint pool may disappear without the model itself disappearing. */
+export function openRouterFreeEndpointUnavailable(status: number, text: string, wire: string | undefined, route: { modelId: string; provider: { baseUrl: string; models?: string[] } }): boolean {
+  if (status !== 404 || wire !== "anthropic" || !route.modelId.endsWith(":free") || !isCanonicalOpenRouterTarget(route.provider.baseUrl) || !route.provider.models?.includes(route.modelId)) return false;
+  const normalized = normalizeUpstreamErrorText(text, "");
+  return /^no endpoints found for\b/i.test(normalized.message ?? "");
+}
 
 /** The provider facts the Zen enrichment reads; a name or endpoint alone is not enough. */
 export interface AdapterFailureProviderFacts {
