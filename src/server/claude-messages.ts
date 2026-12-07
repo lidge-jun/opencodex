@@ -40,6 +40,7 @@ import {
 import { AnthropicRequestError, callerCacheRetention, DesktopModelMappingUnavailableError, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
 import { nativeReasoningTag, type NativeReasoningOwner } from "../responses/reasoning-replay-cache";
 import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/desktop-3p";
+import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
 import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../claude/alias";
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
@@ -701,7 +702,9 @@ async function handleClaudeMessagesWithBudget(
     // marker themselves; the 1M signal we act on is the anthropic-beta header.
     // Case-insensitive — the CLI matches /\[1m\]/i (audit 021 #7).
     if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
-      anthropicBody.model = stripOneMillionMarker(anthropicBody.model);
+      const strippedModel = stripOneMillionMarker(anthropicBody.model);
+      anthropicBody.model = strippedModel;
+      await recoverDesktop3pAliasIfNeeded(strippedModel, config, cc);
     }
     // ocx-route override (devlog 072): injected agent bodies pin their model via a
     // system-prompt directive because 2.1.207 ignores custom ids in agent
@@ -1722,6 +1725,7 @@ async function handleClaudeCountTokensInner(
       model = stripped;
       raw.model = model;
     }
+    await recoverDesktop3pAliasIfNeeded(model, config, cc);
     // ocx-route override (devlog 072): keep count_tokens consistent with messages.
     const countRoute = extractOcxRouteDirective(raw);
     if (countRoute) {
