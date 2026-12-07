@@ -87,31 +87,43 @@ export function computeVersionSkew(cliVersion: string, proxyVersion: string | un
 /**
  * #9359: a Task Scheduler `ocx service restart` refuses while this machine is a Child connected over
  * a Remote Link (`LINK_CHILD_RESTART_REFUSAL`, src/service/orchestration.ts), so the cli-newer advice
- * above names a command that refuses in that same state. Name the order that does work.
+ * above names a command that refuses in that same state. Name the order that does work. Who started
+ * the link decides the disconnect: a Child-initiated link refuses `--expect-link` and its plain
+ * disconnect also revokes it on the Home, while a Home-initiated one keeps its Home record after a
+ * Child-side disconnect, so it is removed on the Home first.
  */
-export function withLinkChildSkewAdvice(skew: VersionSkew, link: { linkId?: string } | null): VersionSkew {
+export function withLinkChildSkewAdvice(
+  skew: VersionSkew,
+  link: { linkId?: string; startedByChild?: boolean } | null,
+): VersionSkew {
   if (!link || skew.relation !== "cli-newer") return skew;
   const id = link.linkId ?? "<id from ocx connect status --json>";
+  const steps = link.startedByChild
+    ? "Run ocx disconnect here (it also revokes the link on the Home), then ocx service restart, then connect this Child to the Home again."
+    : `Remove the link on the Home first with ocx link revoke --link-id ${id}, which also disconnects this Child, `
+      + "then run ocx service restart here and add the link again from the Home. "
+      + `If the Home no longer lists the link, run ocx disconnect --expect-link ${id} here instead of the revoke.`;
   return {
     ...skew,
     warning: `CLI ${skew.cliVersion} does not match the running proxy ${skew.proxyVersion} — the running proxy is older than this CLI. `
-      + "This Child is connected over a Remote Link, so ocx service restart refuses here. "
-      + `Run ocx disconnect --expect-link ${id}, then ocx service restart, then link this machine again from the Home.`,
+      + `This Child is connected over a Remote Link, so ocx service restart refuses here. ${steps}`,
   };
 }
 
 /**
  * The link a scheduler restart would refuse for, or null. Same inputs as the guard: an installed
  * Task Scheduler service, which only Windows reports (WinSW has no such refusal), and a connection
- * over a Remote Link.
+ * over a Remote Link. `startedByChild` reads this machine's own link records; an id it cannot
+ * check is treated as Home-initiated, whose advice starts on the Home.
  */
 export function schedulerRestartRefusedLink(input: {
   serviceBackend: string | null;
   connection: ClientConnectionState;
-}): { linkId?: string } | null {
+  startedByChild: (linkId: string) => boolean;
+}): { linkId?: string; startedByChild?: boolean } | null {
   if (input.serviceBackend !== "scheduler") return null;
   const { connection } = input;
   if (connection.kind !== "connected" || connection.value.transport !== "link") return null;
   const linkId = connection.value.link?.linkId;
-  return linkId ? { linkId } : {};
+  return linkId ? { linkId, startedByChild: input.startedByChild(linkId) } : {};
 }

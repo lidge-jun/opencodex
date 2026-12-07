@@ -41,6 +41,7 @@ import { installDetectionStatus, type InstallDetectionStatus } from "./status-in
 import { windowsDesktopInstall, withDesktopSkewAdvice } from "../desktop-update/install";
 import { collectLocalCredentials, type LocalCredentialSnapshot } from "../local-credentials/inventory";
 import { collectLinkConnectionGeneration } from "./status-link";
+import { readChildLinkMarker, readClientLinkState } from "../client/link-state";
 
 /**
  * The state of the data-plane admission secret the SERVICE will use. State only -- never the value.
@@ -986,7 +987,7 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   // #9359: a linked Child's scheduler restart refuses, so its advice must not send it there.
   // The Desktop advice is applied last and wins, since it names update --desktop instead.
   const linkChildSkew = withLinkChildSkewAdvice(computeVersionSkew(packageVersion(), live?.version), schedulerRestartRefusedLink({
-    serviceBackend: service.backend, connection: readClientConnectionState(),
+    serviceBackend: service.backend, connection: readClientConnectionState(), startedByChild: linkStartedByThisChild,
   }));
   const versionSkew = withDesktopSkewAdvice(linkChildSkew, windowsDesktopInstall(), live?.source);
   // A service can be registered and still not serve: the manager reports the job
@@ -1182,4 +1183,17 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       ...appliedCodexSettings,
     },
   };
+}
+
+/**
+ * Whether this Child started the link itself, by the records `ocx disconnect --expect-link` checks
+ * before refusing with client_initiated_link (src/client/connect.ts). Unreadable records answer false.
+ */
+function linkStartedByThisChild(linkId: string): boolean {
+  try {
+    const marker = readChildLinkMarker();
+    return readClientLinkState()?.linkId === linkId || (marker.kind === "link" && marker.linkId === linkId);
+  } catch {
+    return false;
+  }
 }

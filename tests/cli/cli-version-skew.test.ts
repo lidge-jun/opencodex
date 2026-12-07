@@ -144,17 +144,26 @@ describe("version skew detection", () => {
 describe("linked Windows Child skew advice", () => {
   const linked = { kind: "connected", value: { transport: "link", link: { linkId: "lnk_33a3b52e8971b6ee" } } } as never;
 
-  test("names disconnect, restart and relink in that order instead of a bare service restart", () => {
-    const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), { linkId: "lnk_33a3b52e8971b6ee" });
+  test("a Home-initiated link is removed on the Home first, then restarted and added again", () => {
+    const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), { linkId: "lnk_33a3b52e8971b6ee", startedByChild: false });
     expect(skew.relation).toBe("cli-newer");
     expect(skew.warning).toBe("CLI 2.100.12 does not match the running proxy 2.43.0 — "
       + "the running proxy is older than this CLI. This Child is connected over a Remote Link, so ocx service restart refuses here. "
-      + "Run ocx disconnect --expect-link lnk_33a3b52e8971b6ee, then ocx service restart, then link this machine again from the Home.");
+      + "Remove the link on the Home first with ocx link revoke --link-id lnk_33a3b52e8971b6ee, which also disconnects this Child, "
+      + "then run ocx service restart here and add the link again from the Home. "
+      + "If the Home no longer lists the link, run ocx disconnect --expect-link lnk_33a3b52e8971b6ee here instead of the revoke.");
   });
 
-  test("a link with no recorded id still gets the order, pointing at where the id is shown", () => {
+  test("a Child-initiated link uses a plain disconnect, which --expect-link would refuse", () => {
+    const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), { linkId: "lnk_c", startedByChild: true });
+    expect(skew.warning).toEndWith("so ocx service restart refuses here. "
+      + "Run ocx disconnect here (it also revokes the link on the Home), then ocx service restart, then connect this Child to the Home again.");
+    expect(skew.warning).not.toContain("--expect-link");
+  });
+
+  test("a link with no recorded id gets the Home order, pointing at where the id is shown", () => {
     const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), {});
-    expect(skew.warning).toContain("Run ocx disconnect --expect-link <id from ocx connect status --json>, then ocx service restart");
+    expect(skew.warning).toContain("ocx link revoke --link-id <id from ocx connect status --json>");
   });
 
   test("leaves every other skew untouched", () => {
@@ -166,18 +175,25 @@ describe("linked Windows Child skew advice", () => {
   });
 
   test("applies only where the scheduler restart guard refuses", () => {
-    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: linked })).toEqual({ linkId: "lnk_33a3b52e8971b6ee" });
-    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler",
+    const asked: string[] = [];
+    const startedByChild = (id: string) => { asked.push(id); return id === "lnk_child"; };
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: linked, startedByChild }))
+      .toEqual({ linkId: "lnk_33a3b52e8971b6ee", startedByChild: false });
+    const childLinked = { kind: "connected", value: { transport: "link", link: { linkId: "lnk_child" } } } as never;
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: childLinked, startedByChild }))
+      .toEqual({ linkId: "lnk_child", startedByChild: true });
+    expect(asked).toEqual(["lnk_33a3b52e8971b6ee", "lnk_child"]);
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", startedByChild,
       connection: { kind: "connected", value: { transport: "link" } } as never })).toEqual({});
     // WinSW, launchd and systemd restarts carry no link-Child refusal, and no service has nothing to restart.
     for (const serviceBackend of ["native", "launchd", "systemd", null]) {
-      expect(schedulerRestartRefusedLink({ serviceBackend, connection: linked })).toBeNull();
+      expect(schedulerRestartRefusedLink({ serviceBackend, connection: linked, startedByChild: () => true })).toBeNull();
     }
     // A hub client, no connection, or a config that cannot be read: not a linked Child.
     expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler",
-      connection: { kind: "connected", value: { transport: "hub" } } as never })).toBeNull();
-    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: { kind: "disconnected" } })).toBeNull();
-    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: { kind: "invalid", reason: "x" } })).toBeNull();
+      connection: { kind: "connected", value: { transport: "hub" } } as never, startedByChild: () => true })).toBeNull();
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: { kind: "disconnected" }, startedByChild: () => true })).toBeNull();
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: { kind: "invalid", reason: "x" }, startedByChild: () => true })).toBeNull();
   });
 });
 
