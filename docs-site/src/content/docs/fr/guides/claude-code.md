@@ -77,6 +77,19 @@ ignore les identifiants Anthropic introduits uniquement par un fichier dotenv du
 dans votre shell reste toujours prioritaire, quel que soit le mode d'authentification. Pour utiliser volontairement une clé API,
 exportez-la (`export ANTHROPIC_API_KEY=...`) au lieu de la laisser dans un fichier de projet.
 
+Il en va de même pour toute autre variable introduite par un dotenv de projet, comme un `PORT`
+ou une URL de base de données destinés aux outils du projet lui-même. Claude Code lancé
+directement ne charge jamais de dotenv de projet : `ocx claude` tient donc ces valeurs à
+l'écart de la session routée comme de la session native, tandis qu'OpenCodex peut toujours
+les lire pour sa propre interpolation de configuration. Exportez la variable dans votre shell
+si la session de l'agent doit la voir. Pour des réglages Claude Code propres à un projet, utilisez le bloc
+`env` du fichier `.claude/settings.json` du projet, que Claude Code applique lui-même.
+Ce filtrage repose sur la liste des noms de variables que le lanceur `ocx` publié transmet à
+l'environnement d'exécution Bun. Un lancement direct via `bun src/cli/index.ts`, ou un
+environnement trop volumineux pour être listé (sous Windows, proche de la limite de 32 767
+caractères du bloc d'environnement), laisse en place les valeurs du dotenv de projet, et les
+noms `OCX_*` ne sont jamais filtrés.
+
 ### Lancement natif de repli quand le routage Claude est désactivé
 
 `ocx claude` échouait auparavant avec une erreur lorsque le routage Claude était désactivé. Il lance
