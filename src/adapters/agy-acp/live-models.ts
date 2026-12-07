@@ -150,7 +150,7 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: Catalog
           return finish({
             ok: false,
             reason: "provider",
-            error: frame.error.code === ACP_AUTH_REQUIRED ? "Sign in first with `agy acp --login`." : "Antigravity ACP refused model discovery.",
+            error: (frame.error.code === ACP_AUTH_REQUIRED || frame.error.signInRequired) ? "Sign in first with `agy acp --login`." : "Antigravity ACP refused model discovery.",
           });
         }
         const result = frame.result as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown; agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | null;

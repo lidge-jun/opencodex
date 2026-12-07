@@ -916,11 +916,11 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }
     }
 
-    function onReply(kind: Pending, result: unknown, error: { code?: unknown } | undefined): void {
+    function onReply(kind: Pending, result: unknown, error: { code?: unknown; signInRequired?: boolean } | undefined): void {
       if (error) {
         // A session agy no longer knows falls back to the full replay in a new session.
-        if (kind === "session/resume" && error.code !== ACP_AUTH_REQUIRED) { resumeFrom = undefined; return startNewSession(); }
-        if (error.code === ACP_AUTH_REQUIRED) return fail("agy_login_required");
+        if (kind === "session/resume" && error.code !== ACP_AUTH_REQUIRED && !error.signInRequired) { resumeFrom = undefined; return startNewSession(); }
+        if ((error.code === ACP_AUTH_REQUIRED || error.signInRequired)) return fail("agy_login_required");
         const code = typeof error.code === "number" && Number.isSafeInteger(error.code) ? error.code : undefined;
         return fail("agy_acp_protocol", `${kind} failed${code !== undefined ? `, code ${code}` : ""}`);
       }

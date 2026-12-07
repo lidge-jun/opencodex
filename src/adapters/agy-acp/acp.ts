@@ -116,7 +116,7 @@ export function methodNotFoundFrame(id: JsonRpcId): Frame {
 export type ClassifiedFrame =
   | { kind: "request"; id: JsonRpcId; method: string; params: unknown }
   | { kind: "notification"; method: string; params: unknown }
-  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown } }
+  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown; signInRequired?: boolean } }
   | { kind: "invalid" };
 
 const isId = (value: unknown): value is JsonRpcId =>
@@ -131,7 +131,8 @@ export function classifyFrame(frame: unknown): ClassifiedFrame {
     return isId(f.id) ? { kind: "request", id: f.id, method: f.method, params: f.params } : { kind: "invalid" };
   }
   if (isId(f.id) && ("result" in f || "error" in f)) {
-    const error = f.error && typeof f.error === "object" ? f.error as { code?: unknown } : undefined;
+    const rawError = f.error && typeof f.error === "object" ? f.error as { code?: unknown; message?: unknown } : undefined;
+    const error = rawError ? { code: rawError.code, ...(rawError.code === -32603 && typeof rawError.message === "string" && rawError.message.startsWith("No browser is available here") ? { signInRequired: true } : {}) } : undefined;
     return { kind: "response", id: f.id, ...(error ? { error } : { result: f.result }) };
   }
   return { kind: "invalid" };
