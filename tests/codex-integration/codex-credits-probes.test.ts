@@ -129,6 +129,27 @@ describe("main credits publication", () => {
 });
 
 describe("pool credits publication", () => {
+  test.each([
+    ["positive", true, false, false, "42", false],
+    ["no credits", false, false, false, "42", true],
+    ["overage reached", true, true, false, "42", true],
+    ["spend control reached", true, false, true, "42", true],
+    ["zero balance", true, false, false, "0", true],
+    ["probe failure", true, false, false, "failure", true],
+  ])("Team paid credit admission: %s", async (_label, hasCredits, overage, reached, balance, held) => {
+    savePool();
+    globalThis.fetch = (async input => String(input).endsWith("/remaining_balance")
+      ? balance === "failure" ? new Response(null, { status: 503 }) : Response.json({ balance })
+      : Response.json({
+        plan_type: "team", credits: { has_credits: hasCredits, unlimited: false, overage_limit_reached: overage, balance: null },
+        spend_control: { reached }, rate_limit: { allowed: false, limit_reached: true, primary_window: {
+          used_percent: 100, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600,
+        } },
+      })) as typeof fetch;
+    const result = await fetchFreshPoolAccountQuota(account.id, null);
+    expect(isCodexAccountHeldForCredits({ creditCodexAccountIds: [account.id] }, account.id, result.quota, "team", Date.now())).toBe(held);
+  });
+
   test.each(["25000.0000000000", "0", "-10.14", "invalid", "unavailable"])(
     "Team quota probe checks a missing workspace balance (%s) without granting consent",
     async balance => {
