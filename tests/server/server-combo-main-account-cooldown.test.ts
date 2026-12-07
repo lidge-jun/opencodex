@@ -176,7 +176,7 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
     return { status: response.status, body: await response.text() };
   }
 
-  for (const verdict of ["bound 100%", "display-only 100%", "usage_limit_exceeded", "refusal with reset header", "rate_limit_exceeded"] as const) {
+  for (const verdict of ["bound 100%", "wire 100%", "display-only 100%", "usage_limit_exceeded", "refusal with reset header", "rate_limit_exceeded"] as const) {
     test(`JEV main-only pool / credits off: ${verdict}`, async () => {
       const { setAccountQuotaFromParsed, clearAccountQuota } = await import("../../src/codex/quota");
       const { observeMainQuotaCredential } = await import("../../src/codex/main-account-cache");
@@ -199,6 +199,12 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
         }
         if (url.origin !== "https://chatgpt.com" || auth !== `Bearer ${mainBearer}`) throw new Error("unexpected fixture destination");
         actual.push("native main");
+        if (verdict === "wire 100%") {
+          return Response.json(responsesSuccess("served", model), { headers: {
+            "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "10080",
+            "x-codex-primary-reset-at": String(Math.floor(Date.now() / 1000) + 3600),
+          } });
+        }
         if (verdict.includes("100%")) return Response.json(responsesSuccess("served", model));
         const code = verdict === "refusal with reset header" ? "usage_limit_exceeded" : verdict;
         const headers: Record<string, string> = verdict === "refusal with reset header"
@@ -207,7 +213,7 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
           type: code, message: code, resets_in_seconds: 60 } }, { status: 429, headers });
       }) as typeof fetch);
       try {
-        if (verdict.includes("100%")) {
+        if (verdict === "bound 100%" || verdict === "display-only 100%") {
           const writer = observeMainQuotaCredential(mainBearer, MAIN_TOKEN_SUBJECT);
           expect(writer).toBeDefined();
           setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, { weeklyPercent: 100, weeklyResetAt: Math.floor(Date.now() / 1000) + 3600 },
@@ -215,7 +221,12 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
         }
         const response = await post(cfg);
         if (verdict === "bound 100%") expect(actual).toEqual(["paid"]);
-        else if (verdict === "display-only 100%") expect(actual).not.toContain("paid");
+        else if (verdict === "wire 100%") {
+          expect(response.status).toBe(200);
+          expect(actual).toEqual(["native main"]);
+          expect((await post(cfg)).status).toBe(200);
+          expect(actual).toEqual(["native main", "paid"]);
+        } else if (verdict === "display-only 100%") expect(actual).not.toContain("paid");
         else if (verdict === "usage_limit_exceeded" || verdict === "refusal with reset header") {
           expect(response.status, response.body).toBe(200);
           expect(actual).toEqual(["native main", "paid"]);
