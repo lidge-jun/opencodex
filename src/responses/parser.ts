@@ -784,7 +784,7 @@ export function parseRequest(
         continue;
       }
 
-      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output") {
+      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output" || effectiveType === "local_shell_call_output") {
         if (effectiveType === "shell_call_output" && shellReplay === "text") {
           pendingReasoning.length = 0;
           const content = shellCallOutputContent((item as { output?: string | unknown[] }).output);
@@ -801,6 +801,24 @@ export function parseRequest(
           continue;
         }
         const output = item as { call_id: string; output?: string | unknown[] };
+        if (effectiveType === "local_shell_call_output") {
+          const callId = typeof output.call_id === "string" ? output.call_id : "";
+          // Strict translated routes reject a tool result with no issued call. The same
+          // request used to skip this item, so keep the text as a user message instead.
+          if (!findToolById(messages, callId).name) {
+            pendingReasoning.length = 0;
+            const rendered = outputToToolResultContent(output.output);
+            const label = `[tool output for ${callId || "unknown call"}]`;
+            messages.push({
+              role: "user",
+              content: typeof rendered === "string"
+                ? (rendered.length > 0 ? label + "\n" + rendered : label)
+                : [{ type: "text", text: label }, ...rendered],
+              timestamp: now,
+            });
+            continue;
+          }
+        }
         attachPendingReasoningToCallOwner(messages, output.call_id, pendingReasoning);
         pendingReasoning.length = 0;
         const toolInfo = findToolById(messages, output.call_id);

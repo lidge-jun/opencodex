@@ -227,7 +227,7 @@ export function repairUnidentifiedToolOutputItems(body: unknown): unknown {
  *   `repairOrphanOutputs` is enabled
  *   ("No tool call found for function call output with call_id ..."). Converted to user
  *   messages so the result text survives. `function_call_output` also pairs with
- *   `local_shell_call` (codex-rs emits shell outputs as function_call_output). A hosted
+ *   `local_shell_call` (codex-rs emits shell outputs as function_call_output, and an explicit local_shell_call_output is the same result). A hosted
  *   `shell_call` is satisfied by `shell_call_output` or `function_call_output`; a missing
  *   result is still synthesized as `function_call_output`. The hosted output item itself
  *   is left unchanged.
@@ -416,7 +416,7 @@ export function repairOrphanedInputItems(
       kind = 2;
     } else if (item.type === "custom_tool_call") {
       customCallIds.add(id);
-    } else if (item.type === "function_call_output") {
+    } else if (item.type === "function_call_output" || item.type === "local_shell_call_output") {
       functionOutputIds.add(id);
       kind = 4;
       output = true;
@@ -453,9 +453,10 @@ export function repairOrphanedInputItems(
   for (const item of input) {
     if (!isPlainObject(item)) { flushPendingSyntheticOutputs(); repaired.push(item); continue; }
     if (dropReasoning && item.type === "reasoning") { changed = true; continue; }
-    // A hosted shell result whose call is absent is the same orphan as a function output: keep its
-    // text as a labeled user message instead of leaving an unresolved reference upstream.
-    if (item.type === "shell_call_output" && repairOrphanOutputs) {
+    // A hosted shell result, or an explicit local shell result, whose call is absent is the same
+    // orphan as a function output. Keep its text as a labeled user message. Leaving the local
+    // shell item in place also makes adjacency normalization refuse every other pair.
+    if ((item.type === "shell_call_output" || item.type === "local_shell_call_output") && repairOrphanOutputs) {
       const callId = typeof item.call_id === "string" ? item.call_id : "";
       if (callId.length > 0 && !functionCallIds.has(callId)) {
         flushPendingSyntheticOutputs();
@@ -546,7 +547,7 @@ export function repairOrphanedInputItems(
   const outputKeyOf = (item: unknown): string | null => {
     if (!isPlainObject(item) || typeof item.call_id !== "string") return null;
     if (item.type === "shell_call_output" && hasCompleteMixedPairs(item.call_id)) return `hosted-shell:${item.call_id}`;
-    if (item.type === "function_call_output" || item.type === "shell_call_output") return `function:${item.call_id}`;
+    if (item.type === "function_call_output" || item.type === "shell_call_output" || item.type === "local_shell_call_output") return `function:${item.call_id}`;
     if (item.type === "custom_tool_call_output") return `custom:${item.call_id}`;
     return null;
   };
@@ -645,6 +646,8 @@ function toolOutputParts(output: ToolOutputContent): unknown[] {
  * ollama-native mapper uses since #6576), so no content is dropped and no call is fabricated.
  * String outputs stay strings when every piece is a string; otherwise all pieces become content
  * parts. Reused call ids, outputs without a call, and outputs before their call stay untouched.
+ * An explicit local_shell_call_output stays out of this merge: its output is a JSON string, and
+ * joining two of them is not valid JSON.
  */
 export function mergeRepeatedResponsesToolOutputs(body: unknown): unknown {
   if (!isPlainObject(body) || !Array.isArray(body.input)) return body;
@@ -728,7 +731,7 @@ function normalizeAdjacentToolBatches(body: unknown): unknown {
       appendIndex(calls, `function:${item.call_id}`, index);
     } else if (item.type === "custom_tool_call") {
       appendIndex(calls, `custom:${item.call_id}`, index);
-    } else if (item.type === "function_call_output") {
+    } else if (item.type === "function_call_output" || item.type === "local_shell_call_output") {
       if (shellOnly.has(item.call_id)) continue;
       appendIndex(outputs, `function:${item.call_id}`, index);
     } else if (item.type === "custom_tool_call_output") {

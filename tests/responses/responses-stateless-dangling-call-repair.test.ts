@@ -107,6 +107,16 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(input[1]).toMatchObject({ call_id: "hosted-shell", output: "ok" });
   });
 
+  test("keeps a local_shell_call_output instead of synthesizing a second result", async () => {
+    const { body } = await drive([
+      { type: "local_shell_call", call_id: "call_sh", status: "completed", action: { type: "exec", command: ["pwd"] } },
+      { type: "local_shell_call_output", call_id: "call_sh", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type)).toEqual(["local_shell_call", "local_shell_call_output"]);
+    expect(input[1]).toMatchObject({ call_id: "call_sh", output: "ok" });
+  });
+
   test("lowers an orphaned shell_call_output to a labeled user message with its text", async () => {
     const { body } = await drive([
       { type: "shell_call_output", call_id: "gone-shell", output: [
@@ -118,6 +128,24 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
     expect(input.some(item => item.type === "shell_call_output")).toBe(false);
     expect(input[0]).toMatchObject({ type: "message", role: "user" });
     expect(JSON.stringify(input[0])).toContain("[tool output for gone-shell]\\nlisting\\n[exit 0]");
+  });
+
+  test("an orphan local_shell_call_output does not block another pair", async () => {
+    const { body } = await drive([
+      { type: "function_call", id: "fc_a", call_id: "call_a", name: "exec_command", arguments: "{}" },
+      { type: "local_shell_call_output", call_id: "gone-local", output: "{\"ok\":true}" },
+      { type: "message", role: "developer", content: [{ type: "input_text", text: "hook" }] },
+      { type: "function_call_output", call_id: "call_a", output: "ok" },
+    ]);
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type === "message" ? item.type : item.type + ":" + item.call_id)).toEqual([
+      "function_call:call_a",
+      "function_call_output:call_a",
+      "message",
+      "message",
+    ]);
+    expect(JSON.stringify(input)).toContain("[tool output for gone-local]\\n{\\\"ok\\\":true}");
+    expect(input.some(item => item.type === "local_shell_call_output")).toBe(false);
   });
 
   test("a dangling shell placeholder does not block function-call adjacency", async () => {
