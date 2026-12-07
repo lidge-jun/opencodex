@@ -1,7 +1,8 @@
-import type { Server } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 import { cliCatalogKind, rewriteCliCatalogResponse, type CliCatalogKind } from "./cli-catalog";
 import type { PemKeyPair } from "./local-ca";
 import type { PickerModelEntry } from "./picker-bootstrap";
+import { relayClose, relayMessage, relayOpen, upgradeRelay, type RelayState } from "./websocket-relay";
 
 /**
  * TLS listener that terminates intercepted `api.anthropic.com` tunnels.
@@ -127,7 +128,16 @@ export function startClaudeInterceptListener<T = undefined>(options: ClaudeInter
     tls: { cert: options.leaf.certPem, key: options.leaf.keyPem },
     idleTimeout: options.idleTimeout ?? 255,
     ...(options.maxRequestBodySize !== undefined ? { maxRequestBodySize: options.maxRequestBodySize } : {}),
+    websocket: {
+      idleTimeout: 0,
+      open: ws => relayOpen(ws as unknown as ServerWebSocket<RelayState>),
+      message: (ws, message) => relayMessage(ws as unknown as ServerWebSocket<RelayState>, message),
+      close: (ws, code, reason) => relayClose(ws as unknown as ServerWebSocket<RelayState>, code, reason),
+    },
     async fetch(req, requestServer) {
+      if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+        return upgradeRelay(req, requestServer, options.route?.(req) === "relay-native" ? CLAUDE_INTERCEPT_UPSTREAM : upstreamBase);
+      }
       const url = new URL(req.url);
       const native = options.route?.(req) === "relay-native";
       if (!native && isClaudeInterceptedPath(url.pathname, req.method)) {

@@ -139,6 +139,68 @@ test("GET on /v1/messages is relayed rather than dispatched", async () => {
   expect(relayHits[0]).toStartWith("GET /v1/messages ");
 });
 
+test("Remote Control registration and work polling follow the native HTTP relay", async () => {
+  const { proxy, ca, seen, relayHits } = await startPair();
+  const registration = await viaProxy(proxy.port, ca.certPem, "POST", "/v1/environments/bridge", '{"kind":"test"}');
+  const poll = await viaProxy(proxy.port, ca.certPem, "GET", "/v1/environments/test/work/poll");
+  expect(registration.status).toBe(200);
+  expect(poll.status).toBe(200);
+  expect(relayHits.map(hit => hit.split(" host=")[0])).toEqual([
+    "POST /v1/environments/bridge", "GET /v1/environments/test/work/poll",
+  ]);
+  expect(seen).toHaveLength(0);
+});
+
+test("Remote Control WebSocket upgrades through CONNECT and relays frames and close", async () => {
+  const ca = createLocalInterceptCa();
+  const leaf = issueLocalInterceptLeaf(ca, CLAUDE_INTERCEPT_HOSTS);
+  const received = Promise.withResolvers<{ path: string; auth: string | null; beta: string | null; protocol: string | null }>();
+  const upstreamClosed = Promise.withResolvers<number>();
+  const upstream = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch(req, server) {
+      received.resolve({ path: new URL(req.url).pathname, auth: req.headers.get("authorization"), beta: req.headers.get("anthropic-beta"), protocol: req.headers.get("sec-websocket-protocol") });
+      if (server.upgrade(req, { headers: { "sec-websocket-protocol": "session" } })) return undefined;
+      return new Response("upgrade required", { status: 400 });
+    },
+    websocket: {
+      message(ws, message) { ws.send(message); },
+      close(_ws, code) { upstreamClosed.resolve(code); },
+    },
+  });
+  cleanups.push(() => upstream.stop(true));
+  const listener = startClaudeInterceptListener({ leaf, upstreamBase: `http://127.0.0.1:${upstream.port}`, dispatch: async () => new Response("unexpected dispatch", { status: 500 }) });
+  cleanups.push(() => listener.stop(true));
+  const proxy = await startConnectProxy(0, { interceptPort: listener.port!, authToken: AUTH_TOKEN });
+  cleanups.push(proxy.close);
+  const ws = new WebSocket("wss://api.anthropic.com/v1/session_ingress/ws/session_test", {
+    proxy: `http://opencodex:${AUTH_TOKEN}@127.0.0.1:${proxy.port}`,
+    tls: { ca: ca.certPem },
+    headers: { authorization: "Bearer test", "anthropic-beta": "test-beta" },
+    protocols: ["session"],
+  });
+  const opened = Promise.withResolvers<void>();
+  const echoed = Promise.withResolvers<string>();
+  const binary = Promise.withResolvers<ArrayBuffer>();
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { opened.resolve(); ws.send("hello"); };
+  ws.onmessage = event => {
+    if (typeof event.data === "string") echoed.resolve(event.data);
+    else binary.resolve(event.data as ArrayBuffer);
+  };
+  ws.onerror = () => opened.reject(new Error("WebSocket upgrade failed"));
+  try {
+    await opened.promise;
+    expect(await echoed.promise).toBe("hello");
+    ws.send(new Uint8Array([0, 127, 255]));
+    expect([...new Uint8Array(await binary.promise)]).toEqual([0, 127, 255]);
+    expect(ws.protocol).toBe("session");
+    expect(await received.promise).toEqual({ path: "/v1/session_ingress/ws/session_test", auth: "Bearer test", beta: "test-beta", protocol: "session" });
+    ws.close(4001, "done");
+    expect(await upstreamClosed.promise).toBe(4001);
+  } finally { ws.close(); }
+}, 10000);
+
 test("other CONNECT targets are relayed blind, including pipelined bytes after the head", async () => {
   const { proxy } = await startPair();
   const out = await new Promise<string>((resolve, reject) => {

@@ -400,6 +400,8 @@ entries, is kept.
 
 Claude Desktop first-party routes its Code tab and subagents through OpenCodex. The standalone Claude Code CLI has a separate first-party switch. Both clients read the same `~/.claude/settings.json` proxy and CA settings: if only one switch is on, the other client still transits the local proxy, where TLS terminates, but its Messages requests relay to Anthropic unchanged. Other Anthropic paths relay unchanged and unrelated hosts remain blind tunnels. With the CLI switch on, the standalone `claude` also lists routed models in `/model`; see [Model picker in the CLI](#model-picker-in-the-cli).
 
+Remote Control WebSocket connections to the Anthropic API are relayed through the intercept. If Remote Control remains unavailable, check Claude Code's [Remote Control requirements](https://code.claude.com/docs/en/remote-control#requirements): settings such as `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` can disable its feature checks independently of OpenCodex routing.
+
 :::note[Windows system proxy (Clash, v2rayN, corporate proxies)]
 When picker intent is off at OpenCodex startup, its Windows relay stays unbound. Turning picker
 mode on later starts it within the running service; OpenCodex does not need a restart.
