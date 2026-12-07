@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { CLIENT_ERROR_CONTRACTS } from "../../src/lib/client-error-body";
-import { isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalResponse } from "../../src/lib/upstream-retry";
+import { isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalResponse, replayRefusalEvent, replayRefusedStatus, setReplayRefusalRetryable } from "../../src/lib/upstream-retry";
 import type { MessagesFailureVerdictSink } from "../../src/claude/failure-verdict";
 import { collectAnthropicMessageResponse, encodeAnthropicMessageSse, foldAnthropicMessage } from "../../src/protocols/encoders/messages";
 import type { AdapterEvent } from "../../src/types";
@@ -44,9 +44,39 @@ for (const code of codes) for (const retryable of [undefined, false, true]) {
     const frames = text.trimEnd().split("\n\n");
     expect(frames).toHaveLength(1);
     expect(frames[0]).toStartWith("event: error\ndata: ");
-    expect(JSON.parse(frames[0]!.slice("event: error\ndata: ".length))).toEqual(payload(code));
+    expect(JSON.parse(frames[0]!.slice("event: error\ndata: ".length))).toEqual({
+      ...payload(code), ...(retryable === false && { retryable: false }),
+    });
   });
 }
+
+test("a configured retryable reset stays eligible unless the terminal carries a veto", async () => {
+  const code = "upstream_reset_replay_refused";
+  const previous = replayRefusedStatus(code) === 502;
+  setReplayRefusalRetryable(true);
+  try {
+    for (const veto of [false, true]) {
+      const stream = encodeAnthropicMessageSse((async function* () { yield replayRefusalEvent(code, veto); })(), {
+        model: "fixture", translatorBudget: createTestTranslatorBudget(),
+      });
+      const text = await new Response(stream).text();
+      expect(JSON.parse(text.split("data: ")[1]!).retryable).toBe(veto ? false : undefined);
+    }
+  } finally {
+    setReplayRefusalRetryable(previous);
+  }
+});
+
+test("uncoded Messages veto keeps its status and suppresses the upstream diagnostic", async () => {
+  const response = await foldAnthropicMessage(events("server_error", 503, false), {
+    model: "fixture", translatorBudget: createTestTranslatorBudget(),
+  });
+  expect(response.status).toBe(503);
+  expect(response.headers.get("x-should-retry")).toBe("false");
+  const text = await response.text();
+  expect(text).not.toContain(diagnostic);
+  expect(JSON.parse(text)).toMatchObject({ retryable: false, error: { message: "Provider error 503: upstream diagnostic withheld for a non-replayable failure" } });
+});
 
 test("an unrelated adapter error keeps the ordinary folded 502 policy", async () => {
   const response = await foldAnthropicMessage((async function* () {

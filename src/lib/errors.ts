@@ -130,7 +130,6 @@ export function responsesCompletionError(
   const nonblank = (value: unknown): string | undefined =>
     typeof value === "string" && value.trim() ? value : undefined;
   let firstError: CompletionError | undefined;
-  let carrierVeto = false;
   for (const candidate of [event.error, event.last_error, event.response?.error, event.response?.last_error]) {
     if (typeof candidate === "string") {
       if (nonblank(candidate)) firstError ??= { message: candidate };
@@ -140,12 +139,9 @@ export function responsesCompletionError(
       const code = nonblank(record.code);
       const message = nonblank(record.message);
       if (type || code || message) firstError ??= { type, code, message };
-      else if (!carrierVeto) {
-        carrierVeto = replayRefusalVerdict({ error: record }).explicitVeto;
-      }
     }
   }
-  return firstError ?? (carrierVeto ? {} : undefined);
+  return firstError;
 }
 
 /** First nonblank string across the canonical upstream error paths, in priority order. */

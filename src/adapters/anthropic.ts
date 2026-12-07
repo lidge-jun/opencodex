@@ -1636,7 +1636,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   ...(refusalCode === undefined ? {} : { code: refusalCode }),
                   ...(veto ? { retryable: false } : {}),
                   ...(veto || refusalCode !== undefined
-                    ? { usage: usageFromAnthropic(data.usage ?? pendingUsage) } : {}),
+                    ? { usage: usageFromAnthropic(mergeAnthropicUsage(pendingUsage, data.usage)) } : {}),
                 };
                 return;
               }

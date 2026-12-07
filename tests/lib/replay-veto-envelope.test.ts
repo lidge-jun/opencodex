@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { fetchWithTransientRetry, hasClientReplayVeto, observedReplayRefusalCode, replayRefusalVerdict, REPLAY_REFUSAL_MESSAGE } from "../../src/lib/upstream-retry";
 
 import { NON_REPLAYABLE_COMPLETION_MESSAGE, recordCommittedPrivacyTerminal, rewriteNonRetryableFailurePayload } from "../../src/server/responses/non-replayable-error";
-import { bareUpstreamError } from "../../src/server/bare-upstream-error";
+import { bareUpstreamError, reduceBareUpstreamEvidence } from "../../src/server/bare-upstream-error";
 import { xaiPrivacyModeRefusal } from "../../src/providers/xai-privacy-mode";
 
 const code = "upstream_response_refused";
@@ -75,7 +75,7 @@ for (const [path, wrap] of Object.entries(carriers)) {
       const terminal = JSON.stringify({
         ...wrap({ ...fields, message: diagnostic }),
         type: "response.completed",
-        last_error: body.last_error ?? { code: "server_error", message: diagnostic },
+        last_error: { code: "server_error", message: diagnostic, ...(body.last_error as Fields) },
       });
       const rewritten = rewriteNonRetryableFailurePayload(terminal, false, value => value);
       expect(JSON.parse(rewritten).response).toMatchObject({
@@ -115,6 +115,14 @@ test("bounds cause traversal, including cyclic records", () => {
 });
 
 for (const type of ["response.completed", "response.incomplete"] as const) {
+  for (const carrier of ["error", "last_error", "response.error", "response.last_error"]) {
+    test(`${type} preserves clean output with a veto-only ${carrier}`, () => {
+      const terminal = { type, ...carriers[carrier]!({ retryable: false }) };
+      expect(responsesCompletionError(terminal, type)).toBeUndefined();
+      const payload = JSON.stringify(terminal);
+      expect(rewriteNonRetryableFailurePayload(payload, false, value => value)).toBe(payload);
+    });
+  }
   for (const wrap of [carriers.root!, carriers.response!]) {
     for (const code of ["upstream_response_refused", "upstream_reset_replay_refused"]) {
       test(`${type} recognizes standalone ${code} at ${wrap({ code }).code ? "root" : "snapshot"}`, () => {
@@ -135,3 +143,13 @@ for (const type of ["response.completed", "response.incomplete"] as const) {
     });
   }
 }
+test("an untyped replay terminal supersedes provisional typed evidence and then stays terminal", () => {
+  const provisional = reduceBareUpstreamEvidence(undefined, { type: "error", code: "server_error", message: "temporary" });
+  expect(provisional?.typed).toBe(true);
+  expect(provisional?.terminal).not.toBe(true);
+  expect(reduceBareUpstreamEvidence(provisional, { error: { message: "another" } })).toBe(provisional);
+  const terminal = reduceBareUpstreamEvidence(provisional, { error: { code, retryable: false } });
+  expect(terminal?.terminal).toBe(true);
+  expect(terminal?.verdict.replayProjection).toBeDefined();
+  expect(reduceBareUpstreamEvidence(terminal, { type: "error", message: "later" })).toBe(terminal);
+});

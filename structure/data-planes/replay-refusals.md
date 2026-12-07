@@ -178,7 +178,7 @@ A recognized refusal code on the event, snapshot, or one of their error carriers
 Buffered coded completions and incomplete snapshots use the projected status and client retry directive and omit `Retry-After`.
 Streamed `response.completed` and `response.incomplete` use the buffered completion's error
 classifier on both carriers. A nonblank string or a record with a nonblank type, code, or message
-is meaningful. A veto alone leaves an otherwise clean completion unchanged.
+is meaningful. A veto alone leaves a clean completion unchanged, including a veto in `error` or `last_error` on the event or snapshot.
 An explicit retry veto on a generic failed completion preserves its failure status and code,
 withholds the upstream diagnostic, and sends `x-should-retry: false` without `Retry-After`.
 Combo preflight and WebSocket cache-miss recovery both honor

@@ -19,12 +19,13 @@ import {
   isTranslatorBudgetExceededError,
   type TranslatorBudget,
 } from "../../lib/translator-budget";
-import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, isTransientUpstreamStatus, replayRefusedStatus, withheldReplayStatus } from "../../lib/upstream-retry";
-import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../lib/errors";
+import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, isTransientUpstreamStatus, replayRefusedStatus, terminalReplayVetoStatus } from "../../lib/upstream-retry";
+import { isTerminalRefusalCode, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../lib/errors";
 import { encodeReasoningEnvelope } from "../../responses/reasoning-envelope";
 import { responsesUsage, webSearchAction } from "../../bridge/internal";
 import {
   anthropicErrorBody,
+  anthropicReplayFailurePayload,
   anthropicErrorType,
   isThroughputLimitText,
   anthropicFailedStatus,
@@ -200,13 +201,15 @@ function createAnthropicMessageWriter(
     terminated = true;
     const type = code === "translation_buffer_limit" ? "request_too_large"
       : upstreamDerived && isTransientUpstreamStatus(status) ? "overloaded_error" : anthropicErrorType(status);
-    const legacy = anthropicErrorBody(status, message, type, code);
     const replayRefusalCode = isReplayRefusalCode(code) ? code : undefined;
-    const payload = !replayRefusalCode && replayVetoStatus !== undefined ? { ...legacy, retryable: false } : ownedAnthropicErrorPayload({ status, type, code, evidence: evidence ?? { status, message }, contract,
-      overflow: !replayRefusalCode && messagesOverflowPresentation((legacy.error as Rec).message),
-      condition: code === "context_length_exceeded" && isThroughputLimitText(message) ? "rate_limited" : undefined,
-      ...(local && !replayRefusalCode ? { localError: markProxyError({ message }, proxyMessagePresentation(options.proxyErrorContext, message, { type: evidence?.type, code: evidence?.code ?? code })) } : {}),
-    });
+    const legacy = anthropicErrorBody(status, message, type, code);
+    const payload = replayRefusalCode || replayVetoStatus !== undefined
+      ? anthropicReplayFailurePayload(status, replayRefusalCode, replayVetoStatus !== undefined)
+      : ownedAnthropicErrorPayload({ status, type, code, evidence: evidence ?? { status, message }, contract,
+        overflow: messagesOverflowPresentation((legacy.error as Rec).message),
+        condition: code === "context_length_exceeded" && isThroughputLimitText(message) ? "rate_limited" : undefined,
+        ...(local ? { localError: markProxyError({ message }, proxyMessagePresentation(options.proxyErrorContext, message, { type: evidence?.type, code: evidence?.code ?? code })) } : {}),
+      });
     const admitted = () => admitMessagesFailure(options.failureVerdictSink, payload, legacy, replayRefusalCode, replayVetoStatus);
     if (code === "translation_buffer_limit") {
       releaseThinkingBuffer(open);
@@ -409,16 +412,18 @@ function createAnthropicMessageWriter(
         return;
       }
       const message = typeof error.message === "string" ? error.message : "upstream request failed";
-      const deterministic = error.code === UNDECLARED_TOOL_CALL_ERROR_CODE;
+      const code = typeof error.code === "string" ? error.code : undefined;
+      const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE;
       const transportFailure = isEncoderTransportFailure(terminal);
       const classified = transportFailure ? { ...error, code: "upstream_stream_error", status: 502 } : error;
       const replayRefusalCode = isReplayRefusalCode(classified.code) ? classified.code : undefined;
       const overflow = isContextOverflowError(classified, message);
       const original = encoderOriginalErrorEvidence(terminal);
       const status = anthropicFailedStatus(classified, message);
-      const explicitVeto = terminal.retryable === false;
+      const explicitVeto = terminal.retryable === false || error.retryable === false;
       const refusalStatus = replayRefusalCode ? replayRefusedStatus(replayRefusalCode, explicitVeto) : undefined;
-      const replayVetoStatus = replayRefusalCode && explicitVeto ? refusalStatus : withheldReplayStatus(message, terminal.retryable);
+      const replayVetoStatus = replayRefusalCode && explicitVeto ? refusalStatus
+        : terminalReplayVetoStatus(message, explicitVeto && !deterministic && !isTerminalRefusalCode(code), original?.status ?? error.status);
       fail(refusalStatus ?? replayVetoStatus ?? status, message, !replayRefusalCode && !deterministic && replayVetoStatus === undefined,
         replayRefusalCode ?? (deterministic ? error.code as string : overflow ? "context_length_exceeded" : undefined),
         hasProxyErrorMessage(options.proxyErrorContext, message, { type: typeof error.type === "string" ? error.type : undefined, code: typeof error.code === "string" ? error.code : undefined }), replayRefusalCode ? "replay_refused" : transportFailure ? "transport_failed" : undefined,

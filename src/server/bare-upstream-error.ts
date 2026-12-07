@@ -194,7 +194,7 @@ function isBarePolicyTerminal(payload: unknown, code: string | undefined): boole
  *
  * A typed bare `error` is the provider's structured verdict, so the newest typed
  * frame wins. An untyped envelope is weaker evidence: it may replace an earlier
- * untyped frame, but it never replaces a typed verdict. A genuine terminal is not
+ * untyped frame, but only a terminal replay verdict replaces typed evidence. A genuine Responses terminal is not
  * bare evidence and supersedes both, which is why the reducer only ever sees
  * bare frames. A winning policy terminal ends the client stream on that frame, so
  * nothing after it can replace it.
@@ -208,8 +208,7 @@ export function reduceBareUpstreamEvidence(
   if (verdict === undefined) return previous;
   if (previous?.terminal === true) return previous;
   const typed = !isUntypedBareUpstreamError(payload);
-  // The stored verdict decides: an untyped frame may replace untyped evidence, never typed.
-  if (!typed && previous?.typed === true) return previous;
+  if (!typed && previous?.typed === true && !verdict.replayProjection) return previous;
   if (!isBarePolicyTerminal(payload, verdict.errorCode)) return { typed, ...(verdict.replayProjection && { terminal: true }), verdict };
   // The client receives this frame rewritten as the policy terminal, so every reader records
   // that refusal, even when the frame also names an unrelated class beside the policy copy.

@@ -32,6 +32,7 @@ import {
 import {
   encodeAdapterEventStream,
   type AdapterEventEncodeOptions,
+  encoderOriginalErrorEvidence,
   type ClientFrameSink,
   type ClientWireWriter,
 } from "./adapter-events";
@@ -260,7 +261,7 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
         }
         return;
       }
-      const failure = chatCompletionsFailedResponse((terminal.error ?? {}) as unknown as Rec, terminal.retryable);
+      const failure = chatCompletionsFailedResponse((terminal.error ?? {}) as unknown as Rec, terminal.retryable, encoderOriginalErrorEvidence(terminal)?.status);
       fail(failure.message, { ...failure.details, proxyAuthored: hasProxyErrorMessage(proxyErrorContext, failure.message, failure.details) },
         terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
     },

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { chatCompletionsErrorBody, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
+import { chatCompletionsErrorBody, chatCompletionsFailedResponse, ownedChatErrorResponse, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
 import { nativeChatSse } from "../../src/server/chat-native-sse";
 import { encodeChatCompletionSse } from "../../src/protocols/encoders/chat";
 import { deliverClientEncodedResponse } from "../../src/server/inference/client-encoder-delivery";
@@ -106,4 +106,16 @@ for (const scenario of ["empty", "mid-tool", "read-error", "policy-read-error", 
   expect(error.type).toBe(expected.type); expect(error.code).toBe(expected.code);
   if (scenario === "policy-read-error") expect(error.message).toBe("Request blocked by the upstream cybersecurity policy.");
   expect(text).not.toContain(KEY);
+});
+
+test("Chat preserves a structured veto after the native diagnostic was sanitized", async () => {
+  const message = "Upstream reported a non-replayable failed completion.";
+  for (const [status, expected] of [[503, 503], [200, 502], [undefined, 502]] as const) {
+    const { details } = chatCompletionsFailedResponse({ message, code: "server_error", status, retryable: false });
+    expect(details).toMatchObject({ status: expected, replayVeto: true });
+    const response = ownedChatErrorResponse(expected, message, undefined, "server_error", undefined, false, details.replayVeto);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect((await response.json()).error.message).toBe(`Provider error ${expected}: upstream diagnostic withheld for a non-replayable failure`);
+  }
+  expect(chatCompletionsFailedResponse({ message, code: "server_error" }).details.replayVeto).toBeUndefined();
 });

@@ -1,4 +1,4 @@
-import { applyReplayRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, withheldReplayDiagnostic, withheldReplayStatus } from "../lib/upstream-retry";
+import { applyReplayRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, withheldReplayDiagnostic, terminalReplayVetoStatus } from "../lib/upstream-retry";
 import { boundedServiceTier } from "../lib/response-service-tier";
 import { isLikelyRealAnthropicThinkingSignature } from "../responses/reasoning-envelope";
 import { ownedChatErrorPayload, CLIENT_ERROR_CONTRACTS, hasProxyErrorMessage, hasProxyIncomplete, type ClientErrorContract } from "../lib/client-error-body";
@@ -259,14 +259,15 @@ export function ownedChatErrorResponse(status: number, message: string, type?: s
 }
 
 /** How a Responses `response.failed` error object becomes a streamed Chat failure. */
-export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown): { message: string; details: ChatCompletionsStreamFailure } {
+export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, sourceStatus?: number): { message: string; details: ChatCompletionsStreamFailure } {
   const message = typeof error.message === "string" ? error.message : "upstream request failed";
   const code = typeof error.code === "string" ? error.code : null;
   const type = typeof error.type === "string" ? error.type : undefined;
   if (isReplayRefusalCode(code)) {
     return { message, details: { code, replayVeto: retryable === false || error.retryable === false } };
   }
-  const status = withheldReplayStatus(message, retryable);
+  const explicitVeto = (retryable === false || error.retryable === false) && !isTerminalRefusalCode(code) && code !== "translation_buffer_limit";
+  const status = terminalReplayVetoStatus(message, explicitVeto, error.status ?? sourceStatus);
   if (status !== undefined) {
     return { message, details: { code, status, replayVeto: true } };
   }

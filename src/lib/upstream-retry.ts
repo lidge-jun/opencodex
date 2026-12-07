@@ -292,6 +292,13 @@ export function withheldReplayStatus(message: string, retryable: unknown): numbe
   return Number.isFinite(status) && message === withheldReplayDiagnostic(status) ? status : undefined;
 }
 
+/** An explicit terminal veto survives diagnostic rewriting at a wire boundary. */
+export function terminalReplayVetoStatus(message: string, explicitVeto: boolean, status: unknown): number | undefined {
+  if (!explicitVeto) return undefined;
+  if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) return status;
+  return withheldReplayStatus(message, false) ?? 502;
+}
+
 /** The refusal owns both the wait and the explicit client retry directive. */
 export function applyReplayRefusalClientHeaders(headers: Headers, code?: ReplayRefusalCode, explicitVeto = false): void {
   headers.delete("retry-after");
