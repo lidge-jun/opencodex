@@ -4,12 +4,26 @@ import { join } from "node:path";
 import {
   carriesCodexCliUpdateInspectionContext,
   codexCliInspectionLookupSeeds,
+  launchContextCarriesEnvNames,
   isCodexCliUpdateInspectionArgv,
   NODE_LAUNCH_CONTEXT_MAX_CHARS,
+  WINDOWS_ENV_BLOCK_MAX_CHARS,
 } from "../../src/update/codex-cli-update-launch-policy.mjs";
 import { repoPath } from "../helpers/repo-root";
 
 describe("Codex CLI updater launcher policy", () => {
+  test("the parent-name list stays out when it would overflow the context or the Windows block", () => {
+    expect(launchContextCarriesEnvNames("linux", {}, NODE_LAUNCH_CONTEXT_MAX_CHARS)).toBe(true);
+    expect(launchContextCarriesEnvNames("linux", {}, NODE_LAUNCH_CONTEXT_MAX_CHARS + 1)).toBe(false);
+    // A large-but-valid Windows environment: alone it fits, but every name repeated in
+    // the context pushes the shared block past the cap.
+    const env = { BIG: "x".repeat(20_000) };
+    expect(launchContextCarriesEnvNames("win32", env, 1_000)).toBe(true);
+    expect(launchContextCarriesEnvNames("win32", env, WINDOWS_ENV_BLOCK_MAX_CHARS - 20_000)).toBe(false);
+    // POSIX has no shared block cap.
+    expect(launchContextCarriesEnvNames("linux", env, WINDOWS_ENV_BLOCK_MAX_CHARS)).toBe(true);
+  });
+
   test("covers the whole exact namespace including malformed actions", () => {
     expect(isCodexCliUpdateInspectionArgv(["node", "ocx", "system", "codex-cli-update", "check"])).toBe(true);
     expect(isCodexCliUpdateInspectionArgv(["node", "ocx", "system", "codex-cli-update", "bad"])).toBe(true);

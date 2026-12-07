@@ -403,37 +403,76 @@ describe("Node service refresh mutation boundaries", () => {
     ${source.slice(start, end)}
     return refreshBackgroundServiceOrStartDirect();
   }`);
-  type ManagerOutcome = "supervised" | "failed" | "unsettled";
+  type ManagerOutcome = "supervised" | "failed" | "unsettled" | "vetoed" | "refused";
+  type WindowsRefresh = { liveness: "live" | "foreign" | "unknown" | "dead"; status: { status: number; stdout: string } };
   function refresh(evidence: SupervisionEvidence[], prior?: SupervisionEvidence, manager: ManagerOutcome = "failed"): number[] {
     return refreshWithResult(evidence, prior, manager).mutations;
   }
   function refreshWithResult(
     evidence: SupervisionEvidence[], prior?: SupervisionEvidence, manager: ManagerOutcome = "failed",
-    direct: boolean | "vetoed" = true,
+    direct: boolean | "vetoed" = true, windows?: WindowsRefresh,
   ) {
     const latch = createSupervisionLatch();
     if (prior) latch.observe(prior);
     const mutations = [0, 0, 0, 0]; // repair, absent-service install, direct fallback, manager restart
     const warnings: string[] = [];
+    const fallback: string[] = [];
     const result = run({
       observeSupervision: () => latch.observe(evidence.shift() ?? { kind: "none" }),
       homePolicy: { check: () => true, serviceAllowed: true }, authorityLauncher: "fixture",
       planUpdateRuntimeHandling, readOwnership: () => ({ ownership: null }),
-      process: { env: {}, execPath: "fixture" }, bakePort: 12345, postUpdateLauncher: "fixture",
+      process: { env: {}, execPath: "fixture", platform: windows ? "win32" : "linux" },
+      bakePort: 12345, bakeHostname: "127.0.0.23", postUpdateLauncher: "fixture",
       console: { log() {}, warn(line: string) { warnings.push(line); } }, mutationChildEnvironment: () => ({}),
       serviceRefreshArgs: () => ["repair"], serviceInstallArgs: () => ["install"],
       readServiceInstalledFromStatus: () => false,
       spawnSync: (_bin: string, args: string[]) => {
-        if (args[0] === "repair") { mutations[0]++; return { status: 1 }; }
+        if (args[0] === "repair") { mutations[0]++; return { status: windows ? 0 : 1 }; }
         if (args[0] === "install") { mutations[1]++; return { status: 1 }; }
+        if (windows && args.join(" ") === "fixture status --json") return windows.status;
         throw new Error("unexpected spawn");
       },
-      restartThroughServiceManager: () => { mutations[3]++; return manager; },
+      restartThroughServiceManager: () => { mutations[3]++; fallback.push("manager"); return manager; },
+      probeProxyEndpoint: (port: number, hostname: string) => {
+        fallback.push(`probe ${hostname}:${port}`);
+        return windows?.liveness ?? "dead";
+      },
       unsupervisedRuntimeWarning: (port: number) => `UNSUPERVISED ${port}`,
-      startProxyDirectly: () => { mutations[2]++; return direct; },
+      startProxyDirectly: () => { mutations[2]++; fallback.push("direct"); return direct; },
     });
-    return { mutations: mutations.slice(0, 3), managerRestarts: mutations[3], result, warnings };
+    return { mutations: mutations.slice(0, 3), managerRestarts: mutations[3], result, warnings, fallback };
   }
+  const unhealthyStatus = { status: 0, stdout: JSON.stringify({ proxy: { running: false, health: { ok: false } }, startup: { serviceViable: false } }) };
+  test.each([
+    ["live", "already answers"], ["foreign", "another HTTP service"], ["unknown", "could not be verified"],
+  ] as const)("Windows refresh avoids a detached start when the captured endpoint is %s", (liveness, message) => {
+    const outcome = refreshWithResult([{ kind: "none" }], undefined, "failed", true, { liveness, status: unhealthyStatus });
+    expect(outcome.fallback).toEqual(["manager", "probe 127.0.0.23:12345"]);
+    expect(outcome.result).toBe("unsettled");
+    const warning = outcome.warnings.join("\n");
+    expect(warning).toContain(message);
+    expect(warning).not.toContain("UNSUPERVISED");
+  });
+  test.each([
+    { status: 0, stdout: "malformed JSON" },
+    { status: 0, stdout: "{}" },
+    { status: 1, stdout: "" },
+  ])("Windows refresh permits a detached start at a dead endpoint after an unreadable status %j", status => {
+    const outcome = refreshWithResult([{ kind: "none" }], undefined, "failed", true, { liveness: "dead", status });
+    expect(outcome.warnings.join("\n")).not.toMatch(/non-viable|not viable/i);
+    expect(outcome.fallback).toEqual(["manager", "probe 127.0.0.23:12345", "direct"]);
+    expect(outcome.result).toBe("unsupervised");
+  });
+  test("Windows refresh needs no endpoint probe after a healthy status", () => {
+    const status = { status: 0, stdout: JSON.stringify({ proxy: { running: true }, startup: { serviceViable: true } }) };
+    const outcome = refreshWithResult([{ kind: "none" }], undefined, "failed", true, { liveness: "unknown", status });
+    expect(outcome.fallback).toEqual([]);
+    expect(outcome.result).toBeUndefined();
+  });
+  test.each(["supervised", "unsettled", "vetoed", "refused"] as const)("Windows refresh honors a %s manager result before probing", manager => {
+    const outcome = refreshWithResult([{ kind: "none" }], undefined, manager, true, { liveness: "dead", status: unhealthyStatus });
+    expect(outcome.fallback).toEqual(["manager"]);
+  });
   test("a prior Desktop followed by plain unknown cannot refresh the service", () => {
     expect(refresh([{ kind: "unknown", reason: "probe-failed", desktopSeen: false }], desktopEvidence)).toEqual([0, 0, 0]);
   });
@@ -455,6 +494,7 @@ describe("Node service refresh mutation boundaries", () => {
   test("#7043: the detached fallback warns UNSUPERVISED and reports it for a non-zero exit", () => {
     const outcome = refreshWithResult([{ kind: "none" }], undefined, "failed");
     expect(outcome.mutations).toEqual([1, 1, 1]);
+    expect(outcome.fallback).toEqual(["manager", "direct"]);
     expect(outcome.managerRestarts).toBe(1);
     expect(outcome.result).toBe("unsupervised");
     expect(outcome.warnings).toContain("UNSUPERVISED 12345");

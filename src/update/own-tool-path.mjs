@@ -8,6 +8,10 @@ const MAX_LINK_HOPS = 40;
 /** A link target written with a trailing separator names a directory, as the kernel requires. */
 const MUST_BE_DIRECTORY = Symbol("must be a directory");
 
+function isSinglePathEntry(dir) {
+  return dir.length > 0 && !dir.includes(delimiter);
+}
+
 /** The directory above `segments` when the path ends with exactly those segments. */
 function prefixBefore(path, segments) {
   const parts = resolve(path).split(sep);
@@ -73,7 +77,7 @@ export function trustedCanonicalPath(path, { kind, uid = process.getuid?.(), lst
  */
 function trustedToolDirectory(path, deps) {
   const dir = trustedCanonicalPath(path, { ...deps, kind: "directory" });
-  if (!dir) return null;
+  if (dir === null || !isSinglePathEntry(dir)) return null;
   const lstat = deps.lstat ?? lstatSync;
   for (const tool of LOOKED_UP_TOOLS) {
     const candidate = join(dir, tool);
@@ -128,6 +132,6 @@ export function appendOwnPackageManagerPath(currentPath, dirs) {
   // A defined PATH keeps every entry, including an empty one, which searches the current directory.
   const entries = typeof currentPath === "string" ? currentPath.split(delimiter) : [];
   const present = new Set(entries.filter(Boolean).map(entry => resolve(entry)));
-  const added = dirs.filter(dir => !present.has(resolve(dir)));
+  const added = dirs.filter(dir => isSinglePathEntry(dir) && !present.has(resolve(dir)));
   return added.length === 0 ? currentPath : [...entries, ...added].join(delimiter);
 }

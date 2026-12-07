@@ -17,6 +17,10 @@ same address and port exclusively. It also checks for listeners bound to all
 addresses in that address family, which can overlap a Windows loopback bind.
 Startup continues only after the ownership checks permit it. A busy port, an
 inconclusive bind, or evidence of an existing owner can still prevent startup.
+`ocx resolve` uses this same Windows loopback bind proof when the Desktop app
+checks whether a proxy is already running; if absence still cannot be proven,
+the `liveness_unknown` refusal names the unverified endpoint(s) and suggests
+starting the proxy manually with `ocx start`.
 
 A connected client can start on a different explicit `--port` when its own
 `OPENCODEX_HOME` has no PID or runtime record and OpenCodex verifies that the

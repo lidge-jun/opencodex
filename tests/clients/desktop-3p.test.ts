@@ -12,6 +12,8 @@ import {
   buildDesktop3pRegistry,
   deriveDesktop3pCode,
   desktop3pAlias,
+  desktopAppliedLabelsStale,
+  desktop3pModelOptions,
   generateDesktop3pConfig,
   generateDesktop3pModels,
   legacyDesktop3pAlias,
@@ -25,7 +27,8 @@ import {
   type Desktop3pModelEntry,
 } from "../../src/claude/desktop-3p";
 import { assertDesktopLibraryTextSize, MAX_DESKTOP_PROFILE_FILE_BYTES } from "../../src/claude/desktop-3p-library";
-import { moveDesktopRoute, reconcileDesktopProfile, setDesktopFamilyDefault } from "../../src/claude/desktop-profile";
+import { assertDesktop3pModelsValid, isDesktop3pLabelValid } from "../../src/claude/desktop-3p-guard";
+import { emptyDesktopProfile, moveDesktopRoute, reconcileDesktopProfile, setDesktopFamilyDefault } from "../../src/claude/desktop-profile";
 import { resolveInboundModel } from "../../src/claude/inbound";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -746,3 +749,97 @@ test.each(["profile", "metadata"] as const)("oversized Desktop %s output refuses
     removeTreeWithRetry(dir);
   }
 }, 20_000);
+
+describe("configured display names (#9327)", () => {
+  test("native labels do not mark a profile stale", () => {
+    buildDesktop3pRegistry(["gpt-5.6-sol"], []);
+    const config = { providers: {}, claudeCode: {} } as unknown as OcxConfig;
+    expect(desktopAppliedLabelsStale(config, [
+      { name: desktop3pAlias("native", "gpt-5.6-sol"), label: "GPT 5.6 SOL (native)" },
+    ])).toBe(false);
+    buildDesktop3pRegistry([], []);
+  });
+
+  test("customModels.displayName precedes modelDisplayNames while preserving ids, tiers, 1M flags, and native isolation", () => {
+    const config = {
+      providers: {
+        native: { adapter: "openai-chat", baseUrl: "http://127.0.0.1:1/v1", modelDisplayNames: { "gpt-5.6-sol": "Never Native" } },
+        openai: { adapter: "openai-chat", baseUrl: "http://127.0.0.1:1/v1", modelDisplayNames: { "gpt-6.2-sol": "Shadowed", "bracket-custom": "Provider Rescue" } },
+        anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", modelDisplayNames: { "claude-opus-4-8": "₂Opus 4.8" } },
+        deepseek: { adapter: "openai-chat", baseUrl: "http://127.0.0.1:1/v1" },
+      },
+      customModels: [
+        { id: "c0", provider: "native", modelId: "gpt-5.6-sol", displayName: "Never Custom Native", addedAt: "2026-12-04T00:00:00Z" },
+        { id: "c1", provider: "openai", modelId: "gpt-6.2-sol", displayName: "₁Sol 6.2", addedAt: "2026-12-04T00:00:00Z" },
+        { id: "c2", provider: "openai", modelId: "bracket-custom", displayName: "Bad [1m]", addedAt: "2026-12-04T00:00:00Z" },
+      ],
+    } as unknown as OcxConfig;
+    const routed = [
+      { provider: "openai", id: "gpt-6.2-sol", contextWindow: 1_000_000 },
+      { provider: "openai", id: "bracket-custom" },
+      { provider: "anthropic", id: "claude-opus-4-8" },
+      { provider: "deepseek", id: "deepseek-flash" },
+    ];
+    const options = desktop3pModelOptions(undefined, config);
+    const plain = generateDesktop3pModels(["gpt-5.6-sol"], routed);
+    const named = generateDesktop3pModels(["gpt-5.6-sol"], routed, undefined, undefined, options);
+    expect(named.map(m => ({ ...m, labelOverride: "" }))).toEqual(plain.map(m => ({ ...m, labelOverride: "" })));
+    expect(named.map(m => m.labelOverride)).toEqual(["GPT 5.6 Sol (native)", "₁Sol 6.2", "Provider Rescue", "₂Opus 4.8", "Deepseek Flash (deepseek)"]);
+
+    const profile = reconcileDesktopProfile(undefined, ["native/gpt-5.6-sol", ...routed.map(r => `${r.provider}/${r.id}`)].map(route => ({ route, label: route })));
+    const withProfile = generateDesktop3pModels(["gpt-5.6-sol"], routed, profile, undefined, options);
+    expect(new Map(withProfile.map(m => [m.name, m.labelOverride])).get("claude-opus-4-8")).toBe("₂Opus 4.8");
+    expect(withProfile.map(m => m.labelOverride)).toContain("GPT 5.6 Sol (native)");
+    expect(withProfile.map(m => m.labelOverride)).toContain("₁Sol 6.2");
+    // Synced empty-profile wire slots colliding with native slugs stay non-stale until renamed; live anthropic passthrough detects clear.
+    const collideCfg = {
+      providers: {
+        openrouter: { adapter: "openai-chat", baseUrl: "http://127.0.0.1:1/v1", models: ["llama-4-1370"] },
+        anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", modelDisplayNames: { "claude-opus-4-8": "₂Opus 4.8" } },
+      },
+      claudeCode: { desktopProfile: emptyDesktopProfile() },
+    } as unknown as OcxConfig;
+    const synced = generateDesktop3pModels(["gpt-5.6-luna"], [{ provider: "openrouter", id: "llama-4-1370" }, { provider: "anthropic", id: "claude-opus-4-8" }],
+      emptyDesktopProfile(), undefined, desktop3pModelOptions(undefined, collideCfg)).map(m => ({ name: m.name, label: m.labelOverride }));
+    expect(desktopAppliedLabelsStale(collideCfg, synced)).toBe(false);
+    expect(desktopAppliedLabelsStale({ ...collideCfg, providers: { ...collideCfg.providers, anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com" } } }, synced)).toBe(true);
+    buildDesktop3pRegistry([], []);
+    expect(desktopAppliedLabelsStale({ ...config, claudeCode: { desktopProfile: emptyDesktopProfile() } }, [
+      { name: desktop3pAlias("openai", "gpt-6.2-sol"), label: "GPT 6.2 Sol (openai)" },
+    ])).toBe(true);
+  });
+
+  test("writeDesktop3pConfig and guard reject or fall back on >80-char, bracketed, blank, and control-char labels", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-desktop-labels-"));
+    const [prevDir, prevHome] = [process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR, process.env.OPENCODEX_HOME];
+    process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR = dir;
+    process.env.OPENCODEX_HOME = join(dir, "ocx");
+    try {
+      const ids = ["good", "overlong", "bracketed", "blank", "ctrl", "sep"];
+      saveConfig({
+        port: 4096, defaultProvider: "test",
+        providers: { test: { adapter: "openai-chat", baseUrl: "http://127.0.0.1:1/v1", allowPrivateNetwork: true, liveModels: false, models: ids,
+          modelDisplayNames: { good: "₄GLM 5.4", overlong: "x".repeat(81) } } },
+        customModels: [
+          { id: "1", provider: "test", modelId: "bracketed", displayName: "Bad [1m]", addedAt: "2026-12-04T00:00:00Z" },
+          { id: "2", provider: "test", modelId: "blank", displayName: "   ", addedAt: "2026-12-04T00:00:00Z" },
+          { id: "3", provider: "test", modelId: "ctrl", displayName: "Bad\u0007Name", addedAt: "2026-12-04T00:00:00Z" },
+          { id: "4", provider: "test", modelId: "sep", displayName: "Bad\u2028Name", addedAt: "2026-12-04T00:00:00Z" },
+        ],
+      } as unknown as OcxConfig);
+      const res = writeDesktop3pConfig(4096, [], ids.map(id => ({ provider: "test", id })), "k", "static", undefined, undefined, { lockPath: join(dir, "locks", "desktop.sqlite") });
+      expect(res.written).toBe(true);
+      const written = JSON.parse(readFileSync(res.path, "utf8")) as { inferenceModels: Desktop3pModelEntry[] };
+      expect(written.inferenceModels.map(m => m.labelOverride)).toEqual(["₄GLM 5.4", "Overlong (test)", "Bracketed (test)", "Blank (test)", "Ctrl (test)", "Sep (test)"]);
+      for (const bad of ["", "   ", "a\u0000b", "a\u009bb", "a\u2028b"]) {
+        expect(isDesktop3pLabelValid(bad)).toBe(false);
+        expect(() => assertDesktop3pModelsValid([{ name: "claude-opus-4-8-abc", labelOverride: bad, anthropicFamilyTier: "opus" }])).toThrow(/blank or contains control/);
+      }
+    } finally {
+      if (prevDir === undefined) delete process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR; else process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR = prevDir;
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = prevHome;
+      buildDesktop3pRegistry([], []);
+      removeTreeWithRetry(dir);
+    }
+  });
+});
