@@ -1440,7 +1440,8 @@ test("Logs: a pending refresh reconciles the user's latest selection rather than
 test.each([
   ["codex_cli", "Codex", "openai.svg", false], ["codex_desktop", "Codex", "openai.svg", false], ["codex_ide", "Codex", "openai.svg", false],
   ["claude_code", "Claude Code", "claude-color.svg", false], ["claude_desktop", "Claude Desktop", "claude-color.svg", false],
-  ["grok", "Grok", "grok.svg", true], ["opencode", "OpenCode", "opencode.svg", true], ["aside", "Aside", "aside.svg", true],
+  ["grok", "Grok", "grok.svg", true], ["opencode", "OpenCode", "opencode.svg", true],
+  ["hermes", "Hermes Agent", "hermes-agent.svg", true], ["aside", "Aside", "aside.svg", true],
   ["other", "Other", null, false], ["unknown", "Unknown", null, false],
 ])("Logs: classified client %s has an icon-only far-left chip", async (client, label, icon, mono) => {
   // Intentionally conflicting legacy surface: it must not supply the chip label.
@@ -1464,6 +1465,39 @@ test.each([
     expect(chip.querySelector('[aria-hidden="true"]')).not.toBeNull();
     expect(container.querySelector(".logs-table th:first-child")?.textContent).toBe("Client");
     expect(container.querySelector('[role="radiogroup"]') === null).toBe(true);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test.each([
+  ["openviking-vlm", "openviking-vlm"], ["openviking-planner", "openviking-planner"], ["vikingbot", "VikingBot"],
+])("Logs: the %s identity is visible when its chip receives keyboard focus", async (client, label) => {
+  serveLogSnapshot(() => [{ ...sampleLog, client }]);
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    const trigger = container.querySelector("[data-log-client]")?.closest<HTMLElement>(".ocx-tooltip");
+    expect(trigger).toBeTruthy();
+    await act(async () => {
+      trigger!.focus();
+      jest.advanceTimersByTime(150);
+    });
+    expect(trigger!.querySelector('[role="tooltip"]')?.textContent).toBe(label);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test("Logs: clicking a labelled client chip opens its request details", async () => {
+  serveLogSnapshot(() => [{ ...sampleLog, client: "vikingbot" }]);
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    const chip = container.querySelector<HTMLElement>('[data-log-client="vikingbot"]');
+    expect(chip).not.toBeNull();
+    await act(async () => { chip!.click(); });
+    expect(container.querySelector("dialog")?.textContent).toContain("req-1");
   } finally {
     await act(async () => { root.unmount(); });
   }

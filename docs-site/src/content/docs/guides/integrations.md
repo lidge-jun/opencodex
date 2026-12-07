@@ -437,6 +437,13 @@ exception to the conflict rule above: other edits, a different header name, or a
 matching ownership record still require conflict resolution. Unrelated YAML settings and comments
 remain untouched, and the existing snapshot and Restore workflow applies to the upgrade.
 
+## Hermes usage attribution
+
+The exported Hermes provider sends `extra_headers.originator: hermes` to OpenCodex.
+For an existing managed default profile, review and apply the update in **Connect → Hermes**.
+For a named profile, apply it on that profile's page. OpenCodex shows recognized requests
+as **Hermes Agent** in the Usage app filter, the Apps breakdown, and request logs.
+
 ## Hermes profiles
 
 Hermes keeps a separate home for each bot profile. The default profile uses

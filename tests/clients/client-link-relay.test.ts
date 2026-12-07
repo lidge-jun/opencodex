@@ -1,4 +1,5 @@
 import { createLinkRelaySessions } from "../../src/server/index/link-relay-sessions";
+import { USAGE_APP_ACCEPT } from "../../src/usage/app-breakdown";
 import { relayLinkManagementRead } from "../../src/client/link-management-relay";
 import type { LinkIngress } from "../../src/client/link-ingress";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -124,9 +125,16 @@ describe("client link HTTP relay", () => {
     let payload: unknown = {};
     const ingress: LinkIngress = { tunnelPort: 12000, apiKeyId: "Key-A", linkId: "lnk_aaaaaaaaaaaaaaaa",
       policy: {}, linkKey: () => LINK_KEY, relay: { tunnel: connectedTunnel,
-        fetchImpl: (async () => { calls++; return Response.json(payload); }) as typeof fetch } };
+        fetchImpl: (async (input, init) => {
+          calls++;
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          expect(headers.get("accept")).toBe(USAGE_APP_ACCEPT);
+          return Response.json(payload);
+        }) as typeof fetch } };
     const call = (query: string, method = "GET") => relayLinkManagementRead(
-      new Request("http://127.0.0.1/api/machine/hub-relay/api/usage", { method }), `/api/usage?${query}`, ingress, "Home");
+      new Request("http://127.0.0.1/api/machine/hub-relay/api/usage", {
+        method, headers: { accept: `text/plain, ${USAGE_APP_ACCEPT.replace("; ", "; charset=utf-8; ")}|future-app` },
+      }), `/api/usage?${query}`, ingress, "Home");
     const own = "client=codex&device=key&apiKeyId=Key-A";
     expect((await call("client=codex&device=all")).status).toBe(403);
     expect((await call("client=codex&device=key&apiKeyId=Key-B")).status).toBe(403);
