@@ -1139,6 +1139,58 @@ describe("agy acp use policy at runTurn", () => {
   });
 });
 
+describe("agy acp quota banner classification", () => {
+  test("turns a standalone agy quota-exhaustion warning banner into a fixed 429 error without leaking child text", async () => {
+    const rawBanner = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h55m3s.\n";
+    const h = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: rawBanner } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      return true;
+    }));
+    expect(h.events.some(event => event.type === "text_delta")).toBe(false);
+    expect(terminal(h)).toEqual([expect.objectContaining({
+      type: "error",
+      status: 429,
+      errorType: "rate_limit_error",
+      code: "agy_acp_quota_exhausted",
+    })]);
+    expect(JSON.stringify(h.events)).not.toContain("4h55m3s");
+    expect(JSON.stringify(h.events)).not.toContain("Individual quota reached");
+  });
+
+  test("returns 429 quota error ahead of missing-required-tool protocol failure", async () => {
+    const request = parsed();
+    request.context.tools = [{ name: "read_fixture", description: "Read fixture", parameters: { type: "object", properties: {} } }];
+    request.options.toolChoice = "required";
+    const h = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached.\n" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      return true;
+    }), { parsed: request, deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(terminal(h)).toEqual([expect.objectContaining({
+      type: "error",
+      status: 429,
+      errorType: "rate_limit_error",
+      code: "agy_acp_quota_exhausted",
+    })]);
+  });
+
+  test("preserves a warning-prefixed answer when thinking or follow-up prose also arrives", async () => {
+    const h = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Explaining the error" } });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached.\n" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      return true;
+    }));
+    expect(terminal(h)).toEqual([{ type: "done" }]);
+    const text = h.events.filter(e => e.type === "text_delta").map(e => e.text).join("");
+    expect(text).toBe("\n⚠ Individual quota reached.\n");
+  });
+});
+
 describe("host tools and multimodal replay", () => {
   const tool = { name: "read_fixture", description: "Read a test fixture", parameters: { type: "object", properties: {} } };
   function withTool(): OcxParsedRequest {
