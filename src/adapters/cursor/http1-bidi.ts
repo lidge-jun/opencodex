@@ -1,5 +1,5 @@
 import { create, toBinary } from "@bufbuild/protobuf";
-import type { TranslatorBudget } from "../../lib/translator-budget";
+import type { TranslatorBudget, TranslatorTransientReservation } from "../../lib/translator-budget";
 import { CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES } from "../../lib/translator-budget";
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { withUpstreamHttpVersionValue } from "../../lib/upstream-http-version";
@@ -154,6 +154,8 @@ export class CursorHttp1BidiConnection {
   private resolveRunSseReady!: () => void;
   private rejectRunSseReady!: (reason?: unknown) => void;
   private appendChain: Promise<void> = Promise.resolve();
+  private decodeReservationBytes = 0;
+  private wakePendingAppend?: () => void;
   private nextAppendSeqno = 0n;
   private committed = false;
   private paused = false;
@@ -214,6 +216,12 @@ export class CursorHttp1BidiConnection {
 
   pause(): void {
     this.paused = true;
+  }
+
+  /** One serial decode owns the ceiling until the transport has charged the actual output. */
+  setDecodeReservation(bytes: number): void {
+    this.decodeReservationBytes = bytes;
+    if (bytes === 0) this.wakePendingAppend?.();
   }
 
   resume(): void {
@@ -323,22 +331,20 @@ export class CursorHttp1BidiConnection {
       this.options.requestId,
       pending.seqno,
     );
-    const reservation = this.options.translatorBudget.reserveTransient(encodedBytes, { kind: "request_copies" });
-    let body: Uint8Array;
+    const signal = AbortSignal.any([this.abortController.signal, AbortSignal.timeout(CURSOR_HTTP1_APPEND_TIMEOUT_MS)]);
+    const budget = this.options.translatorBudget;
+    const available = budget.availableTurnBytes();
+    const reservation = encodedBytes > available && encodedBytes <= available + this.decodeReservationBytes
+      ? await this.reserveAfterDecode(encodedBytes, signal)
+      : budget.reserveTransient(encodedBytes, { kind: "request_copies" });
+    if (!reservation) return;
     try {
-      body = encodeCursorBidiAppendRequest(pending.payload, this.options.requestId, pending.seqno);
-    } catch (error) {
-      reservation.release();
-      throw error;
-    }
-    if (pending.rawBytesCharged) {
+      if (this.closed || this.terminal) return;
+      signal.throwIfAborted();
+      const body = encodeCursorBidiAppendRequest(pending.payload, this.options.requestId, pending.seqno);
       pending.rawBytesCharged = false;
       this.options.translatorBudget.releaseRetained(pending.payload.byteLength, { kind: "request_copies" });
-    }
-    try {
       const url = this.requestUrl(CURSOR_BIDI_APPEND_PATH);
-      const timeout = AbortSignal.timeout(CURSOR_HTTP1_APPEND_TIMEOUT_MS);
-      const signal = AbortSignal.any([this.abortController.signal, timeout]);
       let response: Response;
       try {
         response = await this.fetchImpl(url, this.http1Init(url, {
@@ -369,6 +375,28 @@ export class CursorHttp1BidiConnection {
     }
   }
 
+  private reserveAfterDecode(bytes: number, signal: AbortSignal): Promise<TranslatorTransientReservation | undefined> {
+    // The FIFO head alone can wait. Reserve once, synchronously at handoff, before another
+    // decode or native reply can consume the released capacity. The raw payload remains charged.
+    return new Promise(resolve => {
+      const wake = () => {
+        this.wakePendingAppend = undefined;
+        signal.removeEventListener("abort", wake);
+        if (this.closed || this.terminal) return resolve(undefined);
+        try {
+          signal.throwIfAborted();
+          resolve(this.options.translatorBudget.reserveTransient(bytes, { kind: "request_copies" }));
+        } catch (error) {
+          this.fail(asError(error));
+          resolve(undefined);
+        }
+      };
+      this.wakePendingAppend = wake;
+      signal.addEventListener("abort", wake, { once: true });
+      if (signal.aborted) wake();
+    });
+  }
+
   private waitWhilePaused(): Promise<void> {
     if (!this.paused) return Promise.resolve();
     return new Promise(resolve => this.resumeWaiters.push(resolve));
@@ -388,6 +416,7 @@ export class CursorHttp1BidiConnection {
     if (this.terminal) return;
     this.terminal = true;
     this.destroyed = true;
+    this.wakePendingAppend?.();
     this.resume();
     this.options.callbacks.onEnd();
   }

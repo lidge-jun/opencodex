@@ -1188,7 +1188,10 @@ class LiveCursorTransport implements CursorTransport {
     let contentEncoding: string | undefined;
     let detachAbortListener: (() => void) | undefined;
     const settler = createTerminalSettler({
-      fail,
+      fail: error => {
+        fail(error);
+        this.http1Connection?.close();
+      },
       finish,
       clearTimer: () => {
         frameAbort.abort();
@@ -1362,6 +1365,8 @@ class LiveCursorTransport implements CursorTransport {
         const transportAllowance = this.transportBufferedBytes + ceiling;
         if (ceiling < 1) throw new TranslatorBudgetExceededError("cursor_transport", transportAllowance);
         this.reserveTransportBytes(ceiling);
+        const bidi = this.http1Connection;
+        bidi?.setDecodeReservation(ceiling);
         try {
           payload = await decompressConnectFramePayload(frame.payload, encoding, ceiling, frameAbort.signal);
         } catch (error) {
@@ -1373,13 +1378,14 @@ class LiveCursorTransport implements CursorTransport {
         // Replace the ceiling with actual retained output in the same synchronous turn.
         if (frameAbort.signal.aborted) return;
         this.reserveTransportBytes(payload.byteLength);
+        bidi?.setDecodeReservation(0);
       } finally {
         this.pendingCompressedDecodes--;
       }
       try {
         // A slow native handler must not keep the decoder-only pause after output admission.
         this.updateTransportFlowControl();
-        await dispatchFrame(frame.flags, payload);
+        if (!frameAbort.signal.aborted) await dispatchFrame(frame.flags, payload);
       } finally {
         this.releaseTransportBytes(payload.byteLength);
       }
