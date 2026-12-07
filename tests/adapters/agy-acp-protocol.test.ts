@@ -327,7 +327,9 @@ describe("binary and version", () => {
   test("version parsing and comparison", () => {
     expect(parseAgyVersion("1.5.2\n")).toEqual([1, 5, 2]);
     expect(parseAgyVersion("1.5.10\r\n")).toEqual([1, 5, 10]);
-    expect(parseAgyVersion("1.5.2-beta\n")).toBeUndefined();
+    expect(parseAgyVersion("1.5.2-beta\n")).toEqual([1, 5, 2]);
+    for (const value of ["v1.5.20", "1.5.20-beta.1", "1.5.20+build.7", "agy_acp_server_1.5.20"]) expect(parseAgyVersion(value)).toEqual([1, 5, 20]);
+    for (const value of ["1.5", "1.5.20.1", "x1.5.20", "1.5.20 extra words", "12345.1.1"]) expect(parseAgyVersion(value)).toBeUndefined();
     expect(parseAgyVersion("1.5.2\n9.9.9\n")).toBeUndefined();
     expect(versionAtLeast([1, 5, 0], [1, 5, 0])).toBe(true);
     expect(versionAtLeast([1, 4, 9], [1, 5, 0])).toBe(false);
