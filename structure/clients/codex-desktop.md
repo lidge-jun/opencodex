@@ -348,9 +348,11 @@ step did not, a refresh reads both settings and runtime and, while they disagree
 retry; the settings POST is never replayed.
 
 The panel reports ready, and folds the pairing card into a collapsed section, only when the certificate
-is trusted, the service runs routed now, and both startup preferences are saved, so the next proxy
-start resumes the routed policy without action. Interactive panel actions, including Open Codex,
-still need a fresh Desktop authorization.
+is trusted, the service runs routed now, and both startup preferences are saved. That describes the
+current runtime plus the saved intent: the next proxy start resumes the routed policy without action
+only when startup observation starts (its prerequisites and readiness hold) and the routed activation
+is accepted; otherwise the proxy warns as described under "Proxy startup preference". Interactive
+panel actions, including Open Codex, still need a valid Desktop authorization.
 
 `gui/src/desktop-compatibility-api.ts` projects public status and issues one POST per action through
 `fetchDesktopSession` in `gui/src/api.ts`, bypassing automatic renewal, admin fallback and replay.
