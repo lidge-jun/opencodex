@@ -204,6 +204,12 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
     port?: number;
     /** First-party Desktop Code-tab picker injection; unset enables it when eligible. */
     picker?: boolean;
+    /**
+     * Route desktop-entrypoint Claude Code requests (`claude-desktop`, `claude-desktop-3p`,
+     * `local-agent`) through CLI first-party intent when `desktopMode` is not `first-party`.
+     * Defaults to true on headless Linux hosts (no DISPLAY/WAYLAND_DISPLAY) and false elsewhere.
+     */
+    routeRemoteDesktopAsCli?: boolean;
     modelMap?: Record<string, string>;
   };
   /**
