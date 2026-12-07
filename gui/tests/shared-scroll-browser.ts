@@ -167,12 +167,12 @@ try {
     await evaluate('window.scrollTo(0,document.documentElement.scrollHeight)');
     await paint();
     const end = await measure();
-    const expandedRail = width > 760 && !s.collapsed;
+    const desktopRail = width > 760;
     record(`${theme}-${width}-${s.page}-${s.long ? "long" : "short"}-${s.desktop ? "desktop" : "web"}-${s.collapsed ? "collapsed" : "expanded"}`, {
       appCoversViewport: end.app.bottom >= height - 1,
       singleDocumentScroller: afterBody.bodyScroll === 0 && end.bodyScroll === 0,
-      railViewportBound: !expandedRail || (Math.abs(end.rail.top) <= 1 && Math.abs(end.rail.bottom - height) <= 1),
-      collapsedRailHidden: width <= 760 || !s.collapsed || end.rail.width === 0,
+      railViewportBound: !desktopRail || (Math.abs(end.rail.top) <= 1 && Math.abs(end.rail.bottom - height) <= 1),
+      collapsedRailWidth: width <= 760 || !s.collapsed || Math.abs(end.rail.width - 56) <= 1,
       titlebarBound: width <= 760 || Math.abs(end.stripTop) <= 1,
       finalControlReachable: end.finalReachable,
       horizontalGuard: end.documentWidth <= width,

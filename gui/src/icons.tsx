@@ -14,6 +14,28 @@ export const IconBot = (p: P) => (<svg {...S(p)}><rect x="4" y="8" width="16" he
 export const IconList = (p: P) => (<svg {...S(p)}><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>);
 export const IconMenu = (p: P) => (<svg {...S(p)}><path d="M4 6h16M4 12h16M4 18h16"/></svg>);
 export const IconPanelLeft = (p: P) => (<svg {...S(p)}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>);
+export const IconPanelLeftOpen = (p: P) => (
+  <svg {...S(p)}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M11 4v16" />
+    <path d="M5.75 9.5 8.75 12l-3 2.5Z" fill="currentColor" stroke="none" />
+  </svg>
+);
+export const IconSliders = (p: P) => (
+  <svg {...S(p)}>
+    <path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h4M12 18h8" />
+    <circle cx="9" cy="6" r="2" />
+    <circle cx="15" cy="12" r="2" />
+    <circle cx="10" cy="18" r="2" />
+  </svg>
+);
+export const IconMoreHorizontal = (p: P) => (
+  <svg {...S(p)}>
+    <circle cx="5" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    <circle cx="19" cy="12" r="1.25" fill="currentColor" stroke="none" />
+  </svg>
+);
 export const IconTerminal = (p: P) => (<svg {...S(p)}><path d="m4 17 6-5-6-5"/><path d="M12 19h8"/></svg>);
 export const IconActivity = (p: P) => (<svg {...S(p)}><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>);
 export const IconHardDrive = (p: P) => (<svg {...S(p)}><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/><path d="M6 16h.01M10 16h.01"/></svg>);
