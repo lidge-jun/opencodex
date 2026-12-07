@@ -805,7 +805,7 @@ export function parseRequest(
             pendingReasoning.length = 0;
             const rendered = outputToToolResultContent(output.output);
             const label = `[tool output for ${callId || "unknown call"}]`;
-            messages.push({
+            appendNonAssistant({
               role: "user",
               content: typeof rendered === "string"
                 ? (rendered.length > 0 ? label + "\n" + rendered : label)

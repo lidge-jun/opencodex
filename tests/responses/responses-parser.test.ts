@@ -1044,6 +1044,17 @@ describe("codex-rs compat surface (260707)", () => {
     expect(parsed.context.messages[1]?.content).toBe("file");
   });
 
+  test("orphan local shell output ends the open batch before hosted shell replay", () => {
+    const { context } = parseRequest({ ...base, input: [
+      { type: "function_call", call_id: "pending", name: "read", arguments: "{}" },
+      { type: "local_shell_call_output", call_id: "missing", output: "orphan" },
+      { type: "shell_call", call_id: "hosted", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted", output: "/workspace" },
+    ]});
+    expect(context.messages.map(m => m.role)).toEqual(["assistant", "user", "assistant", "user"]);
+    expect(context.messages.at(-1)?.content).toBe("/workspace");
+  });
+
   test("hosted shell output stays on the assistant until both parallel tool results arrive", () => {
     const { context } = parseRequest({ ...base, input: [
       { type: "function_call", call_id: "dir", name: "list", arguments: "{}" },
