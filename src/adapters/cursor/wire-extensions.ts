@@ -40,10 +40,16 @@ export type CursorInteractionUpdateExtension =
   | { kind: "toolRequestsListed" }
   | { kind: "modelCallCompleted"; modelCallId?: string; usage: CursorWireTokenUsage };
 
-function nonNegativeSafeInt(raw: bigint): number | undefined {
-  if (raw < 0n) return undefined;
+function nonNegativeSafeInt(raw: bigint | string): number | undefined {
+  let value: bigint;
+  try {
+    value = typeof raw === "bigint" ? raw : BigInt(raw);
+  } catch {
+    return undefined;
+  }
+  if (value < 0n) return undefined;
   const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
-  return Number(raw > maxSafe ? maxSafe : raw);
+  return Number(value > maxSafe ? maxSafe : value);
 }
 
 function readVarintInt64(data: Uint8Array): number | undefined {
