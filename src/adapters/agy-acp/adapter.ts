@@ -17,7 +17,7 @@
  * titles and frames never reach a client or a log. Debug diagnostics carry fixed codes and numbers.
  */
 import { debugProviderDiagnostic } from "../../lib/debug";
-import { killTrackedAgyProcesses, trackAgyChild, type AgyChildTracking } from "./shutdown";
+import { killTrackedAgyProcesses, trackAgyChild } from "./shutdown";
 import { createHarnessFailureScanner } from "./stderr";
 import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
@@ -401,7 +401,7 @@ export function clearKeptSessionsForTests(): void {
 }
 
 export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDeps = {}): ProviderAdapter {
-  const tracked = new WeakMap<AgyAcpChild, AgyChildTracking>();
+  const tracked = new WeakMap<AgyAcpChild, () => void>();
   const spawnChild: AgyAcpSpawn = (binary, args, options) => {
     const child = (deps.spawn ?? defaultAgyAcpSpawn)(binary, args, options);
     if (!deps.spawn && child.pid !== undefined) tracked.set(child, trackAgyChild(child));
@@ -410,15 +410,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
   const resolveBinary = deps.resolveBinary ?? (() => resolveAgyBinary());
   const makeWorkspace = deps.createWorkspace ?? (() => createTurnWorkspace(getConfigDir()));
   const reap = async (child: AgyAcpChild, immediate = false): Promise<void> => {
-    const tracking = tracked.get(child);
+    // An unconfirmed reap stays tracked until the leader's exit releases it (./shutdown.ts).
+    await (deps.reap ? deps.reap(child) : reapProcessTree(child, { graceMs: immediate ? 0 : KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS }));
+    tracked.get(child)?.();
     tracked.delete(child);
-    try {
-      await (deps.reap ? deps.reap(child) : reapProcessTree(child, { graceMs: immediate ? 0 : KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS }));
-    } catch (error) {
-      tracking?.unconfirmed();
-      throw error;
-    }
-    tracking?.confirmed();
   };
   async function cleanup(workspace: TurnWorkspace, child?: AgyAcpChild): Promise<void> {
     if (child) await reap(child);

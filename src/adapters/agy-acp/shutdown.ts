@@ -6,10 +6,12 @@
  * process exit; it never runs ahead of that cleanup, which would make the reaper's own Windows
  * taskkill fail and retain workspaces.
  *
- * A tracked id is forgotten as soon as it may stop naming something this proxy owns: after a
- * confirmed reap; on Windows when the leader exits, because taskkill addresses a PID and a reused
- * PID would name an unrelated process; and on POSIX after an unconfirmed reap once a liveness poll
- * sees the group gone, since a group id can only be recycled after its group has disappeared.
+ * A tracked id is killed only while it provably names this proxy's tree: a group id equals its
+ * leader's PID, and that number cannot be handed out again while the leader is alive or still an
+ * uncollected zombie. The runtime collects the zombie and runs the exit listener below in the same
+ * event-loop turn, so no exit-time kill can run between the two. An id is forgotten when its leader
+ * exits or its reap is confirmed, whichever comes first, on every platform. A group whose leader
+ * already exited is left to the ordinary reaper; killing it later by number could hit a recycled id.
  */
 import { execFileSync } from "node:child_process";
 
@@ -50,48 +52,13 @@ export function killTrackedAgyProcesses(): void {
   registry.killAll();
 }
 
-const GROUP_WATCH_MS = 1_000;
-
-export interface AgyChildTracking {
-  /** The reap confirmed the tree gone. */
-  confirmed(): void;
-  /** The reap could not confirm it: keep the id only while the group still exists. */
-  unconfirmed(): void;
-}
-
 type TrackedChild = { pid?: number; once(event: "exit", listener: () => void): unknown };
-export interface TrackOptions {
-  platform?: NodeJS.Platform;
-  registry?: AgyProcessRegistry;
-  probeGroup?: (pid: number) => void;
-  watchMs?: number;
-}
 
-export function trackAgyChild(child: TrackedChild, options: TrackOptions = {}): AgyChildTracking {
+/** Track a spawned child's tree until its leader exits; returns the release for a confirmed reap. */
+export function trackAgyChild(child: TrackedChild, registryOverride?: AgyProcessRegistry): () => void {
   const pid = child.pid;
-  if (pid === undefined) return { confirmed: () => {}, unconfirmed: () => {} };
-  const platform = options.platform ?? process.platform;
-  const release = options.registry ? options.registry.track(pid) : trackAgyProcess(pid);
-  if (platform === "win32") child.once("exit", release);
-  let watch: ReturnType<typeof setInterval> | undefined;
-  const stop = (): void => {
-    if (watch !== undefined) clearInterval(watch);
-    watch = undefined;
-    release();
-  };
-  return {
-    confirmed: stop,
-    unconfirmed: () => {
-      if (platform === "win32" || watch !== undefined) return;
-      const probe = options.probeGroup ?? ((target: number) => process.kill(-target, 0));
-      const check = (): void => {
-        try { probe(pid); } catch (error) {
-          if ((error as NodeJS.ErrnoException | undefined)?.code === "ESRCH") stop();
-        }
-      };
-      watch = setInterval(check, options.watchMs ?? GROUP_WATCH_MS);
-      watch.unref?.();
-      check();
-    },
-  };
+  if (pid === undefined) return () => {};
+  const release = registryOverride ? registryOverride.track(pid) : trackAgyProcess(pid);
+  child.once("exit", release);
+  return release;
 }

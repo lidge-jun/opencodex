@@ -170,37 +170,19 @@ test("caller abort during tool cancellation settlement tears down at once", asyn
   expect(h.events.some(event => event.type === "tool_call_start")).toBe(false);
 });
 
-test("a Windows PID leaves the shutdown fallback once its leader exits", async () => {
-  const { EventEmitter } = await import("node:events");
-  const { createAgyProcessRegistry, trackAgyChild } = await import("../../src/adapters/agy-acp/shutdown");
-  for (const platform of ["win32", "linux"] as const) {
-    const killed: number[] = [];
-    const registry = createAgyProcessRegistry(pid => killed.push(pid));
-    const child = Object.assign(new EventEmitter(), { pid: 303 });
-    trackAgyChild(child, { platform, registry });
-    child.emit("exit", 0);
-    registry.killAll();
-    expect(killed).toEqual(platform === "win32" ? [] : [303]);
-  }
-});
-test("an unconfirmed POSIX group id is retired once the group is gone", async () => {
+test("the exit fallback signals a tree only while its leader has not exited", async () => {
   const { EventEmitter } = await import("node:events");
   const { createAgyProcessRegistry, trackAgyChild } = await import("../../src/adapters/agy-acp/shutdown");
   const killed: number[] = [];
   const registry = createAgyProcessRegistry(pid => killed.push(pid));
-  let alive = true;
-  const tracking = trackAgyChild(Object.assign(new EventEmitter(), { pid: 404 }), {
-    platform: "linux", registry, watchMs: 5,
-    probeGroup: () => { if (!alive) throw Object.assign(new Error("gone"), { code: "ESRCH" }); },
-  });
-  tracking.unconfirmed();
+  const live = Object.assign(new EventEmitter(), { pid: 303 });
+  const exited = Object.assign(new EventEmitter(), { pid: 404 });
+  trackAgyChild(live, registry);
+  trackAgyChild(exited, registry);
+  // An unconfirmed reap leaves the id tracked; the leader's exit is what releases it.
+  exited.emit("exit", null, "SIGKILL");
   registry.killAll();
-  expect(killed).toEqual([404]);
-  alive = false;
-  await new Promise(resolve => setTimeout(resolve, 30));
-  killed.length = 0;
-  registry.killAll();
-  expect(killed).toEqual([]);
+  expect(killed).toEqual([303]);
 });
 
 test("a confirmed reap stops tracking at once", async () => {
@@ -208,8 +190,7 @@ test("a confirmed reap stops tracking at once", async () => {
   const { createAgyProcessRegistry, trackAgyChild } = await import("../../src/adapters/agy-acp/shutdown");
   const killed: number[] = [];
   const registry = createAgyProcessRegistry(pid => killed.push(pid));
-  trackAgyChild(Object.assign(new EventEmitter(), { pid: 505 }), { platform: "linux", registry }).confirmed();
+  trackAgyChild(Object.assign(new EventEmitter(), { pid: 505 }), registry)();
   registry.killAll();
   expect(killed).toEqual([]);
 });
-
