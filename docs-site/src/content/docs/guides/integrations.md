@@ -525,6 +525,10 @@ only its own `[providers.opencodex]` and `[models."opencodex/…"]` tables in `c
 comments and `[[hooks]]` tables, and refuses when those tables are written another way. For other clients, use
 Restore when you need the previous file bytes: the snapshot is a verbatim copy.
 
+If Refresh or Disable would remove a comment in a managed Kimi table, the file stays unchanged.
+This includes comments after a multiline string's closing quotes. Move the note outside the
+managed table before trying again.
+
 **If a value cannot be rewritten faithfully, the switch refuses instead.** The round
 trip covers the value kinds these formats use in practice, and where it does not —
 a TOML file using `inf` or `nan`, for instance, which the parser available to us
