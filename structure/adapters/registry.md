@@ -58,6 +58,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
   completed `end_turn` and captured client-tool turns keep their ACP session ID and private workspace in a bounded in-memory
   map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 2 minutes (capped at 8 live processes).
+  Proxy shutdown reaps retained children and removes their workspaces after successful reaping.
   Access is local-only. Tool continuations match a proxy-minted random call ID; end-turn continuations match the model,
   system text and canonical visible history. A claim consumes the entry synchronously, so only one concurrent request claims it.
   A follow-up turn reuses the session only when it continues the same conversation with the same model, selected Antigravity

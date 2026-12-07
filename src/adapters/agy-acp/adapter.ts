@@ -16,6 +16,7 @@
  * messages, permission titles and frames never reach a client or a log.
  */
 import { createHash } from "node:crypto";
+import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
@@ -301,6 +302,20 @@ function keepSession(
     live.timer.unref?.();
   }
   keptSessions.set(key, entry);
+  if (didRunOptionalShutdownHooks()) {
+    keptSessions.delete(key);
+    retireKept(entry);
+    return;
+  }
+  registerAsyncOptionalShutdownHook("agy-acp-sessions", async () => {
+    const entries = [...keptSessions.values()];
+    keptSessions.clear();
+    await Promise.all(entries.map(async kept => {
+      clearTimeout(kept.timer);
+      await dropLive(kept);
+      await kept.workspace.remove();
+    }));
+  });
 }
 
 /** Take a kept entry: its live process when still usable, else only the session for a cold resume. */

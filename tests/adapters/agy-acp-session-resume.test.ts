@@ -11,6 +11,7 @@ import {
 import * as agyProfiles from "../../src/adapters/agy-acp/profiles";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
+import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import type { AdapterEvent } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -692,6 +693,24 @@ describe("session resume", () => {
     const resumed = await run(script(undefined, { resume: true }), { parsed: sameSystem });
     expect(resumed.spawned).toBe(0);
     expect(methods(first)).toEqual(["initialize", "session/new", "session/prompt", "session/prompt"]);
+  });
+
+  test("reaps retained child when proxy shutdown hooks run", async () => {
+    resetOptionalShutdownHooksForTests();
+    let reaped = 0;
+    const adapter = createAgyAcpAdapter(provider, {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true, version: "1.5.3" }),
+      createWorkspace: async () => ({ dir: "/tmp/ocx-agy-shutdown", tmp: "/tmp/ocx-agy-shutdown/.tmp", remove: async () => {} }),
+      reap: async () => { reaped++; },
+      spawn: () => { const child = new FakeChild(); script(undefined, { resume: true })(child, []); return child as unknown as AgyAcpChild; },
+    });
+    try {
+      await runWithRequestPeer({ local: true }, () => adapter.runTurn!(parsed(), { headers: new Headers(), translatorBudget: undefined as never }, () => {}));
+      expect(reaped).toBe(0);
+      expect(await runOptionalShutdownHooks()).toBe(true);
+      expect(reaped).toBe(1);
+    } finally { resetOptionalShutdownHooksForTests(); }
   });
 
   test("tracks idle config_option_update so the next turn re-selects the requested model", async () => {
