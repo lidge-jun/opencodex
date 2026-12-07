@@ -1,3 +1,4 @@
+import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { truncationReasonFor } from "../../responses/truncated-stop-reason";
 import { normalizeRoutedAgentMessages } from "../routed-agent-messages";
 import { frameCompactionHistory } from "../../responses/compaction-history-framing";
@@ -170,6 +171,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       const { url, headers } = buildResponsesTransport(provider, incoming);
 
       const forward = provider.authMode === "forward";
+      const stateless = provider.statelessResponses === true;
       let convertedRoutedCustomToolNames: Set<string> | undefined;
       let routedCustomToolRepairNames: Set<string> | undefined;
       let convertedRoutedToolSearchNames: Set<string> | undefined;
@@ -217,7 +219,6 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // stripPreviousResponseId() intentionally returns its input on a no-op. Detach before the
       // tier write so a force-fast/default decision can never mutate parsed._rawBody.
       outBody = applyTierDecisionToResponsesBody(outBody, parsed.options?.tierDecision);
-      const stateless = provider.statelessResponses === true;
       const adjacentToolResults = provider.requiresAdjacentResponsesToolResults === true;
       // Adjacency reorders items the upstream would accept in some order. Pairing synthesizes an
       // item the client never sent, which is a larger claim about the conversation, so it is its
@@ -555,6 +556,15 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       let wireBody = applyGithubCopilotContextTier(finalBody, provider, parsed.modelId, incoming.providerName);
       if (isOpenAiOperatedResponsesDestination(provider) || provider.reasoningWireFormat !== "gateway-object") {
         wireBody = stripInternalReasoningEnabled(wireBody);
+      }
+      // xAI cannot take a continuation ID and instructions together. Check the
+      // final wire because a portable checkpoint can append instructions late.
+      // Do not guess that the remote history contains this turn's instructions,
+      // or drop the ID while the request still omits earlier turns.
+      if (!forward && !stateless && isXaiResponsesDestination(provider)
+        && isPlainObject(wireBody) && typeof wireBody.previous_response_id === "string"
+        && wireBody.instructions !== undefined) {
+        throw new ContinuationReplayRequiredError();
       }
       const body = JSON.stringify(wireBody);
       const releaseBodyObservation = translatorBudget.observeExternallyCapped(

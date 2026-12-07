@@ -1360,6 +1360,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   escapeBuiltinToolNames: "editor",
   anthropicEofTolerance: "editor",
   anthropicImageContextRecovery: "editor",
+  anthropicStableImageHistory: "editor",
   forwardAdvisorTool: "editor",
   perMessageEffort: "editor",
   noVisionModels: "editor",

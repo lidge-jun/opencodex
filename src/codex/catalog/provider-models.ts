@@ -121,7 +121,7 @@ import {
 import { applyConfiguredHeadersLast, fetchOllamaShowEnrichment, ollamaShowEnrichable } from "../../providers/ollama-show";
 import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { createAdmissionGate, ResourceAdmissionError, type AdmissionMetrics } from "../../lib/admission";
-import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, shouldExposeRoutedModel } from "./parsing";
+import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, isOpenAiResponsesCatalogModel, shouldExposeRoutedModel } from "./parsing";
 import type { CatalogModel } from "./parsing";
 import { disabledNativeSlugs, hasComboTargets, hasNativeOpenAiCapabilityMetadata, NATIVE_GPT56_MAX_INPUT_TOKENS, nativeContextLimits, nativeOpenAiCapabilityDisplayName, nativeDefaultReasoningEffort, nativeInputModalities, nativeOpenAiAutoCompactTokenLimit, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, nativeOpenAiMaxOutputTokens, nativeOpenAiSlugs, nativeParallelToolCalls, nativeReasoningEfforts } from "./metadata";
 import { deriveComboCatalogModel, normalizedOpenAiApiSignature, openAiApiCollisionWarnings, replaceLastComboCatalogOmissions, warnUncataloguedComboOnce } from "./aggregation";
@@ -1009,7 +1009,10 @@ async function fetchProviderModelsUncached(
         `[opencodex] Provider model discovery for "${name}" skipped ${skippedInvalidRows} invalid of ${extracted.rawCount} rows (modelDiscovery.skipInvalidRows) [status=${res.status}, urlClass=${urlClass}].`,
       );
     }
-    const items = extracted.items;
+    // Registry membership limits live rows only (read here, so static and forward gathers never
+    // touch it); an explicit models or retainModels id still reaches the retained-row merge.
+    const apiRegistryIds = captured.policy.trustedOpenAiApi.models;
+    const items = apiRegistryIds ? extracted.items.filter(item => isOpenAiResponsesCatalogModel(item.id)) : extracted.items;
     // Ollama Cloud enrichment: /v1/models carries no per-model context or capability metadata,
     // so a newly announced id would otherwise publish generic defaults. /api/show fills that
     // per model, fail-soft, bounded, and cached with this gather's result. Explicit configured

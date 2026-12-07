@@ -1,8 +1,9 @@
+import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { markProxyError } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
-import { passthroughBuildErrorResponse } from "./passthrough-build-error";
+import { continuationReplayRequiredResponse, passthroughBuildErrorResponse } from "./passthrough-build-error";
 import { recoverAutoPausedAccount, rotatePassthroughKeyOn429 } from "./passthrough-key-rotation";
 import { createAutoPauseRefreshErrorMapper } from "./account-auto-pause-recovery";
 import { physicalSendAccounting } from "./deferred-send-reporter";
@@ -905,6 +906,13 @@ export async function preparePassthroughExchange(
         releaseCodexAuthContextProbeLease(admissionState.authCtx);
         return clientCancelledResponse();
       }
+      const replayRefusal = continuationReplayRequiredResponse(err);
+      if (replayRefusal) {
+        releaseUpstreamHostAdmission(nativeHostState.lease);
+        nativeHostState.lease = null;
+        releaseCodexAuthContextProbeLease(admissionState.authCtx);
+        return replayRefusal;
+      }
       if (lastDistributedResponse) recordDistributedResponseFailure(lastDistributedResponse, config, route.providerName, options.abortSignal);
       // A budget refusal is local; a 502 would falsely record an account reachability failure.
       if (err instanceof SendBudgetExhaustedError) {
@@ -1146,7 +1154,7 @@ export async function preparePassthroughExchange(
         refreshRequestToolAliases(request);
         if (!replay) { recordAdapterReasoning(logCtx, request); recordAdapterTier(logCtx, request); }
       } catch (err) {
-        if (err instanceof CodexInstallationIdUnavailableError) return { failed: transportFailureResponse(err) };
+        if (err instanceof CodexInstallationIdUnavailableError || err instanceof ContinuationReplayRequiredError) return { failed: transportFailureResponse(err) };
         upstream.abort();
         if (options.abortSignal?.aborted) return { failed: clientCancelledResponse() };
         const msg = err instanceof Error ? err.message : String(err);
@@ -1416,7 +1424,7 @@ export async function preparePassthroughExchange(
         });
         refreshRequestToolAliases(request);
       } catch (err) {
-        if (err instanceof CodexInstallationIdUnavailableError) return transportFailureResponse(err);
+        if (err instanceof CodexInstallationIdUnavailableError || err instanceof ContinuationReplayRequiredError) return transportFailureResponse(err);
         upstream.abort();
         if (options.abortSignal?.aborted) return clientCancelledResponse();
         const msg = err instanceof Error ? err.message : String(err);

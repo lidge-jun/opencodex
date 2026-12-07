@@ -375,6 +375,9 @@ describe("WS endpoint re-framer (120/132)", () => {
       "x-codex-app-version": "0.1.6",
       "x-codex-window-id": "original-window",
       "x-codex-installation-id": "original-installation",
+      "session-id": "original-session",
+      "session_id": "original-session-underscore",
+      "thread-id": "original-thread",
       authorization: "Bearer caller-secret",
       cookie: "session=caller-secret",
       "chatgpt-account-id": "caller-account",
@@ -388,7 +391,7 @@ describe("WS endpoint re-framer (120/132)", () => {
     });
     const built = buildResponsesTransport({
       adapter: "openai-responses", baseUrl: "https://example.com/v1", apiKey: "provider-secret", authMode,
-      forwardClientHeaders: ["originator", "user-agent", "x-codex-app-version", "x-codex-window-id", "x-codex-installation-id"],
+      forwardClientHeaders: ["originator", "user-agent", "x-codex-app-version", "x-codex-window-id", "x-codex-installation-id", "session-id", "session_id", "thread-id"],
     }, { headers: incoming.headers });
     const outgoing = new Headers(built.headers);
     expect(outgoing.get("user-agent")).toBe(userAgent);
@@ -396,6 +399,9 @@ describe("WS endpoint re-framer (120/132)", () => {
     expect(outgoing.get("x-codex-app-version")).toBe("0.1.6");
     expect(outgoing.get("x-codex-window-id")).toBe("original-window");
     expect(outgoing.get("x-codex-installation-id")).toBe("original-installation");
+    expect(outgoing.get("session-id")).toBe("original-session");
+    expect(outgoing.get("session_id")).toBe("original-session-underscore");
+    expect(outgoing.get("thread-id")).toBe("original-thread");
     expect(outgoing.get("authorization")).toBe(authMode === "key" ? "Bearer provider-secret" : null);
     for (const name of ["cookie", "chatgpt-account-id", "x-oai-attestation", "x-openai-agent-assertion", "x-unrelated-client-header"]) {
       expect(outgoing.has(name)).toBe(false);
@@ -408,15 +414,20 @@ describe("WS endpoint re-framer (120/132)", () => {
     expect(defaultHeaders.has("x-codex-app-version")).toBe(false);
     expect(defaultHeaders.has("x-codex-window-id")).toBe(false);
     expect(defaultHeaders.has("x-codex-installation-id")).toBe(false);
-    for (const name of ["x-codex-window-id", "x-codex-installation-id"]) {
+    expect(defaultHeaders.has("session-id")).toBe(false);
+    expect(defaultHeaders.has("session_id")).toBe(false);
+    expect(defaultHeaders.has("thread-id")).toBe(false);
+    const optInIds = ["x-codex-window-id", "x-codex-installation-id", "session-id", "session_id", "thread-id"];
+    for (const name of optInIds) {
       const single = buildResponsesTransport({
         adapter: "openai-responses", baseUrl: "https://other.example.com/v1", authMode,
         forwardClientHeaders: [name],
       }, { headers: selected });
       const singleHeaders = new Headers(single.headers);
       expect(singleHeaders.get(name)).toBe(inbound.get(name));
-      const other = name === "x-codex-window-id" ? "x-codex-installation-id" : "x-codex-window-id";
-      expect(singleHeaders.has(other)).toBe(false);
+      for (const other of optInIds) {
+        if (other !== name) expect(singleHeaders.has(other)).toBe(false);
+      }
     }
     const absent = selectForwardHeaders(new Headers());
     expect(absent.has("user-agent")).toBe(false);
