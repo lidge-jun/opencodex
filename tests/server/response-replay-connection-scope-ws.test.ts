@@ -351,3 +351,39 @@ test("a keyed loopback upgrade issues no connection scope and retains durable re
   expect(sent).toHaveLength(2);
   expect(sent[1]).toContain("SYNTHETIC_PRIVATE_TASK");
 });
+
+test("xAI instructs the WS client to resend complete history before a lossy continuation", async () => {
+  const cfg = config();
+  cfg.providers.fixture = {
+    adapter: "openai-responses", baseUrl: "https://api.x.ai/v1", authMode: "key",
+    apiKey: "fixture-only", models: ["fixture-model"],
+    fetch: ((input, init) => globalThis.fetch(input, init)) as typeof fetch,
+  };
+  sent.length = 0;
+  globalThis.fetch = (async (_url, init) => {
+    sent.push(String(init?.body));
+    const frame = { type: "response.completed", response: { id: "resp-complete", status: "completed", output: [] } };
+    return new Response(`event: response.completed\ndata: ${JSON.stringify(frame)}\n\n`,
+      { headers: { "content-type": "text/event-stream" } });
+  }) as typeof fetch;
+  startScopeServer(cfg);
+  const socket = await openSocket("xai-no-loss");
+  const common = { type: "response.create", model: "fixture/fixture-model", store: true, stream: true,
+    instructions: "current fixture instructions" };
+  const current = { role: "user", content: "new fixture input" };
+  const refused = await turn(socket, {
+    ...common, previous_response_id: "resp_missing_fixture", input: [current],
+  });
+  expect(refused.at(-1)?.type).toBe("error");
+  expect(refused.at(-1)?.status).toBe(400);
+  expect(JSON.stringify(refused.at(-1)?.error)).toContain("previous_response_not_found");
+  expect(sent).toHaveLength(0);
+  const retried = await turn(socket, { ...common, input: [{ role: "user", content: "prior fixture input" }, current] });
+  expect(retried.at(-1)?.type).toBe("response.completed");
+  expect(sent).toHaveLength(1);
+  const body = JSON.parse(sent[0]!);
+  expect(body.previous_response_id).toBeUndefined();
+  expect(body.instructions).toBe("current fixture instructions");
+  expect(JSON.stringify(body.input)).toContain("prior fixture input");
+  expect(JSON.stringify(body.input)).toContain("new fixture input");
+});
