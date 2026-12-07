@@ -2,7 +2,7 @@ import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation"
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence } from "../lib/client-error-body";
-import { collectedMessagesHeaders, type  MessagesFailureVerdictSink } from "../claude/failure-verdict";
+import { collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
@@ -1584,7 +1584,7 @@ async function handleClaudeMessagesWithBudget(
     const vetoStatus = failureVerdictSink.collectedReplayVetoStatus;
     if (replayRefusalCode) return translatedMessagesReplayRefusal(response, replayRefusalCode, vetoStatus !== undefined);
     if (vetoStatus !== undefined) {
-      const refusal = Response.json(message, { status: vetoStatus });
+      const refusal = Response.json(message, { status: vetoStatus, headers: { "Content-Type": "application/json" } });
       applyTerminalRefusalClientHeaders(refusal.headers);
       return refusal;
     }

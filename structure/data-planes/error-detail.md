@@ -289,9 +289,7 @@ child context record, including guard decisions made after commitment; combo fai
 carries local Response identity or verifies an exact message in that child record. An upstream error naming an
 undeclared tool does not enter that record. Buffered JSON guard refusals mark the constructed Response.
 
-Kiro marks the terminal it creates after its structured-output retry fails validation. Both
-Messages paths associate the normalized terminal with that request and render the fixed
-provider-failure message. A wire error with identical fields carries no producer mark.
+Both Messages paths use the [Kiro validation message](../providers/kiro.md) only for a terminal marked by the validator in that request.
 
 Local send-budget, spend-storage, key-scope, usage-limit and workflow-ceiling context reasons also
 retain the legacy envelope. Reachable writers for these reasons make local admission or budget
@@ -301,9 +299,8 @@ Native local validation and admission sites retain their own messages by call-si
 Both Messages stream writers retain the fixed presentation for a classified context overflow, authentication or
 policy refusal, or a registered local refusal when the terminal also vetoes replay. The admitted terminal
 carries that veto into the buffered HTTP response. An unclassified veto withholds the provider diagnostic.
-A structured terminal policy code selects its fixed refusal even when provider text mentions context
-limits. A policy-imposed stop with no explicit wire veto retains the collector’s existing HTTP status
-and sends `x-should-retry: false`.
+A structured policy code selects its fixed refusal even when the provider text mentions context limits.
+Without an explicit wire veto, that stop preserves the collector’s HTTP status and sends `x-should-retry: false`.
 Synthetic incomplete events carry producer provenance: the direct adapter driver marks its watchdog
 and EOF terminal objects by identity. The watchdog resets on parsed adapter events. The Zed adapter marks only its generated EOF event. The
 Responses bridge and native terminal repair register their generated reasons in a request-scoped
