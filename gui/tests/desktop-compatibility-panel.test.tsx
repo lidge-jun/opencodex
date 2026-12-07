@@ -359,18 +359,20 @@ test("a saved routed withdrawal whose runtime step failed offers a runtime-only 
   expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/runtime")).at(-1)?.body).toEqual({ action: "observe", confirmed: true });
   expect(mode).toBe("observe");
 });
-function routedServer(state: { routed: boolean; startup: boolean; mode: string; failApply: boolean }) {
+function routedServer(state: { routed: boolean; startup: boolean; mode: string; failApply: boolean; settingsBroken?: boolean }) {
   requests.length = 0;
   globalThis.fetch = (async (input, init) => {
     const url = String(input), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ url, method, body });
     if (url.endsWith("/authorization")) return Response.json({ ok: true, supported: true, authorized: true });
     if (url.endsWith("/settings")) {
+      if (state.settingsBroken) return Response.json({ ok: false, error: "settings_invalid" }, { status: 409 });
       if (method === "POST") { state.startup = body.startOnProxyStart; if (body.routedProviderUnlock !== undefined) state.routed = body.routedProviderUnlock; }
       return Response.json({ ok: true, settings: { startOnProxyStart: state.startup, routedProviderUnlock: state.routed, revision: (state.startup ? "b" : "a").repeat(64) } });
     }
     if (url.endsWith("/runtime") && method === "POST") {
       if (body.action === "apply" && state.failApply) throw new TypeError("connection lost");
+      if (body.action === "apply" && state.mode !== "observe") return Response.json({ ok: false, activation: { accepted: false, reason: "activation-already-pending" } }, { status: 409 });
       state.mode = body.action === "observe" ? "observe" : "routed"; return Response.json({ ok: true });
     }
     if (url.endsWith("/certificate")) return Response.json({ ok: true, certificate: { supported: true, mutationAuthorized: true, state: "trusted", busy: null, fingerprint: "A".repeat(64) } });
@@ -410,6 +412,24 @@ test("refresh after a failed setup re-reads startup settings the setup already c
   await act(async () => panelRefresh.click());
   expect(autoStart.getAttribute("aria-checked")).toBe("true");
   expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/settings"))).toHaveLength(1);
+});
+test("the routed action ends a running trial before activating the routed policy", async () => {
+  const state = { routed: true, startup: true, mode: "apply", failApply: false };
+  routedServer(state); const container = await mount();
+  await act(async () => button(container, "Keep Send open (routed)").click());
+  const confirm = container.querySelector("fieldset") as HTMLElement;
+  await act(async () => (confirm.querySelector("input[type=checkbox]") as HTMLInputElement).click());
+  await act(async () => button(confirm, "Confirm action").click());
+  expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/runtime")).map(req => req.body)).toEqual([
+    { action: "observe", confirmed: true }, { action: "apply", confirmed: true, accountWideConsent: true, scope: "routed-provider-capacity" }]);
+  expect(state.mode).toBe("routed");
+});
+test("an unreadable startup config does not block certificate and runtime status refresh", async () => {
+  routedServer({ routed: false, startup: false, mode: "observe", failApply: false, settingsBroken: true }); const container = await mount();
+  const panelRefresh = [...container.querySelectorAll("button")].find(node => node.textContent === "Refresh status" && node.classList.contains("acc-desktop__refresh"))!;
+  await act(async () => panelRefresh.click());
+  expect(button(container, "Stop service").disabled).toBe(false);
+  expect(container.querySelector("[role=alert]")?.textContent ?? "").toContain("settings_invalid");
 });
 
 async function heldStartupSetting() {
