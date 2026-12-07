@@ -111,6 +111,28 @@ for (const direct of [false, true]) {
   });
 }
 
+for (const direct of [false, true]) for (const retryable of [undefined, true, false]) {
+  test(`policy rejection stops Messages recovery (direct=${direct}, wire retryable=${retryable})`, async () => {
+    const budget = createTestTranslatorBudget();
+    const sink: MessagesFailureVerdictSink = {};
+    const options = { model: "fixture", translatorBudget: budget, failureVerdictSink: sink };
+    const retry = retryable === undefined ? {} : { retryable };
+    const error = { code: "cyber_policy", type: "invalid_request_error", message: diagnostic, status: 400 };
+    const stream = direct ? encodeAnthropicMessageSse((async function* () {
+      yield { ...error, type: "error", errorType: error.type, ...retry } as const;
+    })(), options) : responsesSseToAnthropicSse(new Response(`data: ${JSON.stringify({
+      type: "response.failed", response: { status: "failed", error, ...retry },
+    })}\n\n`).body!, "fixture", options);
+    const response = await collectAnthropicMessageResponse(stream, "fixture", budget, sink);
+    expect(response.status).toBe(retryable === false ? 400 : 502);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect(response.headers.has("retry-after")).toBe(false);
+    expect(isAutomaticReplayBlocked(response)).toBe(true);
+    expect(await response.json()).toEqual({ type: "error", retryable: false,
+      error: { type: "invalid_request_error", message: CLIENT_ERROR_CONTRACTS.cyber_policy } });
+  });
+}
+
 test("an unrelated adapter error keeps the ordinary folded 502 policy", async () => {
   const response = await foldAnthropicMessage((async function* () {
     yield { type: "error", code: "unrecognized_adapter_failure", status: 503, message: "private-adapter-diagnostic" } as const;

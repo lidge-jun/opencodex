@@ -2,7 +2,7 @@ import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation"
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence } from "../lib/client-error-body";
-import type { MessagesFailureVerdictSink } from "../claude/failure-verdict";
+import { collectedMessagesHeaders, type  MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
@@ -1610,7 +1610,7 @@ async function handleClaudeMessagesWithBudget(
             ? refusalStatus === 400 && isClientClosedMessage(String(translatedError?.message ?? "")) ? 499 : refusalStatus
             : 502
         : 200,
-      headers: { "Content-Type": "application/json" },
+      headers: collectedMessagesHeaders(failureVerdictSink, message),
     });
   }
 

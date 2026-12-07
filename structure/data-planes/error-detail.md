@@ -297,6 +297,9 @@ Native local validation and admission sites retain their own messages by call-si
 Both Messages stream writers retain the fixed presentation for a classified context overflow, authentication or
 policy refusal, or a registered local refusal when the terminal also vetoes replay. The admitted terminal
 carries that veto into the buffered HTTP response. An unclassified veto withholds the provider diagnostic.
+A structured terminal policy code selects its fixed refusal even when provider text mentions context
+limits. A policy-imposed stop with no explicit wire veto retains the collector’s existing HTTP status
+and sends `x-should-retry: false`.
 Synthetic incomplete events carry producer provenance: the direct adapter driver marks its watchdog
 and EOF terminal objects by identity. The watchdog resets on parsed adapter events. The Zed adapter marks only its generated EOF event. The
 Responses bridge and native terminal repair register their generated reasons in a request-scoped

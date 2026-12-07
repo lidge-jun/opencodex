@@ -1,7 +1,7 @@
 import type { UpstreamConditionEvidence } from "../../lib/upstream-condition";
 import { ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../../lib/messages-error-body";
 import { proxyMessagePresentation, markProxyError, isProxyError, hasProxyErrorMessage } from "../../lib/client-error-body";
-import { admitMessagesFailure, messagesTerminalErrorPayload, messagesTerminalReplay, type MessagesTerminalReplay, type MessagesFailureVerdictSink } from "../../claude/failure-verdict";
+import { admitMessagesFailure, collectedMessagesHeaders, messagesTerminalErrorPayload, messagesTerminalReplay, type MessagesTerminalReplay, type MessagesFailureVerdictSink } from "../../claude/failure-verdict";
 /**
  * AdapterEvent -> Anthropic Messages, without the internal Responses SSE (PF-09).
  *
@@ -417,7 +417,7 @@ function createAnthropicMessageWriter(
       const status = anthropicFailedStatus(classified, message);
       const fields = { type: typeof error.type === "string" ? error.type : undefined, code };
       const replay = messagesTerminalReplay({ ...classified, status: original?.status ?? error.status }, message,
-        terminal.retryable === false || error.retryable === false, status,
+        (original ? original.retryable : terminal.retryable) === false || error.retryable === false, status,
         proxyMessagePresentation(options.proxyErrorContext, message, fields) !== undefined);
       fail(replay.status, message, !replay.refusalCode && !deterministic && !replay.withhold,
         replay.refusalCode ?? (deterministic ? code : overflow ? "context_length_exceeded" : undefined),
@@ -515,7 +515,7 @@ export async function collectAnthropicMessageResponse(
   }
   return new Response(JSON.stringify(message), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: collectedMessagesHeaders(collectorVerdictSink, message),
   });
 }
 

@@ -91,7 +91,7 @@ export interface EncodedTerminal {
 }
 
 const encoderTransportFailures = new WeakSet<object>();
-const originalErrorEvidence = new WeakMap<object, { status?: number; type?: string; code?: string; message: string }>();
+const originalErrorEvidence = new WeakMap<object, { status?: number; type?: string; code?: string; message: string; retryable?: boolean }>();
 /** Original adapter fields for a client writer; terminal classification stays independent. */
 export function encoderOriginalErrorEvidence(terminal: EncodedTerminal) {
   return originalErrorEvidence.get(terminal);
@@ -813,7 +813,7 @@ export function encodeAdapterEventStream(
               reportUsage: event.usage !== undefined,
               durable: true,
             };
-            originalErrorEvidence.set(terminal, { status: event.status, type: event.errorType, code: event.code, message: event.message });
+            originalErrorEvidence.set(terminal, { status: event.status, type: event.errorType, code: event.code, message: event.message, retryable: event.retryable });
             break;
           }
           default:

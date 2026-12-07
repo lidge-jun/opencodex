@@ -1,6 +1,6 @@
-import { isReplayRefusalCode, replayRefusedStatus, terminalReplayVetoStatus, withheldReplayDiagnostic, type ReplayRefusalCode } from "../lib/upstream-retry";
-import { httpStatusFromTerminalError, isTerminalRefusalCode, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
-import { markProxyError } from "../lib/client-error-body";
+import { applyTerminalRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, terminalReplayVetoStatus, withheldReplayDiagnostic, type ReplayRefusalCode } from "../lib/upstream-retry";
+import { httpStatusFromTerminalError, isTerminalRefusalCode, terminalRefusalFallbackMessage, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
+import { clientErrorCodeMessage, markProxyError } from "../lib/client-error-body";
 import { ownedAnthropicErrorPayload, type OwnedAnthropicErrorOptions } from "../lib/messages-error-body";
 
 type Rec = Record<string, unknown>;
@@ -48,18 +48,31 @@ export function messagesTerminalReplay(
   const withhold = explicitVeto && !refusalCode && !classified;
   const status = refusalCode ? replayRefusedStatus(refusalCode, explicitVeto)
     : withhold ? terminalReplayVetoStatus(message, true, error.status)! : classifiedStatus;
-  return { status, refusalCode, vetoStatus: explicitVeto ? status : undefined, withhold };
+  return { status, refusalCode, vetoStatus: explicitVeto ? status : undefined, withhold,
+    policyCode: isTerminalRefusalCode(code) ? code : undefined };
 }
 
 export type MessagesTerminalReplay = ReturnType<typeof messagesTerminalReplay>;
 
 export function messagesTerminalErrorPayload(options: OwnedAnthropicErrorOptions, replay?: MessagesTerminalReplay): Rec {
   const status = options.status;
+  // Only the structured policy classification selects this fixed message. Provider prose
+  // cannot turn it into a compaction instruction, including on a status-preserving fold.
+  const policyCode = replay?.policyCode;
   const payload = replay?.refusalCode
     ? ownedAnthropicErrorPayload({ status, code: replay.refusalCode, contract: "replay_refused", evidence: { status } })
+    : policyCode ? ownedAnthropicErrorPayload({ status, type: options.type, evidence: { status, code: policyCode },
+      localError: markProxyError({ message: clientErrorCodeMessage(policyCode) ?? terminalRefusalFallbackMessage(policyCode) }) })
     : replay?.withhold
       ? ownedAnthropicErrorPayload({ status, evidence: { status }, localError: markProxyError({ message: withheldReplayDiagnostic(status) }) })
       : ownedAnthropicErrorPayload(options);
-  if (replay?.vetoStatus !== undefined) payload.retryable = false;
+  if (policyCode || replay?.vetoStatus !== undefined) payload.retryable = false;
   return payload;
+}
+
+/** A matched writer terminal may forbid replay without changing the collector's HTTP status. */
+export function collectedMessagesHeaders(sink: MessagesFailureVerdictSink, message: Rec): Headers {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (sink.collectedProjection && message.retryable === false) applyTerminalRefusalClientHeaders(headers);
+  return headers;
 }
