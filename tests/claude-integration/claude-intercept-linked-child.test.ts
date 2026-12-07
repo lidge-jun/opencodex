@@ -117,7 +117,7 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
       linkId: "link-1",
       apiKeyId: "link-key-1",
       policy: requestPolicyView(config, "127.0.0.1"),
-      linkKey: () => "ocx-link-secret-admission-key",
+      linkKey: () => "test-link-key",
       relay: {
         tunnel: HOME_INITIATED_LINK_TUNNEL,
         fetchImpl: fetch,
@@ -191,8 +191,8 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
 
     // Security invariant: caller credentials stripped before Link tunnel; link admission key used instead.
     expect(homeSeen).toEqual([
-      { path: "/v1/messages", auth: "Bearer ocx-link-secret-admission-key", callerKey: null, model: "ocx-claude-openai--gpt-5.4" },
-      { path: "/v1/messages", auth: "Bearer ocx-link-secret-admission-key", callerKey: null, model: "xai/grok-4.7" },
+      { path: "/v1/messages", auth: "Bearer test-link-key", callerKey: null, model: "ocx-claude-openai--gpt-5.4" },
+      { path: "/v1/messages", auth: "Bearer test-link-key", callerKey: null, model: "xai/grok-4.7" },
     ]);
     // Native subscription call never touched Home Hub and kept its own credential to Anthropic.
     expect(upstreamSeen).toEqual([
