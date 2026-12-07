@@ -19,6 +19,7 @@
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",
+  "catalog-opencode-go-model-input.test.ts": "codex-integration",
   "aimlapi-provider.test.ts": "providers",
   "cc-switch-import.test.ts": "providers",
   "kiro-completion-with-real-tools.test.ts": "providers/kiro",
