@@ -1,3 +1,4 @@
+import { isJevAutoCombo } from "../../combos/types";
 import { execFileSync } from "node:child_process";
 import { collapseAntigravityPublicModels } from "../../providers/antigravity-effort-families";
 import { createHash } from "node:crypto";
@@ -129,16 +130,25 @@ function comboInputModalities(combo: NormalizedComboConfig, members: readonly Ca
 }
 
 function comboSpeedCapabilities(
+  id: string,
   combo: NormalizedComboConfig,
   members: readonly CatalogModel[],
-): Pick<CatalogModel, "supportsServiceTier" | "supportsUltraFastTier"> {
-  if (combo.jevQuotaPacing) return { supportsServiceTier: false };
-  if (comboHasSpeedPolicy(combo.targets)) {
+): Pick<CatalogModel, "supportsServiceTier" | "supportsUltraFastTier" | "supportsAutoTier"> {
+  const jevAuto = isJevAutoCombo(id, combo);
+  if (!jevAuto && combo.jevQuotaPacing) return { supportsServiceTier: false };
+  if (jevAuto || comboHasSpeedPolicy(combo.targets)) {
+    // A JEV combo keeps its selected target when the caller picks a speed and falls back to the
+    // fastest lower tier that target permits, so the picker offers the union of permitted tiers.
     const supportsServiceTier = combo.targets.some((target, index) =>
       target.speedTiers?.includes("fast") && members[index]?.supportsServiceTier === true);
     const supportsUltraFastTier = combo.targets.some((target, index) =>
       target.speedTiers?.includes("ultrafast") && members[index]?.supportsUltraFastTier === true);
-    return { supportsServiceTier, ...(supportsUltraFastTier ? { supportsUltraFastTier: true } : {}) };
+    const supportsAutoTier = jevAuto && combo.jevQuotaPacing === true;
+    return {
+      supportsServiceTier,
+      ...(supportsUltraFastTier ? { supportsUltraFastTier: true } : {}),
+      ...(supportsAutoTier ? { supportsAutoTier: true } : {}),
+    };
   }
   if (members.every(member => member.supportsServiceTier === true)) {
     return {
@@ -176,7 +186,7 @@ export function deriveComboCatalogModel(
     : knownLadders;
   // The JEV decision owns effort in decide mode, so the picker has no effort control.
   // Client mode keeps the ladder from ordinary Combo policy.
-  const decisionOwnsEffort = combo.strategy === "jev" && combo.jevEffortMode !== "client";
+  const decisionOwnsEffort = combo.strategy === "jev" && (isJevAutoCombo(id, combo) || combo.jevEffortMode !== "client");
   const reasoningEfforts = decisionOwnsEffort || advertisedLadders.length === 0
     ? []
     : comboAdvertisesEffortUnion(combo.capabilityPolicy, combo.reasoningEffortMode)
@@ -251,7 +261,7 @@ export function deriveComboCatalogModel(
     ...(members.every(member => member.parallelToolCalls === true)
       ? { parallelToolCalls: true }
       : {}),
-    ...comboSpeedCapabilities(combo, members),
+    ...comboSpeedCapabilities(id, combo, members),
     ...(members.some(member => member.supportsReasoningSummaries === false) ? { supportsReasoningSummaries: false } : {}),
     // A combo is only as capable as its least capable member. One member that cannot honour
     // text.verbosity is enough to make the control a no-op for the whole combo, so the

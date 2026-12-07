@@ -3,17 +3,21 @@
  *
  * Two steps, because the speed tier depends on the account and the account is chosen late:
  *
- *  1. `planJevQuotaPacing` runs with final-route normalization. It settles the request at standard
- *     and records which accelerated tiers this route could send at all, using the same permission
- *     and wire checks as an ordinary request (`comboBlocksSpeedTier`, `decideTier`). The caller's
- *     own `service_tier` is not consulted: under pacing the tier is chosen, not requested.
+ *  1. `planJevQuotaPacing` runs with final-route normalization. It records which accelerated tiers
+ *     this route could send at all, using the same permission and wire checks as an ordinary
+ *     request (`comboBlocksSpeedTier`, `decideTier`), and reads the caller's speed choice:
+ *     - `auto` (only advertised while quota pacing is on) asks for a paced tier;
+ *     - Fast or Ultrafast is a ceiling: the JEV-selected target keeps serving and sends the fastest
+ *       tier it permits at or below the request, down to standard. Speed never re-selects a target;
+ *     - anything else (Standard, no field) sends standard.
  *  2. `applyJevQuotaPacing` runs once the serving account is known, and again whenever a retry
- *     moves to another account. It picks the fastest planned tier that account can sustain and
- *     rewrites the tier decision the adapter serializes. An account with no usable evidence gets
- *     standard, which also resets a tier chosen for the previous account.
+ *     moves to another account. A paced request gets the fastest planned tier that account can
+ *     sustain; an account with no usable evidence gets standard, which also resets a tier chosen
+ *     for the previous account. Caller-chosen tiers are settled again unchanged.
  *
- * Version 1 paces Codex subscription traffic only: the canonical OpenAI forward route in the shared
- * quota group. Every other route (API keys, Anthropic, model-variant Fast lanes) stays at standard.
+ * Accelerated tiers are sent on Codex subscription traffic only: the canonical OpenAI forward route.
+ * Pacing additionally needs the shared quota group whose history it forecasts. Every other route
+ * (API keys, Anthropic, model-variant Fast lanes) stays at standard.
  */
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import type { CodexAuthContext } from "../../codex/auth-context";
@@ -23,7 +27,7 @@ import { noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } fro
 import { comboBlocksSpeedTier } from "../../combos/speed";
 import { jevPacingRequestedTier } from "../../lib/jev-quota-pacing-report";
 import { decisionQuotaSinkActive } from "../../lib/decision-quota-sink";
-import { decideTier, tierObservationContext, type ResolvedFastPolicy } from "../../providers/fastwire";
+import { canonicalFastTierMarker, decideTier, tierObservationContext, type ResolvedFastPolicy } from "../../providers/fastwire";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
 import type { OcxComboSpeedTier, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { OcxJevQuotaPacingPlan } from "../../types/request";
@@ -42,31 +46,56 @@ function pacingAccount(route: PacingRoute, ctx: CodexAuthContext | undefined): {
   return ctx.mainQuotaDispatch ? { provider: "codex-main", id: MAIN_CODEX_ACCOUNT_ID } : undefined;
 }
 
-/** Settle a pacing request at standard and record the accelerated tiers this route could send. */
+/** How the caller's `service_tier` asks a JEV combo to choose speed. */
+function jevSpeedRequest(
+  callerTier: string | undefined,
+  auto: boolean,
+  policy?: ResolvedFastPolicy,
+): { mode: "auto" } | { mode: "standard" } | { mode: "manual"; ceiling: "fast" | "ultrafast" } {
+  let marker = canonicalFastTierMarker(callerTier);
+  const wire = policy?.fastWire;
+  if (marker === undefined && callerTier !== undefined && wire?.kind === "service-tier") {
+    if (callerTier === wire.canonicalToWire.ultrafast) marker = "ultrafast";
+    else if (callerTier === wire.canonicalToWire.priority) marker = "priority";
+  }
+  if (marker !== undefined) return { mode: "manual", ceiling: marker === "ultrafast" ? "ultrafast" : "fast" };
+  return auto && callerTier?.trim().toLowerCase() === "auto" ? { mode: "auto" } : { mode: "standard" };
+}
+
+/** Record the accelerated tiers this route could send and settle the caller's speed choice. */
 export function planJevQuotaPacing(
   parsed: OcxParsedRequest,
   input: {
     route: PacingRoute & { codexAccountMode?: unknown };
     config: Pick<OcxConfig, "fastMode">;
     policy: ResolvedFastPolicy;
-    /** The target's explicit speed permission; absent permits nothing under pacing. */
+    /** The target's explicit speed permission; absent permits nothing here. */
     permitted: readonly OcxComboSpeedTier[] | undefined;
     nativeUltraFast?: boolean;
     callerTier?: string;
     responseTierAuthoritative?: boolean;
+    /** Quota pacing is on, so `auto` is a selectable speed. */
+    auto?: boolean;
+    /** Non-jev-auto paced combos keep the legacy per-request automatic policy. */
+    callerChoosesSpeed?: boolean;
   },
 ): void {
   const { route, config, policy } = input;
   const permitted = input.permitted ?? [];
+  const request = input.callerChoosesSpeed
+    ? jevSpeedRequest(input.callerTier, input.auto === true, policy)
+    : { mode: "auto" as const };
   const candidates: JevQuotaPacingCandidate[] = [];
   const wire = policy.fastWire?.kind === "service-tier" ? policy.fastWire : undefined;
-  if (wire && route.codexAccountMode && isCanonicalOpenAiForwardProvider(route.provider)
-    && codexQuotaScopeForModel(route.modelId) === "shared") {
+  const subscription = wire !== undefined && isCanonicalOpenAiForwardProvider(route.provider);
+  const eligible = request.mode === "manual" ? subscription
+    : request.mode === "auto" && subscription && !!route.codexAccountMode && codexQuotaScopeForModel(route.modelId) === "shared";
+  if (wire && eligible) {
     for (const requested of ["ultrafast", "priority"] as const) {
       if (comboBlocksSpeedTier(permitted, config.fastMode, requested, policy, input.nativeUltraFast)) continue;
       const decision = decideTier(policy, config.fastMode, requested);
       // Native Ultrafast has no wire mapping: the ordinary path forwards the caller's own field, and
-      // normalization has already proved this route does so. The paced request carries it the same way.
+      // normalization has already proved this route does so. The planned request carries it the same way.
       const forwarded = decision.kind === "forward-caller" && requested === "ultrafast" && input.nativeUltraFast === true;
       if (decision.kind !== "set" && !forwarded) continue;
       // The global Fast toggle folds an Ultrafast request into Fast; name the tier by what is sent.
@@ -77,13 +106,30 @@ export function planJevQuotaPacing(
         observation: tierObservationContext(policy, config.fastMode, requested, input.responseTierAuthoritative) });
     }
   }
-  parsed.options.jevQuotaPacing = {
+  const plan: JevQuotaPacingPlan = parsed.options.jevQuotaPacing = {
     candidates,
     requestedTier: jevPacingRequestedTier(input.callerTier),
-    // Standard under pacing is a decision, not a suppressed caller request.
+    mode: request.mode,
+    autoAvailable: input.auto === true,
+    ...(request.mode === "manual" ? { ceiling: request.ceiling } : {}),
+    // Standard under JEV speed control is a decision, not a suppressed caller request.
     standardObservation: tierObservationContext(policy, false, undefined, input.responseTierAuthoritative),
   };
-  settle(parsed, parsed.options.jevQuotaPacing, "standard");
+  if (plan.mode === "auto") settle(parsed, plan, "standard");
+  else settleCallerChoice(parsed, plan);
+}
+
+/** Fast or Ultrafast is a ceiling on the selected target; anything else is standard. */
+function settleCallerChoice(parsed: OcxParsedRequest, plan: JevQuotaPacingPlan): void {
+  if (plan.mode !== "manual" || !plan.ceiling) {
+    const askedAuto = plan.requestedTier === "auto";
+    settle(parsed, plan, "standard", askedAuto && plan.autoAvailable !== true ? "quota_pacing_disabled" : "caller_standard");
+    return;
+  }
+  const ceiling = JEV_PACING_TIER_RANK[plan.ceiling];
+  const tier = (["ultrafast", "fast"] as const).find(row =>
+    JEV_PACING_TIER_RANK[row] <= ceiling && plan.candidates.some(candidate => candidate.tier === row)) ?? "standard";
+  settle(parsed, plan, tier, tier === plan.ceiling ? "caller_tier" : "caller_tier_downgraded");
 }
 
 function settle(parsed: OcxParsedRequest, plan: JevQuotaPacingPlan, tier: JevPacedTier, reason?: JevPacingReason): void {
@@ -131,7 +177,10 @@ export function applyJevQuotaPacing(
     if (account) noteJevPacingSend(account.provider, account.id, settledTierRank(parsed), now);
     return;
   }
-  const choice = jevPacedTierForAccount(account, plan.candidates.map(candidate => candidate.tier), now);
-  settle(parsed, plan, choice.tier, choice.reason);
+  if (plan.mode !== undefined && plan.mode !== "auto") settleCallerChoice(parsed, plan);
+  else {
+    const choice = jevPacedTierForAccount(account, plan.candidates.map(candidate => candidate.tier), now);
+    settle(parsed, plan, choice.tier, choice.reason);
+  }
   if (account) noteJevPacingSend(account.provider, account.id, JEV_PACING_TIER_RANK[plan.applied ?? "standard"], now);
 }

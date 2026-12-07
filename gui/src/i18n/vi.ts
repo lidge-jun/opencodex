@@ -3674,6 +3674,8 @@ export const vi: Record<TKey, string> = {
   "cws.jev.speedClientHint": "Máy khách có thể yêu cầu tốc độ được đích đã chọn cho phép.",
   "logs.modelTooltip.quotaPacing": "Điều chỉnh hạn ngạch: yêu cầu {requested}; đã gửi {sent}; lý do: {reason}",
   "cws.jev.quotaPacingHint": "Chọn tốc độ nhanh nhất được phép và dự kiến duy trì đến khi đặt lại hạn ngạch. Nếu thiếu lịch sử, dùng tốc độ tiêu chuẩn.",
+  "cws.jev.picker.speedClientHint": "Tốc độ đã chọn giữ nguyên mô hình do JEV chọn và dùng mức thấp hơn nhanh nhất có thể khi cần.",
+  "cws.jev.picker.quotaPacingHint": "Thêm Tự động vào menu: sau khi JEV chọn mô hình, dùng mức nhanh nhất mà hạn ngạch dự kiến có thể duy trì đến lúc đặt lại. Nếu thiếu lịch sử, dùng Chuẩn.",
   "cws.jev.sessionPin": "Giữ phiên ở đích đã chọn",
   "cws.jev.sessionPinTtl": "Khoảng chờ nhàn rỗi (ms)",
   "cws.jev.sessionPinHint": "Dùng lại đích và mức suy luận đã chọn cho đến khi phiên nhàn rỗi. Mỗi lượt hoàn tất gia hạn khoảng chờ. Phạm vi: {min}–{max} ms (1 phút–24 giờ).",

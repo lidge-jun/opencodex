@@ -111,6 +111,7 @@ interface ComboMemberSpeed {
   readonly supportsServiceTier: boolean;
   readonly supportsUltraFastTier: boolean;
   readonly changedProvider?: true;
+  readonly codexSubscription?: true;
 }
 
 /** Resolve speed against the concrete dispatch destination, including aliases and redirects. */
@@ -142,7 +143,7 @@ export function comboMemberSpeed(
   const supportsUltraFastTier = nativeUltraFastEnabled && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
     && policy.fastWire?.kind === "service-tier"
     && tierValueAfterDecision(decideTier(policy, undefined, "ultrafast"), "ultrafast") === "ultrafast";
-  return { supportsServiceTier, supportsUltraFastTier, changedProvider };
+  return { supportsServiceTier, supportsUltraFastTier, changedProvider, codexSubscription: true };
 }
 
 /** Model ids each provider must retain for combo catalog derivation (OCX-111). */

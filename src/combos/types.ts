@@ -597,7 +597,11 @@ export function comboConfigError(
 }
 
 /** Normalize a validated combo definition into its canonical form: trimmed strings, defaults and the opt-in quota signal fields. */
-export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig {
+export function isJevAutoCombo(id: string, combo: { strategy?: string }): boolean {
+  return id === "jev-auto" && combo.strategy === "jev";
+}
+
+export function normalizeComboConfig(raw: OcxComboConfig, id?: string): NormalizedComboConfig {
   const alias = typeof raw.alias === "string" ? raw.alias.trim() : "";
   const displayName = typeof raw.displayName === "string" ? raw.displayName.trim() : "";
   const description = typeof raw.description === "string" ? raw.description.trim() : "";
@@ -622,7 +626,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
     defaultEffort,
     defaultEffortMode: raw.defaultEffortMode === "force" && defaultEffort !== null ? "force" : "fallback",
     reasoningEffortMode: raw.reasoningEffortMode === "adaptive" ? "adaptive" : "strict",
-    jevEffortMode: raw.jevEffortMode === "client" ? "client" : "decide",
+    jevEffortMode: id !== undefined && isJevAutoCombo(id, raw) ? "decide" : raw.jevEffortMode === "client" ? "client" : "decide",
     // Sparse like `allowMeteredTargets`: the default shape stays exactly what it was before the policy existed.
     ...(raw.capabilityPolicy === "union" ? { capabilityPolicy: "union" as const } : {}),
     ...(normalizeComboContextWindowPolicy(raw.contextWindowPolicy) ? { contextWindowPolicy: "max" as const } : {}),
@@ -718,5 +722,5 @@ export function getCombo(
 ): NormalizedComboConfig | undefined {
   const combos = config.combos;
   if (!combos || !Object.hasOwn(combos, id)) return undefined;
-  return normalizeComboConfig(combos[id]!);
+  return normalizeComboConfig(combos[id]!, id);
 }

@@ -38,7 +38,7 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
-import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
+import { applyConfiguredUltraFast, clearComboServiceTiers, JEV_AUTO_SERVICE_TIER } from "./configured-tiers";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCodexCatalog } from "./bundled";
@@ -220,6 +220,15 @@ export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel,
   if (exactCombo && model.supportsUltraFastTier === true) {
     entry.default_service_tier = null;
     applyConfiguredUltraFast(entry, undefined, true, false);
+  }
+  if (exactCombo && model.supportsAutoTier === true) {
+    // Codex always lists Standard first and then these tiers in order: Standard, Auto, Fast, Ultrafast.
+    entry.default_service_tier = null;
+    entry.service_tiers = [{
+      id: JEV_AUTO_SERVICE_TIER,
+      name: "Auto",
+      description: "Fast or Ultrafast while quota is forecast to last until reset, otherwise standard",
+    }, ...(Array.isArray(entry.service_tiers) ? entry.service_tiers : [])];
   }
   stampCapabilityProvenance(entry, model);
 }

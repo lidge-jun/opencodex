@@ -3686,6 +3686,8 @@ export const tr: Record<TKey, string> = {
   "cws.jev.speedClientHint": "İstemci, seçilen hedefin izin verdiği bir hızı isteyebilir.",
   "logs.modelTooltip.quotaPacing": "Kota ayarı: istenen {requested}; gönderilen {sent}; neden: {reason}",
   "cws.jev.quotaPacingHint": "Sıfırlamaya kadar yeterli olması beklenen, izin verilen en yüksek hızı seçer. Geçmiş yetersizse standart hız kullanılır.",
+  "cws.jev.picker.speedClientHint": "Hız seçimi JEV’nin seçtiği modeli korur ve gerekirse daha düşük olan en hızlı kullanılabilir kademeyi kullanır.",
+  "cws.jev.picker.quotaPacingHint": "Menüye Otomatik eklenir. JEV modeli seçtikten sonra kota yenilenene kadar sürdürülebilecek en hızlı kademe kullanılır. Geçmiş yetersizse Standart seçilir.",
   "cws.jev.sessionPin": "Oturumu seçilen hedefte tut",
   "cws.jev.sessionPinTtl": "Boşta kalma süresi (ms)",
   "cws.jev.sessionPinHint": "Oturum boşta kalana kadar seçilen hedefi ve akıl yürütme düzeyini yeniden kullanır. Tamamlanan her tur süreyi yeniler. Aralık: {min}–{max} ms (1 dakika–24 saat).",

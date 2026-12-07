@@ -211,8 +211,9 @@ to allow `"fast"`, `"ultrafast"`, or both. Once a target declares `speedTiers`, 
 empty or omitted list use Standard. Omit the field from every target to restore automatic behavior.
 
 Leave OpenCodex's global Fast mode on **Auto** to use the speed selected in Codex. If Codex still
-shows the old menu, refresh the catalog and restart Codex. JEV Combos offer speed choices only
-in `jevEffortMode: "client"`.
+shows the old menu, refresh the catalog and restart Codex. The built-in `jev-auto` Combo offers the same speed
+choices; a chosen speed keeps the model JEV selected and falls back to that model's fastest
+lower allowed speed instead of switching models.
 [Provider setup and catalog refresh](/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
 
 ## Choose a strategy
@@ -370,7 +371,7 @@ Existing JEV Combos keep their behavior until you enable either policy:
 ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on
 ```
 
-The **Let the client choose reasoning effort** switch is separate from speed. With it off (the default), JEV chooses the effort; turning quota pacing off exposes the target’s supported manual speeds independently. Request details show the incoming speed, the speed sent to the provider, and the pacing reason on each attempt. The upstream tier echo is shown separately.
+For the built-in `jev-auto` Combo, JEV chooses the reasoning effort; the client’s effort setting is ignored, and Codex shows no effort choices for the Combo (the desktop app may still label it with its fallback text). Speed is separate. Codex’s speed menu shows Standard, Fast and Ultrafast as far as some target allows them, plus **Auto** while quota pacing is on. Standard and Auto let JEV pick the model by task; Auto then picks the speed below. Fast or Ultrafast keeps the model JEV picked and, if that model does not allow the speed, uses its fastest lower allowed speed (Ultrafast → Fast → Standard), never another model or a paid API. Request details show the incoming speed, the speed sent to the provider, and the reason on each attempt. The upstream tier echo is shown separately.
 
 **Require subscription exhaustion before paid fallback** restricts metered inference to
 configured API targets with confirmed exhaustion of their corresponding subscription route.
@@ -381,7 +382,7 @@ The original paid-call permission still applies. A nearly exhausted quota indica
 forecast, unavailable quota data, or a transient provider error does not unlock paid inference.
 The hosted decision service or configured decision model is a separate call.
 
-**Adjust speed to subscription quota** chooses the fastest supported speed permitted by the
+**Adjust speed to subscription quota** adds **Auto** to the speed menu. Auto chooses the fastest supported speed permitted by the
 target's speed settings on a supported Codex subscription account. It measures changes in the
 used quota percentage, not output tokens per second. Each applicable window must be projected
 to use at most 95% by its own reset. If Ultrafast would exceed that ceiling, the proxy tries

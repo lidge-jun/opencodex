@@ -177,8 +177,9 @@ En la configuración, en la API de administración y en el archivo que recibe `-
 todos los destinos para recuperar el comportamiento automático.
 
 Deja el modo Fast global de OpenCodex en **Auto** para que se aplique la velocidad elegida en Codex.
-Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. Los combos JEV
-ofrecen opciones de velocidad solo en el modo `jevEffortMode: "client"`.
+Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. El combo integrado `jev-auto`
+ofrece las mismas opciones; la velocidad elegida conserva el modelo que eligió JEV y, si no la
+admite, usa la más rápida inferior permitida.
 [Configuración del proveedor y actualización del catálogo](/es/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
 
 <a id="choose-a-strategy"></a>
@@ -283,7 +284,7 @@ Los combos JEV conservan su comportamiento habitual hasta que activas alguna de 
 ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on
 ```
 
-El control del esfuerzo de razonamiento es independiente del ajuste de velocidad. De forma predeterminada JEV elige el esfuerzo. Al desactivar el ajuste por cuota, el cliente puede solicitar las velocidades permitidas por el destino. El detalle de cada intento muestra la velocidad solicitada, la enviada y el motivo; la respuesta del proveedor se muestra por separado.
+En el combo integrado `jev-auto`, JEV elige el esfuerzo de razonamiento y se ignora el del cliente. La velocidad es independiente: el menú de Codex muestra Estándar, Rápida y Ultrarrápida en la medida en que algún destino las permita, y **Auto** mientras el ajuste por cuota está activado. Estándar y Auto dejan que JEV elija el modelo; Auto elige además la velocidad. Rápida o Ultrarrápida conservan el modelo elegido por JEV y, si no admite esa velocidad, usan la más rápida inferior permitida, sin cambiar de modelo ni pasar a una API de pago. El detalle de cada intento muestra la velocidad solicitada, la enviada y el motivo; la respuesta del proveedor se muestra por separado.
 
 **Exigir que se agote la suscripción antes de recurrir a la API de pago** requiere comprobar
 que se agotó la cuota de la ruta de suscripción correspondiente. Se comparan la familia del proveedor y el modelo al que se dirige realmente la solicitud.

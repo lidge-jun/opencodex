@@ -2821,6 +2821,8 @@ export const zhTW: Record<TKey, string> = {
   "cws.jev.speedClientHint": "手動速度：用戶端可要求所選目標允許的速度等級。",
   "logs.modelTooltip.quotaPacing": "額度調速：要求 {requested}；實際送出 {sent}；原因：{reason}",
   "cws.jev.quotaPacingHint": "自動速度：在目標允許的等級中，選擇預計能用到額度重設的最快等級。歷史不足時採用標準。",
+  "cws.jev.picker.speedClientHint": "用戶端速度選單提供標準、快速、超快速（以目標允許的等級為限）。手選的等級仍使用 JEV 選中的模型；該模型不支援時降到它允許的較低等級，不改選模型，也不轉付費 API。",
+  "cws.jev.picker.quotaPacingHint": "用戶端速度選單多出「自動」：在 JEV 選中目標允許的等級中，選擇預計能用到額度重設的最快等級，歷史不足時採用標準。手選快速或超快速時，仍使用 JEV 選中的模型，不支援時降到較低的可用等級。",
   "cws.jev.sessionPin": "將工作階段固定至已選目標",
   "cws.jev.sessionPinTtl": "閒置時間（毫秒）",
   "cws.jev.sessionPinHint": "在工作階段進入閒置狀態前重用所選目標與推理強度。每次完成一輪都會重新計時。範圍：{min}–{max} 毫秒（1 分鐘至 24 小時）。",

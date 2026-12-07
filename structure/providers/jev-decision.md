@@ -127,19 +127,42 @@ admission path.
 
 ### Quota pacing
 
-`jevQuotaPacing: true` makes the speed tier of every dispatch of that combo a local choice:
-the caller's `service_tier` is not consulted, on the decision's first target and on failover
-targets alike. Version 1 accelerates Codex subscription sends only (the canonical OpenAI
-forward route in the shared quota group). API-key routes, Anthropic and model-variant Fast
-lanes are sent at standard, and so are the native Chat and Messages lanes.
+On the built-in `jev-auto` combo the caller's `service_tier` never changes which target serves: the decision picks
+the target, then the tier is settled against that target, on the decision's first target and on
+failover targets alike. `jevQuotaPacing: true` adds a third caller choice:
 
-Reasoning ownership (`jevEffortMode`, default `decide`) and speed ownership are independent. An enabled pace policy hides the manual speed menu; decision-owned reasoning hides the manual effort menu. Usage logs retain the sanitized caller tier, wire tier and reason in `tierOutcome.jevQuotaPacing` for each paced attempt, separately from the upstream tier echo.
+- `auto` (advertised in the catalog only while pacing is on, see below) asks for a paced tier;
+- Fast (`priority`/`fast`) or Ultrafast is a ceiling: the target sends the fastest tier its
+  `speedTiers` and wire permit at or below the request, down to standard. This fallback also
+  applies with pacing off;
+- Standard or no field sends standard; `auto` with pacing off is standard as well.
+
+Accelerated tiers are sent on Codex subscription sends only (the canonical OpenAI forward
+route); pacing additionally needs the shared quota group whose history it forecasts. API-key
+routes, Anthropic and model-variant Fast lanes are sent at standard, and so are the native Chat
+and Messages lanes when pacing is on.
+
+The Codex catalog row lists the union of tiers some target permits and supports, preceded by
+`{ id: "auto", name: "Auto" }` in `service_tiers` while pacing is on (`comboSpeedCapabilities` in `src/codex/catalog/aggregation.ts`, written by
+`applyCatalogModelMetadata` in `src/codex/catalog/effort.ts`). Codex always lists Standard first,
+so the picker reads Standard, Auto, Fast, Ultrafast. `additional_speed_tiers` keeps only Fast and
+Ultrafast. Coverage: `tests/codex-integration/ultrafast-live-catalog.test.ts`.
+
+Usage logs retain the sanitized caller tier, wire tier and reason in `tierOutcome.jevQuotaPacing`
+for each attempt, separately from the upstream tier echo. Caller-chosen speeds record
+`caller_tier`, `caller_tier_downgraded`, `caller_standard` or `quota_pacing_disabled`; paced
+attempts record the forecast reason. Coverage: `tests/responses/jev-quota-pacing-wire.test.ts`.
+
+Reasoning ownership (`jevEffortMode`, default `decide`) is independent of speed. Under `decide`
+the catalog advertises no effort. On `jev-auto`, the caller's effort is dropped on every dispatch, so a
+failover target runs at the combo's own default. The dashboard offers no switch for
+`jevEffortMode` for `jev-auto` and an old saved value has no effect there. Other JEV combos retain their previous effort and pacing behavior.
 
 The choice happens in two steps, in `src/server/responses/jev-quota-pacing-apply.ts`,
 because the tier depends on the account and the account is selected late:
 
-1. Final-route normalization settles the request at standard and records the accelerated
-   tiers the route could send, through the same `comboBlocksSpeedTier` and `decideTier`
+1. Final-route normalization records the accelerated tiers the route could send and settles a
+   caller-chosen speed at once; an `auto` request starts at standard. Candidates are found through the same `comboBlocksSpeedTier` and `decideTier`
    checks as an ordinary request. Only the target's explicit `speedTiers` count; a target
    without one permits nothing. `fastMode: false` leaves no candidate, and `fastMode: true`
    folds Ultrafast into Fast.

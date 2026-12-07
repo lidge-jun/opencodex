@@ -3725,6 +3725,8 @@ export const es = {
   "cws.jev.speedClientHint": "El cliente puede solicitar una velocidad permitida para el destino.",
   "logs.modelTooltip.quotaPacing": "Ajuste por cuota: solicitado {requested}; enviado {sent}; motivo: {reason}",
   "cws.jev.quotaPacingHint": "Elige la velocidad permitida más alta que debería durar hasta el reinicio de la cuota. Si el historial es insuficiente, usa la velocidad estándar.",
+  "cws.jev.picker.speedClientHint": "La velocidad elegida conserva el modelo de JEV y usa la opción más rápida disponible que no exceda la solicitada.",
+  "cws.jev.picker.quotaPacingHint": "Añade Auto al menú: tras elegir JEV el modelo, se usa la mayor velocidad que permite la cuota prevista hasta el reinicio. Sin historial suficiente se usa Estándar.",
   "cws.jev.sessionPin": "Mantener el destino elegido para la sesión",
   "cws.jev.sessionPinTtl": "Ventana de inactividad (ms)",
   "cws.jev.sessionPinHint": "Reutiliza el destino y el nivel de razonamiento elegidos hasta que la sesión quede inactiva. Cada turno completado renueva la ventana. Intervalo permitido: {min}–{max} ms (de 1 minuto a 24 horas).",

@@ -235,6 +235,23 @@ for (const lane of ["native", "responses"] as const) {
   }, 30_000);
 }
 
+for (const lane of ["native", "responses"] as const) {
+  test(`\${lane}: jev-auto ignores a saved client effort mode and caller effort on failover`, async () => {
+    const f = fixture(lane, "model", "low");
+    const first = upstream(() => Response.json({ error: { message: "fixture unavailable" } }, { status: 503 }));
+    f.config.providers.a!.baseUrl = first.baseUrl;
+    f.config.providers.a!.transientRetryOn5xx = { attempts: 1 };
+    f.config.providers.b = provider(f.inference.baseUrl);
+    f.config.combos = { "jev-auto": { ...f.config.combos!.auto!, jevEffortMode: "client",
+      defaultEffort: "medium", targets: [{ provider: "a", model: "m" }, { provider: "b", model: "m" }] } };
+    const { response } = await send(lane, f.config, { model: "combo/jev-auto" });
+    expect(response.status).toBe(200);
+    expect(first.bodies.length).toBeGreaterThan(0);
+    for (const body of first.bodies) expect(body.reasoning_effort).toBe("low");
+    expect(f.inference.bodies[0]!.reasoning_effort).toBe("medium");
+  }, 30_000);
+}
+
 test("ordinary force invariant is not relaxed", () => {
   expect(() => concreteComboRequestBody({}, { provider: "a", model: "m" }, null, [], "strict", "force"))
     .toThrow("force combo default effort requires a valid defaultEffort");

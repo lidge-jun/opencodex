@@ -3683,6 +3683,8 @@ export const ko: Record<TKey, string> = {
   "cws.jev.speedClientHint": "클라이언트가 대상에서 허용하는 속도를 요청할 수 있습니다.",
   "logs.modelTooltip.quotaPacing": "할당량 조절: 요청 {requested}, 전송 {sent}, 이유: {reason}",
   "cws.jev.quotaPacingHint": "초기화까지 유지될 것으로 예상되는 가장 빠른 허용 속도를 선택합니다. 기록이 부족하면 표준 속도를 사용합니다.",
+  "cws.jev.picker.speedClientHint": "JEV가 선택한 모델을 유지하며, 요청한 속도를 지원하지 않으면 사용 가능한 가장 빠른 하위 등급을 사용합니다.",
+  "cws.jev.picker.quotaPacingHint": "속도 메뉴에 자동을 추가합니다. JEV가 모델을 선택한 뒤 할당량 초기화까지 유지할 수 있는 가장 빠른 속도를 사용합니다. 기록이 충분하지 않으면 표준을 사용합니다.",
   "cws.jev.sessionPin": "세션을 결정된 대상에 고정",
   "cws.jev.sessionPinTtl": "유휴 시간 (ms)",
   "cws.jev.sessionPinHint": "세션이 유휴 상태가 될 때까지 선택된 대상과 추론 수준을 재사용합니다. 턴이 완료될 때마다 시간이 갱신됩니다. 허용 범위: {min}~{max} ms (1분~24시간).",

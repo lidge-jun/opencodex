@@ -3706,6 +3706,8 @@ export const pt: Record<TKey, string> = {
   "cws.jev.speedClientHint": "O cliente pode solicitar uma velocidade permitida pelo destino.",
   "logs.modelTooltip.quotaPacing": "Ajuste por cota: solicitado {requested}; enviado {sent}; motivo: {reason}",
   "cws.jev.quotaPacingHint": "Escolhe a velocidade permitida mais alta que deve durar até a redefinição da cota. Se faltar histórico, usa a velocidade padrão.",
+  "cws.jev.picker.speedClientHint": "A velocidade escolhida mantém o modelo selecionado pelo JEV e usa, se necessário, a opção inferior permitida mais rápida.",
+  "cws.jev.picker.quotaPacingHint": "Adiciona Auto ao menu: depois de o JEV escolher o modelo, usa a maior velocidade sustentável até a redefinição da cota. Sem histórico suficiente, usa Padrão.",
   "cws.jev.sessionPin": "Manter a sessão no destino escolhido",
   "cws.jev.sessionPinTtl": "Janela de inatividade (ms)",
   "cws.jev.sessionPinHint": "Reutiliza o destino e o esforço escolhidos até a sessão ficar inativa. Cada turno concluído renova a janela. Intervalo: {min}–{max} ms (1 minuto–24 horas).",

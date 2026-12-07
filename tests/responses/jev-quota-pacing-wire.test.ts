@@ -73,14 +73,14 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
         jev: { adapter: "jev-decision", liveModels: false, apiKey: "fixture-service-key", baseUrl: "https://api.typesafe.ai/v1/systemone",
           fetch: (async () => Response.json({ answers: { route: { choice: `openai/${MODEL}:medium` } } })) as unknown as typeof fetch },
       },
-      combos: { auto: { strategy: "jev", jevQuotaPacing: true, jevSubscriptionFallback: true, ...combo,
+      combos: { "jev-auto": { strategy: "jev", jevQuotaPacing: true, jevSubscriptionFallback: true, ...combo,
         targets: [{ provider: "openai", model: MODEL, ...(speedTiers ? { speedTiers } : {}) }] } },
       ...extra,
     } as OcxConfig;
   }
 
   /** Send one combo request and return the `service_tier` of the Codex request it produced. */
-  async function sendTier(config: OcxConfig, callerTier?: string, model = "combo/auto", inspect?: (log: RequestLogContext) => void): Promise<unknown> {
+  async function sendTier(config: OcxConfig, callerTier?: string, model = "combo/jev-auto", inspect?: (log: RequestLogContext) => void): Promise<unknown> {
     const before = sent.length;
     const log: RequestLogContext = { model: "", provider: "" };
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
@@ -123,8 +123,8 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
 
   async function paced(config: OcxConfig, history: (hoursAgo: number) => number, callerTier?: string): Promise<unknown> {
     reconcileJevQuotaActivation(config);
-    // The first request observes the main credential. With no history yet it is sent at standard.
-    expect(await sendTier(config, "priority")).toBeUndefined();
+    // The first request observes the main credential. With no history yet Auto is sent at standard.
+    expect(await sendTier(config, "auto")).toBeUndefined();
     publishWeekly(history);
     return sendTier(config, callerTier);
   }
@@ -132,26 +132,54 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   const BOTH: OcxComboSpeedTier[] = ["fast", "ultrafast"];
   // Each case runs in its own home: [name, permission, history, global Fast toggle, caller tier, sent tier].
   const cases: [string, OcxComboSpeedTier[] | undefined, (hoursAgo: number) => number, boolean | undefined, string | undefined, string | undefined][] = [
-    ["an unsustainable account is sent at standard", BOTH, busy, undefined, undefined, undefined],
-    ["Fast is sent when it is the fastest sustainable tier", BOTH, steady, undefined, undefined, "priority"],
-    ["Ultrafast is sent when the account sustains it", BOTH, calm, undefined, undefined, "ultrafast"],
-    ["a caller asking for Ultrafast does not raise the paced tier", BOTH, steady, undefined, "ultrafast", "priority"],
-    ["a caller asking for standard does not lower the paced tier", BOTH, calm, undefined, "default", "ultrafast"],
-    ["a Fast-only permission caps a calm account at Fast", ["fast"], calm, undefined, "ultrafast", "priority"],
-    ["an empty permission is standard", [], calm, undefined, "priority", undefined],
-    ["a target with no configured speed permission is standard", undefined, calm, undefined, "priority", undefined],
-    ["the global Fast toggle off sends nothing accelerated", BOTH, calm, false, undefined, undefined],
-    ["forced Fast folds Ultrafast into Fast", BOTH, calm, true, undefined, "priority"],
-    ["forced Fast does not override an unsustainable account", BOTH, busy, true, undefined, undefined],
+    // Auto: the fastest permitted tier the serving account is forecast to sustain.
+    ["Auto on an unsustainable account is sent at standard", BOTH, busy, undefined, "auto", undefined],
+    ["Auto sends Fast when it is the fastest sustainable tier", BOTH, steady, undefined, "auto", "priority"],
+    ["Auto sends Ultrafast when the account sustains it", BOTH, calm, undefined, "auto", "ultrafast"],
+    ["a Fast-only permission caps Auto on a calm account at Fast", ["fast"], calm, undefined, "auto", "priority"],
+    ["Auto with an empty permission is standard", [], calm, undefined, "auto", undefined],
+    ["Auto on a target with no configured speed permission is standard", undefined, calm, undefined, "auto", undefined],
+    ["the global Fast toggle off sends nothing accelerated", BOTH, calm, false, "auto", undefined],
+    ["forced Fast folds a paced Ultrafast into Fast", BOTH, calm, true, "auto", "priority"],
+    ["forced Fast does not override an unsustainable account", BOTH, busy, true, "auto", undefined],
+    // A chosen tier is honored on the selected target, falling back only to a lower permitted tier.
+    ["a caller choosing Ultrafast gets it even when Auto would not", BOTH, busy, undefined, "ultrafast", "ultrafast"],
+    ["a caller choosing Standard gets standard on a calm account", BOTH, calm, undefined, "default", undefined],
+    ["a request without a tier is Standard", BOTH, calm, undefined, undefined, undefined],
+    ["Ultrafast on a Fast-only target falls back to Fast", ["fast"], busy, undefined, "ultrafast", "priority"],
+    ["Fast on a standard-only target falls back to standard", [], calm, undefined, "priority", undefined],
   ];
   for (const [name, permission, history, fastMode, callerTier, expected] of cases) {
     test(name, async () => {
       const config = pacingConfig(permission, fastMode === undefined ? {} : { fastMode });
       expect(await paced(config, history, callerTier)).toBe(expected as string);
-      // The choice holds for later requests on the same account, whatever they ask for.
-      expect(await sendTier(config)).toBe(expected as string);
+      // The same choice holds for the next request on the same account.
+      expect(await sendTier(config, callerTier)).toBe(expected as string);
     });
   }
+
+  test("a chosen tier the selected target does not permit falls back and says so", async () => {
+    const config = pacingConfig(["fast"]);
+    reconcileJevQuotaActivation(config);
+    expect(await sendTier(config, "ultrafast", "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "ultrafast", sentTier: "fast", reason: "caller_tier_downgraded" });
+    })).toBe("priority");
+    expect(await sendTier(config, "priority", "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "priority", sentTier: "fast", reason: "caller_tier" });
+    })).toBe("priority");
+    expect(await sendTier(config, "default", "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "default", sentTier: "standard", reason: "caller_standard" });
+    })).toBeUndefined();
+  });
+
+  test("with pacing off a chosen tier still falls back, and Auto is standard", async () => {
+    const config = pacingConfig(["fast"], {}, { jevQuotaPacing: undefined });
+    reconcileJevQuotaActivation(config);
+    expect(await sendTier(config, "ultrafast")).toBe("priority");
+    expect(await sendTier(config, "auto", "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "auto", sentTier: "standard", reason: "quota_pacing_disabled" });
+    })).toBeUndefined();
+  });
 
   test("with pacing off the combo keeps its existing behaviour", async () => {
     const config = pacingConfig(["fast", "ultrafast"], {}, { jevQuotaPacing: undefined, jevSubscriptionFallback: undefined, jevEffortMode: "client" });
@@ -169,20 +197,20 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
         expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing ?? log.tierOutcome?.jevQuotaPacing).toBeUndefined();
       })).toBe("priority");
     }
-    expect(await sendTier(config, "priority", "combo/auto", log => {
-      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toMatchObject({ requestedTier: "priority", sentTier: "standard", reason: "unknown_account" });
+    expect(await sendTier(config, "auto", "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toMatchObject({ requestedTier: "auto", sentTier: "standard", reason: "unknown_account" });
     })).toBeUndefined();
   });
 
-  test("catalog speed and wire speed are independent of the JEV effort owner", async () => {
+  test("a legacy client-effort value does not change jev-auto speed", async () => {
     const manualSpeed = pacingConfig(["fast", "ultrafast"], {}, { jevQuotaPacing: false });
     expect(await sendTier(manualSpeed, "priority")).toBe("priority");
     const autoSpeed = pacingConfig(["fast", "ultrafast"], {}, { jevEffortMode: "client" });
     reconcileJevQuotaActivation(autoSpeed);
-    await sendTier(autoSpeed);
+    await sendTier(autoSpeed, "auto");
     publishWeekly(calm);
-    expect(await sendTier(autoSpeed, "default", "combo/auto", log => {
-      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "default", sentTier: "ultrafast", reason: "sustainable" });
+    expect(await sendTier(autoSpeed, "auto", "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "auto", sentTier: "ultrafast", reason: "sustainable" });
     })).toBe("ultrafast");
   });
 
@@ -201,9 +229,9 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     const provider = { ...config.providers.openai!, codexAccountMode: "pool" as const };
     const route = { provider, modelId: MODEL, codexAccountMode: "pool" };
     const parsed = { options: { serviceTier: "ultrafast" }, _rawBody: { model: MODEL, service_tier: "ultrafast" } } as unknown as OcxParsedRequest;
-    planJevQuotaPacing(parsed, { route, config, policy: fastPolicyForModel(provider, MODEL, "openai", "responses", provider), permitted: ["fast", "ultrafast"], nativeUltraFast: true });
+    planJevQuotaPacing(parsed, { route, config, policy: fastPolicyForModel(provider, MODEL, "openai", "responses", provider), permitted: ["fast", "ultrafast"], nativeUltraFast: true, callerTier: "auto", auto: true });
     const tier = () => [parsed.options.jevQuotaPacing!.applied, parsed.options.tierDecision, (parsed._rawBody as Wire).service_tier];
-    // Before any account is selected the request is standard, whatever the caller sent.
+    // Before any account is selected an Auto request is standard.
     expect(tier()).toEqual(["standard", { kind: "drop" }, undefined]);
     const pool = (accountId: string) => ({ kind: "pool", accountId }) as unknown as CodexAuthContext;
     applyJevQuotaPacing(parsed, route, pool("calm"));
@@ -222,10 +250,12 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     // A route that is not the Codex subscription backend plans no accelerated tier at all.
     const keyed = { provider: { adapter: "openai-responses" as const, baseUrl: "https://api.openai.com/v1", authMode: "key" as const, apiKey: "fixture-key", supportsServiceTier: true }, modelId: MODEL };
     const api = { options: {}, _rawBody: { service_tier: "priority" } } as unknown as OcxParsedRequest;
-    planJevQuotaPacing(api, { route: keyed, config, policy: fastPolicyForModel(keyed.provider, MODEL, "openai-apikey", "responses", keyed.provider), permitted: ["fast", "ultrafast"], nativeUltraFast: true });
+    planJevQuotaPacing(api, { route: keyed, config, policy: fastPolicyForModel(keyed.provider, MODEL, "openai-apikey", "responses", keyed.provider), permitted: ["fast", "ultrafast"], nativeUltraFast: true, callerTier: "priority", auto: true, callerChoosesSpeed: true });
     applyJevQuotaPacing(api, keyed, pool("calm"));
     expect(api.options.jevQuotaPacing).toMatchObject({ candidates: [], applied: "standard" });
     expect(api.options.tierDecision).toEqual({ kind: "drop" });
+    // A chosen Fast on a paid route is not served faster: it falls back to standard.
+    expect(api.options.tierObservation?.jevQuotaPacing).toEqual({ requestedTier: "priority", sentTier: "standard", reason: "caller_tier_downgraded" });
     expect((api._rawBody as Wire).service_tier).toBeUndefined();
   });
 });

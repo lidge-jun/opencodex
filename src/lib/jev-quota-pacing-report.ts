@@ -3,6 +3,7 @@ export const JEV_PACING_REASONS = [
   "sustainable", "no_sustainable_accelerated_tier", "no_permitted_tier", "unknown_account",
   "no_current_window", "stale_window", "missing_window", "window_without_reset", "insufficient_history",
   "native_wire_standard", "accelerated_tier_not_serialized",
+  "caller_standard", "caller_tier", "caller_tier_downgraded", "quota_pacing_disabled",
 ] as const;
 export type JevPacingReportReason = typeof JEV_PACING_REASONS[number];
 const TIERS = ["standard", "fast", "ultrafast"] as const;

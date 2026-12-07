@@ -3761,6 +3761,8 @@ export const ja: Record<TKey, string> = {
   "cws.jev.speedClientHint": "クライアントは対象で許可されている速度を指定できます。",
   "logs.modelTooltip.quotaPacing": "クォータ調整：要求 {requested}、送信 {sent}、理由：{reason}",
   "cws.jev.quotaPacingHint": "リセットまで維持できる見込みのある、許可された最速の速度を選びます。履歴が不足している場合は標準速度を使います。",
+  "cws.jev.picker.speedClientHint": "JEV が選んだモデルを維持し、指定した速度に非対応の場合は利用可能な最速の下位モードを使います。",
+  "cws.jev.picker.quotaPacingHint": "速度メニューに自動を追加します。JEV がモデルを選んだ後、割り当てのリセットまで維持できる最速のモードを使います。履歴が不足している場合は標準です。",
   "cws.jev.sessionPin": "セッションを判定済みの接続先に固定する",
   "cws.jev.sessionPinTtl": "アイドル時間（ms）",
   "cws.jev.sessionPinHint": "セッションがアイドル状態になるまで、選択した接続先と思考量を再利用します。各ターンの完了時に期間が更新されます。範囲：{min}〜{max} ms（1分〜24時間）。",

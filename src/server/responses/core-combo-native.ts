@@ -1,3 +1,4 @@
+import { isJevAutoCombo } from "../../combos/types";
 import { jevPacingRequestedTier, type JevQuotaPacingReport } from "../../lib/jev-quota-pacing-report";
 import { clientFacingModelLabel } from "../../lib/error-destination";
 /**
@@ -153,6 +154,7 @@ export interface ComboProtocolLanes {
     comboSpeedTiers?: readonly OcxComboSpeedTier[],
     /** JEV quota pacing: a native lane has no paced account, so its child is sent at standard. */
     jevQuotaPacing?: boolean,
+    jevAuto?: boolean,
   ): NativeComboChildPlan | undefined;
 }
 
@@ -298,7 +300,7 @@ export function createComboProtocolLanes(input: {
         400, unrepresentableMessage(features), "invalid_request_error", "unsupported_feature",
       ), inbound);
     },
-    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers, jevQuotaPacing) => {
+    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers, jevQuotaPacing, jevAuto) => {
       // Pacing accelerates Codex subscription sends only, and those leave through the bridge.
       if (jevQuotaPacing) comboSpeedTiers = [];
       // Without the request's execution budget a native child could not share its sends, so it
@@ -308,14 +310,27 @@ export function createComboProtocolLanes(input: {
       if (!nativeEligible(target, route)) return undefined;
       const body = envelope.freshBody();
       body.model = selector(target);
-      const quotaPacing: JevQuotaPacingReport | undefined = jevQuotaPacing ? {
+      const quotaPacing: JevQuotaPacingReport | undefined = jevQuotaPacing || jevAuto ? {
         requestedTier: jevPacingRequestedTier(body.service_tier ?? body.speed), sentTier: "standard", reason: "native_wire_standard",
       } : undefined;
       if (inbound === "messages") {
         if (initialDecision) return undefined;
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
         if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
-        if (jevQuotaPacing && body.speed === "fast") delete body.speed;
+        if (jevQuotaPacing || jevAuto) {
+          delete body.service_tier;
+          if (body.speed === "fast") delete body.speed;
+        }
+        if (jevAuto) {
+          stripUnsupportedReasoningControls(body);
+          const output = body.output_config;
+          if (output && typeof output === "object" && !Array.isArray(output)) {
+            const rest = { ...output as Rec };
+            delete rest.effort;
+            if (Object.keys(rest).length) body.output_config = rest;
+            else delete body.output_config;
+          }
+        }
         return { route, body, sendBudget: targetSendBudget, quotaPacing };
       }
       applyDroidReasoningDefault(body, droidDefaultEffort, {
@@ -339,7 +354,7 @@ export function createComboProtocolLanes(input: {
         if (initialDecision.effort === null) delete body.reasoning_effort;
         else body.reasoning_effort = initialDecision.effort;
       } else applyComboEffort(body, config, comboId, target, targetRoute);
-      if (jevQuotaPacing) delete body.service_tier;
+      if (jevQuotaPacing || jevAuto) delete body.service_tier;
       return { route, body, sendBudget: targetSendBudget, comboSpeedTiers, quotaPacing };
     },
   };
@@ -366,6 +381,9 @@ function applyComboEffort(
     stripUnsupportedReasoningControls(body);
     return;
   }
+  // A decide-mode JEV combo offers no effort picker: a failover target runs at the combo default,
+  // matching the Responses bridge (core-combo.ts).
+  if (isJevAutoCombo(comboId, combo)) stripUnsupportedReasoningControls(body);
   // Same precedence as the Chat inbound parser (`resolveReasoningEffort`): a string
   // `reasoning_effort` first, a string nested `reasoning.effort` second. A non-string top-level
   // value (an explicit null) is no caller effort, so the nested one still decides.

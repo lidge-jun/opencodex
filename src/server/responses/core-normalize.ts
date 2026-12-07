@@ -176,6 +176,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
   comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
   jevQuotaPacing?: boolean;
+  jevSpeedControl?: boolean;
 }): Promise<void> {
   const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
   parsed._chatCompletionsInput = inboundWire === "chat";
@@ -311,11 +312,14 @@ export async function applyFinalRouteRequestNormalization(args: {
   if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
     delete (parsed._rawBody as Record<string, unknown>).service_tier;
   }
-  // A paced JEV attempt starts at standard; the tier is chosen once the serving account is known.
-  if (args.jevQuotaPacing === true) {
+  // A JEV attempt settles the caller's speed choice against the selected target: Auto is paced once
+  // the serving account is known, Fast/Ultrafast fall back to the fastest permitted lower tier.
+  if (args.jevQuotaPacing === true || args.jevSpeedControl === true) {
     planJevQuotaPacing(parsed, {
       route, config, policy: fastPolicy, permitted: allowed, nativeUltraFast, callerTier,
       responseTierAuthoritative: responseTierAuthorityForProvider(route.provider),
+      auto: args.jevQuotaPacing === true,
+      callerChoosesSpeed: args.jevSpeedControl === true,
     });
   }
   if (fastPolicy.capability === true && fastPolicy.fastWire === null) {

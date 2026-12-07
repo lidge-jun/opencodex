@@ -1655,6 +1655,7 @@ export async function prepareResponsesRequest(
     droidDefaultEffort: options.droidDefaultEffort,
     comboSpeedTiers: options.comboSpeedTiers,
     jevQuotaPacing: options.jevQuotaPacing,
+    jevSpeedControl: options.jevSpeedControl,
   });
   try {
     assertPolicyNormalizedRoute(policyScope, admittedPolicyRoute, route);

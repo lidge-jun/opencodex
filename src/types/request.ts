@@ -21,6 +21,14 @@ export interface OcxJevQuotaPacingPlan {
   requestedTier: import("../lib/jev-quota-pacing-report").JevPacingRequestedTier | null;
   /** The tier chosen for the account currently serving the request, and why. */
   applied?: "standard" | "fast" | "ultrafast";
+  /**
+   * How the caller asked for speed: "auto" is paced per account, "manual" sends the fastest
+   * candidate at or below the ceiling, "standard" sends standard. Absent reads as "auto".
+   */
+  mode?: "auto" | "manual" | "standard";
+  ceiling?: "fast" | "ultrafast";
+  /** Quota pacing is on for the combo, so "auto" was a selectable speed. */
+  autoAvailable?: boolean;
 }
 
 /** Exact provider/credential namespace for process-local reasoning replay. */

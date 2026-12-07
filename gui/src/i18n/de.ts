@@ -3636,6 +3636,8 @@ export const de: Record<TKey, string> = {
   "cws.jev.speedClientHint": "Der Client kann eine für das Ziel erlaubte Geschwindigkeit anfordern.",
   "logs.modelTooltip.quotaPacing": "Kontingentsteuerung: angefordert {requested}; gesendet {sent}; Grund: {reason}",
   "cws.jev.quotaPacingHint": "Wählt die schnellste erlaubte Stufe, die voraussichtlich bis zum Reset reicht. Bei zu wenig Verlauf gilt Standard.",
+  "cws.jev.picker.speedClientHint": "Das gewählte Tempo behält das von JEV gewählte Modell bei. Falls nötig, wird die schnellste niedrigere unterstützte Stufe verwendet.",
+  "cws.jev.picker.quotaPacingHint": "Der Client bietet zusätzlich Auto an: JEV wählt das Modell, und OpenCodex nutzt die schnellste bis zur Rücksetzung voraussichtlich tragbare Stufe. Ohne ausreichenden Verlauf gilt Standard.",
   "cws.jev.sessionPin": "Eine Sitzung auf dem gewählten Ziel halten",
   "cws.jev.sessionPinTtl": "Inaktivitätsfenster (ms)",
   "cws.jev.sessionPinHint": "Ziel und Denkaufwand bis zur Inaktivität der Sitzung wiederverwenden. Jede abgeschlossene Runde erneuert das Fenster. Erlaubt: {min}–{max} ms (1 Minute–24 Stunden).",

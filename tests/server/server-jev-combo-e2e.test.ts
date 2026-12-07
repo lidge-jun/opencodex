@@ -284,7 +284,9 @@ describe("JEV Combo runtime", () => {
       model: "sol/gpt-5.6-sol",
       reasoning: { effort: "high", summary: "auto" },
     })]);
-    expect(childBodies[0]).not.toHaveProperty("service_tier");
+    // The caller's speed reaches the child; its final-route normalization settles it against the
+    // selected target's permitted tiers (jev-quota-pacing-apply.ts).
+    expect(childBodies[0]).toHaveProperty("service_tier", "priority");
     expect(childBodies[0]).not.toHaveProperty("reasoning_effort");
     expect(childBodies[0]).not.toHaveProperty("thinking_budget");
     expect(childBodies[0]).not.toHaveProperty("thinking");
@@ -350,7 +352,8 @@ describe("JEV Combo runtime", () => {
       model: "astra/gpt-6-astra",
       reasoning: { effort: "medium" },
     });
-    expect(missingKeyBodies[0]).not.toHaveProperty("service_tier");
+    // The caller's speed reaches the child; its final-route normalization settles it.
+    expect(missingKeyBodies[0]).toHaveProperty("service_tier", "priority");
 
     const invalidBodies: Record<string, unknown>[] = [];
     const invalid = makeConfig({ jevFetch: choiceFetch("attacker/model:max") });
@@ -387,7 +390,9 @@ describe("JEV Combo runtime", () => {
       model: "sol/gpt-5.6-sol",
       reasoning: { effort: "high", summary: "auto" },
     });
-    expect(childBodies[0]).not.toHaveProperty("service_tier");
+    // The caller's speed reaches the child; its final-route normalization settles it against the
+    // selected target's permitted tiers (jev-quota-pacing-apply.ts).
+    expect(childBodies[0]).toHaveProperty("service_tier", "priority");
     expect(childBodies[1]).toMatchObject({
       model: "astra/gpt-6-astra",
       reasoning: { effort: "low", summary: "auto" },

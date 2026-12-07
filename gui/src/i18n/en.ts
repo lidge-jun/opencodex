@@ -3750,6 +3750,8 @@ export const en = {
   "cws.jev.speedClientHint": "The client can request a speed the chosen target allows.",
   "logs.modelTooltip.quotaPacing": "Quota pacing: requested {requested}; sent {sent}; reason: {reason}",
   "cws.jev.quotaPacingHint": "Select the fastest allowed speed predicted to last until reset. If history is insufficient, use Standard.",
+  "cws.jev.picker.speedClientHint": "The client speed menu offers Standard, Fast, and Ultrafast, limited to tiers some target allows. A chosen tier keeps the model JEV selected; if that model does not allow it, the request uses its fastest lower tier, never another model or a paid API.",
+  "cws.jev.picker.quotaPacingHint": "Adds Auto to the client speed menu: the fastest tier the selected target allows that is predicted to last until reset, or Standard when history is insufficient. Fast and Ultrafast still keep the model JEV selected and fall back to its fastest lower tier.",
   "cws.jev.sessionPin": "Keep a session on its decided target",
   "cws.jev.sessionPinTtl": "Idle window (ms)",
   "cws.jev.sessionPinHint": "Reuse the chosen target and effort until the session is idle. Each completed turn renews the window. Allowed: {min}–{max} ms (1 minute–24 hours).",

@@ -3656,6 +3656,8 @@ export const zh: Record<TKey, string> = {
   "cws.jev.speedClientHint": "手动速度：客户端可请求所选目标允许的速度档。",
   "logs.modelTooltip.quotaPacing": "额度调速：请求 {requested}；实际发送 {sent}；原因：{reason}",
   "cws.jev.quotaPacingHint": "自动速度：在目标允许的档位里，选预计能撑到额度重置的最快档。历史不足时使用标准档。",
+  "cws.jev.picker.speedClientHint": "客户端速度菜单提供标准、快速、超快速（以目标允许的档位为限）。手选的档位仍用 JEV 选中的模型；该模型不支持时降到它允许的较低档，不改选模型，也不转付费 API。",
+  "cws.jev.picker.quotaPacingHint": "客户端速度菜单多出「自动」：在 JEV 选中目标允许的档位里，选预计能撑到额度重置的最快档，历史不足时用标准档。手选快速或超快速时，仍用 JEV 选中的模型，不支持时降到较低的可用档。",
   "cws.jev.sessionPin": "将会话固定到已选目标",
   "cws.jev.sessionPinTtl": "空闲时长（毫秒）",
   "cws.jev.sessionPinHint": "在会话进入空闲状态前复用所选目标和推理强度。每次完成一轮都会重新计时。范围：{min}–{max} 毫秒（1 分钟至 24 小时）。",

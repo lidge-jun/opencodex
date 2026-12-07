@@ -143,6 +143,8 @@ export interface CatalogModel {
   supportsServiceTier?: boolean;
   /** Captured eligible service-tier wire explicitly maps ultrafast to ultrafast. */
   supportsUltraFastTier?: boolean;
+  /** A JEV combo with quota pacing: the picker offers Auto, a tier chosen from quota forecasts. */
+  supportsAutoTier?: boolean;
   /** Explicitly verified exact Flex wire and foreign caller-tier forwarding on this route. */
   supportsFlexTier?: boolean;
   /** Optional provider-specific copy for the advertised Fast tier. */

@@ -1,3 +1,4 @@
+import { isJevAutoCombo } from "../../combos/types";
 import { jevSubscriptionFallback, jevSubscriptionTargetAllowed } from "../../combos/jev-subscription-fallback";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
@@ -71,6 +72,7 @@ import {
 } from "../../responses/state";
 import { hasUnreadableEncryptedAgentTask } from "./encrypted-payload";
 import { eagerCodexToolCatalogSurface, warnEagerCodexToolCatalog } from "./codex-tool-catalog";
+import { stripUnsupportedReasoningControls } from "../../combos/request";
 import { clampComboCallerEffort, comboCapabilityGate, resolveJevEstimatedInputTokens } from "../../combos/request-capability";
 import { comboAdvertisesEffortUnion } from "../../combos/capability-policy";
 import {
@@ -1236,11 +1238,15 @@ export async function executeComboResponses(
     // own the wire effort, so a provider whose effort swaps the upstream model id is never
     // re-tiered mid-session and its prompt cache survives the turn.
     const jevEffortApplies = turnEffort !== undefined && combo.jevEffortMode !== "client";
-    const childInput = options.droidDefaultEffort && isPlainObject(body) ? { ...body } : body;
+    // In decide mode the picker offers no effort, so a caller effort is a stale client default:
+    // the decision's effort or the combo's own default applies on every dispatch, failover included.
+    const decisionOwnsComboEffort = isJevAutoCombo(comboId, combo);
+    const childInput = (options.droidDefaultEffort || decisionOwnsComboEffort) && isPlainObject(body) ? { ...body } : body;
     applyDroidResponsesReasoningDefault(childInput, options.droidDefaultEffort, {
       provider: targetRoute.provider,
       modelId: targetRoute.modelId,
     });
+    if (decisionOwnsComboEffort && isPlainObject(childInput)) stripUnsupportedReasoningControls(childInput);
     const childBody = concreteComboRequestBody(
       childInput,
       pick.target,
@@ -1408,7 +1414,7 @@ export async function executeComboResponses(
         );
       const comboSpeedTiers = targetSpeedTiersForCombo(combo.targets, pick.target, targetRoute.credentialDomainRewrite);
       const nativeChild = protocolLanes?.nativeChild(
-        pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers, combo.jevQuotaPacing === true,
+        pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers, combo.jevQuotaPacing === true, isJevAutoCombo(comboId, combo),
       );
       // The child still waits on preparation and provider pacing, so its physical send checks the
       // key's live scope and paid consent again. The live Combo rule, target and destination row count as
@@ -1481,6 +1487,7 @@ export async function executeComboResponses(
         comboAttempt: true,
         comboSpeedTiers,
         ...(combo.jevQuotaPacing === true ? { jevQuotaPacing: true } : {}), // every dispatch of a paced JEV combo, failover included
+        ...(isJevAutoCombo(comboId, combo) ? { jevSpeedControl: true } : {}),
         comboChildRoute: childRoute,
         comboSubscriptionSendAllowed: route => subscriptionAllowed(admittedTarget, route),
         comboVisionSidecar,

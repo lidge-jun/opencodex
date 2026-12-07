@@ -47,7 +47,9 @@ export const JEV_PACING_MIN_SPAN_MS: Readonly<Record<JevPacingWindowName, number
 
 export type JevPacingReason =
   | "sustainable" | "no_sustainable_accelerated_tier" | "no_permitted_tier" | "unknown_account"
-  | "no_current_window" | "stale_window" | "missing_window" | "window_without_reset" | "insufficient_history";
+  | "no_current_window" | "stale_window" | "missing_window" | "window_without_reset" | "insufficient_history"
+  // Caller-chosen speed under a JEV combo: Standard, the requested tier, or a lower permitted tier.
+  | "caller_standard" | "caller_tier" | "caller_tier_downgraded" | "quota_pacing_disabled";
 
 export interface JevPacingWindowForecast {
   window: JevPacingWindowName;
