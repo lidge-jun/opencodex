@@ -461,7 +461,7 @@ handler answers any `thread` object with the 400 from `src/claude/message-thread
 `claude_thread_unsupported`. A translated `count_tokens` request with a `thread` object gets the
 same 400, because counting the delta would undercount the conversation. Claude Code then resends
 the full turn and keeps that model stateless for the session. Translating the delta would drop the task,
-instructions and earlier turns without an error.
+instructions and earlier turns without an error. Auto Mode 2-stage classifier routing (`src/claude/classifier-routing.ts`, `tests/claude-integration/claude-classifier-routing.test.ts`) detects tool-free security-monitor system prompts strictly from `body.system`, separating Stage 1 (`stop_sequences: ["</block>"]`, `max_tokens < 8192`, optional `classifierStage1` / `"native"` / `classifierStage1Effort`) from Stage 2 (`classifierModel` / `classifierFallbacks` / `classifierEffort`) and keeping classifier requests off weekly reserve downgrades.
 
 ## Shared inbound Chat image recognition
 

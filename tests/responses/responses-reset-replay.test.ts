@@ -9,6 +9,12 @@ import {
 import { authorizeResendForRecovery } from "../../src/lib/request-resend-gate";
 import type { AdapterRequest } from "../../src/adapters/base";
 import { deferProtocolSafeResetRecovery, selectProtocolSafeResetResponse, type ResetSelectionOwner } from "../../src/server/responses/combo-stream-preflight";
+import {
+  CLIENT_TOOL_CALL_OUTPUT,
+  isClientExecutedCallType,
+  LOCAL_SHELL_CONTINUATION_OUTPUT,
+  steeringOutputType,
+} from "../../src/responses/client-tool-items";
 
 const prelude = 'event: response.created\ndata: {"type":"response.created","response":{"id":"first","output":[]}}\n\n';
 const completed = 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"second","output":[]}}\n\n';
@@ -594,6 +600,52 @@ describe("selfContainedResponsesBody", () => {
         input: [...clientTurn.input, { type, call_id: "call_client" }],
       })).toBe(true);
     }
+  });
+
+  test("the shared client-tool roster stays replayable, including both local-shell outputs", () => {
+    for (const [callType, outputType] of Object.entries(CLIENT_TOOL_CALL_OUTPUT)) {
+      expect(selfContainedResponsesBody({
+        store: false,
+        input: [
+          { type: "message", role: "user", content: "hi" },
+          { type: callType, call_id: "c1" },
+          { type: outputType, call_id: "c1", output: "ok" },
+        ],
+      })).toBe(true);
+    }
+    expect(selfContainedResponsesBody({
+      store: false,
+      input: [
+        { type: "local_shell_call", call_id: "c1" },
+        { type: LOCAL_SHELL_CONTINUATION_OUTPUT, call_id: "c1", output: "ok" },
+      ],
+    })).toBe(true);
+    expect(isClientExecutedCallType("shell_call")).toBe(true);
+    expect(isClientExecutedCallType("apply_patch_call")).toBe(true);
+    expect(isClientExecutedCallType("web_search_call")).toBe(false);
+    expect(steeringOutputType("local_shell_call")).toBe(LOCAL_SHELL_CONTINUATION_OUTPUT);
+    expect(steeringOutputType("shell_call")).toBe("shell_call_output");
+  });
+
+  test("accepts nameless client tool declarations and still refuses hosted shell", () => {
+    for (const type of ["local_shell", "computer_use", "computer_use_preview"]) {
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        tools: [...clientTurn.tools, { type }],
+      })).toBe(true);
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        input: [...clientTurn.input, { type: "additional_tools", tools: [{ type }] }],
+      })).toBe(true);
+      expect(selfContainedResponsesBody({
+        ...clientTurn,
+        tools: [...clientTurn.tools, { type }],
+      }, { namelessClientTools: false })).toBe(false);
+    }
+    expect(selfContainedResponsesBody({
+      ...clientTurn,
+      tools: [...clientTurn.tools, { type: "shell" }],
+    })).toBe(false);
   });
 });
 

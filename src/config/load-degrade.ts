@@ -7,6 +7,7 @@ import { workflowBudgetConfigError } from "./schema/workflow-budget";
 import { routedCatalogDefaultsConfigError } from "./schema/routed-catalog-defaults";
 import { desktopCompatibilityConfigError } from "./schema/desktop-compatibility";
 import { blockedModelRedirectsError } from "./schema/blocked-model-redirects";
+import { deniedModelsError } from "./schema/denied-models";
 import { mainAccountHardLockFallbackError } from "./schema/main-account-hard-lock-fallback";
 import { fallbackPolicyError } from "./schema/fallback-policy";
 import { subscriptionReserveConfigError } from "./schema/subscription-reserve";
@@ -14,14 +15,18 @@ import { anthropicSidecarConfigError } from "./schema/anthropic-account-pool";
 import { agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues } from "./schema/agy-acp-references";
 import {
   modelPinnedEffortsConfigError,
+  isCanonicalCodexLoginConfig,
   pinnedReasoningEffortConfigError,
   autoReviewOverrideConfigError,
   autoReviewModelOverridesConfigError,
   autoReviewModelTargetConfigError,
   modelCapabilitiesConfigError,
+  modelCapabilityProbesConfigError,
   providerInputModalitiesConfigError,
   sanitizeModelCapabilitiesForLoad,
   modelDisplayNamesConfigError,
+  changedModelCapabilityProbeAxes,
+  pruneModelCapabilityProbes,
 } from "./provider-validation";
 import { UPSTREAM_HOST_CIRCUIT_MAX_THRESHOLD } from "../codex/upstream-host-health";
 import { hardenSecretPath } from "../lib/windows-secret-acl";
@@ -30,12 +35,17 @@ import { redactSecretString } from "../lib/redact";
 import { isValidProviderName } from "./provider-name";
 import { MODEL_ALIAS_PATTERN } from "../providers/default-aliases";
 import { aliasTemplateError } from "../providers/alias-template";
-import { MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
+import { isConcreteCodexDaybreakModelId, MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, registryModelServiceTierCapabilityApplies } from "../providers/registry";
 import { providerFastSwitchOff } from "../providers/fast-opt-in";
 import { isCodexReasoningEffort } from "../reasoning-effort";
+import {
+  CLAUDE_CLASSIFIER_EFFORTS,
+  isClaudeClassifierEffort,
+  normalizeClassifierStage1Target,
+} from "../claude/classifier-routing";
 import { refreshConfigDerivedRegistries } from "./derived-registries";
-import { type OcxClaudeCodeConfig, type OcxConfig } from "../types";
+import { type OcxClaudeCodeConfig, type OcxConfig, type OcxProviderConfig } from "../types";
 import {
   agentTaskRecoverySchema,
   asideProfileSyncSchema,
@@ -46,6 +56,7 @@ import {
   codexAuthMethodSchema,
   codexPoolSchema,
   codexAccountAutoSwitchThresholdsSchema,
+  priceMultiplierConfigError,
   providerModelCostsConfigError,
   credentialGroupsSchema,
   hubConfigSchema,
@@ -61,6 +72,7 @@ import {
   isValidCreditPriceUsd,
 } from "./schema/leaf-validators";
 import { hasWarnedInheritedFastWireConflict, markWarnedInheritedFastWireConflict } from "./warn-memo";
+import { multiAgentModeByModelProblem } from "./multi-agent-surface";
 
 export function hardenExistingSecret(path: string): void {
   if (existsSync(path) && !isPassiveRead()) {
@@ -74,7 +86,7 @@ export function hardenExistingSecret(path: string): void {
   }
 }
 /** Load only: discard invalid optional pins without rewriting the file or losing providers. */
-export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
+export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const root = parsed as Record<string, unknown>;
   let degraded = false;
@@ -102,9 +114,18 @@ export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: st
   };
   sanitizeMap(root, "modelPinnedEfforts");
   if (root.providers && typeof root.providers === "object" && !Array.isArray(root.providers)) {
-    for (const value of Object.values(root.providers)) {
+    for (const [name, value] of Object.entries(root.providers)) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const provider = value as Record<string, unknown>;
+      if (Object.hasOwn(provider, "codexDaybreakModel")) {
+        if (!isCanonicalCodexLoginConfig(name, provider)) {
+          delete provider.codexDaybreakModel;
+          warn("Ignoring codexDaybreakModel outside the canonical Codex login provider in config.json");
+        } else if (!isConcreteCodexDaybreakModelId(provider.codexDaybreakModel)) {
+          delete provider.codexDaybreakModel;
+          warn("Invalid codexDaybreakModel in config.json. Daybreak will use Automatic until a valid model ID is set.");
+        }
+      }
       if (pinnedReasoningEffortConfigError(provider.pinnedReasoningEffort)) {
         delete provider.pinnedReasoningEffort;
         degraded = true;
@@ -153,6 +174,7 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   if (compactionRecoveryConfigError(rawParsed)) console.warn("⚠️  invalid compactionRecovery disabled; the original compaction failure is preserved");
   if (desktopCompatibilityConfigError(rawParsed)) console.warn("Invalid desktopCompatibility startup preference ignored; no desktop compatibility service will start automatically.");
   if (blockedModelRedirectsError(rawParsed)) console.warn("⚠️  invalid blockedModelRedirects ignored; provider routing remains available");
+  if (deniedModelsError(rawParsed)) console.warn("⚠️  invalid deniedModels ignored; routing is unrestricted by the denylist");
   if (mainAccountHardLockFallbackError(rawParsed)) console.warn("⚠️  invalid codexMainAccountHardLockFallback ignored; the main-account hard lock still refuses while blocked");
   if (fallbackPolicyError(rawParsed)) console.warn("⚠️  invalid fallback leaves ignored; those scopes keep today's fallback behavior");
   if (subscriptionReserveConfigError(rawParsed)) console.warn("⚠️  invalid subscriptionReserve disabled; Claude subscription routing remains available");
@@ -447,12 +469,25 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed inputModalities; restricting input modalities to text`);
       provider.inputModalities = ["text"];
     }
+    // Probe provenance is a label, not a declaration: a malformed hand edit loses the label only.
+    if (modelCapabilityProbesConfigError(provider.modelCapabilityProbes) !== null) {
+      warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed modelCapabilityProbes; dropping probe provenance`);
+      delete provider.modelCapabilityProbes;
+    }
     if (provider.modelCapabilities === undefined) continue;
     if (modelCapabilitiesConfigError(provider.modelCapabilities) !== null) {
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed modelCapabilities; retaining valid axes and restricting malformed input modalities to text`);
+      const before = { modelCapabilities: provider.modelCapabilities } as OcxProviderConfig;
       const repaired = sanitizeModelCapabilitiesForLoad(provider.modelCapabilities);
       if (repaired) provider.modelCapabilities = repaired;
       else delete provider.modelCapabilities;
+      // A repaired input-modalities declaration came from the repair, not from a probe.
+      const probes = provider.modelCapabilityProbes as OcxProviderConfig["modelCapabilityProbes"];
+      if (probes) {
+        const after = { modelCapabilities: provider.modelCapabilities } as OcxProviderConfig;
+        const changed = changedModelCapabilityProbeAxes(probes, before, after).filter(([, axis]) => axis === "inputModalities");
+        if (changed.length > 0) pruneModelCapabilityProbes(provider as unknown as OcxProviderConfig, changed);
+      }
     }
   }
 }
@@ -477,6 +512,11 @@ export function sanitizeModelCostsForLoad(parsed: unknown, warn: (message: strin
     const safeProviderName = JSON.stringify(redactSecretString(name));
     if (!provider || typeof provider !== "object" || Array.isArray(provider)) continue;
     const p = provider as Record<string, unknown>;
+    // A malformed relay multiplier is dropped with a warning rather than failing the config parse.
+    if (priceMultiplierConfigError(p.priceMultiplier) !== null) {
+      delete p.priceMultiplier;
+      warn(`⚠️  config.json providers.${safeProviderName}.priceMultiplier is invalid — ignoring the multiplier`);
+    }
     const costs = p.modelCosts;
     if (costs === undefined) continue;
     if (!costs || typeof costs !== "object" || Array.isArray(costs)) {
@@ -802,6 +842,17 @@ export function normalizePersistedClaudeCode(claudeCode: unknown): OcxConfig["cl
     if (kept.length > 0) normalized.classifierFallbacks = kept;
     else delete normalized.classifierFallbacks;
   }
+  if (Object.hasOwn(normalized, "classifierStage1")) {
+    const stage1 = normalizeClassifierStage1Target(normalized.classifierStage1);
+    if (stage1) normalized.classifierStage1 = stage1;
+    else delete normalized.classifierStage1;
+  }
+  if (Object.hasOwn(normalized, "classifierEffort") && !isClaudeClassifierEffort(normalized.classifierEffort)) {
+    delete normalized.classifierEffort;
+  }
+  if (Object.hasOwn(normalized, "classifierStage1Effort") && !isClaudeClassifierEffort(normalized.classifierStage1Effort)) {
+    delete normalized.classifierStage1Effort;
+  }
   const desktopProfile = normalized.desktopProfile;
   if (desktopProfile && typeof desktopProfile === "object" && !Array.isArray(desktopProfile)) {
     const profile = { ...desktopProfile } as Record<string, unknown>;
@@ -818,6 +869,30 @@ export function normalizeClaudeSubagentEffort(config: OcxConfig, _rawParsed: unk
   // The specialized subagentEffort WARNING is a separate concern and stays exactly as it is.
   if (!config.claudeCode) return config;
   return { ...config, claudeCode: normalizePersistedClaudeCode(config.claudeCode) };
+}
+
+export function rawClaudeCodeField(rawParsed: unknown, field: string): unknown {
+  const raw = rawConfigRecord(rawParsed);
+  const claudeCode = raw?.claudeCode;
+  if (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode)) return undefined;
+  return (claudeCode as Record<string, unknown>)[field];
+}
+
+export function malformedClaudeClassifierWarnings(rawParsed: unknown): string[] {
+  const warnings: string[] = [];
+  const rawStage1 = rawClaudeCodeField(rawParsed, "classifierStage1");
+  if (rawStage1 !== undefined && typeof rawStage1 !== "string") {
+    warnings.push("claudeCode.classifierStage1 ignored: expected a provider/model string or \"native\"");
+  }
+  const rawEffort = rawClaudeCodeField(rawParsed, "classifierEffort");
+  if (rawEffort !== undefined && !isClaudeClassifierEffort(rawEffort)) {
+    warnings.push(`claudeCode.classifierEffort ignored: expected one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`);
+  }
+  const rawStage1Effort = rawClaudeCodeField(rawParsed, "classifierStage1Effort");
+  if (rawStage1Effort !== undefined && !isClaudeClassifierEffort(rawStage1Effort)) {
+    warnings.push(`claudeCode.classifierStage1Effort ignored: expected one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`);
+  }
+  return warnings;
 }
 
 export function warnDegradedClaudeSubagentEffort(rawParsed: unknown): void {
@@ -854,6 +929,16 @@ export function malformedPlaintextV2AgentMessagesWarning(value: unknown): string
 
 export function warnDegradedPlaintextV2AgentMessages(value: unknown): void {
   const warning = malformedPlaintextV2AgentMessagesWarning(value);
+  if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
+}
+
+export function malformedMultiAgentModeByModelWarning(value: unknown): string | null {
+  const problem = multiAgentModeByModelProblem(rawConfigRecord(value)?.multiAgentModeByModel);
+  return problem ? `multiAgentModeByModel partly ignored: ${problem}` : null;
+}
+
+export function warnDegradedMultiAgentModeByModel(value: unknown): void {
+  const warning = malformedMultiAgentModeByModelWarning(value);
   if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
 }
 

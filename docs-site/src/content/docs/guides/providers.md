@@ -40,6 +40,8 @@ The API route publishes 1,050,000 context / 922,000 max input metadata. Its
 `sol-pro`, `terra-pro`, and `luna-pro` virtual ids keep their selected public identity while the wire
 uses the base model plus `reasoning.mode: "pro"`.
 
+Run `ocx models discover openai-apikey` to refresh the OpenAI API model list. A new chat model returned by your key can appear before the next OpenCodex release. If you selected individual models, use the Models page to enable it or set the provider's new-model policy to `admit` for future arrivals. Known models keep their built-in limits. If the API is temporarily unavailable, existing models stay in the Codex catalog.
+
 If the built-in `openai` provider is missing or disabled, the dashboard Accounts picker and Codex
 Auth page can restore it: absent rows are created from the canonical preset, disabled canonical
 rows are re-enabled without replacing saved mode or model settings, and noncanonical `openai`
@@ -854,6 +856,12 @@ If a provider speaks Chat Completions, the `openai-chat` adapter handles it — 
 dashboard or `custom` in `ocx init` and enter the base URL. See the
 [Configuration reference](/reference/configuration/) for every provider field
 (`headers`, `noReasoningModels`, `noVisionModels`, `models`, …).
+
+JembatanAI appears in the free-provider directory under `signup-credit` for its
+[one-time trial per Telegram account](https://jembatanai.com/en/pricing.html).
+To configure it manually, use the base URL and model ID from the
+[JembatanAI API guide](https://jembatanai.com/en/docs.html) with a key that
+[permits gateway use](https://jembatanai.com/en/terms.html).
 
 For Claude models reached through the translated Chat adapter, opencodex flattens tool-schema root
 `oneOf`, `anyOf`, and `allOf` into an object. This uses the actual upstream model id whose final

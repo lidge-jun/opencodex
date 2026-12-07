@@ -1440,7 +1440,8 @@ test("Logs: a pending refresh reconciles the user's latest selection rather than
 test.each([
   ["codex_cli", "Codex", "openai.svg", false], ["codex_desktop", "Codex", "openai.svg", false], ["codex_ide", "Codex", "openai.svg", false],
   ["claude_code", "Claude Code", "claude-color.svg", false], ["claude_desktop", "Claude Desktop", "claude-color.svg", false],
-  ["grok", "Grok", "grok.svg", true], ["opencode", "OpenCode", "opencode.svg", true], ["aside", "Aside", "aside.svg", true],
+  ["grok", "Grok", "grok.svg", true], ["opencode", "OpenCode", "opencode.svg", true],
+  ["hermes", "Hermes Agent", "hermes-agent.svg", true], ["aside", "Aside", "aside.svg", true],
   ["other", "Other", null, false], ["unknown", "Unknown", null, false],
 ])("Logs: classified client %s has an icon-only far-left chip", async (client, label, icon, mono) => {
   // Intentionally conflicting legacy surface: it must not supply the chip label.
@@ -1470,6 +1471,39 @@ test.each([
 });
 
 test.each([
+  ["openviking-vlm", "openviking-vlm"], ["openviking-planner", "openviking-planner"], ["vikingbot", "VikingBot"],
+])("Logs: the %s identity is visible when its chip receives keyboard focus", async (client, label) => {
+  serveLogSnapshot(() => [{ ...sampleLog, client }]);
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    const trigger = container.querySelector("[data-log-client]")?.closest<HTMLElement>(".ocx-tooltip");
+    expect(trigger).toBeTruthy();
+    await act(async () => {
+      trigger!.focus();
+      jest.advanceTimersByTime(150);
+    });
+    expect(trigger!.querySelector('[role="tooltip"]')?.textContent).toBe(label);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test("Logs: clicking a labelled client chip opens its request details", async () => {
+  serveLogSnapshot(() => [{ ...sampleLog, client: "vikingbot" }]);
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    const chip = container.querySelector<HTMLElement>('[data-log-client="vikingbot"]');
+    expect(chip).not.toBeNull();
+    await act(async () => { chip!.click(); });
+    expect(container.querySelector("dialog")?.textContent).toContain("req-1");
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test.each([
   undefined, null, 42, true, {}, [], { client: "codex_cli" },
   "Codex", "CODEX_CLI", " codex_cli ", "__proto__", "constructor", "toString",
   "raw-private-agent-value", "<script>agent</script>", "x".repeat(2048),
@@ -1488,6 +1522,26 @@ test.each([
     expect(chip.outerHTML).not.toContain("raw-private-agent-value");
     expect(chip.outerHTML).not.toContain("<script>");
     expect(visibleRequestIds(container)).toEqual(["req-1"]);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test.each([
+  [undefined, undefined],
+  ["unconfirmed", "The response did not confirm the program."],
+  ["confirmed_blue", "The response confirmed Daybreak Blue."],
+  ["reported_standard", "The response reported the standard program."],
+  ["conflicting", "The stream reported both Daybreak Blue and standard."],
+])("request details distinguish a Daybreak program observation from HTTP success (%s)", async (program, label) => {
+  serveLogSnapshot(() => [{ ...sampleLog, status: 200, ...(program && { daybreakProgramOutcome: program }) }]);
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".log-detail-btn")!.click(); });
+    const detail = container.querySelector("dialog")!.textContent ?? "";
+    expect(detail.includes("Daybreak Blue request")).toBe(label !== undefined);
+    if (label) expect(detail).toContain(label);
   } finally {
     await act(async () => { root.unmount(); });
   }

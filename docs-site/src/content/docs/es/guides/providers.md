@@ -24,6 +24,8 @@ Los reintentos al mismo proveedor y modelo con un esfuerzo menor, y el aprendiza
 
 Utilice `gpt-5.6-sol` desnudo con la opción Pool / Direct en la página de proveedores, o `openai-apikey/gpt-5.6-sol` para API. Las rutas de credenciales nunca se cruzan entre sí. La ruta API publica 1,050,000 metadatos de entrada de contexto / 922,000 máximos. Sus identificadores virtuales `sol-pro`, `terra-pro` y `luna-pro` mantienen su identidad pública seleccionada, mientras que el cable utiliza el modelo base más `reasoning.mode: "pro"`.
 
+Ejecute `ocx models discover openai-apikey` para actualizar la lista de modelos de la API de OpenAI. Un nuevo modelo de chat devuelto por su clave puede aparecer antes de la próxima versión de OpenCodex. Si seleccionó modelos individuales, use la página Modelos para habilitarlo o configure la política de modelos nuevos del proveedor en `admit` para futuras incorporaciones. Los modelos conocidos conservan sus límites integrados. Si la API no está disponible temporalmente, los modelos existentes permanecen en el catálogo de Codex.
+
 Si el proveedor `openai` integrado no está disponible o está desactivado, el selector de cuentas del panel de control y la página Codex Auth pueden restaurarlo: las filas ausentes se crean a partir del preajuste canónico, las filas canónicas deshabilitadas se vuelven a habilitar sin reemplazar la configuración del modelo o modo guardado, y no canónicas a las filas `openai` no se les ofrece esa ruta de recuperación.
 
 La compatibilidad con Luna Reserve es una capacidad de cuenta ChatGPT en la ruta de avance canónica OpenAI, no un derecho de clave OpenAI API. Su selector manual de almacenamiento principal requiere el ajuste `codexReserveEnabled` en un proxy loopback que no es cliente y un permiso de flujo ascendente actual vinculado a credenciales; una entrada de catálogo por sí sola no autoriza una solicitud. Consulte [Luna Reserve junto a modelos enrutados](/es/reference/cli/providers-accounts/#luna-reserve-alongside-routed-models) para ver la configuración, el orden de reinicio, los requisitos de autorización y los ayudantes no compatibles.
@@ -508,6 +510,12 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 ## Cualquier punto final compatible con OpenAI
 
 Si un proveedor habla Chat Completions, el adaptador `openai-chat` lo maneja: elija **Personalizado** en el tablero de instrumentos o `custom` en `ocx init` e ingrese la URL base. Ver el [Referencia de configuración](/es/reference/configuration/) para cada campo de proveedor (`headers`, `noReasoningModels`, `noVisionModels`, `models`,...).
+
+JembatanAI figura en la categoría `signup-credit` del directorio por su
+[prueba gratuita, disponible una vez por cuenta de Telegram](https://jembatanai.com/en/pricing.html).
+Para configurarlo manualmente, consulta la URL base y el identificador del modelo en la
+[guía de JembatanAI](https://jembatanai.com/en/docs.html) y usa una clave que
+[permita el uso de pasarelas](https://jembatanai.com/en/terms.html).
 
 <a id="approval-reviewer-per-provider"></a>
 

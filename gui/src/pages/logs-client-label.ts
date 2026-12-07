@@ -9,7 +9,13 @@ export const CLIENT_LABELS = {
   claude_desktop: "Claude Desktop",
   grok: "Grok",
   opencode: "OpenCode",
+  hermes: "Hermes Agent",
   aside: "Aside",
+  antigravity: "Antigravity",
+  agy: "Antigravity CLI (agy)",
+  "openviking-vlm": "openviking-vlm",
+  "openviking-planner": "openviking-planner",
+  vikingbot: "VikingBot",
   other: "logsV2.clientOther",
   unknown: "logsV2.clientUnknown",
 } as const satisfies Record<UsageClient, string>;

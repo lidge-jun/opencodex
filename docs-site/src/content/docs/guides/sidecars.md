@@ -44,7 +44,7 @@ passthrough search bridge. `maxSearchesPerTurn` does not grant extra model sends
 exhausted, that search returns an error result without contacting Anthropic. Helper admission does
 not spend the routed model's final-recovery reserve. Standalone `/v1/alpha/search` keeps its existing behavior.
 
-When Codex requests hosted `web_search` for a non-passthrough routed model, opencodex:
+When a Responses client requests hosted `web_search` or `web_search_preview` for a non-passthrough routed model, opencodex:
 
 1. **Drops** the hosted `web_search` tool and exposes a synthetic `web_search(query)` function tool
    to the routed model instead. The original hosted-tool options are retained for the sidecar call.

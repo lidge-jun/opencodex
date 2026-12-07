@@ -1,5 +1,6 @@
 import type { FailureDetail } from "../lib/failure-detail";
 import { boundedModelIdentity, knownModelIdentity } from "../lib/model-identity";
+import { daybreakProgramFields, type DaybreakProgramFields } from "./daybreak-program";
 import { boundedServiceTier } from "../lib/response-service-tier";
 import { createHash, type Hash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, appendFileSync } from "node:fs";
@@ -12,7 +13,7 @@ import { sanitizeLogMetadataString } from "../lib/redact";
 import { usageDisplayTotalTokens } from "./totals";
 import type { CacheTelemetryProvenance } from "./cache-provenance";
 import { linkLogField, type LinkRequestLogCarrier } from "./link-log-fields";
-import { normalizeRecordedClient, type UsageClient } from "./client";
+import { clientNameField, normalizeRecordedClient, type UsageClient } from "./client";
 import {
   normalizePersistedJevDecision,
   type PersistedJevDecisionV1,
@@ -282,11 +283,13 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
   };
 }
 
-export interface PersistedUsageEntry extends LinkRequestLogCarrier {
+export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields {
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
   client?: UsageClient;
+  /** Bounded product name of an unrecognized client; see `usageClientName`. */
+  clientName?: string;
   /**
    * Identity of the ONE logical request this row belongs to (#4546), minted by
    * `createRequestExecutionBudget` at ingress. `requestId` identifies a log row; a retry layer,
@@ -718,6 +721,8 @@ function normalizeAttemptTierOutcome(raw: unknown): AttemptTierOutcome | null {
       ? { responseTierAuthoritative: outcome.responseTierAuthoritative }
       : {}),
     ...(responseServiceTier ? { responseServiceTier } : {}),
+    ...(outcome.firstPartyAnthropicFast === true && outcome.wireKind === "anthropic-speed" && wireValue === "fast"
+      ? { firstPartyAnthropicFast: true as const } : {}),
   };
 }
 
@@ -1046,7 +1051,7 @@ function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
   const protocolTrace = parseProtocolTraceV1(entry.protocolTrace);
   const normalized: PersistedUsageEntry = {
     requestId: entry.requestId,
-    ...(Object.hasOwn(entry, "client") ? { client: normalizeRecordedClient(entry.client) ?? "unknown" } : {}),
+    ...(Object.hasOwn(entry, "client") ? { client: normalizeRecordedClient(entry.client) ?? "unknown" } : {}), ...clientNameField(entry.clientName),
     ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
     timestamp: entry.timestamp,
     provider: entry.provider,
@@ -1072,6 +1077,7 @@ function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
     ...(resolvedModel ? { resolvedModel } : {}),
     ...(servedModel ? { servedModel } : {}),
     ...(entry.wireModel ? { wireModel: entry.wireModel } : {}),
+    ...daybreakProgramFields(entry),
     ...(typeof entry.requestedModel === "string" && entry.requestedModel
       ? { requestedModel: encodePersistedRequestedModel(entry.requestedModel) }
       : {}),

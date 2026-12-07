@@ -74,7 +74,7 @@ function seedLegacy(manual = false, semantic = true): void {
 test("new Hermes integrations enable dynamic affinity even with only third-party models", () => {
   expect(applyIntegration(input)).toMatchObject({ ok: true, state: "current" });
   expect(provider()).toMatchObject({ session_affinity_header: "session-id", api_mode: "chat_completions" });
-  expect(provider().extra_headers).toBeUndefined();
+  expect(provider().extra_headers).toEqual({ originator: "hermes" });
   expect(readFileSync(path, "utf8").startsWith(prefix)).toBe(true);
 });
 

@@ -146,6 +146,18 @@
       ]
     },
     {
+      "path": "routing-policy.md",
+      "tier": 1,
+      "title": "Routing Policy",
+      "scope": "Frozen ResolvedModelPolicy attached to each route, the virtual model identity transition, the hard denylist, blockedModelRedirects and alias resolution.",
+      "documents": [
+        "src/router.ts",
+        "src/cli/alias.ts",
+        "src/providers/default-aliases.ts",
+        "src/server/index/serve-options.ts"
+      ]
+    },
+    {
       "path": "codex-reserve-capability.md",
       "tier": 4,
       "title": "Luna Reserve Capability",
@@ -1195,7 +1207,7 @@
       "path": "pricing.md",
       "tier": 5,
       "title": "Model Price Overrides",
-      "scope": "User price policies, prompt-length rate selection, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
+      "scope": "User price policies, prompt-length rate selection, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
       "documents": [
         "src/config/live-reconcile.ts",
         "src/cli/models-runtime.ts",
@@ -1206,6 +1218,9 @@
         "src/usage/credit-billing.ts",
         "src/usage/user-cost-overlays.ts",
         "src/usage/user-cost-validation.ts",
+        "src/usage/price-catalog.ts",
+        "src/usage/price-catalog-version.ts",
+        "src/server/management/model-row-price.ts",
         "gui/src/components/ModelPriceDialog.tsx"
       ]
     },
@@ -1262,6 +1277,18 @@
         "src/claude/",
         "src/cli/",
         "src/client/",
+        "src/server/"
+      ]
+    },
+    {
+      "path": "clients/claude-remote-1p.md",
+      "tier": 5,
+      "title": "Claude First-Party Remote & Linked Child Intercept",
+      "scope": "Headless Linux SSH desktop-entrypoint routing, Linked Child 1P intercept, ocx claude remote reverse SSH tunnels and provisioning, and unified 1P doctor diagnostics.",
+      "documents": [
+        "src/claude/",
+        "src/client/",
+        "src/cli/",
         "src/server/"
       ]
     },

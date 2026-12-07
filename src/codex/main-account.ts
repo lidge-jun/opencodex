@@ -89,6 +89,17 @@ function forgetCodexOwnedMainUsability(home: string): void {
   if (codexOwnedMainCredential?.home === home) codexOwnedMainCredential = null;
 }
 
+/** Verify an already selected main bearer synchronously. The caller owns the native-main read fence. */
+export function currentMainBearerMatches(accessToken: string, accountId: string, now: number): boolean {
+  const file = readMainAuthJsonCredential({ serveRetained: true });
+  if (file) return file.accessToken === accessToken && file.chatgptAccountId === accountId
+    && mainAccessTokenFresh(file.accessToken, now, 0);
+  const home = resolveCodexHomeDir();
+  return codexOwnedMainCredential?.home === home && codexOwnedMainCredential.expiresAt > now
+    && observeNativeMainAuthFile(resolveWriteTarget(join(home, "auth.json"))).kind === "missing"
+    && matchesMainQuotaCredential(accessToken, accountId);
+}
+
 type MainAuthJsonCredential = {
   path: string;
   rawSha256: string;

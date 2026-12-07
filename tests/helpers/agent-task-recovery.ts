@@ -1,4 +1,5 @@
 import { handleResponses } from "../../src/server/responses";
+import type { DataPlaneAdmission } from "../../src/server/auth-cors";
 import type { TranslatorBudget } from "../../src/lib/translator-budget";
 import type { OcxConfig } from "../../src/types";
 
@@ -160,7 +161,7 @@ export async function post(
   input: unknown[],
   headers: HeadersInit = {},
   abortSignal?: AbortSignal,
-  options: { tools?: unknown[]; translatorBudget?: TranslatorBudget; promptCacheKeyIsSharedCohort?: boolean } = {},
+  options: { tools?: unknown[]; translatorBudget?: TranslatorBudget; promptCacheKeyIsSharedCohort?: boolean; admission?: DataPlaneAdmission } = {},
 ): Promise<Response> {
   return handleResponses(new Request("http://localhost/v1/responses", {
     method: "POST",
@@ -171,6 +172,7 @@ export async function post(
     body: JSON.stringify({ model, input, stream: false, ...(options.tools ? { tools: options.tools } : {}) }),
   }), config, { model: "", provider: "" }, {
     abortSignal,
+    admission: options.admission,
     translatorBudget: options.translatorBudget,
     promptCacheKeyIsSharedCohort: options.promptCacheKeyIsSharedCohort,
   });

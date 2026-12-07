@@ -1,6 +1,7 @@
 {
   "link-served-runtime-trust.test.ts": "clients",
   "claude-endpoint-lifetime.test.ts": "claude-integration",
+  "claude-classifier-routing.test.ts": "claude-integration",
   "omo-responses-loop.test.ts": "clients",
   "codex-launcher-endpoint.test.ts": "codex-integration",
   "claude-translated-tool-restrictions.test.ts": "claude-integration",
@@ -25,6 +26,7 @@
   "stop-restoration-preflight.test.ts": "service",
   "claude-intercept-acl-barrier.test.ts": "claude-integration",
   "claude-picker-trust-linux.test.ts": "claude-integration",
+  "claude-desktop-alias-recovery.test.ts": "claude-integration",
   "claude-config-root-writer-barrier.test.ts": "claude-integration",
   "claude-config-root-late-admission.test.ts": "claude-integration",
   "claude-config-root-stale-updates.test.ts": "claude-integration",

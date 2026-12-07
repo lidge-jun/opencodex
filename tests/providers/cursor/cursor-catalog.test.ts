@@ -9,6 +9,7 @@ import {
   resolveCursorSelection,
 } from "../../../src/adapters/cursor/catalog";
 import { clearModelCache } from "../../../src/codex/model-cache";
+import { isCursorModelAvailableForAccount } from "../../../src/adapters/cursor/discovery";
 import {
   cursorEffortSuffix,
   cursorModelHasEffortTiers,
@@ -320,6 +321,41 @@ describe("cursor umbrella catalog (devlog 260828_cursor_umbrella_catalog)", () =
     test("variant-specific quarantine: opus-5 regular quarantined, umbrella row still present via thinking default", () => {
       expect(CURSOR_CAPABILITIES["claude-opus-5"]!.variants.regular?.quarantined).toBe(true);
       expect(CURSOR_CAPABILITIES["claude-opus-5"]!.defaultVariant).toBe("thinking");
+    });
+
+    test("recognizes and round-trips dotted and version-first flat effort-suffixed Claude wire ids", () => {
+      expect(parseCursorVariantId("claude-fable-5.1-high")).toEqual({
+        baseId: "claude-fable-5-1",
+        kind: "regular",
+        level: "high",
+        ultra: false,
+        known: true,
+      });
+      expect(parseCursorVariantId("claude-opus-5.5-xhigh")).toEqual({
+        baseId: "claude-opus-5-5",
+        kind: "regular",
+        level: "xhigh",
+        ultra: false,
+        known: true,
+      });
+      expect(parseCursorVariantId("claude-4.7-opus-high")).toEqual({
+        baseId: "claude-opus-4-7",
+        kind: "regular",
+        level: "high",
+        ultra: false,
+        known: true,
+      });
+      expect(isCursorModelAvailableForAccount("claude-fable-5-1", ["claude-fable-5.1-high"])).toBe(true);
+      expect(isCursorModelAvailableForAccount("claude-opus-5-5", ["claude-opus-5.5-high"])).toBe(true);
+      expect(resolveCursorSelection("claude-fable-5.1-high", "low").wireId).toBe("claude-fable-5.1-high");
+
+      resetLiveCursorClaudeWireIdentitiesForTests();
+      try {
+        recordLiveCursorClaudeModels(["claude-opus-5.5-high"]);
+        expect(resolveCursorSelection("claude-opus-5-5", "max").wireId).toBe("claude-opus-5.5-max");
+      } finally {
+        resetLiveCursorClaudeWireIdentitiesForTests();
+      }
     });
   });
 });

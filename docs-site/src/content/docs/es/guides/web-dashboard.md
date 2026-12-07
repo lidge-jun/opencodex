@@ -101,6 +101,15 @@ El panel actual abre **Inicio**. La barra lateral agrupa las páginas en **Uso d
 
 Las filas descritas en [Distribución del dashboard](#dashboard-layout) corresponden al clásico.
 
+### Barra lateral contraíble
+
+En pantallas de más de `760px`, contraer la barra lateral (con el botón de la franja superior o con `Cmd+B` en macOS / `Ctrl+B` en Windows y Linux en la aplicación de escritorio) reduce la columna de navegación de `232px` a una barra fija de iconos de `56px` a la izquierda, sin ocultar la navegación:
+
+- **Marca y botón superiores**: en Windows, Linux y el navegador, la marca queda centrada en la franja superior de `56px` y el botón para expandir pasa al pie de la barra. La aplicación de escritorio de macOS mantiene los botones de ventana y el botón de contraer en la franja superior.
+- **Navegación y búsqueda**: la barra centra el botón de búsqueda del menú (`Cmd+K` / `Ctrl+K`; se cierra con `Escape`, con el botón de cerrar o al hacer clic fuera) sobre los iconos centrados de **Uso diario**, con descripciones emergentes y una barra izquierda que marca la página activa.
+- **Menú de ajustes avanzados**: el botón **Ajustes avanzados** contraído abre un menú flotante con **Detalles del proxy**, **Asesor** y **Toda la configuración**, que se recorre con las flechas, se abandona con `Tab` y se cierra con `Escape`.
+- **Ventanas del pie**: los botones compactos **Proxy** y **Preferencias y enlaces** (`...`) abren ventanas flotantes con el estado y los controles del proxy (incluidas las etiquetas de detención y recarga), el selector de idioma, el cambio al dashboard clásico, el selector de tema, la fila de GitHub y versión, y el indicador de actualización. Las pantallas estrechas (`760px` o menos) conservan el panel lateral deslizante para móviles.
+
 <a id="dashboard-layout"></a>
 
 ## Diseño de panel
@@ -297,7 +306,7 @@ El grupo de cuentas es una función técnica de administración de cuentas, enru
 - Si WHAM proporciona `limit_window_seconds`, Codex Auth clasifica como 30d una ventana principal de al menos 28 días, en lugar de suponer que es semanal. Si la respuesta no indica la duración, conserva la interpretación semanal anterior.
 - **Actualizar las cuotas** vuelve a leer el uso de la cuenta inmediatamente, por lo que el enrutamiento y las tarjetas de cuenta usan lo mismo valores.
 - Los registros de solicitudes Pool usan etiquetas opacas, como `p3fa91c`, nunca correos electrónicos de cuenta.
-- Cada cuenta también muestra su etiqueta de registro estable, el total de tokens observado en 30 días, una estimación de coste equivalente de API y la proporción de intentos con uso medido. Los precios personalizados de `modelCosts` tienen prioridad sobre el catálogo verificado y los precios de respaldo; el uso histórico se vuelve a valorar con los precios activos al consultarlo. Es una estimación para conciliación, no una factura de ChatGPT Plus o Pro. Los registros históricos de `openai` anteriores a la atribución explícita siguen siendo ambiguos y no se asignan a la cuenta principal actual.
+- Cada cuenta también muestra su etiqueta de registro estable, el total de tokens observado en 30 días, una estimación de coste equivalente de API y la proporción de intentos con uso medido. Los precios personalizados de `modelCosts` tienen prioridad sobre el catálogo verificado y los precios de respaldo; el uso histórico se vuelve a valorar con los precios activos al consultarlo. Es una estimación para conciliación, no una factura de ChatGPT Plus o Pro. Un modelo sin precio incluido se valora con la lista pública de models.dev u OpenRouter cuando esa lista tiene un precio coincidente, y se marca como estimación de lista en línea; si no, su precio sigue siendo desconocido. Un precio manual siempre gana. Los registros históricos de `openai` anteriores a la atribución explícita siguen siendo ambiguos y no se asignan a la cuenta principal actual.
 - **Apuntar a una cuenta específica de Codex desde el selector de modelos** Es una opción explícita. Cuando está habilitado, Las filas del selector GPT ordinarias se reemplazan por una entrada por selector de cuenta pública. La elección de uno bloquea esa conversación a la cuenta asignada: no rota, retrocede o cambiar la cuenta Pool activa. El inicio de sesión de la aplicación Codex incorporado tiene su propio selector; mapas generados normalmente utilizan `main`con un sufijo de colisión segura como `main-2` cuando sea necesario. Cuentas añadidas reciba etiquetas estables y seguras para la privacidad, y se conservan las etiquetas selectoras personalizadas existentes. Las conversaciones existentes y las selecciones de modelo guardadas continúan el enrutamiento. Desactivar la configuración Oculta las entradas generadas del selector sin eliminar cuentas, selectores ni rutas exactas. Llanura GPT Los ID de modelo continúan usando el comportamiento configurado Pool o Direct.
 - Los cambios de agregar, quitar y seleccionar cuentas se guardan antes de actualizar el catálogo de modelos. Si esa actualización limitada no puede terminar, el panel de control muestra un aviso ámbar de éxito con recuperación; ejecutar `ocx sync` para reintentar. El cambio de cuenta o configuración en sí permanece guardado.
 
@@ -378,6 +387,8 @@ Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa A
 
 **Claude Desktop** tiene su propia pestaña en Conectar, `#claude/desktop`. Incluye el selector de modo, una lista por modelo que determina qué muestra Claude Desktop (consulta [Elegir los modelos que muestra Claude Desktop](/es/guides/claude-code/#choose-which-models-claude-desktop-lists)) y las familias de modelos en **Avanzado**. Una fila indica si Desktop ejecuta el perfil; una insignia aparte muestra si los cambios del dashboard están guardados, junto a **Guardar** y **Guardar y aplicar**.
 
+En la vista general de Conectar, selecciona **Actualización necesaria** en una tarjeta de Claude Desktop habilitada para volver a aplicar sus ajustes. Si los ajustes se aplican pero OpenCodex no puede guardar el estado de la integración, la tarjeta avisa de que el estado mostrado puede estar desactualizado.
+
 Las cuentas Claude/Anthropic se administran solo en **Proveedores > Anthropic > Cuentas**: inicio de sesión y la opción del navegador, la lista de cuentas con interruptor, pausa, eliminar y volver a autenticar, el campo de código de pegado, la configuración del grupo de cuentas y la cuota. Claude ya no tiene una subpestaña Cuenta. Controles a nivel de proveedor, como el proveedor predeterminado, la eliminación y la opción habilitada permanecer en proveedores.
 
 Los marcadores `#claude` y `#claude/code` abrir esta página, y la anterior `#claude/settings` redirecciona a `#claude/code`; `#claude/desktop` selecciona la token Escritorio Claude separada. El viejo `#claude/account` Marcador redirige a `#providers?provider=anthropic&tab=accounts`. Legado `#integrations/claude` y `#integrations/claude/desktop` Los marcadores todavía redirigen a `#claude/code` y `#claude/desktop`, respectivamente. Las teclas de flecha se mueven entre pestañas; Home y End seleccione la primera y última pestaña.
@@ -413,3 +424,41 @@ Termina un inicio de sesión o borrado OAuth antes de empezar el otro. Si no pue
 Los borradores de Ajustes y JSON se conservan en memoria por servidor: cambiarlo aparca el borrador; guardar escribe donde comenzó. Si cambió la configuración guardada, elige conservar tu borrador o cargarla. JSON combina solo tus cambios y señala conflictos; Ajustes solo escribe campos modificados. Un relay antiguo comprueba destino antes de enviar sin garantía atómica y avisa; actualiza el proxy. Cerrar o recargar pierde los borradores.
 
 - Créditos prepagados con 90% usado prevalecen en el titular si la ventana habitual no es crítica; si también lo es, se conserva esa ventana.
+
+## Elegir los proveedores de inferencia de OpenRouter
+
+OpenRouter sirve la mayoría de los modelos a través de varios proveedores de inferencia que difieren
+en precio, cuantización y tasa de aciertos de la caché de prompts. En un proveedor que apunta a
+`https://openrouter.ai/api/v1`, la pestaña **Configuración** muestra **Enrutamiento de proveedores de OpenRouter**:
+
+1. Selecciona **Añadir regla** y elige un modelo. Un modelo de la lista muestra sus proveedores al instante;
+   para un id que la lista no ofrece, pulsa Intro. La tabla procede de la lista pública de endpoints de
+   OpenRouter: proveedor, etiqueta del endpoint, precisión, precios de entrada, lectura de caché y salida
+   en USD por millón de tokens, ventana de contexto y disponibilidad reciente. Selecciona el encabezado
+   de una columna de precio para ordenar por ella; el precio más bajo de cada columna aparece en negrita.
+   En las sesiones de agentes que reenvían un prompt largo en caché, el precio de lectura de caché suele
+   decidir la factura.
+2. Selecciona una fila para añadir ese proveedor. En los dos modos con orden, el primero se prueba
+   primero; con **Solo estos**, OpenRouter elige el orden. Arrastra un proveedor
+   por su asa para cambiar el orden, o enfoca el asa y usa las flechas arriba y abajo.
+3. Elige un **Modo de enrutamiento**: probar estos primero y luego dejar que OpenRouter use otro proveedor,
+   usar solo estos proveedores en este orden, o usar solo estos proveedores en el orden que elija
+   OpenRouter.
+4. **Más opciones** contiene **Usar como predeterminada para los modelos sin regla propia**, que guarda una
+   preferencia para todo el proveedor en lugar de una por modelo, y un campo para un identificador de
+   proveedor que la tabla no muestra (un identificador simple como `deepinfra` cubre todos los
+   endpoints de DeepInfra, mientras que una etiqueta como `deepinfra/fp8` elige uno).
+5. Selecciona **Guardar regla**. El editor se cierra sobre la regla guardada. **Editar** vuelve a abrir una
+   regla en su sitio, Escape cierra el editor sin guardar, y eliminar una regla surte efecto al instante
+   con **Deshacer** disponible durante unos segundos.
+
+Cada regla se guarda por separado, sin esperar a los demás ajustes de la pestaña. OpenRouter solo
+recibe las preferencias de enrutamiento por el transporte Chat Completions, así que cuando el
+adaptador del proveedor sigue siendo `openai-responses` (filas creadas por versiones anteriores), el
+editor lo indica junto a **Guardar regla** y el guardado también cambia el adaptador a `openai-chat`. Las
+reglas se guardan como `openRouterRouting` y `modelOpenRouterRouting`; consulta
+[Enrutamiento del proveedor OpenRouter](/es/reference/configuration/providers/#enrutamiento-del-proveedor-openrouter).
+Una regla que define `order` y `only` a la vez, o que desactiva las alternativas sin un orden, no tiene
+equivalente en el panel: aparece en solo lectura con **Editar en config.json** y se puede eliminar.
+**Añadir regla** nunca sustituye una regla guardada: un modelo, o la regla predeterminada, que ya tiene
+una se edita o se elimina desde su propia fila.

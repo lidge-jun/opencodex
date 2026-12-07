@@ -16,7 +16,7 @@ import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 type Case =
   | "store-invalid" | "owner-mismatch" | "profile-missing" | "profile-edited" | "library-unreadable"
-  | "token-backup-unsafe" | "profile-foreign" | "profile-old-key" | "desktop-restore-started";
+  | "token-backup-unsafe" | "profile-foreign" | "profile-old-key" | "desktop-restore-started" | "empty-root" | "nonempty-root" | "symlink-root";
 type Outcome = {
   error: string | null; retryError: string | null; receipt: string;
   root: string; state: string; library: string; profile: string; backup: string;
@@ -60,7 +60,15 @@ function run(kind: Case, retry = false): Outcome {
       };
       const removeProfile = () => { fs.unlinkSync(profile); fs.writeFileSync(meta, JSON.stringify({ entries: [] })); };
       let fix = null;
-      if (kind === "library-unreadable") {
+      if (kind === "empty-root" || kind === "nonempty-root" || kind === "symlink-root") {
+        if (kind === "symlink-root") {
+          fs.mkdirSync(remote + "-target");
+          fs.symlinkSync(remote + "-target", remote, "junction");
+        } else {
+          fs.mkdirSync(remote);
+          if (kind === "nonempty-root") fs.writeFileSync(path.join(remote, "unknown"), "keep");
+        }
+      } else if (kind === "library-unreadable") {
         fs.writeFileSync(meta, "{ not json");
       } else if (kind === "store-invalid") {
         fs.mkdirSync(remote, { recursive: true, mode: 0o700 });
@@ -135,7 +143,9 @@ function run(kind: Case, retry = false): Outcome {
         // The refusal names the paths the store itself resolved (canonicalDirectory: realpathSync plus
         // path.join), so read them from storePaths. realpathSync.native expands a Windows 8.3 short
         // name (RUNNER~1) that the store keeps, and a literal "/" is not the Windows separator.
-        const paths = require("./src/claude/desktop-remote-store-io").storePaths();
+        let paths;
+        try { paths = require("./src/claude/desktop-remote-store-io").storePaths(); }
+        catch { paths = { root: remote, state: path.join(remote, "state.json"), library: desktop }; }
         console.log(JSON.stringify({
           error, retryError, receipt: receipt.kind === "valid" ? receipt.value.phase : receipt.kind,
           root: paths.root, state: paths.state, library: paths.library, profile: path.join(paths.library, "fixture.json"),
@@ -164,6 +174,17 @@ function expectNamedRefusal(out: Outcome, ...parts: string[]): void {
 }
 
 describe("desktop_lifecycle_unsafe names its cause and fix (O7)", () => {
+  test("an empty ordinary store directory permits disconnect", () => {
+    expect(run("empty-root").error).toBeNull();
+  }, SPAWN_BUDGET_MS);
+
+  test("an unexplained nonempty store directory refuses disconnect", () => {
+    expect(run("nonempty-root").error).toContain("desktop_lifecycle_unsafe");
+  }, SPAWN_BUDGET_MS);
+
+  test("a symlink store directory refuses disconnect", () => {
+    expect(run("symlink-root").error).toContain("unsafe");
+  }, SPAWN_BUDGET_MS);
   test("a corrupt owner-only store file; setting the folder aside (kept) clears it", () => {
     const out = run("store-invalid", true);
     expectNamedRefusal(out, out.root, "cannot read safely", "keep it");

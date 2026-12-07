@@ -17,7 +17,9 @@ import { UPGRADE_DEADLINE_MS, CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPO
   codexWsCreateFrameExceedsLimit, codexWsFrameExceedsAdvertisedLimit, codexWsFailureDetail, codexWsPreResponseFailure,
   markCodexWsStage, codexWsOcxVersion,
   markCodexWsSocketDeath, codexWsWrapperStatus, isCodexWsTerminalEvent, type CodexWsFailureStage, type CodexWsStageRecord,
-  type CodexWsTerminalEvent, codexWsPreOutputRefusalStatus, isEmptyCodexWsLifecycleEvent, codexWsFrameResponseIds,
+  type CodexWsTerminalEvent, codexWsPreOutputRefusalStatus, isEmptyCodexWsLifecycleEvent, isCodexWsMetadataNotice,
+  codexWsFrameResponseIds,
+  codexWsFrameHasValidStreamId, codexWsValidRefusalLaneId,
   markCodexWsPreOutputRefusal, responsesFrameIsReplayUnsafe, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 
 interface ExchangeOptions {
@@ -194,7 +196,15 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     // different ids in one frame, or an id that differs from the first one seen. Independent of
     // socket reuse, so a cold one-shot socket is held to the same rule as a pooled one.
     let refusalEligible = holdEnabled;
+    // Bounded structural diagnostics only: never record frame values or response identifiers.
+    const refusalTrace: Array<Record<string, unknown>> = [];
+    const traceKeys = (value: Record<string, unknown>) =>
+      Object.keys(value).filter(key => /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(key)).slice(0, 40);
+    const traceTypes = new Set(["response.created", "response.in_progress", "response.queued",
+      "response.heartbeat", "response.metadata", "response.failed", "response.incomplete", "response.completed", "error"]);
     let refusalResponseId: string | null = null;
+    let refusalStreamId: string | null = null;
+    let refusalStreamSeen = false;
     let heldHeaders: Headers | null = null;
     let deferredCommit = false;
     let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -309,7 +319,23 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
 
     const noteRefusalIdentity = (payload: Record<string, unknown>) => {
       const ids = codexWsFrameResponseIds(payload);
-      if (payload.stream_id !== undefined || ids === null || ids.length > 1) {
+      if (!codexWsFrameHasValidStreamId(payload) || ids === null || ids.length > 1) {
+        refusalEligible = false;
+        return;
+      }
+      if (!refusalStreamSeen) {
+        refusalStreamSeen = true;
+        if (typeof payload.stream_id === "string") {
+          // A terminal or heartbeat cannot establish an unknown lane. Anchor it to the
+          // first empty created response; the existing socket correlation still owns reuse.
+          if (payload.type !== "response.created" || !record(payload.response)
+            || !codexWsValidRefusalLaneId(payload.response.id) || !isEmptyCodexWsLifecycleEvent(payload)) {
+            refusalEligible = false;
+            return;
+          }
+          refusalStreamId = payload.stream_id;
+        }
+      } else if (payload.stream_id !== (refusalStreamId ?? undefined)) {
         refusalEligible = false;
         return;
       }
@@ -332,7 +358,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       clearTimeout(holdTimer);
       const stage = stageRecord(null);
       const source = payload.type === "error"
-        ? payload.error
+        ? (payload.error ?? (payload.code === "server_is_overloaded"
+          ? { code: payload.code, message: payload.message, type: "server_error" } : undefined))
         : record(payload.response) ? payload.response.error : undefined;
       const projection = new Response(JSON.stringify({ error: refusalErrorBody(source) }), { status, headers });
       markCodexWsPreludeProjection(projection);
@@ -804,7 +831,30 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               refusalStatus = undefined;
             }
           }
-          holdFrame = refusalStatus === undefined && isEmptyCodexWsLifecycleEvent(normalized.payload) && beginHold();
+          const payload = normalized.payload;
+          holdFrame = refusalStatus === undefined
+            && (isEmptyCodexWsLifecycleEvent(payload) || isCodexWsMetadataNotice(payload)) && beginHold();
+        }
+        const p = normalized.payload;
+        if (refusalTrace.length < 8) refusalTrace.push({
+          event: traceTypes.has(type) ? type : "other",
+          keys: traceKeys(p),
+          snapshotKeys: record(p.response) ? traceKeys(p.response) : [],
+          metadataKeys: type === "response.metadata" && record(p.metadata) ? traceKeys(p.metadata) : [],
+          metadataKind: type === "response.metadata" ? "metadata-notice" : null,
+          lane: p.stream_id !== undefined,
+          empty: isEmptyCodexWsLifecycleEvent(p),
+          unsafe: responsesFrameIsReplayUnsafe(p),
+          eligible: refusalEligible, committed: responseCommitted, held: holdFrame,
+          projected: refusalStatus ?? null,
+        });
+        const err = record(p.error) ? p.error : record(p.response) && record(p.response.error) ? p.response.error : p;
+        if (err.code === "server_is_overloaded" || err.code === "overloaded_error" ||
+          (type === "error" && codexWsWrapperStatus(p) === 503)) {
+          console.warn("[ocx-capacity-prelude] " + JSON.stringify({
+            holdEnabled, maxMs: preOutputRefusalHold?.maxMs ?? null,
+            reused: session.reused, frames: refusalTrace,
+          }));
         }
         if (refusalStatus === undefined && !holdFrame) commitResponse();
         else deferredCommit = true;

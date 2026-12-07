@@ -29,7 +29,7 @@ import { transientRetryPolicyFor } from "../../providers/key-failover";
 import { formatErrorResponse } from "../../bridge";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { upstreamErrorMessageFromPayload, isRateLimitOrQuotaFailureMessage } from "../../lib/errors";
-import { isNonReplayableResponse, isTransientUpstreamStatus, SendBudgetExhaustedError } from "../../lib/upstream-retry";
+import { isNonReplayableResponse, isTransientUpstreamStatus, retainPacedRetryResponse, SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import { applyClaudeBridgePoolSession } from "../claude-bridge-pool-session";
 import {
   codexWsPreOutputRefusalHold,
@@ -57,7 +57,8 @@ import { resolveAdapter, resolveWireProtocolOverride } from "../adapter-resolve"
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
-import { slugsEquivalent } from "../../providers/slug-codec";
+import { bindCodexDaybreakWire, codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { CodexDaybreakSelectionError, daybreakEligibleAccounts } from "../../codex/daybreak-model-choice";
 import {
   callerCodexWorkspaceAccountId,
   codexProbeLeaseId,
@@ -74,7 +75,6 @@ import {
   headersForCodexAuthContext,
   applyCodexAuthContextToProvider,
   stripCodexRuntimeProviderFields,
-  createCodexAuthDispatchGuard,
   CodexPoolAccountCreditsOffError,
 } from "../../codex/auth-context";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../codex/catalog/native-models";
@@ -189,7 +189,11 @@ export function subscriptionPreOutputRefusalHold(
   }
   if (usesCodexForwardPoolAuth(authCtx, provider) || (authCtx.kind === "main"
     && isCanonicalOpenAiForwardProvider(provider) && transientRetryPolicyFor(provider))) {
-    return codexWsPreOutputRefusalHold(connectMs);
+    const policy = transientRetryPolicyFor(provider);
+    const configuredHoldMaxMs = provider.transientRetryOn5xx?.enabled === false
+      ? undefined
+      : provider.transientRetryOn5xx?.holdMaxMs;
+    return codexWsPreOutputRefusalHold(connectMs, undefined, policy?.holdMaxMs ?? configuredHoldMaxMs);
   }
   return undefined;
 }
@@ -317,8 +321,8 @@ export function normalizeCodexUnsupportedModelDetail(value: string): string {
  * refusal.
  *
  * Extracted rather than string-compared so the caller can learn WHICH model was refused. The
- * route and the wire can legitimately disagree: `applyCodexAccountGatedWireNormalization`
- * rewrites `gpt-daybreak-blue-latest` to `gpt-5.6-sol` before dispatch, so upstream names the
+ * route and the wire can legitimately disagree: Daybreak Blue selects a concrete model from
+ * the authenticated account's roster before dispatch, so upstream can name the
  * model it was actually sent. Building the expected sentence from `route.modelId` alone made
  * that comparison fail for the one model that is still account-gated, which silently disabled
  * both the alternate-account retry and the same-account ladder built for exactly that case.
@@ -574,7 +578,7 @@ export type CodexPoolAccountRetryResult =
     upstreamResponse: Response;
     selectedForwardHeaders: Headers;
   }
-  | { kind: "no-alternate" }
+  | { kind: "no-alternate"; upstreamResponse?: Response }
   | {
     kind: "transport";
     error: unknown;
@@ -603,47 +607,6 @@ export async function resolveCodexRetryModelEntitlements(
   } finally {
     selectionAdmission?.release();
   }
-}
-
-
-export const CODEX_ACCOUNT_GATED_CANONICAL_WIRE_MODELS: ReadonlyMap<string, string> = new Map([
-  // The authenticated catalog currently advertises Daybreak Blue, while successful responses
-  // identify the serving model as gpt-5.6-sol. Sending the selector itself is shard-dependent:
-  // live traffic can receive the exact unsupported-model 400 repeatedly from the same entitled
-  // account. Keep Daybreak as the admission/catalog identity, but use the stable serving id on
-  // the credential-bearing wire after entitlement selection has completed.
-  ["gpt-daybreak-blue-latest", "gpt-5.6-sol"],
-]);
-
-
-export function codexAccountGatedCanonicalWireModel(modelId: string): string | undefined {
-  const exact = CODEX_ACCOUNT_GATED_CANONICAL_WIRE_MODELS.get(modelId);
-  if (exact) return exact;
-  for (const [selector, wireModel] of CODEX_ACCOUNT_GATED_CANONICAL_WIRE_MODELS) {
-    if (slugsEquivalent(modelId, selector)) return wireModel;
-  }
-  return undefined;
-}
-
-
-export function applyCodexAccountGatedWireNormalization(parsed: OcxParsedRequest, route: RouteResult, logCtx?: RequestLogContext): void {
-  if (!isCanonicalOpenAiForwardProvider(route.provider)) return;
-  const wireModel = codexAccountGatedCanonicalWireModel(route.modelId);
-  if (!wireModel) return;
-
-  if (logCtx) {
-    logCtx.preserveResolvedModelFromRoute = true;
-    delete logCtx.resolvedModel;
-    logCtx.wireModel = wireModel;
-  }
-  parsed.modelId = wireModel;
-  if (!parsed._rawBody || typeof parsed._rawBody !== "object") return;
-  const raw = parsed._rawBody as Record<string, unknown>;
-  raw.model = wireModel;
-  // Daybreak's authenticated catalog does not advertise retention support, and the upstream
-  // rejects this optional Codex hint before model execution. Removing it preserves request
-  // semantics while avoiding an otherwise terminal pre-stream 400.
-  delete raw.prompt_cache_retention;
 }
 
 
@@ -760,7 +723,9 @@ export async function retryCodexPoolOnAlternateAccount(
       releaseCodexAuthContextProbeLease(firstAuthCtx);
       throw error;
     }
-    if (entitledCodexAccountIdsForModel(refreshed, route.modelId)?.has(firstAuthCtx.accountId)) {
+    const refreshedGrants = isCodexDaybreakAlias(route.modelId) ? daybreakEligibleAccounts(refreshed, parsed.modelId)
+      : entitledCodexAccountIdsForModel(refreshed, route.modelId);
+    if (refreshedGrants?.has(firstAuthCtx.accountId)) {
       // The authenticated roster still grants this exact model. Retry on the same account:
       // upstream shards can briefly disagree during a gated-model rollout, but a pre-stream 400
       // proves no output was committed and keeps this replay bounded.
@@ -819,6 +784,7 @@ export async function retryCodexPoolOnAlternateAccount(
           admission: options.admission,
           codexAuthPolicy: options.codexAuthPolicy,
           modelId: route.modelId,
+          ...(isCodexDaybreakAlias(route.modelId) ? { daybreakSelection: { model: parsed.modelId } } : {}),
           requestScopedMainCredential: codexRouteCredentialOwnership(callerAuthHeaders, config, {
             provider: route.provider, codexAccountMode: "pool",
           }, options).requestScopedMainCredential,
@@ -990,12 +956,18 @@ export async function retryCodexPoolOnAlternateAccount(
   }
   let request;
   try {
+    bindCodexDaybreakWire(retryAdapter, retryProvider, route.modelId, retryAuthCtx, options.admission?.source === "bearer", logCtx);
     request = await retryAdapter.buildRequest(parsed, {
       headers: retryHeaders,
       providerName: route.providerName,
       translatorBudget: options.translatorBudget,
     });
   } catch (error) {
+    if (error instanceof CodexDaybreakSelectionError) {
+      accountMovePermit?.release();
+      releaseCodexAuthContextProbeLease(retryAuthCtx);
+      return { kind: "no-alternate" };
+    }
     if (!(error instanceof CodexInstallationIdUnavailableError)) throw error;
     accountMovePermit?.release();
     releaseCodexAuthContextProbeLease(firstAuthCtx);
@@ -1051,6 +1023,7 @@ export async function retryCodexPoolOnAlternateAccount(
     sealCredentialRefusal(logCtx, firstResponse.status, moveRecovery);
   }
   let upstreamResponse = firstResponse;
+  const claimAtPhysicalDispatch = isCodexDaybreakAlias(route.modelId) && isCanonicalOpenAiForwardProvider(retryProvider);
   try {
     while (true) {
       // Only an account move can draw the final-recovery reserve and the pool-wide recovery window.
@@ -1087,16 +1060,24 @@ export async function retryCodexPoolOnAlternateAccount(
       const permit = accountMovePermit ?? (rung?.allowed ? rung.permit : undefined);
       accountMovePermit = undefined;
       try {
+        let budgetRefusal: SendBudgetExhaustedError | undefined;
         const dispatch = async (): Promise<Response | undefined> => {
           // Spend admission must see the credential the retry will use. Restore the original
           // label if admission refuses, while leaving that original response readable.
-          const previousLabel = logCtx.accountLogLabel;
           const sendingLabel = codexAuthContextLogLabel(retryAuthCtx, config);
-          logCtx.accountLogLabel = sendingLabel;
-          try {
-            if (!claimRetrySend(permit)) return undefined;
-          } finally { logCtx.accountLogLabel = previousLabel; }
-          await upstreamResponse.body?.cancel().catch(() => undefined);
+          const claim = (): boolean => {
+            const previousLabel = logCtx.accountLogLabel;
+            logCtx.accountLogLabel = sendingLabel;
+            try { return claimRetrySend(permit); }
+            finally { logCtx.accountLogLabel = previousLabel; }
+          };
+          if (claimAtPhysicalDispatch) {
+            // Return the old pacing slot while keeping its response available if the budget refuses.
+            upstreamResponse = await retainPacedRetryResponse(upstreamResponse, upstream.signal);
+          } else {
+            if (!claim()) return undefined;
+            await upstreamResponse.body?.cancel().catch(() => undefined);
+          }
           return await fetchWithHeaderTimeout(
             request.url,
             { method: request.method, headers: request.headers, body: request.body },
@@ -1109,6 +1090,13 @@ export async function retryCodexPoolOnAlternateAccount(
               modelId: route.modelId,
               onPhysicalDispatch: body => {
                 upstream.signal.throwIfAborted();
+                if (claimAtPhysicalDispatch) {
+                  if (!claim()) {
+                    budgetRefusal = new SendBudgetExhaustedError();
+                    throw budgetRefusal;
+                  }
+                  void upstreamResponse.body?.cancel().catch(() => undefined);
+                }
                 args.onPhysicalSend?.(request, body);
                 logCtx.accountLogLabel = sendingLabel;
                 if (retrySendCount === 0) {
@@ -1137,7 +1125,7 @@ export async function retryCodexPoolOnAlternateAccount(
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: retryAuthCtx }, headers),
               onCodexWsQuota: codexWsQuotaObserver(retryAuthCtx, retryProvider, route.modelId),
               beforeDispatch: isCanonicalOpenAiForwardProvider(retryProvider)
-                ? createCodexAuthDispatchGuard(retryAuthCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                ? codexRequestDispatchGuard(request, retryAuthCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
             }),
             // Credential-bearing forward send: never follow a redirect into a
             // dead-host rejection after the credential was seen (#914).
@@ -1146,17 +1134,21 @@ export async function retryCodexPoolOnAlternateAccount(
         };
         // Keep the physical producer open through the fetch; use() without its executor span
         // closes it immediately and loses the selected start before a credential rebind.
-        const response = permit?.execute ? await permit.execute(dispatch) : await dispatch();
+        const response = await (permit?.execute ? permit.execute(dispatch) : dispatch()).catch(error => {
+          if (budgetRefusal && error === budgetRefusal) return undefined;
+          throw error;
+        });
         if (!response) {
           if (retrySendCount > 0) break;
           releaseCodexAuthContextProbeLease(retryAuthCtx);
           recordUnmovedTransientOutcome();
-          return { kind: "no-alternate" };
+          return { kind: "no-alternate", upstreamResponse };
         }
         upstreamResponse = response;
       } catch (error) {
         // Only the forward send is a transport boundary. Entitlement resolver throws below are
         // deliberately outside this catch so programming errors retain their original path.
+        if (claimAtPhysicalDispatch) await upstreamResponse.body?.cancel().catch(() => undefined);
         return { kind: "transport", error, authCtx: retryAuthCtx };
       } finally {
         permit?.release();
@@ -1201,7 +1193,9 @@ export async function retryCodexPoolOnAlternateAccount(
         releaseCodexAuthContextProbeLease(retryAuthCtx);
         throw error;
       }
-      if (!entitledCodexAccountIdsForModel(refreshed, route.modelId)?.has(retryAuthCtx.accountId)) break;
+      const grants = isCodexDaybreakAlias(route.modelId) ? daybreakEligibleAccounts(refreshed, parsed.modelId)
+        : entitledCodexAccountIdsForModel(refreshed, route.modelId);
+      if (!grants?.has(retryAuthCtx.accountId)) break;
     }
   } finally {
     request.releaseBodyObservation?.();

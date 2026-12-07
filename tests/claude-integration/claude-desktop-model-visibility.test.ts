@@ -256,3 +256,40 @@ test("a visibility change during discovery refuses a stale replacement", async (
     await server.stop(true);
   }
 });
+
+test("renaming routed or custom models marks both profile and toggle Desktop gateways stale and guards preview labels (#9327)", async () => {
+  const server = startServer();
+  const get = (path: string, headers?: HeadersInit) => fetch(new URL(path, server.url), { headers }).then(r => r.json()) as Promise<Record<string, any>>;
+  const send = (method: string, path: string, body?: unknown) =>
+    fetch(new URL(path, server.url), { method, ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  try {
+    expect((await send("PUT", "/api/native-integrations/claude-desktop", { enabled: true })).status).toBe(200);
+    expect(await get("/api/claude-desktop/status")).toMatchObject({ stale: false, drift: false });
+    const created = await (await send("POST", "/api/custom-models", { provider: "mock", modelId: "keep-model", displayName: "₁Custom Keep" })).json() as { id: string };
+    expect(await get("/api/claude-desktop/status")).toMatchObject({ stale: true, drift: true, driftReason: "profile_drift" });
+    expect((await get("/api/claude-desktop")).models.find((m: { route: string }) => m.route === "mock/keep-model")?.label).toBe("₁Custom Keep");
+
+    expect((await send("PUT", `/api/custom-models/${created.id}`, { displayName: "Bad [1m]" })).status).toBe(200);
+    expect((await get("/api/claude-desktop")).models.find((m: { route: string }) => m.route === "mock/keep-model")?.label).toBe("keep-model (mock)");
+    expect((await send("DELETE", `/api/custom-models/${created.id}`)).status).toBe(200);
+
+    const initial = await get("/api/claude-desktop");
+    expect((await send("PUT", "/api/claude-desktop", { profile: initial.profile, visibility: { mode: "include", routes: ["mock/keep-model"] } })).status).toBe(200);
+    expect((await send("POST", "/api/claude-desktop/apply", { mode: "gateway" })).status).toBe(200);
+    expect((await send("PUT", "/api/providers/mock/model-display-names", { modelId: "hide-model", displayName: "Hidden Label" })).status).toBe(200);
+    expect((await get("/api/claude-desktop/status")).stale).toBe(false);
+
+    expect((await send("PUT", "/api/providers/mock/model-display-names", { modelId: "keep-model", displayName: "₁Keep 6.2" })).status).toBe(200);
+    const desktopState = await get("/api/claude-desktop");
+    expect(desktopState.listed.map((r: { label: string }) => r.label)).toEqual(["₁Keep 6.2"]);
+    expect((await get("/v1/models?ids=desktop&format=desktop-config", { "anthropic-version": "2023-06-01" })).models.map((m: { labelOverride: string }) => m.labelOverride)).toEqual(["₁Keep 6.2"]);
+    expect(await get("/api/claude-desktop/status")).toMatchObject({ stale: true, drift: true, driftReason: "profile_drift" });
+
+    expect((await send("POST", "/api/claude-desktop/apply", { mode: "gateway" })).status).toBe(200);
+    expect(await get("/api/claude-desktop/status")).toMatchObject({ stale: false, drift: false, appliedModels: [{ name: desktopState.listed[0].name, label: "₁Keep 6.2" }] });
+    expect((await send("PUT", "/api/providers/mock/model-display-names", { modelId: "keep-model", displayName: null })).status).toBe(200);
+    expect(await get("/api/claude-desktop/status")).toMatchObject({ stale: true, drift: true, driftReason: "profile_drift" });
+  } finally {
+    await server.stop(true);
+  }
+});

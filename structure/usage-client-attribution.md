@@ -3,17 +3,25 @@
 The [scoped Hub management relay](remote-link.md#hub-transport-relay) uses the same enrolled-key usage projection as `GET /v1/usage`, including post-read authorization and omission of account breakdowns and ledger-wide window metadata.
 
 `src/usage/client.ts` defines the closed client-attribution roster and recognizes bounded
-request-header signatures without retaining the header values. HTTP request contexts in
+request-header signatures without retaining the header values. An `unknown` client may also carry a
+bounded product name (`clientName`) taken from the first header token; a token the shared secret
+redactor would mask, or one with a long mixed letters-and-digits run, is credential-shaped and is
+never kept as a name. HTTP request contexts in
 `src/server/index/` and the Responses WebSocket handshake carry that observational label through
 `src/server/request-log.ts` projection and `src/usage/log.ts` normalization. Older rows without
 the field remain absent, while invalid present values become `unknown`. Combo child adoption
 cannot replace the inbound label. The label is caller-supplied evidence, not an authorization
-decision. New direct log writes without a valid client record `unknown`; reading an older row
+decision. Exact OpenViking `originator` values identify VLM, planner and VikingBot requests.
+New direct log writes without a valid client record `unknown`; reading an older row
 without the field still preserves its absence. The live log detaches mutable caller rows so a
 later caller mutation cannot replace a recorded client with raw text; frozen normalized rows with
 only data properties can retain their identity. Client values and [bounded failure details](data-planes/error-detail.md#proxy-owned-error-detail) are
 captured before error projection, and normalizing a new write also preserves any existing
 attempt-loss marker.
+Hermes exports set `extra_headers.originator` to `hermes` in the managed provider block.
+The classifier also accepts the native versioned `HermesAgent/` user agent. The dashboard shows
+the bounded `hermes` value as **Hermes Agent** in Usage and Logs.
+
 `tests/usage/usage-client-attribution.test.ts` and
 `tests/usage/request-log-normalization.test.ts` cover those boundaries.
 
@@ -22,6 +30,12 @@ recheck refuses, is cancelled or throws. Responses, translated Chat and translat
 their HTTP request logger.
 
 Request-log rows and usage.jsonl rows carry `requestBody` (#3023): `wireBytes` as received, the `encoding` (`identity`, `zstd`, `gzip` or `deflate`) and `decodedBytes`. `readBoundedJsonRequestBody` in `src/server/request-decompress.ts` records them in `src/server/request-body-facts.ts` once a body was read and decoded in full, into a holder keyed by the Request; `src/server/admitted-http-turn.ts` binds the holder of the request it hands to the handler to that turn's log context, so every admitted JSON data route records it and a route that reads no JSON body records nothing. `src/usage/request-body.ts` validates the field on every write and read; a row without it, or with a malformed one, keeps every other field, and a reader that predates the field drops it because `src/usage/log.ts` rebuilds rows from known fields. `/api/logs` and `ocx logs --json` show it as part of the row. Coverage: `tests/usage/request-body-log.test.ts`.
+
+Usage reports with an app label beyond the original roster keep the optional `apps` breakdown
+only for a reader that advertises support for each of those labels in the `ocx-apps` parameter
+of its JSON Accept header. Wire projection happens after aggregation, including on cache hits,
+so each reader receives the same scoped request and token totals. A link relay forwards only
+known advertised labels for usage reads.
 
 `src/usage/source-filter.ts` defines app and device filters. A Codex filter includes recognized
 Codex clients and legacy Codex-surface rows; it reports the latter as a separate unclassified

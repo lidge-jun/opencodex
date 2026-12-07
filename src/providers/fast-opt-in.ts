@@ -1,5 +1,5 @@
 import type { OcxProviderConfig } from "../types";
-import { getProviderRegistryEntry } from "./registry";
+import { getProviderRegistryEntry, registryEntryForProviderDestination } from "./registry";
 import type { ProviderRegistryEntry } from "./registry/types";
 
 /**
@@ -22,10 +22,27 @@ export function fastSwitchOff(
   return entry?.fastOptIn === true;
 }
 
-/** `fastSwitchOff` with the registry entry looked up by provider name. */
+type FastProviderDestination = Pick<OcxProviderConfig, "adapter" | "baseUrl" | "authMode">;
+
+/** Fast opt-ins follow renamed key presets only when the known destination still matches. */
+export function providerFastOptInEntry(providerName: string | undefined, provider: FastProviderDestination): ProviderRegistryEntry | undefined {
+  let entry = (providerName && getProviderRegistryEntry(providerName)) || registryEntryForProviderDestination(provider);
+  if (!entry && provider.adapter === "anthropic" && (provider.authMode === undefined || provider.authMode === "key")) {
+    try {
+      const url = new URL(provider.baseUrl);
+      if (url.origin === "https://api.anthropic.com" && !url.username && !url.password && !url.search && !url.hash
+        && /^\/v1(?:\/messages)?\/*$/i.test(url.pathname)) {
+        entry = getProviderRegistryEntry("anthropic-apikey");
+      }
+    } catch { /* Invalid URLs cannot inherit destination capabilities. */ }
+  }
+  return entry?.fastOptIn === true ? entry : undefined;
+}
+
+/** `fastSwitchOff` with the registry's billing opt-in for the configured destination. */
 export function providerFastSwitchOff(
   providerName: string | undefined,
-  provider: Pick<OcxProviderConfig, "fastEnabled">,
+  provider: FastProviderDestination & Pick<OcxProviderConfig, "fastEnabled">,
 ): boolean {
-  return fastSwitchOff(provider, providerName ? getProviderRegistryEntry(providerName) : undefined);
+  return fastSwitchOff(provider, providerFastOptInEntry(providerName, provider));
 }

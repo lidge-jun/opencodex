@@ -1,4 +1,5 @@
-import { clientFacingModelLabel, type ClientFacingModelLabel } from "../../lib/error-destination";
+import { assertModelNotDenied, ModelDeniedError, modelDeniedResponse, projectModelDeniedLog } from "../../lib/denied-models";
+import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLabel } from "../../lib/error-destination";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -35,7 +36,7 @@ import { applyReasoningRetention, appendRetentionNotice, type ReasoningRetention
 import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
 import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
 import { agyAcpPreflightResponse } from "./agy-acp-preflight";
-import { repairUrlCitationAnnotations, stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
+import { repairUrlCitationAnnotations, stripCanonicalOnlyChatgptTopLevelFields, stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { repairLegacyDottedToolCallNames } from "../../responses/legacy-dotted-tool-name-repair";
 import { NoEligiblePolicyCandidateError, routeCompactionModel } from "../../router";
@@ -139,7 +140,6 @@ import {
 } from "../../codex/upstream-host-health";
 import {
   ForwardAdmissionCredentialError,
-  contextPrincipalIdOf,
   hasForwardableCodexBearer,
   resolveContextPrincipal,
   validateForwardAdmissionCredential,
@@ -164,8 +164,7 @@ import {
   CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE,
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
-import { decideTier, tierValueAfterDecision } from "../../providers/fastwire";
-import { fastPolicyForModel } from "../../providers/service-tier";
+import { applyCompactFastTier } from "./compact-fast-tier";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -227,7 +226,7 @@ import { rebindPoolCreditPolicy } from "../../codex/pool-credit-policy";
 import { clientCancelledResponse } from "./core-errors";
 
 import {
-  codexAccountGatedCanonicalWireModel,
+  isCodexDaybreakAlias,
   decodeRequestErrorResponse,
   handleResponses,
   preAuthUpstreamHostCircuitKey,
@@ -244,94 +243,15 @@ import { affinityLaneFromRequest, linkRequestSessionLane, reasoningReplayConvers
 import { recallComboForLane } from "./combo-session-recall";
 import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
+import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffRoute } from "./compact-handoff-route";
 
 export { COMPACT_RESPONSE_MAX_BYTES } from "./compact-response-body";
-
-const COMPACT_HANDOFF_ROUTE_TTL_MS = 24 * 60 * 60_000;
-const COMPACT_HANDOFF_ROUTE_MAX_ENTRIES = 2_048;
-const COMPACT_HANDOFF_MODEL_MAX_LENGTH = 512;
-
-interface CompactHandoffRoute {
-  model: string;
-  lastUsedAt: number;
-}
-
-/**
- * The Codex client does not send its newly selected model on an automatic
- * previous-model compact request. Keep the last route that demonstrably compacted
- * this same thread so a quota-blocked previous model has one safe fallback target.
- */
-const compactHandoffRoutes = new Map<string, CompactHandoffRoute>();
-
-export function clearCompactHandoffRoutesForTests(): void {
-  compactHandoffRoutes.clear();
-}
-
-function pruneCompactHandoffRoutes(now: number): void {
-  for (const [key, entry] of compactHandoffRoutes) {
-    if (now - entry.lastUsedAt > COMPACT_HANDOFF_ROUTE_TTL_MS) compactHandoffRoutes.delete(key);
-  }
-  while (compactHandoffRoutes.size > COMPACT_HANDOFF_ROUTE_MAX_ENTRIES) {
-    const oldest = compactHandoffRoutes.keys().next().value;
-    if (typeof oldest !== "string") return;
-    compactHandoffRoutes.delete(oldest);
-  }
-}
-
-/**
- * The handoff map is process-global, so a caller-controlled lane header alone
- * cannot be the key: two authenticated clients sending the same lane header
- * would share one fallback route. Namespace the lane by the admitted principal.
- * A loopback or missing admission has no authenticated identity to bind this
- * cross-request state to, so it is ineligible rather than trusted.
- */
-function compactHandoffRouteKey(req: Request, admission: DataPlaneAdmission | undefined): string | null {
-  const lane = sessionLaneIdFromRequest(req.headers);
-  if (!lane || !admission || admission.kind === "loopback") return null;
-  // Fail closed rather than substituting a weaker identity. `keyId` survives a
-  // rotation and every identity-less environment admission would collapse into
-  // one bucket, which is the collision this key exists to prevent. Production
-  // admission always mints `contextPrincipalId` for configured and environment
-  // holders, so no real authenticated caller loses the route.
-  const principal = contextPrincipalIdOf(admission);
-  if (!principal) return null;
-  return `${principal}\u0000${lane}`;
-}
-
-function rememberCompactHandoffRoute(
-  req: Request,
-  admission: DataPlaneAdmission | undefined,
-  model: string,
-  now = Date.now(),
-): void {
-  const key = compactHandoffRouteKey(req, admission);
-  if (!key || model.length > COMPACT_HANDOFF_MODEL_MAX_LENGTH) return;
-  pruneCompactHandoffRoutes(now);
-  compactHandoffRoutes.delete(key);
-  compactHandoffRoutes.set(key, { model, lastUsedAt: now });
-  pruneCompactHandoffRoutes(now);
-}
-
-function forgetCompactHandoffRoute(req: Request, admission?: DataPlaneAdmission): void {
-  const key = compactHandoffRouteKey(req, admission);
-  if (key) compactHandoffRoutes.delete(key);
-}
-
-function compactHandoffRoute(
-  req: Request,
-  admission: DataPlaneAdmission | undefined,
-  previousModel: string,
-  now = Date.now(),
-): string | null {
-  const key = compactHandoffRouteKey(req, admission);
-  if (!key) return null;
-  pruneCompactHandoffRoutes(now);
-  const entry = compactHandoffRoutes.get(key);
-  if (!entry || entry.model === previousModel) return null;
-  compactHandoffRoutes.delete(key);
-  compactHandoffRoutes.set(key, { ...entry, lastUsedAt: now });
-  return entry.model;
-}
+export {
+  clearCompactHandoffRoutesForTests,
+  compactHandoffRoute,
+  forgetCompactHandoffRoute,
+  rememberCompactHandoffRoute,
+} from "./compact-handoff-route";
 
 export interface HandleResponsesCompactOptions {
   clientModelLabel?: ClientFacingModelLabel;
@@ -756,6 +676,7 @@ export async function handleResponsesCompact(
     });
   } catch (err) {
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
+    if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(clientModelLabel)));
     if (err instanceof NoEligiblePolicyCandidateError) {
       // Persist the evaluation trace (per-candidate exclusions + the
       // no-eligible reason) so a failed compact policy request stays
@@ -765,13 +686,7 @@ export async function handleResponsesCompact(
     return formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
   }
   const selectedModelId = route.modelId;
-  // Derive from the RESOLVED route model, not the caller's raw string. An account-qualified
-  // selector like `side/gpt-daybreak-blue-latest` does not match the gated map — `slugsEquivalent`
-  // reads the account namespace as a routed provider prefix — so keying on `raw.model` sent
-  // exactly the selector form back down the native compact endpoint this guard exists to avoid.
-  // `route.modelId` is the same value `applyCodexAccountGatedWireNormalization` uses in core.ts.
-  const accountGatedCompactWireModel = isCanonicalOpenAiForwardProvider(route.provider)
-    ? codexAccountGatedCanonicalWireModel(selectedModelId) : undefined;
+  const daybreakCompact = isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(selectedModelId);
   logCtx.requestedModel = compactRequestedModel;
   logCtx.model = selectedModelId;
   logCtx.routeDecision = route.routeDecision;
@@ -805,30 +720,16 @@ export async function handleResponsesCompact(
   } else {
     logCtx.resolvedModel = route.modelId;
   }
-  if (compactFastRow) {
-    // Resolved AFTER the virtual-model rewrite above, and against `route.modelId`, which is
-    // now the WIRE model: `resolveOpenAiCompactModel` maps an alias like `gpt-5.6-sol-pro`
-    // onto a different wire id, and capability overrides are keyed by exact model id, so
-    // deciding before the rewrite could set `priority` on a wire model that does not support
-    // it. `capabilityProvider` is passed for the same reason core.ts:2103 passes it.
-    const decision = decideTier(
-      fastPolicyForModel(
-        route.provider,
-        route.modelId,
-        route.providerName,
-        "responses",
-        config.providers[route.providerName],
-      ),
-      config.fastMode,
-      "priority",
-    );
-    // The WHOLE decision: native compact spreads `raw` into the forwarded body, so on a drop
-    // a caller's pre-existing service_tier must be REMOVED rather than left to ride along
-    // past the suppression.
-    const serviceTier = tierValueAfterDecision(decision, "priority");
-    if (serviceTier === undefined) delete (raw as Record<string, unknown>).service_tier;
-    else (raw as Record<string, unknown>).service_tier = serviceTier;
+  try {
+    assertModelNotDenied(config.deniedModels, clientFacingModelText(clientModelLabel), {
+      providerName: route.providerName,
+      modelId: route.modelId,
+    });
+  } catch (err) {
+    if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx));
+    throw err;
   }
+  if (compactFastRow) applyCompactFastTier(raw as Record<string, unknown>, route, config);
 
   // #1686: a bearer-presented admission secret is one of ours, so the stored main credential
   // is substituted below instead of the caller bearer being forwarded.
@@ -869,7 +770,7 @@ export async function handleResponsesCompact(
   const manualOverrideCrossesProvider = options.compactionRoutingOverride
     ? !compactionRoutingKeepsProviderIdentity(config, options.compactionRoutingOverride, route)
     : false;
-  if (supportsNativeResponsesCompactEndpoint(route.providerName, route.provider) && !accountGatedCompactWireModel && !route.combo
+  if (supportsNativeResponsesCompactEndpoint(route.providerName, route.provider) && !daybreakCompact && !route.combo
     && !manualOverrideCrossesProvider) {
     const configuredAttempts = transientRetryPolicyFor(route.provider)?.attempts;
     if (configuredAttempts !== undefined && isCanonicalOpenAiForwardProvider(route.provider)) {
@@ -1215,8 +1116,8 @@ export async function handleResponsesCompact(
           replayBody = isolateCodexPoolClientMetadata(replayBody, sendAuthCtx.chatgptAccountId) as typeof replayBody;
         }
         // A queued key selection can refresh the destination; project only for this send.
-        replayBody = isOpenAiOperatedResponsesDestination(sendProvider)
-          ? repairUrlCitationAnnotations(replayBody) : stripCanonicalOnlyInputItems(stripCanonicalOnlyTopLevelFields(replayBody));
+        const projected = isOpenAiOperatedResponsesDestination(sendProvider) ? repairUrlCitationAnnotations(replayBody) : stripCanonicalOnlyInputItems(stripCanonicalOnlyTopLevelFields(replayBody));
+        replayBody = (isCanonicalOpenAiForwardProvider(sendProvider) ? projected : stripCanonicalOnlyChatgptTopLevelFields(projected)) as typeof replayBody;
         // Only an explicit `false` lowers custom tools here; with no declaration, native compact
         // forwards every custom tool and its history exactly as before this capability existed.
         if (sendProvider.supportsResponsesCustomTools === false && !isCanonicalOpenAiForwardProvider(sendProvider)) {
@@ -1305,14 +1206,14 @@ export async function handleResponsesCompact(
       const reporter = createPhysicalSendReporter(sendBudget, spendTarget);
       const beforeSend = reporter.beforeSend;
       if (enteredWithConfiguredSend && beforeSend) reporter.beforeSend = () => beforeSend(true);
+      const retryPolicy = transientRetryPolicyFor(sendProvider);
       return fetchWithTransientRetry(doFetch, {
           abortSignal: req.signal,
           label: safeHostLabel(compactUrl), destination: errorDestinationLabel(compactUrl),
           // Key auth and opted-in canonical ChatGPT use the configured logical-request total,
           // intersected with the shared base remainder as in ordinary Responses.
-          attempts: sendBudget.remainingBaseSends(transientSendCapFor(
-            transientRetryPolicyFor(sendProvider)?.attempts, sendBudget.used,
-          )),
+          attempts: sendBudget.remainingBaseSends(transientSendCapFor(retryPolicy?.attempts, sendBudget.used)),
+          overloadBackoff: retryPolicy?.overloadBackoff,
           reserveRetrySpend: () => sendBudget.explicitSendCeiling !== undefined && sendBudget.spendEnforced === true,
           readRetryResponseBody: readCompactRetryBody,
           onSendsConsumed: reporter,
@@ -1851,7 +1752,7 @@ export async function handleResponsesCompact(
       // the completed event back into the v1 compact JSON contract below. Combo-dispatched
       // turns also go out as SSE: failover can land on a canonical child that rejects a
       // non-streaming turn, and every combo-capable provider already serves streaming traffic.
-      stream: isCanonicalOpenAiForwardProvider(route.provider) || accountGatedCompactWireModel || route.combo ? true : false,
+      stream: isCanonicalOpenAiForwardProvider(route.provider) || daybreakCompact || route.combo ? true : false,
       input: [...inputItems, { type: "compaction_trigger" }],
     };
     const internalHeaders = new Headers({ "content-type": "application/json" });

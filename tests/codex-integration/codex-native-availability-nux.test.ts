@@ -22,6 +22,7 @@ import { saveConfig } from "../../src/config";
 import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-tiers";
 import type { OcxConfig } from "../../src/types";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
+import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 
 const MODEL = "gpt-6-astra";
 const WRITER_MODEL = "gpt-5.6-sol";
@@ -29,7 +30,7 @@ const CLIENT_VERSION = "0.146.0";
 setDefaultTimeout(30_000);
 const mainCredential: CodexModelEntitlementCredentialSnapshot = {
   accountId: MAIN_CODEX_ACCOUNT_ID, accessToken: "synthetic-main-token",
-  chatgptAccountId: "synthetic-main-account", credentialIdentity: "synthetic:main",
+  chatgptAccountId: "synthetic-main-account", credentialIdentity: "main:synthetic-main-account",
 };
 const poolCredential: CodexModelEntitlementCredentialSnapshot = {
   accountId: "synthetic-pool", accessToken: "synthetic-pool-token",
@@ -52,7 +53,20 @@ async function snapshot(main: unknown[], pool: unknown[] = [], mainFails = false
   });
 }
 
-beforeEach(() => { resetCodexModelEntitlementCacheForTests(); bindStoredCodexPoolRoutingForTests(["synthetic-pool"]); });
+let mainHome: IsolatedCodexHome;
+beforeEach(() => {
+  resetCodexModelEntitlementCacheForTests();
+  bindStoredCodexPoolRoutingForTests(["synthetic-pool"]);
+  mainHome = installIsolatedCodexHome("ocx-roster-nux-");
+  writeFileSync(join(mainHome.path, "auth.json"), JSON.stringify({ tokens: { access_token: mainCredential.accessToken, account_id: mainCredential.chatgptAccountId } }));
+});
+
+test("a roster fetched with a different main bearer cannot supply a prompt for the active login", async () => {
+  writeFileSync(join(mainHome.path, "auth.json"), JSON.stringify({ tokens: { access_token: "replacement", account_id: mainCredential.chatgptAccountId } }));
+  const result = await snapshot([rosterRow(MODEL, { message: "Stale main prompt" })]);
+  expect(result.confirmedAccountIds.has(MAIN_CODEX_ACCOUNT_ID)).toBeFalse();
+  expect(result.availabilityNuxByAccount?.has(MAIN_CODEX_ACCOUNT_ID)).toBeFalse();
+});
 
 test("confirmed main roster projects only its bounded message onto a bare native row", async () => {
   const result = await snapshot([rosterRow(MODEL, { message: `  ${"M".repeat(2_100)}  `, extra: "ignored" })],
@@ -356,4 +370,4 @@ test.each(["retained", "convergence"] as const)("%s projects fresh per-account r
   }
 });
 
-afterEach(() => resetCodexModelEntitlementCacheForTests());
+afterEach(() => { resetCodexModelEntitlementCacheForTests(); mainHome.restore(); });

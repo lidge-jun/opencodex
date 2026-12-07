@@ -7,7 +7,12 @@ import {
   parseResolveArgs,
   runResolve,
 } from "../../src/cli/resolve";
-import type { LiveProxy } from "../../src/server/proxy-liveness";
+import {
+  observeProxyLiveness,
+  probeEndpointLiveness,
+  START_OWNERSHIP_LIVENESS,
+  type LiveProxy,
+} from "../../src/server/proxy-liveness";
 import type { ConfigDiagnostics } from "../../src/config";
 import { repoPath } from "../helpers/repo-root";
 
@@ -413,9 +418,139 @@ describe("runResolve", () => {
   test("the production default probes with the ownership-safe budget", () => {
     // Source oracle: the verdict feeds the shell's launch decision, so it borrows the
     // start path's START_OWNERSHIP_LIVENESS budget instead of the 750ms single probe, and
-    // the start path's own tri-state observation (#9230).
+    // the start path's own tri-state observation (#9230, #9340).
     const src = readFileSync(repoPath("src", "cli", "resolve.ts"), "utf8");
     expect(src).toContain("observeProxyLiveness(START_OWNERSHIP_LIVENESS, onUnknown)");
+    expect(src).toContain("probeEndpointLiveness(endpoint, START_OWNERSHIP_LIVENESS)");
+  });
+
+  test("liveness_unknown names the unverified endpoint and suggests manual recovery (#9340)", async () => {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100 }, source: "file", error: null } as ConfigDiagnostics),
+      findLive: async () => null,
+      readRuntime: () => null,
+      probeEndpoint: () => "unknown",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(errors[0]).toContain("127.0.0.1:10100");
+    expect(errors[0]).toContain("ocx start");
+  });
+
+  test("liveness_unknown from observeLiveness names endpoints and manual recovery without mocking findLive (#9340)", async () => {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100 }, source: "file", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "unknown", live: null }),
+      readRuntime: () => ({ port: 10100, hostname: "::1" }),
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(errors[0]).toContain("[::1]:10100");
+    expect(errors[0]).toContain("127.0.0.1:10100");
+    expect(errors[0]).toContain("endpoint-unverified");
+    expect(errors[0]).toContain("ocx start");
+  });
+
+  test("liveness_unknown with no runtime record simulates IPv4 refusal + implicit IPv6 EACCES failed bind proof while leaving non-loopback targets unchanged (#9340)", async () => {
+    const ipv4RefusedIpv6Denied = (async (input: RequestInfo | URL) => {
+      if (new URL(String(input)).hostname === "[::1]") {
+        throw Object.assign(new Error("connect EACCES ::1:10100"), { code: "EACCES", syscall: "connect" });
+      }
+      throw Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:10100"), { code: "ECONNREFUSED", syscall: "connect" });
+    }) as typeof fetch;
+
+    const failedBinds: string[] = [];
+    const defaultLines: string[] = [];
+    const defaultErrors: string[] = [];
+    const windowsBaseIo = {
+      ...START_OWNERSHIP_LIVENESS,
+      timeoutMs: 10,
+      platform: "win32" as NodeJS.Platform,
+      readPidFn: () => null,
+      readRuntimeFn: () => null,
+      configFn: () => ({}),
+      loopbackAvailabilityFn: () => "available" as const,
+      sleepFn: async () => {},
+      fetchFn: ipv4RefusedIpv6Denied,
+    };
+    const defaultCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: onUnknown => observeProxyLiveness({
+        ...windowsBaseIo,
+        bindProofFn: async address => { failedBinds.push(address); return false; },
+      }, onUnknown),
+      readRuntime: () => null,
+      probeEndpoint: endpoint => probeEndpointLiveness(endpoint, {
+        ...windowsBaseIo,
+        bindProofFn: async () => false,
+      }),
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => defaultLines.push(value) },
+      stderr: { error: value => defaultErrors.push(value) },
+    });
+    expect(defaultCode).toBe(1);
+    expect(failedBinds).toContain("::1");
+    expect(JSON.parse(defaultLines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(defaultErrors[0]).toContain("127.0.0.1:10100, [::1]:10100");
+    expect(defaultErrors[0]).toContain("endpoint-unverified");
+    expect(defaultErrors[0]).toContain("ocx start");
+
+    // When the Windows literal + wildcard bind proof succeeds on ::1 and ::, the same
+    // no-runtime-record flow proves absence instead of refusing.
+    const provenBinds: string[] = [];
+    const provenLines: string[] = [];
+    const provenCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: onUnknown => observeProxyLiveness({
+        ...windowsBaseIo,
+        bindProofFn: async address => { provenBinds.push(address); return true; },
+      }, onUnknown),
+      readRuntime: () => null,
+      probeEndpoint: endpoint => probeEndpointLiveness(endpoint, {
+        ...windowsBaseIo,
+        bindProofFn: async address => { provenBinds.push(address); return true; },
+      }),
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => provenLines.push(value) },
+    });
+    expect(provenCode).toBe(0);
+    expect(provenBinds).toEqual(["::1", "::", "::1", "::"]);
+    expect((JSON.parse(provenLines[0]!) as { liveness: { status: string } }).liveness.status).toBe("absent-proven");
+
+    const nonLoopbackErrors: string[] = [];
+    const nonLoopbackCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100, hostname: "192.168.1.5" }, source: "file", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "unknown", live: null }),
+      readRuntime: () => null,
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: () => {} },
+      stderr: { error: value => nonLoopbackErrors.push(value) },
+    });
+    expect(nonLoopbackCode).toBe(1);
+    expect(nonLoopbackErrors[0]).toContain("192.168.1.5:10100");
+    expect(nonLoopbackErrors[0]).not.toContain("[::1]:10100");
+    expect(nonLoopbackErrors[0]).not.toContain("127.0.0.1:10100");
   });
 
   test("the default output is two human lines, never JSON", async () => {

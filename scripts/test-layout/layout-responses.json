@@ -46,5 +46,6 @@
   "responses-native-compact-ocx-envelope.test.ts": "responses",
   "responses-reset-replay-chained.test.ts": "responses",
   "responses-offline-resend.test.ts": "responses",
-  "stalled-reader-memory.test.ts": "responses"
+  "stalled-reader-memory.test.ts": "responses",
+  "responses-chatgpt-model-switch.test.ts": "responses"
 }

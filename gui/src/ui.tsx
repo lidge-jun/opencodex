@@ -497,11 +497,12 @@ export function EmptyState({ icon, title, children, className, style }: { icon?:
 }
 
 /* Hover/focus tooltip — styled replacement for the native `title` attribute. */
-export function Tooltip({ content, children, side = "top", maxWidth = 280 }: {
+export function Tooltip({ content, children, side = "top", maxWidth = 280, as: Trigger = "button" }: {
   content: ReactNode;
   children: ReactNode;
   side?: "top" | "bottom" | "left" | "right";
   maxWidth?: number;
+  as?: "button" | "span";
 }) {
   const [open, setOpen] = useState(false);
   const tipId = useId();
@@ -518,8 +519,8 @@ export function Tooltip({ content, children, side = "top", maxWidth = 280 }: {
   useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
 
   return (
-    <button
-      type="button"
+    <Trigger
+      {...(Trigger === "button" ? { type: "button" } : { tabIndex: 0 })}
       className="ocx-tooltip"
       onMouseEnter={show}
       onMouseLeave={hide}
@@ -537,6 +538,6 @@ export function Tooltip({ content, children, side = "top", maxWidth = 280 }: {
           {content}
         </span>
       )}
-    </button>
+    </Trigger>
   );
 }

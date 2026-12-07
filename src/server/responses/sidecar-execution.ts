@@ -42,6 +42,8 @@ import {
 import { classifyKiroRefusal } from "../../adapters/kiro-refusal";
 import { isNonReplayableResponse, SendBudgetExhaustedError, errorDestinationLabel } from "../../lib/upstream-retry";
 import { isVerifiedModelNotInPlanResponse, markVerifiedModelNotInPlanResponse } from "../../lib/errors";
+import { collectBufferedResponsesSse } from "./buffered-sse-json";
+import { clientCancelledResponse } from "./core-errors";
 import { unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
 import { AdmissionModelDeniedError, admissionModelDeniedResponse, projectAdmissionModelDeniedLog } from "../admission-model-scope";
 import { noteKiroMonthlyRefusal, noteKiroServedSuccess } from "../../providers/kiro-usage";
@@ -83,7 +85,7 @@ function webSearchTurnTools(requested: readonly RoutedTool[], advisorTool?: Rout
 
 /** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function executeResponsesSidecars(
-  requestContext: Pick<ResponsesRequestContext, "config" | "options" | "logCtx">,
+  requestContext: Pick<ResponsesRequestContext, "req" | "config" | "options" | "logCtx">,
   requestState: Pick<
     PreparedResponsesRequest,
     | "parsed"
@@ -985,11 +987,33 @@ export async function executeResponsesSidecars(
     // in-flight web-search turns instead of skipping them during graceful shutdown.
     if (wsResponse.body) {
       const wsTurnAc = new AbortController();
-      wsTurnAc.signal.addEventListener("abort", cancelResponseCompletion, { once: true });
+      const bufferedResponses = wsResponse.ok && !parsed.stream && inboundWire === "responses";
+      if (!bufferedResponses) wsTurnAc.signal.addEventListener("abort", cancelResponseCompletion, { once: true });
       const tracked = new Response(trackStreamLifetime(wsResponse.body, wsTurnAc, releaseSearchProbeLease, options.turnAdmissionLease), {
         status: wsResponse.status,
         headers: wsResponse.headers,
       });
+      if (bufferedResponses) {
+        const signal = options.abortSignal
+          ? AbortSignal.any([options.abortSignal, requestContext.req.signal]) : requestContext.req.signal;
+        const result = await collectBufferedResponsesSse(tracked.body!, wsTurnAc, { signal });
+        if (!result.ok) {
+          cancelResponseCompletion();
+          if (result.kind === "aborted" || signal.aborted) return clientCancelledResponse();
+          return formatErrorResponse(502, "upstream_error", result.kind === "oversized"
+            ? "upstream SSE response exceeded the safe body limit"
+            : result.kind === "timeout" ? "upstream SSE response stalled before completing"
+              : "upstream SSE response ended without one valid terminal response");
+        }
+        // Same contract as the adapter's own stream:false delivery (adapter-delivery.ts): the
+        // final Response object, including a failed one, as JSON with HTTP 200.
+        const failedPayload = result.terminal.failedCompletion?.payload as { response?: unknown } | undefined;
+        const finalResponse = result.terminal.failedCompletion ? failedPayload?.response : result.terminal.response;
+        if (!finalResponse || typeof finalResponse !== "object" || Array.isArray(finalResponse)) {
+          return formatErrorResponse(502, "upstream_error", "upstream SSE response ended without one valid terminal response");
+        }
+        return Response.json(finalResponse);
+      }
       if (isVerifiedModelNotInPlanResponse(wsResponse)) markVerifiedModelNotInPlanResponse(tracked);
       return tracked;
     }

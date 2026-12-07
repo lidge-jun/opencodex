@@ -7,6 +7,8 @@ import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
 import { setCodexWsIncrementalUpload } from '../../src/server/responses/codex-ws-incremental';
 import { setCodexWsReuseAcrossTurns } from '../../src/config/codex-ws-reuse-setting';
 import { saveCodexAccountCredential } from '../../src/codex/account-store';
+import { bindCodexAccountEgressConfig, unbindCodexAccountEgressConfig } from '../../src/codex/account-egress-runtime';
+import { invalidateCodexModelEntitlementsForAccount, resetCodexModelEntitlementCacheForTests } from '../../src/codex/model-entitlements';
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from '../../src/lib/spend-reservation-ledger';
 import { createRequestSpendTracker } from '../../src/server/responses/request-spend';
 import { estimateTokens } from '../../src/lib/token-estimate';
@@ -95,6 +97,68 @@ async function warmCombo() {
   expect(Socket.all).toHaveLength(1);
   return [...initial, answer, message('next')];
 }
+
+test.each(['guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSocket retry spend follows the create frame: %s', async outcome => {
+  const normalFetch = globalThis.fetch;
+  const alias = 'gpt-daybreak-blue-latest', concrete = 'gpt-6-sol';
+  const fixture = { ...poolConfig, codexPool: { poolOnly: true } };
+  bindCodexAccountEgressConfig(fixture);
+  saveCodexAccountCredential(account, { accessToken: 'fixture-blue', refreshToken: 'fixture-refresh',
+    expiresAt: Date.now() + 300_000, chatgptAccountId: 'fixture-blue-workspace' });
+  resetCodexModelEntitlementCacheForTests();
+  setCodexWsReuseAcrossTurns(false);
+  const frames: Record<string, unknown>[] = [];
+  let rejectedAtOpen = false, unexpectedHttp = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith('/models')) {
+      return Response.json({ models: [alias, concrete].map(slug => ({ slug, supported_in_api: true,
+        visibility: 'list', available_access_programs: { cyber: ['daybreak_blue'] } })) });
+    }
+    unexpectedHttp++;
+    return new Response(null, { status: 500 });
+  }) as typeof fetch;
+  class DaybreakSocket extends Socket {
+    constructor(url: string, options?: { headers?: Record<string, string> }) {
+      super(url, options);
+      if (frames.length === 1 && outcome === 'guard-refused') {
+        invalidateCodexModelEntitlementsForAccount(account);
+        rejectedAtOpen = true;
+      }
+    }
+    override send(text: string) {
+      const frame = JSON.parse(text);
+      frames.push(frame);
+      queueMicrotask(() => frames.length === 1 ? this.emit({ type: 'error', status: 400,
+        error: { code: 'invalid_request_error', message: `The '${concrete}' model is not supported when using Codex with a ChatGPT account.` } }) : this.close());
+    }
+  }
+  globalThis.WebSocket = DaybreakSocket as unknown as typeof WebSocket;
+  try {
+    const lines: string[] = [];
+    const ledger = createSpendReservationLedger({ salt: 'fixture-blue-spend', journal: { read: () => [...lines], append: line => { lines.push(line); } },
+      policy: { ...DEFAULT_SPEND_RESERVATION_POLICY, pool: { maxTokens: 100_000 } } });
+    const log: RequestLogContext = { model: '', provider: '', spendInputEstimateTokens: 10 };
+    const tracker = createRequestSpendTracker(log, undefined, ledger);
+    const shared = capRequestExecutionBudgetSends(createRequestExecutionBudget(undefined, undefined, tracker), 2);
+    const response = await run([message('test')], shared, undefined, fixture, alias, log);
+    await response.text().catch(() => undefined); // A socket that closes after the frame may surface a broken body.
+    const sends = outcome === 'guard-refused' ? 1 : 2;
+    expect(frames.map(frame => [frame.type, frame.model, frame.access_programs])).toEqual(
+      Array.from({ length: sends }, () => ['response.create', concrete, { cyber: 'daybreak_blue' }]));
+    expect(rejectedAtOpen).toBe(outcome === 'guard-refused');
+    expect(unexpectedHttp).toBe(0);
+    expect(shared.used).toBe(sends);
+    expect(shared.physicalStarted).toBe(sends);
+    expect(lines.map(line => JSON.parse(line)).filter(record => record.kind === 'dispatch')).toHaveLength(sends);
+    tracker.settle(undefined);
+    await ledger.waitForReporterDrain();
+    expect(ledger.snapshot('pool', 'openai')).toMatchObject({ reserved: 0, unresolved: sends * 10 });
+  } finally {
+    globalThis.fetch = normalFetch;
+    resetCodexModelEntitlementCacheForTests();
+    unbindCodexAccountEgressConfig(fixture);
+  }
+});
 
 test.each([1, 2])('stored credential replay accounts for admitted cache recovery (replay slots=%s)', async replaySlots => {
   const prefix = [message('fixture prefix '.repeat(100))];

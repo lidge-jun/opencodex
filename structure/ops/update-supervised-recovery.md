@@ -30,8 +30,13 @@ manager's job only when that plan still names the service.
 
 ## The unsupervised fallback
 
-When the manager cannot prove supervision, the lanes fall back to the existing detached direct
-start so the user is not left without a proxy. That outcome is never reported as full recovery:
+Before the Windows npm/pnpm launcher starts a detached fallback for a failed or unconfirmed service
+refresh, it probes the captured host and port. A live proxy, a foreign HTTP service or an
+indeterminate answer returns `unsettled` without a detached start. After a direct start, the
+port in the runtime record must match the captured port and the captured endpoint must answer.
+
+When a detached fallback proceeds, the updater starts the proxy directly to restore connectivity.
+That outcome is never reported as full recovery:
 the updater prints an UNSUPERVISED warning that names the port and `ocx service repair`, and the
 update exits non-zero. Failed-update recovery of a managed install in `src/update/index.ts` asks
 the manager the same way before its direct fallback; that path already exits non-zero.
@@ -67,6 +72,7 @@ The worker prepares its latest stored job snapshot, directory and serialized pay
 the success-write adapter in `src/update/job.ts`; publishing `succeeded` without an authorizer
 refuses even when reached through an ordinary job-store helper.
 For a Windows npm or pnpm dashboard update, the Node launcher attaches a per-invocation marker to a checked pre-update stop refusal. The marker carries only a recognized `serviceStopReason` from its own failed `ocx stop --json` child. The worker renders fixed guidance for a matching marker and keeps raw stop and installer output out of the job record.
+The package updater requests the [Windows process snapshot allowance](windows-checked-stop.md#part-a-and-part-b) only for its own pre-replacement stop.
 The adapter carries the same synchronous gate through the atomic writer's
 `validateBeforeRename` hook, after temp preparation and before every native rename attempt,
 including Windows retries. Runtime PID termination similarly authorizes each actual signal:

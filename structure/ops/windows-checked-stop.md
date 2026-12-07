@@ -122,7 +122,10 @@ Each step that asks the machine runs under a cap that races a timer and rechecks
 on the injected clock. Scheduler installation shares one absolute cutoff between its new bind query
 and task-instance proof. It reserves all later steps and can use deadline slack for cold helpers,
 up to 10 s each. Binding reserves the 2 s task proof; the proof can use the 3 s termination window
-only if no bound target remains. Reused snapshots and other stop callers retain the normal caps.
+only if no bound target remains. During a Windows npm or pnpm package update, the first fresh
+process snapshot for a registered Scheduler task can use up to 10 s after reserving time for
+all later stop steps. It runs once. The task-end proof keeps its 2 s cap. Reused snapshots,
+ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization
 before terminating a wrapper spends time from the shared 3 s terminate-and-wait window. Part A has no

@@ -1,4 +1,5 @@
 import { aliasTemplateError } from "../providers/alias-template";
+import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import { redactSecretString } from "../lib/redact";
 import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
 import { readExistingSpendSalt, spendPoolAliasesError, validatePoolAliasOwners } from "../lib/spend-pool-alias-validation";
@@ -15,6 +16,7 @@ import { WORKFLOW_BUDGET_SHAPE_HINT, workflowBudgetConfigError } from "./schema/
 import { ROUTED_CATALOG_DEFAULTS_SHAPE_HINT, routedCatalogDefaultsConfigError } from "./schema/routed-catalog-defaults";
 import { desktopCompatibilityConfigError } from "./schema/desktop-compatibility";
 import { blockedModelRedirectsError } from "./schema/blocked-model-redirects";
+import { deniedModelsError } from "./schema/denied-models";
 import { mainAccountHardLockFallbackError } from "./schema/main-account-hard-lock-fallback";
 import { fallbackPolicyError } from "./schema/fallback-policy";
 import { subscriptionReserveConfigError } from "./schema/subscription-reserve";
@@ -31,7 +33,7 @@ import { salvageConfigCandidate } from "./salvage";
 import { projectRemovedOpenCodeFreeSnapshot } from "./removed-opencode-free-backup";
 import { sanitizeOpenCodeOverridesForLoad } from "./opencode-wire-upgrade";
 import {
-  sanitizeReasoningPinsForLoad,
+  sanitizeModelPinsForLoad,
   sanitizeAgyAcpForLoad,
   sanitizeRetryOn429ForLoad,
   sanitizeCapabilityDeclarationsForLoad,
@@ -46,9 +48,12 @@ import {
   CLAUDE_SUBAGENT_EFFORTS,
   isClaudeSubagentEffort,
   rawClaudeSubagentEffort,
+  rawClaudeCodeField,
+  malformedClaudeClassifierWarnings,
   normalizeClaudeSubagentEffort,
   malformedUpstreamHostCircuitThresholdWarning,
   malformedPlaintextV2AgentMessagesWarning,
+  malformedMultiAgentModeByModelWarning,
   malformedAgentTaskRecoveryWarning,
   malformedRuntimeRoleWarning,
   malformedOptionalRemoteBlockWarning,
@@ -70,6 +75,7 @@ import {
   sanitizeModelDisplayNamesForLoad,
 } from "./load-degrade";
 import { configSchema } from "./schema/config-schema";
+import { multiAgentModeByModelProblem } from "./multi-agent-surface";
 import {
   agentTaskRecoverySchema,
   catalogAutoRefreshSchema,
@@ -159,6 +165,7 @@ function validFileConfigDiagnostics(config: OcxConfig, rawParsed: unknown, repai
   warnings.push(...degradedCodexAccountPriorityWarnings(rawParsed, normalized));
   warnings.push(...degradedListenerWarnings(rawParsed, normalized));
   if (blockedModelRedirectsError(rawParsed)) warnings.push("blockedModelRedirects ignored: expected a map of nonempty model keys to nonempty string targets");
+  if (deniedModelsError(rawParsed)) warnings.push("deniedModels ignored: expected an array of nonempty model selectors");
   if (nativeReasoningRetentionConfigError(rawParsed)) warnings.push("nativeReasoningRetention ignored: expected only optional boolean modelSwitch and accountSwitch fields; both remain off");
   if (workflowBudgetConfigError(rawParsed)) warnings.push("workflowBudget ignored: " + WORKFLOW_BUDGET_SHAPE_HINT + "; the built-in ceilings remain");
   if (routedCatalogDefaultsConfigError(rawParsed)) warnings.push("routedCatalogDefaults ignored: " + ROUTED_CATALOG_DEFAULTS_SHAPE_HINT + "; routed catalog rows keep their derived values");
@@ -170,6 +177,7 @@ function validFileConfigDiagnostics(config: OcxConfig, rawParsed: unknown, repai
   if (rawEffort !== undefined && !isClaudeSubagentEffort(rawEffort)) {
     warnings.push(`claudeCode.subagentEffort ignored: expected one of ${CLAUDE_SUBAGENT_EFFORTS.join(", ")}`);
   }
+  warnings.push(...malformedClaudeClassifierWarnings(rawParsed));
   warnings.push(...malformedNativeSubagentFields(rawParsed).map(malformedNativeSubagentFieldWarning));
   const pickerWarning = malformedCodexAccountPickerWarning(rawParsed);
   if (pickerWarning) warnings.push(pickerWarning);
@@ -202,6 +210,8 @@ function validFileConfigDiagnostics(config: OcxConfig, rawParsed: unknown, repai
   }
   const plaintextWarning = malformedPlaintextV2AgentMessagesWarning(rawParsed);
   if (plaintextWarning) warnings.push(plaintextWarning);
+  const modelModeWarning = malformedMultiAgentModeByModelWarning(rawParsed);
+  if (modelModeWarning) warnings.push(modelModeWarning);
   if (syncDisabledReason) {
     warnings.push(`syncCodexSubagentDefaults ignored: ${syncDisabledReason}`);
   }
@@ -267,6 +277,22 @@ function claudeSubagentEffortError(value: unknown): string | null {
   return `schema_invalid: claudeCode.subagentEffort: must be one of ${CLAUDE_SUBAGENT_EFFORTS.join(", ")}`;
 }
 
+function claudeClassifierConfigError(value: unknown): string | null {
+  const stage1 = rawClaudeCodeField(value, "classifierStage1");
+  if (stage1 !== undefined && (typeof stage1 !== "string" || stage1.trim().length === 0)) {
+    return "schema_invalid: claudeCode.classifierStage1: must be a nonblank provider/model route or \"native\"";
+  }
+  const effort = rawClaudeCodeField(value, "classifierEffort");
+  if (effort !== undefined && !isClaudeClassifierEffort(effort)) {
+    return `schema_invalid: claudeCode.classifierEffort: must be one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`;
+  }
+  const stage1Effort = rawClaudeCodeField(value, "classifierStage1Effort");
+  if (stage1Effort !== undefined && !isClaudeClassifierEffort(stage1Effort)) {
+    return `schema_invalid: claudeCode.classifierStage1Effort: must be one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`;
+  }
+  return null;
+}
+
 function appOwnedMemoryBudgetError(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const budget = (value as Record<string, unknown>).appOwnedMemoryBudgetMb;
@@ -312,6 +338,11 @@ function plaintextV2AgentMessagesError(value: unknown): string | null {
   return malformedPlaintextV2AgentMessagesWarning(value)
     ? "schema_invalid: plaintextV2AgentMessages: must be a boolean or omitted"
     : null;
+}
+
+function multiAgentModeByModelError(value: unknown): string | null {
+  const problem = multiAgentModeByModelProblem(rawConfigRecord(value)?.multiAgentModeByModel);
+  return problem ? `schema_invalid: multiAgentModeByModel: ${problem}` : null;
 }
 
 function agentTaskRecoveryError(value: unknown): string | null {
@@ -808,6 +839,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
   const anthropicError = anthropicOAuthInstanceConfigError(value) ?? anthropicAccountPoolConfigError(value) ?? anthropicSidecarConfigError(value);
   if (anthropicError) return { ok: false, error: anthropicError };
   const boundaryError = blockedModelRedirectsError(value)
+    ?? deniedModelsError(value)
     // OCX-11: the read schema degrades a malformed fallback leaf to absent, which would silently
     // drop a refusal on the next whole-config save; the write boundary rejects it instead.
     ?? fallbackPolicyError(value)
@@ -820,11 +852,13 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? blankHostnameError(value)
     ?? (rawSubagentModelForce(value) !== undefined && !isSubagentModelEntry(rawSubagentModelForce(value)) ? "schema_invalid: claudeCode.subagentModelForce: expected a safe roster-style model id" : null)
     ?? claudeSubagentEffortError(value)
+    ?? claudeClassifierConfigError(value)
     ?? appOwnedMemoryBudgetError(value)
     ?? upstreamHostCircuitThresholdError(value)
     ?? upstreamRequestCompressionError(value)
     ?? upstreamHistorySlimConfigError(value)
     ?? plaintextV2AgentMessagesError(value)
+    ?? multiAgentModeByModelError(value)
     ?? agentTaskRecoveryError(value)
     ?? quotaResetNotifyError(value)
     ?? catalogAutoRefreshError(value)
@@ -879,7 +913,10 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
     projectRemovedOpenCodeFreeSnapshot(parsed, file);
     sanitizeOpenCodeOverridesForLoad(parsed);
-    sanitizeReasoningPinsForLoad(parsed, warn);
+    sanitizeModelPinsForLoad(parsed, message => {
+      repairs.push(message);
+      (warn ?? console.warn)(message);
+    });
     // Same degradation as loadConfig: a hand-edited invalid retryOn429 must not trip the
     // schema and send the caller a default-config fallback (the config command could then
     // persist that fallback over the user's providers/keys).
