@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OcxConfig } from "../../src/types";
 import { isPassiveRead } from "../../src/lib/passive-read";
@@ -49,6 +49,7 @@ let upstreamHits = 0;
 let externalCalls: string[] = [];
 let passiveEffects: string[] = [];
 let restoreWatchers: Array<() => void> = [];
+const pendingManagementRequests = new Map<symbol, string>();
 
 /**
  * Answer every non-loopback request locally, so no test here reaches a real provider, and record
@@ -175,10 +176,13 @@ async function linkBase(): Promise<string> {
 }
 
 function get(base: string, path: string, credential?: string, init: RequestInit = {}): Promise<Response> {
+  const label = `${init.method ?? "GET"} ${path}`;
+  const id = Symbol(label);
+  pendingManagementRequests.set(id, label);
   return fetch(`${base}${path}`, {
     ...init,
     headers: { ...(credential ? { authorization: `Bearer ${credential}` } : {}), ...(init.headers as Record<string, string> | undefined) },
-  });
+  }).finally(() => pendingManagementRequests.delete(id));
 }
 
 async function startRelayFixture(): Promise<void> {
@@ -225,10 +229,22 @@ async function startRelayFixture(): Promise<void> {
   server = startServer(0);
 }
 
-async function stopRelayFixture(): Promise<void> {
+async function stopRelayFixture(drainTimeoutMs = 4_000): Promise<void> {
   try {
     try {
-      await server?.stop(true);
+      if (server) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<"timeout">(resolve => { timer = setTimeout(() => resolve("timeout"), drainTimeoutMs); });
+        let result: "stopped" | "timeout";
+        try { result = await Promise.race([server.stop(false).then(() => "stopped" as const), expired]); }
+        finally { clearTimeout(timer); }
+        if (result === "timeout") {
+          const requests = [...pendingManagementRequests.values()].join(", ") || "unknown active management request";
+          try { await server.stop(true); }
+          catch (cause) { throw new Error(`Management fixture shutdown timed out waiting for ${requests}; forced stop failed`, { cause }); }
+          throw new Error(`Management fixture shutdown timed out waiting for ${requests}`);
+        }
+      }
     } finally {
       await upstream?.stop(true);
     }
@@ -260,6 +276,52 @@ function useRelayFixture(): void {
     try { await startup; } finally { await stopRelayFixture(); }
   }, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 }
+
+test("fixture teardown waits for a delayed management handler before removing its home", async () => {
+  home = createTempHome("ocx-link-mgmt-drain-");
+  const root = home.root;
+  let started!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let observed: { exists: boolean; configHome: string | undefined } | undefined;
+  const listener = Bun.serve({ port: 0, async fetch() {
+    started();
+    await gate;
+    observed = { exists: existsSync(root), configHome: process.env.OPENCODEX_HOME };
+    return new Response("done");
+  } });
+  server = listener;
+  const request = get(listener.url.origin, "/delayed-management").catch(() => undefined);
+  await entered;
+  let stopped = false;
+  const stopping = stopRelayFixture().then(() => { stopped = true; });
+  await Bun.sleep(50);
+  const stoppedBeforeHandler = stopped;
+  release();
+  await stopping;
+  await request;
+  expect(stoppedBeforeHandler).toBe(false);
+  expect(observed).toEqual({ exists: true, configHome: root });
+  expect(existsSync(root)).toBe(false);
+});
+
+test("fixture teardown forces a stuck listener and reports the request", async () => {
+  home = createTempHome("ocx-link-mgmt-timeout-");
+  const id = Symbol("stuck request");
+  pendingManagementRequests.set(id, "GET /stuck-management");
+  const calls: boolean[] = [];
+  server = { url: new URL("http://127.0.0.1"), stop: async force => {
+    calls.push(!!force);
+    if (!force) await new Promise<void>(() => {});
+  } };
+  try {
+    await expect(stopRelayFixture(10)).rejects.toThrow("timed out waiting for GET /stuck-management");
+    expect(calls).toEqual([false, true]);
+  } finally {
+    pendingManagementRequests.delete(id);
+  }
+});
 
 describe("Remote Link management relay on the Home", () => {
   useRelayFixture();
