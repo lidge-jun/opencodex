@@ -419,15 +419,13 @@ export function resolveBunTestArgs(
  * Write the committed CI durations for this platform as a Bun `--timings` file in `directory`.
  * With it, `--parallel` starts the slowest files first and `--shard` balances by time. Files
  * `testFiles` without a row weigh the table's median, as in `scripts/ci/run-bun-test-batches.sh`,
- * instead of starting last. Returns null when the table cannot be read or the file cannot be
- * written, so the run continues in Bun's default order.
+ * instead of starting last. Read and write failures abort the run.
  */
 export function writeDefaultTestTimings(
   directory: string,
   platform: string = process.platform,
   testFiles: Iterable<string> = new Bun.Glob("tests/**/*.test.{ts,tsx}").scanSync({ cwd: join(import.meta.dir, "..") }),
-): string | null {
-  try {
+): string {
     const recorded = parseTable(readFileSync(platform === "win32" ? WINDOWS_DURATIONS_TABLE : DURATIONS_TABLE, "utf8"));
     const sorted = [...recorded.values()].sort((left, right) => left - right);
     const median = sorted.length > 0 ? sorted[Math.floor((sorted.length - 1) / 2)]! : 1000;
@@ -436,9 +434,6 @@ export function writeDefaultTestTimings(
     const file = join(directory, "bun-test-timings.json");
     writeFileSync(file, JSON.stringify({ version: 1, files }));
     return file;
-  } catch {
-    return null;
-  }
 }
 
 // Paths relative to tests/. An entry moves with its file (scripts/test-layout/move.ts rewrites
@@ -873,7 +868,7 @@ if (import.meta.main) {
       if (process.env.CI !== "true" && !hasCliFlag(requestedTests, "--timings")) {
         timingsDirectory = mkdtempSync(join(tmpdir(), "opencodex-test-timings-"));
         const timings = writeDefaultTestTimings(timingsDirectory);
-        if (timings) laneRequests = [`--timings=${timings}`, ...requestedTests];
+        laneRequests = [`--timings=${timings}`, ...requestedTests];
       }
       const inheritedLock = process.platform === "win32" && lockPath && lock.owner
         ? { lockPath, ownerToken: lock.owner.token }

@@ -875,8 +875,8 @@ describe("bun test argv", () => {
     const listed = writeDefaultTestTimings(directory, "linux");
     const listedFiles = (JSON.parse(readFileSync(listed!, "utf8")) as { files: Record<string, number> }).files;
     expect(listedFiles["tests/ci-workflows/test-runner.test.ts"]).toBeGreaterThan(0);
-    // An unwritable destination leaves the run in Bun's default order instead of failing it.
-    expect(writeDefaultTestTimings(join(directory, "missing", "nested"))).toBeNull();
+    // An unwritable destination must fail rather than silently changing scheduling.
+    expect(() => writeDefaultTestTimings(join(directory, "missing", "nested"))).toThrow();
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
