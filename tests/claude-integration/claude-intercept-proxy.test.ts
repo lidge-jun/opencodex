@@ -3,7 +3,11 @@ import { connect, createServer, Socket } from "node:net";
 import { CLAUDE_INTERCEPT_HOSTS, isLoopbackTarget, parseConnectRequestLine, startConnectProxy, type ConnectProxyHandle } from "../../src/claude/intercept/connect-proxy";
 import { interceptedRequestPeerAddress, startClaudeInterceptListener, rewriteInterceptedRequest } from "../../src/claude/intercept/listener";
 import { createLocalInterceptCa, issueLocalInterceptLeaf } from "../../src/claude/intercept/local-ca";
-import { classifyRequestPeer } from "../../src/lib/request-peer-scope";
+import { classifyRequestPeer, currentRequestIsLocal } from "../../src/lib/request-peer-scope";
+import { requestPolicyView } from "../../src/server/auth-cors";
+import { createServeOptions, type ServeOptionsContext } from "../../src/server/index/serve-options";
+import { tryAdmitTurn } from "../../src/server/lifecycle";
+import type { OcxConfig } from "../../src/types";
 
 /**
  * End-to-end shape of the intercept pair: a client that only knows `HTTPS_PROXY` and trusts the
@@ -87,10 +91,17 @@ async function startPair(): Promise<{ proxy: ConnectProxyHandle; ca: ReturnType<
 }
 
 /** Speak HTTPS to `api.anthropic.com` through the CONNECT proxy, trusting only the local CA. */
-async function viaProxy(proxyPort: number, caPem: string, method: string, path: string, body?: string): Promise<{ status: number; headers: Headers; body: string }> {
+async function viaProxy(
+  proxyPort: number,
+  caPem: string,
+  method: string,
+  path: string,
+  body?: string,
+  extraHeaders?: Record<string, string>,
+): Promise<{ status: number; headers: Headers; body: string }> {
   const res = await fetch(`https://api.anthropic.com${path}`, {
     method,
-    headers: { "content-type": "application/json", "x-api-key": "sk-ant-test" },
+    headers: { "content-type": "application/json", "x-api-key": "sk-ant-test", ...extraHeaders },
     body,
     proxy: `http://opencodex:${AUTH_TOKEN}@127.0.0.1:${proxyPort}`,
     tls: { ca: caPem },
@@ -373,6 +384,67 @@ test("intercepted requests preserve the kernel-observed peer address across requ
   expect(directPeer).toBeUndefined();
   expect(["127.0.0.1", "::1", "::ffff:127.0.0.1"]).toContain(resolvedPeer);
   expect(classifyRequestPeer("claude-intercept", resolvedPeer).local).toBe(true);
+});
+
+test("intercepted requests classify as local inside createServeOptions unless carrying forwarding headers", async () => {
+  const observedLocal: boolean[] = [];
+  const cfg: OcxConfig = {
+    hostname: "0.0.0.0",
+    defaultProvider: "worker",
+    providers: {
+      worker: {
+        adapter: "openai-chat",
+        apiKey: "fixture",
+        models: ["m"],
+        liveModels: false,
+        baseUrl: "https://worker.test/v1",
+        fetch: (async (_input, init) => {
+          observedLocal.push(currentRequestIsLocal());
+          if ((JSON.parse(String(init?.body ?? "{}")) as { stream?: boolean }).stream) {
+            return new Response(
+              'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\n\n'
+                + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+              { headers: { "content-type": "text/event-stream" } },
+            );
+          }
+          return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
+        }) as typeof fetch,
+      },
+    },
+  };
+  const serve = createServeOptions({
+    config: cfg,
+    deps: {},
+    ingressForServer: () => "claude-intercept",
+    loopbackPolicy: () => requestPolicyView(cfg, "127.0.0.1"),
+    packageTreeIntegrity: { status: () => ({ ok: true }) },
+    runAdmittedHttpTurn: (req, _policy, work) => {
+      const lease = tryAdmitTurn(undefined, req.signal)!;
+      return work(lease).finally(() => { if (!lease.isTransferred()) lease.release(); });
+    },
+  } as unknown as ServeOptionsContext);
+  const ca = createLocalInterceptCa();
+  const leaf = issueLocalInterceptLeaf(ca, CLAUDE_INTERCEPT_HOSTS);
+  const listener = startClaudeInterceptListener({
+    leaf,
+    dispatch: (req, server) => serve.fetch(req, server as unknown as Parameters<typeof serve.fetch>[1]),
+  });
+  cleanups.push(() => listener.stop(true));
+  const proxy = await startConnectProxy(0, { interceptPort: listener.port!, authToken: AUTH_TOKEN });
+  cleanups.push(proxy.close);
+
+  const payload = JSON.stringify({ model: "worker/m", max_tokens: 8, messages: [{ role: "user", content: "hi" }] });
+  const localRes = await viaProxy(proxy.port, ca.certPem, "POST", "/v1/messages", payload, {
+    "anthropic-version": "2023-06-01",
+  });
+  const forwardedRes = await viaProxy(proxy.port, ca.certPem, "POST", "/v1/messages", payload, {
+    "anthropic-version": "2023-06-01",
+    "x-forwarded-for": "203.0.113.9",
+  });
+
+  expect(localRes.status).toBe(200);
+  expect(forwardedRes.status).toBe(200);
+  expect(observedLocal).toEqual([true, false]);
 });
 
 test("every authentication rejection includes a Basic proxy challenge before any dial", async () => {
