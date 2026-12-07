@@ -250,7 +250,7 @@ describe("degenerate completion prelude", () => {
       {
         type: "response.incomplete",
         output: [toolItem],
-        response: { id: "r1", status: "incomplete", output: [] },
+        response: { id: "r1", status: "incomplete", output: [commentaryItem], incomplete_details: { reason: "upstream_stall_timeout" } },
       },
     ), logCtx, undefined, { degeneratePrelude: true });
     expect(result.kind).toBe("accepted");

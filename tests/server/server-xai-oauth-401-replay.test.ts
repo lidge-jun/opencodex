@@ -745,7 +745,7 @@ describe("xAI OAuth Legacy privacy settings refusal", () => {
   }
 
   const inferenceRoutes = [
-    ["native Chat Completions", "/v1/chat/completions", "/v1/chat/completions", false],
+    ["Chat Completions over xAI Chat OAuth", "/v1/chat/completions", "/v1/chat/completions", false],
     ["translated Responses", "/v1/responses", "/v1/chat/completions", false],
     ["native Responses", "/v1/responses", "/v1/responses", true],
     ["translated Chat Completions", "/v1/chat/completions", "/v1/responses", true],
@@ -769,6 +769,8 @@ describe("xAI OAuth Legacy privacy settings refusal", () => {
     provider.accountAutoPause = { enabled: true, consecutiveFailures: 1 };
     provider.oauthAccountFailover = { enabled: true };
     const codeOnly = verdict === "code-only replay refusal";
+    const chatOAuthCombo = codeOnly && downstream === "/v1/chat/completions" && upstream === "/v1/chat/completions";
+    if (chatOAuthCombo) config.protocols = { ...config.protocols, rollout: { ...config.protocols?.rollout, nativeChatCombos: true } };
     if (codeOnly) {
       config.providers.fixture = { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1", proxy: "direct", apiKey: "fixture-key", models: ["fallback"] };
       config.combos = { "privacy-code": { strategy: "failover", targets: [
@@ -782,7 +784,7 @@ describe("xAI OAuth Legacy privacy settings refusal", () => {
     const codedRefusal = verdict === "coded replay refusal" || codeOnly;
     const headers = verdict === "ordinary" || codeOnly ? undefined : { "x-should-retry": "false", "Retry-After": "137" };
     const sends = refuseAt(upstream, codedRefusal ? { message: privacyError, code: "upstream_response_refused" } : privacyError,
-      undefined, undefined, headers);
+      codeOnly ? () => Response.json({ error: { message: "unexpected backup dispatch" } }, { status: 503 }) : undefined, undefined, headers);
     const server = startServer(0);
     try {
       const result = downstream === "/v1/responses" ? await post(server, model) : await originalFetch(new URL(downstream, server.url), {
@@ -800,6 +802,12 @@ describe("xAI OAuth Legacy privacy settings refusal", () => {
       expect(body).not.toContain(privateDetail);
       expect(body).not.toContain(marker);
       expect(sends).toEqual([upstream]);
+      if (chatOAuthCombo) {
+        // The OAuth child stays on the bridge even with native Chat combos enabled.
+        const attempts = readUsageEntries().at(-1)?.protocolTrace?.attempts;
+        expect(attempts).toHaveLength(1);
+        expect(attempts![0]!.mode).not.toBe("native");
+      }
       expect(getAccountSet("xai")).toEqual(accountBefore);
       if (!codedRefusal) expect(readUsageEntries().at(-1)?.failureCause).toBe("policy-refusal");
     } finally {

@@ -123,7 +123,14 @@ test.each([
   expect(response.status).toBe(stream ? 200 : status);
   expect(response.headers.get("x-should-retry")).toBe("false");
   expect(response.headers.get("retry-after")).toBeNull();
-  if (status === 413) expect(text).toContain("context_length_exceeded");
+  if (stream) {
+    const events = text.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
+    expect(events.filter(event => event.type === "response.failed")).toMatchObject([
+      { response: { status: "failed", error: { code: "context_length_exceeded" } } },
+    ]);
+  } else if (status === 413) {
+    expect(JSON.parse(text).error.code).toBe("context_length_exceeded");
+  }
 });
 
 test("quota-only failover never treats a preexisting transient cooldown as exhausted quota", async () => {

@@ -197,7 +197,7 @@ Only a failure that provably sent nothing (the tunnel gate, the credential-free 
 refused connection) keeps `home_unreachable`; inside the hold window the relay may also send a
 refused request again itself, but only while its streamed body was never read.
 `devices.<id>.localFallback` is a permission GOAT reads (goat-si/goat ADR-0021 §1.6, "local fallback
-opt-in per device"); OpenCodex never acts on it and keeps answering `home_unreachable`.
+opt-in per device"); OpenCodex leaves that choice to GOAT and reports the dispatch outcome described above.
 
 ## State and surfaces
 

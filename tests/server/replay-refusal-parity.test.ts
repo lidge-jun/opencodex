@@ -50,6 +50,14 @@ import { clearGenericFailoverHealth, eligibleFailoverAccounts, genericFailoverRe
  */
 const UPSTREAM_HOST = "replay-refusal-parity.example.test";
 const originalFetch = globalThis.fetch;
+const terminalEventTypes = new Set(["error", "response.completed", "response.done", "response.failed", "response.incomplete", "response.cancelled", "response.canceled"]);
+
+function onlyTerminal(body: string, expectedType: string) {
+  const events = body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
+  const terminals = events.filter(event => terminalEventTypes.has(event.type));
+  expect(terminals.map(event => event.type)).toEqual([expectedType]);
+  return terminals[0];
+}
 let testDir = "";
 let previousHome: string | undefined;
 let isolatedCodexHome: IsolatedCodexHome | null = null;
@@ -1154,11 +1162,10 @@ test("round 5: direct native Responses SSE projects a coded replacement refusal"
     }), config, { model: "", provider: "" });
     const body = await response.text();
     expect({ sends, status: response.status }).toEqual({ sends: 2, status: 200 });
-    const frames = body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
-    expect(frames.filter(frame => frame.type === "response.failed")).toMatchObject([{
+    expect(onlyTerminal(body, "response.failed")).toMatchObject({
       response: { status: "failed", output: [], retryable: false,
         error: { code: error.code, message: CLIENT_ERROR_CONTRACTS.replay_refused } },
-    }]);
+    });
     expect(body).not.toContain(error.message);
   } finally { release(); }
 });
@@ -1405,11 +1412,10 @@ data: ${JSON.stringify(terminal)}
     }), config, { model: "", provider: "" });
     const body = await response.text();
     expect({ firstSends, secondSends, status: response.status }).toEqual({ firstSends: 1, secondSends: 0, status: 200 });
-    const frames = body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
-    expect(frames.filter(frame => frame.type === "response.failed")).toMatchObject([{
+    expect(onlyTerminal(body, "response.failed")).toMatchObject({
       response: { status: "failed", output: [], retryable: false,
         error: { code: error.code, message: "Upstream reported a non-replayable failed completion." } },
-    }]);
+    });
     expect(body).not.toContain(error.message);
   } finally { release(); }
 });
@@ -1477,17 +1483,16 @@ test.each([
     }), config, { model: "", provider: "" });
     const body = await response.text();
     expect({ sends, status: response.status }).toEqual({ sends: 1, status: 200 });
-    const frames = body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
-    const terminals = frames.filter(frame => frame.type === event);
+    const observed = onlyTerminal(body, event);
     if (scenario === "success" || scenario === "empty-error") {
-      expect(terminals).toEqual([terminal]);
+      expect(observed).toEqual(terminal);
     } else {
       const error = scenario === "refusal" || scenario.endsWith("-code")
         ? { code: refusalCode, message: CLIENT_ERROR_CONTRACTS.replay_refused }
         : { ...(["veto", "flat-incomplete-veto"].includes(scenario) && { code }), message: "Upstream reported a non-replayable failed completion." };
-      expect(terminals).toMatchObject([{
+      expect(observed).toMatchObject({
         response: { status: terminal.response.status, retryable: false, error, last_error: error },
-      }]);
+      });
       expect(body).not.toContain(diagnostic);
     }
   } finally { release(); }
@@ -1518,8 +1523,7 @@ test.each([{ code: "upstream_response_refused" }, { retryable: false }])(
       const body = await response.text();
       expect(sends).toEqual([COMBO_FIRST_HOST]);
       expect(response.status).toBe(200);
-      const frames = body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
-      expect(frames.find(frame => frame.type === "response.failed")?.response).toMatchObject({
+      expect(onlyTerminal(body, "response.failed").response).toMatchObject({
         retryable: false,
         ...("code" in cause ? { error: { code: cause.code, message: CLIENT_ERROR_CONTRACTS.replay_refused } } : {}),
       });
@@ -1584,8 +1588,7 @@ test.each([...projectionCases, ...projectionControls])(
       }), config, { model: "", provider: "" });
       const body = await response.text();
       const projected = stream
-        ? body.split("\n").filter(line => line.startsWith("data: {"))
-          .map(line => JSON.parse(line.slice(6))).find(frame => frame.type === type)?.response
+        ? onlyTerminal(body, type).response
         : JSON.parse(body);
       expect(sends).toBe(1);
       if (!veto) {
@@ -1675,12 +1678,7 @@ test.each(sparseReplayCases)("sparse native replay verdict %j", async ({ kind, m
     expect(body).not.toContain(diagnostic);
     let snapshot;
     if (stream) {
-      const frames = body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
-      expect(frames.map(frame => frame.type)).not.toContain("error");
-      const terminals = frames.filter(frame => ["response.failed", "response.incomplete"].includes(frame.type));
-      expect(terminals).toHaveLength(1);
-      expect(terminals[0].type).toBe(bare ? "response.failed" : "response.incomplete");
-      snapshot = terminals[0].response;
+      snapshot = onlyTerminal(body, bare ? "response.failed" : "response.incomplete").response;
     } else {
       snapshot = JSON.parse(body);
       expect(response.headers.get("x-should-retry")).toBe("false");

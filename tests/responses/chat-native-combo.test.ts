@@ -359,6 +359,23 @@ describe("native Chat candidates in a combo", () => {
     });
   });
 
+  test("a code-only replay refusal from a native Chat child stops before the backup", async () => {
+    const first = upstream(() => Response.json({ error: { code: "upstream_response_refused" } }, { status: 403 }));
+    const backup = upstream(() => responsesStream("backup"));
+    const config = comboConfig(
+      { a: provider("openai-chat", first.baseUrl), b: provider("openai-responses", backup.baseUrl) },
+      [{ provider: "a", model: "m1" }, { provider: "b", model: "m2" }],
+      NATIVE_ON,
+    );
+    const { response, text, rows } = await send(config, { stream: false });
+    expect(first.bodies).toHaveLength(1);
+    expect(backup.bodies).toHaveLength(0);
+    expect(rows[0]?.protocolTrace?.attempts).toMatchObject([{ mode: "native", requestPath: ["chat", "chat"] }]);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect(JSON.parse(text).error.code).toBe("upstream_response_refused");
+  });
+
   test("native combo plaintext reasoning replay follows admission without changing parent callbacks", async () => {
     const a = upstream((_body, hit) => Response.json({
       id: `chatcmpl-replay-${hit}`,

@@ -42,6 +42,11 @@ influyendo en las pausas temporales de las cuentas.
 Responses traducido también comprueba si las respuestas de reemplazo incluyen un código de
 rechazo antes de rotar credenciales.
 
+Si no se puede determinar a partir del cuerpo del error que sea seguro volver a enviar la solicitud,
+OpenCodex detiene los reintentos automáticos salvo que exista una garantía independiente de reenvío.
+Esto también se aplica al cambio de cuenta de Compact tras un HTTP 402. Responses, Compact, Chat Completions
+y Messages enrutado devuelven `x-should-retry: false` y omiten `Retry-After`. La contabilidad de cuota y de pausas conserva las cabeceras originales.
+
 Si una solicitud de Messages sin streaming recibe un rechazo de reenvío reconocido al
 procesar un flujo de Responses o eventos directos del proveedor, devuelve el mismo código, mensaje fijo,
 estado y directiva de reintento en el error de Messages, sin `Retry-After`.

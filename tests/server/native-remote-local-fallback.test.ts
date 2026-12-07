@@ -381,5 +381,8 @@ nativeProof("replaySafe reset policy cannot retry our POST header deadline", asy
   console.info("[native-proof] " + JSON.stringify({ case: "replay-safe-deadline", homeBodies: home.calls.length, status: response.status }));
 }, 20_000);
 
-// Run only through the checkout-root wrapper in an allowlisted outer environment with
-// --no-env-file --no-install and OCX_NATIVE_PROOF_CREDENTIAL_FREE=1 / OCX_NATIVE_PROOF_ROOT.
+// From a credential-free shell at the checkout root, point the wrapper's outer temp directory
+// at the proof root before Node's tmpdir() selects the parent of its isolated sandbox. POSIX:
+// proof_root=$(mktemp -d)
+// TMPDIR="$proof_root" TEMP="$proof_root" TMP="$proof_root" OCX_NATIVE_PROOF_ROOT="$proof_root" \
+//   OCX_NATIVE_PROOF_CREDENTIAL_FREE=1 bun --no-env-file --no-install scripts/test.ts tests/server/native-remote-local-fallback.test.ts
