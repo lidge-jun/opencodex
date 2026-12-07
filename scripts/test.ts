@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism, homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { basename, join } from "node:path";
 import { SUPERVISOR_MARKER_ENVS } from "../src/lib/supervisor-markers";
 import { DURATIONS_TABLE, parseTable, WINDOWS_DURATIONS_TABLE } from "./ci/test-durations";
@@ -150,13 +150,12 @@ function hasCliFlag(requested: string[], name: string): boolean {
 }
 
 /**
- * Half of the logical CPUs, between 4 and 12 workers. Four-core CI runners and small machines
- * keep the four workers that made the suite finishable; larger machines use their extra cores
- * while leaving room for the PowerShell, server and Bun children that tests start. Bun's own
- * default, every logical CPU, made deadline-sensitive tests fail under load.
+ * Locally use half the logical CPUs, bounded to 12 and to one worker per 4 GiB of memory.
+ * CI keeps the historical four-worker default.
  */
-export function defaultTestParallelism(logicalCpus: number = availableParallelism()): number {
-  return Math.min(12, Math.max(4, Math.floor(logicalCpus / 2)));
+export function defaultTestParallelism(logicalCpus: number = availableParallelism(), memoryBytes: number = totalmem(), ci: boolean = Boolean(process.env.CI)): number {
+  if (ci) return 4;
+  return Math.max(1, Math.min(12, Math.max(4, Math.floor(logicalCpus / 2)), Math.floor(memoryBytes / (4 * 1024 ** 3))));
 }
 const DEFAULT_TEST_PARALLELISM = defaultTestParallelism();
 // Bun's own per-test default is 5 s. Every CI lane passes 60 s, so a local run under load
@@ -408,7 +407,7 @@ export function resolveBunTestArgs(
   if (!hasCliFlag(effectiveRequested, "--parallel")) {
     args.push(`--parallel=${DEFAULT_TEST_PARALLELISM}`);
   }
-  if (!hasCliFlag(effectiveRequested, "--timeout")) {
+  if (!process.env.CI && !hasCliFlag(effectiveRequested, "--timeout")) {
     args.push(`--timeout=${DEFAULT_TEST_TIMEOUT_MS}`);
   }
   args.push(...effectiveRequested);
@@ -871,7 +870,7 @@ if (import.meta.main) {
     try {
       // A caller's own --timings wins; otherwise the committed CI durations order the run.
       let laneRequests = requestedTests;
-      if (!hasCliFlag(requestedTests, "--timings")) {
+      if (!process.env.CI && !hasCliFlag(requestedTests, "--timings")) {
         timingsDirectory = mkdtempSync(join(tmpdir(), "opencodex-test-timings-"));
         const timings = writeDefaultTestTimings(timingsDirectory);
         if (timings) laneRequests = [`--timings=${timings}`, ...requestedTests];

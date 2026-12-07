@@ -750,9 +750,12 @@ describe("Windows test TEMP recovery", () => {
  */
 const DEFAULT_PARALLEL = `--parallel=${defaultTestParallelism()}`;
 describe("bun test argv", () => {
-  test("default parallelism is half the logical CPUs, between four and twelve workers", () => {
-    expect([1, 2, 4, 8, 9, 10, 16, 24, 32, 128].map(cpus => defaultTestParallelism(cpus)))
+  test("local parallelism is bounded by CPU and memory while CI keeps four workers", () => {
+    expect([1, 2, 4, 8, 9, 10, 16, 24, 32, 128].map(cpus => defaultTestParallelism(cpus, 128 * 1024 ** 3, false)))
       .toEqual([4, 4, 4, 4, 4, 5, 8, 12, 12, 12]);
+    expect(defaultTestParallelism(4, 15 * 1024 ** 3, false)).toBe(3);
+    expect(defaultTestParallelism(32, 2 * 1024 ** 3, false)).toBe(1);
+    expect(defaultTestParallelism(32, 2 * 1024 ** 3, true)).toBe(4);
   });
 
   test("a filter-less run gets isolate, bounded parallelism and the suite path", () => {
