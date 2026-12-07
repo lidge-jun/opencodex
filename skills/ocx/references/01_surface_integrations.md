@@ -12,7 +12,7 @@ Declared capabilities: 45.
 
 ### `ocx claude config`
 
-Usage: `ocx claude config status [--json]; ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]`
+Usage: `ocx claude config status [--json]; ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]`
 
 Read or update Claude Code settings, including independent CLI first-party routing.
 
@@ -36,6 +36,11 @@ State-changing: yes. JSON mode: `payload`.
 | `--native-passthrough` | string | on or off; off routes bare Claude models through opencodex instead of Claude Code's own login. |
 | `--small-fast-model` | string | Model ID; - clears. |
 | `--model-map` | string | Comma-separated from=to mappings; - clears. |
+| `--classifier-model` | string | Auto Mode classifier route (provider/model); - clears. |
+| `--classifier-fallbacks` | string | Comma-separated fallback classifier routes; - clears. |
+| `--classifier-stage1` | string | Stage-1 fast-screen route (provider/model or native); - clears. |
+| `--classifier-effort` | string | Stage-2/default classifier effort (none..max); - clears. |
+| `--classifier-stage1-effort` | string | Stage-1 classifier effort (none..max); - clears. |
 | `--blocked-skills` | string | Comma-separated names; - clears. |
 | `--web-model` | string | Model ID; - clears. |
 | `--web-backend` | string | openai, anthropic, xai, gemini, exa or -. |
@@ -522,7 +527,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx claude config set`
 
-Usage: `ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]`
+Usage: `ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]`
 
 Change Claude Code settings through the runtime owner.
 
@@ -546,6 +551,11 @@ State-changing: yes. JSON mode: `payload`.
 | `--native-passthrough` | string | on or off; off routes bare Claude models through opencodex instead of Claude Code's own login. |
 | `--small-fast-model` | string | Model ID; - clears. |
 | `--model-map` | string | Comma-separated from=to mappings; - clears. |
+| `--classifier-model` | string | Auto Mode classifier route (provider/model); - clears. |
+| `--classifier-fallbacks` | string | Comma-separated fallback classifier routes; - clears. |
+| `--classifier-stage1` | string | Stage-1 fast-screen route (provider/model or native); - clears. |
+| `--classifier-effort` | string | Stage-2/default classifier effort (none..max); - clears. |
+| `--classifier-stage1-effort` | string | Stage-1 classifier effort (none..max); - clears. |
 | `--blocked-skills` | string | Comma-separated names; - clears. |
 | `--web-model` | string | Model ID; - clears. |
 | `--web-backend` | string | openai, anthropic, xai, gemini, exa or -. |

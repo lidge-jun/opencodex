@@ -15,6 +15,7 @@ import {
 } from "./runtime-api";
 import { clientIntegrationPath, validateAsideProfile } from "./integration-input";
 import { asideProfileRecoveryLines } from "./aside-profile-recovery";
+import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import type { IntegrationClientId } from "../integrations/registry";
 import type { RouteToDeps } from "./route-to";
 
@@ -24,6 +25,9 @@ const CLAUDE_USAGE = `Usage:
       [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>]
       [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>]
       [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,from=to|->]
+      [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->]
+      [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->]
+      [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->]
       [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->]
       [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]
   ocx claude config set --first-party <on|off> [--json]`;
@@ -84,6 +88,11 @@ export async function handleClaudeConfigCommand(argv: string[], deps: RuntimeApi
     const nativePassthrough = takeBooleanOption(args, "--native-passthrough");
     const smallFastModel = takeOption(args, "--small-fast-model");
     const modelMap = takeOption(args, "--model-map");
+    const classifierModel = takeOption(args, "--classifier-model");
+    const classifierFallbacks = takeOption(args, "--classifier-fallbacks");
+    const classifierStage1 = takeOption(args, "--classifier-stage1");
+    const classifierEffort = takeOption(args, "--classifier-effort");
+    const classifierStage1Effort = takeOption(args, "--classifier-stage1-effort");
     const blockedSkills = takeOption(args, "--blocked-skills");
     const webModel = takeOption(args, "--web-model");
     const webBackend = takeOption(args, "--web-backend");
@@ -112,6 +121,29 @@ export async function handleClaudeConfigCommand(argv: string[], deps: RuntimeApi
     if (nativePassthrough !== undefined) body.nativePassthrough = nativePassthrough;
     if (smallFastModel !== undefined) body.smallFastModel = smallFastModel === "-" ? "" : smallFastModel;
     if (modelMap !== undefined) body.modelMap = parseMap(modelMap);
+    if (classifierModel !== undefined) body.classifierModel = classifierModel === "-" ? "" : classifierModel;
+    if (classifierFallbacks !== undefined) body.classifierFallbacks = classifierFallbacks === "-" ? null : csv(classifierFallbacks);
+    if (classifierStage1 !== undefined) body.classifierStage1 = classifierStage1 === "-" ? null : classifierStage1;
+    if (classifierEffort !== undefined) {
+      if (classifierEffort === "-") body.classifierEffort = null;
+      else {
+        const value = classifierEffort.trim().toLowerCase();
+        if (!isClaudeClassifierEffort(value)) {
+          throw new CliUsageError(`--classifier-effort must be one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")} or -`, CLAUDE_USAGE);
+        }
+        body.classifierEffort = value;
+      }
+    }
+    if (classifierStage1Effort !== undefined) {
+      if (classifierStage1Effort === "-") body.classifierStage1Effort = null;
+      else {
+        const value = classifierStage1Effort.trim().toLowerCase();
+        if (!isClaudeClassifierEffort(value)) {
+          throw new CliUsageError(`--classifier-stage1-effort must be one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")} or -`, CLAUDE_USAGE);
+        }
+        body.classifierStage1Effort = value;
+      }
+    }
     if (blockedSkills !== undefined) body.blockedSkills = blockedSkills === "-" ? null : csv(blockedSkills);
     const sidecar = (model: string | undefined, backend: string | undefined): Record<string, unknown> | undefined => {
       if (model === undefined && backend === undefined) return undefined;

@@ -77,6 +77,7 @@ export type {
 export type {
   OcxApiSurfacesConfig,
   OcxProtocolsConfig,
+  OcxClaudeClassifierEffort,
   OcxClaudeCodeConfig,
   OcxClaudeRemoteHostConfig,
   OcxClaudeDesktopFamily,

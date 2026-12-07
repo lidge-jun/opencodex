@@ -34,6 +34,11 @@ import { MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits"
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, registryModelServiceTierCapabilityApplies } from "../providers/registry";
 import { providerFastSwitchOff } from "../providers/fast-opt-in";
 import { isCodexReasoningEffort } from "../reasoning-effort";
+import {
+  CLAUDE_CLASSIFIER_EFFORTS,
+  isClaudeClassifierEffort,
+  normalizeClassifierStage1Target,
+} from "../claude/classifier-routing";
 import { refreshConfigDerivedRegistries } from "./derived-registries";
 import { type OcxClaudeCodeConfig, type OcxConfig } from "../types";
 import {
@@ -802,6 +807,17 @@ export function normalizePersistedClaudeCode(claudeCode: unknown): OcxConfig["cl
     if (kept.length > 0) normalized.classifierFallbacks = kept;
     else delete normalized.classifierFallbacks;
   }
+  if (Object.hasOwn(normalized, "classifierStage1")) {
+    const stage1 = normalizeClassifierStage1Target(normalized.classifierStage1);
+    if (stage1) normalized.classifierStage1 = stage1;
+    else delete normalized.classifierStage1;
+  }
+  if (Object.hasOwn(normalized, "classifierEffort") && !isClaudeClassifierEffort(normalized.classifierEffort)) {
+    delete normalized.classifierEffort;
+  }
+  if (Object.hasOwn(normalized, "classifierStage1Effort") && !isClaudeClassifierEffort(normalized.classifierStage1Effort)) {
+    delete normalized.classifierStage1Effort;
+  }
   const desktopProfile = normalized.desktopProfile;
   if (desktopProfile && typeof desktopProfile === "object" && !Array.isArray(desktopProfile)) {
     const profile = { ...desktopProfile } as Record<string, unknown>;
@@ -818,6 +834,30 @@ export function normalizeClaudeSubagentEffort(config: OcxConfig, _rawParsed: unk
   // The specialized subagentEffort WARNING is a separate concern and stays exactly as it is.
   if (!config.claudeCode) return config;
   return { ...config, claudeCode: normalizePersistedClaudeCode(config.claudeCode) };
+}
+
+export function rawClaudeCodeField(rawParsed: unknown, field: string): unknown {
+  const raw = rawConfigRecord(rawParsed);
+  const claudeCode = raw?.claudeCode;
+  if (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode)) return undefined;
+  return (claudeCode as Record<string, unknown>)[field];
+}
+
+export function malformedClaudeClassifierWarnings(rawParsed: unknown): string[] {
+  const warnings: string[] = [];
+  const rawStage1 = rawClaudeCodeField(rawParsed, "classifierStage1");
+  if (rawStage1 !== undefined && typeof rawStage1 !== "string") {
+    warnings.push("claudeCode.classifierStage1 ignored: expected a provider/model string or \"native\"");
+  }
+  const rawEffort = rawClaudeCodeField(rawParsed, "classifierEffort");
+  if (rawEffort !== undefined && !isClaudeClassifierEffort(rawEffort)) {
+    warnings.push(`claudeCode.classifierEffort ignored: expected one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`);
+  }
+  const rawStage1Effort = rawClaudeCodeField(rawParsed, "classifierStage1Effort");
+  if (rawStage1Effort !== undefined && !isClaudeClassifierEffort(rawStage1Effort)) {
+    warnings.push(`claudeCode.classifierStage1Effort ignored: expected one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`);
+  }
+  return warnings;
 }
 
 export function warnDegradedClaudeSubagentEffort(rawParsed: unknown): void {

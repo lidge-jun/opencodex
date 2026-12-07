@@ -57,6 +57,8 @@ export interface OcxProtocolsConfig {
   };
 }
 
+export type OcxClaudeClassifierEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 /**
  * Claude Code inbound settings (devlog/260711_claude_inbound). Consumed by the
  * /v1/messages surface, the `ocx claude` launcher, and the GUI Claude page. Tool-loading
@@ -111,8 +113,8 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
   modelMap?: Record<string, string>;
   /**
    * Explicit classifier model for Claude Code Auto Mode safety checks (e.g. "RelayA/claude-opus-5").
-   * When unset, bare classifier requests check modelMap, then same-provider affinity from
-   * `claudeCode.model`, then compatible Anthropic-adapter providers, and finally fallbacks.
+   * Applies to Stage 2 / general classifier turns and serves as fallback for Stage 1 when
+   * `classifierStage1` is unset.
    */
   classifierModel?: string;
   /**
@@ -120,6 +122,22 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * classifier route is not available.
    */
   classifierFallbacks?: string[];
+  /**
+   * Optional Stage-1 (fast screen) target for Claude Code Auto Mode 2-stage classifier requests:
+   * a qualified `provider/model` route, or `"native"` to pass Stage 1 through natively to Anthropic.
+   * When unset, Stage 1 falls back to `classifierModel` / `classifierFallbacks`.
+   */
+  classifierStage1?: string;
+  /**
+   * Optional reasoning/thinking effort override for Stage-2 / general Auto Mode classifier turns.
+   * `"none"` disables thinking; other levels set `output_config.effort`.
+   */
+  classifierEffort?: OcxClaudeClassifierEffort;
+  /**
+   * Optional reasoning/thinking effort override for Stage-1 (fast screen) Auto Mode classifier turns.
+   * When unset, Stage 1 keeps the inbound request's own thinking settings.
+   */
+  classifierStage1Effort?: OcxClaudeClassifierEffort;
   /**
   * Inject ANTHROPIC_BASE_URL etc. into the macOS user domain via `launchctl setenv`
   * so plain `claude` commands route through the proxy without `ocx claude`. Reverted
