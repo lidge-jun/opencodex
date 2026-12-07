@@ -1,7 +1,8 @@
-import type { Server } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 import { cliCatalogKind, rewriteCliCatalogResponse, type CliCatalogKind } from "./cli-catalog";
 import type { PemKeyPair } from "./local-ca";
 import type { PickerModelEntry } from "./picker-bootstrap";
+import { relayClose, relayMessage, relayOpen, upgradeRelay, type RelayState } from "./websocket-relay";
 
 /**
  * TLS listener that terminates intercepted `api.anthropic.com` tunnels.
@@ -30,6 +31,14 @@ const HOP_BY_HOP_HEADERS = new Set([
 const RESPONSE_STRIP_HEADERS = new Set([
   "connection", "keep-alive", "transfer-encoding", "content-encoding", "content-length",
 ]);
+
+// Bun's server.requestIP() returns null for a newly constructed Request, so keep the
+// kernel-observed peer address keyed by the rewritten Request for downstream local-only checks.
+const rewrittenRequestPeers = new WeakMap<Request, string>();
+
+export function interceptedRequestPeerAddress(req: Request): string | undefined {
+  return rewrittenRequestPeers.get(req);
+}
 
 export function isClaudeInterceptedPath(pathname: string, method: string): boolean {
   return method === "POST" && INTERCEPTED_PATHS.has(pathname);
@@ -119,11 +128,23 @@ export function startClaudeInterceptListener<T = undefined>(options: ClaudeInter
     tls: { cert: options.leaf.certPem, key: options.leaf.keyPem },
     idleTimeout: options.idleTimeout ?? 255,
     ...(options.maxRequestBodySize !== undefined ? { maxRequestBodySize: options.maxRequestBodySize } : {}),
+    websocket: {
+      idleTimeout: 0,
+      open: ws => relayOpen(ws as unknown as ServerWebSocket<RelayState>),
+      message: (ws, message) => relayMessage(ws as unknown as ServerWebSocket<RelayState>, message),
+      close: (ws, code, reason) => relayClose(ws as unknown as ServerWebSocket<RelayState>, code, reason),
+    },
     async fetch(req, requestServer) {
+      if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+        return upgradeRelay(req, requestServer, options.route?.(req) === "relay-native" ? CLAUDE_INTERCEPT_UPSTREAM : upstreamBase);
+      }
       const url = new URL(req.url);
       const native = options.route?.(req) === "relay-native";
       if (!native && isClaudeInterceptedPath(url.pathname, req.method)) {
-        return options.dispatch(rewriteInterceptedRequest(req, loopbackOrigin), requestServer);
+        const rewritten = rewriteInterceptedRequest(req, loopbackOrigin);
+        const peerAddress = requestServer.requestIP?.(req)?.address;
+        if (peerAddress) rewrittenRequestPeers.set(rewritten, peerAddress);
+        return options.dispatch(rewritten, requestServer);
       }
       const upstream = native ? CLAUDE_INTERCEPT_UPSTREAM : upstreamBase;
       const catalog = options.cliCatalog ? cliCatalogKind(req.method, url.pathname) : null;

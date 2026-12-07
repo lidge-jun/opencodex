@@ -30,7 +30,15 @@ export function readLinkChildContext(read: typeof readClientConnectionState = re
 }
 
 export function linkChildRefusal(context: LinkChildContext, operation?: string): string {
+  if (operation && /^[A-Z]+ \/api\/client-integrations(?:\/|$)/.test(operation)) {
+    return `${linkChildIntegrationGuidance(context)} No request was sent.`;
+  }
   return linkChildManagementRefusal(context.homePhrase, context.linkId, operation);
+}
+
+export function linkChildIntegrationGuidance(context: LinkChildContext): string {
+  return `This machine is a Remote Link Child managed by ${context.homePhrase} (link ${context.linkId}). `
+    + `On this Child, run ocx route to status or ocx route to sync. On the Home, inspect this device's decisions with ocx route to status --device ${context.linkId}.`;
 }
 
 /**

@@ -96,6 +96,8 @@ export interface WindowsStopAdmission {
   budget: Omit<WindowsStopBudgetInput, "managers" | "enumerationReused">;
   /** Share the Scheduler install's deadline between its cold evidence readers. */
   schedulerInstall?: boolean;
+  /** A package update may lend deadline slack to its first Scheduler process-list read. */
+  preUpdate?: boolean;
 }
 
 export interface WindowsCheckedStopOptions {
@@ -268,7 +270,7 @@ export async function stopWindowsServiceChecked(
     }
 
     // Admission: everything still to come must fit before anything changes.
-    let installEvidenceDeadline: number | undefined;
+    let bindDeadline: number | undefined;
     if (options.admission) {
       const budget = windowsStopWorstCase({
         ...options.admission.budget,
@@ -281,9 +283,9 @@ export async function stopWindowsServiceChecked(
       if (remainingMs < budget.totalMs) {
         return finish("unverified-budget", "unverified-budget", "the remaining time cannot hold the worst case of the stop");
       }
-      if (taskRegistered && options.admission.schedulerInstall && options.bindSnapshot === undefined) {
-        // Reserve every later row. Both cold helpers share this one absolute cutoff.
-        installEvidenceDeadline = options.admission.deadlineAt - budget.totalMs + C.enumeration + C.taskEnd;
+      if (taskRegistered && (options.admission.schedulerInstall || options.admission.preUpdate) && options.bindSnapshot === undefined) {
+        // The original budget already includes one enumeration. Reserve everything after it.
+        bindDeadline = options.admission.deadlineAt - (budget.totalMs - C.enumeration);
       }
     }
 
@@ -291,8 +293,8 @@ export async function stopWindowsServiceChecked(
     if (taskRegistered || winswRegistered) {
       let processes = options.bindSnapshot ?? null;
       if (processes === null) {
-        const bindMs = installEvidenceDeadline === undefined ? C.enumeration
-          : Math.min(C.installEvidenceCeiling, Math.floor(installEvidenceDeadline - clock.now()) - C.taskEnd);
+        const bindMs = bindDeadline === undefined ? C.enumeration
+          : Math.min(C.coldEvidenceCeiling, Math.floor(bindDeadline - clock.now()));
         const snapshot = await runCapped(clock, bindMs, deps.enumerate);
         if (!snapshot.ok || snapshot.value === null) {
           if (!snapshot.ok && snapshot.denied) return finish("denied", "access-denied", "Windows denied access to the process list");
@@ -342,8 +344,9 @@ export async function stopWindowsServiceChecked(
       let mutationKnown = false;
       // With no bound targets the terminate-and-wait loop cannot run. Charge all elapsed
       // binding, watch and authorization time before reassigning that unused window.
-      const taskEndMs = installEvidenceDeadline === undefined ? C.taskEnd
-        : Math.min(C.installEvidenceCeiling, Math.floor(installEvidenceDeadline - clock.now()) + (targets.length === 0 ? C.terminateAndWait : 0));
+      const taskEndMs = options.admission?.schedulerInstall && bindDeadline !== undefined
+        ? Math.min(C.coldEvidenceCeiling, Math.floor(bindDeadline - clock.now()) + C.taskEnd + (targets.length === 0 ? C.terminateAndWait : 0))
+        : C.taskEnd;
       const ended = await runCapped(clock, taskEndMs,
         timeoutMs => deps.endTask(timeoutMs, options.authorize ? authorize : undefined, (attempted, pending = false) => {
           mutationKnown = true;
