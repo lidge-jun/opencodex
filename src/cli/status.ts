@@ -16,7 +16,7 @@ import { CODEX_CONFIG_PATH, activeCodexConfigPath } from "../codex/paths";
 import { diagnoseCodexShim } from "../codex/shim";
 import { displayCodexRuntimePath, effortClampAppliesToRuntime, liveRemovedEfforts, loadLastEffortClamp, resolveCodexRuntime } from "../codex/runtime";
 import { packageVersion } from "./help";
-import { computeVersionSkew, type VersionSkew } from "./version-skew";
+import { computeVersionSkew, schedulerRestartRefusedLink, withLinkChildSkewAdvice, type VersionSkew } from "./version-skew";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import { collectOrcaCodexHomeDiagnostic, type OrcaCodexHomeDiagnostic } from "../codex/home";
 import { grokFenceEndpointDrift, readGrokStatus } from "../grok/status";
@@ -948,11 +948,6 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   const pidFile = readPid();
   // Preserve an authoritative null from orphan/legacy liveness — do not restore pidFile.
   const pid = resolveStatusPid(live, pidFile);
-  // No extra request: findLiveProxy's identity probe already parsed and validated the
-  // healthz body, so the version came back with the liveness result.
-  // #8246: on a Windows Desktop installation a newer CLI means the MSI installed an update that the
-  // running runtime has not picked up; the warning says so with the command that finishes it.
-  const versionSkew = withDesktopSkewAdvice(computeVersionSkew(packageVersion(), live?.version), windowsDesktopInstall(), live?.source);
   // OCX-6: what this machine applied and, on a Child, when its runtime started. Additive and
   // always present (null when unknown), so `schemaVersion` stays 1.
   const appliedCodexSettings = await collectAppliedCodexSettingsStatus(config, live);
@@ -984,6 +979,16 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   const bunRuntime = durableBunRuntime();
   const liveStartup = live ? await fetchLiveStartupHealth(live) : null;
   const service = diagnoseService();
+  // No extra request: findLiveProxy's identity probe already parsed and validated the
+  // healthz body, so the version came back with the liveness result.
+  // #8246: on a Windows Desktop installation a newer CLI means the MSI installed an update that the
+  // running runtime has not picked up; the warning says so with the command that finishes it.
+  // #9359: a linked Child's scheduler restart refuses, so its advice must not send it there.
+  // The Desktop advice is applied last and wins, since it names update --desktop instead.
+  const linkChildSkew = withLinkChildSkewAdvice(computeVersionSkew(packageVersion(), live?.version), schedulerRestartRefusedLink({
+    serviceBackend: service.backend, connection: readClientConnectionState(),
+  }));
+  const versionSkew = withDesktopSkewAdvice(linkChildSkew, windowsDesktopInstall(), live?.source);
   // A service can be registered and still not serve: the manager reports the job
   // either way. When the identity-probed live proxy provides an attested startup verdict,
   // prefer it over a shell-local service-manager probe that lacks the service environment.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeVersionSkew, isConfirmedVersionMatch } from "../../src/cli/version-skew";
+import { computeVersionSkew, isConfirmedVersionMatch, schedulerRestartRefusedLink, withLinkChildSkewAdvice } from "../../src/cli/version-skew";
 import { packageVersion } from "../../src/cli/help";
 import { shouldNoticeVersionSkew } from "../../src/cli/version-skew-notice";
 import { spawnSync } from "node:child_process";
@@ -133,6 +133,51 @@ describe("version skew detection", () => {
     expect(typeof version).toBe("string");
     expect(version.length).toBeGreaterThan(0);
     expect(version).not.toBe("unknown");
+  });
+});
+
+/**
+ * #9359: on a Windows Child linked over Remote Link, a Task Scheduler `ocx service restart` refuses
+ * (LINK_CHILD_RESTART_REFUSAL), so the generic cli-newer advice sent the user to a command that
+ * refuses in the same state.
+ */
+describe("linked Windows Child skew advice", () => {
+  const linked = { kind: "connected", value: { transport: "link", link: { linkId: "lnk_33a3b52e8971b6ee" } } } as never;
+
+  test("names disconnect, restart and relink in that order instead of a bare service restart", () => {
+    const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), { linkId: "lnk_33a3b52e8971b6ee" });
+    expect(skew.relation).toBe("cli-newer");
+    expect(skew.warning).toBe("CLI 2.100.12 does not match the running proxy 2.43.0 — "
+      + "the running proxy is older than this CLI. This Child is connected over a Remote Link, so ocx service restart refuses here. "
+      + "Run ocx disconnect --expect-link lnk_33a3b52e8971b6ee, then ocx service restart, then link this machine again from the Home.");
+  });
+
+  test("a link with no recorded id still gets the order, pointing at where the id is shown", () => {
+    const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), {});
+    expect(skew.warning).toContain("Run ocx disconnect --expect-link <id from ocx connect status --json>, then ocx service restart");
+  });
+
+  test("leaves every other skew untouched", () => {
+    const newer = computeVersionSkew("2.100.12", "2.43.0");
+    expect(withLinkChildSkewAdvice(newer, null)).toBe(newer);
+    for (const other of [computeVersionSkew("2.43.0", "2.100.12"), computeVersionSkew("2.100.12", "2.100.12"), computeVersionSkew("2.100.12", undefined)]) {
+      expect(withLinkChildSkewAdvice(other, { linkId: "lnk_x" })).toBe(other);
+    }
+  });
+
+  test("applies only where the scheduler restart guard refuses", () => {
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: linked })).toEqual({ linkId: "lnk_33a3b52e8971b6ee" });
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler",
+      connection: { kind: "connected", value: { transport: "link" } } as never })).toEqual({});
+    // WinSW, launchd and systemd restarts carry no link-Child refusal, and no service has nothing to restart.
+    for (const serviceBackend of ["native", "launchd", "systemd", null]) {
+      expect(schedulerRestartRefusedLink({ serviceBackend, connection: linked })).toBeNull();
+    }
+    // A hub client, no connection, or a config that cannot be read: not a linked Child.
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler",
+      connection: { kind: "connected", value: { transport: "hub" } } as never })).toBeNull();
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: { kind: "disconnected" } })).toBeNull();
+    expect(schedulerRestartRefusedLink({ serviceBackend: "scheduler", connection: { kind: "invalid", reason: "x" } })).toBeNull();
   });
 });
 
