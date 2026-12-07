@@ -1123,17 +1123,9 @@ export async function executeComboResponses(
     if (options.abortSignal?.aborted) return clientCancelledResponse();
     const firstComboTarget = comboTargetsDispatched === 0;
     // The physical destination after provider aliases and blockedModelRedirects: hops are
-    // classified by where the request really goes, not by the selector the combo names.
-    let targetRoute: ReturnType<typeof routeConcreteModel> | null = null;
-    try {
-      targetRoute = routeConcreteModel(config, `${pick.target.provider}/${pick.target.model}`);
-    } catch (error) {
-      // A denied destination is never dispatched: selection already excluded it, so this only
-      // fires for a pick that predates the policy read. Recorded so a ladder that ends here
-      // owes the policy refusal, not an availability answer that invites a retry.
-      if (!(error instanceof ModelDeniedError)) throw error;
-      denial.observe(error);
-    }
+    // classified by where the request really goes, not by the selector the combo names. Null when
+    // the destination is denied (recorded by `denial.route`); a denied pick is never dispatched.
+    const targetRoute = denial.route(pick.target.provider, pick.target.model);
     // Every child send rechecks live metered consent and the key's current scope; a member that
     // fails either is skipped and an eligible sibling may still run.
     const dispatchScope = currentAdmissionScope();

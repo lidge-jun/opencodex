@@ -24,6 +24,13 @@ export interface ComboDenialPolicy {
   /** Records a denial found when routing a member for dispatch, after selection already ran. */
   observe(error: ModelDeniedError): void;
   /**
+   * Routes a member for dispatch, or null when its destination is denied. A denied destination
+   * is never dispatched: selection already excluded it, so this only fires for a pick that
+   * predates the policy read. The denial is recorded so a ladder that ends here owes the policy
+   * refusal, not an availability answer that invites a retry. Any other routing error propagates.
+   */
+  route(provider: string, model: string): ReturnType<typeof routeConcreteModel> | null;
+  /**
    * The 403 for a ladder with no permitted destination left, or undefined otherwise.
    *
    * `members` is the ladder being answered for. The refusal is owed only when every one of them is
@@ -66,6 +73,15 @@ export function comboDenialPolicy(
     },
     observe(error) {
       firstDenial ??= error;
+    },
+    route(provider, model) {
+      try {
+        return routeConcreteModel(config, `${provider}/${model}`);
+      } catch (error) {
+        if (!(error instanceof ModelDeniedError)) throw error;
+        firstDenial ??= error;
+        return null;
+      }
     },
     response(members) {
       if (members !== undefined) {
