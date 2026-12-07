@@ -150,12 +150,12 @@ function hasCliFlag(requested: string[], name: string): boolean {
 }
 
 /**
- * Locally use half the logical CPUs, bounded to 12 and to one worker per 4 GiB of memory.
+ * Locally use half the logical CPUs, bounded to 12 and to one worker per 4 GiB of memory above the historical four-worker floor.
  * CI keeps the historical four-worker default.
  */
-export function defaultTestParallelism(logicalCpus: number = availableParallelism(), memoryBytes: number = totalmem(), ci: boolean = Boolean(process.env.CI)): number {
+export function defaultTestParallelism(logicalCpus: number = availableParallelism(), memoryBytes: number = totalmem(), ci: boolean = process.env.CI === "true"): number {
   if (ci) return 4;
-  return Math.max(1, Math.min(12, Math.max(4, Math.floor(logicalCpus / 2)), Math.floor(memoryBytes / (4 * 1024 ** 3))));
+  return Math.max(1, Math.min(12, Math.max(4, Math.floor(logicalCpus / 2)), Math.max(4, Math.floor(memoryBytes / (4 * 1024 ** 3)))));
 }
 const DEFAULT_TEST_PARALLELISM = defaultTestParallelism();
 // Bun's own per-test default is 5 s. Every CI lane passes 60 s, so a local run under load
@@ -407,7 +407,7 @@ export function resolveBunTestArgs(
   if (!hasCliFlag(effectiveRequested, "--parallel")) {
     args.push(`--parallel=${DEFAULT_TEST_PARALLELISM}`);
   }
-  if (!process.env.CI && !hasCliFlag(effectiveRequested, "--timeout")) {
+  if (process.env.CI !== "true" && !hasCliFlag(effectiveRequested, "--timeout")) {
     args.push(`--timeout=${DEFAULT_TEST_TIMEOUT_MS}`);
   }
   args.push(...effectiveRequested);
@@ -870,7 +870,7 @@ if (import.meta.main) {
     try {
       // A caller's own --timings wins; otherwise the committed CI durations order the run.
       let laneRequests = requestedTests;
-      if (!process.env.CI && !hasCliFlag(requestedTests, "--timings")) {
+      if (process.env.CI !== "true" && !hasCliFlag(requestedTests, "--timings")) {
         timingsDirectory = mkdtempSync(join(tmpdir(), "opencodex-test-timings-"));
         const timings = writeDefaultTestTimings(timingsDirectory);
         if (timings) laneRequests = [`--timings=${timings}`, ...requestedTests];

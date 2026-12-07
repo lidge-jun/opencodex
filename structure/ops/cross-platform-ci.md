@@ -76,7 +76,7 @@ image's warm module-analysis cache. Replacing it with a freshly built seed made 
 re-analyze modules and timed out seven shards on the first run of #6670.
 Local `scripts/test.ts` runs default to CI parity and the committed durations. Without a caller
 `--parallel`, `defaultTestParallelism` uses half of the logical CPUs, capped at 12 and at one
-worker per 4 GiB of memory, with a minimum of one. CI retains four workers. Without a caller `--timeout`, each local test gets the 60-second
+worker per 4 GiB of memory, with a minimum of four. CI retains four workers. Without a caller `--timeout`, each local test gets the 60-second
 timeout every CI lane passes, instead of Bun's 5 seconds. Without a caller `--timings`,
 `writeDefaultTestTimings` writes the platform's durations table as a Bun timings file in a
 temporary directory that the run removes, so `--parallel` starts the slowest files first and

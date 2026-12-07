@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   realpathSync,
   statSync,
   symlinkSync,
@@ -753,8 +754,9 @@ describe("bun test argv", () => {
   test("local parallelism is bounded by CPU and memory while CI keeps four workers", () => {
     expect([1, 2, 4, 8, 9, 10, 16, 24, 32, 128].map(cpus => defaultTestParallelism(cpus, 128 * 1024 ** 3, false)))
       .toEqual([4, 4, 4, 4, 4, 5, 8, 12, 12, 12]);
-    expect(defaultTestParallelism(4, 15 * 1024 ** 3, false)).toBe(3);
-    expect(defaultTestParallelism(32, 2 * 1024 ** 3, false)).toBe(1);
+    expect(defaultTestParallelism(4, 15 * 1024 ** 3, false)).toBe(4);
+    expect(defaultTestParallelism(32, 2 * 1024 ** 3, false)).toBe(4);
+    expect(defaultTestParallelism(32, 20 * 1024 ** 3, false)).toBe(5);
     expect(defaultTestParallelism(32, 2 * 1024 ** 3, true)).toBe(4);
   });
 
@@ -855,8 +857,9 @@ describe("bun test argv", () => {
   });
 
   test("default timings come from the committed durations table of the platform", () => {
+    const directory = mkdtempSync(join(tmpdir(), "opencodex-default-timings-"));
+    try {
     for (const [platform, table] of [["win32", "test-durations.windows.tsv"], ["linux", "test-durations.tsv"]] as const) {
-      const directory = mkdtempSync(join(tmpdir(), "opencodex-default-timings-"));
       const rows = readFileSync(repoPath("scripts", "ci", table), "utf8").split(/\r?\n/).filter(line => /^\d+\t/.test(line));
       const [ms, path] = rows[0]!.split("\t");
       const file = writeDefaultTestTimings(directory, platform, [path!, "tests\\unrecorded\\fixture.test.ts"]);
@@ -869,11 +872,14 @@ describe("bun test argv", () => {
       // A file the table does not know weighs the median, as in the CI shard balancer.
       expect(timings.files["tests/unrecorded/fixture.test.ts"]).toBe(recorded[Math.floor((recorded.length - 1) / 2)]);
     }
-    const listed = writeDefaultTestTimings(mkdtempSync(join(tmpdir(), "opencodex-default-timings-")), "linux");
+    const listed = writeDefaultTestTimings(directory, "linux");
     const listedFiles = (JSON.parse(readFileSync(listed!, "utf8")) as { files: Record<string, number> }).files;
     expect(listedFiles["tests/ci-workflows/test-runner.test.ts"]).toBeGreaterThan(0);
     // An unwritable destination leaves the run in Bun's default order instead of failing it.
-    expect(writeDefaultTestTimings(join(tmpdir(), "opencodex-default-timings-missing", "nested"))).toBeNull();
+    expect(writeDefaultTestTimings(join(directory, "missing", "nested"))).toBeNull();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   test("option-only arguments still count as a full suite run", () => {
