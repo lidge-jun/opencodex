@@ -17,7 +17,7 @@
  * titles and frames never reach a client or a log. Debug diagnostics carry fixed codes and numbers.
  */
 import { debugProviderDiagnostic } from "../../lib/debug";
-import { trackAgyChild } from "./shutdown";
+import { killTrackedAgyProcesses, trackAgyChild, type AgyChildTracking } from "./shutdown";
 import { createHarnessFailureScanner } from "./stderr";
 import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
@@ -319,6 +319,7 @@ function keepSession(
     retireKept(entry);
     return;
   }
+  // killTrackedAgyProcesses is the synchronous fallback when this cleanup is cut short.
   registerAsyncOptionalShutdownHook("agy-acp-sessions", async () => {
     const entries = [...keptSessions.values()];
     keptSessions.clear();
@@ -327,7 +328,7 @@ function keepSession(
       await dropLive(kept);
       await kept.workspace.remove();
     }));
-  });
+  }, killTrackedAgyProcesses);
 }
 
 /** Take a kept entry: its live process when still usable, else only the session for a cold resume. */
@@ -400,18 +401,24 @@ export function clearKeptSessionsForTests(): void {
 }
 
 export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDeps = {}): ProviderAdapter {
-  const untrack = new WeakMap<AgyAcpChild, () => void>();
+  const tracked = new WeakMap<AgyAcpChild, AgyChildTracking>();
   const spawnChild: AgyAcpSpawn = (binary, args, options) => {
     const child = (deps.spawn ?? defaultAgyAcpSpawn)(binary, args, options);
-    if (!deps.spawn && child.pid !== undefined) untrack.set(child, trackAgyChild(child));
+    if (!deps.spawn && child.pid !== undefined) tracked.set(child, trackAgyChild(child));
     return child;
   };
   const resolveBinary = deps.resolveBinary ?? (() => resolveAgyBinary());
   const makeWorkspace = deps.createWorkspace ?? (() => createTurnWorkspace(getConfigDir()));
   const reap = async (child: AgyAcpChild, immediate = false): Promise<void> => {
-    await (deps.reap ? deps.reap(child) : reapProcessTree(child, { graceMs: immediate ? 0 : KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS }));
-    untrack.get(child)?.();
-    untrack.delete(child);
+    const tracking = tracked.get(child);
+    tracked.delete(child);
+    try {
+      await (deps.reap ? deps.reap(child) : reapProcessTree(child, { graceMs: immediate ? 0 : KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS }));
+    } catch (error) {
+      tracking?.unconfirmed();
+      throw error;
+    }
+    tracking?.confirmed();
   };
   async function cleanup(workspace: TurnWorkspace, child?: AgyAcpChild): Promise<void> {
     if (child) await reap(child);
