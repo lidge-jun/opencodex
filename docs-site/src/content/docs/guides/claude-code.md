@@ -7,6 +7,9 @@ opencodex serves `POST /v1/messages` (plus `count_tokens`) alongside `/v1/respon
 Code can use every routed provider — OAuth logins, account pools, key failover and sidecars
 included — with zero extra auth work.
 
+When OpenRouter reports no endpoints for a configured or cached free model, Messages returns a
+retryable overload response. The model may become available again as endpoints change.
+
 On Devin routes (including SWE-2) reached through the Messages API, text and tool calls wait
 for the upstream turn to complete so its late reasoning signature can precede the answer. This prevents Claude Code's final
 result from becoming empty; reasoning and keepalive progress still flow during generation.

@@ -1,6 +1,6 @@
 # Proxy-Owned Error Detail
 
-Request-log rows carry only error facts this proxy owns. `projectErrorDetail` in
+For Messages requests to the canonical OpenRouter endpoint, the adapter classifies a 404 stating that no endpoints exist for a configured or cached `:free` model as a retryable 529; other 404s retain their status and upstream text stays private. Request-log rows carry only error facts this proxy owns. `projectErrorDetail` in
 `src/usage/error-detail.ts` runs on the final row in `addFinalRequestLog` before any writer (an
 injected one included) and again first in `addRequestLog`, so the live ring, `/api/logs` and the
 `usage.jsonl` projection read one projected entry; `normalizeUsageEntry` applies `errorDetailFor` to every
