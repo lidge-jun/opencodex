@@ -993,9 +993,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         systemOnSession = !!system && systemMode !== undefined;
         const resumeCap = caps?.sessionCapabilities?.resume;
         supportsResume = resumeCap === true || (!!resumeCap && typeof resumeCap === "object" && !Array.isArray(resumeCap));
-        startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode));
+        startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode, turn.version));
         if (resumeFrom && supportsResume) {
-          request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers));
+          request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers, turn.version));
         } else {
           resumeFrom = undefined;
           startNewSession();

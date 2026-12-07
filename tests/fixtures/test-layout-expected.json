@@ -470,6 +470,7 @@
   "agy-acp-stderr.test.ts": "adapters",
   "agy-acp-lifecycle-hardening.test.ts": "adapters",
   "agy-acp-adapter.test.ts": "adapters",
+  "agy-acp-session-meta.test.ts": "adapters",
   "agy-acp-protocol.test.ts": "adapters",
   "agy-acp-policy.test.ts": "adapters",
   "agy-acp-session-resume.test.ts": "adapters",

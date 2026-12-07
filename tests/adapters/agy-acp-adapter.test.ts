@@ -847,7 +847,7 @@ describe("agy acp turn", () => {
     }
     expect(methods(h)).toEqual(["initialize", "session/new", "session/prompt"]);
     expect(h.sent[0]!.params).toMatchObject({ protocolVersion: 1, clientCapabilities: {} });
-    expect(h.sent[1]!.params).toEqual({ cwd: "/tmp/ocx-agy-acp-test", mcpServers: [] });
+    expect(h.sent[1]!.params).toEqual({ cwd: "/tmp/ocx-agy-acp-test", mcpServers: [], _meta: { antigravity: { disabledTools: ["schedule"] } } });
     // Safe thinking text precedes the answer, and the pending suffix flushes before done.
     expect(h.events).toEqual([
       { type: "thinking_delta", thinking: "thinking" },

@@ -13,6 +13,7 @@
  * through, and nothing child-authored ever reaches an error message.
  */
 import { parseDataUrl } from "../image";
+import { parseAgyVersion, versionAtLeast } from "./binary";
 import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../../types";
 
 /** Hard ceiling on a single buffered stdout line. */
@@ -49,6 +50,12 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
 
 export type AcpSystemPromptMode = "session" | "antigravity_meta";
 
+export function agyDisabledTools(version?: string): string[] {
+  const parsed = version === undefined ? undefined : parseAgyVersion(version);
+  return parsed && versionAtLeast(parsed, [1, 4, 2]) && !versionAtLeast(parsed, [1, 4, 6])
+    ? ["run_workflow", "schedule"] : ["schedule"];
+}
+
 /** Detect whether the ACP server accepts session-level system instructions on `session/new`. */
 export function detectAcpSystemPromptMode(agentCapabilities: unknown): AcpSystemPromptMode | undefined {
   if (!agentCapabilities || typeof agentCapabilities !== "object") return undefined;
@@ -71,11 +78,13 @@ export function sessionNewFrame(
   systemPrompt?: string,
   mcpServers: readonly object[] = [],
   systemPromptMode: AcpSystemPromptMode = "session",
+  version?: string,
 ): Frame {
-  const params: Frame = { cwd, mcpServers };
+  const antigravity: Frame = { disabledTools: agyDisabledTools(version) };
+  const params: Frame = { cwd, mcpServers, _meta: { antigravity } };
   if (systemPrompt) {
     if (systemPromptMode === "antigravity_meta") {
-      params._meta = { antigravity: { systemPrompt: { append: systemPrompt } } };
+      antigravity.systemPrompt = { append: systemPrompt };
     } else {
       params.systemPrompt = { mode: "append", content: [{ type: "text", text: systemPrompt }] };
     }
@@ -83,8 +92,8 @@ export function sessionNewFrame(
   return { jsonrpc: "2.0", id, method: "session/new", params };
 }
 
-export function sessionResumeFrame(id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = []): Frame {
-  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers } };
+export function sessionResumeFrame(id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = [], version?: string): Frame {
+  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools: agyDisabledTools(version) } } } };
 }
 
 export function setConfigOptionFrame(id: JsonRpcId, sessionId: string, configId: string, value: string): Frame {
