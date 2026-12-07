@@ -12,6 +12,7 @@ import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-bud
 import {
   createAgyAcpAdapter, AGY_ACP_ARGS, clearKeptSessionsForTests, keepSessionForTests, type AgyAcpDeps,
 } from "../../src/adapters/agy-acp/adapter";
+import * as agyProfiles from "../../src/adapters/agy-acp/profiles";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
   MAX_ACP_IMAGE_ENCODED_BYTES,
@@ -1594,6 +1595,7 @@ describe("session resume", () => {
     }, "gemini-3.8-flash");
 
     const followUp = parsed();
+    followUp.context.systemPrompt = [];
     followUp.context.messages = [
       { role: "user", content: "ORIGINAL-ASK" },
       { role: "assistant", content: [{ type: "toolCall", id: "call_kept_1", name: "read_fixture", arguments: {} }] },
@@ -1838,6 +1840,456 @@ describe("session resume", () => {
       const promptText = promptFrame?.params.prompt.map((b: { text?: string }) => b.text ?? "").join("") ?? "";
       expect(promptText).not.toContain("one client tool at a time");
       expect(promptText).toContain("Call independent client tools together in one step");
+    } finally {
+      clearKeptSessionsForTests();
+      await removeTreeWithRetry(fakeHome);
+    }
+  });
+
+  test("takes the cold path with a new spawn when toolChoice changes", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "ocx-agy-live-toolchoice-"));
+    try {
+      let spawns = 0;
+      let reaped = 0;
+      const sentPerSpawn: Frame[][] = [];
+      const adapter = createAgyAcpAdapter(provider, {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.3" }),
+        createWorkspace: () => createTurnWorkspace(fakeHome),
+        reap: async () => { reaped++; },
+        spawn: () => {
+          spawns++;
+          const sent: Frame[] = [];
+          sentPerSpawn.push(sent);
+          const child = new FakeChild();
+          script(undefined, { resume: true })(child, sent);
+          return child as unknown as AgyAcpChild;
+        },
+      });
+
+      const firstRequest = parsed();
+      firstRequest.context.tools = [tool];
+      firstRequest.options.toolChoice = "auto";
+      firstRequest.context.messages = [{ role: "user", content: "first turn" }];
+      await runWithRequestPeer({ local: true }, () =>
+        adapter.runTurn!(firstRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+      );
+      expect(spawns).toBe(1);
+      expect(reaped).toBe(0);
+
+      const secondRequest = parsed();
+      secondRequest.context.tools = [tool];
+      secondRequest.options.toolChoice = "none";
+      secondRequest.context.messages = [
+        { role: "user", content: "first turn" },
+        { role: "assistant", content: [{ type: "text", text: "hello" }] },
+        { role: "user", content: "second turn" },
+      ];
+      await runWithRequestPeer({ local: true }, () =>
+        adapter.runTurn!(secondRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+      );
+      expect(spawns).toBe(2);
+      expect(reaped).toBe(1);
+      expect(sentPerSpawn[1]!.filter(f => typeof f.method === "string").map(f => f.method)).toEqual([
+        "initialize", "session/resume", "session/prompt",
+      ]);
+    } finally {
+      clearKeptSessionsForTests();
+      await removeTreeWithRetry(fakeHome);
+    }
+  });
+
+  test("end_turn key distinguishes non-text parts while ignoring thinking parts", async () => {
+    const imgA = { type: "image" as const, imageUrl: "data:image/png;base64,AAAA" };
+    const imgB = { type: "image" as const, imageUrl: "data:image/png;base64,BBBB" };
+    const firstRequest = parsed();
+    firstRequest.context.messages = [{ role: "user", timestamp: 0, content: [{ type: "text", text: "describe" }, imgA] }];
+    const first = await run(script(undefined, { resume: true, image: true }), { parsed: firstRequest });
+    expect(terminal(first)).toMatchObject([{ type: "done" }]);
+
+    // Same text but a different inline image must not reuse the kept session.
+    const changedImage = parsed();
+    changedImage.context.messages = [
+      { role: "user", timestamp: 0, content: [{ type: "text", text: "describe" }, imgB] },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "follow up" },
+    ];
+    const mismatched = await run(script(undefined, { resume: true, image: true }), { parsed: changedImage });
+    expect(methods(mismatched)).toContain("session/new");
+    expect(methods(mismatched)).not.toContain("session/resume");
+
+    // Same image with a thinking block in the assistant message still matches and reuses the live child.
+    const sameImage = parsed();
+    sameImage.context.messages = [
+      { role: "user", timestamp: 0, content: [{ type: "text", text: "describe" }, imgA] },
+      { role: "assistant", content: [{ type: "thinking", thinking: "ignored" }, { type: "text", text: "hello" }] },
+      { role: "user", content: "follow up" },
+    ];
+    const resumed = await run(script(undefined, { resume: true, image: true }), { parsed: sameImage });
+    expect(resumed.spawned).toBe(0);
+    expect(methods(first)).toEqual(["initialize", "session/new", "session/prompt", "session/prompt"]);
+  });
+
+  test("drops kept session and live child when selected agy account changes", async () => {
+    let launch = { args: ["--gemini-dir", "/tmp/acct-a"], env: { GEMINI_HOME: "/tmp/acct-a" } };
+    const launchSpy = spyOn(agyProfiles, "selectedLaunch").mockImplementation(() => launch);
+    try {
+      let spawns = 0;
+      let reaped = 0;
+      const sentPerSpawn: Frame[][] = [];
+      const adapter = createAgyAcpAdapter(provider, {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.18" }),
+        createWorkspace: async () => ({ dir: "/tmp/ocx-agy-acp-acct", tmp: "/tmp/ocx-agy-acp-acct/.tmp", remove: async () => {} }),
+        reap: async () => { reaped++; },
+        spawn: () => {
+          spawns++;
+          const sent: Frame[] = [];
+          sentPerSpawn.push(sent);
+          const child = new FakeChild();
+          script(undefined, { resume: true })(child, sent);
+          return child as unknown as AgyAcpChild;
+        },
+      });
+
+      const firstRequest = parsed();
+      firstRequest.context.messages = [{ role: "user", content: "ACCOUNT-A-HISTORY" }];
+      await runWithRequestPeer({ local: true }, () =>
+        adapter.runTurn!(firstRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+      );
+      expect(spawns).toBe(1);
+      expect(reaped).toBe(0);
+
+      launch = { args: ["--gemini-dir", "/tmp/acct-b"], env: { GEMINI_HOME: "/tmp/acct-b" } };
+      const secondRequest = parsed();
+      secondRequest.context.messages = [
+        { role: "user", content: "ACCOUNT-A-HISTORY" },
+        { role: "assistant", content: [{ type: "text", text: "hello" }] },
+        { role: "user", content: "second turn" },
+      ];
+      await runWithRequestPeer({ local: true }, () =>
+        adapter.runTurn!(secondRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+      );
+      expect(spawns).toBe(2);
+      expect(reaped).toBe(1);
+      const secondMethods = sentPerSpawn[1]!.filter(f => typeof f.method === "string").map(f => f.method);
+      expect(secondMethods).toContain("session/new");
+      expect(secondMethods).not.toContain("session/resume");
+      const promptFrame = sentPerSpawn[1]!.find(f => f.method === "session/prompt");
+      const promptText = promptFrame?.params.prompt.map((b: { text?: string }) => b.text ?? "").join("") ?? "";
+      expect(promptText).toContain("ACCOUNT-A-HISTORY");
+    } finally {
+      launchSpy.mockRestore();
+      clearKeptSessionsForTests();
+    }
+  });
+
+  test("does not reuse or delete kept sessions when system text changes", async () => {
+    const firstRequest = parsed();
+    firstRequest.context.systemPrompt = ["sys-alpha"];
+    firstRequest.context.messages = [{ role: "user", content: "hello alpha" }];
+    const first = await run(script(undefined, { resume: true }), { parsed: firstRequest });
+    expect(terminal(first)).toMatchObject([{ type: "done" }]);
+
+    // Different system text must miss without deleting the kept entry.
+    const differentSystem = parsed();
+    differentSystem.context.systemPrompt = ["sys-beta"];
+    differentSystem.context.messages = [
+      { role: "user", content: "hello alpha" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "next" },
+    ];
+    const missed = await run(script(undefined, { resume: true }), { parsed: differentSystem });
+    expect(methods(missed)).toContain("session/new");
+    expect(methods(missed)).not.toContain("session/resume");
+
+    // Original system text still finds and reuses the live kept session.
+    const sameSystem = parsed();
+    sameSystem.context.systemPrompt = ["sys-alpha"];
+    sameSystem.context.messages = differentSystem.context.messages;
+    const resumed = await run(script(undefined, { resume: true }), { parsed: sameSystem });
+    expect(resumed.spawned).toBe(0);
+    expect(methods(first)).toEqual(["initialize", "session/new", "session/prompt", "session/prompt"]);
+  });
+
+  test("tracks idle config_option_update so the next turn re-selects the requested model", async () => {
+    let liveChild: FakeChild | undefined;
+    const sent: Frame[] = [];
+    const adapter = createAgyAcpAdapter(provider, {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true, version: "1.5.3" }),
+      createWorkspace: async () => ({ dir: "/tmp/ocx-agy-idle-cfg", tmp: "/tmp/ocx-agy-idle-cfg/.tmp", remove: async () => {} }),
+      reap: async () => {},
+      spawn: () => {
+        const child = new FakeChild();
+        liveChild = child;
+        script(undefined, { resume: true })(child, sent);
+        return child as unknown as AgyAcpChild;
+      },
+    });
+
+    const firstRequest = parsed();
+    firstRequest.context.messages = [{ role: "user", content: "turn 1" }];
+    await runWithRequestPeer({ local: true }, () =>
+      adapter.runTurn!(firstRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+    );
+
+    // Emit a config_option_update while the child sits idle between turns.
+    liveChild!.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s1",
+        update: {
+          sessionUpdate: "config_option_update",
+          configOptions: [modelOption("gemini-4-argon", OFFERED), thoughtOption("high")],
+        },
+      },
+    }) + "\n");
+
+    const secondRequest = parsed();
+    secondRequest.context.messages = [
+      { role: "user", content: "turn 1" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "turn 2" },
+    ];
+    await runWithRequestPeer({ local: true }, () =>
+      adapter.runTurn!(secondRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+    );
+    expect(sent.filter(f => typeof f.method === "string").map(f => f.method)).toEqual([
+      "initialize", "session/new", "session/prompt", "session/set_config_option", "session/prompt",
+    ]);
+  });
+
+  test("drains complete late lines after a cancelled reply so they cannot leak into the next turn", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "ocx-agy-late-line-"));
+    try {
+      let promptCount = 0;
+      let firstPromptId: unknown;
+      const adapter = createAgyAcpAdapter(provider, {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.3" }),
+        createWorkspace: () => createTurnWorkspace(fakeHome),
+        reap: async () => {},
+        spawn: () => {
+          const child = new FakeChild();
+          script((frame, api) => {
+            if (frame.method === "session/prompt") {
+              promptCount++;
+              if (promptCount === 1) {
+                firstPromptId = frame.id;
+                api.notify({ sessionUpdate: "tool_call", toolCallId: "local-1", status: "in_progress", name: call.name, rawInput: { step: 1 } });
+                return true;
+              }
+              api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "clean answer" } });
+              api.reply(frame.id, { stopReason: "end_turn" });
+              return true;
+            }
+            if (frame.method === "session/cancel") {
+              api.batch([
+                { jsonrpc: "2.0", id: firstPromptId, result: { stopReason: "cancelled" } },
+                // Complete line arriving in the same chunk AFTER the cancelled prompt reply.
+                { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "local-late", status: "in_progress", name: call.name, rawInput: { step: 99 } } } },
+              ]);
+              return true;
+            }
+          }, { resume: true })(child, []);
+          return child as unknown as AgyAcpChild;
+        },
+      });
+
+      const firstRequest = parsed();
+      firstRequest.context.tools = [tool];
+      const firstEvents: AdapterEvent[] = [];
+      await runWithRequestPeer({ local: true }, () =>
+        adapter.runTurn!(firstRequest, { headers: new Headers(), translatorBudget: undefined as never }, e => firstEvents.push(e)),
+      );
+      const start = firstEvents.find((e): e is Extract<AdapterEvent, { type: "tool_call_start" }> => e.type === "tool_call_start");
+      expect(start).toBeDefined();
+
+      const secondRequest = parsed();
+      secondRequest.context.tools = [tool];
+      secondRequest.context.messages = [
+        { role: "user", content: "hi there" },
+        { role: "assistant", content: [{ type: "toolCall", id: start!.id, name: "read_fixture", arguments: {} }] },
+        { role: "toolResult", toolCallId: start!.id, toolName: "read_fixture", content: "ok", isError: false },
+      ];
+      const secondEvents: AdapterEvent[] = [];
+      await runWithRequestPeer({ local: true }, () =>
+        adapter.runTurn!(secondRequest, { headers: new Headers(), translatorBudget: undefined as never }, e => secondEvents.push(e)),
+      );
+      expect(secondEvents.some(e => e.type === "tool_call_start")).toBe(false);
+      expect(secondEvents.at(-1)).toEqual({ type: "done" });
+    } finally {
+      clearKeptSessionsForTests();
+      await removeTreeWithRetry(fakeHome);
+    }
+  });
+
+  test("waits for reap before removing a replaced workspace and retains it when reap rejects", async () => {
+    let wsIndex = 0;
+    const removedFlags: boolean[] = [];
+    let releaseReap!: () => void;
+    let rejectNextReap = false;
+    const adapter = createAgyAcpAdapter(provider, {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true, version: "1.5.3" }),
+      createWorkspace: async () => {
+        const idx = wsIndex++;
+        removedFlags.push(false);
+        return { dir: `/tmp/ocx-agy-reap-${idx}`, tmp: `/tmp/ocx-agy-reap-${idx}/.tmp`, remove: async () => { removedFlags[idx] = true; } };
+      },
+      reap: () => rejectNextReap
+        ? Promise.reject(new AgyAcpTreeCleanupError("retained", "darwin"))
+        : new Promise<void>(resolve => { releaseReap = resolve; }),
+      spawn: () => {
+        const child = new FakeChild();
+        script(undefined, { resume: true })(child, []);
+        return child as unknown as AgyAcpChild;
+      },
+    });
+
+    const req = parsed();
+    req.context.messages = [{ role: "user", content: "same-prompt-replace" }];
+    await runWithRequestPeer({ local: true }, () =>
+      adapter.runTurn!(req, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+    );
+    // Second identical request produces the same end_turn key and replaces entry 0.
+    await runWithRequestPeer({ local: true }, () =>
+      adapter.runTurn!(req, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+    );
+    expect(removedFlags[0]).toBe(false);
+    releaseReap();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(removedFlags[0]).toBe(true);
+
+    // Replacing entry 1 while reap rejects must retain workspace 1.
+    rejectNextReap = true;
+    await runWithRequestPeer({ local: true }, () =>
+      adapter.runTurn!(req, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+    );
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(removedFlags[1]).toBe(false);
+  });
+
+  test("falls back to a fresh workspace when claiming a dead live child whose reap rejects", async () => {
+    let wsIndex = 0;
+    const liveChildren: FakeChild[] = [];
+    const cwds: string[] = [];
+    const sentPerSpawn: Frame[][] = [];
+    const adapter = createAgyAcpAdapter(provider, {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true, version: "1.5.3" }),
+      createWorkspace: async () => {
+        const idx = wsIndex++;
+        return { dir: `/tmp/ocx-agy-dead-reap-${idx}`, tmp: `/tmp/ocx-agy-dead-reap-${idx}/.tmp`, remove: async () => {} };
+      },
+      reap: async () => { throw new AgyAcpTreeCleanupError("still alive", "darwin"); },
+      spawn: (_binary, _args, options) => {
+        cwds.push(options.cwd);
+        const sent: Frame[] = [];
+        sentPerSpawn.push(sent);
+        const child = new FakeChild();
+        liveChildren.push(child);
+        script(undefined, { resume: true })(child, sent);
+        return child as unknown as AgyAcpChild;
+      },
+    });
+
+    const firstRequest = parsed();
+    firstRequest.context.messages = [{ role: "user", content: "DEAD-REAP-HISTORY" }];
+    await runWithRequestPeer({ local: true }, () =>
+      adapter.runTurn!(firstRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+    );
+    // Simulate the idle child dying before the next turn claims it.
+    liveChildren[0]!.exitCode = 1;
+    liveChildren[0]!.emit("close", 1);
+
+    const secondRequest = parsed();
+    secondRequest.context.messages = [
+      { role: "user", content: "DEAD-REAP-HISTORY" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "next" },
+    ];
+    await runWithRequestPeer({ local: true }, () =>
+      adapter.runTurn!(secondRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
+    );
+    expect(cwds).toEqual(["/tmp/ocx-agy-dead-reap-0", "/tmp/ocx-agy-dead-reap-1"]);
+    const secondMethods = sentPerSpawn[1]!.filter(f => typeof f.method === "string").map(f => f.method);
+    expect(secondMethods).toContain("session/new");
+    expect(secondMethods).not.toContain("session/resume");
+  });
+
+  test("falls back to session/new when cold session/resume replies without configOptions", async () => {
+    const firstRequest = parsed();
+    firstRequest.context.messages = [{ role: "user", content: "NO-CONFIG-HISTORY" }];
+    await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      api.exit(0);
+      return true;
+    }, { resume: true }), { parsed: firstRequest });
+
+    const followUp = parsed();
+    followUp.context.messages = [
+      { role: "user", content: "NO-CONFIG-HISTORY" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "FOLLOW-UP" },
+    ];
+    const fallback = await run(script((frame, api) => {
+      if (frame.method === "session/resume") {
+        api.reply(frame.id, { sessionId: frame.params.sessionId });
+        return true;
+      }
+    }, { resume: true }), { parsed: followUp });
+    expect(methods(fallback)).toContain("session/resume");
+    expect(methods(fallback)).toContain("session/new");
+    const promptFrame = fallback.sent.find(f => f.method === "session/prompt");
+    const promptText = promptFrame?.params.prompt.map((b: { text?: string }) => b.text ?? "").join("") ?? "";
+    expect(promptText).toContain("NO-CONFIG-HISTORY");
+    expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+  });
+
+  test("reconciles pre-cancel sibling failures, blocks post-reply siblings, and promotes surviving permission sibling", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "ocx-agy-sib-reconcile-"));
+    try {
+      // 9a & 9b: failed/non-permission-cancelled siblings and post-reply siblings are excluded.
+      const firstRequest = parsed();
+      firstRequest.context.tools = [tool];
+      const filtered = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt") return;
+        api.batch([
+          { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "local-1", status: "in_progress", name: call.name, rawInput: { n: 1 } } } },
+          { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "local-2", status: "in_progress", name: call.name, rawInput: { n: 2 } } } },
+          { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "local-3", status: "failed", name: call.name, rawInput: { n: 3 } } } },
+          { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "local-2", status: "cancelled" } } },
+          { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } },
+          { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "local-4", status: "in_progress", name: call.name, rawInput: { n: 4 } } } },
+        ]);
+        return true;
+      }), { parsed: firstRequest, deps: { createWorkspace: () => createTurnWorkspace(fakeHome) } });
+      const filteredDeltas = filtered.events.filter((e): e is Extract<AdapterEvent, { type: "tool_call_delta" }> => e.type === "tool_call_delta");
+      expect(filteredDeltas.map(d => JSON.parse(d.arguments).n)).toEqual([1]);
+      expect(terminal(filtered)).toMatchObject([{ type: "done", stopReason: "tool_use" }]);
+
+      // 9c & 9d: permission-captured sibling survives permission cancel and is promoted when pendingTool fails.
+      const secondRequest = parsed();
+      secondRequest.context.tools = [tool];
+      const promoted = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt") return;
+        api.batch([
+          { jsonrpc: "2.0", id: 201, method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: "local-1", name: call.name, rawInput: { n: 1 } } } },
+          { jsonrpc: "2.0", id: 202, method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: "local-2", name: call.name, rawInput: { n: 2 } } } },
+          { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "local-2", status: "cancelled" } } },
+          { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "local-1", status: "failed" } } },
+          { jsonrpc: "2.0", id: frame.id, result: { stopReason: "cancelled" } },
+        ]);
+        return true;
+      }), { parsed: secondRequest, deps: { createWorkspace: () => createTurnWorkspace(fakeHome) } });
+      const promotedDeltas = promoted.events.filter((e): e is Extract<AdapterEvent, { type: "tool_call_delta" }> => e.type === "tool_call_delta");
+      expect(promotedDeltas.map(d => JSON.parse(d.arguments).n)).toEqual([2]);
+      expect(terminal(promoted)).toMatchObject([{ type: "done", stopReason: "tool_use" }]);
     } finally {
       clearKeptSessionsForTests();
       await removeTreeWithRetry(fakeHome);

@@ -174,28 +174,61 @@ type LiveAgy = {
   allowsImage: boolean;
   toolsKey: string;
   executableIdentity: string;
+  profileKey: string;
   /** Tool call ids of earlier turns: late frames for them must never be captured again. */
   seen: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
   /** Stop draining and hand over any partial stdout line; undefined when the process is gone. */
   claim(): string | undefined;
-  release(): void;
+  release(): Promise<void>;
 };
-type KeptSession = { sessionId: string; workspace: TurnWorkspace; model: string; timer: ReturnType<typeof setTimeout>; live?: LiveAgy };
-type ResumeFrom = { sessionId: string; delta: OcxParsedRequest; live?: LiveAgy; liveTail?: string };
+type KeptSession = {
+  sessionId: string;
+  workspace: TurnWorkspace;
+  model: string;
+  systemKey: string;
+  profileKey: string;
+  timer: ReturnType<typeof setTimeout>;
+  live?: LiveAgy;
+  reaping?: Promise<void>;
+};
+type ResumeFrom = { sessionId: string; profileKey: string; delta: OcxParsedRequest; live?: LiveAgy; liveTail?: string };
 type CanonicalMessage = { role: string; text: string };
 const keptSessions = new Map<string, KeptSession>();
 
-function toolsKeyOf(parsed: OcxParsedRequest): string {
-  return createHash("sha256").update(JSON.stringify(parsed.context.tools ?? [])).digest("hex");
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
 }
 
-function dropLive(entry: KeptSession): void {
+const DEFAULT_SYSTEM_KEY = sha256("");
+const DEFAULT_PROFILE_KEY = JSON.stringify([[], {}]);
+
+function toolsKeyOf(parsed: OcxParsedRequest): string {
+  return sha256(JSON.stringify([parsed.context.tools ?? [], parsed.options.toolChoice ?? null]));
+}
+
+function systemKeyOf(parsed: OcxParsedRequest): string {
+  return sha256(acpSystemText(parsed));
+}
+
+function dropLive(entry: KeptSession): Promise<void> {
   const live = entry.live;
   entry.live = undefined;
-  if (!live) return;
+  if (!live) return entry.reaping ?? Promise.resolve();
   clearTimeout(live.timer);
-  live.release();
+  const reaping = live.release();
+  entry.reaping = reaping;
+  // Avoid unhandled rejections while idle; callers still observe the rejection on `reaping`.
+  reaping.catch(() => { /* observed on claim or eviction */ });
+  return reaping;
+}
+
+function retireKept(entry: KeptSession, removeWorkspace = true): void {
+  clearTimeout(entry.timer);
+  void dropLive(entry).then(
+    () => { if (removeWorkspace) void entry.workspace.remove().catch(() => { /* best-effort workspace removal */ }); },
+    () => { /* reaper retains workspace when cleanup fails */ },
+  );
 }
 
 function extractMessageText(message: OcxParsedRequest["context"]["messages"][number] | undefined): string {
@@ -205,7 +238,11 @@ function extractMessageText(message: OcxParsedRequest["context"]["messages"][num
   }
   if (typeof message.content === "string") return message.content;
   return message.content
-    .map(part => (part.type === "text" ? part.text : ""))
+    .map(part => {
+      if (part.type === "text") return part.text;
+      if (part.type === "thinking") return "";
+      return `\u0000${part.type}:${sha256(JSON.stringify(part))}`;
+    })
     .join("");
 }
 
@@ -216,104 +253,115 @@ function canonicalMessages(messages: readonly OcxParsedRequest["context"]["messa
 function endTurnSessionKey(model: string, history: readonly CanonicalMessage[]): string | undefined {
   const last = history.at(-1);
   if (!last || last.role !== "assistant" || !last.text.trim()) return undefined;
-  const digest = createHash("sha256")
-    .update(JSON.stringify([model, history.map(entry => [entry.role, entry.text.trim()])]))
-    .digest("hex");
+  const digest = sha256(JSON.stringify([model, history.map(entry => [entry.role, entry.text.trim()])]));
   return `end_turn:${digest}`;
 }
 
-function keepSession(key: string, sessionId: string, workspace: TurnWorkspace, model: string, live?: LiveAgy): void {
+function keepSession(
+  key: string,
+  sessionId: string,
+  workspace: TurnWorkspace,
+  model: string,
+  systemKey: string,
+  profileKey: string,
+  live?: LiveAgy,
+): void {
   const existing = keptSessions.get(key);
   if (existing) {
-    clearTimeout(existing.timer);
     keptSessions.delete(key);
-    dropLive(existing);
-    if (existing.workspace.dir !== workspace.dir) void existing.workspace.remove().catch(() => {});
+    retireKept(existing, existing.workspace.dir !== workspace.dir);
   }
   while (keptSessions.size >= MAX_KEPT_SESSIONS) {
     const oldestKey = keptSessions.keys().next().value;
     if (oldestKey === undefined) break;
     const oldest = keptSessions.get(oldestKey);
     keptSessions.delete(oldestKey);
-    if (oldest) {
-      clearTimeout(oldest.timer);
-      dropLive(oldest);
-      void oldest.workspace.remove().catch(() => {});
-    }
+    if (oldest) retireKept(oldest);
   }
   const timer = setTimeout(() => {
     const entry = keptSessions.get(key);
     keptSessions.delete(key);
-    if (entry) dropLive(entry);
-    void workspace.remove().catch(() => {});
+    if (entry) retireKept(entry);
+    else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
   }, RESUME_TTL_MS);
   timer.unref?.();
-  const entry: KeptSession = { sessionId, workspace, model, timer };
+  const entry: KeptSession = { sessionId, workspace, model, systemKey, profileKey, timer };
   if (live) {
     const lives = [...keptSessions.values()].filter(other => other.live);
-    for (let i = 0; i <= lives.length - MAX_LIVE; i++) dropLive(lives[i]!);
+    for (let i = 0; i <= lives.length - MAX_LIVE; i++) void dropLive(lives[i]!);
     entry.live = live;
-    live.timer = setTimeout(() => dropLive(entry), LIVE_TTL_MS);
+    live.timer = setTimeout(() => void dropLive(entry), LIVE_TTL_MS);
     live.timer.unref?.();
   }
   keptSessions.set(key, entry);
 }
 
 /** Take a kept entry: its live process when still usable, else only the session for a cold resume. */
-function claimKept(kept: KeptSession): { live?: LiveAgy; liveTail?: string } {
+function claimKept(kept: KeptSession): { live?: LiveAgy; liveTail?: string; reaping?: Promise<void> } {
   clearTimeout(kept.timer);
   const live = kept.live;
   kept.live = undefined;
-  if (!live) return {};
+  if (!live) return kept.reaping ? { reaping: kept.reaping } : {};
   clearTimeout(live.timer);
   const liveTail = live.claim();
-  if (liveTail === undefined) { live.release(); return {}; }
+  if (liveTail === undefined) {
+    const reaping = live.release();
+    reaping.catch(() => { /* observed by runTurn */ });
+    return { reaping };
+  }
   return { live, liveTail };
 }
 
 /** The kept session that produced the latest assistant tool call or end_turn reply, plus the messages that came after it. */
-export function takeKeptSession(parsed: OcxParsedRequest, model: string): (ResumeFrom & { workspace: TurnWorkspace }) | undefined {
+export function takeKeptSession(
+  parsed: OcxParsedRequest,
+  model: string,
+): (ResumeFrom & { workspace: TurnWorkspace; reaping?: Promise<void> }) | undefined {
   const messages = parsed.context.messages;
   const at = messages.findLastIndex(message => message.role === "assistant");
   const last = messages[at];
   if (!last || last.role !== "assistant" || at === messages.length - 1) return undefined;
+  const systemKey = systemKeyOf(parsed);
   let hasToolCall = false;
   if (typeof last.content !== "string") {
     for (const part of last.content) {
       if (part.type !== "toolCall") continue;
       hasToolCall = true;
       const kept = keptSessions.get(part.id);
-      if (!kept || kept.model !== model) continue;
+      if (!kept || kept.model !== model || kept.systemKey !== systemKey) continue;
       keptSessions.delete(part.id);
       const calls = { ...last, content: last.content.filter(p => p.type === "toolCall") };
       const delta = { ...parsed, context: { ...parsed.context, messages: [calls, ...messages.slice(at + 1)] } };
-      return { sessionId: kept.sessionId, workspace: kept.workspace, delta, ...claimKept(kept) };
+      return { sessionId: kept.sessionId, profileKey: kept.profileKey, workspace: kept.workspace, delta, ...claimKept(kept) };
     }
   }
   if (!hasToolCall) {
     const endKey = endTurnSessionKey(model, canonicalMessages(messages.slice(0, at + 1)));
     const kept = endKey ? keptSessions.get(endKey) : undefined;
-    if (kept && kept.model === model) {
+    if (kept && kept.model === model && kept.systemKey === systemKey) {
       keptSessions.delete(endKey!);
       const delta = { ...parsed, context: { ...parsed.context, messages: messages.slice(at + 1) } };
-      return { sessionId: kept.sessionId, workspace: kept.workspace, delta, ...claimKept(kept) };
+      return { sessionId: kept.sessionId, profileKey: kept.profileKey, workspace: kept.workspace, delta, ...claimKept(kept) };
     }
   }
   return undefined;
 }
 
 /** Test hook: register a kept session without a live turn. */
-export function keepSessionForTests(callId: string, sessionId: string, workspace: TurnWorkspace, model: string): void {
-  keepSession(callId, sessionId, workspace, model);
+export function keepSessionForTests(
+  callId: string,
+  sessionId: string,
+  workspace: TurnWorkspace,
+  model: string,
+  systemKey = DEFAULT_SYSTEM_KEY,
+  profileKey = DEFAULT_PROFILE_KEY,
+): void {
+  keepSession(callId, sessionId, workspace, model, systemKey, profileKey);
 }
 
 /** Test hook: drop all kept sessions and cancel their expiry timers. */
 export function clearKeptSessionsForTests(): void {
-  for (const kept of keptSessions.values()) {
-    clearTimeout(kept.timer);
-    dropLive(kept);
-    void kept.workspace.remove().catch(() => {});
-  }
+  for (const kept of keptSessions.values()) retireKept(kept);
   keptSessions.clear();
 }
 
@@ -371,13 +419,23 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       let version = await probeVersion(initial.path, incoming.abortSignal);
       if (incoming.abortSignal?.aborted) return;
       if (!version.ok) { emitVersionFailure(version, emit); return; }
-      const kept = takeKeptSession(parsed, requested);
+      let kept = takeKeptSession(parsed, requested);
+      if (kept?.reaping) {
+        try { await kept.reaping; } catch {
+          // Retain the workspace and fall back to a fresh session when the prior child could not be reaped.
+          kept = undefined;
+        }
+      }
       const toolsKey = toolsKeyOf(parsed);
       // The live process's MCP bridge serves the catalog and binary it started with; a change needs a fresh process.
       if (kept?.live && (kept.live.toolsKey !== toolsKey || kept.live.executableIdentity !== initial.identity)) {
-        kept.live.release();
+        const reaping = kept.live.release();
         kept.live = undefined;
         kept.liveTail = undefined;
+        try { await reaping; } catch {
+          // Retain the workspace and fall back to a fresh session when the prior child could not be reaped.
+          kept = undefined;
+        }
       }
       let workspace: TurnWorkspace;
       try { workspace = kept?.workspace ?? await makeWorkspace(); } catch {
@@ -392,20 +450,24 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           const toolDir = kept && parsed.context.tools?.length ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
           tools = await stageClientTools(parsed, toolDir);
         } catch {
-          kept?.live?.release();
+          if (kept?.live) await kept.live.release();
           await cleanup(workspace);
           emit(invalidRequest("agy_acp_tool_catalog", "The client tool catalog could not be prepared."));
           return;
         }
         const executable = readAgyExecutable(binary);
         if (incoming.abortSignal?.aborted || !executable) {
-          kept?.live?.release();
+          if (kept?.live) await kept.live.release();
           await cleanup(workspace);
           if (!incoming.abortSignal?.aborted) emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT));
           return;
         }
         if (executable.identity !== initial.identity) {
-          if (kept?.live) { kept.live.release(); kept.live = undefined; kept.liveTail = undefined; }
+          if (kept?.live) {
+            await kept.live.release();
+            kept.live = undefined;
+            kept.liveTail = undefined;
+          }
           const refreshed = await probeVersion(executable.path, incoming.abortSignal);
           if (incoming.abortSignal?.aborted || !refreshed.ok || readAgyExecutable(binary)?.identity !== executable.identity) {
             await cleanup(workspace);
@@ -437,10 +499,18 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     try {
       profile = selectedLaunch(turn.version);
     } catch {
-      resumeFrom?.live?.release();
+      if (resumeFrom?.live) await resumeFrom.live.release();
       await cleanup(workspace);
       emit(failure("agy_acp_unavailable", "Check the selected account with ocx account agy list and use agy 1.5.18+ for named accounts."));
       return;
+    }
+    const profileKey = JSON.stringify([profile.args, profile.env]);
+    const systemKey = systemKeyOf(parsed);
+    if (resumeFrom && (resumeFrom.profileKey !== profileKey || (resumeFrom.live && resumeFrom.live.profileKey !== profileKey))) {
+      // The new child reuses this workspace, so the old one must be gone first; a failed reap retains it via the caller.
+      const previous = resumeFrom.live;
+      resumeFrom = undefined;
+      await previous?.release();
     }
     const live = resumeFrom?.live;
     let child: AgyAcpChild;
@@ -485,7 +555,6 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let sawFrame = false;
     let buffer = resumeFrom?.liveTail ?? "";
     let totalBytes = 0;
-    const canonicalInput = canonicalMessages(parsed.context.messages);
     let emittedText = "";
     const output = new AcpTurnOutput(emitOutput);
     let resolveTurn!: () => void;
@@ -536,10 +605,11 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }).then(() => {
         if (keepEndTurn && endTurnReapedOk) {
           const endKey = !aborted && !incoming.abortSignal?.aborted
-            ? endTurnSessionKey(requested, [...canonicalInput, { role: "assistant", text: emittedText }])
+            ? endTurnSessionKey(requested, [...canonicalMessages(parsed.context.messages), { role: "assistant", text: emittedText }])
             : undefined;
-          if (endKey) keepSession(endKey, sessionId!, workspace, requested, endLive);
-          else { endLive?.release(); void workspace.remove().catch(() => {}); }
+          if (endKey) keepSession(endKey, sessionId!, workspace, requested, systemKey, profileKey, endLive);
+          else if (endLive) void endLive.release().then(() => workspace.remove().catch(() => { /* best-effort workspace removal */ }), () => { /* reaper retains workspace */ });
+          else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
         }
         if (!aborted && !incoming.abortSignal?.aborted && terminal) {
           if (terminal.type === "done" && terminal.stopReason === "tool_use") {
@@ -574,29 +644,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       buffer = "";
       const seen = new Set<string>([...rejectedToolCalls, ...batchIds, ...permissionCancelledCalls]);
       if (pendingTool) seen.add(pendingTool.id);
-      let tail = pending;
+      let tail = "";
       let gone = false;
-      // Idle: keep draining so the pipe never blocks, and remember late tool call ids.
-      const onIdle = (chunk: string): void => {
-        tail += chunk;
-        for (let i = tail.indexOf("\n"); i >= 0; i = tail.indexOf("\n")) {
-          const line = tail.slice(0, i);
-          tail = tail.slice(i + 1);
-          try {
-            const id = (JSON.parse(line) as { params?: { update?: { toolCallId?: unknown } } }).params?.update?.toolCallId;
-            if (typeof id === "string") seen.add(id);
-          } catch { /* not a frame */ }
-        }
-        if (tail.length > MAX_ACP_LINE_BYTES) tail = "";
-      };
-      const onGone = (): void => { gone = true; };
-      stdout.on("data", onIdle);
-      child.on("close", onGone);
+      let released: Promise<void> | undefined;
       const detach = (): void => { stdout.off("data", onIdle); child.off("close", onGone); };
-      let released = false;
-      return {
+      const liveHandle: LiveAgy = {
         child, nextId, configOptions: lastConfigOptions, allowsImage, toolsKey: turn.toolsKey,
-        executableIdentity: turn.executableIdentity, seen,
+        executableIdentity: turn.executableIdentity, profileKey, seen,
         claim: () => {
           detach();
           if (gone || child.exitCode !== null || child.signalCode !== null
@@ -606,14 +660,43 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           return handed;
         },
         release: () => {
-          if (released) return;
-          released = true;
-          detach();
-          try { stdin.end(); } catch { /* already closed */ }
-          try { stdout.destroy(); } catch { /* already closed */ }
-          void reap(child).catch(() => {});
+          if (!released) {
+            detach();
+            try { stdin.end(); } catch { /* already closed */ }
+            try { stdout.destroy(); } catch { /* already closed */ }
+            released = reap(child);
+          }
+          return released;
         },
       };
+      // Idle: keep draining so the pipe never blocks, remember late tool call ids, and track config updates.
+      const onIdle = (chunk: string): void => {
+        tail += chunk;
+        for (let i = tail.indexOf("\n"); i >= 0; i = tail.indexOf("\n")) {
+          const line = tail.slice(0, i);
+          tail = tail.slice(i + 1);
+          try {
+            const frame = JSON.parse(line) as {
+              method?: unknown;
+              params?: { sessionId?: unknown; update?: { sessionUpdate?: unknown; toolCallId?: unknown; configOptions?: unknown } };
+            };
+            const update = frame.params?.update;
+            if (typeof update?.toolCallId === "string") seen.add(update.toolCallId);
+            if (frame.method === "session/update"
+              && (frame.params?.sessionId === undefined || frame.params.sessionId === sessionId)
+              && update?.sessionUpdate === "config_option_update"
+              && update.configOptions !== undefined) {
+              liveHandle.configOptions = update.configOptions;
+            }
+          } catch { /* not a frame */ }
+        }
+        if (tail.length > MAX_ACP_LINE_BYTES) tail = "";
+      };
+      const onGone = (): void => { gone = true; };
+      if (pending) onIdle(pending);
+      stdout.on("data", onIdle);
+      child.on("close", onGone);
+      return liveHandle;
     }
 
     /** End agy's open turn so it persists the history, collect sibling calls, take its usage, and keep the session (and child when live). */
@@ -669,13 +752,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }
       // Only a process that answered the cancelled prompt is in a known state for the next one.
       const lv = replied ? goLive(tail) : undefined;
-      if (lv) return keepSession(callId, sessionId!, workspace, requested, lv);
+      if (lv) return keepSession(callId, sessionId!, workspace, requested, systemKey, profileKey, lv);
       try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
-        if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => {});
+        if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => { /* best-effort workspace removal */ });
         throw error;
       }
-      keepSession(callId, sessionId!, workspace, requested);
+      keepSession(callId, sessionId!, workspace, requested, systemKey, profileKey);
     }
 
     function emitOutput(type: "text_delta" | "thinking_delta", text: string): void {
@@ -826,9 +909,12 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           ? r.sessionId
           : kind === "session/resume" ? resumeFrom?.sessionId : undefined;
         if (!resolvedSessionId) return fail("agy_acp_protocol", `${kind}: no session`);
-        sessionId = resolvedSessionId;
         const initialState = parseConfigOptions(r.configOptions);
-        if (!initialState) return fail("agy_acp_unsupported_selection");
+        if (!initialState) {
+          if (kind === "session/resume" && !live) { resumeFrom = undefined; return startNewSession(); }
+          return fail("agy_acp_unsupported_selection");
+        }
+        sessionId = resolvedSessionId;
         state = initialState;
         lastConfigOptions = r.configOptions;
         const proof = proveModel(state, "initial", requested);
@@ -905,10 +991,26 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const status = record?.status;
       if (id && rejectedToolCalls.has(id)) return true;
       if (id && pendingTool && id !== pendingTool.id) {
+        if (status === "failed" || (status === "cancelled" && !permissionCancelledCalls.has(id))) {
+          rejectedToolCalls.add(id);
+          permissionCancelledCalls.delete(id);
+          if (batchIds.delete(id)) {
+            const idx = batchTools.findIndex(item => item.id === id);
+            if (idx >= 0) batchTools.splice(idx, 1);
+          }
+          return true;
+        }
+        if (batchIds.has(id)) {
+          if (permission) permissionCancelledCalls.add(id);
+          return true;
+        }
+        if (promptReplied) return true;
         // A sibling call from the same model step, possibly in the same stdout chunk as the first.
-        if (!batchIds.has(id)) {
-          const sib = tools.capture(call, true);
-          if (sib) { batchIds.add(id); batchTools.push(sib); }
+        const sib = tools.capture(call, true);
+        if (sib) {
+          if (permission) permissionCancelledCalls.add(id);
+          batchIds.add(id);
+          batchTools.push(sib);
         }
         return true;
       }
@@ -916,7 +1018,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (status === "failed" || (status === "cancelled" && !permissionCancelledCalls.has(id))) {
           rejectedToolCalls.add(id);
           permissionCancelledCalls.delete(id);
-          if (pendingTool?.id === id) pendingTool = undefined;
+          if (pendingTool?.id === id) {
+            pendingTool = batchTools.shift();
+            if (pendingTool) {
+              batchIds.delete(pendingTool.id);
+              schedulePendingToolSettle();
+            }
+          }
           return true;
         }
       }
