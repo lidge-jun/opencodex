@@ -137,6 +137,8 @@ function ProviderSettingsForm({
   const [preserveReasoningReplay, setPreserveReasoningReplay] = useState(initial.draft.preserveReasoningReplay);
   const [liveModels, setLiveModels] = useState(initial.draft.liveModels);
   const [subscriptionRetries, setSubscriptionRetries] = useState(initial.draft.subscriptionRetries);
+  const [subscriptionRetryHoldMs, setSubscriptionRetryHoldMs] = useState(initial.draft.subscriptionRetryHoldMs);
+  const [extendedOverloadWait, setExtendedOverloadWait] = useState(initial.draft.extendedOverloadWait);
   const [cursorHttpVersion, setCursorHttpVersion] = useState<CursorHttpVersion>(initial.draft.cursorHttpVersion);
   const [baseline, setBaseline] = useState<ProviderSettingsDraft>(initial.baseline);
   const [saving, setSaving] = useState(false);
@@ -183,10 +185,11 @@ function ProviderSettingsForm({
   const draft = useMemo<ProviderSettingsDraft>(() => ({
     adapter, baseUrl, project, location, defaultModel, codexDaybreakModel, authMode, apiKeyTransport, note,
     allowPrivateNetwork, preserveReasoningReplay, liveModels, cursorHttpVersion, subscriptionRetries,
+    subscriptionRetryHoldMs, extendedOverloadWait,
     pacingEnabled, keyPacing, pacingRpm, pacingDelay, pacingConcurrency, pacingModels,
   }), [adapter, allowPrivateNetwork, apiKeyTransport, authMode, baseUrl, codexDaybreakModel, cursorHttpVersion, defaultModel,
     keyPacing, liveModels, location, note, pacingConcurrency, pacingDelay, pacingEnabled, pacingModels, pacingRpm,
-    preserveReasoningReplay, project, subscriptionRetries]);
+    preserveReasoningReplay, project, subscriptionRetries, subscriptionRetryHoldMs, extendedOverloadWait]);
 
   const applyDraft = (next: ProviderSettingsDraft) => {
     setAdapter(next.adapter);
@@ -202,6 +205,8 @@ function ProviderSettingsForm({
     setPreserveReasoningReplay(next.preserveReasoningReplay);
     setLiveModels(next.liveModels);
     setSubscriptionRetries(next.subscriptionRetries);
+    setSubscriptionRetryHoldMs(next.subscriptionRetryHoldMs);
+    setExtendedOverloadWait(next.extendedOverloadWait);
     setCursorHttpVersion(next.cursorHttpVersion);
     setPacingEnabled(next.pacingEnabled);
     setKeyPacing({ ...next.keyPacing, ...(next.keyPacing.keys ? { keys: { ...next.keyPacing.keys } } : {}) });
@@ -593,10 +598,32 @@ function ProviderSettingsForm({
       {isCanonicalOpenAi && (
         <div className="pwi-settings-field">
           <span className="pwi-settings-label">{t("pws.subscriptionRetries")}</span>
-          <Select fullWidth label={t("pws.subscriptionRetries")} value={subscriptionRetries} onChange={setSubscriptionRetries}
+          <Select fullWidth label={t("pws.subscriptionRetries")} value={subscriptionRetries} onChange={value => {
+            setSubscriptionRetries(value);
+            if (Number(value) === 0) setExtendedOverloadWait(false);
+          }}
             options={[{ value: "", label: t("pws.subscriptionRetriesDefault") }, ...Array.from({ length: 10 }, (_, i) => ({
               value: String(i), label: String(i),
             }))]} />
+          <label className="pwi-settings-field">
+            <span className="pwi-settings-label">{t("pws.subscriptionRetryHold")}</span>
+            <input className="input" type="number" min="1000" max="120000" step="1000"
+              value={subscriptionRetryHoldMs} onChange={e => setSubscriptionRetryHoldMs(e.target.value)}
+              placeholder="10000" />
+          </label>
+          <span className="pwi-settings-hint">{t("pws.subscriptionRetriesHint")}</span>
+        </div>
+      )}
+      {isCanonicalOpenAi && Number(subscriptionRetries) > 0 && (
+        <div className="pwi-settings-field">
+          <span className="pwi-settings-label">{t("pws.overloadWait")}</span>
+          <Select fullWidth label={t("pws.overloadWait")} value={extendedOverloadWait ? "extended" : "standard"}
+            onChange={value => setExtendedOverloadWait(value === "extended")}
+            options={[
+              { value: "standard", label: t("pws.overloadWaitStandard") },
+              { value: "extended", label: t("pws.overloadWaitExtended") },
+            ]} />
+          <span className="pwi-settings-hint">{t("pws.overloadWaitHint")}</span>
         </div>
       )}
       {adapter.trim() === "cursor" && (

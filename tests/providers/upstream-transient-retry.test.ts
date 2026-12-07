@@ -38,8 +38,10 @@ describe("transientRetryPolicyFor", () => {
   });
 
   test("a bare object opts in with defaults", () => {
-    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: {} })).toEqual({ enabled: true, attempts: 3 });
-    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: { attempts: 5 } })).toEqual({ enabled: true, attempts: 5 });
+    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: {} })).toEqual({ enabled: true, attempts: 3, holdMaxMs: 10_000 });
+    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: { attempts: 5 } })).toEqual({ enabled: true, attempts: 5, holdMaxMs: 10_000 });
+    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: { attempts: 5, holdMaxMs: 90_000 } }))
+      .toEqual({ enabled: true, attempts: 5, holdMaxMs: 90_000 });
   });
 
   test("key-auth adapters and canonical ChatGPT forward qualify", () => {
@@ -51,7 +53,7 @@ describe("transientRetryPolicyFor", () => {
       ...base,
       adapter: "openai-responses",
       transientRetryOn5xx: { attempts: 1 },
-    } as unknown as OcxProviderConfig)).toEqual({ enabled: true, attempts: 1 });
+    } as unknown as OcxProviderConfig)).toEqual({ enabled: true, attempts: 1, holdMaxMs: 10_000 });
     // The adapter gate is the accepted scope, not an incidental detail: without it any
     // generic key-auth provider would inherit the policy.
     for (const adapter of ["anthropic", "google"]) {
@@ -60,7 +62,7 @@ describe("transientRetryPolicyFor", () => {
     expect(transientRetryPolicyFor({
       ...base, adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex",
       transientRetryOn5xx: { attempts: 6 },
-    })).toEqual({ enabled: true, attempts: 6 });
+    })).toEqual({ enabled: true, attempts: 6, holdMaxMs: 10_000 });
     expect(transientRetryPolicyFor({
       ...base, adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex",
       transientRetryOn5xx: { enabled: true },
@@ -75,7 +77,17 @@ describe("transientRetryPolicyFor", () => {
     }
     // An omitted authMode is the documented key-auth default for custom providers.
     expect(transientRetryPolicyFor({ adapter: "openai-chat", transientRetryOn5xx: {} } as unknown as OcxProviderConfig))
-      .toEqual({ enabled: true, attempts: 3 });
+      .toEqual({ enabled: true, attempts: 3, holdMaxMs: 10_000 });
+  });
+
+  test("extended overload waits require an enabled, explicitly budgeted canonical subscription", () => {
+    const canonical = { ...base, adapter: "openai-responses", authMode: "forward",
+      baseUrl: "https://chatgpt.com/backend-api/codex" } as const;
+    const policy = { attempts: 3, overloadBackoff: "extended" } as const;
+    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: policy })).toEqual({ ...policy, enabled: true, holdMaxMs: 10_000 });
+    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: { overloadBackoff: "extended" } })).toBeNull();
+    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: { ...policy, enabled: false } })).toBeNull();
+    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: policy })).toEqual({ enabled: true, attempts: 3, holdMaxMs: 10_000 });
   });
 });
 

@@ -495,6 +495,78 @@ describe("retryBackoffDelayMs", () => {
     }
   });
 
+  test("an opted-in HTTP overload follows the extended ladder within the original send count", async () => {
+    silenceWarn();
+    jest.useFakeTimers();
+    const timers = spyOn(globalThis, "setTimeout");
+    const random = spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const refusals = [{ code: "server_is_overloaded" }, { code: "overloaded_error" }, { code: "policy_capacity_unavailable" },
+        { type: "overloaded_error" }, { code: "server_is_overloaded" }, { code: "server_is_overloaded" }];
+      const failures = refusals.map((error, i) => Response.json({ error }, {
+        status: 503, headers: i === 0 ? { "retry-after": "3" } : undefined,
+      }));
+      const { calls, doFetch } = mockDoFetch([...failures, new Response("ok")]);
+      const pending = fetchWithTransientRetry(doFetch, { attempts: 7, overloadBackoff: "extended" });
+      const waits = [3_000, 5_000, 10_000, 20_000, 40_000, 40_000];
+      for (const [i, ms] of waits.entries()) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(calls).toHaveLength(i + 1);
+        expect(timers.mock.calls.at(-1)?.[1]).toBe(ms);
+        jest.advanceTimersByTime(ms - 1);
+        expect(calls).toHaveLength(i + 1);
+        jest.advanceTimersByTime(1);
+      }
+      expect(await (await pending).text()).toBe("ok");
+      expect(calls).toHaveLength(7);
+    } finally {
+      random.mockRestore();
+      timers.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  test.each([
+    { code: "server_is_overloaded", mode: undefined },
+    { code: "remote_gateway_error", mode: "extended" as const },
+  ])("ordinary timing for $code with overload profile $mode", async ({ code, mode }) => {
+    silenceWarn();
+    jest.useFakeTimers();
+    const timers = spyOn(globalThis, "setTimeout");
+    const random = spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const { calls, doFetch } = mockDoFetch([Response.json({ error: { code, message: "server_is_overloaded" } },
+        { status: 503 }), new Response("ok")]);
+      const pending = fetchWithTransientRetry(doFetch, { attempts: 2, overloadBackoff: mode });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(timers.mock.calls.at(-1)?.[1]).toBe(400);
+      jest.advanceTimersByTime(400);
+      expect(await (await pending).text()).toBe("ok");
+      expect(calls).toHaveLength(2);
+    } finally {
+      random.mockRestore(); timers.mockRestore(); jest.useRealTimers();
+    }
+  });
+
+  test("an extended wait beyond the caller's deadline preserves the refusal", async () => {
+    const refusal = Response.json({ error: { code: "server_is_overloaded" } }, { status: 503 });
+    const { calls, doFetch } = mockDoFetch([refusal]);
+    const result = await fetchWithTransientRetry(doFetch, { attempts: 2, overloadBackoff: "extended", retryAfterCeilingMs: 1_000 });
+    expect(await result.json()).toEqual({ error: { code: "server_is_overloaded" } });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("cancelling an extended wait prevents the next physical send", async () => {
+    silenceWarn();
+    const abort = new AbortController();
+    const { calls, doFetch } = mockDoFetch([Response.json({ error: { code: "server_is_overloaded" } }, { status: 503 })]);
+    const pending = fetchWithTransientRetry(doFetch, { attempts: 2, overloadBackoff: "extended", abortSignal: abort.signal });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    abort.abort();
+    await expect(pending).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+
   test("a caller deadline shorter than the default is not slept past (#4546)", async () => {
     silenceWarn();
     const limited = new Response("overloaded", {

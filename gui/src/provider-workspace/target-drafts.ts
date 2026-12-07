@@ -43,6 +43,8 @@ export interface ProviderSettingsDraft {
   preserveReasoningReplay: boolean;
   liveModels: boolean;
   subscriptionRetries: string;
+  subscriptionRetryHoldMs: string;
+  extendedOverloadWait: boolean;
   cursorHttpVersion: "http2" | "http1.1";
   pacingEnabled: boolean;
   keyPacing: ProviderSettingsKeyPacing;
@@ -158,6 +160,11 @@ function subscriptionRetries(item: WorkspaceItem): string {
   return String(policy.attempts - 1);
 }
 
+function subscriptionRetryHoldMs(item: WorkspaceItem): string {
+  const value = item.transientRetryOn5xx?.holdMaxMs;
+  return value === undefined ? "" : String(value);
+}
+
 export function providerSettingsDraftFromItem(item: WorkspaceItem): ProviderSettingsDraft {
   const liveModelDiscoverySupported = providerSupportsLiveModelDiscovery(item.name, item);
   return {
@@ -174,6 +181,8 @@ export function providerSettingsDraftFromItem(item: WorkspaceItem): ProviderSett
     preserveReasoningReplay: item.preserveResponsesReasoningContent === true,
     liveModels: liveModelDiscoverySupported ? item.liveModels !== false : false,
     subscriptionRetries: subscriptionRetries(item),
+    subscriptionRetryHoldMs: subscriptionRetryHoldMs(item),
+    extendedOverloadWait: Number(subscriptionRetries(item)) > 0 && item.transientRetryOn5xx?.overloadBackoff === "extended",
     cursorHttpVersion: effectiveCursorHttpVersion(item.upstreamHttpVersion),
     pacingEnabled: item.requestPacing?.enabled === true,
     keyPacing: {
@@ -320,7 +329,9 @@ export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved:
     || draft.note.trim() !== (saved.note ?? "")
     || draft.allowPrivateNetwork !== (saved.allowPrivateNetwork ?? false)
     || draft.liveModels !== savedLiveModels
-    || (saved.name === "openai" && draft.subscriptionRetries !== subscriptionRetries(saved))
+    || (saved.name === "openai" && (draft.subscriptionRetries !== subscriptionRetries(saved)
+      || draft.subscriptionRetryHoldMs !== subscriptionRetryHoldMs(saved)
+      || (Number(draft.subscriptionRetries) > 0 && draft.extendedOverloadWait !== (saved.transientRetryOn5xx?.overloadBackoff === "extended"))))
     || (adapter === "cursor" && draft.cursorHttpVersion !== savedCursorHttpVersion);
 }
 
@@ -369,8 +380,26 @@ export function providerSettingsDeltaPatch(
   if (supportsReasoningReplay && draft.preserveReasoningReplay !== baseline.preserveReasoningReplay) {
     patch.preserveResponsesReasoningContent = draft.preserveReasoningReplay;
   }
-  if (saved.name === "openai" && draft.subscriptionRetries !== baseline.subscriptionRetries) {
-    patch.transientRetryOn5xx = draft.subscriptionRetries === "" ? null : { attempts: Number(draft.subscriptionRetries) + 1 };
+  const countChanged = draft.subscriptionRetries !== baseline.subscriptionRetries;
+  const waitChanged = draft.extendedOverloadWait !== baseline.extendedOverloadWait;
+  const holdChanged = draft.subscriptionRetryHoldMs !== baseline.subscriptionRetryHoldMs;
+  const retries = countChanged ? draft.subscriptionRetries : subscriptionRetries(saved);
+  if (saved.name === "openai" && (countChanged || holdChanged || (waitChanged && Number(retries) > 0))) {
+    if (countChanged && retries === "") {
+      patch.transientRetryOn5xx = null;
+    } else {
+      const retryPolicy = { ...(saved.transientRetryOn5xx ?? {}) };
+      if (countChanged) retryPolicy.attempts = Number(retries) + 1;
+      if (holdChanged) {
+        delete retryPolicy.holdMaxMs;
+        if (draft.subscriptionRetryHoldMs !== "") retryPolicy.holdMaxMs = Number(draft.subscriptionRetryHoldMs);
+      }
+      if (waitChanged || (countChanged && Number(retries) === 0)) {
+        delete retryPolicy.overloadBackoff;
+        if (Number(retries) > 0 && draft.extendedOverloadWait) retryPolicy.overloadBackoff = "extended";
+      }
+      patch.transientRetryOn5xx = retryPolicy;
+    }
   }
   if (adapter === "cursor" && draft.cursorHttpVersion !== baseline.cursorHttpVersion) {
     patch.upstreamHttpVersion = draft.cursorHttpVersion === "http1.1" ? "http1.1" : null;
@@ -413,6 +442,8 @@ export function rebaseProviderSettingsDraft(
     preserveReasoningReplay: pick("preserveReasoningReplay"),
     liveModels: pick("liveModels"),
     subscriptionRetries: pick("subscriptionRetries"),
+    subscriptionRetryHoldMs: pick("subscriptionRetryHoldMs"),
+    extendedOverloadWait: pick("extendedOverloadWait"),
     cursorHttpVersion: pick("cursorHttpVersion"),
     pacingEnabled: pick("pacingEnabled"),
     keyPacing: pick("keyPacing"),

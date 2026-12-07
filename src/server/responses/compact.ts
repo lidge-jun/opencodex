@@ -1299,14 +1299,14 @@ export async function handleResponsesCompact(
       const reporter = createPhysicalSendReporter(sendBudget, spendTarget);
       const beforeSend = reporter.beforeSend;
       if (enteredWithConfiguredSend && beforeSend) reporter.beforeSend = () => beforeSend(true);
+      const retryPolicy = transientRetryPolicyFor(sendProvider);
       return fetchWithTransientRetry(doFetch, {
           abortSignal: req.signal,
           label: safeHostLabel(compactUrl), destination: errorDestinationLabel(compactUrl),
           // Key auth and opted-in canonical ChatGPT use the configured logical-request total,
           // intersected with the shared base remainder as in ordinary Responses.
-          attempts: sendBudget.remainingBaseSends(transientSendCapFor(
-            transientRetryPolicyFor(sendProvider)?.attempts, sendBudget.used,
-          )),
+          attempts: sendBudget.remainingBaseSends(transientSendCapFor(retryPolicy?.attempts, sendBudget.used)),
+          overloadBackoff: retryPolicy?.overloadBackoff,
           reserveRetrySpend: () => sendBudget.explicitSendCeiling !== undefined && sendBudget.spendEnforced === true,
           readRetryResponseBody: readCompactRetryBody,
           onSendsConsumed: reporter,
