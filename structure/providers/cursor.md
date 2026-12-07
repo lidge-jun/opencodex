@@ -11,6 +11,9 @@ Cursor's direct adapter does not enter the OpenAI Chat serializer's
 [chronological instruction ordering](chat-compat.md#chronological-in-conversation-instructions).
 
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
+Cursor processes compressed Connect frames sequentially with asynchronous codecs and a 16 MiB
+output ceiling per frame. The transport charges the expanded output while it is being handled.
+The client-tool grace timer waits for complete frames already received when it fires. Settlement cancels queued decoding.
 
 ## Cursor Native Exec
 

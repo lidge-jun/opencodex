@@ -2,8 +2,9 @@ import { CursorForegroundShellOwner } from "./native-foreground-shell";
 import http2 from "node:http2";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { namespacedToolName, type OcxProviderConfig, type OcxUsage } from "../../types";
-import { CONNECT_FLAG_END_STREAM, ConnectFrameError, consumeConnectFrames, encodeConnectFrame } from "./framing";
+import { CONNECT_FLAG_END_STREAM, CONNECT_FRAME_HEADER_BYTES, ConnectFrameError, consumeConnectFrames, encodeConnectFrame } from "./framing";
 import { decompressConnectFramePayload } from "./connect-decompress";
+import { CursorFrameWork } from "./frame-work";
 import {
   CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
   CURSOR_MAX_CONNECT_FRAME_BYTES,
@@ -513,6 +514,8 @@ class LiveCursorTransport implements CursorTransport {
   private readonly streamHealthClock: CursorStreamHealthClock;
   private committed = false;
   private expectedClose = false;
+  private frameAbort?: AbortController;
+  private afterReceivedFrames?: (run: () => void) => void;
   /**
    * True once a terminal (`done` or `error`) has been admitted to the outbound queue. Read only
    * by the EOF branch below: after a mapper error the bridge has already failed the turn, so
@@ -963,6 +966,7 @@ class LiveCursorTransport implements CursorTransport {
   }
 
   async close(): Promise<void> {
+    this.frameAbort?.abort();
     const shellCleanup = this.startShellCleanup();
     if (this.heartbeat) clearInterval(this.heartbeat);
     if (this.turnEndedCloseTimer) clearTimeout(this.turnEndedCloseTimer);
@@ -980,6 +984,7 @@ class LiveCursorTransport implements CursorTransport {
   }
 
   private cancelCursorRun(): void {
+    this.frameAbort?.abort();
     void this.startShellCleanup();
     this.expectedClose = true;
     this.clearPendingFinalize();
@@ -1079,7 +1084,8 @@ class LiveCursorTransport implements CursorTransport {
     graceMsOverride?: number,
   ): void {
     this.clearPendingFinalize();
-    const run = (): void => {
+    const run = (): void => this.afterReceivedFrames?.(() => {
+      if (this.pendingFinalizeRun !== run) return;
       this.pendingFinalize = undefined;
       this.pendingFinalizeRun = undefined;
       if (this.expectedClose) return;
@@ -1107,7 +1113,7 @@ class LiveCursorTransport implements CursorTransport {
         checkpointGraceExtended: this.checkpointGraceExtended,
       });
       this.cancelCursorRun();
-    };
+    });
     this.pendingFinalizeRun = run;
     this.pendingFinalize = setTimeout(run, graceMsOverride ?? this.activeClientToolFinalizeGraceMs);
   }
@@ -1126,6 +1132,8 @@ class LiveCursorTransport implements CursorTransport {
     }
     this.turnStartedAt = Date.now();
     this.framesReceived = 0;
+    const frameAbort = new AbortController();
+    this.frameAbort = frameAbort;
     this.checkpointGraceExtended = false;
     // A turn must not inherit the previous one's snapshot: a stale capture would make
     // shouldExtendForCheckpointCapture skip the wait this turn actually needs.
@@ -1181,6 +1189,8 @@ class LiveCursorTransport implements CursorTransport {
       fail,
       finish,
       clearTimer: () => {
+        frameAbort.abort();
+        if (this.frameAbort === frameAbort) this.afterReceivedFrames = undefined;
         detachAbortListener?.();
         detachAbortListener = undefined;
         void this.startShellCleanup();
@@ -1259,7 +1269,7 @@ class LiveCursorTransport implements CursorTransport {
       backlogStart = start;
       backlogEnd = end + chunk.byteLength;
     };
-    let frameWork: Promise<void> = Promise.resolve();
+    const frameWork = new CursorFrameWork(err => failAndClear(err instanceof Error ? err : new Error(String(err))));
     // Idempotent terminal owner for the backlog lease: every settle/close path
     // must leave the raw charge at zero instead of relying on budget disposal.
     let backlogLeaseReleased = false;
@@ -1272,12 +1282,9 @@ class LiveCursorTransport implements CursorTransport {
       backlogStart = 0;
       backlogEnd = 0;
     };
-    const handleFrame = async (frame: ReturnType<typeof consumeConnectFrames>["frames"][number]) => {
+    const dispatchFrame = async (flags: number, framePayload: Uint8Array) => {
       this.framesReceived++;
-      const framePayload = frame.compressed
-        ? decompressConnectFramePayload(frame.payload, contentEncoding, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES)
-        : frame.payload;
-      if ((frame.flags & CONNECT_FLAG_END_STREAM) === CONNECT_FLAG_END_STREAM) {
+      if ((flags & CONNECT_FLAG_END_STREAM) === CONNECT_FLAG_END_STREAM) {
         const endError = parseConnectEndStreamError(framePayload);
         debugProviderDiagnostic("cursor", "connect-end-stream", endError ? {
           code: cursorConnectErrorCode(framePayload),
@@ -1336,10 +1343,22 @@ class LiveCursorTransport implements CursorTransport {
       this.noteInboundFrame(livenessOnly);
       await this.handleServerMessage(decoded, state, push);
     };
+    const handleFrame = async (frame: ReturnType<typeof consumeConnectFrames>["frames"][number]) => {
+      if (frameAbort.signal.aborted) return;
+      if (!frame.compressed) return dispatchFrame(frame.flags, frame.payload);
+      const payload = await decompressConnectFramePayload(frame.payload, contentEncoding,
+        CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, frameAbort.signal);
+      if (frameAbort.signal.aborted) return;
+      const outputLease = payload === frame.payload ? undefined
+        : this.translatorBudget.reserveTransient(payload.byteLength, { kind: "cursor_transport" });
+      try { await dispatchFrame(frame.flags, payload); } finally { outputLease?.release(); }
+    };
     const drainPendingFrames = () => {
+      if (frameAbort.signal.aborted) return;
       const availableSlots = CURSOR_MAX_PENDING_FRAMES - this.pendingTransportFrames;
       const used = backlogEnd - backlogStart;
       if (availableSlots <= 0 || used === 0) {
+        if (used === 0) frameWork.noCompleteFrameRemaining();
         this.updateTransportFlowControl();
         return;
       }
@@ -1360,22 +1379,30 @@ class LiveCursorTransport implements CursorTransport {
       for (const frame of decoded.frames) {
         this.pendingTransportFrames += 1;
         this.updateTransportFlowControl();
-        frameWork = frameWork
-          .then(() => handleFrame(frame))
-          .catch(err => failAndClear(err instanceof Error ? err : new Error(String(err))))
-          .finally(() => {
+        frameWork.frame(CONNECT_FRAME_HEADER_BYTES + frame.payload.byteLength, async () => {
+          try { await handleFrame(frame); }
+          catch (err) { failAndClear(err instanceof Error ? err : new Error(String(err))); }
+          finally {
             this.releaseTransportBytes(frame.payload.byteLength);
             this.pendingTransportFrames = Math.max(0, this.pendingTransportFrames - 1);
             this.updateTransportFlowControl();
             drainPendingFrames();
-          });
+          }
+        });
       }
+      if (decoded.frames.length < availableSlots) frameWork.noCompleteFrameRemaining();
     };
+    const afterReceivedFrames = (run: () => void) => {
+      if (frameAbort.signal.aborted) return;
+      frameWork.afterReceived(backlogEnd - backlogStart, () => { if (!frameAbort.signal.aborted) run(); });
+      drainPendingFrames();
+    };
+    this.afterReceivedFrames = afterReceivedFrames;
     const onData = (chunk: string | Uint8Array) => {
       this.clearFirstFrameTimer();
       // Once the turn has settled, late network bytes must never be charged —
       // the backlog lease is already released and nobody would own these.
-      if (settler.settled()) return;
+      if (settler.settled() || frameAbort.signal.aborted) return;
       if (!this.firstFrameLogged) {
         this.firstFrameLogged = true;
         this.firstFrameAt = Date.now();
@@ -1405,7 +1432,9 @@ class LiveCursorTransport implements CursorTransport {
       const status = trailers["grpc-status"];
       if (status !== undefined) debugProviderDiagnostic("cursor", "trailers", { grpcStatus: String(status) });
       if (status && status !== "0") {
-        failAndClear(formatCursorGrpcTrailerError(status, trailers["grpc-message"]));
+        // HTTP/2 trailers follow DATA on this stream, including complete frames still decoding.
+        const error = formatCursorGrpcTrailerError(status, trailers["grpc-message"]);
+        afterReceivedFrames(() => failAndClear(error));
       }
     };
     const onStreamError = (err: unknown) => {
@@ -1445,9 +1474,9 @@ class LiveCursorTransport implements CursorTransport {
       void (async () => {
         let previous: Promise<void>;
         do {
-          previous = frameWork;
+          previous = frameWork.current;
           await previous;
-        } while (previous !== frameWork);
+        } while (previous !== frameWork.current);
       })().then(() => {
         if (settler.settled()) return;
         const leftover = backlogEnd - backlogStart;
