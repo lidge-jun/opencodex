@@ -1131,13 +1131,16 @@ Ultrafast row.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
-- `runTurn` only: one ACP session per turn (`initialize`, `session/new`, `session/set_config_option`, `session/prompt`).
+- `runTurn` only: one ACP child process per turn (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
   confirmed before the prompt and stay selected during it, or the turn fails closed.
-- The conversation is flattened into one text prompt; system text travels on `session/new` when the CLI advertises
+- On a new session, the conversation is flattened into one text prompt; system text travels on `session/new` when the CLI advertises
   system prompt support. The flattened prompt keeps the newest 200,000 characters and adds a `[truncated]` marker
   when it cuts older text. When the CLI lacks separate system prompt support, the system block is prepended to the
-  flattened prompt and can be partly or wholly truncated.
+  flattened prompt and can be partly or wholly truncated. When the CLI advertises `sessionCapabilities.resume`,
+  completed `end_turn` and client-tool turns retain their session and private workspace in memory (bounded, 30 min TTL)
+  so the follow-up turn resumes via `session/resume` with only the new messages, falling back to `session/new` full replay
+  if resume fails.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
   errors carry fixed text: the CLI's stderr and its error messages are never returned.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.

@@ -55,7 +55,10 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
 - `cursor` stays direct because its `runTurn` transport and gated native-file fallback are distinct.
 - `agy-acp` is direct and `runTurn`-only: it starts the official Antigravity CLI (`agy acp --sandbox`) as a local
   child per turn and drives one Agent Client Protocol session with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
-  Google protocol parity unit in lidge-jun/opencodex#8771). Before launching ACP, `agy --version` must exit zero
+  Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
+  completed `end_turn` and captured client-tool turns keep their session ID and private workspace in a bounded in-memory
+  map so the next turn in the same conversation resumes via `session/resume` with only the new messages and falls back to
+  `session/new` full replay if resume fails. Before launching ACP, `agy --version` must exit zero
   and print a single numeric version at or above the minimum. The verdict binds to the executable’s
   real path, device, inode, size, modification time and change time. The adapter checks this identity
   after workspace setup, re-probes a replacement and launches the verified real path. A cancelled request reaps its uncached probe without recording a verdict. The CLI owns its Google sign-in,

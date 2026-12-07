@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-budget";
-import { createAgyAcpAdapter, AGY_ACP_ARGS, type AgyAcpDeps } from "../../src/adapters/agy-acp/adapter";
+import {
+  createAgyAcpAdapter, AGY_ACP_ARGS, clearKeptSessionsForTests, keepSessionForTests, type AgyAcpDeps,
+} from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
   MAX_ACP_IMAGE_ENCODED_BYTES,
@@ -72,7 +74,7 @@ function parsed(overrides: Partial<OcxParsedRequest> = {}, reasoning?: string): 
 interface Harness { events: AdapterEvent[]; sent: Frame[]; spawned: number; probed: number; args: string[]; env: Record<string, string>; cwd: string; removed: boolean }
 
 /** The default agent: answers every phase; `onFrame` may intercept a frame first. */
-function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: Frame[] }) => boolean | void, options: { initial?: Frame[]; systemPrompt?: boolean; image?: boolean; stopReason?: string } = {}) {
+function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: Frame[] }) => boolean | void, options: { initial?: Frame[]; systemPrompt?: boolean; image?: boolean; resume?: boolean; stopReason?: string } = {}) {
   return (child: FakeChild, sent: Frame[]) => {
     const state = { config: options.initial ?? [modelOption("gemini-3.8-flash", OFFERED), thoughtOption("high")] };
     const encode = (frame: Frame) => `${JSON.stringify(frame)}\n`;
@@ -98,8 +100,20 @@ function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: Frame[]
         buffer = buffer.slice(index + 1);
         sent.push(frame);
         if (onFrame?.(frame, api, state)) continue;
-        if (frame.method === "initialize") api.reply(frame.id, { protocolVersion: 1, agentCapabilities: { ...(options.systemPrompt ? { sessionCapabilities: { systemPrompt: {} } } : {}), ...(options.image ? { promptCapabilities: { image: true } } : {}) } });
-        else if (frame.method === "session/new") api.reply(frame.id, { sessionId: "s1", configOptions: state.config });
+        if (frame.method === "initialize") {
+          const sessionCapabilities = {
+            ...(options.systemPrompt ? { systemPrompt: {} } : {}),
+            ...(options.resume ? { resume: {} } : {}),
+          };
+          api.reply(frame.id, {
+            protocolVersion: 1,
+            agentCapabilities: {
+              ...(Object.keys(sessionCapabilities).length ? { sessionCapabilities } : {}),
+              ...(options.image ? { promptCapabilities: { image: true } } : {}),
+            },
+          });
+        } else if (frame.method === "session/new") api.reply(frame.id, { sessionId: "s1", configOptions: state.config });
+        else if (frame.method === "session/resume") api.reply(frame.id, { sessionId: frame.params.sessionId, configOptions: state.config });
         else if (frame.method === "session/set_config_option") {
           state.config = state.config.map(option => option.id === frame.params.configId ? { ...option, currentValue: frame.params.value } : option);
           api.reply(frame.id, { configOptions: state.config });
@@ -157,7 +171,10 @@ const dataKeyShape = "ocx_data_" + "c".repeat(40);
 const workspaceTokenShape = "ocxrw_" + "w".repeat(43);
 const catalogShape = "ocx_catalog_" + "k".repeat(43);
 
-afterEach(clearAgyVersionCacheForTests);
+afterEach(() => {
+  clearAgyVersionCacheForTests();
+  clearKeptSessionsForTests();
+});
 
 describe("agy acp turn", () => {
   test("aborting an uncached version probe reaps it without caching a verdict or spawning ACP", async () => {
@@ -1424,5 +1441,163 @@ describe.skipIf(process.platform === "win32")("manually selected agy accounts", 
     } finally {
       await removeTreeWithRetry(root);
     }
+  });
+});
+
+describe("session resume", () => {
+  const tool = { name: "read_fixture", description: "Read a test fixture", parameters: { type: "object", properties: {} } };
+  const call = { toolCallId: "local-1", name: "mcp_opencodex_read_fixture", rawInput: { toolSummary: "Read fixture" } };
+
+  test("tool-call round followed by tool result sends session/resume and prompts with only the tool result", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "ocx-agy-resume-home-"));
+    try {
+      let promptId: unknown;
+      const firstRequest = parsed();
+      firstRequest.context.tools = [tool];
+      firstRequest.context.messages = [{ role: "user", content: "ORIGINAL-USER-ASK" }];
+      const first = await run(script((frame, api) => {
+        if (frame.method === "session/prompt") {
+          promptId = frame.id;
+          api.notify({ sessionUpdate: "tool_call", ...call });
+          return true;
+        }
+        if (frame.method === "session/cancel") {
+          api.reply(promptId, { stopReason: "cancelled", usage: { inputTokens: 12, outputTokens: 4 } });
+          return true;
+        }
+      }, { resume: true }), {
+        parsed: firstRequest,
+        deps: { createWorkspace: () => createTurnWorkspace(fakeHome) },
+      });
+      const startEvent = first.events.find((e): e is Extract<AdapterEvent, { type: "tool_call_start" }> => e.type === "tool_call_start");
+      expect(startEvent).toBeDefined();
+      expect(terminal(first)).toMatchObject([{ type: "done", stopReason: "tool_use", usage: { inputTokens: 12, outputTokens: 4 } }]);
+      expect(existsSync(first.cwd)).toBe(true);
+
+      const secondRequest = parsed();
+      secondRequest.context.tools = [tool];
+      secondRequest.context.messages = [
+        { role: "user", content: "ORIGINAL-USER-ASK" },
+        { role: "assistant", content: [{ type: "toolCall", id: startEvent!.id, name: "read_fixture", arguments: {} }] },
+        { role: "toolResult", toolCallId: startEvent!.id, toolName: "read_fixture", content: "TOOL-RESULT-PAYLOAD", isError: false },
+      ];
+      const second = await run(script(undefined, { resume: true }), {
+        parsed: secondRequest,
+        deps: { createWorkspace: () => createTurnWorkspace(fakeHome) },
+      });
+      expect(methods(second)).toContain("session/resume");
+      expect(methods(second)).not.toContain("session/new");
+      const resumeFrame = second.sent.find(f => f.method === "session/resume");
+      expect(resumeFrame?.params.sessionId).toBe("s1");
+      expect(second.cwd).toBe(first.cwd);
+      const promptFrame = second.sent.find(f => f.method === "session/prompt");
+      const promptText = promptFrame?.params.prompt.map((b: { text?: string }) => b.text ?? "").join("") ?? "";
+      expect(promptText).toContain("TOOL-RESULT-PAYLOAD");
+      expect(promptText).not.toContain("ORIGINAL-USER-ASK");
+      expect(promptText).not.toContain("be brief");
+      expect(terminal(second)).toMatchObject([{ type: "done" }]);
+    } finally {
+      clearKeptSessionsForTests();
+      await removeTreeWithRetry(fakeHome);
+    }
+  });
+
+  test("end_turn reply resumes for matching history and does not resume when earlier history differs", async () => {
+    const firstRequest = parsed();
+    firstRequest.context.messages = [
+      { role: "user", content: "topic alpha" },
+      { role: "assistant", content: [{ type: "text", text: "ack alpha" }] },
+      { role: "user", content: "continue" },
+    ];
+    const first = await run(script(undefined, { resume: true }), { parsed: firstRequest });
+    expect(terminal(first)).toMatchObject([{ type: "done" }]);
+    expect(first.removed).toBe(false);
+
+    // Different earlier history sharing the same last user text ("continue") and assistant reply ("hello").
+    const otherConversation = parsed();
+    otherConversation.context.messages = [
+      { role: "user", content: "topic beta" },
+      { role: "assistant", content: [{ type: "text", text: "ack beta" }] },
+      { role: "user", content: "continue" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "next step" },
+    ];
+    const mismatched = await run(script(undefined, { resume: true }), { parsed: otherConversation });
+    expect(methods(mismatched)).toContain("session/new");
+    expect(methods(mismatched)).not.toContain("session/resume");
+
+    // Matching full history consumes the kept session once.
+    const sameConversation = parsed();
+    sameConversation.context.messages = [
+      { role: "user", content: "topic alpha" },
+      { role: "assistant", content: [{ type: "text", text: "ack alpha" }] },
+      { role: "user", content: "continue" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "next step" },
+    ];
+    const resumed = await run(script(undefined, { resume: true }), { parsed: sameConversation });
+    expect(methods(resumed)).toContain("session/resume");
+    expect(methods(resumed)).not.toContain("session/new");
+    const promptFrame = resumed.sent.find(f => f.method === "session/prompt");
+    const promptText = promptFrame?.params.prompt.map((b: { text?: string }) => b.text ?? "").join("") ?? "";
+    expect(promptText).toContain("next step");
+    expect(promptText).not.toContain("topic alpha");
+
+    // Replaying the same request a second time does not reuse the consumed entry.
+    const replay = await run(script(undefined, { resume: true }), { parsed: sameConversation });
+    expect(methods(replay)).toContain("session/new");
+    expect(methods(replay)).not.toContain("session/resume");
+  });
+
+  test("session/resume error falls back to session/new with full replay", async () => {
+    const firstRequest = parsed();
+    firstRequest.context.messages = [{ role: "user", content: "FIRST-TURN-HISTORY" }];
+    await run(script(undefined, { resume: true }), { parsed: firstRequest });
+
+    const followUp = parsed();
+    followUp.context.messages = [
+      { role: "user", content: "FIRST-TURN-HISTORY" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "FOLLOW-UP-QUESTION" },
+    ];
+    const fallback = await run(script((frame, api) => {
+      if (frame.method === "session/resume") {
+        api.error(frame.id, -32002, "session not found");
+        return true;
+      }
+    }, { resume: true }), { parsed: followUp });
+    expect(methods(fallback)).toContain("session/resume");
+    expect(methods(fallback)).toContain("session/new");
+    const promptFrame = fallback.sent.find(f => f.method === "session/prompt");
+    const promptText = promptFrame?.params.prompt.map((b: { text?: string }) => b.text ?? "").join("") ?? "";
+    expect(promptText).toContain("FIRST-TURN-HISTORY");
+    expect(promptText).toContain("FOLLOW-UP-QUESTION");
+    expect(promptText).toContain("be brief");
+    expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+  });
+
+  test("does not send session/resume when sessionCapabilities.resume is not advertised", async () => {
+    let removed = false;
+    keepSessionForTests("call_kept_1", "s-kept", {
+      dir: "/tmp/ocx-agy-acp-kept",
+      tmp: "/tmp/ocx-agy-acp-kept/.tmp",
+      remove: async () => { removed = true; },
+    }, "gemini-3.8-flash");
+
+    const followUp = parsed();
+    followUp.context.messages = [
+      { role: "user", content: "ORIGINAL-ASK" },
+      { role: "assistant", content: [{ type: "toolCall", id: "call_kept_1", name: "read_fixture", arguments: {} }] },
+      { role: "toolResult", toolCallId: "call_kept_1", toolName: "read_fixture", content: "RESULT", isError: false },
+    ];
+    const result = await run(script(undefined, { resume: false }), { parsed: followUp });
+    expect(methods(result)).not.toContain("session/resume");
+    expect(methods(result)).toContain("session/new");
+    const promptFrame = result.sent.find(f => f.method === "session/prompt");
+    const promptText = promptFrame?.params.prompt.map((b: { text?: string }) => b.text ?? "").join("") ?? "";
+    expect(promptText).toContain("ORIGINAL-ASK");
+    expect(promptText).toContain("RESULT");
+    expect(removed).toBe(true);
+    expect(terminal(result)).toMatchObject([{ type: "done" }]);
   });
 });
