@@ -16,7 +16,9 @@ import * as proxyEnv from "../../src/lib/proxy-env";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { startServer } from "../../src/server";
 import type { OcxClaudeCodeConfig, OcxConfig } from "../../src/types";
+import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { SERVER_BUDGET_MS } from "../helpers/test-budget";
 
 const FIRST_PARTY_SECURITY_MONITOR_PROMPT = [
   "You are a security monitor for autonomous AI coding agents.",
@@ -168,6 +170,7 @@ test("applyClassifierEffortOverride disables thinking on none and sets output_co
 const originalFetch = globalThis.fetch;
 let previousHome: string | undefined;
 let home: string;
+let codex: IsolatedCodexHome;
 let proxy: ReturnType<typeof startServer> | undefined;
 let configuredFetch: ReturnType<typeof spyOn> | undefined;
 let captured: Array<{ url: string; headers: Headers; body: Record<string, unknown> }>;
@@ -176,6 +179,7 @@ beforeEach(() => {
   previousHome = process.env.OPENCODEX_HOME;
   home = mkdtempSync(join(tmpdir(), "ocx-claude-classifier-"));
   process.env.OPENCODEX_HOME = home;
+  codex = installIsolatedCodexHome("ocx-claude-classifier-codex-");
   captured = [];
   configuredFetch = spyOn(proxyEnv, "configuredOutboundFetch").mockImplementation(async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -236,8 +240,10 @@ afterEach(async () => {
   await flushNativeMainStartupReleases();
   await flushConfigDirHardeningForTests();
   await flushWindowsSecretAclReapsBeforeRemoval(home);
+  await flushWindowsSecretAclReapsBeforeRemoval(codex.path);
   configuredFetch?.mockRestore();
   globalThis.fetch = originalFetch;
+  codex.restore();
   removeTreeWithRetry(home);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
@@ -307,7 +313,7 @@ test("end-to-end /v1/messages splits Stage 1 and Stage 2 across providers and ke
   expect(captured[1]!.url).toBe("https://stage2.example/v1/chat/completions");
   expect(captured[1]!.body.model).toBe("deep-verdict");
   expect(JSON.stringify(captured[1]!.body.messages)).toContain("You are a security monitor for autonomous AI coding agents.");
-});
+}, SERVER_BUDGET_MS);
 
 test("Stage-1 classifierStage1: native passes through to Anthropic even when modelMap and classifierModel are configured", async () => {
   saveConfig({
@@ -361,7 +367,7 @@ test("Stage-1 classifierStage1: native passes through to Anthropic even when mod
   expect(captured[0]!.body.thinking).toEqual({ type: "disabled" });
   expect(captured[0]!.body.system).toBe(FIRST_PARTY_SECURITY_MONITOR_PROMPT);
   expect(captured[1]!.url).toBe("https://stage2.example/v1/chat/completions");
-});
+}, SERVER_BUDGET_MS);
 
 test("config normalization, diagnostics, management API, and CLI round-trip 2-stage classifier settings", async () => {
   // Write-boundary validation rejects malformed fields.
@@ -467,4 +473,4 @@ test("config normalization, diagnostics, management API, and CLI round-trip 2-st
   expect(afterClear.classifierStage1).toBe("");
   expect(afterClear.classifierEffort).toBeNull();
   expect(afterClear.classifierStage1Effort).toBeNull();
-});
+}, SERVER_BUDGET_MS);

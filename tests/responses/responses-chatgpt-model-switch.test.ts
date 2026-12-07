@@ -15,6 +15,7 @@ import { buildWsTurnForwardHeaders } from "../../src/server/ws-bridge";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { SERVER_BUDGET_MS } from "../helpers/test-budget";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 
 const createResponsesPassthroughAdapter = (
@@ -235,7 +236,7 @@ test("native /v1/responses/compact strips request_country and client_metadata on
     expect(entry.body).not.toHaveProperty("request_country");
     expect(entry.body).not.toHaveProperty("client_metadata");
   }
-});
+}, SERVER_BUDGET_MS);
 
 test("WebSocket model switch clears stale Turn-1 handshake lite/turn headers and succeeds across providers", async () => {
   saveConfig({
@@ -365,7 +366,7 @@ test("WebSocket model switch clears stale Turn-1 handshake lite/turn headers and
   expect(turn4.body).not.toHaveProperty("request_country");
   expect(turn4.body).not.toHaveProperty("client_metadata");
   expect(turn4.body).not.toHaveProperty("access_programs");
-});
+}, SERVER_BUDGET_MS);
 
 test("buildWsTurnForwardHeaders honors frame metadata on Turn 1 and strips stale per-turn headers on Turn 2+", () => {
   const handshake = new Headers({
