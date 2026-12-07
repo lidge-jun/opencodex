@@ -7,8 +7,8 @@ import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../ty
 import type { AdapterRequest, ProviderAdapter } from "../base";
 import { mapReasoningEffort } from "../../reasoning-effort";
 import { buildSystemPrompt } from "../coding-agent/protocol";
-import { baseScopedEnv, runCodingAgentTurn, type CodingAgentDeps, type CodingAgentToolBridgeInput } from "../coding-agent/turn";
-import { whichFromPath, type WhichFn } from "../coding-agent/profile";
+import { baseScopedEnv, runCodingAgentTurn, type CodingAgentDeps, type CodingAgentFailure, type CodingAgentToolBridgeInput } from "../coding-agent/turn";
+import { isBatchDispatcher, whichFromPath, type WhichFn } from "../coding-agent/profile";
 import {
   buildCodeBuddyToolBridge,
   CODEBUDDY_MCP_SERVER_NAME,
@@ -34,8 +34,18 @@ export type ClaudeCliAdapterDeps = CodingAgentDeps & {
   /** Subscription preflight; defaults to the cached local quota read. */
   usageAdmission?: (model: string) => Promise<ClaudeAdmission>;
   /** Records a limit the CLI itself reported; defaults to the shared admission cache. */
-  usageRefusal?: (message: string) => void | Promise<void>;
+  usageRefusal?: (message: string, structuredResetAtMs?: number) => void | Promise<void>;
 };
+
+const CLAUDE_CLI_VALID_EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "high", "xhigh", "max"]);
+
+function nativeClaudeInstallCandidates(userHome: string, platform: NodeJS.Platform): string[] {
+  const exe = platform === "win32" ? "claude.exe" : "claude";
+  return [
+    join(userHome, ".local", "bin", exe),
+    join(userHome, ".claude", "local", exe),
+  ];
+}
 
 /** Native Claude Code installs under the account's home even when a service has an old PATH. */
 export function findClaudeCliBinary(
@@ -45,9 +55,12 @@ export function findClaudeCliBinary(
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const onPath = pathLookup(candidate);
-  if (onPath || candidate !== "claude") return onPath;
-  const nativePath = join(userHome, ".local", "bin", platform === "win32" ? "claude.exe" : "claude");
-  return existsSync(nativePath) ? nativePath : undefined;
+  if (candidate !== "claude") return onPath;
+  if (onPath && !(platform === "win32" && isBatchDispatcher(onPath))) return onPath;
+  for (const nativePath of nativeClaudeInstallCandidates(userHome, platform)) {
+    if (existsSync(nativePath)) return nativePath;
+  }
+  return onPath;
 }
 
 /**
@@ -62,7 +75,10 @@ export const CLAUDE_CLI_QUIET_ENV: Readonly<Record<string, string>> = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1",
   CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
   DISABLE_AUTOUPDATER: "1",
+  DISABLE_INSTALLATION_CHECKS: "1",
   DISABLE_TELEMETRY: "1",
   DISABLE_ERROR_REPORTING: "1",
   DISABLE_FEEDBACK_COMMAND: "1",
@@ -143,8 +159,12 @@ export function buildArgs(
     "--setting-sources", "",
     "--model", parsed.modelId,
   ];
-  const effort = mapReasoningEffort(provider, parsed.modelId, parsed.options.reasoning);
-  if (effort) args.push("--effort", effort);
+  const effortModelId = parsed.modelId.replace(/\[[^\]]*\]$/, "");
+  const effortTarget = provider.modelReasoningEfforts && Object.prototype.hasOwnProperty.call(provider.modelReasoningEfforts, parsed.modelId)
+    ? parsed.modelId
+    : effortModelId || parsed.modelId;
+  const effort = mapReasoningEffort(provider, effortTarget, parsed.options.reasoning);
+  if (effort && CLAUDE_CLI_VALID_EFFORTS.has(effort)) args.push("--effort", effort);
   if (systemPromptFile) args.push("--system-prompt-file", systemPromptFile);
   return args;
 }
@@ -153,13 +173,18 @@ export function buildArgs(
  * Turn the CLI's unauthenticated turn into the one action a subscription user can take.
  *
  * An unauthenticated `claude` does not fail the process: it emits an ordinary terminal `result`
- * frame with `is_error: true` and the text "Not logged in · Please run /login", which the shared
- * mapper reports as a generic 401. Nothing in that reaches for the CLI's own sign-in, so the
- * operator is left guessing whether the key, the provider row or the account is wrong.
+ * frame with `is_error: true` and the text "Not logged in · Please run /login" (or "Failed to
+ * authenticate: your claude.ai login expired..."), which the shared mapper reports as a generic
+ * 401. Nothing in that reaches for the CLI's own sign-in, so the operator is left guessing whether
+ * the key, the provider row or the account is wrong.
  */
 export function withClaudeLoginHint(emit: (event: AdapterEvent) => void): (event: AdapterEvent) => void {
   return event => {
-    if (event.type === "error" && event.status === 401 && /not logged in|please run \/login/i.test(event.message)) {
+    if (
+      event.type === "error"
+      && event.status === 401
+      && /not logged in|please run \/login|failed to authenticate|claude\.ai login expired/i.test(event.message)
+    ) {
       emit({
         ...event,
         code: "claude_cli_not_logged_in",
@@ -172,6 +197,23 @@ export function withClaudeLoginHint(emit: (event: AdapterEvent) => void): (event
     }
     emit(event);
   };
+}
+
+const CLAUDE_SUBSCRIPTION_EXHAUSTION_TEXT =
+  /you(?:'ve|’ve) (?:hit|reached) your .*limit|you(?:'re|’re) out of (?:extra usage|usage credits)|your org is out of usage|usage limit reached/i;
+
+function classifyClaudeFailure(failure: CodingAgentFailure): Extract<AdapterEvent, { type: "error" }> {
+  const { error } = failure;
+  if (failure.source === "result" && error.status === 502 && CLAUDE_SUBSCRIPTION_EXHAUSTION_TEXT.test(error.message)) {
+    return {
+      ...error,
+      status: 429,
+      errorType: "rate_limit_error",
+      code: "rate_limit_exceeded",
+      retryable: false,
+    };
+  }
+  return error;
 }
 
 /**
@@ -194,6 +236,10 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
     },
 
     async runTurn(parsed, incoming, emit): Promise<void> {
+      if (incoming.abortSignal?.aborted) {
+        emit({ type: "error", message: "Coding-agent turn was aborted before start." });
+        return;
+      }
       const admission = await (deps.usageAdmission ?? checkClaudeUsageAdmission)(parsed.modelId);
       if (admission.state === "exhausted") {
         emit({ type: "error", message: admission.message ?? "Claude subscription usage is exhausted; launches are paused until the reset.", status: 429, errorType: "rate_limit_error", code: "claude_subscription_cooldown", retryable: false });
@@ -269,16 +315,22 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           parsed,
           incoming,
           emit: withClaudeLoginHint(emit),
-          onCliOutputError: message => {
+          classifyFailure: classifyClaudeFailure,
+          onCliOutputError: (message, rateLimitResetAt) => {
             // The model id is caller input that reaches the CLI verbatim, and the CLI may reflect it
             // inside its own error wording. When the model id itself carries the reset-clock
             // phrase the refusal parser honors, a parsed reset cannot be attributed to the
             // account — it may be the model string echoed back rather than a limit Claude
-            // reported — so this turn's output records nothing. The error still reaches the
-            // client and limits the preflight already knows still gate; a genuine limit seen
-            // only on such a turn is delivered but deliberately not cached.
-            if (containsClaudeResetClock(parsed.modelId)) return;
-            void Promise.resolve().then(() => (deps.usageRefusal ?? recordClaudeUsageRefusal)(message)).catch(() => {});
+            // reported — so text-based parsing is skipped for that turn (a structured
+            // `rate_limit_event` reset epoch from the CLI itself is not caller text).
+            const modelCarriesClock = containsClaudeResetClock(parsed.modelId);
+            if (modelCarriesClock && rateLimitResetAt === undefined) return;
+            const refusalText = modelCarriesClock ? "" : message;
+            void Promise.resolve()
+              .then(() => deps.usageRefusal
+                ? deps.usageRefusal(refusalText, rateLimitResetAt)
+                : recordClaudeUsageRefusal(refusalText, {}, rateLimitResetAt))
+              .catch(() => {});
           },
           ...(toolBridge ? { toolBridge } : {}),
           conversationInput: buildStableClaudeConversationInput,
