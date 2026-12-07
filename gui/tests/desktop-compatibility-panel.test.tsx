@@ -307,6 +307,19 @@ test("an uncertain auto-start write is not replayed and refresh recovers its com
   expect(toggle.disabled).toBe(false); expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(requests.filter(req => req.method === "POST")).toHaveLength(1);
 });
+test("the routed toggle asks for consent, saves both startup preferences and moves the running service at once", async () => {
+  server(false, "trusted", "observing"); const container = await mount();
+  const toggle = button(container, "Keep Send open while another provider has quota");
+  const writes = () => requests.filter(req => req.method === "POST" && (req.url.endsWith("/settings") || req.url.endsWith("/runtime")));
+  await act(async () => toggle.click());
+  expect(writes()).toHaveLength(0);
+  const fieldset = toggle.closest(".panel")!.querySelector("fieldset") as HTMLElement;
+  expect(button(fieldset, "Confirm action").disabled).toBe(true);
+  await act(async () => (fieldset.querySelector("input[type=checkbox]") as HTMLInputElement).click());
+  await act(async () => button(fieldset, "Confirm action").click());
+  expect(writes().map(req => req.body)).toEqual([{ confirmed: true, startOnProxyStart: true, routedProviderUnlock: true, revision: "a".repeat(64) },
+    { action: "apply", confirmed: true, accountWideConsent: true, scope: "routed-provider-capacity" }]);
+});
 
 async function heldStartupSetting() {
   server();

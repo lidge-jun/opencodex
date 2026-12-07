@@ -15,10 +15,10 @@ export interface CompatibilityRuntime {
 }
 export interface CompatibilityBuildAssessment { assessedVersion: string; observedVersion: string | null; verified: boolean; completedAt: number }
 export interface CompatibilitySnapshot { certificate: CompatibilityCertificate; runtime: CompatibilityRuntime }
-export interface CompatibilityStartupSettings { startOnProxyStart: boolean; revision: string }
+export interface CompatibilityStartupSettings { startOnProxyStart: boolean; routedProviderUnlock: boolean; revision: string }
 export type CompatibilityAction =
   | { target: "certificate"; action: "prepare" | "trust" | "remove-trust" | "renew"; fingerprint?: string }
-  | { target: "runtime"; action: "start" | "stop" | "observe" | "apply" | "launch" };
+  | { target: "runtime"; action: "start" | "stop" | "observe" | "apply" | "routed" | "launch" };
 const ROOT = "/api/codex/desktop-compatibility/";
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 export class CompatibilityApiError extends Error {
@@ -37,15 +37,17 @@ async function reply(response: Response): Promise<Record<string, unknown>> {
   return value;
 }
 function parseStartupSettings(value: unknown): CompatibilityStartupSettings {
-  if (!object(value) || typeof value.startOnProxyStart !== "boolean" || typeof value.revision !== "string" || !/^[a-f0-9]{64}$/.test(value.revision)) throw new CompatibilityApiError("invalid_startup_settings");
-  return { startOnProxyStart: value.startOnProxyStart, revision: value.revision };
+  if (!object(value) || typeof value.startOnProxyStart !== "boolean" || typeof value.revision !== "string" || !/^[a-f0-9]{64}$/.test(value.revision)
+    || (value.routedProviderUnlock !== undefined && typeof value.routedProviderUnlock !== "boolean")) throw new CompatibilityApiError("invalid_startup_settings");
+  return { startOnProxyStart: value.startOnProxyStart, routedProviderUnlock: value.routedProviderUnlock === true, revision: value.revision };
 }
 export async function readCompatibilityStartupSettings(apiBase: string, signal: AbortSignal): Promise<CompatibilityStartupSettings> {
   return parseStartupSettings((await reply(await fetch(apiBase + ROOT + "settings", { signal }))).settings);
 }
-export async function saveCompatibilityStartupSettings(apiBase: string, current: CompatibilityStartupSettings, enabled: boolean, signal: AbortSignal): Promise<CompatibilityStartupSettings> {
+export async function saveCompatibilityStartupSettings(apiBase: string, current: CompatibilityStartupSettings, enabled: boolean, signal: AbortSignal, routedProviderUnlock?: boolean): Promise<CompatibilityStartupSettings> {
   return parseStartupSettings((await reply(await fetchDesktopSession(apiBase + ROOT + "settings", { method: "POST", signal,
-    headers: { "content-type": "application/json" }, body: JSON.stringify({ startOnProxyStart: enabled, revision: current.revision, confirmed: true }) }))).settings);
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ startOnProxyStart: enabled, revision: current.revision, confirmed: true,
+      ...(routedProviderUnlock === undefined ? {} : { routedProviderUnlock }) }) }))).settings);
 }
 export function parseCompatibilityCertificate(value: unknown): CompatibilityCertificate {
   if (!object(value) || typeof value.supported !== "boolean" || typeof value.state !== "string" || !["missing", "invalid", "expired", "renewal-required", "prepared", "trusted", "unknown"].includes(value.state)
@@ -130,11 +132,44 @@ export async function readCompatibilitySnapshot(apiBase: string, signal: AbortSi
 /** Exactly one POST. Network ambiguity is resolved by a later status read, never automatic replay. */
 export async function runCompatibilityAction(apiBase: string, action: CompatibilityAction, signal: AbortSignal): Promise<void> {
   if (action.target === "certificate" && action.action !== "prepare" && (!action.fingerprint || !/^[A-F0-9]{64}$/.test(action.fingerprint))) throw new CompatibilityApiError("certificate_fingerprint_required");
+  const routed = action.target === "runtime" && action.action === "routed";
   await reply(await fetchDesktopSession(apiBase + ROOT + action.target, { method: "POST", signal, headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: action.action, confirmed: true,
+    body: JSON.stringify({ action: routed ? "apply" : action.action, confirmed: true,
       ...(action.target === "certificate" && action.action !== "prepare" ? { fingerprint: action.fingerprint } : {}),
-      ...(action.target === "runtime" && action.action === "apply" ? { accountWideConsent: true } : {}) }),
+      ...(action.target === "runtime" && (action.action === "apply" || routed) ? { accountWideConsent: true } : {}),
+      ...(routed ? { scope: "routed-provider-capacity" } : {}) }),
   }));
+}
+
+/** Puts the runtime in the routed policy (or back to observation) when it is running in the other mode. */
+export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal: AbortSignal): Promise<CompatibilityRuntime> {
+  const runtime = await readCompatibilityRuntime(apiBase, signal);
+  if (runtime.phase !== "running") return runtime;
+  const mode = runtime.usage?.mode;
+  if (routed && mode !== "routed") await runCompatibilityAction(apiBase, { target: "runtime", action: "routed" }, signal);
+  else if (!routed && mode === "routed") await runCompatibilityAction(apiBase, { target: "runtime", action: "observe" }, signal);
+  else return runtime;
+  return readCompatibilityRuntime(apiBase, signal);
+}
+
+/**
+ * One confirmed click for the whole Windows setup: certificate, trust, observation, both startup
+ * preferences and the routed policy. Each step is the same single POST its own button sends, skipped
+ * when status shows it is already done, so a partial failure can be resumed by clicking again.
+ */
+export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal): Promise<CompatibilityStartupSettings> {
+  let certificate = await readCompatibilityCertificate(apiBase, signal);
+  if (certificate.state === "missing") {
+    await runCompatibilityAction(apiBase, { target: "certificate", action: "prepare" }, signal);
+    certificate = await readCompatibilityCertificate(apiBase, signal);
+  }
+  if (certificate.state === "prepared") await runCompatibilityAction(apiBase, { target: "certificate", action: "trust", fingerprint: certificate.fingerprint }, signal);
+  const runtime = await readCompatibilityRuntime(apiBase, signal);
+  if (runtime.phase === "off") await runCompatibilityAction(apiBase, { target: "runtime", action: "start" }, signal);
+  let settings = await readCompatibilityStartupSettings(apiBase, signal);
+  if (!settings.startOnProxyStart || !settings.routedProviderUnlock) settings = await saveCompatibilityStartupSettings(apiBase, settings, true, signal, true);
+  await syncRoutedRuntime(apiBase, true, signal);
+  return settings;
 }
 
 export interface DesktopAuthorization { supported: boolean; authorized: boolean; rememberedSession?: boolean }

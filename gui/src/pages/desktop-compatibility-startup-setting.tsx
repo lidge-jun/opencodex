@@ -3,7 +3,7 @@ import { useT } from "../i18n/shared";
 import { Switch } from "../ui";
 import { setClientResourceData, useClientResource } from "../client-resource";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
-import { CompatibilityApiError, readCompatibilityStartupSettings, saveCompatibilityStartupSettings } from "../desktop-compatibility-api";
+import { CompatibilityApiError, readCompatibilityStartupSettings, saveCompatibilityStartupSettings, syncRoutedRuntime } from "../desktop-compatibility-api";
 import { SESSION_CHANGED_EVENT } from "../api";
 import { InlineBanner } from "../components/v2-accounts/surface";
 
@@ -11,6 +11,7 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
   const t = useT(), key = `desktop-compatibility-startup:${apiBase}`;
   const resource = useClientResource(key, signal => readCompatibilityStartupSettings(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState<string | null>(null);
+  const [confirmRouted, setConfirmRouted] = useState(false), [acknowledged, setAcknowledged] = useState(false);
   const ownership = useRef({ alive: true, pending: false, generation: 0, refreshRequired: false, operation: null as BoundedFetch | null });
   useEffect(() => { const owned = ownership.current; owned.alive = true;
     const invalidate = () => {
@@ -26,14 +27,20 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
     };
     window.addEventListener(SESSION_CHANGED_EVENT, expire);
     return () => { window.removeEventListener(SESSION_CHANGED_EVENT, expire); owned.alive = false; invalidate(); }; }, []);
-  async function run(toggle: boolean) {
+  /** `routed` saves the routed preference too and moves a running service into (or out of) that policy now. */
+  async function run(toggle: boolean, routed?: boolean) {
     const owner = ownership.current;
     if (!owner.alive || owner.pending || (toggle && (owner.refreshRequired || !resource.data || !authorized))) return;
     owner.pending = true; const generation = ++owner.generation; setBusy(true); setError(null);
-    const op = createBoundedFetch(15000); owner.operation = op;
+    setConfirmRouted(false); setAcknowledged(false);
+    const op = createBoundedFetch(routed === undefined ? 15000 : 140000); owner.operation = op;
     const current = () => owner.alive && owner.generation === generation && owner.operation === op;
     try {
-      if (toggle) await saveCompatibilityStartupSettings(apiBase, resource.data!, !resource.data!.startOnProxyStart, op.signal);
+      if (toggle && routed !== undefined) {
+        await saveCompatibilityStartupSettings(apiBase, resource.data!, routed || resource.data!.startOnProxyStart, op.signal, routed);
+        if (!current()) return;
+        setClientResourceData(`desktop-compatibility-runtime:${apiBase}`, await syncRoutedRuntime(apiBase, routed, op.signal));
+      } else if (toggle) await saveCompatibilityStartupSettings(apiBase, resource.data!, !resource.data!.startOnProxyStart, op.signal);
       if (!current()) return; op.signal.throwIfAborted();
       const actual = await readCompatibilityStartupSettings(apiBase, op.signal);
       if (!current()) return; op.signal.throwIfAborted();
@@ -50,12 +57,26 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
     }
   }
   const readError = resource.error instanceof CompatibilityApiError ? resource.error.code : resource.error ? "connection_unconfirmed" : null;
+  const locked = !authorized || busy || uncertain || !resource.lastAttemptOk || resource.refreshing;
+  const routedOn = resource.data?.routedProviderUnlock === true;
   // A settings row (React Bits `settings-form-3`): the switch and its label, the consequence
   // under it, and a recovery only when the saved state is uncertain.
   return <div className="panel acc-desktop__setting">
     <Switch on={resource.data?.startOnProxyStart === true} label={t("desktopCompat.autoStart")} showLabel
-      disabled={!authorized || busy || uncertain || !resource.lastAttemptOk || resource.refreshing} onClick={() => void run(true)} />
+      disabled={locked} onClick={() => void run(true)} />
     <p className="muted text-control">{t("desktopCompat.autoStartHint")}</p>
+    <Switch on={routedOn} label={t("desktopCompat.routedUnlock")} showLabel
+      disabled={locked} onClick={() => { if (routedOn) void run(true, false); else { setConfirmRouted(true); setAcknowledged(false); } }} />
+    <p className="muted text-control">{t("desktopCompat.routedUnlockHint")}</p>
+    {confirmRouted && !routedOn && <fieldset className="acc-desktop__confirm" disabled={locked}>
+      <legend>{t("desktopCompat.routedUnlock")}</legend>
+      <InlineBanner tone="warn">{t("desktopCompat.routedRisk")}</InlineBanner>
+      <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
+      <div className="row" style={{ gap: "var(--space-2)" }}>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged} onClick={() => void run(true, true)}>{t("desktopCompat.confirm")}</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
+      </div>
+    </fieldset>}
     {(error || readError) && <InlineBanner tone="err" role="alert">{t("desktopCompat.error")} <code>{error ?? readError}</code></InlineBanner>}
     {(uncertain || readError) && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(false)}>{t("desktopCompat.refresh")}</button>}
   </div>;

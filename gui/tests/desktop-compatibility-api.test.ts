@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { authorizeDesktop, parseCompatibilityCertificate, parseCompatibilityRuntime, runCompatibilityAction } from "../src/desktop-compatibility-api";
+import { authorizeDesktop, parseCompatibilityCertificate, parseCompatibilityRuntime, runCompatibilityAction, runCompatibilitySetup } from "../src/desktop-compatibility-api";
 import { DICTS } from "../src/i18n/catalogs";
 const originalFetch = globalThis.fetch;
 test("observation counters never upgrade response observations into native recovery proof", () => {
@@ -38,6 +38,35 @@ test("only the deliberate apply action carries account-wide consent", async () =
   await runCompatibilityAction("", { target: "runtime", action: "start" }, new AbortController().signal);
   await runCompatibilityAction("", { target: "runtime", action: "apply" }, new AbortController().signal);
   expect(bodies).toEqual([{ action: "start", confirmed: true }, { action: "apply", confirmed: true, accountWideConsent: true }]);
+});
+test("the routed action asks for the standing routed-provider scope with account-wide consent", async () => {
+  const bodies: unknown[] = [];
+  globalThis.fetch = (async (_input, init) => { bodies.push(JSON.parse(String(init!.body))); return Response.json({ ok: true }); }) as typeof fetch;
+  await runCompatibilityAction("", { target: "runtime", action: "routed" }, new AbortController().signal);
+  expect(bodies).toEqual([{ action: "apply", confirmed: true, accountWideConsent: true, scope: "routed-provider-capacity" }]);
+});
+test("one-click setup runs each missing step once, in order, and skips the ones already done", async () => {
+  const run = async (state: { cert: string; phase: string; mode?: string; startup: boolean; routed: boolean }) => {
+    const posts: { path: string; body: Record<string, unknown> }[] = [];
+    globalThis.fetch = (async (input, init) => {
+      const path = String(input).split("/").at(-1)!, body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (body) {
+        posts.push({ path, body });
+        if (body.action === "prepare") state.cert = "prepared"; if (body.action === "trust") state.cert = "trusted";
+        if (body.action === "start") { state.phase = "running"; state.mode = "observe"; } if (body.action === "apply") state.mode = "routed";
+        if (path === "settings") { state.startup = body.startOnProxyStart; state.routed = body.routedProviderUnlock; }
+      }
+      if (path === "certificate") return Response.json({ ok: true, certificate: { supported: true, state: state.cert, busy: null, ...(state.cert === "missing" ? {} : { fingerprint: "A".repeat(64) }) } });
+      if (path === "settings") return Response.json({ ok: true, settings: { startOnProxyStart: state.startup, routedProviderUnlock: state.routed, revision: "a".repeat(64) } });
+      return Response.json({ ok: true, runtime: { supported: true, phase: state.phase, running: state.phase === "running",
+        ...(state.mode ? { usage: { mode: state.mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } : {}) } });
+    }) as typeof fetch;
+    await runCompatibilitySetup("", new AbortController().signal);
+    return posts.map(post => post.path === "settings" ? `settings:${post.body.startOnProxyStart}/${post.body.routedProviderUnlock}` : String(post.body.action));
+  };
+  expect(await run({ cert: "missing", phase: "off", startup: false, routed: false })).toEqual(["prepare", "trust", "start", "settings:true/true", "apply"]);
+  expect(await run({ cert: "trusted", phase: "running", mode: "observe", startup: true, routed: true })).toEqual(["apply"]);
+  expect(await run({ cert: "trusted", phase: "running", mode: "routed", startup: true, routed: true })).toEqual([]);
 });
 
 test("Desktop authorization checks its own status, keeps codes out of errors and never replays the old action", async () => {

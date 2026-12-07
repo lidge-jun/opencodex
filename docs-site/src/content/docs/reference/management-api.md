@@ -1150,8 +1150,9 @@ reuse. Stop the runtime and close Codex before removing trust or renewing the ce
 Failed cleanup reports `cleanup-required`; it does not claim that the runtime is off. OS login,
 system proxy settings and application files are not modified by these runtime commands.
 
-The separate settings endpoint returns `{ startOnProxyStart, revision }`. POST requires
-`{ startOnProxyStart: boolean, revision, confirmed: true }` from a current GUI session with
+The separate settings endpoint returns `{ startOnProxyStart, routedProviderUnlock, revision }`. POST requires
+`{ startOnProxyStart: boolean, revision, confirmed: true }`, with an optional
+`routedProviderUnlock: boolean` that is left unchanged when omitted, from a current GUI session with
 [Desktop authorization](#desktop-authorization) on trusted standalone loopback ingress; a session
 without Desktop scope receives 403 `desktop_authorization_required`. A stale
 revision refuses the write; a valid update preserves unrelated config fields and verifies

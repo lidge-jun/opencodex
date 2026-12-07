@@ -1303,6 +1303,17 @@ If prerequisites are missing, observation stays off and the model proxy continue
 Saving this preference does not start or stop the current service. Use its separate service
 controls for immediate changes. If a save cannot be confirmed, refresh its status before retrying.
 
+To keep Send open while the ChatGPT account is exhausted and another provider still has quota,
+use **Set up everything** after authorizing Desktop actions. One confirmation prepares and trusts
+the certificate, starts the service, turns on **Resume observation when OpenCodex starts** and
+**Keep Send open while another provider has quota**, and starts that routed policy immediately.
+Steps already done are skipped, so clicking again resumes a partial setup. Then save drafts, close
+Codex and choose **Open Codex** in the panel. After that nothing is needed when OpenCodex starts,
+and the pairing code is only needed to change these settings. The routed toggle saves
+`"desktopCompatibility": { "startOnProxyStart": true, "routedProviderUnlock": true }` and also moves
+a running service into or out of the routed policy at once. The correction stays account-wide: GPT
+turns still reach the exhausted account and fail upstream.
+
 A running service does not establish that Codex is connected through it. A normal app launch or
 an app updater can omit the managed connection argument. Save drafts, close Codex, then use
 **Open Codex** in this panel to restore that connection. This control never closes the app for you.
