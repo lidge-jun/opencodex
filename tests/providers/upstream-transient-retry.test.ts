@@ -84,10 +84,10 @@ describe("transientRetryPolicyFor", () => {
     const canonical = { ...base, adapter: "openai-responses", authMode: "forward",
       baseUrl: "https://chatgpt.com/backend-api/codex" } as const;
     const policy = { attempts: 3, overloadBackoff: "extended" } as const;
-    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: policy })).toEqual({ ...policy, enabled: true });
+    expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: policy })).toEqual({ ...policy, enabled: true, holdMaxMs: 10_000 });
     expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: { overloadBackoff: "extended" } })).toBeNull();
     expect(transientRetryPolicyFor({ ...canonical, transientRetryOn5xx: { ...policy, enabled: false } })).toBeNull();
-    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: policy })).toEqual({ enabled: true, attempts: 3 });
+    expect(transientRetryPolicyFor({ ...base, transientRetryOn5xx: policy })).toEqual({ enabled: true, attempts: 3, holdMaxMs: 10_000 });
   });
 });
 
