@@ -294,6 +294,9 @@ retain the legacy envelope. Reachable writers for these reasons make local admis
 decisions; upstream attempt codes are separate. Account auto-pause identity selects fixed guidance
 for an upstream refusal after a persisted pause decision; it does not make that response's text local.
 Native local validation and admission sites retain their own messages by call-site provenance.
+Both Messages stream writers retain the fixed presentation for a classified context overflow, authentication or
+policy refusal, or a registered local refusal when the terminal also vetoes replay. The admitted terminal
+carries that veto into the buffered HTTP response. An unclassified veto withholds the provider diagnostic.
 Synthetic incomplete events carry producer provenance: the direct adapter driver marks its watchdog
 and EOF terminal objects by identity. The watchdog resets on parsed adapter events. The Zed adapter marks only its generated EOF event. The
 Responses bridge and native terminal repair register their generated reasons in a request-scoped

@@ -1,7 +1,7 @@
 import type { UpstreamConditionEvidence } from "../../lib/upstream-condition";
 import { ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../../lib/messages-error-body";
 import { proxyMessagePresentation, markProxyError, isProxyError, hasProxyErrorMessage } from "../../lib/client-error-body";
-import { admitMessagesFailure, type MessagesFailureVerdictSink } from "../../claude/failure-verdict";
+import { admitMessagesFailure, messagesTerminalErrorPayload, messagesTerminalReplay, type MessagesTerminalReplay, type MessagesFailureVerdictSink } from "../../claude/failure-verdict";
 /**
  * AdapterEvent -> Anthropic Messages, without the internal Responses SSE (PF-09).
  *
@@ -19,13 +19,12 @@ import {
   isTranslatorBudgetExceededError,
   type TranslatorBudget,
 } from "../../lib/translator-budget";
-import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, isTransientUpstreamStatus, replayRefusedStatus, terminalReplayVetoStatus } from "../../lib/upstream-retry";
-import { isTerminalRefusalCode, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../lib/errors";
+import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isTransientUpstreamStatus, replayRefusedStatus } from "../../lib/upstream-retry";
+import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../lib/errors";
 import { encodeReasoningEnvelope } from "../../responses/reasoning-envelope";
 import { responsesUsage, webSearchAction } from "../../bridge/internal";
 import {
   anthropicErrorBody,
-  anthropicReplayFailurePayload,
   anthropicErrorType,
   isThroughputLimitText,
   anthropicFailedStatus,
@@ -196,21 +195,18 @@ function createAnthropicMessageWriter(
     terminalDelivered = true;
   };
   // Transient upstream statuses become overloaded_error so Anthropic SDK clients back off.
-  const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed" | "replay_refused", evidence?: UpstreamConditionEvidence, replayVetoStatus?: number) => {
+  const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed" | "replay_refused", evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
     if (terminated && (code !== "translation_buffer_limit" || terminalDelivered)) return;
     terminated = true;
     const type = code === "translation_buffer_limit" ? "request_too_large"
       : upstreamDerived && isTransientUpstreamStatus(status) ? "overloaded_error" : anthropicErrorType(status);
-    const replayRefusalCode = isReplayRefusalCode(code) ? code : undefined;
     const legacy = anthropicErrorBody(status, message, type, code);
-    const payload = replayRefusalCode || replayVetoStatus !== undefined
-      ? anthropicReplayFailurePayload(status, replayRefusalCode, replayVetoStatus !== undefined)
-      : ownedAnthropicErrorPayload({ status, type, code, evidence: evidence ?? { status, message }, contract,
-        overflow: messagesOverflowPresentation((legacy.error as Rec).message),
-        condition: code === "context_length_exceeded" && isThroughputLimitText(message) ? "rate_limited" : undefined,
-        ...(local ? { localError: markProxyError({ message }, proxyMessagePresentation(options.proxyErrorContext, message, { type: evidence?.type, code: evidence?.code ?? code })) } : {}),
-      });
-    const admitted = () => admitMessagesFailure(options.failureVerdictSink, payload, legacy, replayRefusalCode, replayVetoStatus);
+    const payload = messagesTerminalErrorPayload({ status, type, code, evidence: evidence ?? { status, message }, contract,
+      overflow: messagesOverflowPresentation((legacy.error as Rec).message),
+      condition: code === "context_length_exceeded" && isThroughputLimitText(message) ? "rate_limited" : undefined,
+      ...(local ? { localError: markProxyError({ message }, proxyMessagePresentation(options.proxyErrorContext, message, { type: evidence?.type, code: evidence?.code ?? code })) } : {}),
+    }, replay);
+    const admitted = () => admitMessagesFailure(options.failureVerdictSink, payload, legacy, replay?.refusalCode, replay?.vetoStatus);
     if (code === "translation_buffer_limit") {
       releaseThinkingBuffer(open);
       if (open?.callId) budget.closeCall(open.callId);
@@ -416,18 +412,17 @@ function createAnthropicMessageWriter(
       const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE;
       const transportFailure = isEncoderTransportFailure(terminal);
       const classified = transportFailure ? { ...error, code: "upstream_stream_error", status: 502 } : error;
-      const replayRefusalCode = isReplayRefusalCode(classified.code) ? classified.code : undefined;
       const overflow = isContextOverflowError(classified, message);
       const original = encoderOriginalErrorEvidence(terminal);
       const status = anthropicFailedStatus(classified, message);
-      const explicitVeto = terminal.retryable === false || error.retryable === false;
-      const refusalStatus = replayRefusalCode ? replayRefusedStatus(replayRefusalCode, explicitVeto) : undefined;
-      const replayVetoStatus = replayRefusalCode && explicitVeto ? refusalStatus
-        : terminalReplayVetoStatus(message, explicitVeto && !deterministic && !isTerminalRefusalCode(code), original?.status ?? error.status);
-      fail(refusalStatus ?? replayVetoStatus ?? status, message, !replayRefusalCode && !deterministic && replayVetoStatus === undefined,
-        replayRefusalCode ?? (deterministic ? error.code as string : overflow ? "context_length_exceeded" : undefined),
-        hasProxyErrorMessage(options.proxyErrorContext, message, { type: typeof error.type === "string" ? error.type : undefined, code: typeof error.code === "string" ? error.code : undefined }), replayRefusalCode ? "replay_refused" : transportFailure ? "transport_failed" : undefined,
-        { ...(original ?? { message, type: typeof error.type === "string" ? error.type : undefined, code: typeof error.code === "string" ? error.code : undefined }), status: original?.status ?? status }, replayVetoStatus);
+      const fields = { type: typeof error.type === "string" ? error.type : undefined, code };
+      const replay = messagesTerminalReplay({ ...classified, status: original?.status ?? error.status }, message,
+        terminal.retryable === false || error.retryable === false, status,
+        proxyMessagePresentation(options.proxyErrorContext, message, fields) !== undefined);
+      fail(replay.status, message, !replay.refusalCode && !deterministic && !replay.withhold,
+        replay.refusalCode ?? (deterministic ? code : overflow ? "context_length_exceeded" : undefined),
+        hasProxyErrorMessage(options.proxyErrorContext, message, fields), replay.refusalCode ? "replay_refused" : transportFailure ? "transport_failed" : undefined,
+        { ...(original ?? { message, ...fields }), status: original?.status ?? status }, replay);
     },
     overflow() {
       fail(413, "upstream translation buffer exceeded the safe limit", false, "translation_buffer_limit", true);

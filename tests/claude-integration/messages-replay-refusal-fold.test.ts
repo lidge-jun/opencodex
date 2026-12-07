@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { CLIENT_ERROR_CONTRACTS } from "../../src/lib/client-error-body";
+import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, CLIENT_ERROR_CONTRACTS } from "../../src/lib/client-error-body";
 import { isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalResponse, replayRefusalEvent, replayRefusedStatus, setReplayRefusalRetryable } from "../../src/lib/upstream-retry";
+import { responsesSseToAnthropicSse } from "../../src/claude/outbound";
 import type { MessagesFailureVerdictSink } from "../../src/claude/failure-verdict";
 import { collectAnthropicMessageResponse, encodeAnthropicMessageSse, foldAnthropicMessage } from "../../src/protocols/encoders/messages";
 import type { AdapterEvent } from "../../src/types";
@@ -77,6 +78,38 @@ test("uncoded Messages veto keeps its status and suppresses the upstream diagnos
   expect(text).not.toContain(diagnostic);
   expect(JSON.parse(text)).toMatchObject({ retryable: false, error: { message: "Provider error 503: upstream diagnostic withheld for a non-replayable failure" } });
 });
+
+for (const direct of [false, true]) {
+  test.each([
+    { code: "context_length_exceeded", type: "invalid_request_error", status: 400 },
+    { code: "authentication_error", type: "authentication_error", status: 401 },
+    { code: "permission_error", type: "permission_error", status: 403 },
+    { code: "cyber_policy", type: "invalid_request_error", status: 400 },
+  ])(`Messages ${direct ? "direct" : "translated"} keeps classified $code with its veto`, async ({ code, type, status }) => {
+    async function fold(blocked: boolean) {
+      const error = { type, code, message: "private provider diagnostic" };
+      const budget = createTestTranslatorBudget();
+      const sink: MessagesFailureVerdictSink = {};
+      const stream = direct ? encodeAnthropicMessageSse((async function* () {
+        yield { type: "error", code, errorType: type, message: error.message, ...(blocked ? { retryable: false } : {}) } as const;
+      })(), { model: "fixture", translatorBudget: budget, failureVerdictSink: sink })
+        : responsesSseToAnthropicSse(new Response(`data: ${JSON.stringify({ type: "response.failed",
+          response: { status: "failed", error, ...(blocked ? { retryable: false } : {}) } })}\n\n`).body!, "fixture",
+          { translatorBudget: budget, failureVerdictSink: sink });
+      return collectAnthropicMessageResponse(stream, "fixture", budget, sink);
+    }
+    const baseline = await (await fold(false)).json();
+    const response = await fold(true);
+    const body = await response.json();
+    expect(response.status).toBe(status);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect(response.headers.has("retry-after")).toBe(false);
+    expect(body).toEqual({ ...baseline, retryable: false });
+    expect(body.error.type).toBe(type);
+    expect(body.error.message).not.toContain("private provider diagnostic");
+    if (code === "context_length_exceeded") expect(body.error).toEqual({ type, code, message: CLAUDE_CONTEXT_OVERFLOW_MESSAGE });
+  });
+}
 
 test("an unrelated adapter error keeps the ordinary folded 502 policy", async () => {
   const response = await foldAnthropicMessage((async function* () {
