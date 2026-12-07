@@ -40,6 +40,7 @@ import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, p
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "./process";
 import { selectedLaunch } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
+import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
 import { stageClientTools } from "./client-tools";
 import { agyAcpPolicyRefusal } from "./policy";
@@ -609,6 +610,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let emittedText = "";
     const output = new AcpTurnOutput(emitOutput);
     const quotaBanner = new AcpQuotaBannerGate(text => output.push("text_delta", text));
+    const invalidEnvelope = new AcpInvalidArgumentGate(text => quotaBanner.pushText(text));
     let resolveTurn!: () => void;
     let rejectTurn!: (error: unknown) => void;
     const finished = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
@@ -684,6 +686,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       void reaped.finally(() => {
         if (!aborted && !incoming.abortSignal?.aborted && terminal) {
           if (terminal.type !== "error" || terminal.code !== AGY_ACP_QUOTA_EXHAUSTED_CODE) {
+            invalidEnvelope.flush();
             quotaBanner.flush();
           }
           output.flush();
@@ -1059,6 +1062,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         deferredPromptOutcome = { kind: "done", stopReason: terminal.stopReason, usage: promptReplyUsage };
         return; // The captured call settles after this batch of frames.
       }
+      if (!terminal.stopReason && invalidEnvelope.finish()) return finish(invalidRequest("agy_acp_upstream_invalid_argument", "Antigravity CLI (ACP) reported an invalid upstream request."));
       if (!terminal.stopReason && quotaBanner.finishAsQuotaExhausted()) return finish(quotaExhausted());
       if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
       finish({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}) });
@@ -1080,6 +1084,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         deferredPromptOutcome = undefined;
         if (!deferred) return;
         if (deferred.kind === "cancelled") return fail("agy_acp_cancelled");
+        if (!deferred.stopReason && invalidEnvelope.finish()) return finish(invalidRequest("agy_acp_upstream_invalid_argument", "Antigravity CLI (ACP) reported an invalid upstream request."));
         if (!deferred.stopReason && quotaBanner.finishAsQuotaExhausted()) return finish(quotaExhausted());
         if (tools.required) return fail("agy_acp_protocol", "required client tool was not called");
         const finalUsage = deferred.usage ?? provisionalUsage;
@@ -1138,6 +1143,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         permissionCancelledCalls.add(captured.id);
       }
       if (pendingTool) return true;
+      invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
       pendingTool = captured;
       schedulePendingToolSettle();
@@ -1179,6 +1185,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         emit({ type: "heartbeat" });
         return;
       }
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") invalidEnvelope.flush();
       if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")
         && captureClientCall(update)) return;
       for (const event of acpUpdateToEvents(update)) {
@@ -1187,9 +1194,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           continue;
         }
         if (event.type === "text_delta") {
-          if (!quotaBanner.pushText(event.text)) emit({ type: "heartbeat" });
+          if (!invalidEnvelope.pushText(event.text)) emit({ type: "heartbeat" });
           continue;
         }
+        invalidEnvelope.flush();
         quotaBanner.onNonTextActivity();
         if (!output.push("thinking_delta", event.thinking)) emit({ type: "heartbeat" });
       }
