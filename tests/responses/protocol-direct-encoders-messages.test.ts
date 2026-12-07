@@ -380,13 +380,14 @@ describe("direct Messages fold matches bridge + collector (non-stream)", () => {
     const events: AdapterEvent[] = [{ type: "error", status, errorType: "invalid_request_error",
       code: "context_length_exceeded", message: "Synthetic input limit", retryable: false }];
     const frames = await expectStreamParity(events);
-    expect(frames).toEqual([{ event: "error", data: { type: "error", error: {
+    expect(frames).toEqual([{ event: "error", data: { type: "error", retryable: false, error: {
       type: "invalid_request_error", code: "context_length_exceeded", message: "prompt is too long: The request exceeds the model's context window.",
     } } }]);
     const response = await foldAnthropicMessage(replay(events), directOptions());
     expect(response.status).toBe(400);
+    expect(response.headers.get("x-should-retry")).toBe("false");
     expect(response.headers.has("retry-after")).toBe(false);
-    expect(await response.json()).toEqual({ type: "error", error: {
+    expect(await response.json()).toEqual({ type: "error", retryable: false, error: {
       type: "invalid_request_error", code: "context_length_exceeded", message: "prompt is too long: The request exceeds the model's context window.",
     } });
   });
