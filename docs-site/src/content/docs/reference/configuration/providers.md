@@ -883,9 +883,7 @@ for `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5`, and `claude-opus-4-8
 
 Anthropic Fast is **off by default** because it spends usage credits (subscription) or fast-mode
 access (API) at 2x price. Turn it on per provider with the Off/On row on the dashboard Models page,
-or set `fastEnabled: true` on the provider. Renamed API-key providers at `https://api.anthropic.com`
-use the same switch and Fast model list as `anthropic-apikey`. While Fast is
-off, those models publish no Fast toggle or `--fast` row and the proxy never sends `speed`, even with
+or set `fastEnabled: true` on the provider. While Fast is off, those models publish no Fast toggle or `--fast` row and the proxy never sends `speed`, even with
 a global `fastMode: true`. Claude Code native passthrough still forwards a `speed` field the caller
 sends itself (for example Claude Code `/fast`), because that request never reaches the proxy's Fast
 policy. Cursor Fast and other providers are unaffected.

@@ -23,7 +23,7 @@ in the main adapter request path gets one budgeted standard-speed resend, and a
 new turn may incur that refused round trip again. Pro/Max subscription accounts need usage credits;
 Team/Enterprise accounts need organization enablement, and API keys need provisioned
 research-preview access. See
-[Anthropic Fast configuration](/reference/configuration/providers/#anthropic-fast-anthropic-speed)
+[Anthropic Fast configuration](/reference/configuration/providers/#anthropic-fast-anthropic-speed). Renamed API-key providers at `https://api.anthropic.com` use the same switch and Fast model list as `anthropic-apikey`.
 for the exact model and recovery scope.
 
 ## Claude OAuth client-version errors

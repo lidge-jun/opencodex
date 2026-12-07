@@ -125,6 +125,7 @@ afterEach(cleanupTestState);
 describe("Anthropic fast refusal in Responses dispatch", () => {
   test.each([
     { name: "confirmed Fast", speed: "fast", multiplier: 2 },
+    { name: "confirmed Fast on explicit default port", speed: "fast", multiplier: 2, baseUrl: "https://api.anthropic.com:443" },
     { name: "Standard", speed: "standard", multiplier: 1 },
     { name: "unconfirmed Fast", speed: undefined, multiplier: 1 },
     { name: "third-party Fast", speed: "fast", multiplier: 1, thirdParty: true },
@@ -139,7 +140,7 @@ describe("Anthropic fast refusal in Responses dispatch", () => {
       ...configuredProvider, baseUrl: "https://anthropic-compatible.example.test",
       modelSupportsServiceTier: { [model]: true },
       fastWire: { kind: "anthropic-speed", canonicalToWire: { priority: "fast" }, foreignCallerTiers: "drop" },
-    } : configuredProvider };
+    } : { ...configuredProvider, ...( "baseUrl" in scenario ? { baseUrl: scenario.baseUrl } : {}) } };
     cfg.defaultProvider = provider;
     const logCtx: RequestLogContext = { model: "", provider: "" };
     const response = await handleResponses(request(undefined, `${provider}/${model}`), cfg, logCtx);
