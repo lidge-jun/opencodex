@@ -300,7 +300,7 @@ export async function handleClientIntegrationCommand(
       const path = client
         ? clientIntegrationPath(client, profile)
         : "/api/client-integrations";
-      const result = await runtimeRequest(path, {}, deps);
+      const result = await runtimeRequest(path, {}, deps, { readTimeoutMs: 10_000 });
       const rows = (result as { clients?: Array<Record<string, unknown>> }).clients;
       const profiles = (result as { profiles?: Array<Record<string, unknown>> }).profiles;
       printData(result, wantsJson, profiles

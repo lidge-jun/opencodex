@@ -11,7 +11,7 @@ import { ROUTE_CLIENT_IDS, isHomeNativeRouteClient, parseRouteClientIntent, type
 import { clearRouteClientIntent, readRouteIntentState, recordHomeNativeDecision, RouteIntentStateUnreadableError, setRouteClientIntent } from "../../routing/route-intent-state";
 import { HomeAsideIntentDerivationError, initializeHomeRouteIntentDefaults, readHomeRouteIntentStateAsideTolerant, reconcileHomeRouteDevices } from "../../routing/home-route-intent";
 import { captureHomeRouteDefaults, homeHasLinks } from "../../routing/home-route-capture";
-import { EPHEMERAL_NO_ROUTE_INTENT, routeToAsideUnresolved, routeToDeviceStatus, unsupportedRouteToDevice, type RouteToStatus, type RouteToSyncRow } from "../../routing/route-to-status";
+import { EPHEMERAL_NO_ROUTE_INTENT, routeIntentUpgradeReason, routeToAsideUnresolved, routeToDeviceStatus, unsupportedRouteToDevice, type RouteToStatus, type RouteToSyncRow } from "../../routing/route-to-status";
 import { projectHomeRouteIntent } from "../../link/route-intent";
 import { refreshRouteNativeSettings, withDurableRouteNativeSettings } from "../../routing/route-to-live-settings";
 import { withLinkApply, LinkApplyBusyError } from "../../client/link-home";
@@ -62,6 +62,9 @@ async function view(ctx: ManagementContext, selected?: string): Promise<RouteToS
     if (selection !== "all" && selection !== link.id) continue;
     if (ephemeral(link)) { rows.push(unsupportedRouteToDevice(link.id, link.alias)); continue; }
     const peer = homeLinkChildParity.get(link.id);
+    const upgrade = routeIntentUpgradeReason(ctx.deps.linkListener?.().peerObservation?.(link.id).observed?.version);
+    if (upgrade) warnings.push(`${link.alias}: ${upgrade}`);
+    else if (!peer.appliedRouteIntentDigest) warnings.push(`${link.alias}: Child route intent is unverified; awaiting an apply report. Check the Child version and upgrade to 2.100.3 or newer if needed.`);
     inherited ??= readHomeRouteIntentStateAsideTolerant(ctx.config);
     const row = routeToDeviceStatus(link.id, link.alias, projectHomeRouteIntent(ctx.config, ctx.version, link.id, inherited.state),
       peer.routeClientOutcomes ?? [], peer.appliedRouteIntentDigest ?? null);

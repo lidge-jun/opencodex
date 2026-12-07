@@ -124,6 +124,8 @@ A Child runs on the Home's providers, accounts and settings, so the Home is wher
 
 An import that would replace or remove an active client connection is refused. Disconnect that client first, or import a file that preserves its connection record exactly.
 
+For Aside on a Child, use `ocx route to status` and `ocx route to sync` on that Child. On the Home, use `ocx route to status --device <child-link-id>` to inspect its decisions. The Home's integration profiles describe the Home's own Aside accounts, not the Child's. If an Aside integration sync reports an unknown outcome, inspect the Child's route status before retrying.
+
 These reads need an OpenCodex version with the Remote Link management relay on both the Home and the Child. An older Home answers with a message asking you to upgrade it.
 
 ## Remove a Child
@@ -151,6 +153,8 @@ A link saved before the Home recorded the Child type keeps no tombstone, and the
 To disconnect a Child-initiated link, run `ocx disconnect` on the Child. It disconnects the client tunnel and revokes the link on Home over SSH. If Home revocation fails, it prints: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
 
 ## Route clients per device
+
+For a Home-initiated Child, route sync reports `synced` only when the Child reports an applied digest matching the current desired intent. Otherwise it reports `pending` while confirmation is unavailable. A known Child older than 2.100.3 reports `unsupported` with upgrade guidance. Route status warns when the Child is too old or has not reported an applied digest; check status again after its next report.
 
 The Home owns which clients route through OpenCodex. Each Child materializes that intent using its own installed clients, filesystem paths, listener port and served model catalog. No client config file or credential is copied from the Home. Device overrides take precedence over Home defaults; the built-in default enables Codex and Claude Code and leaves other clients off.
 

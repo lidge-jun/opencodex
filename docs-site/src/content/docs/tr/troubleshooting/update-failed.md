@@ -33,6 +33,8 @@ ocx status
 Windows'ta npm veya pnpm ile kurulum yapıldıysa pano, paket değiştirilmeden önce güncellemenin neden durduğunu gösterebilir. Hizmet durdurulurken erişim reddedilmiş, hizmet veya işlem durumu okunamamış, sarmalayıcı işlemin sahipliği doğrulanamamış ya da durdurmayı doğrulamak için yeterli süre kalmamış olabilir. Aynı Windows hesabında `ocx stop` çalıştırın. Hizmetin durduğu doğrulandıktan sonra `ocx update` çalıştırın.
 Diğer hatalarda ayrıntıları görmek için terminalde `ocx update` çalıştırın. Kurulum çıktısı yerel yollar içerebildiğinden pano ham çıktıyı göstermez.
 
+npm veya pnpm güncellemesi, Windows Görev Zamanlayıcı'da kayıtlı bir görev için güncel işlem listesine ihtiyaç duyduğunda listeyi bir kez okur. Görevi durdurmak ve sonucu doğrulamak için yeterli süre kalıyorsa bu okumanın normalde beş saniye olan sınırı on saniyeye kadar çıkabilir. `ocx stop` doğrudan çalıştırıldığında sınır beş saniyedir.
+
 ## Güncellemeyi tamamlama
 
 1. OpenCodex dosyalarını çalıştırabilecek uygulamaları kapatın: Codex uygulaması,
@@ -126,6 +128,11 @@ devredin, ardından `ocx status` kontrolü yapın.
 Panodan başlayan güncelleme de aynı sırayı izler. Yalnızca doğrudan başlatma
 başarılıysa yeni sürüm yanıtlıyor olsa bile pano aynı uyarıyla başarısızlık
 gösterir. Aynı onarım komutu bunu giderir.
+
+Windows'ta npm güncelleyicisi ikinci bir proxy başlatılmadığını bildirirse
+`ocx service status --json` komutuyla durumu kontrol edin. İleti, ilk bağlantı noktasında
+OpenCodex'in mi yoksa başka bir HTTP hizmetinin mi yanıt verdiğini veya bağlantı noktasının
+kontrol edilemediğini belirtir. Hizmetin proxy'yi denetleyip denetlemediği henüz doğrulanmamıştır.
 
 ## Elle kurulumdan sonra proxy 503 döndürüyorsa
 

@@ -1,4 +1,4 @@
-import { existsSync, rmdirSync } from "node:fs";
+import { existsSync, readdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { readConfigDiagnostics, withConfigMutationLockSync } from "../config";
 import { assertClientLifecycleHeld, type ClientLifecycleHeld } from "../client/lifecycle-lock";
@@ -102,7 +102,7 @@ export function inspectRemoteDesktopStore(owner: DesktopRemoteOwner): {
       }
       return { kind: bundle.state.phase === "restored" ? "restored" : "active" };
     }
-    if (existsSync(bundle.paths.root) && !receipt(io)) return { kind: "unsafe", reason: "root_without_state", path: bundle.paths.root };
+    if (existsSync(bundle.paths.root) && !receipt(io) && readdirSync(bundle.paths.root).length !== 0) return { kind: "unsafe", reason: "root_without_state", path: bundle.paths.root };
     site = { reason: "token_unreadable", path: serviceApiTokenBackupPath() };
     const generations = serviceGenerations();
     site = { reason: "profile_ambiguous", path: bundle.paths.library };
@@ -322,7 +322,7 @@ export function inspectRemoteDesktopCleanup():
       return { kind: state.phase === "restored" || state.phase === "cleaned" ? "restored" : "active", owner: state.owner };
     }
     if (r && r.phase !== "complete") return { kind: "pending", owner: r.owner };
-    if (!r && existsSync(bundle.paths.root)) throw new DesktopStoreError("unsafe");
+    if (!r && existsSync(bundle.paths.root) && readdirSync(bundle.paths.root).length !== 0) throw new DesktopStoreError("unsafe");
     return { kind: "absent" };
   } catch { return { kind: "unsafe" }; }
 }

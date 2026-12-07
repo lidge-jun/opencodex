@@ -53,7 +53,14 @@ describe("Route-to device API", () => {
     expect(body.schema).toBe("ocx.route-to/1");
     expect(body.devices.map((row: { id: string }) => row.id)).toEqual(["home", id]);
     expect(body.devices[1].clients.find((row: { client: string }) => row.client === "aside")).toMatchObject({ intent: "off", source: "builtin", applied: null });
+    expect(body.warnings.join(" ")).toContain("Child route intent is unverified");
     expect(applied).toBe(0);
+  });
+  test("status names the route capability upgrade for an observed older Child", async () => {
+    const context = ctx("/api/route-to?device=child-test");
+    context.deps.linkListener = (() => ({ peerObservation: () => ({ observed: { version: "2.100.2" }, refused: null }) })) as unknown as NonNullable<ManagementContext["deps"]["linkListener"]>;
+    const body = await (await handleRouteToRoutes(context, deps))!.json();
+    expect(body.warnings.join(" ")).toContain("upgrade the Child to 2.100.3 or newer");
   });
   test("device alias writes are isolated and inherit removes the override", async () => {
     expect((await handleRouteToRoutes(ctx("/api/route-to", { client: "aside", action: "on", device: "child-test", accounts: ["aside-user-test"] }), deps))?.status).toBe(200);

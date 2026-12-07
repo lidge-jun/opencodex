@@ -16,7 +16,7 @@ import { forwardLauncherSignals } from "../src/lib/launcher-signal-forwarding.mj
 import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";
 import { desktopCliRecordPath } from "../src/lib/desktop-cli-record.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../src/update/stop-contract.mjs";
-import { probeProxyLiveness } from "../src/update/proxy-liveness-probe.mjs";
+import { probeProxyEndpoint, probeProxyLiveness } from "../src/update/proxy-liveness-probe.mjs";
 import { decidePostStopUpdate } from "../src/update/stop-decision.mjs";
 import { createUpdateServiceHomePolicy, isUpdateHomeProbe, parseUpdateWorkerHome, UPDATE_HOME_LAUNCHER_PROTOCOL, UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from "../src/update/service-home-policy.mjs";
 import { probeUpdateServiceHome, supportsUpdateHomeProbe, updateHomeProbeEnvironment } from "../src/update/service-home-probe.mjs";
@@ -79,6 +79,7 @@ import {
   codexCliInspectionLookupSeeds,
   carriesCodexCliUpdateInspectionContext,
   isCodexCliUpdateInspectionArgv,
+  launchContextCarriesEnvNames,
 } from "../src/update/codex-cli-update-launch-policy.mjs";
 import {
   freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob,
@@ -603,13 +604,17 @@ async function runPackageManagerSelfUpdate(manager, child) {
     });
     child.unref();
     const deadline = Date.now() + UPDATE_RECOVERY_READY_MS;
+    let differentRecordedHost = false;
     while (Date.now() < deadline) {
       const current = readCurrentRuntimeTarget();
-      if (current.kind === "target"
-        && probeProxyLiveness(current.target.port, current.target.hostname ?? bakeHostname) === "live") return homePolicy.authorizeMutation("publish") ? true : "refused";
+      const target = current.kind === "target" && current.target.port === bakePort ? current.target : null;
+      differentRecordedHost = Boolean(target?.hostname && target.hostname.toLowerCase() !== bakeHostname.toLowerCase());
+      if (target && probeProxyLiveness(bakePort, bakeHostname) === "live") return homePolicy.authorizeMutation("publish") ? true : "refused";
       Atomics.wait(UPDATE_RECOVERY_SLEEP, 0, 0, UPDATE_RECOVERY_POLL_MS);
     }
-    console.error("opencodex: the recovery proxy did not publish a healthy runtime before the recovery deadline.");
+    console.error(differentRecordedHost
+      ? "opencodex: the runtime record names a different hostname for the requested port. The original endpoint did not confirm recovery. Check 'ocx status --json' before retrying."
+      : "opencodex: the recovery proxy did not publish a healthy runtime before the recovery deadline.");
     return false;
   }
 
@@ -718,10 +723,11 @@ async function runPackageManagerSelfUpdate(manager, child) {
         });
         if (!homePolicy.authorizeMutation("runtime")) return "refused";
       }
-      let needDirectStart = svc.status !== 0;
-      if (!needDirectStart) {
+      let fallbackReason = "service refresh failed";
+      if (svc.status === 0) {
         // Exit 0 can still leave stale/missing assets that never bring the proxy
         // back — match the GUI/CLI fallthrough so /healthz is not left dead.
+        fallbackReason = "status after service refresh could not be verified";
         try {
           const st = probeSpawnSync(process.execPath, [postUpdateLauncher, "status", "--json"], {
             encoding: "utf8",
@@ -732,16 +738,15 @@ async function runPackageManagerSelfUpdate(manager, child) {
             const parsed = JSON.parse(st.stdout);
             const proxyUp = parsed?.proxy?.running === true || parsed?.proxy?.health?.ok === true;
             const viable = parsed?.startup?.serviceViable === true;
-            if (!proxyUp && !viable) needDirectStart = true;
-          } else {
-            // status failed or empty — fail closed to direct start (match CLI).
-            needDirectStart = true;
+            if (proxyUp || viable) fallbackReason = null;
+            else if (parsed?.proxy?.running === false && parsed?.proxy?.health?.ok === false
+              && parsed?.startup?.serviceViable === false) {
+              fallbackReason = "service refresh left a non-viable manager";
+            }
           }
-        } catch {
-          needDirectStart = true;
-        }
+        } catch { /* Continue recovery with an unverified status. */ }
       }
-      if (needDirectStart) {
+      if (fallbackReason) {
         // Re-read rather than reuse the plan from before the package install: the app can
         // claim the runtime during an update that takes minutes, and the refusal that repair
         // just returned is indistinguishable from any other failure at this layer.
@@ -760,15 +765,26 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (managed === "supervised" || managed === "vetoed") return;
         if (managed === "unsettled") return "unsettled";
         if (managed === "refused") return "refused";
+        if (process.platform === "win32") {
+          // A repaired Windows service can already be serving while the broader status read fails.
+          const liveness = probeProxyEndpoint(bakePort, bakeHostname);
+          if (!homePolicy.authorizeMutation("runtime")) return "refused";
+          if (liveness !== "dead") {
+            const detail = {
+              foreign: `another HTTP service is using port ${bakePort}`,
+              live: `a proxy already answers on port ${bakePort}; service supervision is unverified`,
+              unknown: `proxy liveness on port ${bakePort} could not be verified`,
+            }[liveness];
+            console.warn(`opencodex: ${detail}. No second proxy was started.`);
+            console.warn("  Check 'ocx service status --json' for the current registration and serving state.");
+            return "unsettled";
+          }
+        }
         // Repair normally avoids elevation for a healthy registration, but a stale Windows
         // scheduler definition can require it. It can also fail — or exit 0 while leaving
         // a non-viable manager. Fall back to a direct detached proxy start so the
         // update never leaves the user without a running proxy.
-        console.warn(
-          svc.status === 0
-            ? "opencodex: service refresh left a non-viable manager — starting the proxy directly instead."
-            : "opencodex: service refresh failed — starting the proxy directly instead.",
-        );
+        console.warn(`opencodex: ${fallbackReason} — starting the proxy directly instead.`);
         console.warn("  Run 'ocx service repair' to see why the background service could not restart.");
         const started = startProxyDirectly();
         // An ownership veto is the correct outcome, not a degraded one.
@@ -937,9 +953,11 @@ async function runPackageManagerSelfUpdate(manager, child) {
       console.log("⏹  Stopping the running proxy before updating...");
       if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { releaseUpdateLease(); process.exit(1); }
       const stopArgs = dashboardStopToken ? [launcher, "stop", "--json"] : [launcher, "stop"];
+      const stopEnv = mutationChildEnvironment();
+      if (process.platform === "win32") stopEnv.OCX_WINDOWS_UPDATE_STOP = "1";
       const stopRes = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs, {
         stdio: dashboardStopToken ? ["inherit", "pipe", "inherit"] : "inherit", encoding: "utf8",
-        windowsHide: true, env: mutationChildEnvironment(),
+        windowsHide: true, env: stopEnv,
       });
       const stillHasRuntimeState =
         existsSync(join(configDir(), "ocx.pid")) || existsSync(join(configDir(), "runtime-port.json"));
@@ -1594,10 +1612,16 @@ function createNodeLaunchContext() {
   // against the context budget below before any optional lookup seed does.
   const preBunTransportEnv = captureCodexCliTransportEnv(process.env);
   const launchProof = randomBytes(32).toString("base64url");
-  const serializeContext = lookupSeeds => JSON.stringify({
+  // Every variable name the Bun child inherits from a real parent. Bun then adds the
+  // project's dotenv values; `src/cli/claude.ts` drops names missing from this list
+  // before starting Claude Code, so a repo's `.env` reaches opencodex config
+  // interpolation but never the agent. Names only: values stay out of the context.
+  const preBunEnvNames = Object.keys(process.env);
+  const serializeContext = (lookupSeeds, envNames) => JSON.stringify({
     version: 1,
     proof: launchProof,
     anthropicEnvSlots: preBunAnthropicSlots,
+    envNames,
     // Running this shim under Bun can already have loaded project dotenv.
     managedRelease: process.versions.bun === undefined && process.env.OCX_MANAGED_RELEASE === "1",
     codexCliInspectionEnv: codexCliUpdateInspectionContext ? {
@@ -1627,6 +1651,11 @@ function createNodeLaunchContext() {
   if (lookupSeeds.home !== preBunHome || lookupSeeds.nodePath !== preBunNodePath) {
     launchContext = serializeContext(lookupSeeds);
   }
+  // The name list is optional too. An environment too large to list (the reader's ceiling,
+  // or on Windows the 32,767-character block the context shares with every inherited entry)
+  // keeps today's behaviour, project dotenv reaching Claude Code, rather than failing the launch.
+  const withEnvNames = serializeContext(lookupSeeds, preBunEnvNames);
+  if (launchContextCarriesEnvNames(process.platform, process.env, withEnvNames.length)) launchContext = withEnvNames;
   // The inspection snapshot above already carries PATH, PATHEXT, manager roots and proxy/CA settings as
   // proof-bound values, and `inspectCodexCliInstall` reads them from that snapshot rather than
   // from the live environment. Inheriting them again would spend the 32,767-character Windows

@@ -228,6 +228,7 @@ import { withCallerSessionIdentity } from "../caller-session-identity";
 import { agentAssertionUnsupportedResponse, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { classifyRequestPeer, runWithRequestPeer } from "../../lib/request-peer-scope";
+import { interceptedRequestPeerAddress } from "../../claude/intercept/listener";
 
 export {
   claudeInterceptRouteAllowed,
@@ -1988,6 +1989,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
   // Each request runs with its own caller slot, which admission fills for turn-state handle binding.
   // Each request also carries its peer snapshot (listener + kernel-observed address), read by local-only providers.
   return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => runWithRequestPeer(
-    classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address, config.dashboardTrustedProxy, req.headers), () => runTurnStateCallerScope(async () =>
+    classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers), () => runTurnStateCallerScope(async () =>
       stampServedBy(req.method, codexCompatibleUrl(req.url).pathname, await routeFetch(req, requestServer)))) } as const;
 }
