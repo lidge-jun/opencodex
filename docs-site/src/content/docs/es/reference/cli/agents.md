@@ -110,10 +110,10 @@ Administre el indicador de características Codex `multi_agent_v2` y el modo de 
 | `status` (por defecto) | Reportar el indicador v2 actual, el modo multiagente y la concurrencia de subprocesos. |
 | `on` | Habilite la función global `multi_agent_v2`; los cambios locales vuelven a sincronizar el catálogo. Rechazado mientras el pin híbrido v2 está activo porque la anulación global lo derrotaría. |
 | `off` | Desactive la función `multi_agent_v2` y vuelva a sincronizar el catálogo. |
-| `mode v1` | Forzar a todos los modelos a v1, deshabilitar v2 nativo y preservar el límite de subproceso activo. |
-| `mode default` | Respete los pines de superficie del modelo aguas arriba. |
-| `mode v2` | Forzar los modelos a v2 y preservar el límite de rosca activa. Con `keep-native-v1` desactivado, habilite la v2 nativa global; con ella, deshabilite la anulación global y use pines de catálogo. |
-| `mode v2-plaintext` | Asigna V2 mediante el catálogo con la anulación global desactivada y activa la entrega experimental de tareas en texto sin cifrar. Requiere `--acknowledge-plaintext-agent-messages`. |
+| `mode v1` | Forzar a v1 todos los modelos sin una entrada propia de `model-mode`, deshabilitar v2 nativo y preservar el límite de subproceso activo. |
+| `mode default` | Respete los pines de superficie del modelo aguas arriba en los modelos sin una entrada propia de `model-mode`. |
+| `mode v2` | Forzar a v2 los modelos sin una entrada propia de `model-mode` y preservar el límite de rosca activa. Con `keep-native-v1` desactivado, habilite la v2 nativa global; con ella, deshabilite la anulación global y use pines de catálogo. |
+| `mode v2-plaintext` | Asigna V2 mediante el catálogo a los modelos sin una entrada propia de `model-mode`, con la anulación global desactivada, y activa la entrega experimental de tareas en texto sin cifrar. Requiere `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> v1\|v2\|v2-plaintext` | Asigne a un modelo del catálogo su propia superficie; los demás modelos siguen `mode`. `v1` también desactiva la anulación global de V2 (se rechaza bajo `mode default` mientras esa anulación esté activa). `v2-plaintext` requiere `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> default` | Elimine la entrada del modelo para que vuelva a seguir `mode`. |
 | `keep-native-v1 on\|off` | Bajo `mode v2`, mantenga los modelos nativos ChatGPT en v1 y los modelos enrutados en v2. Habilitarlo desactiva la anulación global de V2 antes de la sincronización del catálogo. |

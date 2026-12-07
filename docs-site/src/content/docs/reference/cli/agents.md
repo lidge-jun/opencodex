@@ -184,10 +184,10 @@ after a change and distinguish stored settings from new-session behavior.
 | `status` (default) | Report the current v2 flag, multi-agent mode, and thread concurrency. |
 | `on` | Enable the global `multi_agent_v2` feature; local changes resync the catalog. Rejected while the v2 hybrid pin is active because the global override would defeat it. |
 | `off` | Disable the `multi_agent_v2` feature and resync the catalog. |
-| `mode v1` | Force all models to v1, disable native v2, and preserve the active thread limit. |
-| `mode default` | Respect upstream model surface pins. |
-| `mode v2` | Force models to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
-| `mode v2-plaintext` | Force models to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
+| `mode v1` | Force every model without its own `model-mode` entry to v1, disable native v2, and preserve the active thread limit. |
+| `mode default` | Respect upstream model surface pins for every model without its own `model-mode` entry. |
+| `mode v2` | Force every model without its own `model-mode` entry to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
+| `mode v2-plaintext` | Force every model without its own `model-mode` entry to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> v1\|v2\|v2-plaintext` | Give one catalog model its own surface; every other model keeps following `mode`. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> default` | Remove the model's entry so it follows `mode` again. |
 | `keep-native-v1 on\|off` | Under `mode v2`, keep ChatGPT-native models on v1 and routed models on v2. Enabling it disables the global V2 override before catalog sync. |
