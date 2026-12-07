@@ -1337,6 +1337,7 @@ export async function prepareResponsesRequest(
             "_cursorClientThreadId",
             "_reasoningReplayScope",
             "_admissionPrincipalId",
+            "_acpResumeOwner",
             "_nativeReasoningRetention",
             "_cursorIsolateConversation",
             "_codexNewHistory",

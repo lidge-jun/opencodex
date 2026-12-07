@@ -19,6 +19,7 @@ import { saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
 import { acpResumeConnectionForFrame, buildResponsesWsData } from "../../src/server/ws-bridge";
 import { acpResumeOwner } from "../../src/server/responses/replay-owner";
+import { createWebsocketHandler } from "../../src/server/index/websocket-handler";
 import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../src/responses/state/connection-scope";
 import type { OcxConfig } from "../../src/types";
 import { OPENAI_PROVIDER_TIER_VERSION } from "../../src/types";
@@ -92,6 +93,31 @@ test("an explicit continuation or new history retires only its prior ACP socket 
   expect(previous.lifetime.signal.aborted).toBe(true);
   expect(fresh?.id).not.toBe(previous.id);
   expect(other.acpResumeConnection?.lifetime.signal.aborted).toBe(false);
+});
+
+test("only a new-history WebSocket warmup retires the prior ACP conversation before it completes", () => {
+  const thread = "fixture-thread";
+  const data = buildResponsesWsData(new Headers({ "thread-id": thread }), { kind: "loopback", source: "loopback" },
+    undefined, undefined, undefined, undefined, mintConnectionReplayScope(thread));
+  const original = data.acpResumeConnection!;
+  const completed: AbortSignal[] = [];
+  const handler = createWebsocketHandler({ config: loopbackConfig(), deps: {} } as Parameters<typeof createWebsocketHandler>[0]);
+  const socket = {
+    data, readyState: 1, send(text: string) {
+      if (JSON.parse(text).type === "response.completed") completed.push(data.acpResumeConnection!.lifetime.signal);
+      return 1;
+    },
+  } as unknown as Parameters<typeof handler.message>[0];
+  const warmup = { type: "response.create", generate: false, model: "fixture-model" };
+  handler.message(socket, JSON.stringify(warmup));
+  expect(data.acpResumeConnection).toBe(original);
+  handler.message(socket, JSON.stringify({ ...warmup, client_metadata: { "x-codex-turn-metadata": JSON.stringify({ history_initialization: "New" }) } }));
+  const fresh = data.acpResumeConnection!;
+  expect(original.lifetime.signal.aborted).toBe(true);
+  expect(fresh.lifetime.signal.aborted).toBe(false);
+  handler.message(socket, JSON.stringify(warmup));
+  expect(completed).toEqual([original.lifetime.signal, fresh.lifetime.signal, fresh.lifetime.signal]);
+  expect(data.acpResumeConnection).toBe(fresh);
 });
 
 // The admission path already knew WHICH key matched and threw it away. These

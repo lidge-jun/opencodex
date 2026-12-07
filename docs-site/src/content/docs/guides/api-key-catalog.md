@@ -1004,13 +1004,14 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   `gemini-pro-orchestrator-argon`, `claude-opus-5-5` and `claude-sonnet-5-5`. At each turn the model must also be a
   Gemini or Claude model the CLI offers, confirmed before the prompt is sent; other model families are refused. Codex reasoning effort selects the CLI's thinking level (`xhigh` selects Extra). OpenCodex masks
   recognized credentials in answer and reasoning text from the CLI.
-- **Workspace and permissions:** each turn runs in a new empty private directory outside the OpenCodex home. The CLI's
+- **Workspace and permissions:** a new session starts in an empty private directory outside the OpenCodex home.
+  A resumed session reuses its directory, including any tool catalog staged for an earlier turn. The CLI can remain active after `end_turn`. The CLI's
   permission engine asks before every command and before file access outside that directory, and OpenCodex refuses
   every such request. `--sandbox` asks the CLI to run its terminal commands in its OS sandbox; Google documents that it
   has no effect where that sandbox is unavailable (for example Windows 10 or some Linux containers), so it is extra
   hardening, not a guarantee. Allow rules you set in your own agy settings still apply without asking.
-  On Windows, OpenCodex requires a private directory ACL before launching the CLI. The version probe and each
-  turn use separate workspaces under the system temporary directory. After the CLI starts, OpenCodex waits
+  On Windows, OpenCodex requires a private directory ACL before launching the CLI. The version probe uses
+  its own workspace under the system temporary directory. When a session is retired, OpenCodex waits
   for its leader and process group on POSIX, or for tree termination and leader closure on Windows, before
   removing the workspace. If cleanup cannot be confirmed, OpenCodex logs a warning, retains
   the workspace and fails any affected turn. Retained workspaces can accumulate after repeated failures.

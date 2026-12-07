@@ -296,6 +296,7 @@ export function createWebsocketHandler(
         // leave stale invalidation ownership behind.
         updateCodexWebSocketAuthContext(ws, undefined);
 
+        const acpResumeConnection = acpResumeConnectionForFrame(ws.data, frame, ws.data.headers ?? new Headers());
         if (frame.generate === false) {
           for (const payload of buildWarmupCompletionFrames(frame)) {
             if (!isCurrent()) return;
@@ -363,7 +364,6 @@ export function createWebsocketHandler(
           // socket's activity book reads again later, for the array's identity and each result's type and ids only.
           const turnBody = { ...payload, stream: true };
           const linkSocket = ws.data.link !== undefined;
-          const acpResumeConnection = acpResumeConnectionForFrame(ws.data, frame, fwd);
           const req = new Request("http://localhost/v1/responses", {
             method: "POST",
             headers: fwd,
