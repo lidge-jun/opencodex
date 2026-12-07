@@ -138,3 +138,5 @@ policy-only edits invalidate price memoization and usage caches; identical reloa
 These settings affect estimates, not upstream billing or official catalog price lists.
 
 Only reported or estimated usage is priced by `src/usage/cost.ts`. Partial tokens on an unreported or unsupported attempt do not establish its full cost. `src/usage/summary.ts` marks a multi-attempt request unpriced when any potentially billed attempt lacks measured usage, including a `transport-ambiguous` send. A confirmed upstream refusal before generation without usage remains a known zero. Measured attempts retain their individual estimates.
+
+Renamed Anthropic API-key providers inherit Fast opt-in for the official HTTPS origin with the root, `/v1`, or `/v1/messages` base path; `src/providers/fast-opt-in.ts` excludes other paths and credentials.
