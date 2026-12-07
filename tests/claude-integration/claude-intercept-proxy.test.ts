@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { connect, createServer, Socket } from "node:net";
 import { CLAUDE_INTERCEPT_HOSTS, isLoopbackTarget, parseConnectRequestLine, startConnectProxy, type ConnectProxyHandle } from "../../src/claude/intercept/connect-proxy";
-import { startClaudeInterceptListener, rewriteInterceptedRequest } from "../../src/claude/intercept/listener";
+import { interceptedRequestPeerAddress, startClaudeInterceptListener, rewriteInterceptedRequest } from "../../src/claude/intercept/listener";
 import { createLocalInterceptCa, issueLocalInterceptLeaf } from "../../src/claude/intercept/local-ca";
+import { classifyRequestPeer } from "../../src/lib/request-peer-scope";
 
 /**
  * End-to-end shape of the intercept pair: a client that only knows `HTTPS_PROXY` and trusts the
@@ -348,6 +349,30 @@ test("rewriteInterceptedRequest moves the request onto the loopback origin and k
   expect(rewritten.headers.get("host")).toBe("127.0.0.1:4567");
   expect(rewritten.headers.get("anthropic-version")).toBe("2023-06-01");
   expect(rewritten.method).toBe("POST");
+});
+
+test("intercepted requests preserve the kernel-observed peer address across request rewrite", async () => {
+  const ca = createLocalInterceptCa();
+  const leaf = issueLocalInterceptLeaf(ca, CLAUDE_INTERCEPT_HOSTS);
+  let directPeer: string | undefined;
+  let resolvedPeer: string | undefined;
+  const listener = startClaudeInterceptListener({
+    leaf,
+    dispatch: async (req, server) => {
+      directPeer = server.requestIP?.(req)?.address;
+      resolvedPeer = directPeer ?? interceptedRequestPeerAddress(req);
+      return Response.json({ ok: true });
+    },
+  });
+  cleanups.push(() => listener.stop(true));
+  const proxy = await startConnectProxy(0, { interceptPort: listener.port!, authToken: AUTH_TOKEN });
+  cleanups.push(proxy.close);
+
+  const res = await viaProxy(proxy.port, ca.certPem, "POST", "/v1/messages", JSON.stringify({ model: "claude-x" }));
+  expect(res.status).toBe(200);
+  expect(directPeer).toBeUndefined();
+  expect(["127.0.0.1", "::1", "::ffff:127.0.0.1"]).toContain(resolvedPeer);
+  expect(classifyRequestPeer("claude-intercept", resolvedPeer).local).toBe(true);
 });
 
 test("every authentication rejection includes a Basic proxy challenge before any dial", async () => {
