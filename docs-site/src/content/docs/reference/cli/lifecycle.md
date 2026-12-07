@@ -1482,11 +1482,21 @@ the `canApply` and `reason` fields describe eligibility. An apply that exits 10,
 
 An orchestrator can run the installed `ocx` by absolute path from a shell whose
 `PATH` has no npm or Bun. For npm and Bun global installs on Linux, plan
-and apply then also look for the package manager in the install's own prefix
-(`<prefix>/bin` for npm, `~/.bun/bin` for Bun), and for Node beside the Node running
-`ocx`, after every directory already on `PATH`. A directory is used only when every part of
+and apply can append the installation's own `bin` directory (`<prefix>/bin` for npm,
+`~/.bun/bin` for Bun) after the existing `PATH` entries. Only if that directory qualifies
+does the updater also consider the directory of the Node executable running `ocx`.
+Both directories must pass the same checks. A directory is used only when every part of
 its path, and every link followed to reach it or the `npm`, `node` and `bun` in it, is
-owned by you or root and no other user can change it. pnpm installs, and every install on macOS
+owned by you or root and no other user can change it. Its resolved directory name must also fit
+into a single PATH entry. Linux directories containing a colon are skipped.
+
+For both npm and Bun installs, plan and apply use `npm view` to resolve the target, even
+with `--version`. Apply uses `bun` to install a Bun update. If the installation's `bin`
+directory is skipped, put `npm` on the caller's `PATH` and, for a Bun install, `bun` too.
+If `npm` starts with `#!/usr/bin/env node`, `node` must be available on the resulting `PATH`.
+If only the Node directory is skipped, make sure another directory on that `PATH` supplies `node`.
+
+pnpm installs, and every install on macOS
 (where access control lists can grant write access the file mode does not show) and Windows,
 still need the package manager on `PATH`.
 
