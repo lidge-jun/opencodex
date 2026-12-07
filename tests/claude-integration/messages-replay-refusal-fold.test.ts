@@ -108,16 +108,18 @@ for (const direct of [false, true]) {
     expect(body.error.type).toBe(type);
     expect(body.error.message).not.toContain("private provider diagnostic");
     if (code === "context_length_exceeded") expect(body.error).toEqual({ type, code, message: CLAUDE_CONTEXT_OVERFLOW_MESSAGE });
+    if (code === "cyber_policy") expect(body.error.message).toBe("The provider rejected the request.");
   });
 }
 
+const contextConflicts = [diagnostic, "The model's context window is full."];
 for (const direct of [false, true]) for (const retryable of [undefined, true, false]) {
-  test(`policy rejection stops Messages recovery (direct=${direct}, wire retryable=${retryable})`, async () => {
+  test.each(contextConflicts)(`policy rejection stops Messages recovery (direct=${direct}, wire retryable=${retryable}, diagnostic=%s)`, async message => {
     const budget = createTestTranslatorBudget();
     const sink: MessagesFailureVerdictSink = {};
     const options = { model: "fixture", translatorBudget: budget, failureVerdictSink: sink };
     const retry = retryable === undefined ? {} : { retryable };
-    const error = { code: "cyber_policy", type: "invalid_request_error", message: diagnostic, status: 400 };
+    const error = { code: "cyber_policy", type: "invalid_request_error", message, status: 400 };
     const stream = direct ? encodeAnthropicMessageSse((async function* () {
       yield { ...error, type: "error", errorType: error.type, ...retry } as const;
     })(), options) : responsesSseToAnthropicSse(new Response(`data: ${JSON.stringify({

@@ -893,7 +893,7 @@ export async function deliverPassthroughResponse(
       const payloadRewrites = [
         (payload: string) => rewriteNonRetryableFailurePayload(payload, options.comboAttempt === true, synthesizedCopyMask,
           canonicalBufferedJson ? { status: upstreamResponse.status, onProjection: edits => { terminalReplayHttp = edits; } } : undefined,
-          nativeExchange.upstreamResponse),
+          nativeExchange.upstreamResponse, options.inboundWire === "anthropic"),
         rewriteResponsesIncompleteReasonJson,
         createImageGenCallRestoreRewrite(imageGenCallAliases),
         // #3217: a call whose namespace repeats its own name is unroutable in codex-rs.

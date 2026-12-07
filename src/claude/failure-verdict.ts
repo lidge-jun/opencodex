@@ -1,7 +1,8 @@
 import { applyTerminalRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, terminalReplayVetoStatus, withheldReplayDiagnostic, type ReplayRefusalCode } from "../lib/upstream-retry";
 import { httpStatusFromTerminalError, isTerminalRefusalCode, terminalRefusalFallbackMessage, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
 import { clientErrorCodeMessage, markProxyError } from "../lib/client-error-body";
-import { ownedAnthropicErrorPayload, type OwnedAnthropicErrorOptions } from "../lib/messages-error-body";
+import { upstreamConditionMessage } from "../lib/upstream-condition";
+import { messagesOverflowPresentation, ownedAnthropicErrorPayload, type OwnedAnthropicErrorOptions } from "../lib/messages-error-body";
 
 type Rec = Record<string, unknown>;
 /** Delivered projections and the original records consumed by one Messages collector. */
@@ -56,16 +57,21 @@ export type MessagesTerminalReplay = ReturnType<typeof messagesTerminalReplay>;
 
 export function messagesTerminalErrorPayload(options: OwnedAnthropicErrorOptions, replay?: MessagesTerminalReplay): Rec {
   const status = options.status;
-  // Only the structured policy classification selects this fixed message. Provider prose
-  // cannot turn it into a compaction instruction, including on a status-preserving fold.
   const policyCode = replay?.policyCode;
   const payload = replay?.refusalCode
     ? ownedAnthropicErrorPayload({ status, code: replay.refusalCode, contract: "replay_refused", evidence: { status } })
-    : policyCode ? ownedAnthropicErrorPayload({ status, type: options.type, evidence: { status, code: policyCode },
-      localError: markProxyError({ message: clientErrorCodeMessage(policyCode) ?? terminalRefusalFallbackMessage(policyCode) }) })
     : replay?.withhold
       ? ownedAnthropicErrorPayload({ status, evidence: { status }, localError: markProxyError({ message: withheldReplayDiagnostic(status) }) })
       : ownedAnthropicErrorPayload(options);
+  if (policyCode) {
+    const error = payload.error as Rec;
+    // An overflow can also come from condition classification after the writer's overflow check.
+    const fixed = clientErrorCodeMessage(policyCode) ?? terminalRefusalFallbackMessage(policyCode);
+    if (messagesOverflowPresentation(error.message) || error.message === upstreamConditionMessage("context_overflow")
+      || options.evidence.message === fixed) {
+      error.message = fixed;
+    }
+  }
   if (policyCode || replay?.vetoStatus !== undefined) payload.retryable = false;
   return payload;
 }

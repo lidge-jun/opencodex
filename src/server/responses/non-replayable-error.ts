@@ -1,5 +1,6 @@
 import { carryProxyError } from "../../lib/client-error-body";
-import { responsesCompletionError } from "../../lib/errors";
+import { httpStatusFromTerminalError, responsesCompletionError } from "../../lib/errors";
+import { messagesPolicyConflictMessage } from "../../lib/messages-error-body";
 import {
   applyTerminalRefusalClientHeaders, withheldReplayDiagnostic, carryReplayRefusal, carryReplayRefusalToClient, hasExplicitClientReplayVeto, hasNoRetryDirective, hasUpstreamReplayRefusal, invitesResendAfterReplacement, isNonReplayableResponse,
   isNonReplayableUpstreamCode, replayRefusalVerdict, isReplayRefusalProjection, isReplayRefusalResponse, replayRefusalBodyVerdict,
@@ -129,7 +130,7 @@ export function isProjectedNativeTerminalResponse(response: Response): boolean {
 export function rewriteNonRetryableFailurePayload(
   payload: string, comboAttempt: boolean, maskCode: (value: string) => string = value => value,
   buffered?: { status: number; onProjection: (edits: NativeTerminalReplayHttpEdits) => void },
-  source?: Response,
+  source?: Response, forMessages = false,
 ): string {
   if (source && committedPrivacyTerminals.get(source) === payload) return payload;
   try {
@@ -155,6 +156,13 @@ export function rewriteNonRetryableFailurePayload(
     { root: rootIncompleteDetails, response: incompleteDetails },
     buffered?.status ?? 200, maskCode);
     if (!projection) return payload;
+    if (forMessages && typeof upstream?.message === "string") {
+      const error = projection.fields.error;
+      const policyMessage = messagesPolicyConflictMessage({
+        status: httpStatusFromTerminalError(error), type: error.type, code: error.code ?? undefined, message: upstream.message,
+      });
+      if (policyMessage) error.message = policyMessage;
+    }
     const projected = JSON.stringify({
       ...root,
       incomplete_details: projection.rootIncompleteDetails,

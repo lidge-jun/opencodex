@@ -41,7 +41,8 @@ streams, a bare error carrying a replay veto ends the turn in one fixed failure 
 `src/server/responses/non-replayable-error.ts` projects failed terminals, error-bearing completions,
 and explicit vetoes in incomplete details on either the event or snapshot. It replaces both error
 carriers, withholds diagnostic detail, and preserves canonical incomplete reasons. Buffered delivery applies the status and retry directive above and removes `Retry-After`. Combo preserves the projected body when
-it consumes a failed member, and accounting reads the upstream evidence.
+it consumes a failed member, and accounting reads the upstream evidence. When the final client uses Messages, a native
+policy failure whose diagnostic would select context-limit guidance carries the fixed policy refusal through this projection.
 The upstream-owned `upstream_no_response` and `upstream_closed_before_response` retain
 their status and retry policy. After a link relay has committed response headers, a later stream
 failure cannot replace the original HTTP status; the body can end abruptly instead. See

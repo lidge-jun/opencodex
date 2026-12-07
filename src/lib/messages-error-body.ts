@@ -1,4 +1,5 @@
 import { carryReplayRefusal, isNonReplayableResponse, markResponseNonReplayable } from "./upstream-retry";
+import { isTerminalRefusalCode, terminalRefusalFallbackMessage } from "./errors";
 import { appendClientRetryIn } from "./client-retry-after";
 import {
   ANTHROPIC_ERROR_CODES, ANTHROPIC_ERROR_TYPES, CLAUDE_CONTEXT_OVERFLOW_MESSAGE,
@@ -17,6 +18,14 @@ export function messagesOverflowPresentation(baselineMessage: unknown): boolean 
   if (typeof baselineMessage !== "string") return false;
   const message = baselineMessage.toLowerCase();
   return message.includes("prompt is too long") || message.includes("input is too long for requested model");
+}
+
+/** Before a native terminal loses its diagnostic, carry only a fixed safe Messages refusal. */
+export function messagesPolicyConflictMessage(evidence: UpstreamConditionEvidence): string | undefined {
+  const code = evidence.code;
+  if (!code || !isTerminalRefusalCode(code)) return undefined;
+  if (!messagesOverflowPresentation(evidence.message) && classifyUpstreamCondition(evidence) !== "context_overflow") return undefined;
+  return clientErrorCodeMessage(code) ?? terminalRefusalFallbackMessage(code);
 }
 
 /** Preserve the former JSON role display decision without rendering caller values. */

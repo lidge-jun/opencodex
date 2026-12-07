@@ -1,4 +1,4 @@
-import { responsesCompletionError } from "../../src/lib/errors";
+import { CYBER_POLICY_FALLBACK_MESSAGE, responsesCompletionError } from "../../src/lib/errors";
 import { expect, test } from "bun:test";
 import { fetchWithTransientRetry, hasClientReplayVeto, observedReplayRefusalCode, replayRefusalVerdict, REPLAY_REFUSAL_MESSAGE } from "../../src/lib/upstream-retry";
 
@@ -7,6 +7,21 @@ import { bareUpstreamError, reduceBareUpstreamEvidence } from "../../src/server/
 import { xaiPrivacyModeRefusal } from "../../src/providers/xai-privacy-mode";
 
 const code = "upstream_response_refused";
+
+test("only the Messages projection preserves a fixed policy presentation for conflicting context evidence", () => {
+  for (const [message, conflict] of [["blocked", false], ["The model's context window is full.", true]] as const) {
+    const terminal = JSON.stringify({ type: "response.failed", response: { retryable: false, error: {
+      code: "cyber_policy", type: "invalid_request_error", message,
+    } } });
+    for (const forMessages of [false, true]) {
+      const { response } = JSON.parse(rewriteNonRetryableFailurePayload(terminal, false, undefined, undefined, undefined, forMessages));
+      expect(response.retryable).toBe(false);
+      expect(response.error).toEqual({ code: "cyber_policy", type: "invalid_request_error",
+        message: forMessages && conflict ? CYBER_POLICY_FALLBACK_MESSAGE : NON_REPLAYABLE_COMPLETION_MESSAGE });
+      expect(response.last_error).toEqual(response.error);
+    }
+  }
+});
 
 test("only the selected stream retains its locally generated privacy refusal", async () => {
   const local = xaiPrivacyModeRefusal();
