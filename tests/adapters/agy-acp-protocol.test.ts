@@ -470,6 +470,8 @@ describe("ACP child proxy and CA environment", () => {
               buf = buf.slice(end + 1);
               if (frame.method === "initialize") {
                 stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1 } }) + "\n");
+              } else if (frame.method === "session/delete") {
+                stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }) + "\n");
               } else if (frame.method === "session/new") {
                 stdout.write(JSON.stringify({
                   jsonrpc: "2.0",
@@ -803,6 +805,7 @@ describe("ACP model discovery", () => {
       return fakeChild(req => {
         if (req.method === "initialize") return "Antigravity ACP ready\n" + frame({ id: req.id, result: { protocolVersion: 1 } });
         if (req.method === "session/new") return frame({ id: req.id, result: { sessionId: "s1", configOptions: optionsFor(current) } });
+        if (req.method === "session/delete") return frame({ id: req.id, result: {} });
         if (switches) current = req.params.value;
         return frame({ id: req.id, result: {} })
           + frame({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "config_option_update", configOptions: optionsFor(current) } } });
@@ -817,7 +820,7 @@ describe("ACP model discovery", () => {
       ],
     });
     expect(await readAgyCatalog(agy(false), "/tmp"))
-      .toEqual({ ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." });
+      .toEqual({ ok: true, models: [{ id: "claude-sonnet-5-5", agyThoughtLevels: { efforts: [], current: undefined } }] });
 
     const auth = fakeChild(req => JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "SECRET_CHILD_DETAIL" } }));
     const authRes = readAgyCatalog(auth, "/tmp");

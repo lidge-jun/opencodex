@@ -47,8 +47,12 @@ export function catalogIds(options: unknown): string[] {
   return [...ids];
 }
 
-/** Read selectors in one empty session. A failed model acknowledgement invalidates the snapshot. */
-export function readAgyCatalog(child: AgyAcpChild, cwd: string): Promise<AgyDiscoveryResult> {
+export const MAX_CATALOG_MODEL_PROBES = 64;
+type CatalogTimings = { stepMs: number; loopMs: number; outerMs: number; cleanupMs: number };
+const defaultTimings: CatalogTimings = { stepMs: 10_000, loopMs: 45_000, outerMs: 60_000, cleanupMs: 2_000 };
+
+/** Publish only verified selections; failed or unfinished probes are omitted. */
+export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: CatalogTimings = defaultTimings): Promise<AgyDiscoveryResult> {
   return new Promise(resolve => {
     let expected = 1;
     let sessionId = "";
@@ -60,25 +64,50 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string): Promise<AgyDisc
     let buffer = "";
     let bytes = 0;
     let done = false;
+    let finishing = false;
+    let deleteSupported = true;
+    let stepTimer: ReturnType<typeof setTimeout> | undefined;
+    let loopTimer: ReturnType<typeof setTimeout> | undefined;
+    let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
+    let nextIndex = 0;
+    let finalResult: AgyDiscoveryResult | undefined;
     const confirmed = new Map<string, AgyThoughtLevels>();
 
-    const finish = (result: AgyDiscoveryResult) => {
+    const send = (frame: object) => child.stdin?.write(JSON.stringify(frame) + "\n");
+    const settle = () => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
-      resolve(result);
+      clearTimeout(timer); clearTimeout(stepTimer); clearTimeout(loopTimer); clearTimeout(cleanupTimer);
+      resolve(finalResult!);
+    };
+    const finish = (result: AgyDiscoveryResult) => {
+      if (done || finishing) return;
+      finishing = true;
+      finalResult = result;
+      clearTimeout(stepTimer); clearTimeout(loopTimer);
+      if (!sessionId || !deleteSupported) return settle();
+      cleanupTimer = setTimeout(settle, timings.cleanupMs);
+      send({ jsonrpc: "2.0", id: ++expected, method: "session/delete", params: { sessionId } });
     };
     const invalid = () => finish({ ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." });
-    const timer = setTimeout(() => finish({ ok: false, reason: "network", error: "Antigravity ACP model discovery timed out." }), 20_000);
-    const send = (frame: object) => child.stdin?.write(JSON.stringify(frame) + "\n");
-    const advance = () => {
-      if (pendingId && state) confirmed.set(pendingId, readThoughtLevels(state));
-      const next = ids.find(id => !confirmed.has(id));
-      if (!next) return finish({ ok: true, models: ids.map(id => ({ id, agyThoughtLevels: confirmed.get(id)! })) });
+    const timer = setTimeout(() => {
+      if (finishing) return settle();
+      finish({ ok: false, reason: "network", error: "Antigravity ACP model discovery timed out." });
+      settle();
+    }, timings.outerMs);
+    const snapshot = (): AgyDiscoveryResult => ({ ok: true, models: ids.filter(id => confirmed.has(id)).map(id => ({ id, agyThoughtLevels: confirmed.get(id)! })) });
+    const advance = (verified = false) => {
+      clearTimeout(stepTimer);
+      if (verified && pendingId && state) confirmed.set(pendingId, readThoughtLevels(state));
+      pendingId = "";
+      while (nextIndex < ids.length && confirmed.has(ids[nextIndex]!)) nextIndex++;
+      const next = ids[nextIndex++];
+      if (!next) return finish(snapshot());
       const proof = state && proveModel(state, "initial", next);
-      if (!proof?.ok || !proof.target) return invalid();
+      if (!proof?.ok || !proof.target) return advance();
       pendingId = next;
       waitingUpdate = false;
+      stepTimer = setTimeout(() => advance(), timings.stepMs);
       send(setConfigOptionFrame(++expected, sessionId, proof.selector.id, proof.target.value));
     };
     const onLine = (rawLine: string) => {
@@ -93,12 +122,16 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string): Promise<AgyDisc
       try {
         const frame = classifyFrame(raw);
         if (frame.kind === "invalid") return invalid();
+        if (finishing) {
+          if (frame.kind === "response" && frame.id === expected) settle();
+          return;
+        }
         if (frame.kind === "notification") {
           const p = frame.params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } } | undefined;
           if (frame.method === "session/update" && sessionId && p?.sessionId === sessionId && p.update?.sessionUpdate === "config_option_update") {
             state = parseConfigOptions(p.update.configOptions);
             if (!state) return invalid();
-            if (waitingUpdate) proveModel(state, "selected", pendingId).ok ? advance() : invalid();
+            if (waitingUpdate) proveModel(state, "selected", pendingId).ok ? advance(true) : advance();
           }
           return;
         }
@@ -106,17 +139,20 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string): Promise<AgyDisc
           send(frame.method === "session/request_permission" ? permissionCancelledFrame(frame.id) : methodNotFoundFrame(frame.id));
           return;
         }
-        if (frame.id !== expected) return invalid();
+        if (frame.id !== expected) { if (typeof frame.id === "number" && frame.id > 2 && frame.id < expected) return; return invalid(); }
         if (frame.error) {
+          if (expected > 2) return advance();
           return finish({
             ok: false,
             reason: "provider",
             error: frame.error.code === ACP_AUTH_REQUIRED ? "Sign in first with `agy acp --login`." : "Antigravity ACP refused model discovery.",
           });
         }
-        const result = frame.result as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown } | null;
+        const result = frame.result as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown; agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | null;
         if (expected === 1) {
           if (result?.protocolVersion !== 1) return invalid();
+          const capability = result.agentCapabilities?.sessionCapabilities?.delete;
+          if (capability === false) deleteSupported = false;
           send(sessionNewFrame(++expected, cwd));
           return;
         }
@@ -124,10 +160,14 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string): Promise<AgyDisc
           if (typeof result?.sessionId !== "string" || !result.sessionId) return invalid();
           sessionId = result.sessionId;
           state = parseConfigOptions(result.configOptions);
-          ids = catalogIds(result.configOptions);
-          if (!state || !ids.length) return invalid();
-          pendingId = ids.find(id => proveModel(state!, "selected", id).ok) ?? "";
-          advance();
+          const available = catalogIds(result.configOptions);
+          if (!state || !available.length) return invalid();
+          const current = available.find(id => proveModel(state!, "selected", id).ok);
+          ids = available.slice(0, MAX_CATALOG_MODEL_PROBES);
+          if (current && !ids.includes(current)) ids[ids.length - 1] = current;
+          pendingId = current ?? "";
+          loopTimer = setTimeout(() => finish(snapshot()), timings.loopMs);
+          advance(true);
           return;
         }
         if (result?.configOptions !== undefined) {
@@ -135,14 +175,15 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string): Promise<AgyDisc
           if (!state) return invalid();
         }
         if (!state || !proveModel(state, "selected", pendingId).ok) {
-          if (result?.configOptions !== undefined) return invalid();
+          if (result?.configOptions !== undefined) return advance();
           waitingUpdate = true;
           return;
         }
-        advance();
+        advance(true);
       } catch { invalid(); }
     };
     const onEnd = () => {
+      if (finishing) return settle();
       if (buffer) { const tail = buffer; buffer = ""; onLine(tail); }
       finish(sawFrame
         ? { ok: false, reason: "invalid_response", error: "`agy acp` closed during model discovery." }

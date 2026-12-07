@@ -465,6 +465,7 @@
   "catalog-opencode-go-static.test.ts": "codex-integration",
   "catalog-retain-models.test.ts": "codex-integration", "catalog-routed-comp-hash.test.ts": "codex-integration",
     "catalog-omit-disabled-native.test.ts": "codex-integration",
+  "agy-acp-discovery-resilience.test.ts": "adapters",
   "agy-acp-env-hygiene.test.ts": "adapters",
   "agy-acp-adapter.test.ts": "adapters",
   "agy-acp-protocol.test.ts": "adapters",
