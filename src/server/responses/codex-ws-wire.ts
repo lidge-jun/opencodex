@@ -282,8 +282,8 @@ export function isCodexWsMetadataNotice(payload: Record<string, unknown>): boole
       && payload.sequence_number >= 0)) return false;
   if (payload.response_id !== undefined && typeof payload.response_id !== "string") return false;
   if (!codexWsFrameHasValidStreamId(payload) || responsesFrameIsReplayUnsafe(payload)) return false;
-  return codexWsFrameHasNoOutput(payload)
-    && !CODEX_WS_OUTPUT_FIELDS.some(field => Object.hasOwn(payload.metadata as Record<string, unknown>, field));
+  return codexWsFrameHasNoOutput(payload) && hasNoOutputFields(payload.metadata)
+    && !Object.hasOwn(payload.metadata, "text") && !responsesFrameIsReplayUnsafe(payload.metadata);
 }
 
 const QUOTA_REFUSAL_IDENTITIES: ReadonlySet<string> = new Set(["usage_limit_reached", "usage_not_included"]);

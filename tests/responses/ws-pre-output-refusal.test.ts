@@ -335,6 +335,8 @@ describe("everything else keeps today's settle", () => {
   test.each([
     { ...METADATA_NOTICE, response: { id: "resp_1", output: [] } },
     { ...METADATA_NOTICE, metadata: { type: "safety_buffering", delta: "visible" } },
+    { ...METADATA_NOTICE, metadata: { type: "safety_buffering", output: [{ type: "function_call", id: "call_1" }] } },
+    { ...METADATA_NOTICE, metadata: { type: "safety_buffering", replayUnsafe: true } },
     { ...METADATA_NOTICE, metadata: { type: "safety_buffering" }, text: "visible" },
     { ...METADATA_NOTICE, replayUnsafe: true },
     { ...METADATA_NOTICE, sequence_number: -1 },
