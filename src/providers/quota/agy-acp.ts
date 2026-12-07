@@ -31,7 +31,7 @@ import { accountReportCurrent, report } from "./report-cache";
 import { getConfigDir } from "../../config/paths";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "../../adapters/agy-acp/env";
 import { parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "../../adapters/agy-acp/binary";
-import { createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "../../adapters/agy-acp/process";
+import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "../../adapters/agy-acp/process";
 import { agyCatalogSelection, launchForProfile } from "../../adapters/agy-acp/profiles";
 import type { OcxProviderConfig } from "../../types";
 
@@ -54,7 +54,9 @@ const defaultChildIo: AgyChildIo = {
 /**
  * Collect a bounded response; stderr is drained without being retained. A process tree that is
  * still running (timeout, abort, oversize) is always reaped. After a natural Windows exit taskkill
- * can no longer confirm the tree, so the completed answer is kept instead of being discarded.
+ * can no longer address the tree (it needs the live leader's PID), so the completed answer is kept;
+ * a descendant that outlived a normally exiting `agy -p` is not reached on Windows. Elsewhere an
+ * unconfirmed reap rejects with AgyAcpCleanupError and the caller keeps the workspace.
  */
 export async function runAgyChild(binary: string, args: string[], options: { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }, io: AgyChildIo = defaultChildIo): Promise<string | undefined> {
   let child: AgyAcpChild | undefined;
@@ -101,12 +103,16 @@ export async function runAgyUsage(deps: AgyUsageDeps = {}): Promise<UsageResult>
   const executable = binary && readAgyExecutable(binary);
   if (!executable) return { ok: false, detail: "agy CLI < 1.5.20 — run agy update" };
   let workspace: Awaited<ReturnType<typeof createTurnWorkspace>> | undefined;
+  // Like the turn reaper: a tree that could not be confirmed gone keeps its workspace.
+  let retainWorkspace = false;
+  const noteCleanup = (error: unknown): void => { if (error instanceof AgyAcpCleanupError) retainWorkspace = true; };
   try {
     workspace = await createTurnWorkspace(deps.configDir ?? getConfigDir());
     const offline = agyAcpProbeEnv(workspace, deps.hostEnv);
     const verdict = deps.version
       ? await deps.version(executable.path, offline, workspace.dir)
-      : await probeAgyVersion(executable.path, path => runAgyChild(path, ["--version"], { cwd: workspace!.dir, env: offline, timeout: Math.min(5000, Math.max(1, budget - (Date.now() - started))), signal: deps.signal }).catch(() => undefined)).then(v => v.ok || v.reason === "too_old" ? v.version : undefined);
+      : await probeAgyVersion(executable.path, path => runAgyChild(path, ["--version"], { cwd: workspace!.dir, env: offline, timeout: Math.min(5000, Math.max(1, budget - (Date.now() - started))), signal: deps.signal }).catch(error => { noteCleanup(error); return undefined; })).then(v => v.ok || v.reason === "too_old" ? v.version : undefined);
+    if (retainWorkspace) return failed;
     const parsed = verdict && parseAgyVersion(verdict);
     if (!parsed || !versionAtLeast(parsed, MIN_USAGE_VERSION)) return { ok: false, detail: `agy ${parsed ? parsed.join(".") : "CLI"} < 1.5.20 — run agy update` };
     if (readAgyExecutable(binary!)?.identity !== executable.identity || deps.signal?.aborted) return failed;
@@ -118,20 +124,30 @@ export async function runAgyUsage(deps: AgyUsageDeps = {}): Promise<UsageResult>
     if (output === undefined) return failed;
     const quota = parseAgyUsage(JSON.parse(output));
     return quota ? { ok: true, quota } : failed;
-  } catch { return failed; }
-  finally { if (workspace) await workspace.remove(); }
+  } catch (error) { noteCleanup(error); return failed; }
+  finally { if (workspace && !retainWorkspace) await workspace.remove().catch(() => { /* remove() warns with fixed text */ }); }
 }
 
 const flights = new Map<string, Promise<UsageResult>>();
+/** The last probe queued per profile and binary: one `agy -p` at a time for the same identity. */
+const queues = new Map<string, Promise<unknown>>();
 export function probeAgyUsage(provider: Pick<OcxProviderConfig, "proxy" | "noProxy">, configDir = getConfigDir()): Promise<UsageResult> {
   const selection = agyCatalogSelection(configDir), binary = resolveAgyBinary(), executable = binary && readAgyExecutable(binary);
   if (!selection || !executable) return Promise.resolve(failed);
+  const owner = JSON.stringify([selection.authority, executable.identity]);
   // Share a flight only when the child would also take the same network route.
-  const key = JSON.stringify([selection.authority, executable.identity, provider.proxy ?? null, provider.noProxy ?? null]);
+  const key = JSON.stringify([owner, provider.proxy ?? null, provider.noProxy ?? null]);
   const existing = flights.get(key);
   if (existing) return existing;
-  const pending = runAgyUsage({ binary, configDir, profile: selection.name, provider }).finally(() => flights.delete(key));
+  const previous = queues.get(owner) ?? Promise.resolve();
+  const pending: Promise<UsageResult> = previous.catch(() => undefined)
+    .then(() => runAgyUsage({ binary, configDir, profile: selection.name, provider }))
+    .finally(() => {
+      flights.delete(key);
+      if (queues.get(owner) === pending) queues.delete(owner);
+    });
   flights.set(key, pending);
+  queues.set(owner, pending);
   return pending;
 }
 

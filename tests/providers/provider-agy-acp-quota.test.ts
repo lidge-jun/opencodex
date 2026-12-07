@@ -160,3 +160,42 @@ test("concurrent usage probes share a flight only for the same network route", a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+test("an unconfirmed tree cleanup keeps the usage workspace", async () => {
+  const { existsSync, mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { AgyAcpTreeCleanupError } = await import("../../src/adapters/agy-acp/process");
+  const mod = await import(modulePath);
+  const home = mkdtempSync(join(tmpdir(), "agy-quota-home-"));
+  try {
+    for (const [error, kept] of [[new AgyAcpTreeCleanupError("linux"), true], [new Error("other"), false]] as const) {
+      let cwd = "";
+      const result = await mod.runAgyUsage({ binary: process.execPath, configDir: home, version: async () => "1.5.20", profileEnv: {}, run: async (_b: string, _a: string[], options: { cwd: string }) => { cwd = options.cwd; throw error; } });
+      expect(result.ok).toBe(false);
+      expect(existsSync(cwd)).toBe(kept);
+      if (kept) rmSync(cwd, { recursive: true, force: true });
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("usage probes for one profile and binary never run concurrently", async () => {
+  if (process.platform === "win32") return;
+  const { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agy-quota-queue-"));
+  const oldBin = process.env.OPENCODEX_AGY_BIN;
+  try {
+    const bin = join(dir, "agy"), calls = join(dir, "calls");
+    writeFileSync(bin, `#!${process.execPath}\nconst fs = require("node:fs");\nif (process.argv[2] === "--version") console.log("1.5.20");\nelse { fs.appendFileSync(${JSON.stringify(calls)}, "s"); setTimeout(() => { fs.appendFileSync(${JSON.stringify(calls)}, "e"); console.log(${JSON.stringify(JSON.stringify(valid))}); }, 100); }\n`);
+    chmodSync(bin, 0o755);
+    process.env.OPENCODEX_AGY_BIN = bin;
+    const { probeAgyUsage } = await import(modulePath);
+    const results = await Promise.all([probeAgyUsage({ proxy: "http://127.0.0.1:11" }, dir), probeAgyUsage({ proxy: "http://127.0.0.1:12" }, dir), probeAgyUsage({ proxy: "http://127.0.0.1:12" }, dir)]);
+    expect(results.map((r: any) => r.ok)).toEqual([true, true, true]);
+    expect(readFileSync(calls, "utf8")).toBe("sese");
+  } finally {
+    if (oldBin === undefined) delete process.env.OPENCODEX_AGY_BIN; else process.env.OPENCODEX_AGY_BIN = oldBin;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
