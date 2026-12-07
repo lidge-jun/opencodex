@@ -439,7 +439,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         internalDecisionCall: incoming.internalDecisionCall, subagentFallback: incoming.subagentFallback,
         inboundTransport: incoming.inboundTransport, unattendedHttpTurn: incoming.agyAcpUnattendedHttpTurn,
       });
-      if (refusal) { emit({ type: "error", ...refusal }); return; }
+      if (refusal) { debugProviderDiagnostic("agy-acp", "failure", { code: refusal.code }); emit({ type: "error", ...refusal }); return; }
       if (incoming.abortSignal?.aborted) return;
 
       const requested = wireModelId(parsed.modelId);

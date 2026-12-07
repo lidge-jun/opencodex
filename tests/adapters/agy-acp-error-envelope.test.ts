@@ -51,3 +51,16 @@ test("diagnostics report only fixed codes and numeric budget facts when history 
     expect(getDebugLogEntries().some(e => e.line.includes(":prompt-budget]"))).toBe(false);
   } finally { clearDebugSettings(); resetDebugLogBufferForTests(); }
 });
+
+test("policy failures also emit only their fixed reason code", async () => {
+  const { setDebugSettings, clearDebugSettings } = await import("../../src/lib/debug-settings");
+  const { getDebugLogEntries, resetDebugLogBufferForTests } = await import("../../src/lib/debug-log-buffer");
+  setDebugSettings({ debug: true });
+  resetDebugLogBufferForTests();
+  try {
+    const result = await run(script(), { local: false });
+    const code = (terminal(result)[0] as { code: string }).code;
+    const entry = getDebugLogEntries().find(e => e.line.includes(":failure]"));
+    expect(JSON.parse(entry!.line.split("] ")[1]!)).toEqual({ code });
+  } finally { clearDebugSettings(); resetDebugLogBufferForTests(); }
+});
