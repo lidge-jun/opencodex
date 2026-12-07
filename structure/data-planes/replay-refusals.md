@@ -140,6 +140,9 @@ where the client uses an HTTP error status. An explicit header or body veto or a
 inconclusive bounded probe selects fixed text with the original error status. A parsed
 error without a status uses 502 for the uncoded veto. Choice-level Chat failures inherit
 the enclosing retry verdict, and buffered Anthropic errors retain a valid error status.
+For an uncoded 401 or 403 veto, Messages keeps its fixed authentication or access guidance
+when the provider supplies matching error fields. Otherwise the continuation registers its
+withheld diagnostic on the request so bridge classification preserves that presentation.
 A continuation body read or parse failure retains an explicit header or already observed
 verdict. Responses keeps its failed terminal
 envelope, and buffered Responses adds the corresponding client retry directive. Both Chat encoders and the

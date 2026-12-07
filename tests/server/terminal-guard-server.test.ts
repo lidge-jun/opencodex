@@ -513,6 +513,10 @@ describe("server terminal guard integration", () => {
         const cases = [429, 503, 500, 403, 200].flatMap(status =>
           verdicts.filter(verdict => status !== 200 || verdict !== "inconclusive").map(verdict => ({ status, verdict })));
         const matrix = cases.map(entry => ({ ...entry, anthropic200: false }));
+        if (path === "messages") for (const status of [401, 403, 200]) {
+          matrix.push({ status, verdict: "typed-auth-or-permission", anthropic200: false },
+            { status, verdict: "remote-withheld", anthropic200: false });
+        }
         if (path !== "messages") matrix.push(
           ...cases.filter(entry => entry.status === 200).map(entry => ({ ...entry, anthropic200: true })),
           { status: 429, verdict: "ordinary", anthropic200: false },
@@ -535,6 +539,9 @@ describe("server terminal guard integration", () => {
           const parseFailure = verdict === "malformed" || verdict === "unreadable";
           const openAiChat = (parsedFailure && !anthropic200) || messages || echoedToolExample;
           const coded = verdict.startsWith("upstream_");
+          const typed = verdict === "typed-auth-or-permission";
+          const copiedDiagnostic = typed || verdict === "remote-withheld";
+          const sourceStatus = status === 401 ? 401 : 403;
           const veto = verdict !== "ordinary" && !echoedToolExample;
           globalThis.fetch = (async () => {
             calls += 1;
@@ -556,11 +563,13 @@ describe("server terminal guard integration", () => {
                 function: { name: "exec_command", arguments: "{}" } }] }, finish_reason: "tool_calls" }],
               usage: { prompt_tokens: 20, completion_tokens: 3 },
             });
-            const error = { message: "fixture diagnostic",
+            const error = { message: copiedDiagnostic
+              ? `Provider error ${sourceStatus}: upstream diagnostic withheld for a non-replayable failure` : "fixture diagnostic",
+              ...(typed ? { type: sourceStatus === 401 ? "authentication_error" : "permission_error" } : {}),
               ...(coded ? status === 200 && verdict === "upstream_response_refused"
                 ? { code: verdict } : { last_error: { code: verdict } } : {}),
-              ...(verdict === "retryable" || verdict === "anthropic-status" ? { retryable: false } : {}),
-              ...(verdict === "anthropic-status" ? { status: 403 } : {}),
+              ...(verdict === "retryable" || verdict === "anthropic-status" || copiedDiagnostic ? { retryable: false } : {}),
+              ...(verdict === "anthropic-status" || (copiedDiagnostic && parsedFailure) ? { status: sourceStatus } : {}),
             };
             const payload = { ...(echoedToolExample ? { tools: [{ examples: [{ retryable: false }] }] } : {}),
               ...(verdict === "inconclusive" ? { padding: "x".repeat(32_000) } : {}),
@@ -622,8 +631,11 @@ describe("server terminal guard integration", () => {
               .toEqual([expect.objectContaining({ prompt_tokens: inputTokens, completion_tokens: outputTokens })]);
           }
           expect(response.headers.get("retry-after")).toBeNull();
-          const errorStatus = coded ? 429 : verdict === "anthropic-status" ? 403 : parsedFailure ? 502 : status;
+          const errorStatus = coded ? 429 : verdict === "anthropic-status" || copiedDiagnostic ? sourceStatus : parsedFailure ? 502 : status;
           if (coded) expect(terminal?.error).toMatchObject({ code: verdict, message: REPLAY_REFUSAL_MESSAGE });
+          else if (typed) expect(terminal?.error).toEqual(sourceStatus === 401
+            ? { type: "authentication_error", message: "The provider rejected the configured credentials." }
+            : { type: "permission_error", message: "The provider denied access to this request." });
           else if (veto) expect(terminal?.error?.message).toBe(`Provider error ${errorStatus}: upstream diagnostic withheld for a non-replayable failure`);
           else if (chat) expect(terminal?.error).toMatchObject({ code: "rate_limit_exceeded" });
           else if (!messages) expect(terminal?.error?.message).toContain("fixture diagnostic");

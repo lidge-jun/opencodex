@@ -61,7 +61,7 @@ import { noteKiroMonthlyRefusal } from "../../providers/kiro-usage";
 import { persistKiroAccountState } from "../../providers/kiro-account-state-disk";
 import { shouldAttemptImageTierRetry } from "../image-retry";
 import { readDisplaySafeErrorText, normalizeUpstreamErrorText } from "./core-errors";
-import { isCyberPolicyCode, CYBER_POLICY_FALLBACK_MESSAGE, CYBER_POLICY_ERROR_CODE } from "../../lib/errors";
+import { httpStatusFromTerminalError, isCyberPolicyCode, CYBER_POLICY_FALLBACK_MESSAGE, CYBER_POLICY_ERROR_CODE } from "../../lib/errors";
 import {
   readResponseBodyWithInactivity,
   readResponseStreamWithInactivity,
@@ -778,6 +778,16 @@ export function createAdapterContinuations(
       break;
     }
 
+    const withheldFailure = (status: number, source: string | { type?: string; code?: string }, usage?: OcxUsage): AdapterEvent => {
+      const message = withheldReplayDiagnostic(status);
+      if (status === 401 || status === 403) {
+        const { type, code } = typeof source === "string" ? normalizeUpstreamErrorText(source, "") : source;
+        // The bridge derives auth/permission fields from the HTTP status alone. Keep this
+        // producer's fixed diagnostic when the provider supplied no matching typed reason.
+        if (httpStatusFromTerminalError({ type, code }) !== status) rememberProxyErrorMessage(logCtx, message, { status });
+      }
+      return { type: "error", status, message, retryable: false, usage };
+    };
     if (!response.ok) {
       if (route.providerName === "kiro") response = carryProxyError(response, await normalizeFinalKiroHttpError(response, upstream.signal));
       const errorText = await readDisplaySafeErrorText(response, upstream.signal, "unknown error");
@@ -788,7 +798,7 @@ export function createAdapterContinuations(
         return;
       }
       if (verdict.explicitVeto || hasExplicitClientReplayVeto(response)) {
-        yield { type: "error", status: response.status, message: withheldReplayDiagnostic(response.status), retryable: false };
+        yield withheldFailure(response.status, errorText);
         return;
       }
       const normalized = normalizeUpstreamErrorText(errorText, "unknown error");
@@ -820,7 +830,7 @@ export function createAdapterContinuations(
       if (hasExplicitClientReplayVeto(current) ||
         (event.retryable === false && !isCyberPolicyCode(event.code))) {
         const status = event.status !== undefined && Number.isInteger(event.status) && event.status >= 400 && event.status <= 599 ? event.status : 502;
-        return { type: "error", status, message: withheldReplayDiagnostic(status), retryable: false, usage: event.usage };
+        return withheldFailure(status, { type: event.errorType, code: event.code }, event.usage);
       }
       return event;
     };
