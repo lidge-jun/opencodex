@@ -38,7 +38,7 @@ export function childConfigFailureHint(result: { code: number; stderr: string })
  */
 export function childRoleRefusalHint(runtimeRole: unknown): string {
   return runtimeRole === "client"
-    ? "Run ocx connect status --json on Child. For a link, match its ID in ocx link operations --json on Home. To leave a Hub, run ocx disconnect then ocx restart."
+    ? "On Home, ocx link operations --json. On Child, ocx connect status --json. To leave, ocx disconnect (for links add --expect-link <id>). If detached, ocx restart."
     : `The Child is a Hub (config runtimeRole ${runtimeRole === "hub" ? "hub" : "unknown"}). On the Child run: ocx hub disable, then retry.`;
 }
 
