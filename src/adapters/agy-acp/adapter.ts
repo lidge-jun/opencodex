@@ -707,8 +707,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             if (typeof update?.toolCallId === "string") seen.add(update.toolCallId);
             if (frame.method === "session/update"
               && (frame.params?.sessionId === undefined || frame.params.sessionId === sessionId)
-              && update?.sessionUpdate === "config_option_update"
-              && update.configOptions !== undefined) {
+              && update?.sessionUpdate === "config_option_update") {
               liveHandle.configOptions = update.configOptions;
             }
           } catch { /* not a frame */ }
@@ -746,6 +745,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             try {
               const frame = JSON.parse(line) as { id?: unknown; result?: unknown; params?: { sessionId?: unknown; update?: Record<string, unknown> } };
               const u = frame.params?.sessionId === sessionId ? frame.params?.update : undefined;
+              if (u?.sessionUpdate === "config_option_update") lastConfigOptions = u.configOptions;
               // Calls planned in the same model step: agy announces them (as failed) once we cancel.
               // shortcut: a sibling arriving after the cancelled prompt's reply is dropped; upgrade if agy emits siblings post-reply.
               if (u && (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") && typeof u.toolCallId === "string"
