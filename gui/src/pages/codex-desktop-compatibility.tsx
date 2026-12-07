@@ -40,6 +40,8 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const certificateKey = `desktop-compatibility-certificate:${apiBase}`, runtimeKey = `desktop-compatibility-runtime:${apiBase}`;
   const certificate = useClientResource(certificateKey, signal => readCompatibilityCertificate(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
   const runtime = useClientResource(runtimeKey, signal => readCompatibilityRuntime(apiBase, signal), { enabled: active, deadlineMs: 10000, staleAfterMs: 0, pollMs: 5000 });
+  // Shared with the startup setting row: readiness also needs both saved startup preferences.
+  const startup = useClientResource(`desktop-compatibility-startup:${apiBase}`, signal => readCompatibilityStartupSettings(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
   const snapshot: CompatibilitySnapshot | null = certificate.data && runtime.data ? { certificate: certificate.data, runtime: runtime.data } : null;
   const fresh = !needsRefresh && certificate.lastAttemptOk && runtime.lastAttemptOk && !certificate.refreshing && !runtime.refreshing;
   const busy = mutating || certificate.loading || runtime.loading;
@@ -65,7 +67,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     setMutating(true); setActionError(null); setDone(false); setNeedsRefresh(true);
     const op = createBoundedFetch(action ? 140000 : 15000); current.operations.add(op);
     try {
-      if (action?.target === "setup") setClientResourceData(`desktop-compatibility-startup:${apiBase}`, await runCompatibilitySetup(apiBase, op.signal));
+      if (action?.target === "setup") setClientResourceData(`desktop-compatibility-startup:${apiBase}`, await runCompatibilitySetup(apiBase, op.signal, action.fingerprint));
       else if (action) await runCompatibilityAction(apiBase, action, op.signal);
       const value = await readCompatibilitySnapshot(apiBase, op.signal);
       if (current.alive && current.generation === generation) {
@@ -100,8 +102,9 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const idle = snapshot?.runtime.phase === "off" && !snapshot.certificate.busy;
   const running = snapshot?.runtime.phase === "running";
   const routedActive = running && snapshot?.runtime.usage?.mode === "routed";
-  // Ready: nothing left to do after a proxy restart, so the pairing card can fold away.
-  const ready = available && snapshot?.certificate.state === "trusted" && routedActive;
+  // Ready: routed now and saved to resume at the next proxy start, so the pairing card can fold away.
+  const ready = available && snapshot?.certificate.state === "trusted" && routedActive
+    && startup.data?.startOnProxyStart === true && startup.data.routedProviderUnlock;
   const actions: PanelAction[] = [];
   if (snapshot && available) {
     const cert = snapshot.certificate;

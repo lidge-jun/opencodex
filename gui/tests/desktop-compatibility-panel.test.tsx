@@ -320,6 +320,45 @@ test("the routed toggle asks for consent, saves both startup preferences and mov
   expect(writes().map(req => req.body)).toEqual([{ confirmed: true, startOnProxyStart: true, routedProviderUnlock: true, revision: "a".repeat(64) },
     { action: "apply", confirmed: true, accountWideConsent: true, scope: "routed-provider-capacity" }]);
 });
+test("a machine session change discards a pending routed consent", async () => {
+  server(false, "trusted", "observing"); const container = await mount();
+  const toggle = button(container, "Keep Send open while another provider has quota");
+  await act(async () => toggle.click());
+  const fieldset = toggle.closest(".panel")!.querySelector("fieldset") as HTMLElement;
+  await act(async () => (fieldset.querySelector("input[type=checkbox]") as HTMLInputElement).click());
+  await act(async () => page.dispatchEvent(new page.CustomEvent(SESSION_CHANGED_EVENT, { detail: { plane: "machine" } })));
+  expect(toggle.closest(".panel")!.querySelector("fieldset")).toBeNull();
+});
+test("a saved routed withdrawal whose runtime step failed offers a runtime-only retry after refresh", async () => {
+  requests.length = 0; let routed = true, failRuntime = true, mode = "routed";
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ url, method, body });
+    if (url.endsWith("/authorization")) return Response.json({ ok: true, supported: true, authorized: true });
+    if (url.endsWith("/settings")) {
+      if (method === "POST") routed = body.routedProviderUnlock;
+      return Response.json({ ok: true, settings: { startOnProxyStart: true, routedProviderUnlock: routed, revision: (routed ? "b" : "a").repeat(64) } });
+    }
+    if (url.endsWith("/runtime") && method === "POST") {
+      if (failRuntime) throw new TypeError("connection lost");
+      mode = body.action === "observe" ? "observe" : "routed"; return Response.json({ ok: true });
+    }
+    if (url.endsWith("/certificate")) return Response.json({ ok: true, certificate: { supported: true, mutationAuthorized: true, state: "trusted", busy: null, fingerprint: "A".repeat(64) } });
+    return Response.json({ ok: true, runtime: { supported: true, phase: "running", running: true, usage: { mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } });
+  }) as typeof fetch;
+  const container = await mount();
+  const toggle = button(container, "Keep Send open while another provider has quota");
+  await act(async () => toggle.click());
+  const setting = toggle.closest(".panel") as HTMLElement;
+  await act(async () => button(setting, "Refresh status").click());
+  expect(container.textContent).toContain("runtime_mode_pending");
+  failRuntime = false;
+  const before = requests.filter(req => req.method === "POST" && req.url.endsWith("/settings")).length;
+  await act(async () => button(setting, "Return to observation").click());
+  expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/settings"))).toHaveLength(before);
+  expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/runtime")).at(-1)?.body).toEqual({ action: "observe", confirmed: true });
+  expect(mode).toBe("observe");
+});
 
 async function heldStartupSetting() {
   server();

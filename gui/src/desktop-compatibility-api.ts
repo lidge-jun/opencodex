@@ -146,8 +146,11 @@ export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal
   const runtime = await readCompatibilityRuntime(apiBase, signal);
   if (runtime.phase !== "running") return runtime;
   const mode = runtime.usage?.mode;
-  if (routed && mode !== "routed") await runCompatibilityAction(apiBase, { target: "runtime", action: "routed" }, signal);
-  else if (!routed && mode === "routed") await runCompatibilityAction(apiBase, { target: "runtime", action: "observe" }, signal);
+  // Activation is accepted only from observation, so a running 3-minute trial is ended first.
+  if (routed && mode !== "routed") {
+    if (mode === "apply") await runCompatibilityAction(apiBase, { target: "runtime", action: "observe" }, signal);
+    await runCompatibilityAction(apiBase, { target: "runtime", action: "routed" }, signal);
+  } else if (!routed && mode === "routed") await runCompatibilityAction(apiBase, { target: "runtime", action: "observe" }, signal);
   else return runtime;
   return readCompatibilityRuntime(apiBase, signal);
 }
@@ -155,20 +158,28 @@ export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal
 /**
  * One confirmed click for the whole Windows setup: certificate, trust, observation, both startup
  * preferences and the routed policy. Each step is the same single POST its own button sends, skipped
- * when status shows it is already done, so a partial failure can be resumed by clicking again.
+ * when status shows it is already done, so a partial failure can be resumed after a status refresh.
+ * An existing prepared certificate is trusted only when it still has the fingerprint the user
+ * confirmed; one prepared by this run binds the fingerprint read right after preparation.
  */
-export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal): Promise<CompatibilityStartupSettings> {
+export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal, confirmedFingerprint?: string): Promise<CompatibilityStartupSettings> {
   let certificate = await readCompatibilityCertificate(apiBase, signal);
+  let expected = confirmedFingerprint;
   if (certificate.state === "missing") {
     await runCompatibilityAction(apiBase, { target: "certificate", action: "prepare" }, signal);
     certificate = await readCompatibilityCertificate(apiBase, signal);
+    expected = certificate.fingerprint;
   }
-  if (certificate.state === "prepared") await runCompatibilityAction(apiBase, { target: "certificate", action: "trust", fingerprint: certificate.fingerprint }, signal);
+  if (certificate.state === "prepared") {
+    if (!expected || certificate.fingerprint !== expected) throw new CompatibilityApiError("certificate_changed");
+    await runCompatibilityAction(apiBase, { target: "certificate", action: "trust", fingerprint: expected }, signal);
+  }
   const runtime = await readCompatibilityRuntime(apiBase, signal);
   if (runtime.phase === "off") await runCompatibilityAction(apiBase, { target: "runtime", action: "start" }, signal);
   let settings = await readCompatibilityStartupSettings(apiBase, signal);
   if (!settings.startOnProxyStart || !settings.routedProviderUnlock) settings = await saveCompatibilityStartupSettings(apiBase, settings, true, signal, true);
-  await syncRoutedRuntime(apiBase, true, signal);
+  const final = await syncRoutedRuntime(apiBase, true, signal);
+  if (final.phase !== "running" || final.usage?.mode !== "routed") throw new CompatibilityApiError("setup_incomplete");
   return settings;
 }
 

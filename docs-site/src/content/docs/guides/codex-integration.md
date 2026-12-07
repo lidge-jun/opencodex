@@ -1307,12 +1307,18 @@ To keep Send open while the ChatGPT account is exhausted and another provider st
 use **Set up everything** after authorizing Desktop actions. One confirmation prepares and trusts
 the certificate, starts the service, turns on **Resume observation when OpenCodex starts** and
 **Keep Send open while another provider has quota**, and starts that routed policy immediately.
-Steps already done are skipped, so clicking again resumes a partial setup. Then save drafts, close
-Codex and choose **Open Codex** in the panel. After that nothing is needed when OpenCodex starts,
-and the pairing code is only needed to change these settings. The routed toggle saves
-`"desktopCompatibility": { "startOnProxyStart": true, "routedProviderUnlock": true }` and also moves
-a running service into or out of the routed policy at once. The correction stays account-wide: GPT
-turns still reach the exhausted account and fail upstream.
+An already prepared certificate is trusted only if it still has the fingerprint shown when you
+confirmed. If setup stops partway, choose **Refresh status**, resolve any reported prerequisite,
+then choose **Set up everything** and confirm again; steps already done are skipped. When setup
+succeeds, save drafts, close Codex and choose **Open Codex** in the panel.
+
+Once both startup preferences are on, each OpenCodex start resumes observation and the routed
+policy without any action or code. A new one-use code is still needed for any panel action,
+including **Open Codex** after a normal Codex launch or update and changing these settings. The
+routed toggle saves `"desktopCompatibility": { "startOnProxyStart": true, "routedProviderUnlock": true }`
+and also moves a running service into or out of the routed policy at once, ending a running
+3-minute trial first. The correction stays account-wide: GPT turns still reach the exhausted
+account and fail upstream.
 
 A running service does not establish that Codex is connected through it. A normal app launch or
 an app updater can omit the managed connection argument. Save drafts, close Codex, then use

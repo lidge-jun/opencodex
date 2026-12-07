@@ -46,27 +46,41 @@ test("the routed action asks for the standing routed-provider scope with account
   expect(bodies).toEqual([{ action: "apply", confirmed: true, accountWideConsent: true, scope: "routed-provider-capacity" }]);
 });
 test("one-click setup runs each missing step once, in order, and skips the ones already done", async () => {
-  const run = async (state: { cert: string; phase: string; mode?: string; startup: boolean; routed: boolean }) => {
+  const run = async (state: { cert: string; phase: string; mode?: string; startup: boolean; routed: boolean; fingerprint?: string; stopAtEnd?: boolean },
+    confirmed?: string) => {
     const posts: { path: string; body: Record<string, unknown> }[] = [];
     globalThis.fetch = (async (input, init) => {
       const path = String(input).split("/").at(-1)!, body = init?.body ? JSON.parse(String(init.body)) : undefined;
       if (body) {
         posts.push({ path, body });
         if (body.action === "prepare") state.cert = "prepared"; if (body.action === "trust") state.cert = "trusted";
-        if (body.action === "start") { state.phase = "running"; state.mode = "observe"; } if (body.action === "apply") state.mode = "routed";
+        if (body.action === "start") { state.phase = "running"; state.mode = "observe"; } if (body.action === "observe") state.mode = "observe";
+        if (body.action === "apply") {
+          if (state.mode !== "observe") return Response.json({ ok: false, activation: { accepted: false, reason: "activation-already-pending" } }, { status: 409 });
+          state.mode = "routed"; if (state.stopAtEnd) { state.phase = "off"; state.mode = undefined; }
+        }
         if (path === "settings") { state.startup = body.startOnProxyStart; state.routed = body.routedProviderUnlock; }
       }
-      if (path === "certificate") return Response.json({ ok: true, certificate: { supported: true, state: state.cert, busy: null, ...(state.cert === "missing" ? {} : { fingerprint: "A".repeat(64) }) } });
+      if (path === "certificate") return Response.json({ ok: true, certificate: { supported: true, state: state.cert, busy: null, ...(state.cert === "missing" ? {} : { fingerprint: state.fingerprint ?? "A".repeat(64) }) } });
       if (path === "settings") return Response.json({ ok: true, settings: { startOnProxyStart: state.startup, routedProviderUnlock: state.routed, revision: "a".repeat(64) } });
       return Response.json({ ok: true, runtime: { supported: true, phase: state.phase, running: state.phase === "running",
         ...(state.mode ? { usage: { mode: state.mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } : {}) } });
     }) as typeof fetch;
-    await runCompatibilitySetup("", new AbortController().signal);
-    return posts.map(post => post.path === "settings" ? `settings:${post.body.startOnProxyStart}/${post.body.routedProviderUnlock}` : String(post.body.action));
+    let failure: string | undefined;
+    await runCompatibilitySetup("", new AbortController().signal, confirmed).catch((error: Error) => { failure = error.message; });
+    const sent = posts.map(post => post.path === "settings" ? `settings:${post.body.startOnProxyStart}/${post.body.routedProviderUnlock}` : String(post.body.action));
+    return failure ? [...sent, `error:${failure}`] : sent;
   };
   expect(await run({ cert: "missing", phase: "off", startup: false, routed: false })).toEqual(["prepare", "trust", "start", "settings:true/true", "apply"]);
   expect(await run({ cert: "trusted", phase: "running", mode: "observe", startup: true, routed: true })).toEqual(["apply"]);
   expect(await run({ cert: "trusted", phase: "running", mode: "routed", startup: true, routed: true })).toEqual([]);
+  // A running 3-minute trial is ended before the routed activation, which the server accepts only from observation.
+  expect(await run({ cert: "trusted", phase: "running", mode: "apply", startup: true, routed: true })).toEqual(["observe", "apply"]);
+  // An already prepared certificate is trusted only with the fingerprint the user confirmed.
+  expect(await run({ cert: "prepared", phase: "off", startup: false, routed: false }, "A".repeat(64))).toEqual(["trust", "start", "settings:true/true", "apply"]);
+  expect(await run({ cert: "prepared", phase: "off", startup: false, routed: false, fingerprint: "B".repeat(64) }, "A".repeat(64))).toEqual(["error:certificate_changed"]);
+  // A service that is no longer running routed at the end is not reported as a finished setup.
+  expect(await run({ cert: "trusted", phase: "running", mode: "observe", startup: true, routed: true, stopAtEnd: true })).toEqual(["apply", "error:setup_incomplete"]);
 });
 
 test("Desktop authorization checks its own status, keeps codes out of errors and never replays the old action", async () => {
