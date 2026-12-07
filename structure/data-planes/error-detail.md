@@ -289,6 +289,10 @@ child context record, including guard decisions made after commitment; combo fai
 carries local Response identity or verifies an exact message in that child record. An upstream error naming an
 undeclared tool does not enter that record. Buffered JSON guard refusals mark the constructed Response.
 
+Kiro marks the terminal it creates after its structured-output retry fails validation. Both
+Messages paths associate the normalized terminal with that request and render the fixed
+provider-failure message. A wire error with identical fields carries no producer mark.
+
 Local send-budget, spend-storage, key-scope, usage-limit and workflow-ceiling context reasons also
 retain the legacy envelope. Reachable writers for these reasons make local admission or budget
 decisions; upstream attempt codes are separate. Account auto-pause identity selects fixed guidance

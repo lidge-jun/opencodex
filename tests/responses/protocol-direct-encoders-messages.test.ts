@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { bridgeToResponsesSSE } from "../../src/bridge";
+import { kiroStructuredOutputFailure } from "../../src/adapters/kiro/structured-output";
 import {
   anthropicErrorResponse,
   collectAnthropicMessage,
@@ -30,10 +31,12 @@ async function* replay(events: AdapterEvent[]): AsyncGenerator<AdapterEvent> {
 
 function legacyMessagesStream(events: AdapterEvent[], options: ToolOptions = {}) {
   const translatorBudget = createTestTranslatorBudget();
+  const proxyErrorContext = {};
   const responses = bridgeToResponsesSSE(
     replay(events), "internal/model", undefined, undefined, undefined, undefined, 2_000,
     {
       translatorBudget,
+      proxyErrorContext,
       ...(options.hideThinkingSummary ? { hideThinkingSummary: true } : {}),
       ...(options.hideRawReasoning ? { hideRawReasoning: true } : {}),
       ...(options.toolParameterSchemas ? { toolParameterSchemas: options.toolParameterSchemas } : {}),
@@ -43,7 +46,7 @@ function legacyMessagesStream(events: AdapterEvent[], options: ToolOptions = {})
   );
   return {
     stream: responsesSseToAnthropicSse(responses, "client-model", {
-      translatorBudget, inputTokenFloor: INPUT_FLOOR, pingIntervalMs: 0,
+      translatorBudget, proxyErrorContext, inputTokenFloor: INPUT_FLOOR, pingIntervalMs: 0,
     }),
     translatorBudget,
   };
@@ -53,6 +56,7 @@ function directOptions(options: ToolOptions = {}) {
   return {
     model: "client-model",
     inputTokenFloor: INPUT_FLOOR,
+    proxyErrorContext: {},
     translatorBudget: createTestTranslatorBudget(),
     ...(options.hideThinkingSummary ? { hideThinkingSummary: true } : {}),
     ...(options.hideRawReasoning ? { hideRawReasoning: true } : {}),
@@ -330,6 +334,20 @@ describe("direct Messages encoder matches bridge + converter (stream)", () => {
     expect(frames[1]!.event).toBe("ping");
     expect(frames.at(-2)!.data.delta.stop_reason).toBe("tool_use");
     expect(frames.at(-1)!.event).toBe("message_stop");
+  });
+
+  test("a Kiro structured-output error and identical remote fields keep distinct Messages presentations", async () => {
+    const local = kiroStructuredOutputFailure("private validator diagnostic", { inputTokens: 1, outputTokens: 2 });
+    const remote = structuredClone(local);
+    expect(remote).toEqual(local);
+    expect(await expectStreamParity([local])).toEqual([{ event: "error", data: {
+      type: "error", retryable: false,
+      error: { type: "overloaded_error", message: "The provider failed to complete the request." },
+    } }]);
+    expect(await expectStreamParity([remote])).toEqual([{ event: "error", data: {
+      type: "error", retryable: false,
+      error: { type: "api_error", message: "Provider error 502: upstream diagnostic withheld for a non-replayable failure" },
+    } }]);
   });
 
   test("an initial failure is an error stream without message_start", async () => {

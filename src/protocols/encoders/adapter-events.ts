@@ -155,6 +155,7 @@ export interface ClientEncodeHooks {
 
 export interface AdapterEventEncodeOptions {
   translatorBudget: TranslatorBudget;
+  proxyErrorContext?: object;
   hideThinkingSummary?: boolean;
   /** Chat client delivery only, independent of upstream thinking/summary configuration. */
   chatRawReasoningVisible?: boolean;
@@ -801,7 +802,7 @@ export function encodeAdapterEventStream(
             flushHiddenRawReasoning();
             if (currentToolCall) failCurrentToolCall();
             if (currentWebSearch) closeCurrentWebSearch("failed", []);
-            const failure = adapterFailureFromEvent(event);
+            const failure = adapterFailureFromEvent(event, options.proxyErrorContext);
             const retryable = isCyberPolicyCode(failure.error.code) ? false : event.retryable;
             terminal = {
               status: "failed",

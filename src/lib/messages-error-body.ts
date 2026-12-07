@@ -119,6 +119,7 @@ export function messagesUnknownEndpointMessage(req: Request): string {
 
 /** Surface projection uses construction metadata; shared producer bodies retain their own wire. */
 const FIXED_MESSAGES: ReadonlyMap<ProxyErrorPresentation, string> = new Map([
+  ["upstream_failed", upstreamConditionMessage("upstream_failed")],
   ["roster", "The selected Google Antigravity account does not list the requested model. Choose a model your accounts list, select an account with access, or review account failover settings before retrying."],
   ["pacing", "The provider request queue is full or has expired. Wait for queued requests to finish, then retry."],
   ["input", "The input exceeds the configured admission limit. Start a new session or choose a model with a larger input limit."],
