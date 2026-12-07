@@ -124,6 +124,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   (including any fallback tool-instruction prefix) to 180,000 UTF-8 bytes without splitting surrogate
   pairs, keeps the latest request, preceding proposal and paired tool result, and fills older turns
   contiguously from newest backwards without leaving orphan tool calls.
+  Unusable config options received while idle or during cancellation prevent live reuse; the next turn cold-resumes with fresh options.
   Selection errors use fixed text. Answer and reasoning
   deltas each pass through a bounded streaming redactor for minted OpenCodex credentials, Bearer values,
   OAuth token fields, and token-shaped JWT and API-key strings. Long values stay masked across frames.

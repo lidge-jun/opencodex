@@ -679,6 +679,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     function goLive(pending: string): LiveAgy | undefined {
       if (!stdin || !stdout || stdin.destroyed || stdin.writableEnded || stdout.destroyed || stdout.readableEnded
         || child.exitCode !== null || child.signalCode !== null) return undefined;
+      if (!parseConfigOptions(lastConfigOptions)) return undefined;
       detachTurn();
       buffer = "";
       const seen = new Set<string>([...rejectedToolCalls, ...batchIds, ...permissionCancelledCalls]);
@@ -725,6 +726,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
               && (frame.params?.sessionId === undefined || frame.params.sessionId === sessionId)
               && update?.sessionUpdate === "config_option_update") {
               liveHandle.configOptions = update.configOptions;
+              if (!parseConfigOptions(update.configOptions)) gone = true;
             }
           } catch { /* not a frame */ }
         }
