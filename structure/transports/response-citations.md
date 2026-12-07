@@ -22,3 +22,10 @@ The existing destination gate owns eligibility, and the test layout explicitly
 registers the regression beside other Responses tests.
 
 The separate [Responses include normalization](responses-wire-shapes.md) follows its own destination policy; it does not change this projection or its destination boundary.
+
+## Recorded result ordering
+
+In an already recorded mixed batch, a hosted shell result and a function result
+can share a call ID. When both typed calls and both recorded results are present in one batch,
+Responses repair preserves each result's type and matches it to its own call.
+This does not change fallback behavior for incomplete or legacy-alias histories.
