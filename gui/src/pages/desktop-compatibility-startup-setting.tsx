@@ -14,6 +14,8 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
   const [confirmRouted, setConfirmRouted] = useState(false), [acknowledged, setAcknowledged] = useState(false);
   // The routed preference was saved but the running service did not confirm the matching mode.
   const [runtimeRetry, setRuntimeRetry] = useState<boolean | null>(null);
+  const retryRef = useRef<boolean | null>(null);
+  useEffect(() => { retryRef.current = runtimeRetry; }, [runtimeRetry]);
   const ownership = useRef({ alive: true, pending: false, generation: 0, refreshRequired: false, operation: null as BoundedFetch | null });
   useEffect(() => { const owned = ownership.current; owned.alive = true;
     const invalidate = () => {
@@ -25,6 +27,8 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
       const interrupted = owned.pending;
       if (interrupted) owned.refreshRequired = true;
       invalidate(); setBusy(false); setConfirmRouted(false); setAcknowledged(false);
+      // A pending routed activation is consent too: drop it so it needs a fresh acknowledgment.
+      if (retryRef.current === true) { retryRef.current = null; setRuntimeRetry(null); setError(null); }
       if (interrupted) { setUncertain(true); setError("connection_unconfirmed"); }
     };
     window.addEventListener(SESSION_CHANGED_EVENT, expire);
@@ -88,18 +92,19 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
     <Switch on={routedOn} label={t("desktopCompat.routedUnlock")} showLabel
       disabled={locked} onClick={() => { if (routedOn) void run(true, false); else { setConfirmRouted(true); setAcknowledged(false); } }} />
     <p className="muted text-control">{t("desktopCompat.routedUnlockHint")}</p>
-    {confirmRouted && !routedOn && <fieldset className="acc-desktop__confirm" disabled={locked}>
+    {confirmRouted && (!routedOn || runtimeRetry === true) && <fieldset className="acc-desktop__confirm" disabled={locked && runtimeRetry !== true}>
       <legend>{t("desktopCompat.routedUnlock")}</legend>
       <InlineBanner tone="warn">{t("desktopCompat.routedRisk")}</InlineBanner>
       <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
       <div className="row" style={{ gap: "var(--space-2)" }}>
-        <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged} onClick={() => void run(true, true)}>{t("desktopCompat.confirm")}</button>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged || busy || !authorized}
+          onClick={() => void run(true, true, routedOn && runtimeRetry === true)}>{t("desktopCompat.confirm")}</button>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
       </div>
     </fieldset>}
     {(error || readError) && <InlineBanner tone="err" role="alert">{t("desktopCompat.error")} <code>{error ?? readError}</code></InlineBanner>}
     {(uncertain || readError) && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(false)}>{t("desktopCompat.refresh")}</button>}
     {runtimeRetry !== null && !uncertain && error === "runtime_mode_pending" && <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !authorized}
-      onClick={() => void run(true, runtimeRetry, true)}>{t(runtimeRetry ? "desktopCompat.routed" : "desktopCompat.observe")}</button>}
+      onClick={() => { if (runtimeRetry) { setConfirmRouted(true); setAcknowledged(false); } else void run(true, false, true); }}>{t(runtimeRetry ? "desktopCompat.routed" : "desktopCompat.observe")}</button>}
   </div>;
 }

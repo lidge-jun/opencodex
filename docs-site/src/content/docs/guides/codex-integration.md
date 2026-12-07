@@ -1313,8 +1313,9 @@ then choose **Set up everything** and confirm again; steps already done are skip
 succeeds, save drafts, close Codex and choose **Open Codex** in the panel.
 
 Once both startup preferences are on, each OpenCodex start resumes observation and the routed
-policy without any action or code. A new one-use code is still needed for any panel action,
-including **Open Codex** after a normal Codex launch or update and changing these settings. The
+policy without any action or code. Interactive panel actions, including **Open Codex** after a
+normal Codex launch or update and changing these settings, still require valid Desktop
+authorization; once it expires, obtain a new one-use code and authorize again. The
 routed toggle saves `"desktopCompatibility": { "startOnProxyStart": true, "routedProviderUnlock": true }`
 and also moves a running service into or out of the routed policy at once, ending a running
 3-minute trial first. The correction stays account-wide: GPT turns still reach the exhausted

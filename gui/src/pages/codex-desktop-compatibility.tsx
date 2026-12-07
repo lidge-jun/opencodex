@@ -70,6 +70,9 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       if (action?.target === "setup") setClientResourceData(`desktop-compatibility-startup:${apiBase}`, await runCompatibilitySetup(apiBase, op.signal, action.fingerprint));
       else if (action) await runCompatibilityAction(apiBase, action, op.signal);
       const value = await readCompatibilitySnapshot(apiBase, op.signal);
+      // Re-read the startup preferences too: a failed setup may have committed them, and a stale
+      // revision would make the next toggle write fail. This never replays the settings POST.
+      if (action?.target !== "setup") setClientResourceData(`desktop-compatibility-startup:${apiBase}`, await readCompatibilityStartupSettings(apiBase, op.signal));
       if (current.alive && current.generation === generation) {
         setClientResourceData(certificateKey, value.certificate); setClientResourceData(runtimeKey, value.runtime);
         setNeedsRefresh(false); setAuthorizationCurrent(true); setDone(!!action); setDoneAction(action?.action ?? null); setChoice(null); setAcknowledged(false);

@@ -359,6 +359,58 @@ test("a saved routed withdrawal whose runtime step failed offers a runtime-only 
   expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/runtime")).at(-1)?.body).toEqual({ action: "observe", confirmed: true });
   expect(mode).toBe("observe");
 });
+function routedServer(state: { routed: boolean; startup: boolean; mode: string; failApply: boolean }) {
+  requests.length = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ url, method, body });
+    if (url.endsWith("/authorization")) return Response.json({ ok: true, supported: true, authorized: true });
+    if (url.endsWith("/settings")) {
+      if (method === "POST") { state.startup = body.startOnProxyStart; if (body.routedProviderUnlock !== undefined) state.routed = body.routedProviderUnlock; }
+      return Response.json({ ok: true, settings: { startOnProxyStart: state.startup, routedProviderUnlock: state.routed, revision: (state.startup ? "b" : "a").repeat(64) } });
+    }
+    if (url.endsWith("/runtime") && method === "POST") {
+      if (body.action === "apply" && state.failApply) throw new TypeError("connection lost");
+      state.mode = body.action === "observe" ? "observe" : "routed"; return Response.json({ ok: true });
+    }
+    if (url.endsWith("/certificate")) return Response.json({ ok: true, certificate: { supported: true, mutationAuthorized: true, state: "trusted", busy: null, fingerprint: "A".repeat(64) } });
+    return Response.json({ ok: true, runtime: { supported: true, phase: "running", running: true, usage: { mode: state.mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } });
+  }) as typeof fetch;
+}
+test("a pending routed activation retry needs a fresh acknowledgment and is dropped on a machine session change", async () => {
+  routedServer({ routed: false, startup: true, mode: "observe", failApply: true }); const container = await mount();
+  const toggle = button(container, "Keep Send open while another provider has quota");
+  const setting = toggle.closest(".panel") as HTMLElement;
+  await act(async () => toggle.click());
+  await act(async () => (setting.querySelector("fieldset input[type=checkbox]") as HTMLInputElement).click());
+  await act(async () => button(setting.querySelector("fieldset") as HTMLElement, "Confirm action").click());
+  await act(async () => button(setting, "Refresh status").click());
+  expect(container.textContent).toContain("runtime_mode_pending");
+  const posts = () => requests.filter(req => req.method === "POST" && (req.url.endsWith("/settings") || req.url.endsWith("/runtime"))).length;
+  const before = posts();
+  await act(async () => button(setting, "Keep Send open (routed)").click());
+  expect(posts()).toBe(before);
+  expect(button(setting.querySelector("fieldset") as HTMLElement, "Confirm action").disabled).toBe(true);
+  await act(async () => page.dispatchEvent(new page.CustomEvent(SESSION_CHANGED_EVENT, { detail: { plane: "machine" } })));
+  expect(setting.querySelector("fieldset")).toBeNull();
+  expect(container.textContent).not.toContain("runtime_mode_pending");
+  expect(posts()).toBe(before);
+});
+test("refresh after a failed setup re-reads startup settings the setup already committed", async () => {
+  const state = { routed: false, startup: false, mode: "observe", failApply: true };
+  routedServer(state); const container = await mount();
+  await act(async () => button(container, "Set up everything").click());
+  const confirm = container.querySelector("fieldset") as HTMLElement;
+  await act(async () => (confirm.querySelector("input[type=checkbox]") as HTMLInputElement).click());
+  await act(async () => button(confirm, "Confirm action").click());
+  expect(state).toMatchObject({ startup: true, routed: true });
+  const autoStart = button(container, "Resume observation when OpenCodex starts");
+  expect(autoStart.getAttribute("aria-checked")).toBe("false");
+  const panelRefresh = [...container.querySelectorAll("button")].find(node => node.textContent === "Refresh status" && node.classList.contains("acc-desktop__refresh"))!;
+  await act(async () => panelRefresh.click());
+  expect(autoStart.getAttribute("aria-checked")).toBe("true");
+  expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/settings"))).toHaveLength(1);
+});
 
 async function heldStartupSetting() {
   server();
