@@ -55,6 +55,17 @@ window, including retained lower soft budgets. Native capacity remains defined b
 
 The first-party DeepSeek catalog retains `deepseek-v4-pro`: its retirement plan was withdrawn, and the official models endpoint still advertises it. `src/codex/catalog/parsing.ts` does not exclude that first-party row; third-party exclusions remain provider-specific. `src/providers/registry/entries-core.ts` restores its text-only capability, context window, reasoning controls and inbound-scoped Responses route while retaining Flash as the default. Evidence: [official service continuation notice](https://api-docs.deepseek.com/updates/), checked 2026-10-23.
 
+## OpenCode Go discovery
+
+OpenCode Go’s models response uses nested input modalities and a singular `limit`
+object. `src/codex/catalog/model-hints.ts` reduces supported raster image MIME
+types in the nested input list to Codex’s `image` enum. It does not infer a
+capability from output formats or override already recognized input evidence.
+The exact `opencode-go` provider reads `limit.context` and `limit.output`
+only after already recognized model fields. The normal config projection
+continues to honor lower limits. Covered by
+`tests/codex-integration/catalog-opencode-go-model-input.test.ts`.
+
 ## Published context ladders
 
 A lane may publish a selectable window ladder instead of one number. The Grok CLI subscription

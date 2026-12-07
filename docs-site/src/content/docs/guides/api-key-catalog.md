@@ -315,6 +315,11 @@ historical URL pinning: saved custom URLs, including `https://opencode.ai/infere
 route through the canonical `https://opencode.ai/zen/go/v1` endpoint and inherit Go defaults.
 Gemini then uses Go's native model endpoint with key authentication. A differently named
 custom provider keeps its configured URL and does not receive this Gemini pin.
+Codex model discovery on OpenCode Go reads the advertised input formats and
+token limits. A model such as `minimax-m4` that lists raster image inputs can be
+selected for native image input without a vision sidecar. A lower configured
+context limit still applies.
+
 Go selects protocols by exact model ID: GPT 6 Luna, GPT 5.6 Luna, Grok 4.6/4.7 and
 Muse Spark Contributor use Responses; Claude Haiku 5.5, MiniMax M2.7/M3 and
 Qwen3.7 Plus/3.8 Max/3.8 Flash use Anthropic Messages. Legacy MiniMax M2.5 and
