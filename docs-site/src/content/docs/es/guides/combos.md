@@ -333,6 +333,8 @@ La fijación permite reutilizar la caché, pero el acierto real depende del prov
 | Servidor compatible con System One | Establecer `decisionProvider` en un identificador de fila configurado `jev-decision` distinto de `jev`. | `systemone` |
 | Modelo opencodex | Establecer `decisionModel` a una ruta ordinaria opencodex, como `ollama/qwen3:4b`. | `model` |
 
+Un endpoint System One autohospedado puede recibir una estimación heurística de tokens de entrada en `signals.estimated_tokens` cuando esté disponible; los endpoints TypeSafe alojados y Decisions no la reciben.
+
 `decisionProvider` y `decisionModel` son mutuamente excluyentes. El backend se deriva de esos campos; no hay ninguna configuración `backend` almacenada. Cada método utiliza el mismo objetivo elegible y la lista de permisos de esfuerzo, el estado de decisión limitado, el tiempo de espera, la cancelación y la política de apertura por error.
 
 <a id="typesafe-default"></a>
@@ -704,7 +706,7 @@ servir y que el combo elija por solicitud:
 - **Catálogo.** `inputModalities` es la unión de las modalidades de los destinos, así que un único respaldo
   de solo texto ya no oculta la entrada de imagen. El catálogo de unión omite el vídeo porque el proxy no puede comprobar que el protocolo seleccionado lo conserve. Con `reasoningEffortMode: "adaptive"`, la escala de
   esfuerzo es la unión de las escalas no vacías de los destinos, ordenada por rango; `"strict"` mantiene la
-  intersección. Ambas políticas publican por defecto el menor `contextWindow`. Con `capabilityPolicy: "union"` y `contextWindowPolicy: "max"`, se publican la mayor ventana y los mayores límites de entrada y autocompactación.
+  intersección. Ambas políticas publican por defecto el menor `contextWindow`. Con `capabilityPolicy: "union"` y `contextWindowPolicy: "max"`, se publica la mayor ventana y se derivan los límites de entrada y autocompactación de los destinos que comparten esa ventana.
   En los demás casos se usan los menores límites `maxInputTokens` y `autoCompactTokenLimit`, sujetos a la ventana y al
   límite de entrada publicados cuando corresponda. Ambas políticas publican el menor `maxOutputTokens`
   solo si todos los destinos declaran ese límite. `imageInput: "disabled"`
@@ -859,7 +861,7 @@ Los combos se almacenan en el objeto `combos` de nivel superior, con la clave de
 | `reasoningEffortMode` | No | `"strict"` | `"strict"` intersecta los niveles de esfuerzo anunciados por todos los destinos conocidos: si uno no anuncia ningún control de esfuerzo, el selector del combo queda vacío. `"adaptive"` publica la intersección de las escalas no vacías con `"intersection"` y su unión con `"union"`. Al enviar la solicitud, una lista explícitamente vacía, o desconocida en modo adaptativo, elimina los controles de esfuerzo/pensamiento no admitidos y conserva los campos de razonamiento independientes del esfuerzo que sí se admiten, como `reasoning.summary`. Los destinos con niveles conocidos y no vacíos mantienen la resolución de esfuerzo existente. |
 | `jevEffortMode` | No | `"decide"` | Solo combos JEV. `"decide"` aplica el esfuerzo decidido sobre el cliente. `"client"` conserva destino y esfuerzo de cliente/escala, sin retier del modelo por JEV; `defaultEffortMode: "force"` sigue prevaleciendo. Caché depende de esfuerzo, destino, prefijo, proveedor y cuenta estables. |
 | `capabilityPolicy` | No | `"intersection"` | `"intersection"` anuncia las capacidades compartidas y la menor ventana de contexto. `"union"` anuncia las capacidades combinadas y, por defecto, la menor ventana, y filtra los destinos según la solicitud. Ambas políticas publican el menor límite de salida solo si todos los destinos lo declaran. Consulta [Capacidades de unión](#union-capabilities-capabilitypolicy). |
-| `contextWindowPolicy` | No | `"min"` | Con `capabilityPolicy: "union"`, `"max"` anuncia la mayor ventana y los mayores límites de entrada y autocompactación; `"min"` conserva los mínimos. |
+| `contextWindowPolicy` | No | `"min"` | Con `capabilityPolicy: "union"`, `"max"` anuncia la mayor ventana y deriva los límites de entrada y autocompactación de los destinos que la comparten; `"min"` conserva los mínimos. |
 | `onUnservable` | No | `"degrade"` | Solo combos `"union"`. Cuando la ventana de ningún destino puede contener la entrada, `"degrade"` envía a la ventana más grande con una advertencia; cuando ningún destino habilitado puede tomar la imagen, despacha y omite las imágenes con una advertencia. `"reject"` responde HTTP 400 en ambos casos. |
 | `imageInput` | No | `"auto"` | `"auto"` o `"disabled"`. `"auto"` anuncia imágenes si todos los destinos las admiten con `"intersection"` o si alguno las admite con `"union"`. `"disabled"` elimina esa modalidad y rechaza las solicitudes con imágenes antes del envío. |
 | `alias` | No | Ninguno | ID de modelo público recortado opcional; use las reglas de alias anteriores. Un valor vacío se almacena como ningún alias. |
