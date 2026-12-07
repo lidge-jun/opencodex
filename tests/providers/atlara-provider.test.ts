@@ -78,11 +78,18 @@ describe("atlara provider", () => {
   });
 
   test("lists the seeded models without asking the mixed /v1/models list", async () => {
-    globalThis.fetch = (async input => {
-      if (String(input).startsWith("https://api.atlara.ai/")) throw new Error(`unexpected request ${String(input)}`);
-      return originalFetch(input);
+    // Discovery falls back to the seeds when a request fails, so record requests
+    // instead of relying on a throw: zero requests means discovery is disabled.
+    const atlaraRequests: string[] = [];
+    globalThis.fetch = (async (input, init) => {
+      if (String(input).startsWith("https://api.atlara.ai/")) {
+        atlaraRequests.push(String(input));
+        throw new Error(`unexpected request ${String(input)}`);
+      }
+      return originalFetch(input, init);
     }) as typeof fetch;
     const models = (await gatherRoutedModels(config())).filter(row => row.provider === "atlara");
+    expect(atlaraRequests).toEqual([]);
     expect(models.map(row => row.id).sort()).toEqual([...MODELS].sort());
   });
 
