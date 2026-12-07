@@ -120,6 +120,16 @@ async function send(lane: Lane, config: OcxConfig, extra: Rec = {}, signal?: Abo
   return { response, row };
 }
 
+test("native paced Chat records the caller speed and the standard wire separately from the JEV effort", async () => {
+  const f = fixture("native", "typesafe", "low");
+  f.config.combos!.auto!.jevQuotaPacing = true;
+  const { response, row } = await send("native", f.config, { service_tier: "priority" });
+  expect(response.status).toBe(200);
+  expect(f.inference.bodies[0]!.service_tier).toBeUndefined();
+  expect(f.inference.bodies[0]!.reasoning_effort).toBe("low");
+  expect(row.attempts?.[0]?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "priority", sentTier: "standard", reason: "native_wire_standard" });
+});
+
 for (const lane of ["native", "responses"] as const) {
   for (const backend of ["typesafe", "systemone", "model"] as const) {
     for (const effort of ["low", "high", null] as const) {

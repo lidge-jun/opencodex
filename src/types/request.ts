@@ -18,9 +18,9 @@ export interface OcxJevQuotaPacingPlan {
     forwardedTier?: string;
   }[];
   standardObservation: TierObservationContext;
+  requestedTier: import("../lib/jev-quota-pacing-report").JevPacingRequestedTier | null;
   /** The tier chosen for the account currently serving the request, and why. */
   applied?: "standard" | "fast" | "ultrafast";
-  reason?: string;
 }
 
 /** Exact provider/credential namespace for process-local reasoning replay. */

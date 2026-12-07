@@ -21,6 +21,7 @@ import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
 import { JEV_PACING_TIER_RANK, jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
 import { noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
 import { comboBlocksSpeedTier } from "../../combos/speed";
+import { jevPacingRequestedTier } from "../../lib/jev-quota-pacing-report";
 import { decisionQuotaSinkActive } from "../../lib/decision-quota-sink";
 import { decideTier, tierObservationContext, type ResolvedFastPolicy } from "../../providers/fastwire";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
@@ -51,6 +52,7 @@ export function planJevQuotaPacing(
     /** The target's explicit speed permission; absent permits nothing under pacing. */
     permitted: readonly OcxComboSpeedTier[] | undefined;
     nativeUltraFast?: boolean;
+    callerTier?: string;
     responseTierAuthoritative?: boolean;
   },
 ): void {
@@ -77,6 +79,7 @@ export function planJevQuotaPacing(
   }
   parsed.options.jevQuotaPacing = {
     candidates,
+    requestedTier: jevPacingRequestedTier(input.callerTier),
     // Standard under pacing is a decision, not a suppressed caller request.
     standardObservation: tierObservationContext(policy, false, undefined, input.responseTierAuthoritative),
   };
@@ -86,10 +89,12 @@ export function planJevQuotaPacing(
 function settle(parsed: OcxParsedRequest, plan: JevQuotaPacingPlan, tier: JevPacedTier, reason?: JevPacingReason): void {
   const candidate = plan.candidates.find(row => row.tier === tier);
   plan.applied = candidate ? candidate.tier : "standard";
-  plan.reason = reason;
   parsed.options.tierDecision = candidate ? candidate.decision : { kind: "drop" };
   parsed.options.serviceTier = candidate?.decision.kind === "set" ? candidate.decision.value : candidate?.forwardedTier;
-  parsed.options.tierObservation = candidate ? candidate.observation : plan.standardObservation;
+  parsed.options.tierObservation = {
+    ...(candidate ? candidate.observation : plan.standardObservation),
+    ...(reason ? { jevQuotaPacing: { requestedTier: plan.requestedTier, sentTier: plan.applied, reason } } : {}),
+  };
   // The caller's own field never survives pacing; a forwarded tier is written in its place.
   if (parsed._rawBody && typeof parsed._rawBody === "object") {
     const raw = parsed._rawBody as Record<string, unknown>;

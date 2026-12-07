@@ -314,7 +314,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   // A paced JEV attempt starts at standard; the tier is chosen once the serving account is known.
   if (args.jevQuotaPacing === true) {
     planJevQuotaPacing(parsed, {
-      route, config, policy: fastPolicy, permitted: allowed, nativeUltraFast,
+      route, config, policy: fastPolicy, permitted: allowed, nativeUltraFast, callerTier,
       responseTierAuthoritative: responseTierAuthorityForProvider(route.provider),
     });
   }

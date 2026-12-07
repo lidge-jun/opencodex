@@ -80,13 +80,13 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   }
 
   /** Send one combo request and return the `service_tier` of the Codex request it produced. */
-  async function sendTier(config: OcxConfig, callerTier?: string): Promise<unknown> {
+  async function sendTier(config: OcxConfig, callerTier?: string, model = "combo/auto", inspect?: (log: RequestLogContext) => void): Promise<unknown> {
     const before = sent.length;
     const log: RequestLogContext = { model: "", provider: "" };
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer pacing-admission" },
-      body: JSON.stringify({ model: "combo/auto", input: "ping", stream: false, ...(callerTier === undefined ? {} : { service_tier: callerTier }) }),
+      body: JSON.stringify({ model, input: "ping", stream: false, ...(callerTier === undefined ? {} : { service_tier: callerTier }) }),
     }), config, log, {
       admission: { kind: "environment", source: "bearer" },
       turnAdmissionLease: {
@@ -101,6 +101,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     const wires = sent.slice(before);
     expect(wires).toHaveLength(1);
     expect(wires[0]!.model).toBe(MODEL);
+    inspect?.(log);
     return wires[0]!.service_tier;
   }
 
@@ -159,6 +160,32 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(await sendTier(config)).toBeUndefined();
   });
 
+  test("a live auto combo does not pace the same model requested directly or through another combo", async () => {
+    const config = pacingConfig(["fast", "ultrafast"]);
+    config.combos!.manual = { strategy: "failover", targets: [{ provider: "openai", model: MODEL, speedTiers: ["fast"] }] };
+    reconcileJevQuotaActivation(config);
+    for (const selector of ["combo/manual", MODEL]) {
+      expect(await sendTier(config, "priority", selector, log => {
+        expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing ?? log.tierOutcome?.jevQuotaPacing).toBeUndefined();
+      })).toBe("priority");
+    }
+    expect(await sendTier(config, "priority", "combo/auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toMatchObject({ requestedTier: "priority", sentTier: "standard", reason: "unknown_account" });
+    })).toBeUndefined();
+  });
+
+  test("catalog speed and wire speed are independent of the JEV effort owner", async () => {
+    const manualSpeed = pacingConfig(["fast", "ultrafast"], {}, { jevQuotaPacing: false });
+    expect(await sendTier(manualSpeed, "priority")).toBe("priority");
+    const autoSpeed = pacingConfig(["fast", "ultrafast"], {}, { jevEffortMode: "client" });
+    reconcileJevQuotaActivation(autoSpeed);
+    await sendTier(autoSpeed);
+    publishWeekly(calm);
+    expect(await sendTier(autoSpeed, "default", "combo/auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "default", sentTier: "ultrafast", reason: "sustainable" });
+    })).toBe("ultrafast");
+  });
+
   test("a request that moves to another account is paced again for that account", () => {
     const config = pacingConfig(["fast", "ultrafast"]);
     reconcileJevQuotaActivation(config);
@@ -188,7 +215,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(parsed.options.jevQuotaPacing!.applied).toBe("ultrafast");
     applyJevQuotaPacing(parsed, route, pool("unseen"));
     expect(tier()).toEqual(["standard", { kind: "drop" }, undefined]);
-    expect(parsed.options.jevQuotaPacing!.reason).toBe("unknown_account");
+    expect(parsed.options.tierObservation?.jevQuotaPacing?.reason).toBe("unknown_account");
     // A main context without a captured dispatch may be a caller's own credential: never the main account's history.
     applyJevQuotaPacing(parsed, route, { kind: "main", accountId: null } as CodexAuthContext);
     expect(parsed.options.jevQuotaPacing!.applied).toBe("standard");

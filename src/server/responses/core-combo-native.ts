@@ -1,3 +1,4 @@
+import { jevPacingRequestedTier, type JevQuotaPacingReport } from "../../lib/jev-quota-pacing-report";
 import { clientFacingModelLabel } from "../../lib/error-destination";
 /**
  * Native Chat and Messages candidates inside the combo loop.
@@ -126,6 +127,7 @@ export type ComboProtocolSource = NativeChatComboSource | NativeMessagesComboSou
 
 /** The native plan for one dispatch: the settled route and its own fresh body. */
 export interface NativeComboChildPlan {
+  quotaPacing?: JevQuotaPacingReport;
   route: RouteResult;
   body: Rec;
   sendBudget: RequestExecutionBudget;
@@ -306,12 +308,15 @@ export function createComboProtocolLanes(input: {
       if (!nativeEligible(target, route)) return undefined;
       const body = envelope.freshBody();
       body.model = selector(target);
+      const quotaPacing: JevQuotaPacingReport | undefined = jevQuotaPacing ? {
+        requestedTier: jevPacingRequestedTier(body.service_tier ?? body.speed), sentTier: "standard", reason: "native_wire_standard",
+      } : undefined;
       if (inbound === "messages") {
         if (initialDecision) return undefined;
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
         if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
         if (jevQuotaPacing && body.speed === "fast") delete body.speed;
-        return { route, body, sendBudget: targetSendBudget };
+        return { route, body, sendBudget: targetSendBudget, quotaPacing };
       }
       applyDroidReasoningDefault(body, droidDefaultEffort, {
         provider: targetRoute.provider,
@@ -322,7 +327,6 @@ export function createComboProtocolLanes(input: {
       if (initialDecision && decisionOwnsEffort) {
         // A validated JEV choice owns only this first dispatch, including explicit no-effort.
         // Do not run ordinary force defaults for null: they require a non-null default.
-        delete body.service_tier;
         delete body.thinking_budget;
         delete body.thinking;
         const reasoning = body.reasoning;
@@ -336,7 +340,7 @@ export function createComboProtocolLanes(input: {
         else body.reasoning_effort = initialDecision.effort;
       } else applyComboEffort(body, config, comboId, target, targetRoute);
       if (jevQuotaPacing) delete body.service_tier;
-      return { route, body, sendBudget: targetSendBudget, comboSpeedTiers };
+      return { route, body, sendBudget: targetSendBudget, comboSpeedTiers, quotaPacing };
     },
   };
 }
@@ -425,6 +429,9 @@ export async function dispatchNativeComboChild(input: {
   const { plan, logCtx, childLog, attempt, startedAt, callbacks } = input;
   const inbound = input.source.inbound;
   childLog.providerAdapter = plan.route.provider.adapter;
+  if (plan.quotaPacing) attempt.tierOutcome = {
+    wireKind: null, wireValue: null, fastOutcome: "not-requested", confirmation: "unknown", jevQuotaPacing: plan.quotaPacing,
+  };
   markAttemptProtocolPath(attempt, {
     mode: deliveryModeForLane(inbound, "native", inbound),
     requestPath: requestPathForLane(inbound, "native", inbound),

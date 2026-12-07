@@ -459,7 +459,9 @@ test("configured JEV deep-link opens the shared editable Combo modal and submits
   const quotaPacing = routingSwitch("Adjust speed to projected quota");
   expect(subscriptionFallback.getAttribute("aria-checked")).toBe("false");
   expect(quotaPacing.getAttribute("aria-checked")).toBe("false");
-  await act(async () => { subscriptionFallback.click(); });
+  const clientEffort = routingSwitch("Let the client choose reasoning effort");
+  expect(clientEffort.getAttribute("aria-checked")).toBe("false");
+  await act(async () => { clientEffort.click(); subscriptionFallback.click(); });
   expect(quotaPacing.getAttribute("aria-checked")).toBe("false");
 
   const create = [...host.querySelectorAll<HTMLButtonElement>("button")]
@@ -482,6 +484,7 @@ test("configured JEV deep-link opens the shared editable Combo modal and submits
     imageInput: "auto",
     reasoningEffortMode: "adaptive",
     jevSubscriptionFallback: true,
+    jevEffortMode: "client",
     targets: [
       { provider: "openai", model: "gpt-6-astra" },
       { provider: "openai", model: "gpt-5.6-sol" },

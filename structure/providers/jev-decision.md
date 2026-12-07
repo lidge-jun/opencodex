@@ -133,6 +133,8 @@ targets alike. Version 1 accelerates Codex subscription sends only (the canonica
 forward route in the shared quota group). API-key routes, Anthropic and model-variant Fast
 lanes are sent at standard, and so are the native Chat and Messages lanes.
 
+Reasoning ownership (`jevEffortMode`, default `decide`) and speed ownership are independent. An enabled pace policy hides the manual speed menu; decision-owned reasoning hides the manual effort menu. Usage logs retain the sanitized caller tier, wire tier and reason in `tierOutcome.jevQuotaPacing` for each paced attempt, separately from the upstream tier echo.
+
 The choice happens in two steps, in `src/server/responses/jev-quota-pacing-apply.ts`,
 because the tier depends on the account and the account is selected late:
 
@@ -278,7 +280,7 @@ applicable choice is marked invalid; existing failure gates remain. The selected
 conditional success settlement under the [Combo cooldown contract](../runtime.md#scoped-provider-quota-for-combo-selection).
 `tests/server/server-combo-cooldown-fallback.test.ts` covers an all-cooled JEV choice, its fallback and concurrent reservation invalidation.
 With `jevEffortMode: "decide"` (the default) the validated effort shapes the first Responses child or the separate opt-in native Chat body in
-`src/server/responses/core-combo-native.ts`; both remove caller `service_tier` and conflicting effort controls.
+`src/server/responses/core-combo-native.ts`; both remove conflicting effort controls and leave speed to the independent tier policy.
 Explicit null strips effort using a non-force path, even when the Combo has a forced default; the ordinary
 force-default invariant is unchanged. With the opt-in `"client"` the decision still owns target selection, but neither lane applies its effort: the
 ordinary Combo policy resolves effort (including a nested-only caller `reasoning.effort`) and applies any [per-target speed restrictions](../transports/responses-combo-boundaries.md#per-target-speed) to the caller's `service_tier`. The requested-effort label records no JEV transition.

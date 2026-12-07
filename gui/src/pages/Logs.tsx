@@ -27,7 +27,7 @@ import { DEFAULT_LOG_FILTER_STATE, extractLogFilterOptions, filterLogs, hasActiv
 
 import type { LogsTab } from "./logs-tab-keydown";
 import { logsTabKeyDown, readTabFromHash, selectLogsTab } from "./logs-tab-keydown";
-import { isModelRerouted, modelTitle, type ModelTitleTierOutcome } from "./logs-model-title";
+import { isModelRerouted, modelTitle, quotaPacingLabel, type ModelTitleTierOutcome } from "./logs-model-title";
 import { speedLabel } from "./logs-speed-label";
 import { decodeRateLabelKeys } from "./logs-decode-rate";
 import { failureAttributionLabels, failureDetailLabel, failureSummary, isInterruptedWebSocketDelivery, upstreamConditionLabel } from "./logs-failure-summary";
@@ -142,6 +142,7 @@ interface LogFailureAttribution {
 }
 
 interface LogAttempt extends LogFailureAttribution {
+  tierOutcome?: ModelTitleTierOutcome;
   codexWsStage?: {
     sent: boolean;
     closeCode: number | null;
@@ -1223,6 +1224,9 @@ function LogDetailDialog({
             )}
             <span className="muted">{t("logs.col.model")}</span><span className="mono">{servedModelLabel(detail)}</span>
             <span className="muted">{t("logs.col.provider")}</span><span>{formatProviderDisplayName(detail.provider, t)}</span>
+            {detail.tierOutcome?.jevQuotaPacing && (
+              <><span className="muted">{t("cws.jev.quotaPacing")}</span><span>{quotaPacingLabel(detail.tierOutcome.jevQuotaPacing, t)}</span></>
+            )}
             {(detail.requestedEffort || detail.effectiveEffort) && (
               <><span className="muted">{t("logs.col.effort")}</span><span className="mono">{effortLabel(detail)}{reasoningWire ? ` (${reasoningWire})` : ""}</span></>
             )}
@@ -1423,6 +1427,7 @@ function LogDetailDialog({
                             {t("logs.detail.attempt.account")} <span className="mono">{attempt.accountLogLabel}</span>
                           </div>
                         )}
+                        {attempt.tierOutcome?.jevQuotaPacing && <div className="muted">{quotaPacingLabel(attempt.tierOutcome.jevQuotaPacing, t)}</div>}
                         {(attempt.requestedEffort || attempt.effectiveEffort) && (
                           <>
                             <br />

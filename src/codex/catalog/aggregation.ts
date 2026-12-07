@@ -131,9 +131,8 @@ function comboInputModalities(combo: NormalizedComboConfig, members: readonly Ca
 function comboSpeedCapabilities(
   combo: NormalizedComboConfig,
   members: readonly CatalogModel[],
-  decisionOwnsEffort: boolean,
 ): Pick<CatalogModel, "supportsServiceTier" | "supportsUltraFastTier"> {
-  if (decisionOwnsEffort) return { supportsServiceTier: false };
+  if (combo.jevQuotaPacing) return { supportsServiceTier: false };
   if (comboHasSpeedPolicy(combo.targets)) {
     const supportsServiceTier = combo.targets.some((target, index) =>
       target.speedTiers?.includes("fast") && members[index]?.supportsServiceTier === true);
@@ -252,7 +251,7 @@ export function deriveComboCatalogModel(
     ...(members.every(member => member.parallelToolCalls === true)
       ? { parallelToolCalls: true }
       : {}),
-    ...comboSpeedCapabilities(combo, members, decisionOwnsEffort),
+    ...comboSpeedCapabilities(combo, members),
     ...(members.some(member => member.supportsReasoningSummaries === false) ? { supportsReasoningSummaries: false } : {}),
     // A combo is only as capable as its least capable member. One member that cannot honour
     // text.verbosity is enough to make the control a no-op for the whole combo, so the

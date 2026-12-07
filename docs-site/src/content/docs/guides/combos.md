@@ -370,6 +370,8 @@ Existing JEV Combos keep their behavior until you enable either policy:
 ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on
 ```
 
+The **Let the client choose reasoning effort** switch is separate from speed. With it off (the default), JEV chooses the effort; turning quota pacing off exposes the target’s supported manual speeds independently. Request details show the incoming speed, the speed sent to the provider, and the pacing reason on each attempt. The upstream tier echo is shown separately.
+
 **Require subscription exhaustion before paid fallback** restricts metered inference to
 configured API targets with confirmed exhaustion of their corresponding subscription route.
 Matching uses the actual provider family and model, after routing. JEV still compares different models
@@ -799,7 +801,7 @@ requires an operator-supplied key and is not run implicitly.
 
 With `jevEffortMode: "decide"` (the default), JEV's selected effort applies to the first Responses child
 and to native Chat children on the opt-in `protocols.rollout.nativeChatCombos` path. It replaces caller
-effort and removes conflicting thinking controls and caller `service_tier`; an explicit no-effort choice
+effort and removes conflicting thinking controls while leaving speed to the independent tier policy; an explicit no-effort choice
 removes effort even when the Combo has a forced default. With `"client"`, JEV keeps its selected target
 but leaves effort resolution to ordinary Combo policy: the caller and the target ladder, plus
 `defaultEffort`, so `defaultEffortMode: "force"` still overrides caller effort in client mode. Provider

@@ -89,15 +89,15 @@ describe("live Codex catalog Ultra Fast", () => {
     expect(providerRow.opencodex_managed_ultrafast).toBeUndefined();
   });
 
-  test.each(["decide", "client"] as const)("a JEV Combo in %s mode advertises only caller-controlled tiers", jevEffortMode => {
+  test.each([["decide", false], ["client", false], ["decide", true], ["client", true]] as const)("a JEV Combo with effort=%s and pacing=%s advertises only caller-controlled tiers", (jevEffortMode, jevQuotaPacing) => {
     const target = { ...model(), contextWindow: 128_000 };
     const combo = normalizeComboConfig({
-      strategy: "jev", jevEffortMode, targets: [{ provider: target.provider, model: target.id }],
+      strategy: "jev", jevEffortMode, jevQuotaPacing, targets: [{ provider: target.provider, model: target.id }],
     });
     const entry = deriveComboCatalogModel("jev", combo, [target]);
     expect(entry).not.toBeNull();
     const row = build([entry!], null, new Set(["combo/jev"])).find(candidate => candidate.slug === "combo/jev")!;
-    expect(row.additional_speed_tiers ?? []).toEqual(jevEffortMode === "client" ? ["fast", "ultrafast"] : []);
+    expect(row.additional_speed_tiers ?? []).toEqual(jevQuotaPacing ? [] : ["fast", "ultrafast"]);
   });
 
   test("a Combo with an unsupported target cannot inherit speed choices from a stale template", () => {

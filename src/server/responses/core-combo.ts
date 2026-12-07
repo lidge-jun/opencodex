@@ -1255,7 +1255,6 @@ export async function executeComboResponses(
       clampComboCallerEffort(childBody, targetReasoningEfforts, pick.target);
     }
     if (turnEffort) {
-      if (jevEffortApplies) delete childBody.service_tier;
       if (jevEffortApplies && turnEffort.effort !== null) {
         const childReasoning = childBody.reasoning;
         const preservedReasoning = childReasoning && typeof childReasoning === "object" && !Array.isArray(childReasoning)

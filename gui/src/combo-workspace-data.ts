@@ -192,6 +192,7 @@ export interface ComboItem {
   decisionTimeoutMs?: number | null;
   /** `jev` only: undefined preserves an omitted setting; null explicitly turns the pin off. */
   sessionPin?: JevSessionPinConfig | null;
+  jevEffortMode?: "decide" | "client";
   jevSubscriptionFallback?: boolean;
   jevQuotaPacing?: boolean;
   allowMeteredTargets?: boolean;
@@ -353,6 +354,7 @@ export function parseComboList(payload: unknown): ComboItem[] {
       ...(decisionTimeoutMs !== null ? { decisionTimeoutMs } : {}),
       ...(sessionPin !== undefined ? { sessionPin } : {}),
       ...(r.strategy === "jev" && typeof r.jevSubscriptionFallback === "boolean" ? { jevSubscriptionFallback: r.jevSubscriptionFallback } : {}),
+      ...(r.strategy === "jev" && r.jevEffortMode === "client" ? { jevEffortMode: "client" as const } : {}),
       ...(r.strategy === "jev" && typeof r.jevQuotaPacing === "boolean" ? { jevQuotaPacing: r.jevQuotaPacing } : {}),
       targets,
     });
@@ -542,6 +544,7 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
       || (a.sessionPin?.ttlMs ?? null) !== (b.sessionPin?.ttlMs ?? null)
       || (a.sessionPin?.effort ?? null) !== (b.sessionPin?.effort ?? null)
       || Boolean(a.jevSubscriptionFallback) !== Boolean(b.jevSubscriptionFallback)
+      || (a.jevEffortMode ?? "decide") !== (b.jevEffortMode ?? "decide")
       || Boolean(a.jevQuotaPacing) !== Boolean(b.jevQuotaPacing)
     ))
   ) return false;
@@ -597,6 +600,7 @@ export function toPutBody(
     decisionModel?: string | null;
     decisionTimeoutMs?: number | null;
     sessionPin?: JevSessionPinConfig | null;
+    jevEffortMode?: "decide" | "client";
     jevSubscriptionFallback?: boolean;
     jevQuotaPacing?: boolean;
   };
@@ -662,6 +666,7 @@ export function toPutBody(
             decisionTimeoutMs: item.decisionTimeoutMs ?? null,
             ...(item.sessionPin !== undefined ? { sessionPin: item.sessionPin } : {}),
             ...(item.jevSubscriptionFallback !== undefined ? { jevSubscriptionFallback: item.jevSubscriptionFallback } : {}),
+            ...(item.jevEffortMode !== undefined ? { jevEffortMode: item.jevEffortMode } : {}),
             ...(item.jevQuotaPacing !== undefined ? { jevQuotaPacing: item.jevQuotaPacing } : {}),
           }
         : {}),

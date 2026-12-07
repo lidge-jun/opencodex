@@ -2,6 +2,7 @@ import type { ComboItem, ComboTarget } from "../combo-workspace-data";
 
 function comparable(value: unknown, key: string): string | undefined {
   if (["allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "jevSubscriptionFallback", "jevQuotaPacing", "metered"].includes(key)) return JSON.stringify(Boolean(value));
+  if (key === "jevEffortMode") return JSON.stringify(value ?? "decide");
   if (key === "speedTiers" && Array.isArray(value)) return JSON.stringify(value.toSorted());
   return JSON.stringify(value);
 }
