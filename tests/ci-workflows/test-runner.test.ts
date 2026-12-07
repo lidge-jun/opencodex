@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -751,6 +751,24 @@ describe("Windows test TEMP recovery", () => {
  */
 const DEFAULT_PARALLEL = `--parallel=${defaultTestParallelism()}`;
 describe("bun test argv", () => {
+  // These cases pin the local argv. GitHub Actions exports CI=true, and resolveBunTestArgs reads it
+  // on every call, so the block clears it and the CI branch gets its own case below.
+  const inheritedCi = process.env.CI;
+  beforeAll(() => { delete process.env.CI; });
+  afterAll(() => {
+    if (inheritedCi === undefined) delete process.env.CI;
+    else process.env.CI = inheritedCi;
+  });
+
+  test("under CI the wrapper leaves the per-test timeout to the CI lane", () => {
+    process.env.CI = "true";
+    try {
+      expect(resolveBunTestArgs(["tests/foo.test.ts"])).toEqual(["--isolate", DEFAULT_PARALLEL, "tests/foo.test.ts"]);
+    } finally {
+      delete process.env.CI;
+    }
+  });
+
   test("local parallelism is bounded by CPU and memory while CI keeps four workers", () => {
     expect([1, 2, 4, 8, 9, 10, 16, 24, 32, 128].map(cpus => defaultTestParallelism(cpus, 128 * 1024 ** 3, false)))
       .toEqual([4, 4, 4, 4, 4, 5, 8, 12, 12, 12]);
