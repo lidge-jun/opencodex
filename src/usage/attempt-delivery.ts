@@ -10,6 +10,7 @@
  * reads only a frame's type name and an item's type name, both of which are protocol constants.
  */
 import type { AttemptDeliverySummary } from "./telemetry-contract";
+import { CLIENT_EXECUTED_CALL_TYPE_SET } from "../responses/client-tool-items";
 
 export interface AttemptDeliveryTarget {
   deliverySummary?: AttemptDeliverySummary;
@@ -58,13 +59,7 @@ const TERMINAL_EVENTS: ReadonlySet<string> = new Set([
 ]);
 
 const SIDE_EFFECT_ITEM_TYPES: ReadonlySet<string> = new Set([
-  "function_call",
-  "custom_tool_call",
-  "local_shell_call",
-  "shell_call",
-  "computer_call",
-  "apply_patch_call",
-  "tool_search_call",
+  ...CLIENT_EXECUTED_CALL_TYPE_SET,
   "web_search_call",
 ]);
 
