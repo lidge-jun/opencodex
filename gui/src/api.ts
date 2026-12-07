@@ -1,3 +1,4 @@
+import { purgeHomeSessionCaches } from "./home-session-purge";
 import { promptForAdminToken, type AdminTokenVerifier } from "./admin-token-dialog";
 import { createBoundedFetch, withFetchDeadline } from "./bounded-fetch";
 import { adminTokenPromptAllowed, apiTargetIdentity, standaloneApiTargets, type ApiPlane, type ApiTarget, type ApiTargets } from "./api-targets";
@@ -39,6 +40,7 @@ export function purgeLegacyUsageCache(): void {
 function changeUsageSession(blocked: boolean): void {
   usageSession = { generation: usageSession.generation + 1, blocked };
   purgeLegacyUsageCache();
+  purgeHomeSessionCaches();
   if (typeof window !== "undefined") {
     try { window.dispatchEvent(new window.Event(USAGE_SESSION_CHANGED)); } catch { /* Non-browser event environments. */ }
   }

@@ -1,4 +1,10 @@
-import { isolateCodexPoolAccountHeaders } from "../codex/forward-transport-headers";
+import {
+  CODEX_RESPONSES_LITE_HEADER,
+  CODEX_RESPONSES_LITE_METADATA_KEY,
+  CODEX_TURN_METADATA_HEADER,
+  CODEX_TURN_STATE_HEADER,
+  isolateCodexPoolAccountHeaders,
+} from "../codex/forward-transport-headers";
 import { isUntypedBareUpstreamError } from "./bare-upstream-error";
 import type { NativeResponseControl } from "./responses/native-response-control";
 import type { ConnectionReplayScope } from "../responses/state/connection-scope";
@@ -48,6 +54,8 @@ export interface WsData {
   admission?: DataPlaneAdmission;
   /** Local-only loopback replay identity; revalidated each turn without retaining its secret. */
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"];
+  /** Original loopback shadow scope, when the handshake had no named caller. */
+  shadowFollowLocalScope?: string;
   /**
    * Server-minted connection replay scope for an unidentified loopback socket
    * (src/responses/state/connection-scope.ts): opaque, memory-only, bound to the
@@ -58,6 +66,10 @@ export interface WsData {
   authContext?: CodexAuthContext; // last resolved account decision for observability/registry cleanup
   cancel?: () => void; // cancels the in-flight stream reader/fetch
   turnId?: number; // monotonically increasing per socket; prevents stale frames after replacement turns
+  /** True after at least one real (non-warmup) response.create turn was dispatched on this socket. */
+  hasDispatchedTurn?: boolean;
+  /** Last real turn's model string on this socket, used to detect mid-socket model switches. */
+  lastModel?: string;
   /** Fixed-size logical session lane derived at the HTTP upgrade boundary. */
   sessionLaneId?: string;
   /**
@@ -175,6 +187,60 @@ export class WsSendDroppedError extends Error {
   constructor() {
     super("websocket send dropped the message");
   }
+}
+
+const WS_PER_TURN_HEADERS = [
+  CODEX_TURN_STATE_HEADER,
+  CODEX_TURN_METADATA_HEADER,
+  "x-client-request-id",
+] as const;
+
+/**
+ * Derive per-turn forward headers for a WebSocket `response.create` frame without leaking
+ * Turn-1 HTTP upgrade headers onto later turns or mid-socket model switches.
+ *
+ * A single ChatGPT / Codex Desktop WebSocket can span multiple turns and model switches (for
+ * example, from a `use_responses_lite: true` model to a non-Lite model). Per-frame values inside
+ * `frame.client_metadata` are authoritative over handshake headers; after the first dispatched
+ * turn, omitted per-turn headers (`x-codex-turn-state`, `x-codex-turn-metadata`,
+ * `x-client-request-id`) are cleared instead of replaying Turn 1's upgrade snapshot, and a model
+ * switch clears a stale handshake `x-openai-internal-codex-responses-lite` flag when the new
+ * frame does not explicitly supply one.
+ */
+export function buildWsTurnForwardHeaders(
+  baseHeaders: Headers,
+  frame: Record<string, unknown>,
+  options: { isSubsequentTurn: boolean; previousModel?: string },
+): Headers {
+  const fwd = new Headers({ "content-type": "application/json" });
+  baseHeaders.forEach((value, key) => fwd.set(key, value));
+
+  const rawMeta = frame.client_metadata;
+  const meta = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)
+    ? rawMeta as Record<string, unknown>
+    : undefined;
+
+  const frameLite = meta?.[CODEX_RESPONSES_LITE_METADATA_KEY];
+  if (frameLite === "true" || frameLite === "false") {
+    fwd.set(CODEX_RESPONSES_LITE_HEADER, frameLite);
+  } else if (
+    options.previousModel !== undefined
+    && typeof frame.model === "string"
+    && frame.model !== options.previousModel
+  ) {
+    fwd.delete(CODEX_RESPONSES_LITE_HEADER);
+  }
+
+  for (const name of WS_PER_TURN_HEADERS) {
+    const frameValue = meta?.[name];
+    if (typeof frameValue === "string") {
+      fwd.set(name, frameValue);
+    } else if (options.isSubsequentTurn) {
+      fwd.delete(name);
+    }
+  }
+
+  return fwd;
 }
 
 /** Capture inbound WS auth and metadata for reconstructed turns; provider egress filters again. */

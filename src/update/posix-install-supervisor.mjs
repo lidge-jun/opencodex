@@ -4,6 +4,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { startIdentityOf } from "../lib/process-holder.mjs";
 
 // The supervisor runs through a dedicated entry file: this library is also bundled into the
 // compiled CLI, where every module shares one entry URL, so it must have no top-level effects.
@@ -27,10 +28,15 @@ export function runPosixInstallerSync({ file, args, markerPath, timeoutMs = 1800
 function publish(path, pid) {
   const marker = JSON.parse(readFileSync(path, "utf8"));
   if (marker.phase !== "mutating" || !Number.isSafeInteger(marker.pid)) throw Error("invalid update marker");
+  // The installer's creation identity, read while this supervisor still holds the blocked group leader,
+  // judged in the marker's PID space (the worker's, which spawned this supervisor).
+  const installerStartTime = marker.ownerScope === undefined ? undefined : startIdentityOf(pid);
   const temp = `${path}.${randomUUID()}.tmp`;
   let created = false;
   try {
-    writeFileSync(temp, JSON.stringify({ ...marker, installerPid: pid, installerPgid: pid }), { flag: "wx", mode: 0o600 });
+    const next = { ...marker, installerPid: pid, installerPgid: pid, ...(installerStartTime ? { installerStartTime } : {}) };
+    if (!installerStartTime) delete next.installerStartTime;
+    writeFileSync(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
     created = true;
     renameSync(temp, path);
     created = false;

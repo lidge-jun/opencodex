@@ -65,6 +65,22 @@ Stopping that sibling with `ocx stop` or a signal leaves their configuration alo
 If the sibling serves a saved Remote Link, `ocx stop` verifies the running instance and its
 Link ownership and stops only that process. Unverified Link ownership or conflicting service
 manager approval leaves the process running and reports an ownership refusal.
+
+When startup is refused because proxy ownership is unverified, the error names the reason. For the
+two PID reasons (`pid-probe-failed`, `pid-identity-unverified`) it also names the recovery: if no
+OpenCodex proxy is running for this home, delete `runtime-port.json` and `ocx.pid` in
+`$OPENCODEX_HOME` (`~/.opencodex` when it is unset), then start again. A runtime record written by
+a current version carries its owner's process creation time and PID namespace, so on macOS, Windows
+and a Linux host's own PID namespace a recorded PID that another process reuses later (after a reboot,
+for example) is recognised and startup proceeds by itself. A container's own PID namespace is compared
+only within one boot: after a reboot, a reused PID there is recognised only when its readable command
+line shows a program other than OpenCodex, and startup still refuses when the command line is
+unreadable or the process belongs to another user; remove the two files once as above. A record
+written by 2.100.13 or earlier has no PID namespace: if its PID is reused, startup can keep refusing
+until you remove the two files once, and the record written next uses the new format. On Windows the
+creation time comes from the process handle, or from CIM when the handle cannot be opened; CI
+exercises the handle path on Windows runners, and the CIM path has not been checked on a real host.
+
 While it runs, the proxy also
 keeps Codex pointed at itself: when the opencodex routing in `~/.codex/config.toml` names another
 local port where no opencodex has answered for about 20 seconds (an instance that re-pointed it and
@@ -427,6 +443,13 @@ restart the proxy using the intended current installation; for a background serv
 `ocx service repair` would reload nothing and keep the old process serving. If the proxy is newer, upgrade the CLI
 or resolve `PATH` to the intended installation. These diagnostics do not repair the service or
 change whether requests are allowed.
+
+Status and `ocx doctor` also check whether `ocx start` would be refused because proxy ownership cannot be
+verified, the same read-only check the start runs, bounded to one second: status when no proxy answers its
+health check, doctor when it finds no verified live proxy. If so,
+the proxy line and doctor's hint show the start error's text with its recovery step, and `--json` reports
+`proxy.startupRefusal: { reason, message }` (otherwise `null`). It describes the current state, not an earlier
+failure; a check that only runs out of time reports nothing, and a connected client is not checked.
 
 If an update restart reports a blank hostname in the runtime record, it leaves the proxy running.
 Use `ocx status` and `ocx service status` as clues, not proof of ownership or the actual bind.
@@ -1414,8 +1437,8 @@ Automation can discover support with `ocx capabilities --contracts --json`; the
 cannot be combined with `--route` or `--mutating-only`.
 
 ```bash
-ocx update --plan --json [--tag latest|preview | --version <version>]
-ocx update --yes --json [--version <version>] [--expect-plan <token>] [--not-after <unix-ms>]
+ocx update --plan --json [--tag latest|preview | --version <version> [--allow-downgrade]]
+ocx update --yes --json [--version <version> [--allow-downgrade]] [--expect-plan <token>] [--not-after <unix-ms>]
 ```
 
 Plan emits one `ocx.update.plan/1` JSON object: `currentVersion`, `targetVersion`,
@@ -1425,7 +1448,16 @@ read-only. Reasons are `desktop-app-owned`, `source-checkout`, `mise-managed`,
 `installer-unknown`, `plan-unavailable`, `serving-install-unknown`,
 `cli-not-serving-install`, `runtime-ownership-refused`, `target-unresolved`,
 `downgrade-refused`, and `up-to-date`. `desktop-app-owned` directs updates to the
-Desktop app; uncertain serving identity refuses rather than guessing. Run `ocx start`
+Desktop app; uncertain serving identity refuses rather than guessing. When no earlier
+refusal applies (for example `desktop-app-owned`), a `--version` older than the installed
+one plans as `downgrade-refused` unless `--allow-downgrade` is also given; the flag requires `--version`, never goes below `2.97.0` (the first release with
+this contract), and changes no other refusal. Releases before the one that added the flag reject it
+as invalid usage (64), so pass it only when the target is older than the installed version. A version that is not
+published plans as `target-unresolved`. A CLI that a Debian
+package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
+`ocx update` names the package update instead, which needs root
+(`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), and a Home's `ocx link update`
+reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command. Run `ocx start`
 or `ocx stop` to settle a stale runtime record before planning again.
 
 Apply emits one `ocx.update.result/1` object with `applied`, `fromVersion`,
@@ -1444,9 +1476,31 @@ Orchestrated apply exits 0 when verified or already up to date, 10 on refusal,
 the runtime when required), 12 when the outcome is unverified or still running,
 and 64 for invalid usage. `rolledBack` is true only when an actual installer
 rollback and its verification succeeded. A plan command emits its plan with exit 0;
-the `canApply` and `reason` fields describe eligibility.
+the `canApply` and `reason` fields describe eligibility. An apply that exits 10, 11 or 12 also writes one line to stderr,
+`opencodex: update refused|failed|unverified (<code>): <reason>`, matching its exit code and the
+`error` code; stdout carries only the JSON result. Invalid usage (64) prints the usage line instead.
 
-Compiled standalone installs, including the Windows MSI Desktop bundle, are updated through **Check for Updates…** in OpenCodex Desktop, by `ocx update --desktop` on a Windows Desktop installation (below), or by reinstalling the standalone binary from [GitHub Releases](https://github.com/lidge-jun/opencodex/releases). `ocx system update check` reports `installer: "standalone"`, `canUpdate: false`, and `reason: "standalone_install"` with that guidance. `ocx update` without `--desktop` exits unsuccessfully with the same hint; it does not run a package-manager update for the compiled executable. A genuine source checkout still reports `installer: "source"` and `reason: "source_checkout"`.
+An orchestrator can run the installed `ocx` by absolute path from a shell whose
+`PATH` has no npm or Bun. For npm and Bun global installs on Linux, plan
+and apply can append the installation's own `bin` directory (`<prefix>/bin` for npm,
+`~/.bun/bin` for Bun) after the existing `PATH` entries. Only if that directory qualifies
+does the updater also consider the directory of the Node executable running `ocx`.
+Both directories must pass the same checks. A directory is used only when every part of
+its path, and every link followed to reach it or the `npm`, `node` and `bun` in it, is
+owned by you or root and no other user can change it. Its resolved directory name must also fit
+into a single PATH entry. Linux directories containing a colon are skipped.
+
+For both npm and Bun installs, plan and apply use `npm view` to resolve the target, even
+with `--version`. Apply uses `bun` to install a Bun update. If the installation's `bin`
+directory is skipped, put `npm` on the caller's `PATH` and, for a Bun install, `bun` too.
+If `npm` starts with `#!/usr/bin/env node`, `node` must be available on the resulting `PATH`.
+If only the Node directory is skipped, make sure another directory on that `PATH` supplies `node`.
+
+pnpm installs, and every install on macOS
+(where access control lists can grant write access the file mode does not show) and Windows,
+still need the package manager on `PATH`.
+
+Compiled standalone installs, including the Windows MSI Desktop bundle, are updated through **Check for Updates…** in OpenCodex Desktop, by `ocx update --desktop` on a Windows Desktop installation (below), or by reinstalling the standalone binary from [GitHub Releases](https://github.com/lidge-jun/opencodex/releases). `ocx system update check` reports `installer: "standalone"`, `canUpdate: false`, and `reason: "standalone_install"` with that guidance. `ocx update` without `--desktop` exits unsuccessfully with the same hint; it does not run a package-manager update for the compiled executable. When a Debian package owns the executable (the Linux desktop package's `/usr/bin/ocx`), both name the package update instead (above). A genuine source checkout still reports `installer: "source"` and `reason: "source_checkout"`.
 
 If your host already uses an external updater, such as a systemd timer that deploys
 and switches versioned source trees under `/opt/opencodex/releases/`, set

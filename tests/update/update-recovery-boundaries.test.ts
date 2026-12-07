@@ -210,7 +210,7 @@ for (const caller of callers) for (const outcome of ["vetoed", "refused", true] 
       observeSupervision: () => false, planUpdateRuntimeHandling,
       postInstallPlan: { mayStopRuntime: true, mayRestoreService: true }, stopAttempted: true,
       authorityLauncher: "old", postUpdateLauncher: "new", postUpdateLauncherUsable: true,
-      existsSync: () => true, launcherStartHint: () => "fixture start", bakePort: 19001,
+      existsSync: () => true, launcherStartHint: () => "fixture start", bakePort: 19001, bakeHostname: "127.0.0.1",
       mutation: { reacquire: acquire, release() {}, controlEnvironment: () => ({}) },
       reacquireUpdateLease: acquire, releaseUpdateLease() {}, mutationChildEnvironment: () => ({}),
       process: { env: {}, execPath: "fixture-runtime", exit: (code: number) => { throw code; } },
@@ -259,7 +259,7 @@ test("production Node full stop refuses lost service permission before Windows w
       observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
       releaseUpdateLease() {}, console: { log() {}, warn: (line: string) => warnings.push(line), error() {} },
       process: { platform: "win32", execPath: "fixture", exit: (code: number) => { exits.push(code); throw code; } },
-      launcher: "fixture", mutationChildEnvironment: () => ({}),
+      launcher: "fixture", mutationChildEnvironment: () => ({ OCX_OWNERSHIP_MUTATION_LEASE_TOKEN: "fixture-lease" }),
       resolveServiceState: () => ({ kind: changed === "same" ? "state" : "none", state: {} }),
       currentCodexHome: () => "", serviceCodexHomeMatchesInstall: () => true,
       currentOpenCodexHome: () => "", servicePathMatchesInstall: () => true,
@@ -267,7 +267,8 @@ test("production Node full stop refuses lost service permission before Windows w
       // synchronously at the first await, so a lost permission must refuse before it.
       runWindowsServiceStopPartA: async () => { wrappers++; return { outcome: "absent" }; },
       serviceStopOutcomeFromWindows: () => "absent",
-      spawnSync: () => {
+      spawnSync: (_command: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
+        expect(options.env).toMatchObject({ OCX_OWNERSHIP_MUTATION_LEASE_TOKEN: "fixture-lease", OCX_WINDOWS_UPDATE_STOP: "1" });
         stops++;
         const js = new Bun.Transpiler({ loader: "ts" }).transformSync(guard + childStop);
         updateSourceFunction("deps", `with (deps) { ${js}; return stopServiceIfInstalledDetailed(); }`)(deps);

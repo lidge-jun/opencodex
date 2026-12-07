@@ -3,14 +3,20 @@ import type { CodexAccount, CodexAccountLoginConfig } from "./accounts";
 import type { AnthropicAccountPoolConfig, OcxAccountPoolRotationStrategy } from "./anthropic-account-pool";
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 import type { OcxFallbackConfig } from "./fallback";
-import type { MultiAgentMode } from "./multi-agent";
+import type { MultiAgentMode, MultiAgentModelMode } from "./multi-agent";
 import type { OcxTelemetryConfig } from "./telemetry";
 import type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
+import type { OcxClaudeClassifierEffort, OcxClaudeRemoteHostConfig } from "./claude-code-options";
 import type { OcxLinkHomeConfig, OcxLinkTransportConfig } from "./link";
 import type { OcxRoutingProfileConfig } from "./routing-profile";
+import type { OcxComboSpeedTier } from "./combo-speed-tier";
+import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
+export type { OcxComboSpeedTier } from "./combo-speed-tier";
+export type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
+export type { OcxClaudeClassifierEffort, OcxClaudeRemoteHostConfig } from "./claude-code-options";
 export type {
   OcxRoutingUnknownEvidenceMode, OcxRoutingProfileCandidate, OcxRoutingProfileRequirements, OcxRoutingProfileOptimize,
   OcxRoutingUnknownCostCapMode, OcxRoutingProfileLimits, OcxRoutingProfileUnknownEvidence,
@@ -111,8 +117,8 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
   modelMap?: Record<string, string>;
   /**
    * Explicit classifier model for Claude Code Auto Mode safety checks (e.g. "RelayA/claude-opus-5").
-   * When unset, bare classifier requests check modelMap, then same-provider affinity from
-   * `claudeCode.model`, then compatible Anthropic-adapter providers, and finally fallbacks.
+   * Applies to Stage 2 / general classifier turns and serves as fallback for Stage 1 when
+   * `classifierStage1` is unset.
    */
   classifierModel?: string;
   /**
@@ -120,6 +126,22 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * classifier route is not available.
    */
   classifierFallbacks?: string[];
+  /**
+   * Optional Stage-1 (fast screen) target for Claude Code Auto Mode 2-stage classifier requests:
+   * a qualified `provider/model` route, or `"native"` to pass Stage 1 through natively to Anthropic.
+   * When unset, Stage 1 falls back to `classifierModel` / `classifierFallbacks`.
+   */
+  classifierStage1?: string;
+  /**
+   * Optional reasoning/thinking effort override for Stage-2 / general Auto Mode classifier turns.
+   * `"none"` disables thinking; other levels set `output_config.effort`.
+   */
+  classifierEffort?: OcxClaudeClassifierEffort;
+  /**
+   * Optional reasoning/thinking effort override for Stage-1 (fast screen) Auto Mode classifier turns.
+   * When unset, Stage 1 keeps the inbound request's own thinking settings.
+   */
+  classifierStage1Effort?: OcxClaudeClassifierEffort;
   /**
   * Inject ANTHROPIC_BASE_URL etc. into the macOS user domain via `launchctl setenv`
   * so plain `claude` commands route through the proxy without `ocx claude`. Reverted
@@ -204,6 +226,12 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
     port?: number;
     /** First-party Desktop Code-tab picker injection; unset enables it when eligible. */
     picker?: boolean;
+    /**
+     * Route desktop-entrypoint Claude Code requests (`claude-desktop`, `claude-desktop-3p`,
+     * `local-agent`) through CLI first-party intent when `desktopMode` is not `first-party`.
+     * Defaults to true on headless Linux hosts (no DISPLAY/WAYLAND_DISPLAY) and false elsewhere.
+     */
+    routeRemoteDesktopAsCli?: boolean;
     modelMap?: Record<string, string>;
   };
   /**
@@ -260,6 +288,11 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * provider-wide disabledModels; other clients are unaffected.
    */
   desktopModelVisibility?: OcxClaudeDesktopModelVisibility;
+  /**
+   * Host-less remote Linux/macOS SSH targets provisioned for 1P Claude intercept
+   * via reverse SSH tunnel (`ocx claude remote`).
+   */
+  remoteHosts?: OcxClaudeRemoteHostConfig[];
 }
 
 /** `include`: only `routes` (new models hidden). `exclude`: all but `routes` (new models listed). */
@@ -981,6 +1014,17 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * Unset or omitted by default.
    */
   blockedModelRedirects?: Record<string, string>;
+  /**
+   * Hard denylist of resolved destinations this proxy refuses to route.
+   *
+   * Evaluated after `blockedModelRedirects`, at the point a route becomes concrete, so an
+   * alias, combo child, policy candidate, sub-agent fallback, compact/helper call and a
+   * hand-written `provider/model` selector are all refused with one stable 403.
+   * `disabledModels` is presentation (what the catalog shows); this is permission (what the
+   * proxy will run). Entries take `provider/model`, the Codex-facing one-slash slug, or a
+   * bare native id. Unset or empty by default.
+   */
+  deniedModels?: string[];
   /** Multi-agent surface override; mode selection and consent follow MultiAgentMode. */
   multiAgentMode?: MultiAgentMode;
   /**
@@ -994,6 +1038,14 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * Stored but inactive under `"v2-plaintext"`, which pins ChatGPT-native rows on v2.
    */
   keepNativeChatGptOnV1?: boolean;
+  /**
+   * Per-model surface, keyed by catalog slug (bare native or "provider/model"). A listed model
+   * uses its own value for new sessions; every other model follows `multiAgentMode`.
+   * `"v2-plaintext"` pins the row v2 and compiles that model's native v2 collaboration
+   * messages to plaintext, with the same consent as the global mode. A `"v1"` entry needs the
+   * global `multi_agent_v2` feature off, because Codex resolves that before catalog pins.
+   */
+  multiAgentModeByModel?: Record<string, MultiAgentModelMode>;
   /** Experimental plaintext delivery for native v2 collaboration messages; disabled unless true. */
   plaintextV2AgentMessages?: boolean;
   /** Experimental, default-off ChatGPT recovery for encrypted V2 routed tasks. */
@@ -1517,6 +1569,8 @@ export interface OcxComboTarget {
    * target currently advertises; an explicit list must be non-empty.
    */
   reasoningEfforts?: OcxComboDefaultEffort[];
+  /** Additional speed modes this target may serve. Omitted targets in an explicit policy serve Normal only. */
+  speedTiers?: OcxComboSpeedTier[];
   /**
    * Operator-authored capability description sent only to the JEV decision
    * service for this target. The built-in model profile always applies.
@@ -1585,6 +1639,7 @@ export interface OcxComboConfig {
   reasoningEffortMode?: OcxComboReasoningEffortMode;
   jevEffortMode?: import("./combo-jev-effort-mode").OcxComboJevEffortMode; // wire-effort owner on a `jev` combo; omitted = "decide"
   capabilityPolicy?: import("./combo-capability-policy").OcxComboCapabilityPolicy; // omitted = "intersection"
+  contextWindowPolicy?: import("./combo-capability-policy").OcxComboContextWindowPolicy; // `union` only; omitted = "min"
   onUnservable?: import("./combo-capability-policy").OcxComboOnUnservable; // `union` only; omitted = "degrade"
   /**
    * Disable image input even when every target supports it.
@@ -1750,62 +1805,6 @@ export interface OcxAdvisorConfig {
   autoMountMcp?: boolean;
   /** Explicit client selection works independently of auto-mount; absent follows active routes only when auto-mount is enabled. */
   mcpClients?: string[];
-}
-
-export interface OcxWebSearchSidecarConfig {
-  /** Explicit Anthropic account pool; unset inherits the request's instance. */
-  anthropicInstance?: AnthropicInstanceId;
-  /** Master switch. Default: enabled when a forward (ChatGPT) provider exists and the caller is logged in. */
-  enabled?: boolean;
-  /**
-   * Which backend actually runs the server-side search. "openai" replays the hosted web_search via
-   * the ChatGPT forward provider (gpt-mini sidecar); "anthropic" runs web_search_20250305 on a Claude
-   * model authenticated by the STORED anthropic OAuth credential. "xai" runs Grok hosted web_search
-   * and optional x_search through stored Grok OAuth. "gemini" (google_search grounding via the
-   * Antigravity CCA transport) and "exa" (non-LLM search JSON via an operator key) are explicit-only
-   * and stay inactive until their executors ship. Unset ALWAYS resolves to "openai"; no backend is ever
-   * auto-selected from credential availability (that once sent incompatible models to the
-   * Anthropic API — see resolveSidecarBackend).
-   */
-  backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa";
-  /** Sidecar model that runs the real server-side web_search (must be a native ChatGPT model). */
-  model?: string;
-  /**
-   * Operator-supplied Exa API key for the "exa" backend. Management GET responses never echo it,
-   * and src/lib/redact.ts strips it from any logged structure or error string.
-   */
-  exaApiKey?: string;
-  /**
-   * Opt-in X (Twitter) search for the xai backend: adds the hosted x_search tool next to
-   * web_search. Limits are doc-validated at the management layer AND in the executor:
-   * handles <=20 per list, allow XOR exclude, ISO-8601 dates.
-   */
-  xSearch?: {
-    enabled?: boolean;
-    allowedXHandles?: string[];
-    excludedXHandles?: string[];
-    fromDate?: string;
-    toDate?: string;
-  };
-  /** Reasoning effort for the sidecar — "minimal" (non-thinking) keeps it fast/cheap. */
-  reasoning?: string;
-  /** Max searches executed per main-model turn (loop guard). */
-  maxSearchesPerTurn?: number;
-  /** Sidecar fetch timeout (ms). */
-  timeoutMs?: number;
-  /**
-   * Config-file-only deadline (ms) for continuous routed-model response-body raw-byte inactivity
-   * during a web-search turn. Default 200000. Must be an integer from 1 through 2147483647.
-   */
-  routedModelStallTimeoutMs?: number;
-  /**
-   * Stream the routed model's leading output (text/thinking deltas) live instead of buffering the
-   * whole iteration. Live delivery stops at the first tool-call boundary so web_search interception
-   * stays atomic. Tradeoff: text the model emits BEFORE deciding to search — which buffered mode
-   * silently drops — becomes visible to the client and may partially repeat in the post-search
-   * answer. Default: false (buffered, previous behavior).
-  */
-  streamRoutedModelOutput?: boolean;
 }
 
 /**

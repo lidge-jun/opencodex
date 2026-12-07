@@ -21,7 +21,7 @@ import { cursorFastIdFor } from "../adapters/cursor/catalog";
 import { desktop3pAlias } from "./desktop-3p";
 import { AUTO_CONTEXT_OFF, shouldMarkOneMillion, UNPAIRED_AUTO_CONTEXT, type AutoContextMode } from "./context-windows";
 import { isAnthropicClaudeRoute } from "./long-context";
-import { configuredModelDisplayName } from "../codex/catalog/model-hints";
+import { configuredRoutedModelLabel } from "../codex/catalog/model-hints";
 import type { OcxConfig } from "../types";
 
 const MODEL_INFO_CREATED_AT = "2026-01-01T00:00:00Z";
@@ -127,16 +127,12 @@ function modelInfo(
 }
 
 /**
- * Routed-row label resolver for `buildAnthropicModelInfos`: the provider's exact
- * `modelDisplayNames` entry, nothing else. `CatalogModel.displayName` is not used because it
- * also carries Codex-only names (a model alias as `<provider>/<alias>`, catalog metadata), and a
- * row without an operator label must keep its `<model id> (<provider>)` label.
+ * Routed-row label resolver for `buildAnthropicModelInfos`: `customModels[].displayName` first,
+ * then the provider's `modelDisplayNames` entry. `CatalogModel.displayName` is not used because
+ * it also carries Codex-only alias and catalog-metadata names.
  */
-export function configuredRoutedDisplayName(config: Pick<OcxConfig, "providers">): (model: CatalogModel) => string | undefined {
-  return model => {
-    const provider = config.providers[model.provider];
-    return provider ? configuredModelDisplayName(provider, model.id) : undefined;
-  };
+export function configuredRoutedDisplayName(config: Pick<OcxConfig, "providers" | "customModels">) {
+  return (model: Pick<CatalogModel, "provider" | "id">) => configuredRoutedModelLabel(config, model.provider, model.id);
 }
 
 /**

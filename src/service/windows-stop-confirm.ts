@@ -108,7 +108,7 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
   // Preserve the ordinary enumeration cap; exhausting it leaves the port unconfirmed.
   // A cold install reader leaves room for a full port sample even if it uses all of its cap.
   const enumerationMs = deps.schedulerInstall
-    ? Math.max(0, Math.min(C.installEvidenceCeiling, remaining() - C.partBClosingSample)) : remaining();
+    ? Math.max(0, Math.min(C.coldEvidenceCeiling, remaining() - C.partBClosingSample)) : remaining();
   const snapshot = await runCapped(clock, enumerationMs, deps.enumerate);
 
   const processes = snapshot.ok ? snapshot.value : null;

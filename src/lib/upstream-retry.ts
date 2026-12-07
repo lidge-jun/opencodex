@@ -19,6 +19,7 @@ import type { AdapterEvent } from "../types";
 import { clearableDeadline, withPausedResponseHeaderDeadline } from "./abort";
 import { isDefiniteContextOverflow } from "./context-overflow-verdict";
 import { errorDestinationLabel, errorDestinationText, type ErrorDestinationLabel } from "./error-destination";
+import { recognizedUpstreamError } from "./errors";
 export { errorDestinationLabel, providerErrorDestinationLabel, errorDestinationText } from "./error-destination";
 import { redactSecretString } from "./redact";
 import { sseFieldValue } from "./sse-fields";
@@ -763,6 +764,8 @@ export interface ResetRetryOptions {
 }
 
 export interface TransientRetryOptions extends ResetRetryOptions {
+  /** Longer waits only for structured pre-output capacity refusals on an opted-in provider. */
+  overloadBackoff?: "extended";
   /** Require a fresh spend reservation for replacement sends when this ladder is enforcing spend. */
   reserveRetrySpend?: () => boolean;
   /** Read the preceding paced response under the receiving path's body policy. */
@@ -1084,7 +1087,7 @@ async function peekBodyText(res: Response, maxBytes: number, deadlineMs: number,
  * "Too many tokens" alone is not enough here: a 5xx
  * "Too many tokens, please wait" is a throttle that the retry exists for.
  */
-async function observeRetryBody(res: Response, signal?: AbortSignal, checkOverflow = true): Promise<"clear" | "refusal" | "overflow" | "inconclusive"> {
+async function observeRetryBody(res: Response, signal?: AbortSignal, checkOverflow = true, overloadBackoff?: "extended"): Promise<"overload" | "clear" | "refusal" | "overflow" | "inconclusive"> {
   if ((res.headers.get("content-type") ?? "").toLowerCase().includes("text/event-stream")) return "inconclusive";
   try {
     const { text, complete } = await withPausedResponseHeaderDeadline(signal,
@@ -1098,6 +1101,16 @@ async function observeRetryBody(res: Response, signal?: AbortSignal, checkOverfl
     // and look for a data field even after comments, blank lines or ignored fields.
     if (text.trimStart().split(/\r\n|\r|\n/).some(line => sseFieldValue(line, "data") !== null)) return "inconclusive";
     if (checkOverflow && text.length > 0 && isDefiniteContextOverflow(res.status, text, retryContextOverflowMessage)) return "overflow";
+    if (overloadBackoff === "extended" && text) {
+      try {
+        const error = JSON.parse(text)?.error;
+        if (error?.code === "policy_capacity_unavailable" || (error && recognizedUpstreamError(error)?.httpStatus === 503)) {
+          return "overload";
+        }
+      } catch {
+        // A complete, unstructured body is still eligible for ordinary transient retry.
+      }
+    }
     return "clear";
   } catch {
     return "inconclusive";
@@ -1121,6 +1134,8 @@ export async function hasUpstreamReplayRefusal(
 export function observedReplayRefusalCode(response: Response) {
   return wireReplayRefusals.get(response);
 }
+
+const OVERLOAD_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 40_000] as const;
 
 /**
  * fetchWithResetRetry plus the caller-selected transient-5xx policy, PRE-STREAM only.
@@ -1199,6 +1214,7 @@ export async function fetchWithTransientRetry(
       return resumed;
     } } : {}),
   }));
+  let consecutiveOverloads = 0;
   for (let attempt = 0; ; attempt++) {
     // The 5xx ladder does not retry 429 itself, but outer same-key and pool recovery
     // still need the wire verdict, including on the last physical send in this ladder.
@@ -1213,7 +1229,7 @@ export async function fetchWithTransientRetry(
     if (!isTransientUpstreamStatus(res.status) || isAutomaticReplayBlocked(res) || opts.abortSignal?.aborted) return res;
     // Later recovery owns its own budget. Give it the verdict even when this ladder has no send left.
     const canRetry = remaining() > 0 && (Date.now() - attemptStart <= slowAttemptMs || isAuthoritativePreOutputRefusal(res));
-    const observation = await observeRetryBody(res, opts.abortSignal);
+    const observation = await observeRetryBody(res, opts.abortSignal, true, opts.overloadBackoff);
     if (observation === "refusal" || observation === "overflow") return res;
     if (observation === "inconclusive" && opts.replaySafe !== true) {
       // An unread suffix can carry the refusal. Keep the real response for attribution and
@@ -1237,15 +1253,19 @@ export async function fetchWithTransientRetry(
       // Retry-After intact and applies its own policy, exactly as on the direct path.
       return res;
     }
+    const overloadBase = observation === "overload"
+      ? OVERLOAD_BACKOFF_MS[Math.min(consecutiveOverloads, OVERLOAD_BACKOFF_MS.length - 1)] : undefined;
+    consecutiveOverloads = observation === "overload" ? consecutiveOverloads + 1 : 0;
+    const delay = retryBackoffDelayMs(overloadBase === undefined ? attempt : 0, {
+      baseDelayMs: overloadBase ?? TRANSIENT_RETRY_BASE_DELAY_MS,
+      maxDelayMs: overloadBase ?? TRANSIENT_RETRY_MAX_DELAY_MS,
+      retryAfterMs: instructedDelay,
+      retryAfterIsLowerBound: true,
+    });
+    if (overloadBase !== undefined && delay > waitDeadlineMs) return res;
     console.warn(
       `[upstream-retry] transient ${res.status}${opts.label ? ` (${opts.label})` : ""} — retrying (${sent + recovered + 1}/${budget})`,
     );
-    const delay = retryBackoffDelayMs(attempt, {
-      baseDelayMs: TRANSIENT_RETRY_BASE_DELAY_MS,
-      maxDelayMs: TRANSIENT_RETRY_MAX_DELAY_MS,
-      headers: res.headers,
-      retryAfterIsLowerBound: true,
-    });
     // Funded retries can lose spend admission during backoff. Keep the upstream refusal
     // readable until the replacement is admitted.
     if (opts.reserveRetrySpend?.()) {

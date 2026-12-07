@@ -39,12 +39,16 @@ import { readConfigDiagnostics, type ConfigDiagnostics } from "../config";
 import { getConfigDir } from "../config/paths";
 import { readRuntimePort } from "../config/process-state";
 import { packageVersion } from "../lib/package-version";
+import { normalizeBindHostname } from "../server/bind-host";
 import {
-  findLiveProxy,
+  observeProxyLiveness,
   probeEndpointLiveness,
+  recoveryProbeHosts,
   START_OWNERSHIP_LIVENESS,
   type EndpointLiveness,
   type LiveProxy,
+  type ProxyLivenessObservation,
+  type ProxyLivenessUnknownReason,
 } from "../server/proxy-liveness";
 import { endpointsToProve, everyEndpointProvenDownAsync, type ProbeEndpoint } from "./uninstall-plan";
 import {
@@ -168,6 +172,11 @@ export interface ResolveIo {
   configDir?: () => string;
   readDiagnostics?: () => ConfigDiagnostics;
   findLive?: () => Promise<LiveProxy | null>;
+  /**
+   * Tri-state ownership observation used when `findLive` is not injected; production default is the
+   * one `ocx start` refuses on, so resolve never answers absent where start would refuse (#9230).
+   */
+  observeLiveness?: (onUnknown: (reason: ProxyLivenessUnknownReason) => void) => Promise<ProxyLivenessObservation>;
   /** Runtime-port record reader; production default is readRuntimePort. */
   readRuntime?: () => { port?: number; hostname?: string } | null;
   /** Tri-state endpoint probe; production default runs in-process for compiled standalone binaries. */
@@ -268,6 +277,21 @@ function reportHuman(json: ResolveJson, stdout: { log: (s: string) => void }): v
   }
 }
 
+function formatResolveEndpoints(endpoints: readonly { port: number; hostname?: string }[]): string {
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  for (const endpoint of endpoints) {
+    for (const host of recoveryProbeHosts(normalizeBindHostname(endpoint.hostname))) {
+      const target = `${host}:${endpoint.port}`;
+      if (!seen.has(target)) {
+        seen.add(target);
+        targets.push(target);
+      }
+    }
+  }
+  return targets.join(", ");
+}
+
 /**
  * Run `ocx resolve` over injected I/O. Returns the exit code. The production defaults
  * read config through the diagnostics surface (which distinguishes missing, valid and
@@ -279,9 +303,15 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
   const stderr = io.stderr ?? console;
   const configDir = io.configDir ?? getConfigDir;
   const readDiagnostics = io.readDiagnostics ?? readConfigDiagnostics;
-  const findLive = io.findLive ?? (() => findLiveProxy(START_OWNERSHIP_LIVENESS));
+  let unknownReason: ProxyLivenessUnknownReason | undefined;
+  const observeLiveness = io.observeLiveness ?? (onUnknown => observeProxyLiveness(START_OWNERSHIP_LIVENESS, onUnknown));
+  const findLive = io.findLive ?? (async () => {
+    const observation = await observeLiveness(reason => { unknownReason = reason; });
+    if (observation.kind === "unknown") unknownReason ??= "endpoint-unverified";
+    return observation.live;
+  });
   const readRuntime = io.readRuntime ?? readRuntimePort;
-  const probeEndpoint = io.probeEndpoint ?? probeEndpointLiveness;
+  const probeEndpoint = io.probeEndpoint ?? (endpoint => probeEndpointLiveness(endpoint, START_OWNERSHIP_LIVENESS));
   const cliVersion = io.cliVersion ?? packageVersion;
   const resolveOwnership = io.resolveOwnership ?? resolveServiceOwnership;
   const resolveState = io.resolveState ?? resolveServiceState;
@@ -313,6 +343,11 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     return fail("discovery_failed", `resolve failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!live) {
+    const endpoints = endpointsToProve(readRuntime(), diagnostics.config);
+    const targets = formatResolveEndpoints(endpoints);
+    if (unknownReason !== undefined) {
+      return fail("liveness_unknown", `resolve: liveness is unknown on ${targets} (${unknownReason}); refusing to treat unknown as absent. ocx start refuses for the same reason; verify no proxy is listening or start it manually with \`ocx start\`.`);
+    }
     // findLiveProxy collapses "definitely nothing" and "could not tell" into the same
     // null. The launch decision keys on this verdict, so resolve owes the caller the
     // tri-state answer the updater already enforces: only EVERY candidate definitively
@@ -320,13 +355,13 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     // authorise starting a second runtime.
     let provenDown = false;
     try {
-      provenDown = await everyEndpointProvenDownAsync(endpointsToProve(readRuntime(), diagnostics.config), probeEndpoint);
+      provenDown = await everyEndpointProvenDownAsync(endpoints, probeEndpoint);
     } catch {
       // A probe that cannot run is not evidence of absence.
       provenDown = false;
     }
     if (!provenDown) {
-      return fail("liveness_unknown", "resolve: liveness is unknown (a probe timed out or a listener withheld /healthz); refusing to treat unknown as absent.");
+      return fail("liveness_unknown", `resolve: liveness is unknown on ${targets} (a probe timed out or a listener withheld /healthz); refusing to treat unknown as absent. Verify no proxy is listening or start it manually with \`ocx start\`.`);
     }
   }
   let ownership: ServiceOwnershipResolution;

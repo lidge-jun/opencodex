@@ -7,6 +7,9 @@ opencodex serves `POST /v1/messages` (plus `count_tokens`) alongside `/v1/respon
 Code can use every routed provider — OAuth logins, account pools, key failover and sidecars
 included — with zero extra auth work.
 
+When OpenRouter reports no endpoints for a configured or cached free model, Messages returns a
+retryable overload response. The model may become available again as endpoints change.
+
 On Devin routes (including SWE-2) reached through the Messages API, text and tool calls wait
 for the upstream turn to complete so its late reasoning signature can precede the answer. This prevents Claude Code's final
 result from becoming empty; reasoning and keepalive progress still flow during generation.
@@ -23,7 +26,7 @@ in the main adapter request path gets one budgeted standard-speed resend, and a
 new turn may incur that refused round trip again. Pro/Max subscription accounts need usage credits;
 Team/Enterprise accounts need organization enablement, and API keys need provisioned
 research-preview access. See
-[Anthropic Fast configuration](/reference/configuration/providers/#anthropic-fast-anthropic-speed)
+[Anthropic Fast configuration](/reference/configuration/providers/#anthropic-fast-anthropic-speed). Renamed API-key providers at `https://api.anthropic.com` (including the `/v1` base path) use the same switch and Fast model list as `anthropic-apikey`.
 for the exact model and recovery scope.
 
 ## Claude OAuth client-version errors
@@ -243,6 +246,17 @@ ignores Anthropic credentials that only a project dotenv introduced. A value you
 your shell still wins, in every auth mode. To use an API key deliberately, export it
 (`export ANTHROPIC_API_KEY=...`) rather than leaving it in a project file.
 
+The same holds for every other variable a project dotenv introduces, such as a `PORT` or a
+database URL kept for the project's own tooling. Claude Code launched directly never loads a
+project dotenv, so `ocx claude` keeps those values out of both the routed and the native
+session; OpenCodex can still read them for its own config interpolation. Export a variable in
+your shell when the agent session should see it. For per-project Claude Code settings, use the `env` block in the project's
+`.claude/settings.json`, which Claude Code applies itself.
+The filtering relies on the variable-name list the published `ocx` launcher hands to the
+Bun runtime. A direct `bun src/cli/index.ts` launch, or an environment too large to list (on
+Windows, close to the 32,767-character environment block limit), leaves project dotenv values
+in place, and `OCX_*` names are never filtered.
+
 ### Native fallback when Claude routing is off
 
 `ocx claude` used to exit with an error when Claude routing was disabled. It now launches the
@@ -399,6 +413,8 @@ record it and you have not changed it since; otherwise the current value, includ
 entries, is kept.
 
 Claude Desktop first-party routes its Code tab and subagents through OpenCodex. The standalone Claude Code CLI has a separate first-party switch. Both clients read the same `~/.claude/settings.json` proxy and CA settings: if only one switch is on, the other client still transits the local proxy, where TLS terminates, but its Messages requests relay to Anthropic unchanged. Other Anthropic paths relay unchanged and unrelated hosts remain blind tunnels. With the CLI switch on, the standalone `claude` also lists routed models in `/model`; see [Model picker in the CLI](#model-picker-in-the-cli).
+
+Remote Control WebSocket connections to the Anthropic API are relayed through the intercept. If Remote Control remains unavailable, check Claude Code's [Remote Control requirements](https://code.claude.com/docs/en/remote-control#requirements): settings such as `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` can disable its feature checks independently of OpenCodex routing.
 
 :::note[Windows system proxy (Clash, v2rayN, corporate proxies)]
 When picker intent is off at OpenCodex startup, its Windows relay stays unbound. Turning picker

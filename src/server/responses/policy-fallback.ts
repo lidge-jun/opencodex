@@ -182,6 +182,7 @@ function finishFailedPolicyAttempt(logCtx: RequestLogContext, status: number): L
   delete logCtx.affinityModel;
   delete logCtx.cacheAffinityApplicable;
   delete logCtx.terminalSource;
+  delete logCtx.daybreakProgramOutcome;
   return takeLocalFailureState(logCtx);
 }
 

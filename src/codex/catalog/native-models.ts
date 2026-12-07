@@ -138,10 +138,9 @@ export const ACCOUNT_GATED_NATIVE_OPENAI_MODELS: ReadonlySet<string> = new Set([
  * wire id for the separately billed API-key `daybreak-*-latest` surface, so the two never
  * collapse into each other.
  *
- * The ChatGPT/Codex surface is different: an account-gated request IS rewritten to its
- * canonical wire model before it leaves the process (`applyCodexAccountGatedWireNormalization`
- * in src/server/responses/core.ts), because the authenticated backend rejects the gated slug
- * on shards that do not carry it. The catalog keeps the product identity; only the wire moves.
+ * On Codex login, the catalog keeps the selected Daybreak identity. The outgoing concrete
+ * model and Blue program are resolved from the serving credential's authenticated roster in
+ * src/server/responses/codex-daybreak-wire.ts. This capability template does not select the wire model.
  */
 const NATIVE_OPENAI_CAPABILITY_SOURCES: Readonly<Record<string, string>> = Object.freeze({
   [NATIVE_DAYBREAK_BLUE_MODEL]: "gpt-5.6-sol",

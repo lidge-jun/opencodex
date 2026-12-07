@@ -808,8 +808,11 @@ These settings govern `/v1/messages`, `/v1/messages/count_tokens`, the `ocx clau
 | `claudeCode.compatibility?` | `"shadow" \| "enforce"` | unset | Optional compatibility admission for translated `/v1/messages` requests. `shadow` records unsupported features and continues; `enforce` returns an Anthropic-shaped 400 before inference. Native Anthropic passthrough remains unchanged. |
 | `claudeCode.authMode?` | `"proxy" \| "subscription"` | auto | How launch handles `ANTHROPIC_AUTH_TOKEN`. Auto detects auth each launch; an explicit value is never overridden. |
 | `claudeCode.authModeMigratedAt?` | `string` | unset | Internal one-time upgrade marker. Do not set manually. |
-| `claudeCode.classifierModel?` | `string` | unset | Explicit target for Claude Code Auto Mode classifier turns, as a qualified `provider/model` (for example `RelayA/claude-opus-5`). Auto Mode sends bare safety checks such as `claude-opus-5` with no provider, so without this they fall through to `defaultProvider` — which may not speak Anthropic at all. Nothing is inferred automatically: only a target you declare here is used. |
-| `claudeCode.classifierFallbacks?` | `string[]` | unset | Ordered classifier targets used when `classifierModel` is not set. Same qualified `provider/model` form; the first usable entry wins. An explicit `modelMap` entry for the classifier model still outranks both. |
+| `claudeCode.classifierModel?` | `string` | unset | Explicit target for Claude Code Auto Mode classifier turns (Stage 2 full verdicts, and Stage 1 when `classifierStage1` is unset), as a qualified `provider/model` (for example `RelayA/claude-opus-5`). Auto Mode sends bare safety checks with no provider, so without this they fall through to `defaultProvider` — which may not speak Anthropic at all. Nothing is inferred automatically: only a target you declare here is used. |
+| `claudeCode.classifierFallbacks?` | `string[]` | unset | Ordered classifier targets used when `classifierModel` is not set. Same qualified `provider/model` form; the first usable entry wins. |
+| `claudeCode.classifierStage1?` | `string` | unset | Optional Stage-1 fast-screen target for Auto Mode security checks (tool-free security-monitor requests with `stop_sequences: ["</block>"]` and `max_tokens < 8192`). Accepts a qualified `provider/model` or `"native"` to pass Stage 1 straight through to Anthropic even when `modelMap` or `classifierModel` reroutes other models. |
+| `claudeCode.classifierEffort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-2 / default classifier turns. `"none"` disables thinking; other levels set `output_config.effort`. Never inherited by Stage 1. |
+| `claudeCode.classifierStage1Effort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-1 fast-screen classifier turns only. |
 | `claudeCode.desktopModelVisibility?` | `{ mode: "include" \| "exclude"; routes: string[] }` | unset | Which `provider/model` routes the Claude Desktop gateway list carries. `include` lists only `routes` (new models stay hidden); `exclude` lists all but `routes` (new models appear). Unset lists every available model. If the selection leaves no available models, the writer falls back to every available model, including normally hidden routes; update the selection to narrow it again. Affects only Claude Desktop's static and hybrid lists; set it from **Connect → Claude Desktop**. |
 | `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max"` | inherit | Effort written to generated `~/.claude/agents/ocx-*.md`; separate from Codex guidance and proxy caps. Restart through `ocx claude` to regenerate. |
 
@@ -1154,8 +1157,9 @@ See [Combos](/guides/combos/) for target eligibility and [metered fallback conse
 ### Following the conversation's provider
 
 `followConversation` maps a provider id to a helper model. With it set, an intercepted helper call
-goes to the model mapped to the provider the last ordinary turn of the same Codex conversation was
-routed to, identified by the `thread-id` and `session-id` headers both requests carry. A turn sets
+uses the provider selected on the last ordinary turn of that caller's Codex conversation. Each
+authenticated caller has its own thread and session records. Trusted local calls can follow a
+local record. A request without an eligible caller scope uses the fixed helper model. A turn sets
 the provider once it is routed, so a turn that later fails or is cancelled still moves it. Each
 sub-agent thread keeps its own record, so a sub-agent turn on another provider does not change the
 provider its parent's helper calls follow. A

@@ -32,6 +32,12 @@ the stored main credential when an OpenCodex admission bearer is substituted). A
 Pool routing excludes unentitled accounts. If no roster can be confirmed, the gated row fails closed
 instead of spending a prompt on an upstream 400.
 
+If a request says OpenCodex could not confirm access, check the model list for the account
+selected for that request. A missing or inconclusive list leaves access unknown. An omission
+is evidence of denial only for an account whose confirmed list was obtained with a client
+version that can discover the model. Pool messages describe the accounts OpenCodex checked.
+A local HTTP 400 for these checks occurs before the generation request reaches OpenAI.
+
 `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-6-astra` are deliberately **not** gated that
 way: they are listed on every install, whatever the entitlement roster says. opencodex asks upstream
 under a client version new enough to return them, but it cannot make an answer appear — an
@@ -42,7 +48,7 @@ upstream refusal at request time rather than an absent row, and in a multi-accou
 is no longer steered to the account that owns the model first. `disabledModels` is the lever for
 hiding any of them.
 
-A separate, explicit `customModels` entry can expose the same wire id as
+A separate, explicit `customModels` entry can expose the same selection as
 `openai/gpt-daybreak-blue-latest` through the canonical Codex-login forward provider:
 
 ```json
@@ -58,9 +64,17 @@ A separate, explicit `customModels` entry can expose the same wire id as
 ```
 
 Only that exact provider, endpoint, and model id receive the pinned Sol capability snapshot:
-922,000 context, 829,800 automatic compaction, the native reasoning ladder, and native Codex tool
-metadata. The request still sends `gpt-daybreak-blue-latest`; opencodex does not rewrite it to Sol
-or grant account entitlement. The separately billed
+a 272,000-token window with automatic compaction at 244,800 by default. Setting the model window to 922,000 moves compaction to 829,800. The row also inherits native reasoning and Codex tool
+metadata. On Codex login, OpenCodex checks the selected account for `gpt-daybreak-blue-latest`
+and then selects a concrete model that the same account lists for `daybreak_blue`. By default OpenCodex selects the newest eligible model. Pin a model in the OpenAI (Codex login) provider settings to require that exact model. In the request log, `wireModel` is the model sent.
+`servedModel` is present when the upstream response identifies a serving model that OpenCodex
+can record. The picker label alone establishes neither the serving model nor Daybreak access.
+
+For the public Responses API, OpenAI documents `gpt-6-sol` with `access_programs.cyber` set to
+`daybreak_blue`. This requires an approved API organization and a key from a non-default
+project where an organization owner has enabled the approved level. [OpenAI's Daybreak API guide](https://developers.openai.com/api/docs/guides/daybreak)
+
+The separately billed
 `openai-apikey/daybreak-blue-latest` API row is a different route and its 1,050,000 / 922,000 limits
 are never copied into the Codex-login row.
 
@@ -104,7 +118,7 @@ Select the credential route represented by the picker id. Change Pool/Direct on 
 gpt-5.6-sol                         # bare Codex-login route via Pool or Direct
 <selector>/gpt-5.6-sol              # stored Codex account mapped by that selector
 openai-apikey/gpt-5.6-sol           # API key
-openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (922,000)
+openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (272,000 by default, up to 922,000)
 <selector>/gpt-daybreak-blue-latest # account-qualified native id, only when that account reports it
 openai-apikey/daybreak-blue-latest  # separate API-key route (1,050,000 / 922,000)
 ```
@@ -225,9 +239,9 @@ metadata instead of an older-template approximation.
 
 | Route | Picker ids and catalog metadata |
 | --- | --- |
-| Codex login (account-qualified rows disabled) | Bare native ids such as `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; Pool or Direct is selected through `codexAccountMode`. GPT-5.6 rows use a 922,000-token catalog window. `gpt-6.1-terra`: 500,000 default / 872,000 long context. |
+| Codex login (account-qualified rows disabled) | Bare native ids such as `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; Pool or Direct is selected through `codexAccountMode`. GPT-5.6 rows default to a 272,000-token window, extendable to 922,000. `gpt-6.1-terra`: 500,000 default / 872,000 long context. |
 | Codex login (account-qualified rows enabled with eligible selectors) | One `<selector>/<native-openai-model>` row per eligible selector and supported native model; each row uses only its mapped account, and bare native rows are hidden from the picker. Native metadata and context windows are preserved. |
-| Codex login (explicit Daybreak forward row) | `openai/gpt-daybreak-blue-latest` only when the exact `customModels` row is configured on the canonical `openai` provider. It keeps the Daybreak wire id and uses the pinned Sol capability snapshot (922,000 context; 829,800 automatic compaction). |
+| Codex login (explicit Daybreak forward row) | `openai/gpt-daybreak-blue-latest` only when the exact `customModels` row is configured on the canonical `openai` provider. It checks Daybreak access, sends the selected Blue-compatible model, and uses the pinned Sol capability snapshot (272,000 context and 244,800 automatic compaction by default, or 922,000 and 829,800 with the extended window). |
 | OpenAI (API key) | Namespaced models include `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, the `*-pro` virtual ids and the Daybreak aliases (1,050,000 context; 922,000 max input). `openai-apikey/gpt-6.1-terra` adds 1,050,000 context and 128,000 max output. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (922,000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |
@@ -236,8 +250,7 @@ metadata instead of an older-template approximation.
 
 The pinned GPT-5.6 entries preserve the exact upstream ladder. Sol and Terra expose `low` through
 `ultra`; Luna stops at `max`. Sol defaults to `low`, while Terra and Luna default to `medium`.
-The explicit Codex-forward Daybreak Blue row inherits Sol's ladder and default without changing its
-wire identity.
+The explicit Codex-forward Daybreak Blue row inherits Sol's reasoning levels and default unless overridden. Setting `reasoningEfforts: []` advertises no levels or default.
 `ultra` is a client-facing choice for maximum reasoning plus proactive delegation and reaches the
 backend as `max`. A picker entry only means the catalog is ready: the connected account or API key
 must still be entitled to use that model.
@@ -392,10 +405,10 @@ in its speed menu. Standard remains the default.
 
 Only an eligible `service-tier` wire with an explicit `ultrafast → ultrafast` mapping adds
 this choice to routed rows; ordinary Fast support or a GPT-like name is insufficient.
-That routed mapping does not apply to native/account rows or combo aliases. Removing the
-mapping or disabling that model's service-tier support removes the generated routed choice
+Removing the mapping or disabling that model's service-tier support removes the generated routed choice
 from both the catalog and cache on the next successful sync.
 The active declaration also controls the Ultra Fast choice when Codex loads its model list over HTTP.
+[Fast and Ultrafast for Combos](/guides/combos/#fast-and-ultrafast-in-codex)
 
 For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers from the
 same exact persisted row; generated routed tiers are not treated as operator-supplied.

@@ -186,14 +186,32 @@ export function configuredInputModalities(prov: OcxProviderConfig, id: string): 
   return Array.isArray(modalities) && modalities.length > 0 ? [...modalities] : undefined;
 }
 
+
 /** Exact display-only override for one provider-native model id. */
 export function configuredModelDisplayName(
   prov: OcxProviderConfig,
   id: string,
 ): string | undefined {
   if (!prov.modelDisplayNames || !Object.hasOwn(prov.modelDisplayNames, id)) return undefined;
-  const value = prov.modelDisplayNames[id];
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const raw = prov.modelDisplayNames[id];
+  const value = typeof raw === "string" ? raw.trim() : "";
+  return value && value.length <= 128 && !MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(value) ? value : undefined;
+}
+
+/** Operator display label for a routed model: customModels[].displayName, then modelDisplayNames. */
+export function configuredRoutedModelLabel(
+  config: Pick<OcxConfig, "providers" | "customModels">,
+  providerName: string,
+  modelId: string,
+  valid: (label: string) => boolean = Boolean,
+): string | undefined {
+  if (providerName === "native") return undefined;
+  const custom = config.customModels?.find(r => r.provider === providerName && r.modelId === modelId)?.displayName;
+  const provider = Object.hasOwn(config.providers, providerName) ? config.providers[providerName] : undefined;
+  for (const raw of [custom, provider && configuredModelDisplayName(provider, modelId)]) {
+    const label = typeof raw === "string" ? raw.trim() : "";
+    if (label && label.length <= 128 && !MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(label) && valid(label)) return label;
+  }
 }
 
 export function configuredMaxInputTokens(prov: OcxProviderConfig, id: string): number | undefined {
@@ -578,7 +596,6 @@ function plainRecord(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown>
     : undefined;
 }
-
 const MODEL_DISCOVERY_METADATA_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 export function positiveSafeInteger(...values: unknown[]): number | undefined {
@@ -719,8 +736,10 @@ export function modelInputModalities(
   // Append this fallback after all recognized signals so existing providers keep their
   // resolution, and retain Codex's closed enum rather than advertising output modalities.
   const nestedInput = normalizedStringList(plainRecord(item.modalities)?.input, 8, 24)
-    ?.filter(value => value === "text" || value === "image" || value === "audio");
-  return nestedInput && nestedInput.length > 0 ? nestedInput : undefined;
+    ?.map(value => value === "image/jpeg" || value === "image/png" || value === "image/gif" || value === "image/webp"
+      ? "image" : value)
+    .filter(value => value === "text" || value === "image" || value === "audio");
+  return nestedInput && nestedInput.length > 0 ? [...new Set(nestedInput)] : undefined;
 }
 
 /**
@@ -786,6 +805,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
   }
   const limits = plainRecord(metadata?.limits);
   const capabilityLimits = plainRecord(plainRecord(item.capabilities)?.limits);
+  // Go publishes its live limits under a singular limit object.
+  const goLimits = providerName === "opencode-go" ? plainRecord(item.limit) : undefined;
   const contextWindow =
     positiveSafeInteger(
       limits?.max_context_length,
@@ -824,6 +845,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
       // OpenGateway publishes a top-level context_window. Keep this last so catalogs
       // already resolving through any recognized field retain their existing window.
       item.context_window,
+      goLimits?.context,
     );
   const maxInputTokens = positiveSafeInteger(limits?.max_input_tokens, item.max_input_tokens);
   const maxOutputTokens = positiveSafeInteger(
@@ -831,6 +853,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     limits?.max_output_tokens,
     metadata?.max_output_tokens,
     item.max_output_tokens,
+    goLimits?.output,
   );
   // Some OpenAI-compatible catalogs expose the selectable ladder under
   // `reasoning_parameters.efforts` instead of the older `reasoning_efforts` key.

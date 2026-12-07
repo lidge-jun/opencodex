@@ -588,7 +588,7 @@ function providerCatalogFingerprint(name: string, prov: OcxProviderConfig): Reco
   };
 }
 
-/** Coalesce only gathers with the same model inventory and effective sidecar visibility policy. */
+/** Coalesce only gathers with the same model inventory and catalog policies. */
 export function gatherFlightKey(config: OcxConfig): string {
   const providers = Object.entries(config.providers)
     .filter(([, prov]) => prov.disabled !== true)
@@ -599,6 +599,10 @@ export function gatherFlightKey(config: OcxConfig): string {
     visionSidecarEnabled: config.visionSidecar?.enabled !== false,
     disabledModels: [...(config.disabledModels ?? [])].sort(),
     combos: config.combos ?? {},
+    ultraFastTier: config.ultraFastTier === true,
+    defaultModelAliases: config.defaultModelAliases === true,
+    codexAccountNamespaces: config.codexAccountNamespaces ?? {},
+    blockedModelRedirects: config.blockedModelRedirects ?? {},
     customModels: (config.customModels ?? []).map((cm) => ({
       p: cm.provider,
       m: cm.modelId,

@@ -8,6 +8,23 @@ response models and fixed local wording; failed rewritten-turn request rows use 
 or catalog model identities. Synthetic children carry the label through their existing
 options. Service diagnostics follow the [producer bounds](../ops/service-logging.md#combo-diagnostics).
 
+## Per-target speed
+
+With target `speedTiers` configured, every Combo attempt applies the selected target's own allowed
+speeds from `src/combos/`. An omitted or empty list within such a Combo means standard speed.
+The Responses normalizer and native Chat path remove an accelerated caller tier before
+serialization when the target forbids it or its final wire lacks confirmed support. A globally
+forced Fast tier replaces caller intent before the permission and capability checks. Native Messages also drops a
+disallowed accelerated caller tier. The xAI wire preview uses the same decision as
+normalization, and router-collapsed Combo selections keep the selected target's policy. A
+cross-provider redirect uses standard speed when the Combo has explicit permissions. A later
+attempt starts from the original caller selection and evaluates its own permissions. In
+`src/server/responses/compact.ts`, Combo `--fast` selectors carry canonical `priority` through
+the replay so each attempt serializes its own tier. Speed
+restrictions leave target selection and the metered-target consent checks in place. See the
+[catalog policy](../catalog.md#shared-catalog), `tests/codex-integration/native-ultrafast-picker.test.ts`,
+and `tests/responses/responses-compaction-override.test.ts`.
+
 ## Context-window refusals
 
 `isDefiniteContextOverflow` in `src/lib/context-overflow-verdict.ts` (re-exported by

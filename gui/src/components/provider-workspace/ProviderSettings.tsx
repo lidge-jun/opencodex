@@ -27,6 +27,8 @@ import type { CatalogPreset } from "../provider-catalog/provider-presets";
 import { authModeLabel } from "./ProviderRail";
 import { ProviderProtocolPanel } from "./ProviderProtocolPanel";
 import ProviderModelDiscovery from "./ProviderModelDiscovery";
+import OpenRouterRoutingPanel from "./OpenRouterRoutingPanel";
+import { isCanonicalOpenRouterTarget } from "../../../../src/providers/openrouter-routing-contract";
 import { ProviderKeyPacing, type KeyPacingDraft, type KeyPacingStatus } from "./ProviderKeyPacing";
 import type { WorkspaceItem, ProviderUpdateCallback } from "./types";
 import {
@@ -47,6 +49,7 @@ import {
   type ProviderSettingsDraft,
 } from "../../provider-workspace/target-drafts";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
+import { useDaybreakModelOptions } from "./use-daybreak-model-options";
 
 const ADAPTERS = ["openai-responses", "openai-chat", "anthropic", "google", "azure-openai", "cursor"] as const;
 const EMPTY_MODELS: string[] = [];
@@ -128,6 +131,7 @@ function ProviderSettingsForm({
   const [project, setProject] = useState(initial.draft.project);
   const [location, setLocation] = useState(initial.draft.location);
   const [defaultModel, setDefaultModel] = useState(initial.draft.defaultModel);
+  const [codexDaybreakModel, setCodexDaybreakModel] = useState(initial.draft.codexDaybreakModel);
   const [authMode, setAuthMode] = useState(initial.draft.authMode);
   const [apiKeyTransport, setApiKeyTransport] = useState(initial.draft.apiKeyTransport);
   const [note, setNote] = useState(initial.draft.note);
@@ -135,6 +139,8 @@ function ProviderSettingsForm({
   const [preserveReasoningReplay, setPreserveReasoningReplay] = useState(initial.draft.preserveReasoningReplay);
   const [liveModels, setLiveModels] = useState(initial.draft.liveModels);
   const [subscriptionRetries, setSubscriptionRetries] = useState(initial.draft.subscriptionRetries);
+  const [subscriptionRetryHoldMs, setSubscriptionRetryHoldMs] = useState(initial.draft.subscriptionRetryHoldMs);
+  const [extendedOverloadWait, setExtendedOverloadWait] = useState(initial.draft.extendedOverloadWait);
   const [cursorHttpVersion, setCursorHttpVersion] = useState<CursorHttpVersion>(initial.draft.cursorHttpVersion);
   const [baseline, setBaseline] = useState<ProviderSettingsDraft>(initial.baseline);
   const [saving, setSaving] = useState(false);
@@ -179,12 +185,13 @@ function ProviderSettingsForm({
   const [pacingStatus, setPacingStatus] = useState<PacingStatus | null>(null);
 
   const draft = useMemo<ProviderSettingsDraft>(() => ({
-    adapter, baseUrl, project, location, defaultModel, authMode, apiKeyTransport, note,
+    adapter, baseUrl, project, location, defaultModel, codexDaybreakModel, authMode, apiKeyTransport, note,
     allowPrivateNetwork, preserveReasoningReplay, liveModels, cursorHttpVersion, subscriptionRetries,
+    subscriptionRetryHoldMs, extendedOverloadWait,
     pacingEnabled, keyPacing, pacingRpm, pacingDelay, pacingConcurrency, pacingModels,
-  }), [adapter, allowPrivateNetwork, apiKeyTransport, authMode, baseUrl, cursorHttpVersion, defaultModel,
+  }), [adapter, allowPrivateNetwork, apiKeyTransport, authMode, baseUrl, codexDaybreakModel, cursorHttpVersion, defaultModel,
     keyPacing, liveModels, location, note, pacingConcurrency, pacingDelay, pacingEnabled, pacingModels, pacingRpm,
-    preserveReasoningReplay, project, subscriptionRetries]);
+    preserveReasoningReplay, project, subscriptionRetries, subscriptionRetryHoldMs, extendedOverloadWait]);
 
   const applyDraft = (next: ProviderSettingsDraft) => {
     setAdapter(next.adapter);
@@ -192,6 +199,7 @@ function ProviderSettingsForm({
     setProject(next.project);
     setLocation(next.location);
     setDefaultModel(next.defaultModel);
+    setCodexDaybreakModel(next.codexDaybreakModel);
     setAuthMode(next.authMode);
     setApiKeyTransport(next.apiKeyTransport);
     setNote(next.note);
@@ -199,6 +207,8 @@ function ProviderSettingsForm({
     setPreserveReasoningReplay(next.preserveReasoningReplay);
     setLiveModels(next.liveModels);
     setSubscriptionRetries(next.subscriptionRetries);
+    setSubscriptionRetryHoldMs(next.subscriptionRetryHoldMs);
+    setExtendedOverloadWait(next.extendedOverloadWait);
     setCursorHttpVersion(next.cursorHttpVersion);
     setPacingEnabled(next.pacingEnabled);
     setKeyPacing({ ...next.keyPacing, ...(next.keyPacing.keys ? { keys: { ...next.keyPacing.keys } } : {}) });
@@ -333,6 +343,9 @@ function ProviderSettingsForm({
   const supportsApiKeyTransport = adapter.trim() === "anthropic" && authMode === "key";
   const openAiState = item.name === "openai" ? openAiAccountProviderState(item) : "invalid";
   const isCanonicalOpenAi = openAiState === "ready" || openAiState === "disabled";
+  const showDaybreak = isCanonicalOpenAi && item.supportsCodexDaybreakModelSelection === true;
+  const { models: daybreakOptions, failed: daybreakLookupFailed, retry: retryDaybreakLookup } =
+    useDaybreakModelOptions(apiBase ?? "", accountMode, showDaybreak);
   // Lock plain baseUrl for presets while loading or when there is no picker.
   // On fetch error, keep it editable so allowBaseUrlOverride providers are not trapped.
   const plainBaseUrlLocked = isPreset && choicesStatus !== "error";
@@ -341,6 +354,13 @@ function ProviderSettingsForm({
     if (!onUpdateProvider) { setMsg({ ok: false, text: t("pws.updatesUnavailable") }); return false; }
     if (modeSaving) return false;
     if (conflict) { setMsg({ ok: false, text: t("pws.draftConflictResolveFirst") }); return false; }
+    if (isCanonicalOpenAi && codexDaybreakModel && codexDaybreakModel !== baseline.codexDaybreakModel
+        && !daybreakOptions?.includes(codexDaybreakModel)) {
+      const message = daybreakOptions ? t("pws.daybreakModelUnavailable", { model: codexDaybreakModel })
+        : t(daybreakLookupFailed ? "pws.daybreakModelLookupFailed" : "common.loading");
+      setMsg({ ok: false, text: message });
+      return false;
+    }
     const saveTarget = targetKey;
     const saveProvider = item.name;
     const saveAuthority = authorityRef.current;
@@ -580,10 +600,32 @@ function ProviderSettingsForm({
       {isCanonicalOpenAi && (
         <div className="pwi-settings-field">
           <span className="pwi-settings-label">{t("pws.subscriptionRetries")}</span>
-          <Select fullWidth label={t("pws.subscriptionRetries")} value={subscriptionRetries} onChange={setSubscriptionRetries}
+          <Select fullWidth label={t("pws.subscriptionRetries")} value={subscriptionRetries} onChange={value => {
+            setSubscriptionRetries(value);
+            if (Number(value) === 0) setExtendedOverloadWait(false);
+          }}
             options={[{ value: "", label: t("pws.subscriptionRetriesDefault") }, ...Array.from({ length: 10 }, (_, i) => ({
               value: String(i), label: String(i),
             }))]} />
+          <label className="pwi-settings-field">
+            <span className="pwi-settings-label">{t("pws.subscriptionRetryHold")}</span>
+            <input className="input" type="number" min="1000" max="120000" step="1000"
+              value={subscriptionRetryHoldMs} onChange={e => setSubscriptionRetryHoldMs(e.target.value)}
+              placeholder="10000" />
+          </label>
+          <span className="pwi-settings-hint">{t("pws.subscriptionRetriesHint")}</span>
+        </div>
+      )}
+      {isCanonicalOpenAi && Number(subscriptionRetries) > 0 && (
+        <div className="pwi-settings-field">
+          <span className="pwi-settings-label">{t("pws.overloadWait")}</span>
+          <Select fullWidth label={t("pws.overloadWait")} value={extendedOverloadWait ? "extended" : "standard"}
+            onChange={value => setExtendedOverloadWait(value === "extended")}
+            options={[
+              { value: "standard", label: t("pws.overloadWaitStandard") },
+              { value: "extended", label: t("pws.overloadWaitExtended") },
+            ]} />
+          <span className="pwi-settings-hint">{t("pws.overloadWaitHint")}</span>
         </div>
       )}
       {adapter.trim() === "cursor" && (
@@ -622,6 +664,29 @@ function ProviderSettingsForm({
           ]} />
         )}
       </label>
+      {showDaybreak && (
+        <div className="pwi-settings-field">
+          <span className="pwi-settings-label">{t("pws.daybreakModel")}</span>
+          <Select fullWidth label={t("pws.daybreakModel")} value={codexDaybreakModel} onChange={setCodexDaybreakModel}
+            options={[
+              { value: "", label: t("pws.daybreakModelAuto") },
+              ...(daybreakOptions ?? []).map(value => ({ value, label: value })),
+              ...(codexDaybreakModel && !daybreakOptions?.includes(codexDaybreakModel)
+                ? [{ value: codexDaybreakModel, label: daybreakOptions
+                  ? t("pws.daybreakModelUnavailable", { model: codexDaybreakModel }) : codexDaybreakModel, disabled: true }]
+                : []),
+            ]} />
+          {daybreakLookupFailed ? (
+            <div className="pwi-settings-hint">
+              <span role="status">{t("pws.daybreakModelLookupFailed")}</span>{" "}
+              <button type="button" className="btn btn-sm" onClick={retryDaybreakLookup}>{t("common.retry")}</button>
+            </div>
+          ) : (
+            <span className="pwi-settings-hint">{!daybreakOptions ? t("common.loading")
+              : t(daybreakOptions.length ? "pws.daybreakModelHint" : "pws.daybreakModelNoOptions")}</span>
+          )}
+        </div>
+      )}
       {isCanonicalOpenAi && (
         <label className="pwi-settings-field" ref={accountModeFieldRef} tabIndex={-1}>
           <span className="pwi-settings-label">{t("codexAuth.accountModeTitle")}</span>
@@ -688,6 +753,16 @@ function ProviderSettingsForm({
       </label>
       {apiBase !== undefined && liveModelDiscoverySupported && item.liveModels !== false && (
         <ProviderModelDiscovery key={JSON.stringify([targetKey, apiBase, item.name])} apiBase={apiBase} provider={item.name} />
+      )}
+      {apiBase !== undefined && isCanonicalOpenRouterTarget(item.baseUrl) && (
+        <OpenRouterRoutingPanel
+          key={JSON.stringify(["openrouter-routing", targetKey, apiBase, item.name])}
+          item={item}
+          availableModels={availableModels}
+          apiBase={apiBase}
+          targetKey={targetKey}
+          onUpdateProvider={onUpdateProvider}
+        />
       )}
       <section className="pwi-pacing-card" aria-labelledby="pwi-pacing-title">
         <div className="pwi-pacing-head">

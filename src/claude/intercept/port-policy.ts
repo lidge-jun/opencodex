@@ -11,8 +11,13 @@ import type { OcxConfig } from "../../types";
 
 export const CLAUDE_INTERCEPT_PORT_OFFSET = 100;
 
-export function claudeInterceptEnabled(config: Pick<OcxConfig, "claudeCode" | "runtimeRole">): boolean {
-  if (config.runtimeRole === "client") return false;
+/** True when this install is a linked Child (`ocx link`) that relays data-plane calls to a Home Hub. */
+export function isLinkedChildConfig(config: Pick<OcxConfig, "runtimeRole" | "client">): boolean {
+  return config.runtimeRole === "client" && config.client?.transport === "link";
+}
+
+export function claudeInterceptEnabled(config: Pick<OcxConfig, "claudeCode" | "runtimeRole" | "client">): boolean {
+  if (config.runtimeRole === "client" && !isLinkedChildConfig(config)) return false;
   if (config.claudeCode?.enabled === false) return false;
   return config.claudeCode?.intercept?.enabled !== false;
 }

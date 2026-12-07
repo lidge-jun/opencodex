@@ -136,6 +136,15 @@ The current dashboard opens on **Home**. Its sidebar groups pages into **Everyda
 The sidebar rows described under [Dashboard layout](#dashboard-layout) are the classic
 dashboard's.
 
+### Collapsible sidebar rail
+
+On viewports wider than `760px`, collapsing the sidebar (via the top strip toggle or `Cmd+B` on macOS / `Ctrl+B` on Windows and Linux in the desktop app) shrinks the navigation column from `232px` to a persistent `56px` left icon rail rather than hiding navigation:
+
+- **Top mark and toggle**: Windows, Linux, and browser sessions center the brand mark in the `56px` top strip and place the expand toggle at the bottom of the rail. macOS desktop keeps traffic lights and the collapse toggle in the top strip.
+- **Navigation and Search**: The rail centers the menu search button (`Cmd+K` / `Ctrl+K`, closed with `Escape`, the close button, or clicking outside) above centered **Everyday** route icons with tooltips and a left active indicator bar.
+- **Fine-tuning flyout**: Selecting the collapsed **Fine-tuning** button opens a portaled menu listing **Proxy details**, **Advisor**, and **All settings** with arrow-key navigation, `Tab` exit, and `Escape` dismissal.
+- **Footer popovers**: Condensed **Proxy** and **Preferences & links** (`...`) buttons open portaled popovers containing proxy status/controls (including stopping and reloading labels), the language picker, Classic dashboard toggle, theme switch, GitHub/version row, and update indicator. Narrow screens (`760px` and below) keep the slide-out mobile drawer.
+
 ## Dashboard layout
 
 The sidebar has eight rows, in order: **Dashboard**, **Connect**, **Codex**, **Providers**, **Models**, **Subagents**, **Usage & Logs**, and **Remote Link**. **Connect** opens the page headed **Connect**, with its tab strip ordered **Codex**, **Claude**, **Claude Desktop**, **Grok Build**, then the remaining integrations. Claude has no sub-tabs; it shows the Claude Code settings directly. Claude Desktop is a separate Connect tab at `#claude/desktop`. Connect has no section switcher. **Subagents** opens Subagents and groups Subagents and Advisor (`#advisor`) with a pill-shaped section switcher. **Usage & Logs** opens Usage and groups Usage, Logs & Debug, and Storage with a pill-shaped section switcher. The last row, **Remote Link**, groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available) with the same switcher. **Codex** is the renamed **Codex Set** row; the preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code. The former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`. Startup (`#startup`) stays outside the sidebar.
@@ -519,6 +528,9 @@ maintainers do not provide policy advice and cannot resolve provider enforcement
   measured usage. Active user `modelCosts` overlays take priority over bundled verified catalog and
   price fallbacks, and historical usage is re-estimated from the pricing active when the summary is
   read. The cost is an estimate for reconciliation, not a ChatGPT Plus/Pro subscription invoice.
+  A model with no bundled price is priced from the public models.dev or OpenRouter list when that
+  list has a matching price, and marked as an online-list estimate; otherwise its price stays
+  unknown. A manual price always wins.
   Historical bare `openai` rows that predate explicit attribution remain ambiguous rather than being
   assigned to the current main account.
 - **Target a specific Codex account from the model picker** is an explicit opt-in. When enabled,
@@ -622,6 +634,8 @@ them. Both switches apply immediately; **Save** never changes them. When interce
 
 **Claude Desktop** is its own Connect tab at `#claude/desktop`. It contains the Desktop mode picker, a per-model list of what Claude Desktop shows (see [Choose which models Claude Desktop lists](/guides/claude-code/#choose-which-models-claude-desktop-lists)), and model families under **Advanced**. One status row shows whether Claude Desktop runs the profile, with a separate chip for whether dashboard edits are saved, and **Save** and **Save & apply** beside it.
 
+On the Connect overview, select **Update needed** on an enabled Claude Desktop card to re-apply its settings. If the settings apply but OpenCodex cannot save the integration state, the card warns that the displayed status may be out of date.
+
 Claude/Anthropic accounts are managed only on **Providers > Anthropic > Accounts**: login and the browser option, the account roster with switch, pause, remove, and reauthentication, the paste-code field, account pool settings, and quota. Claude no longer has an Account sub-tab. Provider-level controls such as the default provider, removal, and the enabled switch stay on Providers.
 
 If an account change is still in progress, wait for it to finish before retrying logout. After an account removal, the dashboard rechecks the provider's login status; if it cannot verify the result, refresh the account list before retrying the removal.
@@ -674,3 +688,39 @@ model, they stay callable by exact id. Models are never disabled
 without that confirmation. Leaving the page or changing the provider connection withdraws
 pending disable consent and aborts its request. A new batch waits until disable consent or
 the visibility write has settled, so an older response cannot hide the newer batch's action.
+
+## Choose OpenRouter's inference providers
+
+OpenRouter serves most models through several inference providers that differ in price,
+quantization and prompt-cache rates. On a provider that points at `https://openrouter.ai/api/v1`,
+the **Settings** tab shows **OpenRouter provider routing**:
+
+1. Select **Add rule** and pick a model. A model from the list shows its providers at once; for an
+   id the list does not offer, press Enter. The table comes from OpenRouter's public endpoint list:
+   provider, endpoint tag, precision, input, cache-read and output prices in USD per million tokens,
+   context window and recent uptime. Select a price column header to sort by it; the lowest price in
+   each column is in bold. For agent sessions that resend a long cached prompt, the cache-read price
+   usually decides the bill.
+2. Select a row to add that provider. In the two ordered modes the first one is tried first; with
+   **Only these**, OpenRouter picks the order. Drag a provider by its handle to
+   change the order, or focus the handle and use the up and down arrow keys.
+3. Choose a **Routing mode**: try these first and then let OpenRouter use another provider, use only
+   these providers in this order, or use only these providers in an order OpenRouter picks.
+4. **More options** holds **Use as the default for models without their own rule**, which saves a
+   provider-wide preference instead of a per-model one, and a field for a provider slug the table does
+   not list (a plain slug such as `deepinfra` covers every DeepInfra endpoint, while a tag such as
+   `deepinfra/fp8` selects one).
+5. Select **Save rule**. The editor closes into the saved rule. **Edit** reopens a rule in place,
+   Escape closes the editor without saving, and removing a rule takes effect at once with **Undo**
+   available for a few seconds.
+
+Each rule saves on its own, without waiting for the other settings on the tab. OpenRouter only
+receives routing preferences on the Chat Completions wire, so when the provider's adapter is still
+`openai-responses` (rows created by older releases), the editor says so next to **Save rule** and the
+save also switches the adapter to `openai-chat`. Rules are stored as `openRouterRouting` and
+`modelOpenRouterRouting`; see
+[OpenRouter provider routing](/reference/configuration/providers/#openrouter-provider-routing).
+A rule that sets `order` and `only` together, or turns fallbacks off without an order, has no
+equivalent in the panel: it is listed read-only with **Edit in config.json** and can still be removed.
+**Add rule** never replaces a stored rule: a model, or the default, that already has one is edited
+or removed from its own row.

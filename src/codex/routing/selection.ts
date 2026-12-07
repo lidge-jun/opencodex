@@ -260,12 +260,19 @@ export function getEligiblePoolAccounts(
   // question and an account that cannot serve the model at all should not be the reason a tier
   // is selected. Both steps narrow an already-eligible list and neither can empty it.
   const pinned = pinnedCodexAccountId(config);
+  const ranks = selectionOptions?.daybreakAccountRanks;
+  const ranked = ranks && ids.length > 1 ? newestDaybreakAccounts(ids, ranks, pinned) : ids;
   return selectPriorityTier(
-    withoutModelDeniedAccounts(ids, selectionOptions?.deniedModelAccountIds, pinned),
+    withoutModelDeniedAccounts(ranked, selectionOptions?.deniedModelAccountIds, pinned),
     codexSelectionPriorityLookup(config),
     id => hasCodexQuotaHeadroom(config, id, selectionOptions, now),
     pinned,
   );
+}
+
+function newestDaybreakAccounts(ids: readonly string[], ranks: ReadonlyMap<string, number>, pinned?: string | null): readonly string[] {
+  const best = ids.reduce((rank, id) => Math.min(rank, ranks.get(id) ?? Infinity), Infinity);
+  return best === Infinity ? ids : ids.filter(id => id === pinned || ranks.get(id) === best);
 }
 
 function listEligibleCodexAccountIds(
@@ -805,6 +812,13 @@ export function preferModelEntitledAccount(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): string {
+  const ranks = selectionOptions?.daybreakAccountRanks;
+  if (ranks && pinnedCodexAccountId(config) !== active) {
+    const available = getEligiblePoolAccounts(config, undefined, now, quotaScope, selectionOptions, true);
+    const rank = ranks.get(active) ?? Infinity;
+    const newer = available.filter(id => (ranks.get(id) ?? Infinity) < rank);
+    if (newer.length) return pickLowestUsageAmong(config, newer, selectionOptions, now) ?? active;
+  }
   const denied = selectionOptions?.deniedModelAccountIds;
   if (denied === undefined || !denied.has(active)) return active;
   if (pinnedCodexAccountId(config) === active) return active;

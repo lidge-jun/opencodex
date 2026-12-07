@@ -25,6 +25,7 @@ import { isReplayRefusalResponse } from "../../lib/upstream-retry";
 import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
+  buildWsTurnForwardHeaders,
   selectForwardHeaders,
   sendJsonFrame,
   buildResponsesWsData,
@@ -316,6 +317,10 @@ export function createWebsocketHandler(
         }
 
         // Only a genuinely admitted turn may receive steering or continuations.
+        const isSubsequentTurn = ws.data.hasDispatchedTurn === true;
+        const previousModel = ws.data.lastModel;
+        ws.data.hasDispatchedTurn = true;
+        if (typeof frame.model === "string") ws.data.lastModel = frame.model;
         const advisorAdmissionPolicy = captureAdmissionPolicy(config, ws.data.admission);
         const finishActivity = ws.data.responsesActivity?.beginTurn(frame.input);
         const payload: Record<string, unknown> = { ...frame };
@@ -347,9 +352,10 @@ export function createWebsocketHandler(
             logged = true;
             addFinalRequestLog(requestId, start, logCtx, status, meta);
           };
-          const baseHeaders = ws.data.headers ?? new Headers();
-          const fwd = new Headers({ "content-type": "application/json" });
-          baseHeaders.forEach((value, key) => fwd.set(key, value));
+          const fwd = buildWsTurnForwardHeaders(ws.data.headers ?? new Headers(), frame, {
+            isSubsequentTurn,
+            previousModel,
+          });
           // A Remote Link socket hands the pipeline the create it parsed (#8600): serializing it into the request and
           // parsing it back would hold two more request-sized copies for the turn. Local sockets keep the request body.
           // turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input too, which the
@@ -388,6 +394,7 @@ export function createWebsocketHandler(
               // Keep an empty holder after revocation: a different forwarded bearer
               // must not become this connection's retained replay owner.
               ...(replayPrincipal ? { replayPrincipal } : {}),
+              ...(!replayPrincipal && ws.data.shadowFollowLocalScope ? { shadowFollowLocalScope: ws.data.shadowFollowLocalScope } : {}),
               ...(replayScope ? { replayScope } : {}),
               forceEmptyResponseId: true,
               inboundTransport: "websocket",

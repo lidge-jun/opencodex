@@ -29,6 +29,8 @@ With `codexPool.requestOwnedAffinity: true` the request may own a process-local 
 Fixed account selectors and Reserve get no key in final auth or in either preview. Request-owned traffic
 never records lineage; key derivation may read only the caller's own lineage scope, which that traffic
 never writes, so session-less multi-generation subagent chains key per thread.
+When model access is checked on the caller's bearer, an unverified grant is reported for that
+credential alone. The diagnostic does not consult file-main or stored Pool credentials.
 
 The manual-pin exception for a request-owned bearer (`requestOwnedMainPinState`, #3166, #4850) lives in
 `src/codex/request-owned-main-pin.ts`, read-free by construction and shared by final auth and both previews.

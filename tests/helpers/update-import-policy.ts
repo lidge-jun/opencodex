@@ -15,6 +15,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { createUpdatePlanToken } from "../src/update/orchestrated-token.mjs";',
     // The orchestration driver starts an independently admitted update child.
     'import { applyNodeOrchestratedUpdate } from "../src/update/orchestrated-node-driver.mjs";',
+    'import { orchestratedUpdateStderrLine } from "../src/update/orchestrated-stderr.mjs";',
     // Package supervisor spawn is guarded by package authorization.
     'import { runPosixInstallerSync } from "../src/update/posix-install-supervisor.mjs";',
     "import { guardedRun, guardedSpawn, guardedSpawnSync, guardedExit, probeProcessAlive, relayOwnSignal } from \"../src/update/mutation-guard.mjs\";",
@@ -24,7 +25,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { forwardLauncherSignals } from \"../src/lib/launcher-signal-forwarding.mjs\";",
     "import { desktopCliRecordPath } from \"../src/lib/desktop-cli-record.mjs\";",
     "import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from \"../src/update/stop-contract.mjs\";",
-    "import { probeProxyLiveness } from \"../src/update/proxy-liveness-probe.mjs\";",
+    "import { probeProxyEndpoint, probeProxyLiveness } from \"../src/update/proxy-liveness-probe.mjs\";",
     "import { decidePostStopUpdate } from \"../src/update/stop-decision.mjs\";",
     "import { createUpdateServiceHomePolicy, isUpdateHomeProbe, parseUpdateWorkerHome, UPDATE_HOME_LAUNCHER_PROTOCOL, UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from \"../src/update/service-home-policy.mjs\";",
     "import { probeUpdateServiceHome, supportsUpdateHomeProbe, updateHomeProbeEnvironment } from \"../src/update/service-home-probe.mjs\";",
@@ -41,6 +42,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { scopeTranspilerCacheToRuntime } from \"../src/lib/bun-transpiler-cache-scope.mjs\";",
     "import { findDesktopCli, findPathBun } from \"../src/lib/bun-path-runtime.mjs\";",
     "import { npmInvocation } from \"../src/update/npm-invocation.mjs\";",
+    "import { appendOwnPackageManagerPath, ownPackageManagerDirs } from \"../src/update/own-tool-path.mjs\";",
     // Both installer entry points authorize the package spawn.
     'import { runNpmInstall, runWindowsInstallerSync } from "../src/update/npm-install.mjs";',
     "import { pnpmInvocationForPath, resolvePnpmCommands } from \"../src/update/pnpm-invocation.mjs\";",
@@ -53,7 +55,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from \"../src/update/tray-update-plan.mjs\";",
     "import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
     "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from \"../src/update/update-failure-guidance.mjs\";",
-    "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
+    "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, launchContextCarriesEnvNames, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"../src/update/supervised-recovery.mjs\";"
   ],
   "src/update/async-check.ts": [
@@ -172,6 +174,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { guardedStopWindowsChecked } from \"./guarded-runtime-ops\";"
   ],
   "src/update/job.ts": [
+    "import { debPackageOwning, debUpdateHint } from \"./deb-ownership\";",
     "import { guardedRun, guardedSpawnSync, materializeMutationData } from \"./mutation-guard.mjs\";",
     "import { probeSpawn, probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { existsSync, mkdirSync, readFileSync } from \"node:fs\";",
@@ -263,6 +266,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { dirname } from "node:path";',
     // Signal-zero liveness of an earlier recorded supervisor.
     'import { probeProcessAlive } from "./mutation-guard.mjs";',
+    // Read-only: the installer supervisor's creation identity, and judging an earlier one by it.
+    'import { observeRecordedHolder, startIdentityOf } from "../lib/process-holder.mjs";',
     // Refuses the real home under test.
     'import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";',
   ],
@@ -282,6 +287,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { fileURLToPath } from "node:url";',
     // Read-only construction of the supervisor entry path.
     'import { dirname, join } from "node:path";',
+    // Read-only: the installer's creation identity, recorded beside its PID in the marker.
+    'import { startIdentityOf } from "../lib/process-holder.mjs";',
   ],
   // Admission mutex and home checks precede update mutation.
   "src/update/sync-update-mutex.mjs": [
@@ -295,6 +302,12 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { serviceStateFilesFor } from "../service/install-state-contract.mjs";',
     // Pre-mutation test-home assertion and read-only test detection.
     'import { assertNotRealHomeUnderTest, isTestHomeGuardArmed } from "./test-home-guard.mjs";',
+    // Read-only: judges a recorded worker or installer by its creation identity before any signal-zero answer.
+    'import { observeRecordedHolder } from "../lib/process-holder.mjs";',
+  ],
+  // Read-only Debian package ownership: a fixed /usr/bin/dpkg-query, no shell; it names a command and installs nothing.
+  "src/update/deb-ownership.ts": [
+    'import { spawnSync } from "node:child_process";',
   ],
   // Pre-mutation admission mutex and read-only inspection re-export.
   "src/update/sync-update-mutex.ts": ['export * from "./sync-update-mutex.mjs";'],
@@ -332,7 +345,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { currentVersion, defaultUpdateTag, detectInstall, detectInstallOwnership, miseUpdateCommand, type Channel, type Installer } from \"./index\";",
     "import { isSourceBuildVersion, readVersionCache, REFRESH_INTERVAL_MS, writeFreshVersionCache } from \"./notify\";",
     "import { latestVersionAsync } from \"./async-check\";",
-    "import { managedReleaseDirectory } from \"./managed-release\";"
+    "import { managedReleaseDirectory } from \"./managed-release\";",
+    "import { debPackageOwning } from \"./deb-ownership\";"
   ],
   "src/update/registry-integrity.mjs": [],
   "src/update/restart-ownership.ts": [
@@ -370,6 +384,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/supervised-recovery.mjs": [
     "import { guardedRun, guardedSpawnSync, UpdateMutationRefusedError } from \"./mutation-guard.mjs\";"
   ],
+  "src/update/own-tool-path.mjs": [
+    "import { lstatSync, readlinkSync } from \"node:fs\";",
+    "import { delimiter, dirname, isAbsolute, join, resolve, sep } from \"node:path\";"
+  ],
   "src/update/teardown-handover.ts": [
     "import { clearPendingTeardown, isPendingTeardownAbandoned, listPendingTeardowns, pendingTeardownPathFor, pendingTeardownsAreExactly, readPendingTeardown, } from \"../config/pending-teardown\";",
     "import { isLikelyOcxProcess } from \"../config/process-state\";",
@@ -383,6 +401,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from \"node:path\";",
     "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";"
   ],
+  "src/update/orchestrated-stderr.mjs": [],
   "src/update/tray-update-plan.mjs": [],
   "src/update/update-failure-guidance.mjs": [
     "import { pnpmGlobalCommandArgs } from \"./pnpm-global-install.mjs\";"
@@ -409,6 +428,8 @@ const baseDeferredImports: readonly string[] = [
   "src/update/index.ts:runUpdateWithSession:{ serviceReinstallArgs } = await import(\"../service\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedReclaimListenPort: reclaimListenPort } = await import(\"./guarded-port-reclaim\")",
   "src/update/index.ts:runUpdateWithSession:{ isServiceViable } = await import(\"../service\")",
+  // Read-only: names the Debian package update command for a standalone install that dpkg owns.
+  "src/update/index.ts:runUpdateWithSession:deb = await import(\"./deb-ownership\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedStartWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/job-update-tray.ts:defaultWorkerTrayHandoff:{ getWindowsTrayStatus, guardedStartWindowsTray, guardedStopWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/job.ts:restartAfterUpdate:{ serviceReinstallArgs } = await import(\"../service\")"

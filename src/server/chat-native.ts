@@ -81,7 +81,8 @@ import { providerAffinityGenerationIsCurrent, providerApiKeySelectionIsCurrent, 
 import { isXaiGrokOAuth, isXaiLegacyPrivacyError, xaiPrivacyModeRefusal } from "../providers/xai-privacy-mode";
 import type { OcxProviderTransport } from "../providers/xai-transport";
 import type { RouteResult } from "../router";
-import type { OcxConfig, OcxProviderConfig } from "../types";
+import type { OcxComboSpeedTier, OcxConfig, OcxProviderConfig } from "../types";
+import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../combos/speed";
 import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
@@ -213,6 +214,7 @@ export type NativeChatFinishLog = (
 ) => void;
 
 export interface NativeChatExecution extends HandleNativeChatOptions {
+  comboSpeedTiers?: readonly OcxComboSpeedTier[];
   finishLog: NativeChatFinishLog;
   /**
    * A combo child's per-target budget (PF-07). With it the attempt opens no spend tracker of its
@@ -291,6 +293,7 @@ export function createNativeChatComboSource(input: {
       finishLog: child.finishLog,
       sendBudget: child.sendBudget,
       comboDispatchPermit: child.comboDispatchPermit,
+      comboSpeedTiers: child.comboSpeedTiers,
       workflowRefusalContext: input.workflowRefusalContext,
       onFirstOutput: child.onFirstOutput,
       ...(child.turnAdmissionLease ? { turnAdmissionLease: child.turnAdmissionLease } : {}),
@@ -406,13 +409,19 @@ export async function runNativeChatAttempt(
   };
   const buildActiveRequest = () => {
     bindNativeChatReplayScope(replayScope, activeProvider, route.providerName, route.modelId);
+    const fastPolicy = fastPolicyForModel(activeProvider, route.modelId, route.providerName, "chat");
+    const allowed = execution.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
+    const callerTier = typeof execution.chatBody.service_tier === "string" ? execution.chatBody.service_tier : undefined;
+    const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy);
+    const chatBody = blocked ? { ...execution.chatBody } : execution.chatBody;
+    if (blocked) delete chatBody.service_tier;
     const request = buildOpenAIChatPassthroughRequest(
       activeProvider,
-      execution.chatBody,
+      chatBody,
       route.modelId,
       requestedStream,
-      fastPolicyForModel(activeProvider, route.modelId, route.providerName, "chat"),
-      config.fastMode,
+      fastPolicy,
+      blocked ? false : config.fastMode,
       route.providerName,
       replayScope,
       undefined,

@@ -1261,7 +1261,7 @@ describe("management API logical v1/v2 switching", () => {
       if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome;
       if (oldOcxHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldOcxHome;
     }
-  });
+  }, process.platform === "win32" ? 20_000 : undefined);
 
   test("contradictory mode and flag are rejected before config writes", async () => {
     const path = fixtureConfig("[agents]\nmax_threads = 100\n");

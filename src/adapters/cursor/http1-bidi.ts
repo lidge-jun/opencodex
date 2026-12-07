@@ -5,6 +5,7 @@ import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { withUpstreamHttpVersionValue } from "../../lib/upstream-http-version";
 import { isPreConnectReachabilityError } from "../../lib/upstream-reachability";
 import { BidiRequestIdSchema } from "./gen/agent_pb";
+import { parseCursorUnaryConnectError } from "./error-details";
 import { consumeConnectFrames, encodeConnectFrame } from "./framing";
 import { fetchWithPhysicalSendReceipt } from "../../lib/executor-physical-send-receipt";
 
@@ -12,10 +13,12 @@ const CURSOR_RUN_SSE_PATH = "/agent.v1.AgentService/RunSSE";
 const CURSOR_BIDI_APPEND_PATH = "/aiserver.v1.BidiService/BidiAppend";
 const CURSOR_HTTP1_APPEND_TIMEOUT_MS = 30_000;
 const CURSOR_HTTP1_APPEND_RESPONSE_MAX_BYTES = 64 * 1024;
+const CURSOR_HTTP1_ERROR_BODY_MAX_BYTES = 16 * 1024;
 const HEX = "0123456789abcdef";
 
 export interface CursorHttp1BidiCallbacks {
   onCommitted(): void;
+  onResponseHeaders?(headers: Headers): void;
   onData(chunk: Uint8Array): void;
   onEnd(): void;
   onError(error: Error): void;
@@ -109,6 +112,26 @@ export function encodeCursorBidiAppendRequest(
 
 function cursorHttp1Error(operation: "RunSSE" | "BidiAppend", status: number): Error {
   return new Error(`Cursor HTTP/1.1 ${operation} failed with HTTP ${status || "unknown"}`);
+}
+
+async function cursorHttp1ResponseError(
+  operation: "RunSSE" | "BidiAppend",
+  response: Response,
+  signal?: AbortSignal,
+): Promise<Error> {
+  try {
+    const body = await readBoundedResponseBytes(response, {
+      maxBytes: CURSOR_HTTP1_ERROR_BODY_MAX_BYTES,
+      signal,
+    });
+    if (!body.oversized) {
+      const connectErr = parseCursorUnaryConnectError(body.bytes);
+      if (connectErr) return connectErr;
+    }
+  } catch {
+    void response.body?.cancel().catch(() => undefined);
+  }
+  return cursorHttp1Error(operation, response.status);
 }
 
 function asError(error: unknown): Error {
@@ -264,10 +287,10 @@ export class CursorHttp1BidiConnection {
       ? fetchWithPhysicalSendReceipt(this.fetchImpl, url, init, this.options.onRunDispatch)
       : this.fetchImpl(url, init));
     if (response.status !== 200) {
-      void response.body?.cancel().catch(() => undefined);
-      throw cursorHttp1Error("RunSSE", response.status);
+      throw await cursorHttp1ResponseError("RunSSE", response, this.abortController.signal);
     }
     if (!response.body) throw new Error("Cursor HTTP/1.1 RunSSE returned no response body");
+    this.options.callbacks.onResponseHeaders?.(response.headers);
     // Cursor has accepted the request id once RunSSE returns successful headers. Do not race the
     // first BidiAppend ahead of that registration.
     this.resolveRunSseReady();
@@ -329,8 +352,7 @@ export class CursorHttp1BidiConnection {
       }
       this.markCommitted();
       if (response.status !== 200) {
-        void response.body?.cancel().catch(() => undefined);
-        throw cursorHttp1Error("BidiAppend", response.status);
+        throw await cursorHttp1ResponseError("BidiAppend", response, signal);
       }
       const result = await readBoundedResponseBytes(response, {
         maxBytes: CURSOR_HTTP1_APPEND_RESPONSE_MAX_BYTES,

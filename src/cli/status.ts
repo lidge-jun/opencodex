@@ -147,6 +147,11 @@ export type CliStatusJson = {
     pid: number | null;
     /** Persisted owner records outlived their process: the last proxy did not exit cleanly. */
     staleProcessState: boolean;
+    /**
+     * While no proxy answers: the ownership refusal `ocx start` would meet now, with the start error's
+     * text and recovery step (src/cli/startup-refusal-status.ts); null otherwise. Additive.
+     */
+    startupRefusal: { reason: string | null; message: string } | null;
     health: {
       ok: boolean;
       url: string;
@@ -1082,7 +1087,11 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       runtimeVersion: clampActive ? (lastClamp?.runtimeVersion ?? null) : null,
     },
   };
-  const proxyLabel = live
+  const proxyUp = Boolean(live) || Boolean(pid && health.ok);
+  // The standalone start fence's refusal; a connected client starts through its own fence (client-start-fence.ts).
+  const startupRefusal = proxyUp || config.runtimeRole === "client" ? null : await (await import("./startup-refusal-status"))
+    .observeStandingStartupRefusal(() => ({ port: config.port, hostname: config.hostname }));
+  const proxyLabel = startupRefusal ? `not running; startup is refused. ${startupRefusal.message}` : live
     ? `running (PID ${live.pid ?? pid ?? "unknown"})`
     : pid && health.ok
       ? `running (PID ${pid})`
@@ -1103,9 +1112,10 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       schemaVersion: 1,
       runtimeRole: config.runtimeRole ?? "standalone",
       proxy: {
-        running: Boolean(live) || Boolean(pid && health.ok),
+        running: proxyUp,
         pid: live?.pid ?? pid,
         staleProcessState,
+        startupRefusal,
         health: {
           ok: health.ok,
           url: health.url,

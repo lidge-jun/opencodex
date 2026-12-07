@@ -13,6 +13,7 @@ import { handleResponses } from "../../src/server/responses";
 import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
+import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
 const MODEL = "gpt-5.5";
@@ -63,7 +64,8 @@ afterEach(async () => {
   resetMainCodexAccountIdentityTrackingForTests();
   resetCodexModelEntitlementCacheForTests();
   await drainAndRemoveFixtureRoots({
-    roots: [{ path: home }],
+    // A request starts the pool quota prime without awaiting it; let it finish before the home is removed.
+    roots: [{ path: home, remove: removeTreeAfterBackgroundWork }],
     restoreEnvironment: () => {
       if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previousHome;
