@@ -1078,10 +1078,11 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       await normalizeAnthropicImages(messages, {
         tierBias: incoming?.imageTierBias ?? 0,
         abortSignal: incoming?.abortSignal,
+        stableHistory: provider.anthropicStableImageHistory === true,
       });
       // Anthropic rejects many-image requests (>20 images) carrying any image over
       // 2000px per side; see anthropic-image-guard.ts for the full limit policy.
-      enforceAnthropicImageLimits(messages);
+      enforceAnthropicImageLimits(messages, { stableHistory: provider.anthropicStableImageHistory === true });
       const converted = toolsToAnthropicFormat(parsed, toolNames);
       // A third-party Anthropic-compatible endpoint may not implement Anthropic's server tools.
       const tools = withAnthropicServerTools(converted, parsed, serverToolPlan.declared);

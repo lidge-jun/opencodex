@@ -160,6 +160,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   escapeBuiltinToolNames: "none",
   anthropicEofTolerance: "none",
   anthropicImageContextRecovery: "none",
+  anthropicStableImageHistory: "none",
   forwardAdvisorTool: "none",
   perMessageEffort: "none",
   noVisionModels: "list",

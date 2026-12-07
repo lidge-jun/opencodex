@@ -489,6 +489,11 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
   A summary that attempts a tool call fails without publishing a function call or replacing
   history. A successful summary returns exactly one compaction item. With image-context recovery off, requests
   continue to use the existing image normalization and single tighter-image retry after HTTP 413.
+- `anthropicStableImageHistory: true` keeps earlier image history byte-identical while a
+  conversation grows past Anthropic's image limits, so the prompt cache is not rewritten on every
+  turn. Past 100 images, the oldest are replaced with text in blocks of 20; past the image byte
+  budget, older images are shrunk until the total is at 80% of the budget. Off by default; without it
+  each new image past a limit changes one older image.
 - `anthropicImageContextRecovery: true` enables one recovery after an upstream image-context HTTP 413.
   The proxy summarizes an older complete part of the conversation with tools and reasoning disabled,
   then makes one smaller resend that retains the newest image and the current turn. The billable
