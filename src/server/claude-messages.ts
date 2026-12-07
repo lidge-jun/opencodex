@@ -739,7 +739,7 @@ async function handleClaudeMessagesWithBudget(
       }
       if (fastRow) anthropicBody.model = fastRow.baseId;
     }
-    // Claude Code 2.1.334–2.1.337 Auto Mode 2-stage local classifier routing (WP4).
+    // Claude Code Auto Mode 2-stage local classifier routing.
     // Detected strictly by the tool-free security-monitor system prompt (never user messages).
     let classifierNativePassthrough = false;
     let classifierEffortOverride: NonNullable<OcxConfig["claudeCode"]>["classifierEffort"] | null = null;

@@ -93,7 +93,7 @@ test("listener routeRequest rescues explicit routed aliases while preserving des
   });
 
   try {
-    const desktopUa = "claude-cli/2.1.337 (external, claude-desktop)";
+    const desktopUa = "claude-cli/2.1.0 (external, claude-desktop)";
 
     // Desktop host (routeRemoteDesktopAsCli = false): native Claude model stays isolated on relay-native.
     const nativeBody = JSON.stringify({ model: "claude-sonnet-4-6", messages: [{ role: "user", content: "hi" }] });
@@ -191,7 +191,7 @@ test("startClaudeIntercept routes SSH desktop-entrypoint requests on headless Li
       const body = JSON.stringify({ model: "ocx-claude-openai--gpt-5.4" });
       const res = await fetch(`https://127.0.0.1:${headless!.listener.port}/v1/messages`, {
         method: "POST",
-        headers: { "user-agent": "claude-cli/2.1.337 (external, claude-desktop)", "content-type": "application/json" },
+        headers: { "user-agent": "claude-cli/2.1.0 (external, claude-desktop)", "content-type": "application/json" },
         body,
         tls: { rejectUnauthorized: false },
       });
@@ -228,13 +228,13 @@ test("startClaudeIntercept routes SSH desktop-entrypoint requests on headless Li
       const aliasBody = JSON.stringify({ model: "ocx-claude-openai--gpt-5.4" });
       const r1 = await fetch(`https://127.0.0.1:${mac!.listener.port}/v1/messages`, {
         method: "POST",
-        headers: { "user-agent": "claude-cli/2.1.337 (external, claude-desktop)", "content-type": "application/json" },
+        headers: { "user-agent": "claude-cli/2.1.0 (external, claude-desktop)", "content-type": "application/json" },
         body: nativeBody,
         tls: { rejectUnauthorized: false },
       });
       const r2 = await fetch(`https://127.0.0.1:${mac!.listener.port}/v1/messages`, {
         method: "POST",
-        headers: { "user-agent": "claude-cli/2.1.337 (external, claude-desktop)", "content-type": "application/json" },
+        headers: { "user-agent": "claude-cli/2.1.0 (external, claude-desktop)", "content-type": "application/json" },
         body: aliasBody,
         tls: { rejectUnauthorized: false },
       });

@@ -31,7 +31,7 @@ export function isPickerBootstrapRequest(method: string, pathname: string): bool
 }
 
 /**
- * Desktop 7.37095.0 polls `GET /api/organizations/<org>/model_selector/<surface>` on focus / 10m
+ * Recent Claude Desktop polls `GET /api/organizations/<org>/model_selector/<surface>` on focus / 10m
  * refresh to diff its cached `model_selector_config` (which carries the same top-level
  * `{ model_selector_config, model_selector_state }` JSON shape as `/bootstrap`). Only local Code
  * surfaces are matched; `ccr` and `cowork` relay untouched.
@@ -61,13 +61,13 @@ export type PickerInjectionOutcome =
   | { kind: "unchanged"; reason: string };
 
 /**
- * Surfaces whose picker local Desktop Code tabs can show. Desktop 7.37095.0 reads "ccd" (falling
+ * Surfaces whose picker local Desktop Code tabs can show. Recent Claude Desktop reads "ccd" (falling
  * back to "code") for Code sessions, "code_projects_coordinator" for Code Projects coordinator
  * chats, and "code_projects_threads" for Code Projects threads. "ccr" (remote sessions) is left
  * alone because remote sessions never reach this machine's proxy. "cowork" stays excluded by
  * default because VM-backed Cowork sessions bypass the host loopback proxy (`hostLoopMode` is not
- * guaranteed). Note: Desktop's `bootstrap_push_revision` / `bootstrapStateStore` channel is
- * Electron's `Custom3pSetup` IPC bridge for 3P gateway mode, not a `claude.ai` SSE push frame.
+ * guaranteed). Desktop's 3P gateway-mode state
+ * updates travel over local IPC, not a `claude.ai` SSE push frame.
  */
 export const PICKER_SURFACE_IDS = ["ccd", "code", "code_projects_coordinator", "code_projects_threads"] as const;
 /** Surface names the log may print; anything else from the body is counted, never echoed. */

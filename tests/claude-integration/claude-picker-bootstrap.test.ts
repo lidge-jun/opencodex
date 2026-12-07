@@ -212,7 +212,7 @@ test("UTF-8 and JSON escapes count toward retained field limits", () => {
   }
 });
 
-test("Desktop 7.37095.0 code_projects_coordinator and code_projects_threads surfaces receive routes while ccr and cowork stay untouched", () => {
+test("Recent Claude Desktop code_projects_coordinator and code_projects_threads surfaces receive routes while ccr and cowork stay untouched", () => {
   expect([...PICKER_SURFACE_IDS]).toEqual(["ccd", "code", "code_projects_coordinator", "code_projects_threads"]);
   const native = { id: "claude-native", name: "Native", section: "main" };
   const body = {

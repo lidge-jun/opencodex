@@ -81,7 +81,7 @@ function extractClassifierSystemText(body: unknown): string | null {
 /**
  * Identify Claude Code Auto Mode's security-monitor system prompt strictly from `body.system`.
  *
- * Derived from first-party Claude Code 2.1.334–2.1.337 Auto Mode local classifier requests:
+ * Matches Claude Code Auto Mode 2-stage classifier requests:
  * the security monitor system prompt opens with "You are a security monitor for autonomous AI
  * coding agents." and defines `<block>yes</block>` / `<block>no</block>` output tags. User
  * messages are never inspected, so user-supplied text cannot trigger classifier routing.

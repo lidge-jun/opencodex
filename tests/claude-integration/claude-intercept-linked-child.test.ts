@@ -148,7 +148,7 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "user-agent": "claude-cli/2.1.337 (external, claude-desktop)",
+        "user-agent": "claude-cli/2.1.0 (external, claude-desktop)",
         "authorization": "Bearer claude-sub-secret",
         "x-api-key": "sk-ant-caller-secret",
       },
@@ -164,7 +164,7 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "user-agent": "claude-cli/2.1.337 (external, cli)",
+        "user-agent": "claude-cli/2.1.0 (external, cli)",
         "authorization": "Bearer claude-sub-secret",
       },
       body: JSON.stringify({ model: "claude-sonnet-4-6", messages: [{ role: "user", content: "hi" }] }),
@@ -179,7 +179,7 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "user-agent": "claude-cli/2.1.337 (external, cli)",
+        "user-agent": "claude-cli/2.1.0 (external, cli)",
         "authorization": "Bearer claude-sub-secret",
       },
       body: JSON.stringify({ model: "claude-opus-4-6", messages: [{ role: "user", content: "hi" }] }),
