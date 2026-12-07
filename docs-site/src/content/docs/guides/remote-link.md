@@ -204,7 +204,12 @@ To turn this off, set `"linkRequestCompression": false` in the Home's `config.js
 
 ## Troubleshooting
 
-If **Add Child** or `ocx link add` fails after a full OpenCodex Child may have connected, run `ocx link operations --json` on the Home. The recovery record includes the alias, failure code, and the attempt's `reserved.linkId`, even after the Home removes the failed link. Compare that ID with `ocx connect status --json` on the Child. If they match, run `ocx disconnect --expect-link <link-id>` there, then `ocx restart` if it disconnected. A different ID belongs to another enrollment. If Home cleanup also failed, check `ocx link status --json` on the Home. Remove the failed link only if its ID matches this receipt. Under **API keys**, revoke the key named by `reserved.apiKeyId` if it remains. Once you verify both machines are clear, mark this attempt resolved on the Home with `ocx link operations resolve --operation-id <operation-id> --yes`. If the Home could not save the record, use the link ID in the original failure response.
+If **Add Child** or `ocx link add` fails after a full OpenCodex Child may have connected, use these steps on the two machines.
+
+1. On the Home, run `ocx link operations --json` and find the attempt by its alias and error. Use its `reserved.linkId` for the following checks. If the Home could not save a record, use the link ID from the original failure response instead.
+2. On the Child, run `ocx connect status --json`. If its current link ID matches the failed attempt, run `ocx disconnect --expect-link <link-id>`, then `ocx restart` if it disconnected. Leave a different link in place.
+3. If Home cleanup also failed, run `ocx link status --json` on the Home and remove the failed link if its ID matches. To check a remaining key by ID, use the Home's authenticated [management API](/reference/management-api/). Find the receipt's `reserved.apiKeyId` in `GET /api/keys`. If that exact ID remains, send `DELETE /api/keys` with the JSON body `{"id":"<reserved.apiKeyId>"}`, substituting the actual ID. Key names may repeat. If you have no verified key ID, leave the keys in place.
+4. After verifying cleanup on both machines, mark the saved attempt resolved on the Home with `ocx link operations resolve --operation-id <operation-id> --yes`. Skip this step when no record was saved.
 
 When a step fails, the dashboard shows the reason and, when SSH reported one, a short sanitized hint from its last non-empty error line under the message. Remote-shell errors can appear there even when the remote shell emits non-UTF-8 text; OpenCodex removes terminal controls, link keys and URL queries and limits the hint's length.
 
