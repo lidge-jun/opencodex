@@ -850,9 +850,10 @@ esac
     expect(stopAt).toBeGreaterThan(lockedPlanAt);
     expect(replacementAt).toBeGreaterThan(stopAt);
     expect(releaseAt).toBeGreaterThan(replacementAt);
-    const stopEnvAt = launcherSource.indexOf("env: mutationChildEnvironment()", stopAt);
+    const stopEnvAt = launcherSource.indexOf("const stopEnv = mutationChildEnvironment()", stopAt);
     expect(stopEnvAt).toBeGreaterThan(stopAt);
     expect(stopEnvAt).toBeLessThan(replacementAt);
+    expect(launcherSource.slice(stopEnvAt, replacementAt)).toContain("env: stopEnv");
     expect(launcherSource.slice(lockedPlanAt, stopAt)).toContain("!runtimePlan.mayStopRuntime");
     const packageReplacement = launcherSource.slice(stopAt, launcherSource.indexOf("const postInstallPlan", stopAt));
     expect(packageReplacement.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(5); // Windows npm, both POSIX npm paths, both pnpm paths.

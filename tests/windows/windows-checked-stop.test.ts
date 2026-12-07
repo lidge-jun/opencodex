@@ -183,6 +183,57 @@ describe("checked Windows stop, part A", () => {
   });
 
   test.each([
+    { preUpdate: true, deadlineMs: 60_000, reads: [7_500], outcome: "stopped" },
+    { preUpdate: true, deadlineMs: 75_000, reads: [10_000], outcome: "stopped" },
+    { preUpdate: true, deadlineMs: 57_500, reads: [5_000], outcome: "unknown" },
+    { preUpdate: true, deadlineMs: 57_499, reads: [], outcome: "unverified-budget" },
+    { preUpdate: false, deadlineMs: 60_000, reads: [5_000], outcome: "unknown" },
+  ])("first Scheduler snapshot: preUpdate=$preUpdate deadline=$deadlineMs", async ({ preUpdate, deadlineMs, reads, outcome }) => {
+    const h = harness({}, []);
+    const readCaps: number[] = [];
+    const endCaps: number[] = [];
+    // The Schedule PID lookup spends 1 s before admission. The inherited endpoint still needs its 3 s probe.
+    h.deps.scheduleServicePid = () => { h.clock.advance(1_000); return SCHEDULE_PID; };
+    h.deps.enumerate = cap => { readCaps.push(cap); h.clock.advance(6_500); return []; };
+    h.deps.endTask = cap => { endCaps.push(cap); return "not-running"; };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + deadlineMs, budget: { orphanDiscovery: false, inheritedReceipts: 1 }, preUpdate },
+    });
+    expect(result).toMatchObject({ outcome, changed: false });
+    expect(readCaps).toEqual(reads);
+    expect(endCaps).toEqual(outcome === "stopped" ? [2_000] : []);
+  });
+
+  test.each([
+    { scheduler: "absent", winsw: "nonexistent", reused: false, reads: [5_000] },
+    { scheduler: "absent", winsw: "started", reused: false, reads: [5_000] },
+    { scheduler: "present", winsw: "nonexistent", reused: true, reads: [] },
+  ] as const)("pre-update snapshot selection: scheduler=$scheduler winsw=$winsw reused=$reused", async ({ scheduler, winsw, reused, reads }) => {
+    const readCaps: number[] = [];
+    const h = harness({
+      probeScheduler: () => ({ status: scheduler }),
+      probeWinsw: () => winsw,
+      enumerate: cap => { readCaps.push(cap); return []; },
+    }, []);
+    await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + 90_000, budget: { orphanDiscovery: false }, preUpdate: true },
+      ...(reused ? { bindSnapshot: [] } : {}),
+    });
+    expect(readCaps).toEqual([...reads]);
+  });
+
+  test("pre-update process-list access denial is final before any mutation", async () => {
+    const readCaps: number[] = [];
+    const h = harness({ enumerate: cap => { readCaps.push(cap); throw new WindowsSnapshotReadError("denied"); } });
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + 90_000, budget: { orphanDiscovery: false }, preUpdate: true },
+    });
+    expect(result).toMatchObject({ outcome: "denied", reason: "access-denied", changed: false });
+    expect(readCaps).toEqual([10_000]);
+    expect(mutations(h.calls)).toEqual([]);
+  });
+
+  test.each([
     [new WindowsSnapshotReadError("denied"), "denied", "denied access"],
     [new WindowsSnapshotReadError("timeout"), "unknown", "timed out"],
     [new Error("unreadable"), "unknown", "could not be read"],
