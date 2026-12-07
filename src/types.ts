@@ -78,6 +78,7 @@ export type {
   OcxApiSurfacesConfig,
   OcxProtocolsConfig,
   OcxClaudeCodeConfig,
+  OcxClaudeRemoteHostConfig,
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopAssignment,
   OcxClaudeDesktopModelVisibility,

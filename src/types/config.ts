@@ -266,6 +266,22 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * provider-wide disabledModels; other clients are unaffected.
    */
   desktopModelVisibility?: OcxClaudeDesktopModelVisibility;
+  /**
+   * Host-less remote Linux/macOS SSH targets provisioned for 1P Claude intercept
+   * via reverse SSH tunnel (`ocx claude remote`).
+   */
+  remoteHosts?: OcxClaudeRemoteHostConfig[];
+}
+
+export interface OcxClaudeRemoteHostConfig {
+  /** Validated SSH host alias from ~/.ssh/config or user@host (never starts with "-"). */
+  host: string;
+  /** Remote loopback port bound via `ssh -R 127.0.0.1:<remotePort>:127.0.0.1:<localProxyPort>`. */
+  remotePort: number;
+  /** Whether the tunnel supervisor maintains this host's reverse tunnel. Default: true. */
+  enabled?: boolean;
+  /** ISO timestamp when this remote host was last provisioned. */
+  provisionedAt?: string;
 }
 
 /** `include`: only `routes` (new models hidden). `exclude`: all but `routes` (new models listed). */
