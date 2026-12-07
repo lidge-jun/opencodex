@@ -751,6 +751,15 @@ test.each(["profile", "metadata"] as const)("oversized Desktop %s output refuses
 }, 20_000);
 
 describe("configured display names (#9327)", () => {
+  test("native labels do not mark a profile stale", () => {
+    buildDesktop3pRegistry(["gpt-5.6-sol"], []);
+    const config = { providers: {}, claudeCode: {} } as unknown as OcxConfig;
+    expect(desktopAppliedLabelsStale(config, [
+      { name: desktop3pAlias("native", "gpt-5.6-sol"), label: "GPT 5.6 SOL (native)" },
+    ])).toBe(false);
+    buildDesktop3pRegistry([], []);
+  });
+
   test("customModels.displayName precedes modelDisplayNames while preserving ids, tiers, 1M flags, and native isolation", () => {
     const config = {
       providers: {

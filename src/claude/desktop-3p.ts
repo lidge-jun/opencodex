@@ -418,7 +418,8 @@ export function desktopAppliedLabelsStale(
     const route = assignedByName.get(row.name) ?? resolveDesktop3pAlias(row.name)
       ?? (desktop3pRealAnthropicIds.has(row.name) ? `anthropic/${row.name}` : null) ?? hashByName.get(row.name);
     const slash = route ? route.indexOf("/") : -1;
-    return slash > 0 && desktop3pModelLabel(route!.slice(0, slash), route!.slice(slash + 1), labelFor) !== row.label;
+    return slash > 0 && !route!.startsWith("native/")
+      && desktop3pModelLabel(route!.slice(0, slash), route!.slice(slash + 1), labelFor) !== row.label;
   });
 }
 
