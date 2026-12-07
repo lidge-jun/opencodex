@@ -558,7 +558,8 @@ test.each([
 
 test.each(["header", "root"] as const)("passive evidence: a model ladder stops on its latest %s replay veto", async carrier => {
   resetCodexModelEntitlementCacheForTests(); clearAccountQuota(); clearCodexUpstreamHealth();
-  const model = "gpt-daybreak-blue-latest", accountId = "fixture-ladder";
+  // Exercise the ordinary roster-confirmed retry ladder independently of Daybreak program admission.
+  const model = "gpt-6-astra-minor", accountId = "fixture-ladder";
   saveCodexAccountCredential(accountId, { accessToken: "fixture-access", refreshToken: "fixture-refresh",
     expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-chatgpt" });
   updateAccountQuota(accountId, 10);
@@ -582,7 +583,7 @@ test.each(["header", "root"] as const)("passive evidence: a model ladder stops o
     const response = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST",
       body: JSON.stringify({ model: `openai/${model}`, stream: false, store: false, ...RESPONSES_TURN }),
     }), config, { model: "", provider: "" }, { resolveCodexModelEntitlements: async () => ({
-      modelsByAccount: new Map([[accountId, new Set([model, "gpt-5.6-sol"])]]),
+      modelsByAccount: new Map([[accountId, new Set([model])]]),
       confirmedAccountIds: new Set([accountId]), credentialIdentities: new Map(),
     }) });
     expect(sends).toBe(2);
