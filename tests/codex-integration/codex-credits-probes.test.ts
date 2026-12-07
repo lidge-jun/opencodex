@@ -142,8 +142,8 @@ describe("pool credits publication", () => {
       ? balance === "failure" ? new Response(null, { status: 503 }) : Response.json({ balance })
       : Response.json({
         plan_type: "team", credits: { has_credits: hasCredits, unlimited: false, overage_limit_reached: overage, balance: null },
-        spend_control: { reached }, rate_limit: { allowed: false, limit_reached: true, primary_window: {
-          used_percent: 100, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600,
+        spend_control: { reached }, rate_limit: { allowed: true, limit_reached: false, secondary_window: {
+          used_percent: 100, limit_window_seconds: 604800, reset_at: Math.floor(Date.now() / 1000) + 3600,
         } },
       })) as typeof fetch;
     const result = await fetchFreshPoolAccountQuota(account.id, null);
