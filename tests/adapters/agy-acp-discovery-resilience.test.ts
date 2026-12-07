@@ -53,3 +53,13 @@ test("catalog probes at most 64 models", async () => {
   expect(result.ok && result.models.length).toBe(64);
   expect(h.sent.filter(x => x.method === "session/set_config_option")).toHaveLength(63);
 });
+
+test("unproven switches are dropped without suppressing subsequent verified models", async () => {
+  const h = harness(3, (req, reply) => {
+    if (req.method === "session/delete") return reply({ id: req.id, result: {} });
+    const selected = req.params.value === "gemini-model-1" ? "gemini-model-0" : req.params.value;
+    reply({ id: req.id, result: { configOptions: h.options(selected) } });
+  });
+  const result = await readAgyCatalog(h.child, "/tmp", timings);
+  expect(result.ok && result.models.map(x => x.id)).toEqual(["gemini-model-0", "gemini-model-2"]);
+});
