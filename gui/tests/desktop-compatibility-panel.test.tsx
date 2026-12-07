@@ -451,6 +451,16 @@ test("a routed confirmation for a service that stopped reports an error, not suc
   expect(container.textContent).not.toContain("Action confirmed");
   expect(container.querySelector("fieldset")).toBeNull();
 });
+test("the setup message stops promising a startup resume once that preference is turned off", async () => {
+  routedServer({ routed: false, startup: false, mode: "observe", failApply: false }); const container = await mount();
+  await act(async () => button(container, "Set up everything").click());
+  const confirm = container.querySelector("fieldset") as HTMLElement;
+  await act(async () => (confirm.querySelector("input[type=checkbox]") as HTMLInputElement).click());
+  await act(async () => button(confirm, "Confirm action").click());
+  expect(container.textContent).toContain("Setup complete.");
+  await act(async () => button(container, "Resume observation when OpenCodex starts").click());
+  expect(container.textContent).not.toContain("set to resume this when it starts");
+});
 
 async function heldStartupSetting() {
   server();

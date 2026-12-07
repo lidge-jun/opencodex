@@ -155,7 +155,8 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       </div>)}
     <DesktopCompatibilityStartupSetting apiBase={apiBase} active={active} authorized={authorized && !needsRefresh} />
     {error && <InlineBanner tone="err" role="alert"><p className="m-0">{t(error in errorLabel ? errorLabel[error as keyof typeof errorLabel] : "desktopCompat.error")}</p><code className="text-[12px] text-fg-muted">{error}</code></InlineBanner>}
-    {done && <InlineBanner tone="ok" role="status">{t(doneAction === "setup" ? "desktopCompat.setupDone" : "desktopCompat.done")}</InlineBanner>}
+    {/* The setup message names the startup resume, so it only stays while that is still saved (ready). */}
+    {done && (doneAction !== "setup" || ready) && <InlineBanner tone="ok" role="status">{t(doneAction === "setup" ? "desktopCompat.setupDone" : "desktopCompat.done")}</InlineBanner>}
     {snapshot && <>
       {!available && <InlineBanner tone="warn">{t("desktopCompat.unsupported")}</InlineBanner>}
       {/* Status as a short stat list: plain label, the state word, and its detail underneath. */}
