@@ -6,11 +6,13 @@ import type { OcxFallbackConfig } from "./fallback";
 import type { MultiAgentMode } from "./multi-agent";
 import type { OcxTelemetryConfig } from "./telemetry";
 import type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
+import type { OcxClaudeClassifierEffort, OcxClaudeRemoteHostConfig } from "./claude-code-options";
 import type { OcxLinkHomeConfig, OcxLinkTransportConfig } from "./link";
 import type { OcxRoutingProfileConfig } from "./routing-profile";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
+export type { OcxClaudeClassifierEffort, OcxClaudeRemoteHostConfig } from "./claude-code-options";
 export type {
   OcxRoutingUnknownEvidenceMode, OcxRoutingProfileCandidate, OcxRoutingProfileRequirements, OcxRoutingProfileOptimize,
   OcxRoutingUnknownCostCapMode, OcxRoutingProfileLimits, OcxRoutingProfileUnknownEvidence,
@@ -56,8 +58,6 @@ export interface OcxProtocolsConfig {
     shadowPlan?: boolean;
   };
 }
-
-export type OcxClaudeClassifierEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * Claude Code inbound settings (devlog/260711_claude_inbound). Consumed by the
@@ -289,17 +289,6 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * via reverse SSH tunnel (`ocx claude remote`).
    */
   remoteHosts?: OcxClaudeRemoteHostConfig[];
-}
-
-export interface OcxClaudeRemoteHostConfig {
-  /** Validated SSH host alias from ~/.ssh/config or user@host (never starts with "-"). */
-  host: string;
-  /** Remote loopback port bound via `ssh -R 127.0.0.1:<remotePort>:127.0.0.1:<localProxyPort>`. */
-  remotePort: number;
-  /** Whether the tunnel supervisor maintains this host's reverse tunnel. Default: true. */
-  enabled?: boolean;
-  /** ISO timestamp when this remote host was last provisioned. */
-  provisionedAt?: string;
 }
 
 /** `include`: only `routes` (new models hidden). `exclude`: all but `routes` (new models listed). */
