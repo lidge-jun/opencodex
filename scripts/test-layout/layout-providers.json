@@ -6,6 +6,7 @@
   "cursor-auto-tool-result-replay.test.ts": "providers/cursor",
   "cursor-wire-extensions.test.ts": "providers/cursor",
   "cursor-error-details.test.ts": "providers/cursor",
+  "cursor-transport-hardening.test.ts": "providers/cursor",
   "provider-alias-template.test.ts": "providers",
   "provider-passive-wire-model.test.ts": "providers",
   "video-outbound-destination.test.ts": "videos",

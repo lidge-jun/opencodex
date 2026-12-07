@@ -3,6 +3,7 @@ import http2 from "node:http2";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { namespacedToolName, type OcxProviderConfig, type OcxUsage } from "../../types";
 import { CONNECT_FLAG_END_STREAM, ConnectFrameError, consumeConnectFrames, encodeConnectFrame } from "./framing";
+import { decompressConnectFramePayload } from "./connect-decompress";
 import {
   CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
   CURSOR_MAX_CONNECT_FRAME_BYTES,
@@ -1174,10 +1175,14 @@ class LiveCursorTransport implements CursorTransport {
     // Single-shot terminal owner for this turn (createTerminalSettler): stream error, session
     // error, trailers, end, abort, and the first-frame timeout all race into it, and only the
     // first wins. The first-frame timer is cleared by any settlement so it can never leak.
+    let contentEncoding: string | undefined;
+    let detachAbortListener: (() => void) | undefined;
     const settler = createTerminalSettler({
       fail,
       finish,
       clearTimer: () => {
+        detachAbortListener?.();
+        detachAbortListener = undefined;
         void this.startShellCleanup();
         this.clearFirstFrameTimer();
         this.clearStreamHealthTimer();
@@ -1269,10 +1274,13 @@ class LiveCursorTransport implements CursorTransport {
     };
     const handleFrame = async (frame: ReturnType<typeof consumeConnectFrames>["frames"][number]) => {
       this.framesReceived++;
+      const framePayload = frame.compressed
+        ? decompressConnectFramePayload(frame.payload, contentEncoding, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES)
+        : frame.payload;
       if ((frame.flags & CONNECT_FLAG_END_STREAM) === CONNECT_FLAG_END_STREAM) {
-        const endError = parseConnectEndStreamError(frame.payload);
+        const endError = parseConnectEndStreamError(framePayload);
         debugProviderDiagnostic("cursor", "connect-end-stream", endError ? {
-          code: cursorConnectErrorCode(frame.payload),
+          code: cursorConnectErrorCode(framePayload),
           message: redactCursorForLog(endError.message),
           classified: classifyCursorError(endError.message),
           framesReceived: this.framesReceived,
@@ -1313,7 +1321,7 @@ class LiveCursorTransport implements CursorTransport {
         settler.settleFinish();
         return;
       }
-      const decoded = fromBinary(AgentServerMessageSchema, frame.payload);
+      const decoded = fromBinary(AgentServerMessageSchema, framePayload);
       // T04: every decoded frame refreshes the silence clock; only non-liveness frames
       // refresh the progress clock. First decoded frame arms the watchdog (the first-frame
       // timer owned everything before this point).
@@ -1503,6 +1511,9 @@ class LiveCursorTransport implements CursorTransport {
               connectMs: Date.now() - this.turnStartedAt,
             });
           },
+          onResponseHeaders: (headers) => {
+            contentEncoding = headers.get("connect-content-encoding") ?? undefined;
+          },
           onData,
           onEnd: onStreamEnd,
           onError: onStreamError,
@@ -1512,6 +1523,15 @@ class LiveCursorTransport implements CursorTransport {
       this.http1Connection.start();
     } else {
       session!.on("error", onSessionError);
+      session!.on("goaway", (errorCode: number, lastStreamID: number) => {
+        const streamId = stream?.id;
+        if (errorCode === 0 && streamId !== undefined && streamId <= lastStreamID) return;
+        failAndClear(new Error(`Cursor HTTP/2 session received GOAWAY (code ${errorCode}, lastStreamID ${lastStreamID})`));
+      });
+      stream!.on("response", (headers) => {
+        const enc = headers["connect-content-encoding"];
+        contentEncoding = Array.isArray(enc) ? enc[0] : enc;
+      });
       stream!.on("data", onData);
       stream!.on("trailers", onTrailers);
       stream!.on("error", onStreamError);
@@ -1519,10 +1539,14 @@ class LiveCursorTransport implements CursorTransport {
       stream!.on("close", () => { void this.startShellCleanup(); });
     }
 
-    signal?.addEventListener("abort", () => {
+    const onAbort = () => {
       this.close();
       failAndClear(new Error("Cursor request was aborted"));
-    }, { once: true });
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+      detachAbortListener = () => signal.removeEventListener("abort", onAbort);
+    }
     // Close the race between the preflight above and listener installation. No request payload is
     // written until after this check.
     if (signal?.aborted) {

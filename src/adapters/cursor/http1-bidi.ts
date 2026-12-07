@@ -18,6 +18,7 @@ const HEX = "0123456789abcdef";
 
 export interface CursorHttp1BidiCallbacks {
   onCommitted(): void;
+  onResponseHeaders?(headers: Headers): void;
   onData(chunk: Uint8Array): void;
   onEnd(): void;
   onError(error: Error): void;
@@ -289,6 +290,7 @@ export class CursorHttp1BidiConnection {
       throw await cursorHttp1ResponseError("RunSSE", response, this.abortController.signal);
     }
     if (!response.body) throw new Error("Cursor HTTP/1.1 RunSSE returned no response body");
+    this.options.callbacks.onResponseHeaders?.(response.headers);
     // Cursor has accepted the request id once RunSSE returns successful headers. Do not race the
     // first BidiAppend ahead of that registration.
     this.resolveRunSseReady();
