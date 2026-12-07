@@ -194,8 +194,20 @@ export function claudeUsagePreflight(model: string): Promise<ClaudeAdmission> {
   return (preflightOverride ?? checkClaudeUsageAdmission)(model);
 }
 
-// Claude prints "resets 3pm (Europe/Paris)" or "resets 3:30pm (...)"; minutes are optional.
-const CLAUDE_RESET_CLOCK = /resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i;
+// Claude CLI reset clock formats:
+// - <=24h: "resets 3pm (Europe/Paris)" or "resets 3:30pm (...)"
+// - >24h:  "resets Oct 12, 3pm (America/New_York)", "resets Oct 12 at 3:30pm (UTC)",
+//          "resets Jan 1, 2027, 12am (UTC)", or date-only "resets Oct 15 (UTC)".
+const CLAUDE_RESET_TIME = /resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i;
+const CLAUDE_RESET_DATE_TIME =
+  /resets?\s+(?:on\s+)?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})(?:,\s*(\d{4}))?(?:(?:,?\s+at\s+|,\s+|\s+)(\d{1,2})(?::(\d{2}))?\s*(am|pm))?\s*\(([^)]+)\)/i;
+const CLAUDE_LIMIT_WORDING =
+  /hit.*limit|reached.*limit|usage limit|rate limit|out of (?:extra usage|usage credits)|org is out of usage|spend(?:ing)? (?:cap|limit)|monthly spend/i;
+const MONTH_INDEX: Readonly<Record<string, number>> = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+};
+const MAX_DATE_RESET_HORIZON_MS = 35 * 24 * 60 * 60_000;
 
 /**
  * Whether text carries the reset-clock wording the refusal parser honors. The check is lexical
@@ -204,40 +216,102 @@ const CLAUDE_RESET_CLOCK = /resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)
  * own error wording supplies the limit keyword around it.
  */
 export function containsClaudeResetClock(text: string): boolean {
-  return CLAUDE_RESET_CLOCK.test(text);
+  return CLAUDE_RESET_TIME.test(text) || CLAUDE_RESET_DATE_TIME.test(text);
 }
 
-/** Parse Claude's explicit next-clock reset, including its IANA timezone. */
+function resolveZonedEpoch(
+  timeZone: string,
+  year: number,
+  monthIndex: number,
+  day: number,
+  hours: number,
+  minute: number,
+): number | undefined {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  const parts = (time: number) => Object.fromEntries(
+    formatter.formatToParts(time).filter(p => p.type !== "literal").map(p => [p.type, Number(p.value)]),
+  );
+  const target = Date.UTC(year, monthIndex, day, hours, minute);
+  let epoch = target;
+  for (let i = 0; i < 3; i++) {
+    const p = parts(epoch);
+    epoch += target - Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!);
+  }
+  return Number.isFinite(epoch) ? epoch : undefined;
+}
+
+/** Parse Claude's explicit next-clock or calendar-date reset, including its IANA timezone. */
 export function parseClaudeReset(message: string, now = Date.now()): number | undefined {
-  if (!/hit.*limit|usage limit|rate limit/i.test(message)) return;
-  const match = CLAUDE_RESET_CLOCK.exec(message);
+  if (!CLAUDE_LIMIT_WORDING.test(message)) return;
+  const dateMatch = CLAUDE_RESET_DATE_TIME.exec(message);
+  if (dateMatch) {
+    const monthIndex = MONTH_INDEX[dateMatch[1]!.toLowerCase().slice(0, 3)];
+    const day = Number(dateMatch[2]);
+    const explicitYear = dateMatch[3] ? Number(dateMatch[3]) : undefined;
+    const rawHour = dateMatch[4] ? Number(dateMatch[4]) : undefined;
+    const minute = dateMatch[5] ? Number(dateMatch[5]) : 0;
+    const meridiem = dateMatch[6]?.toLowerCase();
+    const timeZone = dateMatch[7]!;
+    if (monthIndex === undefined || day < 1 || day > 31 || minute > 59) return;
+    let hours = 0;
+    if (rawHour !== undefined) {
+      if (rawHour < 1 || rawHour > 12 || !meridiem) return;
+      hours = rawHour % 12 + (meridiem === "pm" ? 12 : 0);
+    }
+    try {
+      const nowFormatter = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric" });
+      const currentYear = Number(nowFormatter.formatToParts(now).find(p => p.type === "year")?.value);
+      if (!Number.isFinite(currentYear)) return;
+      const years = explicitYear !== undefined ? [explicitYear] : [currentYear, currentYear + 1];
+      for (const year of years) {
+        // Reject impossible calendar dates like Feb 30 by checking Date.UTC rollover.
+        const probe = new Date(Date.UTC(year, monthIndex, day));
+        if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== monthIndex || probe.getUTCDate() !== day) continue;
+        const epoch = resolveZonedEpoch(timeZone, year, monthIndex, day, hours, minute);
+        if (epoch !== undefined && epoch > now && epoch - now <= MAX_DATE_RESET_HORIZON_MS) return epoch;
+      }
+    } catch { /* An invalid or unsupported timezone never establishes a cooldown. */ }
+    return;
+  }
+  const match = CLAUDE_RESET_TIME.exec(message);
   if (!match) return;
   const hour = Number(match[1]); const minute = Number(match[2] ?? 0);
   if (hour < 1 || hour > 12 || minute > 59) return;
   const hours = hour % 12 + (match[3]!.toLowerCase() === "pm" ? 12 : 0);
   try {
-    const formatter = new Intl.DateTimeFormat("en-US", { timeZone: match[4], year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-    const parts = (time: number) => Object.fromEntries(formatter.formatToParts(time).filter(p => p.type !== "literal").map(p => [p.type, Number(p.value)]));
-    const date = parts(now);
-    for (let day = 0; day < 2; day++) {
-      const target = Date.UTC(date.year!, date.month! - 1, date.day! + day, hours, minute);
-      let epoch = target;
-      for (let i = 0; i < 3; i++) {
-        const p = parts(epoch);
-        epoch += target - Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!);
-      }
-      if (epoch > now && epoch - now <= 26 * 60 * 60_000) return epoch;
+    const timeZone = match[4]!;
+    const formatter = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    const date = Object.fromEntries(formatter.formatToParts(now).filter(p => p.type !== "literal").map(p => [p.type, Number(p.value)]));
+    for (let dayOffset = 0; dayOffset < 2; dayOffset++) {
+      const epoch = resolveZonedEpoch(timeZone, date.year!, date.month! - 1, date.day! + dayOffset, hours, minute);
+      if (epoch !== undefined && epoch > now && epoch - now <= 26 * 60 * 60_000) return epoch;
     }
   } catch { /* An invalid or unsupported timezone never establishes a cooldown. */ }
 }
 
 /**
- * Remember a limit the CLI itself reported ("You've hit your limit · resets 3pm (Europe/Paris)")
- * so later launches are refused locally until that reset. Only a parsed reset records anything.
+ * Remember a limit the CLI itself reported ("You've hit your limit · resets 3pm (Europe/Paris)" or
+ * a structured `rate_limit_event` reset epoch) so later launches are refused locally until that
+ * reset. Only a valid future reset records anything.
  */
-export async function recordClaudeUsageRefusal(message: string, deps: AdmissionDeps = {}): Promise<void> {
+export async function recordClaudeUsageRefusal(
+  message: string,
+  deps: AdmissionDeps = {},
+  structuredResetAtMs?: number,
+): Promise<void> {
   const now = (deps.now ?? Date.now)();
-  const until = parseClaudeReset(message, now);
+  const parsedReset = parseClaudeReset(message, now);
+  const validStructured = finite(structuredResetAtMs)
+    && structuredResetAtMs > now
+    && structuredResetAtMs - now <= MAX_DATE_RESET_HORIZON_MS
+    ? structuredResetAtMs
+    : undefined;
+  const until = parsedReset !== undefined && validStructured !== undefined
+    ? Math.max(parsedReset, validStructured)
+    : (parsedReset ?? validStructured);
   if (!until) return;
   const identity = await resolveIdentity(deps);
   if (!identity) return;

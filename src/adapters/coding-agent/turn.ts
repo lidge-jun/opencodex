@@ -118,7 +118,7 @@ export interface CodingAgentTurnInput {
   incoming: IncomingMeta;
   emit: (event: AdapterEvent) => void;
   /** Observes accepted CLI result/stderr failures, before client-side error decoration. */
-  onCliOutputError?: (message: string) => void;
+  onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
   /** Family-specific headless argument builder (tools disabled, model, reasoning, system prompt). */
   buildArgs: (profile: CodingAgentProviderProfile, parsed: OcxParsedRequest, provider: OcxProviderConfig) => string[];
   /** Family-specific scoped env builder (credential + region switch on top of baseScopedEnv). */
@@ -350,6 +350,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   incoming.beforePhysicalSend?.();
   if (permit && !permit.use()) throw new SendBudgetExhaustedError();
   incoming.onPhysicalSend?.({ ordinal: 1 });
+  const detached = platform !== "win32";
   let child: ChildProcess;
   try {
     child = spawnFn(invocation.file, invocation.args, {
@@ -357,6 +358,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      ...(detached ? { detached: true } : {}),
     });
   } catch (err) {
     emit({
@@ -374,11 +376,11 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   // reliably thrown by the call above. Subscribe immediately and create the lifecycle promise now,
   // before stdout can end, so neither a fast close nor a launch failure can be missed by the reap step.
   let childProcessError: Error | undefined;
+  let childClosed = false;
   const processLifecycle = new Promise<void>(resolve => {
-    let settled = false;
     const settle = (): void => {
-      if (settled) return;
-      settled = true;
+      if (childClosed) return;
+      childClosed = true;
       resolve();
     };
     child.once("error", err => {
@@ -391,14 +393,14 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   });
 
   let terminalEmitted = false;
-  const emitOnce = (event: AdapterEvent, cliOutputError?: string): void => {
+  const emitOnce = (event: AdapterEvent, cliOutputError?: string, rateLimitResetAt?: number): void => {
     if (event.type === "done" || event.type === "error" || event.type === "incomplete") {
       if (terminalEmitted) return;
       terminalEmitted = true;
     }
     if (event.type === "error" && cliOutputError !== undefined) {
       try {
-        input.onCliOutputError?.(cliOutputError);
+        input.onCliOutputError?.(cliOutputError, rateLimitResetAt);
       } catch {
         // An observer failure must never drop the client's terminal event or turn it into a rejection.
       }
@@ -406,9 +408,17 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     emit(event);
   };
 
-  const stderrChunks: string[] = [];
+  let stderrTail = "";
   let killed = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
+  const signalChild = (signal: "SIGTERM" | "SIGKILL"): void => {
+    // Signal the POSIX process group first so grandchildren (capture MCP server, wrappers) cannot
+    // survive as orphans. Guard on `!childClosed` so a delayed signal never hits a recycled PGID.
+    if (detached && !childClosed && typeof child.pid === "number" && child.pid > 0) {
+      try { process.kill(-child.pid, signal); } catch { /* group already gone or not leader */ }
+    }
+    try { child.kill(signal); } catch { /* already gone */ }
+  };
   const kill = (): void => {
     if (killed || child.killed) return;
     killed = true;
@@ -418,12 +428,9 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
         return;
       } catch { /* fall back to terminating the direct child */ }
     }
-    // The capture-only MCP server is the CLI's child. Its stdin closes when the CLI dies, and
-    // mcp-server.ts exits on stdin EOF, so this ladder reaps the whole tree without knowing
-    // the grandchild pid.
-    try { child.kill("SIGTERM"); } catch { /* already gone */ }
+    signalChild("SIGTERM");
     killTimer = setTimeoutFn(() => {
-      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      if (!childClosed) signalChild("SIGKILL");
     }, killGraceMs);
   };
 
@@ -443,7 +450,15 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
 
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => {
-    if (stderrChunks.join("").length < MAX_STDERR_BYTES) stderrChunks.push(chunk);
+    if (!chunk) return;
+    if (chunk.length >= MAX_STDERR_BYTES) {
+      stderrTail = chunk.slice(-MAX_STDERR_BYTES);
+      return;
+    }
+    stderrTail += chunk;
+    if (stderrTail.length > MAX_STDERR_BYTES) {
+      stderrTail = stderrTail.slice(-MAX_STDERR_BYTES);
+    }
   });
 
   const cleanup = (): void => {
@@ -494,8 +509,14 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       // (catalog and config metadata merged): a 1M-token model keeps 3M characters of replay
       // where the flat cap cut it near 50k-130k tokens of content. Absent metadata keeps the
       // flat cap.
+      const explicitWindow = modelRecordValue(provider.modelContextWindows, parsed.modelId);
+      const suffixed1m = explicitWindow === undefined && /\[1m\]$/i.test(parsed.modelId) ? 1_000_000 : undefined;
+      const baseModelId = parsed.modelId.replace(/\[[^\]]*\]$/, "");
+      const baseWindow = explicitWindow === undefined && suffixed1m === undefined && baseModelId !== parsed.modelId
+        ? modelRecordValue(provider.modelContextWindows, baseModelId)
+        : undefined;
       const historyCharLimit = projectedHistoryCharLimit(
-        modelRecordValue(provider.modelContextWindows, parsed.modelId) ?? provider.contextWindow,
+        explicitWindow ?? suffixed1m ?? baseWindow ?? provider.contextWindow,
       );
       const vendorNameByWire = toolBridge?.projectHistoryToolNames
         ? new Map([...toolBridge.emittedNameMap].map(([emitted, wire]) => [wire, emitted]))
@@ -683,7 +704,8 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
           emitOnce(event.type === "error"
             ? { ...event, message: redactSecrets(event.message, profile.tokenEnv, apiKey) }
             : event, event.type === "error" && message.type === "result"
-              ? redactSecrets(event.message, profile.tokenEnv, apiKey) : undefined);
+              ? redactSecrets(event.message, profile.tokenEnv, apiKey) : undefined,
+            event.type === "error" && message.type === "result" ? state.rateLimitResetAt : undefined);
         }
         if (failClosed) break;
         const sawToolTurnStop = sawSelectedToolTurnStop();
@@ -757,9 +779,16 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   clearTimeoutFn(graceTimer);
   if (reapTimer) clearTimeoutFn(reapTimer);
   if (killTimer) clearTimeoutFn(killTimer);
+  if (!childClosed) {
+    if (platform === "win32" && child.pid !== undefined) {
+      try { (deps.killWindowsProcessTree ?? killWindowsProcessTree)(child.pid); } catch { signalChild("SIGKILL"); }
+    } else {
+      signalChild("SIGKILL");
+    }
+  }
 
   if (!terminalEmitted) {
-    const stderr = redactSecrets(boundedStderr(stderrChunks), profile.tokenEnv, apiKey);
+    const stderr = redactSecrets(stderrTail.trim(), profile.tokenEnv, apiKey);
     if (incoming.abortSignal?.aborted) {
       emitOnce({ type: "error", message: `${profile.label} turn was aborted.`, retryable: false });
     } else if (childProcessError) {
@@ -797,7 +826,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       };
       emitOnce(input.classifyFailure
         ? input.classifyFailure({ source: "process-exit", exitCode: child.exitCode, stderr, error, profile })
-        : error, stderr || undefined);
+        : error, stderr || undefined, state.rateLimitResetAt);
     } else if (toolBridge && deferredResultDone !== undefined && !sawSelectedToolTurnStop()) {
       emitOnce({
         type: "error",
@@ -818,7 +847,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
         errorType: "upstream_error",
         code: "protocol_error",
         retryable: false,
-      }, stderr || undefined);
+      }, stderr || undefined, state.rateLimitResetAt);
     }
   }
   } finally {
@@ -830,15 +859,4 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       }
     }
   }
-}
-
-function boundedStderr(chunks: string[]): string {
-  let total = 0;
-  const kept: string[] = [];
-  for (const chunk of chunks) {
-    if (total >= MAX_STDERR_BYTES) break;
-    kept.push(chunk);
-    total += chunk.length;
-  }
-  return kept.join("").slice(0, MAX_STDERR_BYTES).trim();
 }
