@@ -80,6 +80,26 @@ function send(url: URL, path: string, method: "PATCH" | "POST", body: unknown): 
   });
 }
 
+test("the Fast switch follows a renamed official Anthropic API destination", async () => {
+  const official: OcxProviderConfig = { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", liveModels: false };
+  await withServer({
+    "my-claude": official,
+    "third-party-claude": { ...official, baseUrl: "https://anthropic-compatible.example.test" },
+  }, async url => {
+    async function providers() {
+      const response = await fetch(new URL("/api/providers", url));
+      expect(response.status).toBe(200);
+      return await response.json() as { name: string; fastOptIn?: { enabled: boolean } }[];
+    }
+    const before = await providers();
+    expect(before.find(provider => provider.name === "my-claude")?.fastOptIn).toEqual({ enabled: false });
+    expect(before.find(provider => provider.name === "third-party-claude")).not.toHaveProperty("fastOptIn");
+    const update = await send(url, "/api/providers?name=my-claude", "PATCH", { fastEnabled: true });
+    expect(update.status).toBe(200);
+    expect((await providers()).find(provider => provider.name === "my-claude")?.fastOptIn).toEqual({ enabled: true });
+  });
+});
+
 function nativeBody(provider: OcxProviderConfig, raw: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(buildOpenAIChatPassthroughRequest(provider, { ...raw, model: MODEL }, MODEL, false).body) as Record<string, unknown>;
 }

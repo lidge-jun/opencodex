@@ -1061,9 +1061,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
          *
          * A combo is its own namespace with no `config.providers` entry — declaring a
          * provider named `combo` is rejected (combos/types.ts:191) — so provider lookup
-         * cannot classify it. Its aggregated `supportsServiceTier` is already true only
-         * when EVERY member supports the tier (aggregation.ts:201), which is the right
-         * rule for a row that fans out to all of them.
+         * cannot classify it. Its aggregated `supportsServiceTier` describes the Fast picker
+         * choice under the Combo's current policy, independently of Ultrafast.
          */
         const catalogRowFastEligible = (m: { provider: string; id: string; supportsServiceTier?: boolean }): boolean =>
           catalogFastRowEligible(config, m);

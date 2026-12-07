@@ -1365,6 +1365,9 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
           fastSpeed?.value ?? null,
         ),
       };
+      if (request.tierLog && fastSpeed?.value === "fast" && new URL(url).href === "https://api.anthropic.com/v1/messages") {
+        request.tierLog.outcome.firstPartyAnthropicFast = true;
+      }
       captureAnthropicRejectionPayloads(request, body, incoming?.translatorBudget);
       if (advisorCredential) hostedAdvisorCredentials.set(request, advisorCredential);
       return request;

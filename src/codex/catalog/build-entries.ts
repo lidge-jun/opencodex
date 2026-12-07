@@ -49,7 +49,7 @@ import { NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection, type ReserveCatalogProjection } from "./reserve";
 import { deriveEntry, finishUpstreamNativeEntry, isExactComboCatalogEntry } from "./derive-entry";
 import { PICKER_ORDER_PRIORITY_BASE, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
-import { applyConfiguredUltraFast, configuredUltraFastSlugs } from "./configured-tiers";
+import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSlugs } from "./configured-tiers";
 import { applyNativeUltraFastTier } from "./native-ultrafast";
 import { applyNativePriority, retainedNativeSourcePriorities, type NativePrioritySource } from "./native-priority";
 import type { RoutedCatalogDefaults } from "../../config/schema/routed-catalog-defaults";
@@ -814,6 +814,7 @@ export function mergeCatalogEntriesFromObservedState({
   const featuredRankOf = modelPickerRank(featured);
   const priorityStride = Math.max(accountSelectors.length, 1);
   for (const entry of preservedRoutedEntries) {
+    if (isNativeAliasCatalogEntry(entry)) clearComboServiceTiers(entry);
     const natural = entry[SPAWN_PRIORITY_FIELD];
     if (typeof natural === "number") {
       entry.priority = natural;

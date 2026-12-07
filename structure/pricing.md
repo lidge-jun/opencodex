@@ -32,6 +32,14 @@ when the submitted base rates equal the old baseline. Unrelated saves still adop
 the replacement row, so a base-rate edit never silently drops a Flat or Custom policy; its receipt
 must echo the same policy, with absent and `automatic` treated as equal.
 
+## Anthropic Fast on renamed routes
+
+The adapter records a marker when it serializes `speed: "fast"` for the official Anthropic
+Messages endpoint. Request and attempt estimates use that marker with confirmed Fast to look up
+the existing Anthropic multiplier, including after a configuration rename or change.
+The destination fallback leaves user price overrides intact. Standard, assumed Fast, and
+third-party routes retain their previous rates.
+
 ## Ultrafast
 
 `ULTRAFAST_PRICING_RULES` in `src/usage/expected-prices.ts` records OpenAI's published Ultrafast
@@ -130,3 +138,5 @@ policy-only edits invalidate price memoization and usage caches; identical reloa
 These settings affect estimates, not upstream billing or official catalog price lists.
 
 Only reported or estimated usage is priced by `src/usage/cost.ts`. Partial tokens on an unreported or unsupported attempt do not establish its full cost. `src/usage/summary.ts` marks a multi-attempt request unpriced when any potentially billed attempt lacks measured usage, including a `transport-ambiguous` send. A confirmed upstream refusal before generation without usage remains a known zero. Measured attempts retain their individual estimates.
+
+Renamed Anthropic API-key providers inherit Fast opt-in for the official HTTPS origin with the root, `/v1`, or `/v1/messages` base path; `src/providers/fast-opt-in.ts` excludes other paths and credentials.

@@ -164,8 +164,7 @@ import {
   CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE,
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
-import { decideTier, tierValueAfterDecision } from "../../providers/fastwire";
-import { fastPolicyForModel } from "../../providers/service-tier";
+import { applyCompactFastTier } from "./compact-fast-tier";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -799,30 +798,7 @@ export async function handleResponsesCompact(
   } else {
     logCtx.resolvedModel = route.modelId;
   }
-  if (compactFastRow) {
-    // Resolved AFTER the virtual-model rewrite above, and against `route.modelId`, which is
-    // now the WIRE model: `resolveOpenAiCompactModel` maps an alias like `gpt-5.6-sol-pro`
-    // onto a different wire id, and capability overrides are keyed by exact model id, so
-    // deciding before the rewrite could set `priority` on a wire model that does not support
-    // it. `capabilityProvider` is passed for the same reason core.ts:2103 passes it.
-    const decision = decideTier(
-      fastPolicyForModel(
-        route.provider,
-        route.modelId,
-        route.providerName,
-        "responses",
-        config.providers[route.providerName],
-      ),
-      config.fastMode,
-      "priority",
-    );
-    // The WHOLE decision: native compact spreads `raw` into the forwarded body, so on a drop
-    // a caller's pre-existing service_tier must be REMOVED rather than left to ride along
-    // past the suppression.
-    const serviceTier = tierValueAfterDecision(decision, "priority");
-    if (serviceTier === undefined) delete (raw as Record<string, unknown>).service_tier;
-    else (raw as Record<string, unknown>).service_tier = serviceTier;
-  }
+  if (compactFastRow) applyCompactFastTier(raw as Record<string, unknown>, route, config);
 
   // #1686: a bearer-presented admission secret is one of ours, so the stored main credential
   // is substituted below instead of the caller bearer being forwarded.
