@@ -1134,10 +1134,12 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
 - `runTurn` only: one ACP session per turn (`initialize`, `session/new`, `session/set_config_option`, `session/prompt`).
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
   confirmed before the prompt and stay selected during it, or the turn fails closed.
-- The conversation is flattened into one text prompt; system text travels on `session/new` when the CLI advertises
-  system prompt support. The flattened prompt keeps the newest 200,000 characters and adds a `[truncated]` marker
-  when it cuts older text. When the CLI lacks separate system prompt support, the system block is prepended to the
-  flattened prompt and can be partly or wholly truncated.
+- The conversation is flattened into one text prompt; system and client-tool instructions travel on `session/new` when
+  the CLI advertises either `sessionCapabilities.systemPrompt` or `_meta.antigravity.systemPrompt.append`. The flattened
+  prompt bounds total text (including any fallback instruction prefix) to 180,000 UTF-8 bytes so multi-byte histories stay
+  within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
+  backwards, and adds a `[truncated]` marker when older history is cut. When the CLI lacks separate system prompt
+  support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
   errors carry fixed text: the CLI's stderr and its error messages are never returned.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
