@@ -8,6 +8,11 @@ const inflate = promisify(zlib.inflate);
 const brotliDecompress = promisify(zlib.brotliDecompress);
 const zstdDecompress = promisify(zlib.zstdDecompress);
 
+export function connectFrameEncoding(payload: Uint8Array, encoding: string | undefined): string {
+  return encoding?.trim().toLowerCase()
+    || (payload.byteLength >= 2 && payload[0] === 0x1f && payload[1] === 0x8b ? "gzip" : "identity");
+}
+
 /**
  * Bounded decompression for Connect frames carrying `CONNECT_FLAG_COMPRESSED` (`0x01`).
  * Uses `maxOutputLength` so a small compressed payload cannot expand past the Connect
@@ -20,8 +25,7 @@ export async function decompressConnectFramePayload(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   signal?.throwIfAborted();
-  const normalized = encoding?.trim().toLowerCase()
-    || (payload.byteLength >= 2 && payload[0] === 0x1f && payload[1] === 0x8b ? "gzip" : "identity");
+  const normalized = connectFrameEncoding(payload, encoding);
   if (normalized === "identity") {
     if (payload.byteLength > maxOutputBytes) throw outputLimit(maxOutputBytes);
     // The other codecs yield through their native callbacks. An identity run also lets

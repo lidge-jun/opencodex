@@ -3,7 +3,7 @@ import http2 from "node:http2";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { namespacedToolName, type OcxProviderConfig, type OcxUsage } from "../../types";
 import { CONNECT_FLAG_END_STREAM, CONNECT_FRAME_HEADER_BYTES, ConnectFrameError, consumeConnectFrames, encodeConnectFrame } from "./framing";
-import { decompressConnectFramePayload } from "./connect-decompress";
+import { connectFrameEncoding, decompressConnectFramePayload } from "./connect-decompress";
 import { CursorFrameWork } from "./frame-work";
 import {
   CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
@@ -533,6 +533,7 @@ class LiveCursorTransport implements CursorTransport {
   private readonly mcpManager?: CursorMcpManager;
   private readonly translatorBudget: TranslatorBudget;
   private pendingTransportFrames = 0;
+  private pendingCompressedDecodes = 0;
   private transportBufferedBytes = 0;
   private readonly desktopDeps: CursorNativeToolDeps;
   private execContext: CursorNativeExecContext = {};
@@ -836,6 +837,7 @@ class LiveCursorTransport implements CursorTransport {
   private updateTransportFlowControl(): void {
     if (
       this.transportBufferedBytes >= CURSOR_TRANSPORT_MAX_BUFFERED_BYTES
+      || this.pendingCompressedDecodes > 0
       || this.pendingTransportFrames >= CURSOR_MAX_PENDING_FRAMES
     ) {
       this.stream?.pause();
@@ -1343,15 +1345,44 @@ class LiveCursorTransport implements CursorTransport {
       this.noteInboundFrame(livenessOnly);
       await this.handleServerMessage(decoded, state, push);
     };
-    const handleFrame = async (frame: ReturnType<typeof consumeConnectFrames>["frames"][number]) => {
-      if (frameAbort.signal.aborted) return;
-      if (!frame.compressed) return dispatchFrame(frame.flags, frame.payload);
-      const payload = await decompressConnectFramePayload(frame.payload, contentEncoding,
-        CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, frameAbort.signal);
-      if (frameAbort.signal.aborted) return;
-      const outputLease = payload === frame.payload ? undefined
-        : this.translatorBudget.reserveTransient(payload.byteLength, { kind: "cursor_transport" });
-      try { await dispatchFrame(frame.flags, payload); } finally { outputLease?.release(); }
+    const handleFrame = async (frame: ReturnType<typeof consumeConnectFrames>["frames"][number], encoding?: string) => {
+      if (encoding === undefined || encoding === "identity") {
+        if (frameAbort.signal.aborted) return;
+        const payload = encoding === undefined ? frame.payload
+          : await decompressConnectFramePayload(frame.payload, encoding, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, frameAbort.signal);
+        if (!frameAbort.signal.aborted) await dispatchFrame(frame.flags, payload);
+        return;
+      }
+      let payload: Uint8Array;
+      try {
+        if (frameAbort.signal.aborted) return;
+        const ceiling = Math.min(CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, this.translatorBudget.availableTurnBytes(),
+          CURSOR_TRANSPORT_MAX_BUFFERED_BYTES - this.transportBufferedBytes);
+        // Reserve before starting the asynchronous codec. Its native minimum output allowance is one byte.
+        const transportAllowance = this.transportBufferedBytes + ceiling;
+        if (ceiling < 1) throw new TranslatorBudgetExceededError("cursor_transport", transportAllowance);
+        this.reserveTransportBytes(ceiling);
+        try {
+          payload = await decompressConnectFramePayload(frame.payload, encoding, ceiling, frameAbort.signal);
+        } catch (error) {
+          if (ceiling < CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES && error instanceof ConnectFrameError && error.code === "payload_too_large") {
+            throw new TranslatorBudgetExceededError("cursor_transport", transportAllowance);
+          }
+          throw error;
+        } finally { this.releaseTransportBytes(ceiling); }
+        // Replace the ceiling with actual retained output in the same synchronous turn.
+        if (frameAbort.signal.aborted) return;
+        this.reserveTransportBytes(payload.byteLength);
+      } finally {
+        this.pendingCompressedDecodes--;
+      }
+      try {
+        // A slow native handler must not keep the decoder-only pause after output admission.
+        this.updateTransportFlowControl();
+        await dispatchFrame(frame.flags, payload);
+      } finally {
+        this.releaseTransportBytes(payload.byteLength);
+      }
     };
     const drainPendingFrames = () => {
       if (frameAbort.signal.aborted) return;
@@ -1378,9 +1409,13 @@ class LiveCursorTransport implements CursorTransport {
       }
       for (const frame of decoded.frames) {
         this.pendingTransportFrames += 1;
+        // Stop the next socket/read-loop chunk before it can spend the serial decoder's headroom.
+        // A partial frame has no entry here, so its remaining bytes can still arrive.
+        const encoding = frame.compressed ? connectFrameEncoding(frame.payload, contentEncoding) : undefined;
+        if (encoding !== undefined && encoding !== "identity") this.pendingCompressedDecodes++;
         this.updateTransportFlowControl();
         frameWork.frame(CONNECT_FRAME_HEADER_BYTES + frame.payload.byteLength, async () => {
-          try { await handleFrame(frame); }
+          try { await handleFrame(frame, encoding); }
           catch (err) { failAndClear(err instanceof Error ? err : new Error(String(err))); }
           finally {
             this.releaseTransportBytes(frame.payload.byteLength);

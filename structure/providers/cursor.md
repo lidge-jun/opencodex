@@ -12,7 +12,10 @@ Cursor's direct adapter does not enter the OpenAI Chat serializer's
 
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
 Cursor processes compressed Connect frames sequentially with asynchronous codecs and a 16 MiB
-output ceiling per frame. The transport charges the expanded output while it is being handled.
+output ceiling per frame. A complete compressed frame pauses further reads until its output space
+is reserved and decoded. The wire bytes and the actual retained output share the same turn budget.
+If bytes already delivered in one read leave insufficient space for the active frame, the turn
+returns a buffer-limit error and releases its reservations.
 The client-tool grace timer waits for complete frames already received when it fires. Settlement cancels queued decoding.
 
 ## Cursor Native Exec

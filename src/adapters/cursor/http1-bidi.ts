@@ -295,9 +295,14 @@ export class CursorHttp1BidiConnection {
     // first BidiAppend ahead of that registration.
     this.resolveRunSseReady();
     const reader = response.body.getReader();
+    // Once the final queued chunk was delivered, a decoder pause must not hide EOF
+    // (or a body error) from a native handler awaiting transport cleanup.
+    let readerSettled = false;
+    const wakeForTerminal = () => { readerSettled = true; this.resume(); };
+    void reader.closed.then(wakeForTerminal, wakeForTerminal);
     try {
       while (!this.closed && !this.terminal) {
-        await this.waitWhilePaused();
+        if (!readerSettled) await this.waitWhilePaused();
         if (this.closed || this.terminal) break;
         const { value, done } = await reader.read();
         if (done) break;
