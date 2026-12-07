@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getConfigDir } from "../../config/paths";
-import { baseScopedEnv } from "../coding-agent/turn";
+import type { OcxProviderConfig } from "../../types";
+import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
 import { ACP_AUTH_REQUIRED, classifyFrame, initializeFrame, methodNotFoundFrame, permissionCancelledFrame, sessionNewFrame, setConfigOptionFrame } from "./acp";
-import { AGY_ACP_MIN_VERSION, probeAgyVersion, readAgyExecutable, resolveAgyBinary } from "./binary";
+import { AGY_ACP_MIN_VERSION, probeAgyVersion, readAgyExecutable, resolveAgyBinary, type AgyVersionProbe } from "./binary";
 import { currentSelection, findSelector, isGeminiValue, matchValue, normalizeLabel, parseConfigOptions, proveModel, readThoughtLevels, type AcpConfigOption, type AgyThoughtLevels } from "./options";
-import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild } from "./process";
+import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "./process";
 import { agyCatalogSelection, launchForProfile } from "./profiles";
 
 const run = promisify(execFile);
@@ -13,7 +14,14 @@ type DiscoveredModel = { id: string; agyThoughtLevels: AgyThoughtLevels };
 export type AgyDiscoveryResult =
   | { ok: true; models: DiscoveredModel[] }
   | { ok: false; reason: "provider" | "network" | "invalid_response"; error: string };
-
+export type AgyDiscoveryProviderEgress = Pick<OcxProviderConfig, "proxy" | "noProxy">;
+export interface AgyDiscoveryDeps {
+  resolveBinary?: () => string | undefined;
+  probeVersion?: (binary: string, env: Record<string, string>, cwd: string) => Promise<AgyVersionProbe>;
+  spawn?: AgyAcpSpawn;
+  reap?: (child: AgyAcpChild) => Promise<void>;
+  hostEnv?: NodeJS.ProcessEnv;
+}
 const flights = new Map<string, Promise<AgyDiscoveryResult>>();
 
 /** Publish only IDs that the adapter can subsequently request from this selector. */
@@ -162,17 +170,19 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string): Promise<AgyDisc
   });
 }
 
-async function probe(configDir: string, name: string): Promise<AgyDiscoveryResult> {
-  const binary = resolveAgyBinary();
+async function probe(configDir: string, name: string, provider?: AgyDiscoveryProviderEgress, deps: AgyDiscoveryDeps = {}): Promise<AgyDiscoveryResult> {
+  const binary = (deps.resolveBinary ?? resolveAgyBinary)();
   const executable = binary && readAgyExecutable(binary);
   if (!executable) return { ok: false, reason: "provider", error: "Antigravity CLI (`agy`) was not found." };
   const workspace = await createTurnWorkspace(configDir);
   let child: AgyAcpChild | undefined;
   try {
-    const env = { ...baseScopedEnv(), NO_COLOR: "1", TMPDIR: workspace.tmp, TEMP: workspace.tmp, TMP: workspace.tmp };
-    const version = await probeAgyVersion(executable.path, path => run(path, ["--version"], {
-      cwd: workspace.dir, env, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true,
-    }).then(r => r.stdout, () => undefined));
+    const env = agyAcpProbeEnv(workspace, deps.hostEnv);
+    const version = deps.probeVersion
+      ? await deps.probeVersion(executable.path, env, workspace.dir)
+      : await probeAgyVersion(executable.path, path => run(path, ["--version"], {
+        cwd: workspace.dir, env, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true,
+      }).then(r => r.stdout, () => undefined));
     if (!version.ok) {
       return { ok: false, reason: "provider", error: version.reason === "too_old" ? `Antigravity CLI ${AGY_ACP_MIN_VERSION.join(".")} or later is required.` : "Antigravity CLI version check failed." };
     }
@@ -180,13 +190,17 @@ async function probe(configDir: string, name: string): Promise<AgyDiscoveryResul
       return { ok: false, reason: "provider", error: "Antigravity CLI binary changed during probe." };
     }
     const profile = launchForProfile(name, version.version);
-    child = defaultAgyAcpSpawn(executable.path, ["acp", "--sandbox", ...profile.args], {
-      cwd: workspace.dir, env: { ...env, ...profile.env },
+    const networkEnv = agyAcpNetworkEnv(workspace, provider, deps.hostEnv);
+    child = (deps.spawn ?? defaultAgyAcpSpawn)(executable.path, ["acp", "--sandbox", ...profile.args], {
+      cwd: workspace.dir, env: { ...networkEnv, ...profile.env },
     });
     return await readAgyCatalog(child, workspace.dir);
   } finally {
     try {
-      if (child?.pid !== undefined) await reapProcessTree(child, { graceMs: 1000, reapTimeoutMs: 5000 });
+      if (child?.pid !== undefined) {
+        if (deps.reap) await deps.reap(child);
+        else await reapProcessTree(child, { graceMs: 1000, reapTimeoutMs: 5000 });
+      }
       await workspace.remove();
     } catch (error) {
       if (!(error instanceof AgyAcpCleanupError)) throw error;
@@ -194,22 +208,31 @@ async function probe(configDir: string, name: string): Promise<AgyDiscoveryResul
   }
 }
 
-export function discoverAgyModels(configDir: string, selection: { name: string; authority: string }): Promise<AgyDiscoveryResult> {
+export function discoverAgyModels(
+  configDir: string, selection: { name: string; authority: string },
+  provider?: AgyDiscoveryProviderEgress, deps?: AgyDiscoveryDeps,
+): Promise<AgyDiscoveryResult> {
   const { name, authority } = selection;
-  const pending = flights.get(authority);
+  if (deps) return probe(configDir, name, provider, deps).catch((): AgyDiscoveryResult => ({ ok: false, reason: "provider", error: "Antigravity ACP probe failed." }));
+  const flightKey = JSON.stringify([
+    authority,
+    provider?.proxy === undefined ? "inherit" : provider.proxy,
+    provider?.noProxy ?? null,
+  ]);
+  const pending = flights.get(flightKey);
   if (pending) return pending;
-  const flight = probe(configDir, name)
+  const flight = probe(configDir, name, provider)
     .catch((): AgyDiscoveryResult => ({ ok: false, reason: "provider", error: "Antigravity ACP probe failed." }))
-    .finally(() => flights.delete(authority));
-  flights.set(authority, flight);
+    .finally(() => flights.delete(flightKey));
+  flights.set(flightKey, flight);
   return flight;
 }
 
-export async function testAgyProvider(configDir = getConfigDir()) {
+export async function testAgyProvider(provider?: AgyDiscoveryProviderEgress, configDir = getConfigDir()) {
   const started = Date.now();
   const selection = agyCatalogSelection(configDir);
   if (!selection) return { ok: false, latencyMs: 0, error: "Selected Antigravity account is unavailable." };
-  const live = await discoverAgyModels(configDir, selection);
+  const live = await discoverAgyModels(configDir, selection, provider);
   const latencyMs = Date.now() - started;
   return live.ok
     ? { ok: true, latencyMs, models: live.models.length, message: `Connected. ${live.models.length} models.` }

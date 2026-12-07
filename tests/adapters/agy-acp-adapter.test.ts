@@ -892,6 +892,60 @@ describe("agy acp turn", () => {
     expect(h.removed).toBe(true);
   });
 
+  test("forwards inherited proxy env to ACP turns while keeping --version offline and refusing malformed provider.proxy without leaking secrets", async () => {
+    const prevHttps = process.env.HTTPS_PROXY;
+    const prevNoProxy = process.env.NO_PROXY;
+    try {
+      process.env.HTTPS_PROXY = "http://127.0.0.1:7890";
+      delete process.env.NO_PROXY;
+      const probeEnvs: Record<string, string>[] = [];
+      const h = await run(script(), {
+        deps: {
+          probeVersion: undefined,
+          spawn: (_binary, args, options) => {
+            if (args[0] === "--version") {
+              probeEnvs.push(options.env);
+              const probe = new FakeChild();
+              queueMicrotask(() => { probe.stdout.end("1.5.20\n"); probe.emit("close", 0); });
+              return probe as unknown as AgyAcpChild;
+            }
+            const child = new FakeChild();
+            script()(child, []);
+            probeEnvs.push(options.env);
+            return child as unknown as AgyAcpChild;
+          },
+        },
+      });
+      expect(terminal(h)).toEqual([{ type: "done" }]);
+      expect(probeEnvs[0]?.HTTPS_PROXY).toBeUndefined();
+      expect(probeEnvs[1]?.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
+      expect(probeEnvs[1]?.NO_PROXY).toContain("127.0.0.1");
+
+      const badEvents: AdapterEvent[] = [];
+      let removed = false;
+      const badAdapter = createAgyAcpAdapter(
+        { ...provider, proxy: "ftp://fixture-user:fixture-pass@proxy.example.test:21" },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.20" }),
+          createWorkspace: async () => ({ dir: "/tmp/ocx-agy-bad-proxy", tmp: "/tmp/ocx-agy-bad-proxy/.tmp", remove: async () => { removed = true; } }),
+        },
+      );
+      await runWithRequestPeer({ local: true }, () => badAdapter.runTurn!(parsed(), {
+        headers: new Headers(), translatorBudget: undefined as never,
+      }, event => badEvents.push(event)));
+      expect(removed).toBe(true);
+      expect(badEvents).toEqual([expect.objectContaining({ type: "error", status: 400, code: "agy_acp_invalid_proxy" })]);
+      expect(JSON.stringify(badEvents)).not.toContain("fixture-pass");
+      expect(JSON.stringify(badEvents)).not.toContain("proxy.example.test");
+    } finally {
+      if (prevHttps === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = prevHttps;
+      if (prevNoProxy === undefined) delete process.env.NO_PROXY;
+      else process.env.NO_PROXY = prevNoProxy;
+    }
+  });
+
   test("refuses an unsupported effort before starting ACP", async () => {
     const h = await run(script(), { parsed: parsed({}, "constructor") });
     expect(h.spawned).toBe(0);

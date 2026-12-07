@@ -115,7 +115,9 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   The redactor publishes safe prefixes on each update and reports buffered activity to the streaming
   watchdog. It preserves ACP arrival order across channels. If an uncertain suffix holds up a full queue,
   it masks that suffix and continues scanning for its continuation in the original channel. Protocol errors may include a numeric
-  code. Probe and turn workspaces are created under the
+  code. `src/adapters/agy-acp/env.ts` keeps `agy --version` strictly offline while forwarding proxy
+  and CA trust variables (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` and `SSL_CERT_FILE`/`SSL_CERT_DIR`/`AGY_CA_CERT`/`NODE_EXTRA_CA_CERTS`)
+  — or the provider row's `proxy`/`noProxy` override — to networked `agy acp` subprocesses with loopback bypass and fixed-text refusal on malformed proxy settings. Probe and turn workspaces are created under the
   system temporary directory outside the OpenCodex home. Windows requires a private NTFS ACL before either
   child can start. Retained workspaces can accumulate when cleanup repeatedly cannot be confirmed.
   A confirmed spawn failure without an assigned PID leaves no process to reap. Deferred startup errors

@@ -146,6 +146,148 @@ test("rejects duplicate config IDs across categories", () => {
   ])).toBeUndefined();
 });
 
+describe("ACP child proxy and CA environment", () => {
+  const workspace = { tmp: "/tmp/ocx-agy-env-test/.tmp" };
+
+  test("inherits host proxy and CA vars with loopback bypass while dropping unrelated secrets", async () => {
+    const { agyAcpNetworkEnv, agyAcpProbeEnv } = await import("../../src/adapters/agy-acp/env");
+    const host = {
+      PATH: "/usr/bin",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      NO_PROXY: "corp.internal",
+      AGY_CA_CERT: "/etc/ssl/custom-ca.pem",
+      OPENCODEX_ADMIN_AUTH_TOKEN: "secret-admin-token",
+      OPENAI_API_KEY: "sk-secret-value",
+    };
+    const probeEnv = agyAcpProbeEnv(workspace, host);
+    expect(probeEnv.HTTPS_PROXY).toBeUndefined();
+    expect(probeEnv.AGY_CA_CERT).toBeUndefined();
+
+    const env = agyAcpNetworkEnv(workspace, undefined, host);
+    expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
+    expect(env.NO_PROXY).toBe("corp.internal,127.0.0.1,localhost,::1");
+    expect(env.AGY_CA_CERT).toBe("/etc/ssl/custom-ca.pem");
+    expect(env.OPENCODEX_ADMIN_AUTH_TOKEN).toBeUndefined();
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+  });
+
+  test("honors per-provider direct, explicit HTTP/SOCKS5 proxy, and noProxy overrides", async () => {
+    const { agyAcpNetworkEnv } = await import("../../src/adapters/agy-acp/env");
+    const host = {
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      ALL_PROXY: "socks5h://127.0.0.1:7891",
+      NO_PROXY: "host.local",
+    };
+
+    const direct = agyAcpNetworkEnv(workspace, { proxy: "direct" }, host);
+    expect(direct.HTTP_PROXY).toBeUndefined();
+    expect(direct.HTTPS_PROXY).toBeUndefined();
+    expect(direct.ALL_PROXY).toBeUndefined();
+
+    const http = agyAcpNetworkEnv(workspace, { proxy: "http://proxy.example:8080", noProxy: ["internal.test"] }, host);
+    expect(http.HTTP_PROXY).toBe("http://proxy.example:8080/");
+    expect(http.HTTPS_PROXY).toBe("http://proxy.example:8080/");
+    expect(http.ALL_PROXY).toBeUndefined();
+    expect(http.NO_PROXY).toBe("internal.test,127.0.0.1,localhost,::1");
+
+    const socks = agyAcpNetworkEnv(workspace, { proxy: "socks5h://127.0.0.1:1080" }, host);
+    expect(socks.ALL_PROXY).toBe("socks5h://127.0.0.1:1080");
+    expect(socks.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+    expect(socks.NO_PROXY).toBe("127.0.0.1,localhost,::1");
+
+    const clean = agyAcpNetworkEnv(workspace, undefined, {});
+    expect(clean.NO_PROXY).toBeUndefined();
+  });
+
+  test("live-model discovery honors provider direct and explicit proxy overrides", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { discoverAgyModels } = await import("../../src/adapters/agy-acp/live-models");
+    const configDir = mkdtempSync(join(tmpdir(), "ocx-agy-disc-env-"));
+    roots.push(configDir);
+
+    const runDiscovery = async (
+      provider: { proxy?: string | null; noProxy?: string | string[] } | undefined,
+      hostEnv: NodeJS.ProcessEnv,
+    ) => {
+      let seenProbeEnv: Record<string, string> | undefined;
+      let seenAcpEnv: Record<string, string> | undefined;
+      const models = await discoverAgyModels(configDir, { name: "default", authority: "test-auth" }, provider, {
+        resolveBinary: () => process.execPath,
+        hostEnv,
+        probeVersion: async (_bin, env) => { seenProbeEnv = env; return { ok: true, version: "1.5.20" }; },
+        reap: async () => {},
+        spawn: (_bin, _args, options) => {
+          seenAcpEnv = options.env;
+          const stdin = new PassThrough();
+          const stdout = new PassThrough();
+          const stderr = new PassThrough();
+          const child = Object.assign(new EventEmitter(), {
+            stdin, stdout, stderr, pid: 5150, exitCode: null, signalCode: null, kill: () => true,
+          });
+          let buf = "";
+          stdin.on("data", (chunk: Buffer) => {
+            buf += chunk.toString("utf8");
+            let end: number;
+            while ((end = buf.indexOf("\n")) >= 0) {
+              const frame = JSON.parse(buf.slice(0, end)) as { id: number; method: string };
+              buf = buf.slice(end + 1);
+              if (frame.method === "initialize") {
+                stdout.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1 } }) + "\n");
+              } else if (frame.method === "session/new") {
+                stdout.write(JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: frame.id,
+                  result: {
+                    sessionId: "s-disc",
+                    configOptions: [{
+                      id: "model",
+                      name: "Model",
+                      category: "model",
+                      type: "select",
+                      currentValue: "gemini-4-neon",
+                      options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+                    }],
+                  },
+                }) + "\n");
+              }
+            }
+          });
+          return child as unknown as AgyAcpChild;
+        },
+      });
+      return { models, seenProbeEnv, seenAcpEnv };
+    };
+
+    const direct = await runDiscovery({ proxy: "direct" }, { HTTPS_PROXY: "http://127.0.0.1:7890" });
+    expect(direct.models.ok && direct.models.models.map(m => m.id)).toEqual(["gemini-4-neon"]);
+    expect(direct.seenProbeEnv?.HTTPS_PROXY).toBeUndefined();
+    expect(direct.seenAcpEnv?.HTTPS_PROXY).toBeUndefined();
+
+    const inherited = await runDiscovery(undefined, {
+      HTTPS_PROXY: "http://inherited.example:8080", SSL_CERT_FILE: "/ca.pem",
+      NODE_EXTRA_CA_CERTS: "/node-ca.pem", OPENAI_API_KEY: "fixture-secret",
+    });
+    expect(inherited.models.ok && inherited.models.models.map(m => m.id)).toEqual(["gemini-4-neon"]);
+    expect(inherited.seenAcpEnv?.HTTPS_PROXY).toBe("http://inherited.example:8080");
+    expect(inherited.seenAcpEnv?.SSL_CERT_FILE).toBe("/ca.pem");
+    expect(inherited.seenAcpEnv?.NODE_EXTRA_CA_CERTS).toBe("/node-ca.pem");
+    expect(inherited.seenAcpEnv?.OPENAI_API_KEY).toBeUndefined();
+
+    const explicit = await runDiscovery({ proxy: "http://proxy.example.test:8080", noProxy: ["internal.test"] }, {
+      HTTPS_PROXY: "http://inherited.example:8080", SSL_CERT_FILE: "/ca.pem",
+      NODE_EXTRA_CA_CERTS: "/node-ca.pem", OPENAI_API_KEY: "fixture-secret",
+    });
+    expect(explicit.models.ok && explicit.models.models.map(m => m.id)).toEqual(["gemini-4-neon"]);
+    expect(explicit.seenProbeEnv?.HTTPS_PROXY).toBeUndefined();
+    expect(explicit.seenAcpEnv?.HTTPS_PROXY).toBe("http://proxy.example.test:8080/");
+    expect(explicit.seenAcpEnv?.SSL_CERT_FILE).toBe("/ca.pem");
+    expect(explicit.seenAcpEnv?.NODE_EXTRA_CA_CERTS).toBe("/node-ca.pem");
+    expect(explicit.seenAcpEnv?.OPENAI_API_KEY).toBeUndefined();
+    expect(explicit.seenAcpEnv?.NO_PROXY).toBe("internal.test,127.0.0.1,localhost,::1");
+  });
+});
+
 describe("ACP output streaming", () => {
   test.each(["text_delta", "thinking_delta"] as const)("masks opaque OAuth fields in %s across frame boundaries", type => {
     const seen: string[] = [];

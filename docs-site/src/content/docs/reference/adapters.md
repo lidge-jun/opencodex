@@ -1146,6 +1146,14 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   On POSIX, cleanup confirms that the CLI's process group is gone before removing the workspace.
   A descendant that deliberately leaves the group is outside that check. Removing the workspace exposes no
   pre-existing user files.
+- Offline `agy --version` probes use only the minimal scoped environment allowlist. Networked `agy acp --sandbox`
+  subprocesses (turns and live model discovery) inherit host proxy and CA trust variables (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) with loopback bypass (forwarded without
+  provider-egress validation) or apply the provider row's validated `proxy`/`noProxy` override (see
+  [provider proxy settings](/reference/configuration/providers/)). Malformed provider `proxy`/`noProxy` settings prevent
+  launching the networked ACP subprocess (the offline version probe may already have run): inference turns fail with
+  fixed HTTP `400 agy_acp_invalid_proxy` without exposing URLs or credentials, while live discovery reports a provider
+  failure so the catalog records `provider` and falls back to the stale or configured catalog.
 - `end_turn` completes; `max_tokens` truncates the answer. A `refusal` ends a Responses stream with `response.failed` and `invalid_prompt` so Codex stops retrying.
   `max_turn_requests`, an unrequested `cancelled` and an unknown stop reason fail the turn.
 - Refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and
