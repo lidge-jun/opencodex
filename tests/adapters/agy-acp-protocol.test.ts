@@ -16,6 +16,32 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) removeTreeWithRetry(root); clearAgyVersionCacheForTests(); });
 
 describe("frames", () => {
+  test("priority budget preserves the current user turn when small anchors leave room", () => {
+    const budget = 1000;
+    for (const user of ["x".repeat(600), "界".repeat(200), "😀".repeat(150)]) {
+      const parsed = { context: { systemPrompt: ["rules"], messages: [
+        { role: "developer", content: "old".repeat(500) },
+        { role: "user", content: "prior" },
+        { role: "assistant", content: [{ type: "text", text: "reply" }] },
+        { role: "user", content: user },
+        { role: "developer", content: "final" },
+      ] } } as unknown as OcxParsedRequest;
+      const output = buildAcpPrompt(parsed, true, undefined, budget);
+      expect(output).toContain(user);
+      expect(Buffer.byteLength(output)).toBeLessThanOrEqual(budget);
+      expect(output).not.toContain("\uFFFD");
+    }
+  });
+
+  test("priority budget clips an oversized current user turn within the byte ceiling", () => {
+    const user = "😀".repeat(500);
+    const parsed = { context: { messages: [{ role: "user", content: user }] } } as unknown as OcxParsedRequest;
+    const output = buildAcpPrompt(parsed, false, undefined, 1000);
+    expect(output).not.toContain(user);
+    expect(output).toContain("[...truncated...]");
+    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(1000);
+    expect(output).not.toContain("\uFFFD");
+  });
   test("classification is by shape: requests, notifications and replies may share ids", () => {
     expect(classifyFrame({ jsonrpc: "2.0", id: 2, method: "session/request_permission", params: {} })).toMatchObject({ kind: "request", id: 2 });
     expect(classifyFrame({ jsonrpc: "2.0", id: 2, result: {} })).toMatchObject({ kind: "response", id: 2 });

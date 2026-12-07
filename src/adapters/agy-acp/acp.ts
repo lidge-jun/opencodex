@@ -341,6 +341,7 @@ export function buildAcpPrompt(
   const priorUser = before.findLastIndex(m => m.role === "user");
   const priorReply = before.findLastIndex(m => m.role === "assistant" && m.content.some(p => p.type === "text"));
   const final = messages.at(-1);
+  let latestUserBlock = -1;
   const pairedCall = final?.role === "toolResult" ? messages.findLastIndex(m =>
     m.role === "assistant" && m.content.some(p => p.type === "toolCall" && p.id === final.toolCallId)) : -1;
   for (const [index, message] of messages.entries()) {
@@ -374,6 +375,7 @@ export function buildAcpPrompt(
     }
     if (!text.trim()) continue;
     const label = message.role === "assistant" ? "Assistant" : message.role === "developer" ? "System" : "User";
+    if (index === latestUser) latestUserBlock = blocks.length;
     add(fence(label, text), priority, callIds ? { callIds, assistantCalls } : {});
   }
   if (!blocks.length) return "(empty)";
@@ -391,9 +393,25 @@ export function buildAcpPrompt(
   // Reserve space for both ends of each anchor (a command result often ends with its exit status).
   const header = "[truncated]\n";
   let remaining = budgetBytes - Buffer.byteLength(header, "utf8");
-  const count = Math.max(1, blocks.filter(b => b.priority).length);
-  const allowance = Math.floor(remaining / count) - 2;
-  if (allowance < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
+  const priority = blocks.flatMap((block, index) => block.priority ? [index] : []);
+  const available = remaining - priority.length * 2;
+  const fairShare = Math.floor(available / Math.max(1, priority.length));
+  if (fairShare < 1) throw new UnsupportedAcpMedia("The inline images exceed the ACP replay budget.");
+  const allowances = new Map<number, number>();
+  const others = priority.filter(index => index !== latestUserBlock).sort((a, b) => blocks[a]!.bytes - blocks[b]!.bytes);
+  let unallocated = available;
+  if (latestUserBlock >= 0) {
+    const reserved = others.reduce((sum, index) => sum + Math.min(blocks[index]!.bytes, fairShare), 0);
+    const claim = Math.min(blocks[latestUserBlock]!.bytes, available - reserved);
+    allowances.set(latestUserBlock, claim);
+    unallocated -= claim;
+  }
+  for (const [position, index] of others.entries()) {
+    const share = Math.floor(unallocated / (others.length - position));
+    const allocation = Math.min(blocks[index]!.bytes, share);
+    allowances.set(index, allocation);
+    unallocated -= allocation;
+  }
   const kept = new Map<number, string>();
   const keep = (index: number, text: string) => {
     kept.set(index, text);
@@ -401,6 +419,7 @@ export function buildAcpPrompt(
   };
   for (const [i, block] of blocks.entries()) {
     if (!block.priority) continue;
+    const allowance = allowances.get(i)!;
     if (block.bytes <= allowance) {
       keep(i, block.text);
     } else if (block.assistantCalls) {
