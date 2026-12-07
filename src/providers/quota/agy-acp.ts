@@ -126,7 +126,8 @@ const flights = new Map<string, Promise<UsageResult>>();
 export function probeAgyUsage(provider: Pick<OcxProviderConfig, "proxy" | "noProxy">, configDir = getConfigDir()): Promise<UsageResult> {
   const selection = agyCatalogSelection(configDir), binary = resolveAgyBinary(), executable = binary && readAgyExecutable(binary);
   if (!selection || !executable) return Promise.resolve(failed);
-  const key = JSON.stringify([selection.authority, executable.identity]);
+  // Share a flight only when the child would also take the same network route.
+  const key = JSON.stringify([selection.authority, executable.identity, provider.proxy ?? null, provider.noProxy ?? null]);
   const existing = flights.get(key);
   if (existing) return existing;
   const pending = runAgyUsage({ binary, configDir, profile: selection.name, provider }).finally(() => flights.delete(key));

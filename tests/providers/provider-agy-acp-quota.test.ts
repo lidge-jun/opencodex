@@ -135,3 +135,28 @@ test("a Windows child still running at the deadline is reaped", async () => {
   expect(output).toBeUndefined();
   expect(reaped).toBe(1);
 });
+test("concurrent usage probes share a flight only for the same network route", async () => {
+  if (process.platform === "win32") return;
+  const { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agy-quota-flight-"));
+  const oldBin = process.env.OPENCODEX_AGY_BIN;
+  try {
+    const bin = join(dir, "agy"), calls = join(dir, "calls");
+    writeFileSync(bin, `#!${process.execPath}\nconst fs = require("node:fs");\nif (process.argv[2] === "--version") console.log("1.5.20");\nelse { fs.appendFileSync(${JSON.stringify(calls)}, "x"); setTimeout(() => console.log(${JSON.stringify(JSON.stringify(valid))}), 150); }\n`);
+    chmodSync(bin, 0o755);
+    process.env.OPENCODEX_AGY_BIN = bin;
+    const { probeAgyUsage } = await import(modulePath);
+    const count = () => existsSync(calls) ? readFileSync(calls, "utf8").length : 0;
+    const same = await Promise.all([probeAgyUsage({ proxy: "http://127.0.0.1:9" }, dir), probeAgyUsage({ proxy: "http://127.0.0.1:9" }, dir)]);
+    expect(same.map((r: any) => r.ok)).toEqual([true, true]);
+    expect(count()).toBe(1);
+    const different = await Promise.all([probeAgyUsage({ proxy: "http://127.0.0.1:9" }, dir), probeAgyUsage({ proxy: "http://127.0.0.1:10" }, dir), probeAgyUsage({ noProxy: ["example.test"] }, dir)]);
+    expect(different.map((r: any) => r.ok)).toEqual([true, true, true]);
+    expect(count()).toBe(4);
+  } finally {
+    if (oldBin === undefined) delete process.env.OPENCODEX_AGY_BIN; else process.env.OPENCODEX_AGY_BIN = oldBin;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
