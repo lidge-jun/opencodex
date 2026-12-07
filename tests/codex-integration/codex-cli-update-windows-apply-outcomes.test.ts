@@ -5,7 +5,7 @@ import { join, dirname } from "node:path";
 import { applyCodexCliUpdate } from "../../src/codex/cli-update-apply";
 import { createCodexCliUpdatePlan } from "../../src/codex/cli-update-plan";
 import { inspectCodexCliInstall } from "../../src/codex/cli-install-provenance";
-import { holdWindowsCodexCliPlanToolchain, withWindowsCodexCliPlanToolchain } from "../../src/codex/cli-windows-plan-provenance";
+import { holdWindowsCodexCliPlanToolchain, withWindowsCodexCliPlanToolchain, windowsCodexCliPlanRefusalForTests } from "../../src/codex/cli-windows-plan-provenance";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 import { spawnTestChild } from "../helpers/spawn-test-child";
 import { runCodexCliUpdateJobWork } from "../../src/codex/cli-update-job-execution";
@@ -13,17 +13,29 @@ import { createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS, WINDOWS_AP
 
 const { fixture, approved } = createWindowsApplyFixtures();
 
+function diagnosticInspection() {
+  const refusals: NonNullable<ReturnType<typeof windowsCodexCliPlanRefusalForTests>>[] = [];
+  return { refusals, inspect: async (deps: Parameters<typeof inspectCodexCliInstall>[0]) => {
+    const report = await inspectCodexCliInstall(deps);
+    const refusal = windowsCodexCliPlanRefusalForTests(report);
+    if (refusal) refusals.push(refusal);
+    return report;
+  } };
+}
+
 native("Windows cancellation and unknown session observation cannot start an installer", async () => {
   const f = await fixture(), id = await approved(f); let installs = 0;
+  const diagnostic = diagnosticInspection();
   const install = async () => { installs++; return { terminal: true, exitCode: 0 }; };
   const abort = new AbortController(); abort.abort();
   expect((await applyCodexCliUpdate(id, { ...f.deps, install, signal: abort.signal })).reason).toBe("cancelled");
-  expect((await applyCodexCliUpdate(id, { ...f.deps, install,
-    scanProcesses: () => ({ kind: "unavailable" }) })).reason).toBe("blocked_process_state_unknown");
+  const unknown = await applyCodexCliUpdate(id, { ...f.deps, install, inspect: diagnostic.inspect,
+    scanProcesses: () => ({ kind: "unavailable" }) });
+  expect(unknown.reason, JSON.stringify(diagnostic.refusals)).toBe("blocked_process_state_unknown");
   let scans = 0;
-  expect((await applyCodexCliUpdate(id, { ...f.deps, install,
-    scanProcesses: () => ++scans < 3 ? { kind: "observed", processes: [] } : { kind: "unavailable" } })).reason)
-    .toBe("blocked_process_state_unknown");
+  const laterUnknown = await applyCodexCliUpdate(id, { ...f.deps, install, inspect: diagnostic.inspect,
+    scanProcesses: () => ++scans < 3 ? { kind: "observed", processes: [] } : { kind: "unavailable" } });
+  expect(laterUnknown.reason, JSON.stringify(diagnostic.refusals)).toBe("blocked_process_state_unknown");
   expect(scans).toBe(3);
   expect(installs).toBe(0);
 }, WINDOWS_APPLY_BUDGET_MS);
@@ -35,7 +47,8 @@ native.each(["auxiliary", "shim", "hidden-lock", "extra-file", "new-empty-backin
     mkdirSync(dirname(nested), { recursive: true }); renameSync(join(f.prefix, backingRoot), nested);
   }
   const id = await approved(f);
-  const result = await applyCodexCliUpdate(id, { ...f.deps, install: async () => {
+  const diagnostic = diagnosticInspection();
+  const result = await applyCodexCliUpdate(id, { ...f.deps, inspect: diagnostic.inspect, install: async () => {
     if (kind === "auxiliary") write(join(f.prefix, mainRoot, "README.md"), "changed");
     if (kind === "shim") write(join(f.prefix, "codex.ps1"), "changed");
     if (kind === "hidden-lock") write(join(f.prefix, "node_modules/.package-lock.json"), "{}");
@@ -44,7 +57,7 @@ native.each(["auxiliary", "shim", "hidden-lock", "extra-file", "new-empty-backin
     if (kind === "selection") f.deps.inspectionDeps.env.CODEX_CLI_PATH = join(f.prefix, "other.cmd");
     return { terminal: true, exitCode: 1 };
   } });
-  expect(result, JSON.stringify(result)).toMatchObject({ outcome: "ambiguous", leaseRetained: false });
+  expect(result, JSON.stringify({ result, refusals: diagnostic.refusals })).toMatchObject({ outcome: "ambiguous", leaseRetained: false });
 }, WINDOWS_APPLY_BUDGET_MS);
 
 native("Windows uncertain installer retains lease and staging until owning process exits", async () => {

@@ -1372,7 +1372,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
   if (url.pathname === "/api/claude-desktop/status" && req.method === "GET") {
     try {
       const { claudeDesktopIntegrationEnabled } = await import("../../codex/desired-state");
-      const { inspectDesktop3pConfigLibrary } = await import("../../claude/desktop-3p");
+      const { desktopAppliedLabelsStale, inspectDesktop3pConfigLibrary } = await import("../../claude/desktop-3p");
       const { resolveClaudeDesktopApplyMode, inspectDesktopFirstParty, observeClaudeDesktopMode } = await import("../../claude/desktop-first-party");
       const { getClaudeInterceptState } = await import("../../claude/intercept/runtime");
       const { DESKTOP_PICKER_ID_SUGGESTIONS, readInterceptBindings } = await import("../../claude/intercept/model-bindings");
@@ -1400,11 +1400,16 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         // Picker mode: the controller's view while it runs, else the static offline status.
         picker: await (await import("./claude-desktop-picker-routes")).pickerStatusFor(persisted),
       };
+      const appliedModels = gatewayApplied
+        ? (await import("../../claude/desktop-model-visibility")).readAppliedDesktopModels(observed.selectedProfilePath)
+        : null;
       const applied = mode === "first-party" ? firstPartySeen.applied : gatewayApplied;
       // "Needs update" is only meaningful while the integration is wanted. When the
       // durable switch is OFF, a leftover drifted profile is residue to clear — not
       // a stale apply the operator should refresh.
-      const stale = desiredEnabled && (mode === "first-party" ? firstPartySeen.stale : observed.kind === "gateway_drifted");
+      const stale = desiredEnabled && (mode === "first-party"
+        ? firstPartySeen.stale
+        : observed.kind === "gateway_drifted" || desktopAppliedLabelsStale(persisted, appliedModels));
       const { getDesktopHealth } = await import("../../claude/desktop-health");
       const { claudeDesktopPolicyHealth, getCachedClaudeDesktopPolicy } = await import("../../claude/desktop-policy");
       const policyState = deps.probeClaudeDesktopPolicy
@@ -1445,7 +1450,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         onDiskFingerprint: observed.fingerprint ?? null,
         configPath: observed.selectedProfilePath,
         // The list Desktop runs now (#7702), so the dashboard can count and diff against it.
-        appliedModels: gatewayApplied ? (await import("../../claude/desktop-model-visibility")).readAppliedDesktopModels(observed.selectedProfilePath) : null,
+        appliedModels,
         stale,
         // Tri-state by ID match, independent of profile health: null =
         // undeterminable (no/unreadable metadata or no appliedId); a readable
