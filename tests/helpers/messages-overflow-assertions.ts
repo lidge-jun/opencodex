@@ -49,6 +49,15 @@ const REPLAY_REFUSAL_IDS = new Set([
   "sweep-code-upstream_reset_replay_refused-other",
 ]);
 
+// Only these sixteen case/lane pairs replace a historical client compaction indication.
+const POLICY_PRESENTATION_LANES = new Set<Row["lane"]>(["converter", "direct-stream", "direct-fold", "translated-fold"]);
+const POLICY_PRESENTATIONS = new Map([
+  ["sweep-code-cyber_policy-phrase", "Request blocked by the upstream cybersecurity policy."],
+  ["sweep-code-misalignment_policy_violation-phrase", "The provider refused this request under its policy."],
+  ["sweep-code-invalid_prompt-phrase", "The provider refused this request."],
+  ["sweep-code-bio_policy-phrase", "The provider refused this request under its policy."],
+]);
+
 function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
   const outcome = golden.outcomes[key(base)]!;
   expect(outcome).toBeDefined();
@@ -67,6 +76,16 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
   const foldedReplayRefusal = base.lane === "translated-fold" && REPLAY_REFUSAL_IDS.has(base.input.id);
   const streaming = base.lane === "converter" || base.lane === "direct-stream";
   const encodedReplayRefusal = (streaming || base.lane === "direct-fold") && REPLAY_REFUSAL_IDS.has(base.input.id);
+  const policyMessage = POLICY_PRESENTATION_LANES.has(base.lane) ? POLICY_PRESENTATIONS.get(base.input.id) : undefined;
+  if (policyMessage !== undefined) {
+    expect(before).toMatchObject({
+      status: streaming ? 200 : base.lane === "direct-fold" ? 502 : 400,
+      classification: "error", type: "invalid_request_error", code: undefined, clientError: true,
+      clientRecognizes: true, mediaType: streaming ? null : "application/json",
+      internalDecisions: base.lane === "direct-fold"
+        ? { status: false, writer: false, "direct-collector": false } : { status: false, writer: false },
+    });
+  }
   if (correctedReplayRefusal) {
     expect(before.status).toBe(base.lane === "translated-http" ? 429 : base.lane === "translated-json" ? 502 : 400);
     expect(before.type).toBe(base.lane === "translated-http" ? "rate_limit_error" : base.lane === "translated-json" ? "api_error" : "invalid_request_error");
@@ -117,7 +136,7 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
     type: "rate_limit_error", code: "upstream_reset_replay_refused", clientRecognizes: false,
     internalDecisions: base.lane === "direct-fold"
       ? { status: false, writer: false, "direct-refusal": false } : { status: false, writer: false },
-  } : correctedOverflow || correctedGeneric ? {
+  } : policyMessage !== undefined ? { ...before, clientRecognizes: false } : correctedOverflow || correctedGeneric ? {
     ...before,
     status: ["direct-fold", "translated-http", "translated-fold", "translated-json"].includes(base.lane) ? 400 : 200,
     clientRecognizes: true,
@@ -139,6 +158,15 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
   }
   expect(current.input).toEqual(base.input);
   const after = current.head;
+  if (policyMessage !== undefined) {
+    expect(after.clientError).toBe(true);
+    expect(after.mediaType).toBe(before.mediaType);
+    expect(after.replayPolicy).toEqual({ retryHeader: streaming ? null : "false", retryAfter: null,
+      proxyOwned: false, nonReplayable: false, automaticReplayBlocked: !streaming });
+    expect(JSON.parse(streaming ? after.text.split("data: ").at(-1)! : after.text)).toEqual({
+      type: "error", error: { type: "invalid_request_error", message: policyMessage }, retryable: false,
+    });
+  }
   if (correctedReplayRefusal || foldedReplayRefusal || encodedReplayRefusal) {
     expect(after.clientError).toBe(true);
     expect(after.mediaType).toBe(streaming ? null : "application/json");
@@ -170,7 +198,7 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
     if (!base.input.fault) expect(base.input.eventLanes).toContain(base.lane);
   }
   expect(before.clientRecognizes).toBe(base.input.recovery[base.lane]);
-  expect(after.clientRecognizes).toBe(correctedReplayRefusal || foldedReplayRefusal || encodedReplayRefusal ? false : correctedOverflow || correctedGeneric ? true : base.input.recovery[base.lane]);
+  expect(after.clientRecognizes).toBe(policyMessage !== undefined || correctedReplayRefusal || foldedReplayRefusal || encodedReplayRefusal ? false : correctedOverflow || correctedGeneric ? true : base.input.recovery[base.lane]);
   expect(after.clientRecognizes).toBe(expected.clientRecognizes);
   expect(after.internalDecisions).toEqual(expected.internalDecisions);
   if (classification === "success" || base.input.fixedLocal) {
