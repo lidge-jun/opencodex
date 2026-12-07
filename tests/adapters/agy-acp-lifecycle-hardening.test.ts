@@ -37,3 +37,29 @@ test("harness failure interrupts the turn without exposing stderr", async () => 
   expect(JSON.stringify(terminal(h))).not.toContain("private");
   expect(reaped).toBe(1);
 });
+
+test("caller abort waits for the cancelled prompt to settle before reaping", async () => {
+  const controller = new AbortController();
+  let reapedAt = 0;
+  let repliedAt = 0;
+  let promptId: unknown;
+  const h = await run(script((frame, api) => {
+    if (frame.method === "session/prompt") { promptId = frame.id; setTimeout(() => controller.abort(), 0); return true; }
+    if (frame.method === "session/cancel") { setTimeout(() => { repliedAt = Date.now(); api.reply(promptId, { stopReason: "cancelled" }); }, 30); return true; }
+  }), { abort: controller, deps: { reap: async () => { reapedAt = Date.now(); } } });
+  expect(h.sent.map(frame => frame.method)).toContain("session/cancel");
+  expect(repliedAt).toBeGreaterThan(0);
+  expect(reapedAt).toBeGreaterThanOrEqual(repliedAt);
+});
+
+test("caller abort bounds the cancellation wait when the child never replies", async () => {
+  const controller = new AbortController();
+  let abortedAt = 0;
+  let reapedAt = 0;
+  await run(script((frame) => {
+    if (frame.method === "session/prompt") { setTimeout(() => { abortedAt = Date.now(); controller.abort(); }, 0); return true; }
+    if (frame.method === "session/cancel") return true;
+  }), { abort: controller, deps: { reap: async () => { reapedAt = Date.now(); } } });
+  expect(reapedAt - abortedAt).toBeGreaterThanOrEqual(1400);
+  expect(reapedAt - abortedAt).toBeLessThan(2200);
+});

@@ -50,6 +50,7 @@ export const AGY_ACP_ARGS = ["acp", "--sandbox"] as const;
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const VERSION_TIMEOUT_MS = 10_000;
 const KILL_GRACE_MS = 2_000;
+export const AGY_ACP_CANCEL_GRACE_MS = 1_500;
 const REAP_TIMEOUT_MS = 5_000;
 
 type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
@@ -611,16 +612,46 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       send(build(id));
     };
 
+    let cancelWaitCleanup = (): void => {};
     const turnTimer = setTimeout(() => finish(failure("agy_acp_protocol", "timed out")), turnTimeoutMs);
     const onAbort = (): void => {
-      if (sessionId && prompting) send(sessionCancelFrame(sessionId));
-      finish(undefined, true);
+      if (settled) return;
+      if (!sessionId || !prompting || promptReplied || !stdout) return finish(undefined, true);
+      incoming.abortSignal?.removeEventListener("abort", onAbort);
+      clearTimeout(turnTimer);
+      detachTurn();
+      let tail = buffer;
+      let done = false;
+      const settle = (): void => {
+        if (done) return;
+        done = true;
+        cancelWaitCleanup();
+        finish(undefined, true);
+      };
+      const onData = (chunk: string): void => {
+        tail += chunk;
+        for (let end = tail.indexOf("\n"); end >= 0; end = tail.indexOf("\n")) {
+          const line = tail.slice(0, end);
+          tail = tail.slice(end + 1);
+          try {
+            const frame = classifyFrame(JSON.parse(line));
+            if (frame.kind === "response" && frame.id === promptIdSent) return settle();
+          } catch { /* ignore incomplete or malformed cancellation output */ }
+        }
+        if (tail.length > MAX_ACP_LINE_BYTES) tail = "";
+      };
+      const timer = setTimeout(settle, AGY_ACP_CANCEL_GRACE_MS);
+      cancelWaitCleanup = () => { clearTimeout(timer); stdout.off("data", onData); child.off("close", settle); };
+      stdout.on("data", onData);
+      child.once("close", settle);
+      send(sessionCancelFrame(sessionId));
     };
 
     /** Settle once: reap the child before publishing the terminal event. */
     function finish(terminal: AdapterEvent | undefined, aborted = false, refusal?: { error: unknown }): void {
       if (settled) return;
       settled = true;
+      cancelWaitCleanup();
       clearTimeout(turnTimer);
       incoming.abortSignal?.removeEventListener("abort", onAbort);
       const first = supportsResume && terminal?.type === "done" && terminal.stopReason === "tool_use" && sessionId && !aborted && !incoming.abortSignal?.aborted
@@ -633,6 +664,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const reaped = (
         keepFor ? keepAfterCancel(keepFor, terminal!)
           : keepEndTurn ? keepAfterEndTurn().then(lv => { endLive = lv; endTurnReapedOk = true; })
+          : aborted && !deps.reap && !spawnFailed ? reapProcessTree(child, { graceMs: 0, reapTimeoutMs: REAP_TIMEOUT_MS }).then(() => workspace.remove())
           : cleanup(workspace, spawnFailed ? undefined : child)
       ).catch(error => {
         // The reaper warns and retains the workspace. Keep an existing dispatch refusal.
