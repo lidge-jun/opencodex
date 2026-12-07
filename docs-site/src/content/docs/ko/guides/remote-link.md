@@ -57,6 +57,8 @@ Child에서 `ocx stop`을 실행하면 프로세스나 서비스를 종료하기
 
 ## 링크 상태
 
+전체 OpenCodex가 설치된 Child를 추가하다 실패하고 Home 목록에서 기기가 사라졌다면, Home에서 `ocx link operations --json`을 실행하세요. 기록에는 실패 원인과 당시 연결 ID(`reserved.linkId`)가 남습니다. Child에서 `ocx connect status --json`으로 현재 연결 ID가 일치하는지 확인하세요. 일치할 때만 Child에서 `ocx disconnect --expect-link <link-id>`를 실행하고 연결이 해제되면 `ocx restart`를 실행하세요. 복구를 확인한 뒤 Home에서 `ocx link operations resolve --operation-id <operation-id> --yes`로 해당 기록을 정리할 수 있습니다. 기록을 저장하지 못했다는 안내가 표시되면 오류 화면에 나온 연결 ID를 보관하세요.
+
 - **Connected**는 SSH 터널이 준비되어 Child가 Home 링크를 사용할 수 있다는 뜻입니다.
 - **Reconnecting**은 터널을 다시 연결하는 중이라는 뜻입니다. 재시도 중에는 요청이 일시적으로 `Retry-After`와 함께 `503`을 반환할 수 있습니다. 자기 대시보드에서 연결한 Child에서는 요청이 먼저 터널이 돌아오기를 최대 15초 기다립니다.
 - **Failed**는 조치가 필요하다는 뜻입니다. SSH 인증, 확인한 호스트 키, 포워딩 또는 타임아웃 사유를 확인하세요. SSH 터널을 띄운 쪽이 절전, 장애, 재시작 뒤에도 스스로 다시 시도합니다. Home이 추가한 Child라면 Home이, 자기 대시보드에서 연결한 Child라면 Child가 시도합니다. 타임아웃이나 포워딩 오류 뒤에는 1분 뒤에 다시 시도하고, 다시 실패할 때마다 간격을 두 배로 늘려 최대 5분마다 시도합니다. 인증 오류 뒤에는 5분마다 시도합니다. 호스트 키가 바뀐 경우에는 다시 시도하지 않습니다. 바로 다시 연결하려면 Home 대시보드에서 **Retry**를 누르거나 Home에서 `ocx link reconnect --link-id <id>`를 실행하세요. OpenCodex를 재시작하지 않고 그 링크의 터널만 다시 띄웁니다.

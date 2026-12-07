@@ -204,6 +204,8 @@ To turn this off, set `"linkRequestCompression": false` in the Home's `config.js
 
 ## Troubleshooting
 
+If **Add Child** or `ocx link add` fails after a full OpenCodex Child may have connected, run `ocx link operations --json` on the Home. The recovery record includes the alias, failure code, and the attempt's `reserved.linkId`, even after the Home removes the failed link. Compare that ID with `ocx connect status --json` on the Child. If they match, run `ocx disconnect --expect-link <link-id>` there, then `ocx restart` if it disconnected. A different ID belongs to another enrollment. Once you verify recovery, mark this attempt resolved on the Home with `ocx link operations resolve --operation-id <operation-id> --yes`. If the Home could not save the record, use the link ID in the original failure response.
+
 When a step fails, the dashboard shows the reason and, when SSH reported one, a short sanitized hint from its last non-empty error line under the message. Remote-shell errors can appear there even when the remote shell emits non-UTF-8 text; OpenCodex removes terminal controls, link keys and URL queries and limits the hint's length.
 
 - **Could not connect to the SSH host**: the host must accept your SSH key without a password prompt; `ssh -o BatchMode=yes <alias> true` must succeed from a terminal. A `ProxyCommand` helper such as `cloudflared` must be installed in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin`, `~/.local/bin` or another directory on the PATH OpenCodex runs with.

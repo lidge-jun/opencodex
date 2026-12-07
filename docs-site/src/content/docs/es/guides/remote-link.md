@@ -213,6 +213,8 @@ Si `ocx disconnect` se rechaza antes de empezar a restaurar Claude Desktop, por 
 
 ## Solución de problemas
 
+Si **Agregar Child** u `ocx link add` falla cuando un Child con la instalación completa ya puede estar conectado, ejecuta `ocx link operations --json` en el Home. El registro conserva el alias, el código de error y el campo `reserved.linkId` del intento, incluso si el Home ya eliminó el enlace. Compara ese ID con el que muestra `ocx connect status --json` en el Child. Si coinciden, ejecuta allí `ocx disconnect --expect-link <link-id>` y después `ocx restart` si se desconectó. Un ID distinto corresponde a otro enlace. Una vez verificada la recuperación, marca el intento como resuelto en el Home con `ocx link operations resolve --operation-id <operation-id> --yes`. Si el Home no pudo guardar el registro, usa el ID del enlace de la respuesta de error original.
+
 Cuando un paso falla, el panel de control muestra la razón y, cuando SSH informó de uno, una breve pista desinfectada de su última línea de error no vacía debajo del mensaje. Los errores de shell remoto pueden aparecer allí incluso cuando el shell remoto emite texto que no es UTF-8; OpenCodex elimina los controles de terminal, las claves de enlace y las consultas de URL y limita la longitud de la pista.
 
 - **No se pudo conectar al host SSH**: el host debe aceptar su clave SSH sin una solicitud de contraseña; `ssh -o BatchMode=yes <alias> true` debe tener éxito desde una terminal. Un ayudante `ProxyCommand` como `cloudflared` debe instalarse en `/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin`, `~/.local/bin` u otro directorio en el PATH OpenCodex se ejecuta con.
