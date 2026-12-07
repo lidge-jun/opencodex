@@ -38,6 +38,14 @@ const dirsFor = (entries: Record<string, Entry>, packageRoot = npmRoot, execPath
 // The layout cases below are POSIX paths; on Windows node:path would rewrite them to drive paths.
 const posix = test.skipIf(process.platform === "win32");
 
+test("appending directories preserves each PATH entry and the caller's original spelling", () => {
+  const current = ["original", "", "with spaces"].join(delimiter);
+  const ambiguous = ["tools", "archive"].join(delimiter);
+  expect(appendOwnPackageManagerPath(current, [ambiguous, "", "tool directory"])).toBe([current, "tool directory"].join(delimiter));
+  expect(appendOwnPackageManagerPath(undefined, [ambiguous, ""])).toBeUndefined();
+  expect(appendOwnPackageManagerPath(current, [ambiguous])).toBe(current);
+});
+
 test("the own-prefix lookup adds nothing outside Linux", () => {
   for (const platform of ["darwin", "win32"] as const) {
     expect(ownPackageManagerDirs({ packageRoot: "/opt/node/lib/node_modules/@bitkyc08/opencodex", execPath: "/usr/bin/node", platform })).toEqual([]);
@@ -53,6 +61,15 @@ posix("the install's own npm prefix and the running Node are appended when every
   for (const packageRoot of ["/src/opencodex", "/w/node_modules/@bitkyc08/opencodex", "/p/global/5/.pnpm/x/node_modules/@bitkyc08/opencodex"]) {
     expect(dirsFor(base, packageRoot)).toEqual([]);
   }
+});
+
+posix("only directories representable as one PATH entry qualify for discovery", () => {
+  const unusual = "/home/me/tool:versions";
+  const entries = { ...base, [unusual]: dir() };
+  expect(dirsFor({ ...entries, "/home/me/.npm-global/bin": link(unusual) })).toEqual([]);
+  expect(dirsFor(entries, npmRoot, join(unusual, "node"))).toEqual(["/home/me/.npm-global/bin"]);
+  const safe = { ...base, [unusual]: link("/usr/bin") };
+  expect(dirsFor(safe, npmRoot, join(unusual, "node"))).toEqual(["/home/me/.npm-global/bin", "/usr/bin"]);
 });
 
 posix("a directory reached through a link appends its canonical form, and only through owned hops", () => {

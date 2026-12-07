@@ -1,5 +1,7 @@
 # CLI management and discovery
 
+Integration status uses a 10-second direct management read deadline covering headers and body. Caller cancellation remains effective; mutations receive no deadline or retries.
+
 Connected Hub clients can use the local admin token for the [scoped passive management reads](remote-link.md#hub-transport-relay). Relay key rows retain active and paused status for account listing and use positional display IDs. The stored relay lease is provisioned during connect and replaced after a committed key rotation.
 
 `src/cli/` contains the terminal management interface. Process ownership, startup, stop and service contracts remain in [Runtime](runtime.md); this document owns command discovery, help, management-client presentation and the generated operating reference.

@@ -17,8 +17,8 @@ export const WINDOWS_STOP_CAPS = {
   enumeration: 5_000,
   scheduleServicePid: 2_000,
   taskEnd: 2_000,
-  /** A cold PowerShell reader may borrow room inside the install deadline. */
-  installEvidenceCeiling: 10_000,
+  /** Maximum for a cold evidence read when its caller can reserve the later steps. */
+  coldEvidenceCeiling: 10_000,
   winswStopCommand: 2_000,
   winswPollMargin: 2_000,
   /** Terminate calls and the bind-time handle wait share this window. */

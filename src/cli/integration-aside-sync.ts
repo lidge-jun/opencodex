@@ -5,6 +5,7 @@ import { ASIDE_SYNC_EMPTY_LINES } from "./aside-profile-recovery";
 import { refreshAsideProfilesThroughServer } from "./aside-profiles";
 import { runCatalogAction } from "./catalog-command-result";
 import { CliUsageError, RuntimeApiError, printData, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
+import { linkChildIntegrationGuidance, readLinkChildContext } from "./link-child";
 
 const USAGE = "Usage: ocx integration client sync --client aside [--json]";
 const refusalText = {
@@ -52,6 +53,8 @@ export function handleIntegrationAsideSync(argv: string[], deps: AsideSyncCliDep
     const outcomes = await (deps.refreshAsideProfilesImpl ?? refreshAsideProfilesThroughServer)(deps)
       .catch(error => {
         if (error instanceof RuntimeApiError && error.code === "proxy_not_running") throw error;
+        const child = readLinkChildContext();
+        if (child) throw new RuntimeApiError(`Aside synchronization outcome is unknown. ${linkChildIntegrationGuidance(child)}`, 503, null, "link_child_management_unavailable");
         throw new Error("Aside synchronization did not complete");
       });
     const parsed = resultsSchema.safeParse(outcomes);
