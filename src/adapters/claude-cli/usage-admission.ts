@@ -194,7 +194,7 @@ export function claudeUsagePreflight(model: string): Promise<ClaudeAdmission> {
   return (preflightOverride ?? checkClaudeUsageAdmission)(model);
 }
 
-// Claude Code 2.1.337 formats resets via `iW()`:
+// Claude CLI reset clock formats:
 // - <=24h: "resets 3pm (Europe/Paris)" or "resets 3:30pm (...)"
 // - >24h:  "resets Oct 12, 3pm (America/New_York)", "resets Oct 12 at 3:30pm (UTC)",
 //          "resets Jan 1, 2027, 12am (UTC)", or date-only "resets Oct 15 (UTC)".

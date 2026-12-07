@@ -119,8 +119,8 @@ async function run(
   return events;
 }
 
-describe("1. Host/IDE environment isolation & Claude Code 2.1.337 quiet flags", () => {
-  test("drops all host session, IDE, SDK, GOAT, T3CODE, Codex, and Node/Electron debug variables", () => {
+describe("1. Host/IDE environment isolation & quiet flags", () => {
+  test("drops all host session, IDE, SDK, agent-host, T3CODE, Codex, and Node/Electron debug variables", () => {
     const poisoned: Record<string, string> = {
       CLAUDECODE: "1",
       CLAUDE_CODE_SESSION_ID: "sess-123",
@@ -130,7 +130,7 @@ describe("1. Host/IDE environment isolation & Claude Code 2.1.337 quiet flags", 
       CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/msg.sock",
       CLAUDE_CODE_MESSAGING_TOKEN: "tok",
       CLAUDE_CODE_EXECPATH: "/fake/claude",
-      CLAUDE_CODE_DESKTOP_APP_VERSION: "7.37095.0",
+      CLAUDE_CODE_DESKTOP_APP_VERSION: "1.0.0",
       CLAUDE_EFFORT: "max",
       CLAUDE_CODE_EFFORT_LEVEL: "max",
       CLAUDE_PID: "99999",
@@ -138,8 +138,8 @@ describe("1. Host/IDE environment isolation & Claude Code 2.1.337 quiet flags", 
       ELECTRON_RUN_AS_NODE: "1",
       NODE_OPTIONS: "--inspect=9229",
       DEBUG: "*",
-      GOAT_THREAD_ID: "thr_abc",
-      GOAT_API_TOKEN: "secret",
+      HOST_AGENT_THREAD_ID: "thr_abc",
+      HOST_AGENT_API_TOKEN: "secret",
       T3CODE_SESSION: "t3_1",
       CODEX_THREAD_ID: "codex_1",
       CODEX_SESSION_ID: "codex_sess",
@@ -174,7 +174,7 @@ describe("1. Host/IDE environment isolation & Claude Code 2.1.337 quiet flags", 
   });
 });
 
-describe("2. Stream-JSON protocol parity (Claude Code 2.1.337 & GOAT 2)", () => {
+describe("2. Stream-JSON protocol handling", () => {
   test("suppresses <synthetic> assistant error frames so error banners never leak as text_delta", () => {
     const state: StreamParseState = { sawPartialText: false, sawPartialThinking: false, sawTerminalResult: false };
     const synthetic = mapStreamMessageToEvents({
@@ -266,7 +266,7 @@ describe("2. Stream-JSON protocol parity (Claude Code 2.1.337 & GOAT 2)", () => 
     });
   });
 
-  test("classifies Anthropic 529 overloaded, 413 prompt-too-long, and 2.1.337 Failed to authenticate", () => {
+  test("classifies Anthropic 529 overloaded, 413 prompt-too-long, and Failed to authenticate", () => {
     const mk = (frame: Record<string, unknown>) =>
       mapStreamMessageToEvents(frame, { sawPartialText: false, sawPartialThinking: false, sawTerminalResult: false })[0];
 
@@ -416,7 +416,7 @@ describe("2. Stream-JSON protocol parity (Claude Code 2.1.337 & GOAT 2)", () => 
   });
 });
 
-describe("3. Weekly/monthly/extra-usage reset parsing (Claude Code 2.1.337 iW & U7o)", () => {
+describe("3. Weekly/monthly/extra-usage reset parsing", () => {
   const now = Date.UTC(2026, 9, 8, 12, 0); // Oct 8, 2026 12:00 UTC
 
   test("parses >24h weekly and cross-year date+time resets and date-only resets", () => {
