@@ -101,9 +101,12 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: Catalog
       const models = ids.filter(id => confirmed.has(id)).map(id => ({ id, agyThoughtLevels: confirmed.get(id)! }));
       return models.length ? { ok: true, models } : { ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." };
     };
+    /** Models whose switch failed or timed out: a later update selecting one of them is a late answer. */
+    const skipped = new Set<string>();
     const advance = (verified = false) => {
       clearTimeout(stepTimer);
       if (verified && pendingId && state) confirmed.set(pendingId, readThoughtLevels(state));
+      else if (pendingId) skipped.add(pendingId);
       pendingId = "";
       while (nextIndex < ids.length && confirmed.has(ids[nextIndex]!)) nextIndex++;
       const next = ids[nextIndex++];
@@ -136,7 +139,12 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: Catalog
           if (frame.method === "session/update" && sessionId && p?.sessionId === sessionId && p.update?.sessionUpdate === "config_option_update") {
             state = parseConfigOptions(p.update.configOptions);
             if (!state) return invalid();
-            if (waitingUpdate) proveModel(state, "selected", pendingId).ok ? advance(true) : advance();
+            if (waitingUpdate) {
+              if (proveModel(state, "selected", pendingId).ok) advance(true);
+              // A late update for a skipped model says nothing about the pending one: keep waiting,
+              // bounded by the step timer. Any other unproven selection skips the pending model.
+              else if (![...skipped].some(id => proveModel(state!, "selected", id).ok)) advance();
+            }
           }
           return;
         }

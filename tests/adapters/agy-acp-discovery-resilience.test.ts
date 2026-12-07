@@ -84,3 +84,16 @@ test("a catalog with no verified model is invalid rather than an empty success",
   const result = await readAgyCatalog(child, "/tmp", timings);
   expect(result).toEqual({ ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." });
 });
+test("a late update for a timed-out model does not skip the model awaiting its own update", async () => {
+  let lateA: (() => void) | undefined;
+  const h = harness(3, (req, reply) => {
+    if (req.method === "session/delete") return reply({ id: req.id, result: {} });
+    const update = (value: string) => h.child.stdout!.emit("data", JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "config_option_update", configOptions: h.options(value) } } }) + "\n");
+    if (req.params.value === "gemini-model-1") { lateA = () => update("gemini-model-1"); return; }
+    reply({ id: req.id, result: {} });
+    lateA?.();
+    update(req.params.value);
+  });
+  const result = await readAgyCatalog(h.child, "/tmp", { ...timings, stepMs: 20 });
+  expect(result.ok && result.models.map(x => x.id)).toEqual(["gemini-model-0", "gemini-model-2"]);
+});
