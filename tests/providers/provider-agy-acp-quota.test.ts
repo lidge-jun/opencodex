@@ -92,3 +92,19 @@ test("timeout reaps the CLI process and returns unavailable", async () => {
     expect(() => process.kill(pid, 0)).toThrow();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an old real executable never receives the usage command", async () => {
+  if (process.platform === "win32") return;
+  const { mkdtempSync, writeFileSync, chmodSync, existsSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agy-quota-old-"));
+  try {
+    const bin = join(dir, "agy"), marker = join(dir, "usage-ran");
+    writeFileSync(bin, `#!${process.execPath}\nif (process.argv[2] === "--version") console.log("1.5.19"); else require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
+    chmodSync(bin, 0o755);
+    const mod = await import(modulePath);
+    expect(await mod.runAgyUsage({ binary: bin })).toEqual({ ok: false, detail: "agy 1.5.19 < 1.5.20 — run agy update" });
+    expect(existsSync(marker)).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
