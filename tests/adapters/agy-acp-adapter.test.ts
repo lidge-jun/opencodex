@@ -1382,7 +1382,7 @@ describe("host tools and multimodal replay", () => {
     expect(terminal(result)).toMatchObject([{ type: "done" }]);
   });
 
-  test("sanitizes staged client tool schemas for Gemini while preserving raw capture behavior", async () => {
+  test("fills missing array items on staged client tool schemas without altering other fields or capture", async () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-client-tools-"));
     try {
       const request = parsed();
@@ -1391,14 +1391,32 @@ describe("host tools and multimodal replay", () => {
         description: "Apply edits",
         parameters: {
           type: "object",
+          $defs: {
+            Entry: {
+              type: "object",
+              properties: { lines: { type: "array" } },
+            },
+          },
           properties: {
             path: { type: "string" },
             edits: { type: "array" },
+            nullableEdits: { type: ["array", "null"] },
+            tags: { type: "array", items: { type: "string" } },
+            nested: {
+              type: "object",
+              properties: { rows: { type: "array" } },
+            },
+            matrix: {
+              type: "array",
+              items: { type: "array" },
+            },
+            entry: { $ref: "#/$defs/Entry" },
           },
           required: ["path", "edits"],
           additionalProperties: false,
         },
       }];
+      const originalTools = structuredClone(request.context.tools);
       const staged = await stageClientTools(request, root);
       const catalog = JSON.parse(await fsPromises.readFile(join(root, "client-tools.json"), "utf8")) as Array<{
         name: string;
@@ -1407,12 +1425,31 @@ describe("host tools and multimodal replay", () => {
       expect(catalog).toHaveLength(1);
       expect(catalog[0]!.inputSchema).toEqual({
         type: "object",
+        $defs: {
+          Entry: {
+            type: "object",
+            properties: { lines: { type: "array", items: {} } },
+          },
+        },
         properties: {
           path: { type: "string" },
-          edits: { type: "array", items: { type: "string" } },
+          edits: { type: "array", items: {} },
+          nullableEdits: { type: ["array", "null"], items: {} },
+          tags: { type: "array", items: { type: "string" } },
+          nested: {
+            type: "object",
+            properties: { rows: { type: "array", items: {} } },
+          },
+          matrix: {
+            type: "array",
+            items: { type: "array", items: {} },
+          },
+          entry: { $ref: "#/$defs/Entry" },
         },
         required: ["path", "edits"],
+        additionalProperties: false,
       });
+      expect(request.context.tools).toEqual(originalTools);
 
       const captured = staged.capture({
         toolCallId: "local-1",
