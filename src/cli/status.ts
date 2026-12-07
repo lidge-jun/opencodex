@@ -1187,12 +1187,19 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
 
 /**
  * Whether this Child started the link itself, by the records `ocx disconnect --expect-link` checks
- * before refusing with client_initiated_link (src/client/connect.ts). Unreadable records answer false.
+ * before refusing with client_initiated_link (src/client/connect.ts). Each record is read on its own,
+ * so an unreadable one cannot hide the other; when neither can be read the answer is false.
  */
-function linkStartedByThisChild(linkId: string): boolean {
+export function linkStartedByThisChild(
+  linkId: string,
+  reads: { marker?: typeof readChildLinkMarker; sidecar?: typeof readClientLinkState } = {},
+): boolean {
   try {
-    const marker = readChildLinkMarker();
-    return readClientLinkState()?.linkId === linkId || (marker.kind === "link" && marker.linkId === linkId);
+    const marker = (reads.marker ?? readChildLinkMarker)();
+    if (marker.kind === "link" && marker.linkId === linkId) return true;
+  } catch { /* fall through to the sidecar */ }
+  try {
+    return (reads.sidecar ?? readClientLinkState)()?.linkId === linkId;
   } catch {
     return false;
   }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { computeVersionSkew, isConfirmedVersionMatch, schedulerRestartRefusedLink, withLinkChildSkewAdvice } from "../../src/cli/version-skew";
+import { linkStartedByThisChild } from "../../src/cli/status";
 import { packageVersion } from "../../src/cli/help";
 import { shouldNoticeVersionSkew } from "../../src/cli/version-skew-notice";
 import { spawnSync } from "node:child_process";
@@ -172,6 +173,17 @@ describe("linked Windows Child skew advice", () => {
     for (const other of [computeVersionSkew("2.43.0", "2.100.12"), computeVersionSkew("2.100.12", "2.100.12"), computeVersionSkew("2.100.12", undefined)]) {
       expect(withLinkChildSkewAdvice(other, { linkId: "lnk_x" })).toBe(other);
     }
+  });
+
+  test("either record naming the link marks it Child-started, even when the other cannot be read", () => {
+    const broken = () => { throw new Error("unreadable"); };
+    const marker = (linkId: string) => () => ({ kind: "link" as const, linkId });
+    const sidecar = (linkId: string) => () => ({ linkId }) as never;
+    expect(linkStartedByThisChild("lnk_a", { marker: marker("lnk_a"), sidecar: broken })).toBe(true);
+    expect(linkStartedByThisChild("lnk_a", { marker: broken, sidecar: sidecar("lnk_a") })).toBe(true);
+    expect(linkStartedByThisChild("lnk_a", { marker: () => ({ kind: "absent" }), sidecar: () => null })).toBe(false);
+    expect(linkStartedByThisChild("lnk_a", { marker: marker("lnk_b"), sidecar: sidecar("lnk_b") })).toBe(false);
+    expect(linkStartedByThisChild("lnk_a", { marker: broken, sidecar: broken })).toBe(false);
   });
 
   test("applies only where the scheduler restart guard refuses", () => {
