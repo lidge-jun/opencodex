@@ -22,6 +22,12 @@ function appendSavedOption(
   return [...options, { value: current, label: modelLabel(current) }];
 }
 
+function parseEffort(raw: string): ClaudeClassifierEffort | null {
+  return CLASSIFIER_EFFORT_VALUES.includes(raw as ClaudeClassifierEffort)
+    ? (raw as ClaudeClassifierEffort)
+    : null;
+}
+
 export function ClaudeCodeClassifierSection({
   state,
   availableModels,
@@ -54,12 +60,6 @@ export function ClaudeCodeClassifierSection({
       label: t(`claude.classifier.effort.${effort}`),
     })),
   ];
-
-  const parseEffort = (raw: string): ClaudeClassifierEffort | null => (
-    CLASSIFIER_EFFORT_VALUES.includes(raw as ClaudeClassifierEffort)
-      ? (raw as ClaudeClassifierEffort)
-      : null
-  );
 
   return (
     <div className="card" style={{ overflow: "hidden" }}>

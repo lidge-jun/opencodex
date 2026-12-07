@@ -248,9 +248,11 @@ async function main() {
         settingsChanged = true;
       }
     }
-    try { fs.unlinkSync(caPath); } catch {}
-    try { fs.unlinkSync(receiptPath); } catch {}
-    try { fs.rmdirSync(remoteDir); } catch {}
+    // Best-effort cleanup after settings are restored: a missing file, or a directory the user
+    // added files to, must not turn a completed deprovision into a failure.
+    try { fs.unlinkSync(caPath); } catch { /* already absent or not removable; settings are restored */ }
+    try { fs.unlinkSync(receiptPath); } catch { /* already absent or not removable; settings are restored */ }
+    try { fs.rmdirSync(remoteDir); } catch { /* absent or not empty; leave user files in place */ }
     console.log("OCX_REMOTE_RESULT=" + JSON.stringify({ ok: true, settingsChanged }));
     return;
   }
@@ -285,7 +287,7 @@ async function main() {
             const u = new URL(curProxy.trim());
             portMatch = Number(u.port || 80) === p.remotePort;
             tokenMatch = p.expectedProxyUrlSha256 !== "" && sha256(curProxy.trim()) === p.expectedProxyUrlSha256;
-          } catch {}
+          } catch { /* malformed proxy URL: portMatch/tokenMatch stay false, so settings report "stale" */ }
         }
         if (caOurs && proxyOurs) {
           settingsKind = (tokenMatch && portMatch && noProxyOk) ? "applied" : "stale";
@@ -296,7 +298,7 @@ async function main() {
     }
     const portForwardReachable = await new Promise(resolve => {
       const sock = net.createConnection({ host: "127.0.0.1", port: p.remotePort });
-      const done = ok => { try { sock.destroy(); } catch {} resolve(ok); };
+      const done = ok => { try { sock.destroy(); } catch { /* socket already closed */ } resolve(ok); };
       sock.setTimeout(1500, () => done(false));
       sock.once("connect", () => done(true));
       sock.once("error", () => done(false));
