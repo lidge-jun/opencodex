@@ -28,6 +28,7 @@ export function parseAgyUsage(value: unknown): ProviderQuota | null {
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { report } from "./report-cache";
 import { getConfigDir } from "../../config/paths";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "../../adapters/agy-acp/env";
 import { parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "../../adapters/agy-acp/binary";
@@ -116,4 +117,9 @@ export function probeAgyUsage(provider: Pick<OcxProviderConfig, "proxy" | "noPro
   const pending = runAgyUsage({ binary, configDir, profile: selection.name, provider }).finally(() => flights.delete(key));
   flights.set(key, pending);
   return pending;
+}
+
+export async function fetchAgyAcpQuota(name: string, provider: OcxProviderConfig) {
+  const result = await probeAgyUsage(provider);
+  return result.ok ? report(name, "agy-acp:usage", result.quota) : null;
 }

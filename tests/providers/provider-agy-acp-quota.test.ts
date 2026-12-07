@@ -49,3 +49,28 @@ describe("agy usage runner", () => {
     expect(captured[2].env.SECRET_TEST).toBeUndefined();
   });
 });
+
+test("quota dispatch probes an agy-acp adapter", async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { fetchProviderQuotaReports, clearProviderQuotaCache } = await import("../../src/providers/quota");
+  const dir = mkdtempSync(join(tmpdir(), "agy-quota-test-"));
+  const oldBin = process.env.OPENCODEX_AGY_BIN, oldHome = process.env.OPENCODEX_HOME;
+  try {
+    const bin = join(dir, "agy");
+    writeFileSync(bin, `#!${process.execPath}\nif (process.argv[2] === "--version") console.log("1.5.20"); else console.log(${JSON.stringify(JSON.stringify(valid))});\n`);
+    chmodSync(bin, 0o755);
+    process.env.OPENCODEX_AGY_BIN = bin;
+    process.env.OPENCODEX_HOME = dir;
+    clearProviderQuotaCache();
+    const config = { defaultProvider: "test-agy", providers: { "test-agy": { adapter: "agy-acp", baseUrl: "http://localhost" } } } as any;
+    const result = await fetchProviderQuotaReports(config, true);
+    expect(result.reports.find((row: any) => row.provider === "test-agy")?.quota.customWindows?.[0].label).toBe("Gem");
+  } finally {
+    if (oldBin === undefined) delete process.env.OPENCODEX_AGY_BIN; else process.env.OPENCODEX_AGY_BIN = oldBin;
+    if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
+    clearProviderQuotaCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
