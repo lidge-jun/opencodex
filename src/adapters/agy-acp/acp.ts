@@ -641,6 +641,7 @@ export function mapAcpUsageUpdate(update: Record<string, unknown>, current?: Ocx
 }
 
 export type AcpFailureCode =
+  | "agy_acp_harness_failed"
   | "agy_acp_turn_limit" | "agy_acp_cancelled" | "agy_acp_protocol" | "agy_login_required"
   | "agy_acp_model_unproven" | "agy_acp_model_switched" | "agy_acp_unsupported_selection" | "agy_acp_unavailable";
 

@@ -25,3 +25,15 @@ describe("headless authentication", () => {
     expect(errorCode(h)).toBe("agy_acp_protocol");
   });
 });
+
+test("harness failure interrupts the turn without exposing stderr", async () => {
+  let reaped = 0;
+  const h = await run(script((frame, api) => {
+    if (frame.method !== "session/prompt") return;
+    api.stderr("E1234 12:34:56.789 42 server.py:12] Agent connection lost for session private\n");
+    return true;
+  }), { deps: { reap: async () => { reaped++; } } });
+  expect(errorCode(h)).toBe("agy_acp_harness_failed");
+  expect(JSON.stringify(terminal(h))).not.toContain("private");
+  expect(reaped).toBe(1);
+});

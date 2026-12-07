@@ -15,6 +15,7 @@
  * Errors carry fixed text only: the child's stderr is drained and discarded, and child-authored error
  * messages, permission titles and frames never reach a client or a log.
  */
+import { createHarnessFailureScanner } from "./stderr";
 import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import { mkdtemp } from "node:fs/promises";
@@ -55,6 +56,7 @@ type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
 const LOGIN_MESSAGE = "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.";
 const FAILURE_MESSAGES: Record<Exclude<AcpFailureCode, "agy_login_required">, string> = {
+  agy_acp_harness_failed: "The Antigravity CLI harness failed during the turn.",
   agy_acp_turn_limit: "The Antigravity CLI stopped at its turn request limit before finishing the answer.",
   agy_acp_cancelled: "The Antigravity CLI cancelled the turn (for example after a refused permission request).",
   agy_acp_protocol: "The Antigravity CLI ended the turn without a valid ACP answer.",
@@ -187,9 +189,11 @@ type LiveAgy = {
   seen: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
   /** Stop draining and hand over any partial stdout line; undefined when the process is gone. */
+  stderrState: StderrState;
   claim(): string | undefined;
   release(): Promise<void>;
 };
+type StderrState = { onFailure: () => void; failed: boolean };
 type KeptSession = {
   sessionId: string;
   workspace: TurnWorkspace;
@@ -566,6 +570,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let detachTurn = (): void => {};
     let settled = false;
     let spawnFailed = false;
+    const stderrState: StderrState = live?.stderrState ?? { onFailure: () => {}, failed: false };
     let sessionId: string | undefined;
     let systemOnSession = false;
     let allowsImage = live?.allowsImage ?? false;
@@ -662,6 +667,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }).catch(rejectTurn);
     }
     const fail = (code: AcpFailureCode, detail?: string): void => finish(failure(code, detail));
+    stderrState.onFailure = () => fail("agy_acp_harness_failed");
 
     /** After a completed end_turn reply keep the child alive when possible, else stop it; the workspace stays for resume. */
     async function keepAfterEndTurn(): Promise<LiveAgy | undefined> {
@@ -677,7 +683,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
 
     /** Detach this turn and keep the process for the session's next turn; undefined when it cannot serve one. */
     function goLive(pending: string): LiveAgy | undefined {
-      if (!stdin || !stdout || stdin.destroyed || stdin.writableEnded || stdout.destroyed || stdout.readableEnded
+      if (stderrState.failed || !stdin || !stdout || stdin.destroyed || stdin.writableEnded || stdout.destroyed || stdout.readableEnded
         || child.exitCode !== null || child.signalCode !== null) return undefined;
       if (!parseConfigOptions(lastConfigOptions)) return undefined;
       detachTurn();
@@ -689,7 +695,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       let released: Promise<void> | undefined;
       const detach = (): void => { stdout.off("data", onIdle); child.off("close", onGone); };
       const liveHandle: LiveAgy = {
-        child, nextId, configOptions: lastConfigOptions, allowsImage, toolsKey: turn.toolsKey,
+        child, stderrState, nextId, configOptions: lastConfigOptions, allowsImage, toolsKey: turn.toolsKey,
         executableIdentity: turn.executableIdentity, profileKey, seen,
         claim: () => {
           detach();
@@ -709,6 +715,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           return released;
         },
       };
+      stderrState.onFailure = () => { gone = true; void liveHandle.release().catch(() => {}); };
       // Idle: keep draining so the pipe never blocks, remember late tool call ids, and track config updates.
       const onIdle = (chunk: string): void => {
         tail += chunk;
@@ -782,7 +789,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       });
       const replyUsage = reply ? mapAcpUsage(reply.usage) : undefined;
       if (replyUsage && terminal.type === "done") terminal.usage = replyUsage;
-      if (incoming.abortSignal?.aborted) {
+      if (incoming.abortSignal?.aborted || stderrState.failed) {
         try { stdout?.destroy(); } catch { /* already closed */ }
         try { await reap(child); } catch (error) {
           if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => {});
@@ -1204,8 +1211,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       // Once per process: these outlive the turn when the process is kept alive.
       child.on("error", () => {});
       stdin.on("error", () => {});
-      // stderr is drained so the child never blocks, and discarded: it may echo prompt text.
-      stderr.on("data", () => {});
+      const scanStderr = createHarnessFailureScanner(() => { stderrState.failed = true; stderrState.onFailure(); });
+      stderr.on("data", scanStderr);
       stdout.setEncoding("utf8");
     }
     stdout.on("data", onStdoutData);

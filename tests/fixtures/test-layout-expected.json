@@ -467,6 +467,7 @@
     "catalog-omit-disabled-native.test.ts": "codex-integration",
   "agy-acp-discovery-resilience.test.ts": "adapters",
   "agy-acp-env-hygiene.test.ts": "adapters",
+  "agy-acp-stderr.test.ts": "adapters",
   "agy-acp-lifecycle-hardening.test.ts": "adapters",
   "agy-acp-adapter.test.ts": "adapters",
   "agy-acp-protocol.test.ts": "adapters",
