@@ -388,6 +388,7 @@ export function createWebsocketHandler(
               // Keep an empty holder after revocation: a different forwarded bearer
               // must not become this connection's retained replay owner.
               ...(replayPrincipal ? { replayPrincipal } : {}),
+              ...(!replayPrincipal && ws.data.shadowFollowLocalScope ? { shadowFollowLocalScope: ws.data.shadowFollowLocalScope } : {}),
               ...(replayScope ? { replayScope } : {}),
               forceEmptyResponseId: true,
               inboundTransport: "websocket",

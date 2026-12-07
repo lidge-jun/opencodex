@@ -92,7 +92,8 @@ import {
   assertRouteAllowedByScope,
   resolveAdmissionModelScope,
 } from "./admission-model-scope";
-import { resolveContextPrincipal, type DataPlaneAdmission } from "./auth-cors";
+import type { DataPlaneAdmission } from "./auth-cors";
+import { bridgedConversationScope } from "./responses/shadow-follow-conversation";
 import { tryClaimNativeMainProfileForTurn } from "../codex/native-main-admission";
 import {
   createTranslatorBudget,
@@ -650,7 +651,7 @@ async function handleChatCompletionsWithBudget(
     ...(admission ? { admission } : {}),
     advisorAdmissionPolicy,
     // The bridge request carries no caller credential, so resolve the replay principal here.
-    replayPrincipal: { clientPrincipalId: resolveContextPrincipal(req, config, logIds?.admission) },
+    ...bridgedConversationScope(req, config, logIds?.admission),
     abortSignal: req.signal,
     // Body is Responses-shaped by now, but the client spoke Chat Completions.
     inboundWire: "chat",
