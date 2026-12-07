@@ -96,7 +96,11 @@ export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: Catalog
       finish({ ok: false, reason: "network", error: "Antigravity ACP model discovery timed out." });
       settle();
     }, timings.outerMs);
-    const snapshot = (): AgyDiscoveryResult => ({ ok: true, models: ids.filter(id => confirmed.has(id)).map(id => ({ id, agyThoughtLevels: confirmed.get(id)! })) });
+    // Zero verified models stays a failure so a slow or broken CLI never replaces a good catalog with an empty one.
+    const snapshot = (): AgyDiscoveryResult => {
+      const models = ids.filter(id => confirmed.has(id)).map(id => ({ id, agyThoughtLevels: confirmed.get(id)! }));
+      return models.length ? { ok: true, models } : { ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." };
+    };
     const advance = (verified = false) => {
       clearTimeout(stepTimer);
       if (verified && pendingId && state) confirmed.set(pendingId, readThoughtLevels(state));

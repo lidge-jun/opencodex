@@ -63,3 +63,24 @@ test("unproven switches are dropped without suppressing subsequent verified mode
   const result = await readAgyCatalog(h.child, "/tmp", timings);
   expect(result.ok && result.models.map(x => x.id)).toEqual(["gemini-model-0", "gemini-model-2"]);
 });
+test("a catalog with no verified model is invalid rather than an empty success", async () => {
+  const names = ["gemini-model-0", "gemini-model-1"];
+  const options = [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "other-model",
+    options: [{ value: "other-model", name: "other-model" }, ...names.map(value => ({ value, name: value }))] }];
+  const stdout = Object.assign(new EventEmitter(), { setEncoding: () => stdout });
+  const stderr = Object.assign(new EventEmitter(), { resume: () => stderr });
+  const emit = (body: object) => stdout.emit("data", JSON.stringify({ jsonrpc: "2.0", ...body }) + "\n");
+  const stdin = Object.assign(new EventEmitter(), { write(chunk: string) {
+    const req = JSON.parse(chunk) as Req;
+    queueMicrotask(() => {
+      if (req.method === "initialize") emit({ id: req.id, result: { protocolVersion: 1 } });
+      else if (req.method === "session/new") emit({ id: req.id, result: { sessionId: "s", configOptions: options } });
+      else if (req.method === "session/delete") emit({ id: req.id, result: {} });
+      else emit({ id: req.id, error: { code: -1, message: "no" } });
+    });
+    return true;
+  } });
+  const child = Object.assign(new EventEmitter(), { pid: 1, stdin, stdout, stderr }) as unknown as AgyAcpChild;
+  const result = await readAgyCatalog(child, "/tmp", timings);
+  expect(result).toEqual({ ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." });
+});
