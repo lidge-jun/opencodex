@@ -479,6 +479,7 @@ function hasDarwinEndpoint(field: string): boolean {
  * spaces. Every row must be complete before a matching owner or an absent listener can be reported.
  */
 export function parseDarwinIpv4LoopbackListenPids(output: string, port: number): number[] | null {
+  if (!output.endsWith("\n")) return null;
   const lines = output.split(/\r?\n/);
   const headerIndex = lines.findIndex(line => /^\s*Proto\s/.test(line));
   if (headerIndex < 0) return null;

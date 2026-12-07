@@ -201,13 +201,20 @@ describe("exact IPv4 loopback listener ownership", () => {
     const table = [
       "Active Internet connections (including servers)", header,
       "tcp4       0      0  127.0.0.1.25000        *.*                    LISTEN      131072 131072     42      0 0x0100 0x00000006",
-    ].join("\n");
+    ].join("\n") + "\n";
     const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => table };
     expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("match");
     expect((await inspectIpv4LoopbackListener(25000, 43, io)).kind).toBe("mismatch");
-    for (const incomplete of [table.slice(0, -1), table.replace("0 0x0100", "none 0x0100")]) {
+    for (const incomplete of [table.slice(0, -2) + "\n", table.replace("0 0x0100", "none 0x0100")]) {
       expect((await inspectIpv4LoopbackListener(25000, 42, { ...io, run: async () => incomplete })).kind).toBe("lookup_error");
     }
+  });
+
+  test("darwin rejects a table cut off inside a variable-width final statistic", async () => {
+    const row = darwinRow("127.0.0.1.25000", "ssh:42").replace(/000000$/, "12345678");
+    const output = darwinNetstat([row]).slice(0, -2);
+    const result = await inspectIpv4LoopbackListener(25000, 42, { platform: "darwin", run: async () => output });
+    expect(result.kind).toBe("lookup_error");
   });
 
   test.each(["usscnt", "usecnt"])("darwin accepts the extended numeric layout with %s", async label => {
@@ -215,7 +222,7 @@ describe("exact IPv4 loopback listener ownership", () => {
       .replace("rxbytes      txbytes", "");
     const row = "tcp4 0 0 127.0.0.1.25000 *.* LISTEN 131072 131072 42 0 00100 00000006 000000001d9ca5b6 00000000 00000800 1 0 000000";
     const lookup = (rows: string[]) => inspectIpv4LoopbackListener(25000, 42, {
-      platform: "darwin", run: async () => [header, ...rows].join("\n"),
+      platform: "darwin", run: async () => [header, ...rows, ""].join("\n"),
     });
     expect((await lookup([row])).kind).toBe("match");
     expect((await lookup([row, row.replace(".25000", ".25001").slice(0, -1)])).kind).toBe("lookup_error");
