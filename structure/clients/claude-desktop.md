@@ -427,7 +427,7 @@ connection-owned Desktop fields. `src/cli/claude-desktop.ts` handles connected a
 baseline. Restoration merges into current user fields, preserves unrelated profiles, and restores
 the previous selection only while the managed profile is still selected. A later valid user
 selection is not changed. A newly created profile with user additions is retained in readable
-standard mode instead of deleting those additions.
+standard mode instead of deleting those additions. An ordinary empty Desktop remote-state directory without a receipt is treated as absent; a nonempty, unreadable or symlinked directory remains unsafe.
 
 During initial enrollment, `src/client/state.ts` records a pending key fingerprint before the token
 is published. Service uninstall retains only the matching key; an unsafe or unreadable marker leaves cleanup unverified. Connect clears its marker on commit or rollback; the marker
