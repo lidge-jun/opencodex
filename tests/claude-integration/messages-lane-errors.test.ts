@@ -7,6 +7,7 @@ import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
 import { openRouterFreeEndpointUnavailable } from "../../src/server/responses/adapter-failure-message";
+import { clearModelCache, setCached } from "../../src/codex/model-cache";
 import type { OcxConfig } from "../../src/types";
 const sentinel = "zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e";
 const errors = [
@@ -112,12 +113,16 @@ test.each([
 
 test("OpenRouter endpoint classification requires the configured free model and canonical destination", () => {
   const text = JSON.stringify({ error: { message: "No endpoints found for vendor/model:free" } });
-  const route = { modelId: "vendor/model:free", provider: { baseUrl: "https://openrouter.ai/api/v1", models: ["vendor/model:free"] } };
+  const route = { providerName: "openrouter", modelId: "vendor/model:free", provider: { baseUrl: "https://openrouter.ai/api/v1", models: ["vendor/model:free"] } };
   expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", route)).toBe(true);
   expect(openRouterFreeEndpointUnavailable(404, text, "openai", route)).toBe(false);
   expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, provider: { ...route.provider, models: [] } })).toBe(false);
   expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, provider: { ...route.provider, baseUrl: "https://example.com/v1" } })).toBe(false);
   expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, modelId: "vendor/model" })).toBe(false);
+  setCached("openrouter", [{ id: route.modelId, provider: "openrouter" }]);
+  try {
+    expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, provider: { ...route.provider, models: [] } })).toBe(true);
+  } finally { clearModelCache(); }
 });
 const verificationPortal = "https://portal.anthropic.com/verify";
 
