@@ -1014,9 +1014,10 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   its own workspace under the system temporary directory. When a session is retired, OpenCodex waits
   for its leader and process group on POSIX, or for tree termination and leader closure on Windows, before
   removing the workspace. If OpenCodex cannot confirm that the process has stopped, it logs a warning
-  and keeps the workspace. If this happens during cleanup for the current turn, the turn can fail.
-  If it happens while preparing to resume a previous session, the follow-up starts a fresh session
-  in a new workspace and can still succeed. Retained workspaces can accumulate after repeated failures.
+  and keeps the workspace. If a follow-up encounters that failure before choosing its workspace,
+  it tries a fresh session in a new workspace. Once a workspace has been chosen, cleanup failure
+  can end the turn. For example, if a change of CLI profile or proxy requires stopping the previous
+  process and that stop fails, the follow-up returns an error. Repeated failures can leave multiple workspaces.
 - **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
   with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
