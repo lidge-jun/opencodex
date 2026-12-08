@@ -89,6 +89,9 @@ config.client = {
   selectedClients: ["codex", ...(options.deferFileApply ? [] : options.fileClients ?? [])], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "fixture-client",
   tokenFingerprint: serviceApiTokenFingerprint(token), protocolVersion: 1, connectedAt: "2026-10-01T00:00:00.000Z",
 };
+// The linked-Child Claude intercept binds port+100, which can collide or overflow on a random
+// test port and print a startup warning; no case here measures it (claude-intercept-linked-child does).
+config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
 saveConfig(config);
 const expected = structuredClone(config.client);
 const codexProbe = join(home, "unexpected-codex-discovery");
@@ -451,6 +454,17 @@ if (options.mode === "retry") {
       },
     }));
   }
+  // The seeded Home intent above enables only the file clients, so a periodic route sync of the
+  // live runtime correctly restores native Codex while this fixture keeps Codex injected. Its
+  // timer could fire between setup and the assertions under load (Windows CI, lane=all run
+  // 48019304243) and read as a stop writing config.toml. No case here measures the periodic
+  // sync; explicit syncs (requestSync, lateFileSync) still run.
+  const tick = await import("../../src/integrations/route-intent-tick");
+  const startTick = tick.startRouteIntentTick;
+  mock.module("../../src/integrations/route-intent-tick", () => ({ ...tick,
+    startRouteIntentTick: (...args: Parameters<typeof startTick>) =>
+      startTick(args[0], { ...args[1], setTimer: () => undefined, clearTimer: () => {} }),
+  }));
   const { scheduleStandaloneRecycle, startClientRuntime } = await import("../../src/client/runtime");
   const { startMachineListener } = await import("../../src/client/machine-listener");
   let requestRestart: (() => Promise<unknown>) | undefined;
