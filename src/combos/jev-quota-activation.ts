@@ -150,7 +150,10 @@ export function reconcileJevQuotaActivation(config: OcxConfig): void {
     if (!wanted || active) return;
     const owner = { detach: registerDecisionQuotaSink(snapshotSink), root, pacing };
     active = owner;
-    if (pacing) loadJevPacingHistory();
+    if (pacing) {
+      const auto = config.combos?.["jev-auto"];
+      loadJevPacingHistory(Date.now(), auto?.strategy === "jev" && auto.jevQuotaPacing === true);
+    }
     replayCurrentStores(owner);
   } catch {
     deactivateJevQuotaActivation();

@@ -34,6 +34,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   let home = "";
   let releaseSpendHome: (() => void) | undefined;
   let sent: Wire[] = [];
+  let responseHeaders: Headers | undefined;
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "ocx-jev-pacing-wire-"));
     process.env.OPENCODEX_HOME = home;
@@ -42,12 +43,13 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     clearComboSelectionState(); clearComboTargetCooldowns();
     resetJevPacingHistoryForTests();
     sent = [];
+    responseHeaders = undefined;
     const token = `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1_000) + 86_400 })).toString("base64url")}.signature`;
     writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: token, account_id: "pacing-main" } }));
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const wire = JSON.parse(String(init?.body)) as Wire;
       sent.push(wire);
-      return Response.json({ id: "resp_pacing", object: "response", status: "completed", model: wire.model, output: [], usage: { input_tokens: 10, output_tokens: 2 } });
+      return Response.json({ id: "resp_pacing", object: "response", status: "completed", model: wire.model, output: [], usage: { input_tokens: 10, output_tokens: 2 } }, { headers: responseHeaders });
     }) as typeof fetch;
   });
   afterEach(async () => {
@@ -129,6 +131,23 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     return sendTier(config, callerTier);
   }
 
+  test("file-backed native main in Pool publishes its quota for the next Auto request", async () => {
+    const config = pacingConfig(["fast"]);
+    config.providers.openai!.codexAccountMode = "pool";
+    reconcileJevQuotaActivation(config);
+    responseHeaders = new Headers({ "x-codex-primary-used-percent": "20",
+      "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": String(Math.floor(Date.now() / 1000) + 86400) });
+    const pacing = (log: RequestLogContext) => log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing;
+    expect(await sendTier(config, "auto", "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.accountLogLabel).toBe("main");
+      expect(pacing(log)?.reason).toBe("no_current_window");
+    })).toBeUndefined();
+    expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.percent).toBe(20);
+    expect(await sendTier(config, "auto", "combo/jev-auto", log => {
+      expect(pacing(log)?.reason).toBe("insufficient_history");
+    })).toBeUndefined();
+  });
+
   const BOTH: OcxComboSpeedTier[] = ["fast", "ultrafast"];
   // Each case runs in its own home: [name, permission, history, global Fast toggle, caller tier, sent tier].
   const cases: [string, OcxComboSpeedTier[] | undefined, (hoursAgo: number) => number, boolean | undefined, string | undefined, string | undefined][] = [
@@ -198,7 +217,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
       })).toBe("priority");
     }
     expect(await sendTier(config, "auto", "combo/jev-auto", log => {
-      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toMatchObject({ requestedTier: "auto", sentTier: "standard", reason: "unknown_account" });
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toMatchObject({ requestedTier: "auto", sentTier: "standard", reason: "no_current_window" });
     })).toBeUndefined();
   });
 

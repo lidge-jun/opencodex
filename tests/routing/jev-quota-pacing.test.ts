@@ -254,12 +254,17 @@ describe("JEV quota pacing history", () => {
     expect(existsSync(path)).toBe(true);
     expect(readFileSync(path, "utf8")).not.toContain("accessToken");
     resetJevPacingHistoryForTests();
-    loadJevPacingHistory(NOW);
+    loadJevPacingHistory(NOW, true);
+    replaceJevPacingRoster("codex-main", []); // activation runs before an owned main observation
     expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined(); // not until the account is registered again
     replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "main-lineage", generation: 9 }]);
     expect(readJevPacingSeries("codex-main", "__main__")?.weekly).toHaveLength(2);
+    replaceJevPacingRoster("codex-main", []); // a real withdrawal after identity binding still retires history
+    replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "main-lineage", generation: 10 }]);
+    expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined();
     resetJevPacingHistoryForTests();
-    loadJevPacingHistory(NOW);
+    loadJevPacingHistory(NOW, true);
+    replaceJevPacingRoster("codex-main", []); // activation runs before an owned main observation
     replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "another-login", generation: 9 }]);
     expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined();
     // Points past the retention age are dropped at the disk boundary.

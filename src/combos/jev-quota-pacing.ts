@@ -47,7 +47,7 @@ export const JEV_PACING_MIN_SPAN_MS: Readonly<Record<JevPacingWindowName, number
 
 export type JevPacingReason =
   | "sustainable" | "no_sustainable_accelerated_tier" | "no_permitted_tier" | "unknown_account"
-  | "no_current_window" | "stale_window" | "missing_window" | "window_without_reset" | "insufficient_history"
+  | "account_unusable" | "no_current_window" | "stale_window" | "missing_window" | "window_without_reset" | "insufficient_history"
   // Caller-chosen speed under a JEV combo: Standard, the requested tier, or a lower permitted tier.
   | "caller_standard" | "caller_tier" | "caller_tier_downgraded" | "quota_pacing_disabled";
 
@@ -174,9 +174,13 @@ export function jevPacedTierForAccount(
   account: { provider: JevPacingProvider; id: string } | undefined,
   permitted: readonly OcxComboSpeedTier[],
   now = Date.now(),
+  distinguishMissingWindow = false,
 ): JevPacingChoice {
   if (!account || !permitted.length) return chooseJevPacedTier({ windows: undefined, series: undefined, permitted, now });
   const row = readLoadedDecisionQuotaPool(account.provider)?.find(candidate => candidate.id === account.id);
+  if (distinguishMissingWindow && (!row?.usable || !row.windows?.length)) {
+    return { tier: "standard", reason: row?.usable === false ? "account_unusable" : "no_current_window", forecasts: [] };
+  }
   return chooseJevPacedTier({
     windows: row?.usable ? row.windows : undefined,
     series: readJevPacingSeries(account.provider, account.id),

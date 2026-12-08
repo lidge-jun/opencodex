@@ -52,6 +52,8 @@ export const JEV_PACING_HISTORY_LIMITS = {
 } as const;
 
 interface Bucket {
+  /** Restored native main is unreadable until its first owned identity observation. */
+  awaitingMainIdentity?: true;
   lineage: string;
   series: Partial<Record<JevPacingWindowName, JevPacingPoint[]>>;
   /** Sends in time order; `null` is a send whose tier this proxy cannot name. */
@@ -111,7 +113,11 @@ export function replaceJevPacingRoster(
   const prefix = `${provider}\0`;
   for (const key of [...registrations.keys()]) if (key.startsWith(prefix)) registrations.delete(key);
   for (const [key, bucket] of [...buckets]) {
-    if (key.startsWith(prefix) && live.get(key)?.lineage !== bucket.lineage) { buckets.delete(key); dirty = true; }
+    if (!key.startsWith(prefix)) continue;
+    const registration = live.get(key);
+    if (!registration && bucket.awaitingMainIdentity) continue;
+    delete bucket.awaitingMainIdentity;
+    if (registration?.lineage !== bucket.lineage) { buckets.delete(key); dirty = true; }
   }
   for (const [key, registration] of live) registrations.set(key, registration);
 }
@@ -231,7 +237,7 @@ function parsePoints(value: unknown, now: number): JevPacingPoint[] | undefined 
 }
 
 /** Load the persisted history for the current config root. A missing, oversized or malformed file is an empty history. */
-export function loadJevPacingHistory(now = Date.now()): void {
+export function loadJevPacingHistory(now = Date.now(), waitForMainIdentity = false): void {
   ownRoot();
   buckets.clear();
   dirty = false;
@@ -256,7 +262,8 @@ export function loadJevPacingHistory(now = Date.now()): void {
         if (points.length) series[name as JevPacingWindowName] = points;
       }
       // Sends are not persisted, so the first interval after a restart is unlabelled.
-      if (valid) buckets.set(key, { lineage: envelope.lineage, series, sends: [], sendsLostBefore: now });
+      if (valid) buckets.set(key, { lineage: envelope.lineage, series, sends: [], sendsLostBefore: now,
+        ...(waitForMainIdentity && key === keyOf("codex-main", "__main__") ? { awaitingMainIdentity: true as const } : {}) });
     }
   } catch {
     buckets.clear();

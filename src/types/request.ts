@@ -29,6 +29,8 @@ export interface OcxJevQuotaPacingPlan {
   ceiling?: "fast" | "ultrafast";
   /** Quota pacing is on for the combo, so "auto" was a selectable speed. */
   autoAvailable?: boolean;
+  /** The built-in JEV Auto owns this speed decision. */
+  callerChoosesSpeed?: true;
 }
 
 /** Exact provider/credential namespace for process-local reasoning replay. */

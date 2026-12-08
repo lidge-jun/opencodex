@@ -20,6 +20,7 @@
  * (API keys, Anthropic, model-variant Fast lanes) stays at standard.
  */
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
+import { isMainQuotaDispatchLive } from "../../codex/main-account-cache";
 import type { CodexAuthContext } from "../../codex/auth-context";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
 import { JEV_PACING_TIER_RANK, jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
@@ -110,6 +111,7 @@ export function planJevQuotaPacing(
     candidates,
     requestedTier: jevPacingRequestedTier(input.callerTier),
     mode: request.mode,
+    ...(input.callerChoosesSpeed ? { callerChoosesSpeed: true as const } : {}),
     autoAvailable: input.auto === true,
     ...(request.mode === "manual" ? { ceiling: request.ceiling } : {}),
     // Standard under JEV speed control is a decision, not a suppressed caller request.
@@ -179,7 +181,17 @@ export function applyJevQuotaPacing(
   }
   if (plan.mode !== undefined && plan.mode !== "auto") settleCallerChoice(parsed, plan);
   else {
-    const choice = jevPacedTierForAccount(account, plan.candidates.map(candidate => candidate.tier), now);
+    // File-backed Pool main carries an identity-only writer. The materialized dispatch
+    // proves the same identity AND the credential generation for this attempt's quota.
+    // Keep every other route, and any stale or unproven writer, unchanged.
+    if (plan.callerChoosesSpeed && account?.provider === "codex-main" && ctx?.kind === "main-pool") {
+      const dispatch = ctx.mainQuotaDispatch, writer = ctx.mainQuotaWriter;
+      if (dispatch && writer && isMainQuotaDispatchLive(dispatch)
+        && writer.identityKey === dispatch.writer.identityKey && writer.identityGeneration === dispatch.writer.identityGeneration) {
+        ctx.mainQuotaWriter = dispatch.writer;
+      }
+    }
+    const choice = jevPacedTierForAccount(account, plan.candidates.map(candidate => candidate.tier), now, plan.callerChoosesSpeed);
     settle(parsed, plan, choice.tier, choice.reason);
   }
   if (account) noteJevPacingSend(account.provider, account.id, JEV_PACING_TIER_RANK[plan.applied ?? "standard"], now);
