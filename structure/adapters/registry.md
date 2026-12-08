@@ -150,7 +150,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   child can start. Retained workspaces can accumulate when cleanup repeatedly cannot be confirmed.
   A confirmed spawn failure without an assigned PID leaves no process to reap. Deferred startup errors
   are handled even if the child has no pipes. The adapter parses a final stdout reply without a trailing newline and fails an unanswered turn at EOF.
-  The probe and turn workspaces start empty when created, and a turn workspace may persist across matched follow-ups of the same session. A turn with caller tools stages a private catalog in its temp directory.
+  The probe and turn workspaces start empty when created, and a turn workspace may persist across matched follow-ups of the same session. A turn with caller tools stages a private catalog in its temp directory and captures both direct `mcp_opencodex_*` calls and lazy `call_mcp_tool` envelopes scoped to the `opencodex` server.
   Before a retained workspace is removed or handed to a new child, cleanup waits for the previous child's process tree exit to be confirmed; when it cannot be confirmed, the workspace is retained.
   On POSIX, workspace removal follows confirmed leader exit and a group check returning ESRCH after SIGKILL or
   ESRCH. Descendants that deliberately leave the process group are outside that check. Removing the workspace
