@@ -250,9 +250,10 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       setClaudeRemoteTunnelSupervisor(supervisorRemote);
       void claudeIntercept.ensure().then(async outcome => {
         if (outcome.ok && remoteTunnelSupervisor === supervisorRemote) {
-          const hosts = ctx.config.claudeCode?.remoteHosts ?? [];
-          if (hosts.length > 0) {
+          if ((ctx.config.claudeCode?.remoteHosts ?? []).length > 0) {
             const remoteProxyPort = await ensureClaudeRemoteProxy();
+            // Re-read after the await so a host removed meanwhile is not restarted.
+            const hosts = ctx.config.claudeCode?.remoteHosts ?? [];
             if (remoteProxyPort !== null && remoteTunnelSupervisor === supervisorRemote) {
               supervisorRemote.syncHosts(hosts, remoteProxyPort);
             }

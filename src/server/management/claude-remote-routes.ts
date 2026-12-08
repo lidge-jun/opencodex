@@ -140,7 +140,7 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
       return jsonResponse({ ok: false, error: "remotePort must be an integer between 1 and 65535." }, 400, ctx.req, ctx.config);
     }
     const shouldProvision = body.provision !== false;
-    const localPort = await (ctx.deps.ensureClaudeRemoteProxy ?? ensureClaudeRemoteProxy)();
+    const localPort = await (ctx.deps.ensureClaudeRemoteProxy ?? ensureClaudeRemoteProxy)().catch(() => null);
     if (localPort === null) {
       return jsonResponse({ ok: false, error: "Restricted remote Claude proxy is unavailable." }, 503, ctx.req, ctx.config);
     }
