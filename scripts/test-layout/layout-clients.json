@@ -177,6 +177,7 @@
   "sync-client-integrations-unattended.test.ts": "clients",
   "sync-client-integrations.test.ts": "clients",
   "client-link-connect.test.ts": "clients",
+  "client-orphan-stale-pending.test.ts": "clients",
   "client-link-relay.test.ts": "clients",
   "client-link-runtime.test.ts": "clients",
   "client-link-stop.test.ts": "clients",

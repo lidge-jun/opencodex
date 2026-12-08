@@ -1,0 +1,139 @@
+import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getDefaultConfig, saveConfig } from "../../src/config";
+import { handleDisconnectCommand } from "../../src/cli/connect";
+import { connectClient } from "../../src/client/connect";
+import { tryHoldClientConnectAttempt, withClientConnectAttempt } from "../../src/client/lifecycle-lock";
+import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
+import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
+import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
+
+// #9425: a connect that died left client-connect-pending behind, and orphan recovery refused forever.
+const linkId = "lnk_0123456789abcdef";
+const key = `ocx_data_${"a".repeat(40)}`;
+const marker = `${"c".repeat(64)}\n`;
+const noService = () => ({ kind: "absent" as const });
+
+async function withHome(run: (home: string, lockPath: string) => Promise<void>): Promise<void> {
+  const home = mkdtempSync(join(tmpdir(), "ocx-orphan-pending-"));
+  const codexHome = mkdtempSync(join(tmpdir(), "ocx-orphan-pending-codex-"));
+  const previousHome = process.env.OPENCODEX_HOME;
+  const previousCodexHome = process.env.CODEX_HOME;
+  process.env.OPENCODEX_HOME = home;
+  process.env.CODEX_HOME = codexHome;
+  const aclSuccess = () => ({ success: true, exitCode: 0, timedOut: false, stdout: "" });
+  setSyntheticWindowsPrincipalForTests("*S-1-5-21-1-2-3-1001");
+  setIcaclsRunnerForTests(aclSuccess);
+  setAsyncIcaclsRunnerForTests(async () => aclSuccess());
+  try {
+    const config = getDefaultConfig();
+    config.port = 10100;
+    saveConfig(config);
+    await run(home, join(home, "lifecycle.sqlite"));
+  } finally {
+    setIcaclsRunnerForTests(null);
+    setAsyncIcaclsRunnerForTests(null);
+    setSyntheticWindowsPrincipalForTests(null);
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousCodexHome;
+    for (const path of [home, codexHome]) await removeTreeAfterBackgroundWork(path);
+  }
+}
+
+async function recover(lockPath: string): Promise<{ code: number; out: string; err: string }> {
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const err = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const code = await handleDisconnectCommand(["--orphaned-token", "--yes", "--json"], {
+      lifecycleLockDeps: { lockPath },
+      orphanRecoveryDeps: { inspectServiceManager: noService, acquireLease: () => ({ release() {} }), runtimeSafe: async () => true },
+    } as never);
+    return { code, out: log.mock.calls.flat().join(" "), err: err.mock.calls.flat().join(" ") };
+  } finally { log.mockRestore(); err.mockRestore(); }
+}
+
+describe("orphan recovery and a pending connect marker", () => {
+  test("archives a marker left by a dead connect together with the token", async () => {
+    await withHome(async (home, lockPath) => {
+      writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
+      writeFileSync(join(home, "client-connect-pending"), marker, { mode: 0o600 });
+      const result = await recover(lockPath);
+      expect(result.err).toBe("");
+      expect(result.code).toBe(0);
+      const backup = JSON.parse(result.out) as { backupDir: string; files: string[] };
+      expect(backup.files).toEqual(["service-api-token", "client-connect-pending"]);
+      expect(existsSync(join(home, "service-api-token"))).toBe(false);
+      expect(existsSync(join(home, "client-connect-pending"))).toBe(false);
+      expect(readFileSync(join(backup.backupDir, "service-api-token"), "utf8")).toBe(`${key}\n`);
+      expect(readFileSync(join(backup.backupDir, "client-connect-pending"), "utf8")).toBe(marker);
+    });
+  });
+
+  test("archives a dead connect's marker when no token is left", async () => {
+    await withHome(async (home, lockPath) => {
+      writeFileSync(join(home, "client-connect-pending"), marker, { mode: 0o600 });
+      const result = await recover(lockPath);
+      expect(result.err).toBe("");
+      expect(result.code).toBe(0);
+      expect((JSON.parse(result.out) as { files: string[] }).files).toEqual(["client-connect-pending"]);
+      expect(existsSync(join(home, "client-connect-pending"))).toBe(false);
+    });
+  });
+
+  test("refuses while a connect attempt holds its lock", async () => {
+    await withHome(async (home, lockPath) => {
+      writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
+      writeFileSync(join(home, "client-connect-pending"), marker, { mode: 0o600 });
+      const result = await withClientConnectAttempt(() => recover(lockPath), { lockPath });
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("client connect is pending");
+      expect(readFileSync(join(home, "service-api-token"), "utf8")).toBe(`${key}\n`);
+      expect(readFileSync(join(home, "client-connect-pending"), "utf8")).toBe(marker);
+      // Recovery released its probe: a later attempt can take the lock.
+      const probe = tryHoldClientConnectAttempt({ lockPath });
+      expect(probe).not.toBeNull();
+      probe!.release();
+    });
+  });
+
+  test("a real link connect holds the attempt lock until it finishes", async () => {
+    await withHome(async (home, lockPath) => {
+      let entered!: () => void;
+      let release!: () => void;
+      const inFlight = new Promise<void>(resolve => { entered = resolve; });
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const connecting = connectClient({
+        serverUrl: "http://127.0.0.1:34567", managementUrl: "http://127.0.0.1:34567", managementTransport: "direct",
+        transport: "link", link: { tunnelPort: 34567, linkId }, credential: { kind: "link", apiKeyId: "key-1", key },
+        selectedClients: ["claude"], noSync: true,
+      }, {
+        lifecycleLockDeps: { lockPath },
+        catalogCompatibility: { supportedEfforts: () => new Set() },
+        fetchImpl: async input => {
+          if (String(input).endsWith("/readyz")) { entered(); await gate; }
+          return String(input).endsWith("/readyz")
+            ? Response.json({ service: "opencodex", version: "0.0.0", uptime: 1, pid: 1, port: 34567, status: "ready", protocol: 1, minimumClientProtocol: 1, managementUrl: "http://127.0.0.1:34567" })
+            : Response.json({ models: [] });
+        },
+      } as never);
+      try {
+        await inFlight;
+        expect(existsSync(join(home, "client-connect-pending"))).toBe(true);
+        expect(tryHoldClientConnectAttempt({ lockPath })).toBeNull();
+        const result = await recover(lockPath);
+        expect(result.code).toBe(1);
+        expect(result.err).toContain("client connect is pending");
+        expect(readFileSync(join(home, "service-api-token"), "utf8")).toBe(`${key}\n`);
+      } finally { release(); }
+      expect((await connecting).apiKeyId).toBe("key-1");
+      expect(existsSync(join(home, "client-connect-pending"))).toBe(false);
+      const probe = tryHoldClientConnectAttempt({ lockPath });
+      expect(probe).not.toBeNull();
+      probe!.release();
+    });
+  });
+});

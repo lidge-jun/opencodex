@@ -19,8 +19,10 @@ import { directLocalHttpFetch } from "../server/direct-local-http";
 import { configuredApiAuthToken, isApiAuthRequired } from "../server/auth-cors";
 import { defaultProbeRunner, defaultRawProbeRunner, inspectServiceManagerInstallation, type ProbeDeps } from "../service-manager-probe";
 import { endpointsToProve, everyEndpointProvenDownAsync } from "../cli/uninstall-plan";
-import { withClientLifecycle, type ClientLifecycleLockDeps } from "./lifecycle-lock";
+import { tryHoldClientConnectAttempt, withClientLifecycle, type ClientLifecycleLockDeps } from "./lifecycle-lock";
 import { pendingClientConnectMayOwnToken, readClientConnectionState } from "./state";
+
+const PENDING_CONNECT_MARKER = "client-connect-pending";
 
 export interface OrphanTokenRecoveryDeps {
   lifecycleLockDeps?: ClientLifecycleLockDeps;
@@ -34,7 +36,11 @@ export interface OrphanTokenRecoveryDeps {
   onWindowsHandlesClosed?: (fds: readonly number[]) => void;
 }
 
-function assertDisconnected(): void {
+/**
+ * staleMarker: whether a pending-connect marker may be archived. Only true while this recovery
+ * holds the connect-attempt lock A and, on the recheck, only for the marker the first pass opened.
+ */
+function assertDisconnected(staleMarker: boolean): void {
   if (readClientConnectionState().kind !== "disconnected") throw new Error("orphan recovery refused: client state is not disconnected");
   const diagnostics = readConfigDiagnostics();
   if (diagnostics.source === "fallback") throw new Error("orphan recovery refused: admission configuration is unverified; repair the configuration before retrying");
@@ -49,7 +55,7 @@ function assertDisconnected(): void {
     [entry.key, entry.pendingRotation?.key].some(value => value && serviceApiTokenFingerprint(value.trim()) === token.fingerprint))) {
     throw new Error("orphan recovery refused: the token matches a configured admission secret; inspect the API keys before retrying");
   }
-  if (pendingClientConnectMayOwnToken()) throw new Error("orphan recovery refused: client connect is pending");
+  if (pendingClientConnectMayOwnToken() && !staleMarker) throw new Error("orphan recovery refused: client connect is pending");
   const receipt = readDesktopDisconnectReceipt();
   if (receipt.kind === "unsafe" || (receipt.kind === "valid" && receipt.value.phase !== "complete")) {
     throw new Error("orphan recovery refused: disconnect is pending or unsafe");
@@ -163,7 +169,7 @@ function openSource(path: string, name: string): OpenSource | null {
   } catch (error) { closeSync(fd); throw error; }
 }
 
-function readSources(): Sources {
+function readSources(includeStaleMarker: boolean): Sources {
   const home = getConfigDir();
   assertNotRealHomeUnderTest(home);
   const dirStat = lstatSync(home);
@@ -172,7 +178,8 @@ function readSources(): Sources {
   }
   const entries: Sources["entries"] = [];
   try {
-    for (const name of ["service-api-token", "service-api-token.prev"]) {
+    // A pending marker left by a dead connect attempt moves with the tokens it may name (#9425).
+    for (const name of ["service-api-token", "service-api-token.prev", ...(includeStaleMarker ? [PENDING_CONNECT_MARKER] : [])]) {
       const path = join(home, name);
       entries.push({ path, name, source: openSource(path, name) });
     }
@@ -296,19 +303,25 @@ function moveToPrivateBackup(sources: Sources, deps: OrphanTokenRecoveryDeps): {
 /** Preserve explicitly selected orphan candidates without asserting they belong to a link. */
 export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}): Promise<{ backupDir: string; files: string[] }> {
   const lease = (deps.acquireLease ?? (() => acquireOwnershipMutationLease(serviceStatePaths())))();
+  // Probed before L, the same order a connect takes them, and never waited on. While held, no
+  // connect attempt runs or can start, so a pending marker belongs to an attempt that died.
+  let connectIdle: { release(): void } | null = null;
   try {
+    connectIdle = tryHoldClientConnectAttempt(deps.lifecycleLockDeps);
     return await withClientLifecycle(async () => {
       const prepared = withConfigMutationLockSync(() => {
-        assertDisconnected();
-        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources() };
+        assertDisconnected(connectIdle !== null);
+        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(connectIdle !== null) };
       });
+      const markerSeen = prepared.sources.entries.some(entry => entry.name === PENDING_CONNECT_MARKER && entry.source);
       try {
         assertNoServiceAdmission(deps.inspectServiceManager ?? inspectOrphanServiceAdmission);
         if (!await (deps.runtimeSafe ?? runtimeIsSafe)()) throw new Error("orphan recovery refused: client runtime is live or runtime state is unverified");
         return await withConfigDirHardeningSettled(getConfigDir(), () => {
           assertNoServiceAdmission(deps.inspectServiceManager ?? inspectOrphanServiceAdmission);
           return withConfigMutationLockSync(() => {
-            assertDisconnected();
+            // A marker that was not there before the liveness check was not proven stale.
+            assertDisconnected(markerSeen);
             if (JSON.stringify(configWitness()) !== JSON.stringify(prepared.witness)) throw new Error("orphan recovery refused: config changed during liveness check");
             if (JSON.stringify(readRuntimePort()) !== prepared.runtime || readAlivePid() !== prepared.pid) throw new Error("orphan recovery refused: runtime changed during liveness check");
             return moveToPrivateBackup(prepared.sources, deps);
@@ -318,5 +331,8 @@ export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}):
         for (const entry of prepared.sources.entries) if (entry.source?.fd != null) closeSync(entry.source.fd);
       }
     }, deps.lifecycleLockDeps);
-  } finally { lease.release(); }
+  } finally {
+    try { connectIdle?.release(); }
+    finally { lease.release(); }
+  }
 }

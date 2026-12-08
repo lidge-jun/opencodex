@@ -1,4 +1,5 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { sameFileIdentity } from "../lib/file-identity";
@@ -78,6 +79,65 @@ export function readCodexHomeJournal(journalPath: string): CodexHomeJournalInspe
   } finally { if (fd !== undefined) closeSync(fd); }
 }
 
+/** Bytes of a regular, unaliased journal file, or null when the read cannot be trusted. */
+function readJournalBytes(journalPath: string): { bytes: Buffer; identity: { dev: bigint; ino: bigint } } | null {
+  let fd: number | undefined;
+  try {
+    const before = lstatSync(journalPath, { bigint: true });
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(MAX_JOURNAL_BYTES)) return null;
+    fd = openSync(journalPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.size !== before.size || !sameFileIdentity(before, opened)) return null;
+    const bytes = Buffer.alloc(Number(opened.size) + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    if (BigInt(length) !== opened.size) return null;
+    return { bytes: bytes.subarray(0, length), identity: { dev: opened.dev, ino: opened.ino } };
+  } catch { return null; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/**
+ * An unclean Windows shutdown can leave the journal at its full length but every byte NUL: the
+ * size reached the disk and the data never did (#9425). Such a file names no owner and holds no
+ * snapshot, yet it read as "ownership unknown" and refused every Codex write until someone moved
+ * it by hand. Journals are only ever published by an atomic rename, so an empty file is the same
+ * crash residue. Write gates move exactly such a file aside, keeping it, so ownership is
+ * re-decided from what remains. Any other unreadable journal still fails closed.
+ */
+export function quarantineZeroedCodexHomeJournal(home: string): string | null {
+  const journalPath = join(home, CODEX_HOME_JOURNAL_FILE);
+  const read = readJournalBytes(journalPath);
+  if (!read || read.bytes.some(byte => byte !== 0)) return null;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const destination = join(home, `${CODEX_HOME_JOURNAL_FILE}.zeroed-${stamp}-${randomBytes(4).toString("hex")}`);
+  try {
+    // renameSync replaces an existing destination on Windows; the random suffix makes one
+    // unlikely and this check refuses the rest.
+    lstatSync(destination);
+    return null;
+  } catch (error) { if (!absent(error)) return null; }
+  try {
+    const current = lstatSync(journalPath, { bigint: true });
+    if (!current.isFile() || current.isSymbolicLink() || !sameFileIdentity(current, read.identity)) return null;
+    renameSync(journalPath, destination);
+  } catch { return null; }
+  let moved: { dev: bigint; ino: bigint } | undefined;
+  try { moved = lstatSync(destination, { bigint: true }); } catch { /* checked below */ }
+  if (!moved || !sameFileIdentity(moved, read.identity)) {
+    // A writer replaced the journal between the check and the rename; put its file back and
+    // let the ownership check decide from it.
+    try { if (provenAbsent(journalPath)) renameSync(destination, journalPath); } catch { /* refusal follows */ }
+    return null;
+  }
+  console.warn(`OpenCodex moved a zero-filled Codex journal, left by an unclean shutdown, to ${destination}; it held no recoverable snapshot.`);
+  return destination;
+}
+
 function inspectBinding(boundHome: string, current: string): CodexHomeOwnership {
   let physical: string;
   try {
@@ -114,6 +174,7 @@ export class CodexHomeOwnerRefusal extends Error {
   }
 }
 export function assertCodexHomeOwner(home: string): void {
+  quarantineZeroedCodexHomeJournal(home);
   const owner = inspectCodexHomeOwner(home);
   if (owner.kind === "foreign" || owner.kind === "unknown") {
     throw new CodexHomeOwnerRefusal(owner.kind === "foreign" ? "foreign-owner" : "owner-unknown");
