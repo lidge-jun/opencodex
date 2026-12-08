@@ -28,7 +28,7 @@ import { chmodSync, lstatSync, realpathSync } from "node:fs";
 
 import { Database } from "bun:sqlite";
 
-import { currentOpencodexHome, inspectCodexHomeOwner, quarantineZeroedCodexHomeJournal } from "./codex-home-owner";
+import { currentOpencodexHome, inspectCodexHomeOwner } from "./codex-home-owner";
 import { appendCatalogWriteAudit } from "./catalog/write-audit";
 import type { CatalogWriteAuditDetails, CatalogWriteIntent } from "./catalog/write-audit-contract";
 import {
@@ -158,7 +158,6 @@ export function auditCatalogWriteWithPermit(
 }
 
 function ownerRefusal(canonicalCodexHome: string): "foreign-owner" | "owner-unknown" | null {
-  if (quarantineZeroedCodexHomeJournal(canonicalCodexHome).kind === "refused") return "owner-unknown";
   const owner = inspectCodexHomeOwner(canonicalCodexHome);
   return owner.kind === "foreign" ? "foreign-owner" : owner.kind === "unknown" ? "owner-unknown" : null;
 }

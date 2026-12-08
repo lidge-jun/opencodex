@@ -27,13 +27,14 @@ const PENDING_CONNECT_MARKER = "client-connect-pending";
  * A connect from a version before lock A never takes it, so a free A alone cannot prove such a
  * connect dead. Its enrollment is bounded far below this age; a marker the interrupted attempt
  * left days ago (#9425) passes, one a running pre-upgrade connect just wrote does not.
+ * Age is read from the descriptor this recovery opens and moves, so a marker replaced afterwards
+ * fails the identity and hash recheck before the move. Age is not proof of death (a suspended
+ * legacy connect can outlive it); that residual case is safe because every connect stage
+ * re-asserts its token fingerprint under L and rolls back with client_token_changed, and the
+ * recovery only moves files into a private backup after the user's explicit --yes.
  */
 export const STALE_PENDING_CONNECT_MS = 60 * 60 * 1000;
-
-function pendingMarkerOldEnough(now = Date.now()): boolean {
-  try { return lstatSync(join(getConfigDir(), PENDING_CONNECT_MARKER)).mtimeMs <= now - STALE_PENDING_CONNECT_MS; }
-  catch { return false; }
-}
+const PENDING_CONNECT_REFUSAL = "orphan recovery refused: client connect is pending; if no ocx connect or link enrollment is running on this machine, retry once the client-connect-pending marker is over an hour old";
 
 export interface OrphanTokenRecoveryDeps {
   lifecycleLockDeps?: ClientLifecycleLockDeps;
@@ -66,9 +67,7 @@ function assertDisconnected(staleMarker: boolean): void {
     [entry.key, entry.pendingRotation?.key].some(value => value && serviceApiTokenFingerprint(value.trim()) === token.fingerprint))) {
     throw new Error("orphan recovery refused: the token matches a configured admission secret; inspect the API keys before retrying");
   }
-  if (pendingClientConnectMayOwnToken() && !staleMarker) {
-    throw new Error("orphan recovery refused: client connect is pending; if no ocx connect or link enrollment is running on this machine, retry once the client-connect-pending marker is over an hour old");
-  }
+  if (pendingClientConnectMayOwnToken() && !staleMarker) throw new Error(PENDING_CONNECT_REFUSAL);
   const receipt = readDesktopDisconnectReceipt();
   if (receipt.kind === "unsafe" || (receipt.kind === "valid" && receipt.value.phase !== "complete")) {
     throw new Error("orphan recovery refused: disconnect is pending or unsafe");
@@ -194,7 +193,10 @@ function readSources(includeStaleMarker: boolean): Sources {
     // A pending marker left by a dead connect attempt moves with the tokens it may name (#9425).
     for (const name of ["service-api-token", "service-api-token.prev", ...(includeStaleMarker ? [PENDING_CONNECT_MARKER] : [])]) {
       const path = join(home, name);
-      entries.push({ path, name, source: openSource(path, name) });
+      const source = openSource(path, name);
+      entries.push({ path, name, source });
+      if (name === PENDING_CONNECT_MARKER && source?.fd != null
+        && fstatSync(source.fd).mtimeMs > Date.now() - STALE_PENDING_CONNECT_MS) throw new Error(PENDING_CONNECT_REFUSAL);
     }
     if (!entries.some(entry => entry.source)) throw new Error("orphan recovery refused: no token files found");
     return { home, dev: dirStat.dev, ino: dirStat.ino, entries };
@@ -321,11 +323,10 @@ export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}):
   let connectIdle: { release(): void } | null = null;
   try {
     connectIdle = tryHoldClientConnectAttempt(deps.lifecycleLockDeps);
-    const markerStale = connectIdle !== null && pendingMarkerOldEnough();
     return await withClientLifecycle(async () => {
       const prepared = withConfigMutationLockSync(() => {
-        assertDisconnected(markerStale);
-        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(markerStale) };
+        assertDisconnected(connectIdle !== null);
+        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(connectIdle !== null) };
       });
       const markerSeen = prepared.sources.entries.some(entry => entry.name === PENDING_CONNECT_MARKER && entry.source);
       try {

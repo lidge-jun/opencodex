@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDefaultConfig, saveConfig } from "../../src/config";
@@ -101,6 +101,33 @@ describe("orphan recovery and a pending connect marker", () => {
       expect(result.err).toContain("over an hour old");
       expect(readFileSync(join(home, "client-connect-pending"), "utf8")).toBe(marker);
       expect(readFileSync(join(home, "service-api-token"), "utf8")).toBe(`${key}\n`);
+    });
+  });
+
+  test("refuses a marker replaced during the liveness check, even when backdated", async () => {
+    await withHome(async (home, lockPath) => {
+      writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
+      writeMarker(home);
+      const replacement = `${"d".repeat(64)}\n`;
+      const log = spyOn(console, "log").mockImplementation(() => {});
+      const err = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const code = await handleDisconnectCommand(["--orphaned-token", "--yes", "--json"], {
+          lifecycleLockDeps: { lockPath },
+          orphanRecoveryDeps: { inspectServiceManager: noService, acquireLease: () => ({ release() {} }), runtimeSafe: async () => {
+            const next = join(home, "next-marker");
+            writeFileSync(next, replacement, { mode: 0o600 });
+            const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+            utimesSync(next, old, old);
+            renameSync(next, join(home, "client-connect-pending"));
+            return true;
+          } },
+        } as never);
+        expect(code).toBe(1);
+        expect(err.mock.calls.flat().join(" ")).toContain("token file changed");
+        expect(readFileSync(join(home, "client-connect-pending"), "utf8")).toBe(replacement);
+        expect(readFileSync(join(home, "service-api-token"), "utf8")).toBe(`${key}\n`);
+      } finally { log.mockRestore(); err.mockRestore(); }
     });
   });
 
