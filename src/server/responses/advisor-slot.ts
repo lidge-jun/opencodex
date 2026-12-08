@@ -228,7 +228,8 @@ export function createAdvisorSidecarStep(plan: AdvisorPlan, initiallyCoolingDown
           };
         }
       }
-      coolingDown ||= outcome.blocked === "cooldown";
+      // A spent task budget refuses every later call too; withdraw the tool for this request.
+      coolingDown ||= outcome.blocked === "cooldown" || outcome.blocked === "budget";
       return { outcome, message: advisorToolResult(call.id, outcome) };
     },
     unavailableCallResult(id: string): OcxToolResultMessage {
