@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { createLocalInterceptCa, ensureLocalInterceptCa } from "../../src/claude/intercept/local-ca";
 import { ensureClaudeInterceptProxyToken } from "../../src/claude/intercept/proxy-auth";
 import {
+  ensureClaudeRemoteProxy,
+  getClaudeRemoteProxyPort,
+  startClaudeIntercept,
+} from "../../src/claude/intercept/runtime";
+import {
   assertPublicCaPemOnly,
   buildRemoteSshExecArgv,
   deprovisionRemoteHost,
@@ -34,13 +39,16 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 let root = "";
 let remoteHome = "";
 let previousHome: string | undefined;
+let previousClaudeConfigDir: string | undefined;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ocx-claude-remote-"));
   remoteHome = join(root, "remote-home");
   mkdirSync(remoteHome, { recursive: true });
   previousHome = process.env.OPENCODEX_HOME;
+  previousClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
   process.env.OPENCODEX_HOME = root;
+  process.env.CLAUDE_CONFIG_DIR = join(root, "claude-home");
   const base: OcxConfig = {
     port: 10100,
     defaultProvider: "openai",
@@ -57,6 +65,8 @@ afterEach(async () => {
   await flushConfigDirHardeningAndReaps(root);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
+  if (previousClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = previousClaudeConfigDir;
   removeTreeWithRetry(root);
 });
 
@@ -120,6 +130,38 @@ test("assertPublicCaPemOnly rejects any private key material", () => {
   expect(() => assertPublicCaPemOnly(ca.keyPem)).toThrow(/private key/i);
   expect(() => assertPublicCaPemOnly(`${ca.certPem}\n${ca.keyPem}`)).toThrow(/private key/i);
   expect(() => assertPublicCaPemOnly("not-a-cert")).toThrow();
+});
+
+test("remote tunnels get a separate exact-target proxy while local Claude keeps blind relay", async () => {
+  const policies: Array<readonly string[] | undefined> = [];
+  const closed: number[] = [];
+  let nextPort = 41000;
+  const handle = await startClaudeIntercept({
+    config: loadConfig(),
+    configDir: root,
+    publicPort: 10100,
+    pickerPlatform: "linux",
+    dispatch: async () => new Response("ok"),
+    startProxy: async (_port, options) => {
+      policies.push(options.allowedTargets);
+      const port = nextPort++;
+      return { port, close: async () => { closed.push(port); } };
+    },
+  });
+  expect(handle).not.toBeNull();
+  try {
+    expect(policies).toEqual([undefined]);
+    expect(getClaudeRemoteProxyPort()).toBeNull();
+    expect(await ensureClaudeRemoteProxy()).toBe(41001);
+    expect(policies).toEqual([undefined, ["api.anthropic.com:443"]]);
+    expect(await ensureClaudeRemoteProxy()).toBe(41001);
+    expect(policies).toHaveLength(2);
+    expect(getClaudeRemoteProxyPort()).toBe(41001);
+  } finally {
+    await handle?.stop();
+  }
+  expect(getClaudeRemoteProxyPort()).toBeNull();
+  expect(closed).toEqual([41001, 41000]);
 });
 
 test("tunnel supervisor tracks PIDs, reaps orphans safely, reconnects with bounded backoff, and tears down cleanly", async () => {
@@ -303,6 +345,7 @@ test("provision, inspect, foreign-proxy guard, drift detection, and deprovision 
 
 test("management API /api/claude-remote and CLI add/list/status/remove enforce auth and manage lifecycle", async () => {
   const live = loadConfig();
+  const managementDeps = { ensureClaudeRemoteProxy: async () => 12001 };
   const spawned: string[][] = [];
   const supervisor = createClaudeRemoteTunnelSupervisor({
     configDir: root,
@@ -326,16 +369,24 @@ test("management API /api/claude-remote and CLI add/list/status/remove enforce a
   );
   expect(denied?.status).toBe(403);
 
+  const unavailable = await handleManagementAPI(
+    new Request(deniedUrl, { method: "POST", headers: { Host: deniedUrl.host, "Content-Type": "application/json" }, body: JSON.stringify({ host: "gpu-box", provision: false }) }),
+    deniedUrl, live, { ensureClaudeRemoteProxy: async () => null }, "admin-token", undefined, { trustedLoopback: true },
+  );
+  expect(unavailable?.status).toBe(503);
+  expect(loadConfig().claudeCode?.remoteHosts).toBeUndefined();
+
   // POST adds host (provision: false for pure API test) and starts live tunnel.
   const added = await handleManagementAPI(
     new Request(deniedUrl, { method: "POST", headers: { Host: deniedUrl.host, "Content-Type": "application/json" }, body: JSON.stringify({ host: "gpu-box", remotePort: 10250, provision: false }) }),
-    deniedUrl, live, {}, "admin-token", undefined, { trustedLoopback: true },
+    deniedUrl, live, managementDeps, "admin-token", undefined, { trustedLoopback: true },
   );
   expect(added?.status).toBe(200);
   expect(loadConfig().claudeCode?.remoteHosts).toEqual([
     expect.objectContaining({ host: "gpu-box", remotePort: 10250, enabled: true }),
   ]);
   expect(spawned).toHaveLength(1);
+  expect(spawned[0]).toContain("127.0.0.1:10250:127.0.0.1:12001");
 
   // GET lists configured host + tunnel state.
   const listed = await handleManagementAPI(
