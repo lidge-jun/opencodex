@@ -59,7 +59,7 @@ Child에서 `ocx stop`을 실행하면 프로세스나 서비스를 종료하기
 
 전체 OpenCodex가 설치된 Child를 추가하다 연결 오류가 발생하면 두 기기에서 다음을 확인하세요.
 
-1. Home에서 `ocx link operations --json`을 실행해 기기 별칭과 오류가 일치하는 시도를 찾으세요. 다음 단계에서는 이 기록의 `reserved.linkId`를 사용합니다. 기록을 저장하지 못했다면 처음 오류 응답에 표시된 연결 ID를 사용하세요.
+1. 실패 응답에 표시된 연결 ID를 확인하세요. Home에서 `ocx link operations --json`을 실행하고 `reserved.linkId`가 그 ID와 정확히 일치하는 기록만 사용하세요. 오류 창을 이미 닫았다면 해당 Child에서 `ocx connect status --json`으로 현재 연결 ID를 확인해 Home 기록과 대조하세요. 그 연결이 실패한 시도의 것이라고 별도로 확인할 수 있을 때만 진행하세요. 기기 별칭이나 오류 코드는 여러 시도에서 같을 수 있습니다. 일치하는 기록이 저장되지 않았어도 원래 오류 응답의 ID로 다음 단계의 Child 확인을 진행할 수 있습니다.
 2. Child에서 `ocx connect status --json`을 실행하세요. 현재 연결 ID가 실패한 시도의 ID와 일치할 때만 `ocx disconnect --expect-link <link-id>`를 실행하고, 연결이 해제되면 `ocx restart`를 실행하세요. 다른 ID의 연결은 유지하세요.
 3. Home 정리도 실패했다면 Home에서 `ocx link status --json`을 확인하고, ID가 일치하는 연결이 남아 있을 때 제거하세요. 남은 키는 Home의 인증된 [관리 API](/ko/reference/management-api/)에서 ID로 확인할 수 있습니다. `GET /api/keys` 결과에 복구 기록의 `reserved.apiKeyId`와 일치하는 ID가 있으면 `DELETE /api/keys`에 JSON 본문 `{"id":"<reserved.apiKeyId>"}`를 보내세요. 꺾쇠 부분을 실제 ID로 바꿉니다. 이름은 중복될 수 있으므로 ID를 확인할 수 없는 키는 유지하세요.
 4. 두 기기에서 정리를 확인한 뒤 Home에서 `ocx link operations resolve --operation-id <operation-id> --yes`로 해당 기록을 정리하세요. 저장된 기록이 없으면 이 단계는 건너뛰세요.
