@@ -52,6 +52,7 @@ On the dashboard **Advisor** page (under the **Subagents** sidebar row), choose 
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Master switch. Disabled means zero advisor behavior on the request path. Enabling does not record consent. |
 | `model?` | `string` | — | The expert model. Any model string the router accepts: a bare native model (`gpt-6-astra`), an explicit `provider/model` (`anthropic/claude-sonnet-4-6`, `xai/grok-...`), or an account-qualified native model. Cross-provider is fully supported: the worker and the advisor do not need to share a provider. |
+| `fallbackModel?` | `string` | — | Secondary expert model, in the same format as `model`. Used only when `model` names the routed worker model. See [Same-model workers](#same-model-workers). |
 | `effort?` | `string` | `"max"` | Reasoning effort for the advisor call (`low` through `ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | When the advisor is consulted. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Context sharing. `question-only` requires an explicit worker question and pauses automatic consultations. |
@@ -65,6 +66,25 @@ with `ocx advisor status`, `ocx advisor on --ack-context-sharing`, `ocx advisor 
 `ocx advisor set --model <model> --effort <effort> --policy <manual|preflight|adaptive>`.
 `ocx advisor on` without `--ack-context-sharing` does not enable cross-provider sharing when
 consent is missing: it prints this disclosure and stops. `ocx advisor set` does not grant consent.
+
+## Same-model workers
+
+An advisor that is the worker model gives no independent second opinion, so OpenCodex does not
+consult the worker model about its own work. When `model` names the routed worker, OpenCodex
+consults `fallbackModel` instead. If no fallback is set, or the fallback is also the worker, the
+advisor is skipped for that request: the worker gets no `advisor` tool, no automatic
+consultation and no advisor notice, and the proxy logs one `[advisor] skipped same-model` line.
+
+```sh
+ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
+ocx advisor set --fallback-model ""   # clear the fallback
+```
+
+A reference names the worker when it equals the worker's model id, when its `provider/model`
+form matches the route's provider and model id (case-insensitive), or when the router resolves it
+to the same provider and model. Combo and policy selectors are never treated as the worker. The
+check applies to routed worker turns; `ocx advisor consult` and the `consult_advisor` MCP tool
+use `model` as configured.
 
 ## Policies
 

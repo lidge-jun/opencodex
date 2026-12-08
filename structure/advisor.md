@@ -201,6 +201,25 @@ gap is visible rather than assumed absent.
 
 ## Cross-provider consultation
 
+### Same-model workers
+
+An Advisor never consults the routed worker model about its own work. `createAdvisorRuntimePlan`
+(`src/advisor/runtime.ts`) receives the route's `workerProviderName` and `workerModelId` from
+`src/server/responses/sidecar-execution.ts` and resolves the effective Advisor model with
+`resolveEffectiveAdvisorModel` (`src/advisor/settings.ts`). A reference names the worker when
+`advisorModelMatchesWorker` matches it literally (trimmed, case-insensitive: the whole string equals
+the model id, or a `provider/model` prefix equals the route provider and the rest equals the model
+id), or when `isAdvisorDestination` (`src/server/advisor-destination.ts`) previews it to the same
+concrete provider and model. Combo and policy selectors never count as the worker. When
+`advisor.model` names the worker, `advisor.fallbackModel` is used if it is set and does not name
+the worker; otherwise the plan is null for that request (no synthetic tool, no preflight, no worker
+notice) and one `[advisor] skipped same-model worker=<id>` line is logged. Each consultation
+re-resolves the effective model from live settings: a mid-request change that makes it the worker
+returns the `blocked: "settings"` outcome without dispatch. The consult call, dedup fingerprint,
+activity record and consultation log all carry the effective model. The external MCP / CLI consult
+path (`src/advisor/external-consult.ts`) does not apply this rule: its worker model is a
+client-reported string, not a route.
+
 The loopback call re-enters the normal data plane, so model resolution, provider auth, effort
 mapping, and usage accounting are the routing authority's job. Any model string the router
 accepts works as the advisor: a bare native model, an explicit `provider/model`, or an

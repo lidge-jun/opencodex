@@ -1780,6 +1780,12 @@ export interface OcxAdvisorConfig {
    * "xai/grok-..."), or an account-qualified native model ("<namespace>/gpt-6-astra").
    */
   model?: string;
+  /**
+   * Secondary Advisor model, in the same format as `model`. Consulted only when `model` names
+   * the routed worker model; when absent (or also the worker), a same-model request skips the
+   * Advisor. Matching compares the route provider and model id literally; aliases are not resolved.
+   */
+  fallbackModel?: string;
   /** Reasoning effort for the advisor call. Validated against the canonical effort ladder. */
   effort?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   /**

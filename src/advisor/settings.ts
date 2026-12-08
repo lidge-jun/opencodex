@@ -55,6 +55,11 @@ export function normalizeAdvisorMcpClients(value: unknown): AdvisorMcpClientId[]
 export interface AdvisorSettings {
   enabled: boolean;
   model: string;
+  /**
+   * Secondary Advisor model, consulted only when `model` names the same model as the routed
+   * worker. Empty means no secondary: a same-model request skips the Advisor instead.
+   */
+  fallbackModel: string;
   effort: AdvisorEffort;
   policy: AdvisorPolicy;
   contextMode: AdvisorContextMode;
@@ -83,6 +88,7 @@ export interface AdvisorSettings {
 export const DEFAULT_ADVISOR_SETTINGS: Readonly<AdvisorSettings> = Object.freeze({
   enabled: false,
   model: "",
+  fallbackModel: "",
   effort: "max",
   policy: "manual",
   contextMode: "context",
@@ -134,6 +140,9 @@ export function resolveAdvisorSettings(config: Pick<OcxConfig, "advisor">): Advi
   if (!isRec(raw)) return { ...DEFAULT_ADVISOR_SETTINGS, sources: { ...DEFAULT_ADVISOR_SETTINGS.sources } };
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_ADVISOR_SETTINGS.enabled;
   const model = typeof raw.model === "string" ? raw.model.trim() : DEFAULT_ADVISOR_SETTINGS.model;
+  const fallbackModel = typeof raw.fallbackModel === "string"
+    ? raw.fallbackModel.trim()
+    : DEFAULT_ADVISOR_SETTINGS.fallbackModel;
   const effort = isValidAdvisorEffort(raw.effort) ? raw.effort : DEFAULT_ADVISOR_SETTINGS.effort;
   const policy = isValidAdvisorPolicy(raw.policy) ? raw.policy : DEFAULT_ADVISOR_SETTINGS.policy;
   const timeoutRaw = raw.timeoutMs;
@@ -153,6 +162,7 @@ export function resolveAdvisorSettings(config: Pick<OcxConfig, "advisor">): Advi
   return {
     enabled,
     model,
+    fallbackModel,
     effort,
     policy,
     contextMode: isValidAdvisorContextMode(raw.contextMode) ? raw.contextMode : DEFAULT_ADVISOR_SETTINGS.contextMode,
@@ -191,4 +201,52 @@ export function advisorContextSharingBlocked(settings: AdvisorSettings): boolean
   return settings.enabled
     && settings.model.trim() !== ""
     && settings.contextSharingConsent !== ADVISOR_CONTEXT_SHARING_CONSENT_VERSION;
+}
+
+/** The routed worker a sidecar plan serves: the route's provider name and upstream model id. */
+export interface AdvisorWorkerRoute {
+  providerName?: string;
+  modelId: string;
+}
+
+const normalizeModelRef = (value: string): string => value.trim().toLowerCase();
+
+/**
+ * Whether an Advisor model reference names the routed worker model.
+ *
+ * A whole-string match against the worker model id counts (a bare id, or an upstream id that
+ * itself contains a slash). A `provider/model` reference also counts when its prefix equals
+ * the route provider name and the remainder equals the model id. Comparison is trimmed and
+ * case-insensitive. Aliases, combos and account-qualified native references are not resolved,
+ * so they only match when they literally name the worker; anything else is treated as a
+ * different model and is consulted as before.
+ */
+export function advisorModelMatchesWorker(ref: string, worker: AdvisorWorkerRoute): boolean {
+  const advisor = normalizeModelRef(ref);
+  const modelId = normalizeModelRef(worker.modelId);
+  if (advisor === "" || modelId === "") return false;
+  if (advisor === modelId) return true;
+  const provider = normalizeModelRef(worker.providerName ?? "");
+  const slash = advisor.indexOf("/");
+  if (provider === "" || slash <= 0) return false;
+  return advisor.slice(0, slash) === provider && advisor.slice(slash + 1) === modelId;
+}
+
+/**
+ * The model a consultation for this worker should use: the primary model, or the secondary
+ * model when the primary names the worker itself. Null when both name the worker (or no
+ * usable secondary exists), meaning the Advisor is skipped for this request. `isWorkerModel`
+ * defaults to the literal comparison; the runtime adds router-resolved destination matching.
+ */
+export function resolveEffectiveAdvisorModel(
+  settings: AdvisorSettings,
+  worker: AdvisorWorkerRoute,
+  isWorkerModel: (ref: string) => boolean = ref => advisorModelMatchesWorker(ref, worker),
+): string | null {
+  const primary = settings.model.trim();
+  if (primary === "") return null;
+  if (!isWorkerModel(primary)) return primary;
+  const fallback = settings.fallbackModel.trim();
+  if (fallback === "" || isWorkerModel(fallback)) return null;
+  return fallback;
 }
