@@ -215,9 +215,18 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     }
     adoptPersistedClaudeCode(ctx.config, outcome.value);
     const remaining = configuredRemoteHosts(ctx);
-    const localPort = getClaudeRemoteProxyPort();
-    if (remaining.length === 0) getClaudeRemoteTunnelSupervisor()?.syncHosts(remaining, localPort ?? 0);
-    else if (localPort !== null) getClaudeRemoteTunnelSupervisor()?.syncHosts(remaining, localPort);
+    const supervisor = getClaudeRemoteTunnelSupervisor();
+    const restrictedPort = getClaudeRemoteProxyPort();
+    if (restrictedPort !== null) supervisor?.syncHosts(remaining, restrictedPort);
+    else if (supervisor) {
+      // No restricted listener: stop the removed tunnel, keep running ones on their current
+      // target, and never start a tunnel toward an unbound (or unrestricted) local port.
+      const running = supervisor.status().filter(item => item.host !== host);
+      supervisor.syncHosts(
+        remaining.filter(item => running.some(tunnel => tunnel.host === item.host)),
+        running[0]?.localProxyPort ?? 0,
+      );
+    }
 
     let deprovisioned: Awaited<ReturnType<typeof deprovisionRemoteHost>> | null = null;
     if (deprovision) {

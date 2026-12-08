@@ -83,9 +83,15 @@ export function getClaudeRemoteProxyPort(): number | null {
   return activeRemoteProxyPort;
 }
 
-/** Lazily bind the restricted remote listener; null means no live intercept owns one. */
+/** Lazily bind the restricted remote listener; null means no live intercept owns or could bind one. */
 export async function ensureClaudeRemoteProxy(): Promise<number | null> {
-  return activeRemoteProxyStart ? activeRemoteProxyStart() : null;
+  if (!activeRemoteProxyStart) return null;
+  try {
+    return await activeRemoteProxyStart();
+  } catch {
+    // The owning intercept stopped mid-bind or the bind failed; callers degrade to "unavailable".
+    return null;
+  }
 }
 
 /** The running picker runtime, or `null` when picker mode is not wired in this process. */

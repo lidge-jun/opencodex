@@ -164,6 +164,30 @@ test("remote tunnels get a separate exact-target proxy while local Claude keeps 
   expect(closed).toEqual([41001, 41000]);
 });
 
+test("a failed restricted remote bind degrades to unavailable instead of throwing", async () => {
+  let nextPort = 42000;
+  const handle = await startClaudeIntercept({
+    config: loadConfig(),
+    configDir: root,
+    publicPort: 10100,
+    pickerPlatform: "linux",
+    dispatch: async () => new Response("ok"),
+    startProxy: async (_port, options) => {
+      if (options.allowedTargets) throw new Error("EADDRINUSE");
+      const port = nextPort++;
+      return { port, close: async () => {} };
+    },
+  });
+  expect(handle).not.toBeNull();
+  try {
+    expect(await ensureClaudeRemoteProxy()).toBeNull();
+    expect(getClaudeRemoteProxyPort()).toBeNull();
+  } finally {
+    await handle?.stop();
+  }
+  expect(await ensureClaudeRemoteProxy()).toBeNull();
+});
+
 test("tunnel supervisor tracks PIDs, reaps orphans safely, reconnects with bounded backoff, and tears down cleanly", async () => {
   // Seed an orphan PID record and verify reapOrphanRemoteTunnels kills only verified tunnel PIDs.
   mkdirSync(join(root, "claude-intercept"), { recursive: true });
@@ -428,5 +452,7 @@ test("management API /api/claude-remote and CLI add/list/status/remove enforce a
   );
   expect(deleted?.status).toBe(200);
   expect(loadConfig().claudeCode?.remoteHosts).toEqual([]);
+  // No restricted listener is bound in this process, yet the removed host's tunnel still stops.
+  expect(supervisor.status()).toEqual([]);
   await supervisor.stop();
 });
