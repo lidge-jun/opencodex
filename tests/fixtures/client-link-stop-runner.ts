@@ -61,7 +61,7 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   observeNativeRefusal?: boolean;
   receiptState?: "live" | "abandoned" | "abandoned-guessed" | "abandoned-other" | "abandoned-unknown" | "abandoned-dead-other" | "quarantined" | "invalid" | "parent" | "parent-stale" | "parent-invalid" | "parent-start" | "parent-status" | "parent-unfenced" | "parent-finished" | "parent-port" | "parent-host" | "parent-guessed" | "parent-oversized" | "parent-nonregular" | "parent-symlink" | "parent-reused" | "parent-wrong-nonce" | "parent-spaced";
   preserve?: "service" | "desktop" | "receipt" | "sibling" | "restart" | "restart-rollback" | "recycle-pending" | "restart-rollback-recycle";
-  mutation?: "connection" | "journal" | "process-journal" | "config" | "profile" | "unverified" | "selection" | "oversized" | "nonregular" | "rotation" | "hub" | "catalog" | "prior-catalog" | "api-key" | "token" | "management" | "link-id";
+  mutation?: "connection" | "journal" | "process-journal" | "config" | "profile" | "unverified" | "selection" | "oversized" | "nonregular" | "rotation" | "hub" | "catalog" | "prior-catalog" | "api-key" | "token" | "management" | "link-id" | "zeroed-journal" | "corrupt-journal";
 };
 const home = process.env.OPENCODEX_HOME!;
 mkdirSync(CODEX_HOME, { recursive: true });
@@ -205,6 +205,9 @@ const mutate = () => {
     if (options.mutation === "oversized") writeFileSync(CODEX_CONFIG_PATH, " ".repeat(1024 * 1024 + 1));
     else { unlinkSync(CODEX_CONFIG_PATH); mkdirSync(CODEX_CONFIG_PATH); }
   }
+  // #9425: an unclean shutdown left the journal all NUL; with native config there is nothing to restore.
+  if (options.mutation === "zeroed-journal") { writeFileSync(JOURNAL_PATH, Buffer.alloc(12_755)); writeFileSync(CODEX_CONFIG_PATH, 'model = "native"\n'); }
+  if (options.mutation === "corrupt-journal") writeFileSync(JOURNAL_PATH, "{not json");
 };
 if (options.mode !== "runtime" && options.mode !== "guard") mutate();
 const protectedPaths = [join(home, "config.json"), join(home, "service-api-token")];
@@ -223,7 +226,10 @@ const snapshot = (result: unknown) => ({
   result, before, profileBefore, syncEvidence, after: configContents(),
   profileAfter: existsSync(CODEX_PROFILE_PATH) ? readFileSync(CODEX_PROFILE_PATH, "utf8") : null,
   journalRetained: existsSync(JOURNAL_PATH),
-  journalHomeBound: existsSync(JOURNAL_PATH) && typeof JSON.parse(readFileSync(JOURNAL_PATH, "utf8")).opencodexHome === "string",
+  journalHomeBound: (() => {
+    try { return existsSync(JOURNAL_PATH) && typeof JSON.parse(readFileSync(JOURNAL_PATH, "utf8")).opencodexHome === "string"; }
+    catch { return false; } // the zeroed and corrupt journal cases leave unparseable bytes on purpose
+  })(),
   protectedUnchanged: protectedPaths.every((path, index) => existsSync(path) && readFileSync(path, "utf8") === protectedBefore[index]),
   catalogBefore, catalogAfter: JSON.parse(readFileSync(DEFAULT_CATALOG_PATH, "utf8")),
   grokBefore, grokAfter: readFileSync(grokPath, "utf8"),
