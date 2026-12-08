@@ -20,6 +20,9 @@ ocx init
 
 1. **选择 provider** — 从 114 个可选内置预设中选择一个，或选择 `custom` 手动输入 base URL 和 adapter。
 2. **API key** — 粘贴一个 key，或引用一个环境变量，例如 `${ANTHROPIC_API_KEY}`。
+
+   **TRAE CN** 需选择 `custom` 并手工配置实验性的 `trae-cn` adapter。请先安装官方 CLI 并登录，自定义提供方的 API 密钥留空。详见 [TRAE CN 配置说明（英文）](/guides/trae-cn/)。
+
 3. **默认模型** — 对于 key、本地和 custom provider，接受预设值或输入模型 id。
 4. **代理端口** — 默认为 `10100`。
 5. **注入到 Codex？** — 在常规 loopback 配置下，opencodex 会在 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）根级添加 `openai_base_url`，让 Codex 内置的 `openai` provider 指向代理。远程/LAN 绑定则改用带 API 认证 header 的专用 provider 条目。

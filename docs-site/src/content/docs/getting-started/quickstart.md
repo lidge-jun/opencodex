@@ -24,6 +24,8 @@ ocx init
 1. **Pick a provider** — choose one of the 114 selectable built-in presets or `custom` to type a base
    URL and adapter.
 2. **API key** — paste a key, or reference an environment variable like `${ANTHROPIC_API_KEY}`.
+   For **TRAE CN**, select `custom` in step 1 and enter the experimental `trae-cn` adapter and
+   destination from [TRAE CN setup](/guides/trae-cn/). Install and sign in to the official CLI first, then leave the custom provider’s API key empty.
 3. **Default model** — for key, local, and custom providers, accept the preset or enter a model id.
 4. **Proxy port** — defaults to `10100`.
 5. **Inject into Codex?** — on a normal loopback setup, opencodex adds a root `openai_base_url` to

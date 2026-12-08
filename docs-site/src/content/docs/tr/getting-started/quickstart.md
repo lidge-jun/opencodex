@@ -17,6 +17,9 @@ ocx init
    veya bir temel URL ile adaptör yazmak için `custom` seçeneğini belirleyin.
 2. **API anahtarı** — bir anahtar yapıştırın veya `${ANTHROPIC_API_KEY}` gibi
    bir ortam değişkenine başvurun.
+
+   **TRAE CN**, `custom` seçilip deneysel `trae-cn` bağdaştırıcısı elle yapılandırılarak kullanılır. Resmi CLI uygulamasını yükleyip oturum açın ve özel sağlayıcının API anahtarını boş bırakın. Ayrıntılar için [TRAE CN kurulumu (İngilizce)](/guides/trae-cn/) bölümüne bakın.
+
 3. **Varsayılan model** — anahtar, yerel ve özel sağlayıcılar için önayarı kabul
    edin veya bir model kimliği girin.
 4. **Proxy portu** — varsayılan olarak `10100`.
