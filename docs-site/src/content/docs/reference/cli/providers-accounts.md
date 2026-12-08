@@ -5,6 +5,18 @@ description: Provider configuration, credentials, quota, and model catalog comma
 
 These commands configure upstream providers, authenticate accounts, manage credential pools, and control the model catalog exposed to Codex.
 
+## Deferred text work with OpenAI Batch
+
+Ask Codex: “Use OpenAI Batch to summarize `one.txt` and `two.txt` separately. Give me the job ID.” The OpenCodex CLI uses the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Choose a native model that [supports Batch](https://platform.openai.com/docs/guides/batch).
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file one.txt --file two.txt --dry-run
+```
+
+The preview reports names and count without uploading. Remove `--dry-run` to submit once; the CLI returns a `batch_…` ID. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
+
+Use `ocx batch status BATCH_ID` or `ocx batch results BATCH_ID --json` later with the same API project. Results are matched to numbered items, including failures. If the submission receipt was lost, use `ocx batch list` and match the input file ID before any retry; `--after` reads the next page. Job files remain subject to the project’s retention policy.
+
 Leftover-argument errors from `account list`, `account current`, native main profiles,
 and provider commands redact values of credential options, including `--code`, `--token`,
 `--api-key`, `--key`, `--secret`, `--password`, and `--admin-token`, in both

@@ -5,6 +5,18 @@ description: 제공자 설정, 자격 증명, 할당량, 모델 카탈로그 명
 
 이 명령들은 상위 제공자를 설정하고, 계정을 인증하고, 자격 증명 풀을 관리하고, Codex에 노출되는 모델 카탈로그를 제어합니다.
 
+## 급하지 않은 텍스트 작업을 Batch로 맡기기
+
+Codex에 **“`one.txt`와 `two.txt`를 OpenAI Batch로 각각 세 줄 요약해 줘. 접수 번호만 알려줘.”**라고 요청할 수 있습니다. 공식 `openai-apikey` 제공자에 설정한 활성 키를 사용하며, ChatGPT 구독과 별도로 API 프로젝트에 과금됩니다. [Batch 지원 모델](https://platform.openai.com/docs/guides/batch)을 선택하세요.
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt "세 줄로 요약" --file one.txt --file two.txt --dry-run
+```
+
+`--dry-run`은 전송 없이 파일과 건수를 보여줍니다. 빼고 실행하면 한 번 제출하고 `batch_…` 접수 번호를 돌려줍니다. 파일이 없으면 지시문 하나를 제출합니다. 지정한 UTF-8 텍스트 파일마다 내용과 짧은 파일명, 공통 지시문만 전송합니다. 접수 후 PC를 꺼도 되며, 24시간 처리 기한에 일부만 완료될 수도 있습니다. 대화 기록이나 폴더 전체는 보내지 않으며 대화형 도구 작업은 대상이 아닙니다.
+
+나중에 같은 API 프로젝트로 `ocx batch results BATCH_ID --json`을 실행하면 성공·실패를 파일별로 볼 수 있습니다. 번호를 잊었다면 `ocx batch list`로 찾으세요. 제출 응답이 끊겼을 때는 목록의 입력 파일 ID부터 대조하고 재전송하지 마세요.
+
 ## 제공자
 
 ### `ocx provider <subcommand>`

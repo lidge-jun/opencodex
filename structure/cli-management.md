@@ -1,5 +1,7 @@
 # CLI management and discovery
 
+`src/cli/openai-batch.ts` is a local operator command for asynchronous, independent Responses requests. It uses the active official API-key project, never Codex OAuth, relays, provider rotation, or the interactive Responses pipeline. The dry run loads no credential. Only `submit` creates a job; its upload and create are single attempts. Later commands use project-scoped job IDs and merge output and error files by `custom_id`.
+
 Integration status uses a 10-second direct management read deadline covering headers and body. Caller cancellation remains effective; mutations receive no deadline or retries.
 
 Connected Hub clients can use the local admin token for the [scoped passive management reads](remote-link.md#hub-transport-relay). Relay key rows retain active and paused status for account listing and use positional display IDs. The stored relay lease is provisioned during connect and replaced after a committed key rotation.

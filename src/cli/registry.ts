@@ -11,6 +11,11 @@ export interface CliCommandEntry {
 
 export const CLI_COMMANDS: CliCommandEntry[] = [
   {
+    name: "batch", usage: "ocx batch <submit|list|status|results> [options]",
+    summary: "Send independent text tasks to OpenAI Batch and retrieve results later.",
+    details: ["Uses the configured official OpenAI API project. Submit is billable; --dry-run never uploads. No running proxy or open chat required."],
+  },
+  {
     name: "codex-provider",
     usage: "ocx codex-provider <status|allow <id> [--yes]|revoke <id>>",
     summary: "Explicitly allow or revoke local routing management for a custom Codex provider.",
