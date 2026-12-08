@@ -19,7 +19,8 @@ import { directLocalHttpFetch } from "../server/direct-local-http";
 import { configuredApiAuthToken, isApiAuthRequired } from "../server/auth-cors";
 import { defaultProbeRunner, defaultRawProbeRunner, inspectServiceManagerInstallation, type ProbeDeps } from "../service-manager-probe";
 import { endpointsToProve, everyEndpointProvenDownAsync } from "../cli/uninstall-plan";
-import { tryHoldClientConnectAttempt, withClientLifecycle, type ClientLifecycleLockDeps } from "./lifecycle-lock";
+import { tryHoldClientConnectAttempt, tryHoldExistingClientLockFile, withClientLifecycle, type ClientLifecycleLockDeps } from "./lifecycle-lock";
+import { linkApplyLockPath } from "./link-home";
 import { pendingClientConnectMayOwnToken, readClientConnectionState } from "./state";
 
 const PENDING_CONNECT_MARKER = "client-connect-pending";
@@ -28,10 +29,13 @@ const PENDING_CONNECT_MARKER = "client-connect-pending";
  * connect dead. Its enrollment is bounded far below this age; a marker the interrupted attempt
  * left days ago (#9425) passes, one a running pre-upgrade connect just wrote does not.
  * Age is read from the descriptor this recovery opens and moves, so a marker replaced afterwards
- * fails the identity and hash recheck before the move. Age is not proof of death (a suspended
- * legacy connect can outlive it); that residual case is safe because every connect stage
- * re-asserts its token fingerprint under L and rolls back with client_token_changed, and the
- * recovery only moves files into a private backup after the user's explicit --yes.
+ * fails the identity and hash recheck before the move. A link connect of any version holds the
+ * link apply lock for its whole run, so recovery also probes that lock and a suspended legacy
+ * link connect is excluded outright. Only a hub-transport connect from a version before A,
+ * suspended for over an hour, is not excluded: its next stage fails its token fingerprint check
+ * under L with client_token_changed, but its rollback can revert Codex routing a newer connect
+ * wrote until that client reconnects. Recovery requires the user's explicit --yes, and the
+ * guide tells them to confirm no connect or enrollment is running first.
  */
 export const STALE_PENDING_CONNECT_MS = 60 * 60 * 1000;
 const PENDING_CONNECT_REFUSAL = "orphan recovery refused: client connect is pending; if no ocx connect or link enrollment is running on this machine, retry once the client-connect-pending marker is over an hour old";
@@ -46,6 +50,8 @@ export interface OrphanTokenRecoveryDeps {
   /** Exercise Windows handle ordering on other platforms; never set by the CLI. */
   windowsMoveForTest?: boolean;
   onWindowsHandlesClosed?: (fds: readonly number[]) => void;
+  /** Test seam for the link apply lock path; production uses linkApplyLockPath(). */
+  linkApplyLockPath?: string;
 }
 
 /**
@@ -321,12 +327,16 @@ export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}):
   // Probed before L, the same order a connect takes them, and never waited on. While held, no
   // connect attempt runs or can start, so a pending marker belongs to an attempt that died.
   let connectIdle: { release(): void } | null = null;
+  let linkIdle: { release(): void } | "absent" | null = null;
   try {
     connectIdle = tryHoldClientConnectAttempt(deps.lifecycleLockDeps);
+    // Probed after A, as a connect takes them (A, then the link apply lock), and never waited on.
+    if (connectIdle) linkIdle = tryHoldExistingClientLockFile(deps.linkApplyLockPath ?? linkApplyLockPath());
+    const markerMayBeStale = connectIdle !== null && linkIdle !== null;
     return await withClientLifecycle(async () => {
       const prepared = withConfigMutationLockSync(() => {
-        assertDisconnected(connectIdle !== null);
-        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(connectIdle !== null) };
+        assertDisconnected(markerMayBeStale);
+        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(markerMayBeStale) };
       });
       const markerSeen = prepared.sources.entries.some(entry => entry.name === PENDING_CONNECT_MARKER && entry.source);
       try {
@@ -347,7 +357,10 @@ export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}):
       }
     }, deps.lifecycleLockDeps);
   } finally {
-    try { connectIdle?.release(); }
-    finally { lease.release(); }
+    try { if (linkIdle && linkIdle !== "absent") linkIdle.release(); }
+    finally {
+      try { connectIdle?.release(); }
+      finally { lease.release(); }
+    }
   }
 }

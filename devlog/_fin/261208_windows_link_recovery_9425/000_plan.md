@@ -29,12 +29,16 @@ command could recover without moving files by hand.
 
 ## Review
 
-Terra (gpt-6.1-terra xhigh), three rounds. Round 1 rejected an earlier design that renamed the
+Terra (gpt-6.1-terra xhigh), four rounds, then CodeRabbit. Round 1 rejected an earlier design that renamed the
 zeroed journal aside: a race could strand another writer's journal and let a concurrent gate
 see the path empty. Round 2 rejected a marker age sampled before L. Both were replaced by the
-designs above. Accepted residual: marker age is not proof that a pre-A connect is dead; such a
-connect re-asserts its token fingerprint under L at every stage and rolls back with
-`client_token_changed`, and recovery only moves files into a private backup after `--yes`.
+designs above. Recovery also probes the link apply lock, which a link connect of any version holds
+throughout, so a suspended pre-A link connect is excluded. Accepted residual: a pre-A hub-transport
+connect suspended for over an hour is not excluded. Its next stage fails its token check under L
+with `client_token_changed`, but its rollback runs without an owner guard and can revert native
+switches or a newer connection's Codex routing until that client reconnects (`ocx disconnect`
+restores the switches). Recovery requires `--yes` and the guide asks the user to confirm no connect
+or enrollment is running first.
 
 ## Checks
 

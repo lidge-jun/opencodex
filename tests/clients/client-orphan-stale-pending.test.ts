@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { getDefaultConfig, saveConfig } from "../../src/config";
 import { handleDisconnectCommand } from "../../src/cli/connect";
 import { connectClient } from "../../src/client/connect";
+import { withLinkApply } from "../../src/client/link-home";
 import { tryHoldClientConnectAttempt, withClientConnectAttempt } from "../../src/client/lifecycle-lock";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
@@ -136,6 +137,19 @@ describe("orphan recovery and a pending connect marker", () => {
         expect(readFileSync(join(home, "client-connect-pending"), "utf8")).toBe(replacement);
         expect(readFileSync(join(home, "service-api-token"), "utf8")).toBe(`${key}\n`);
       } finally { log.mockRestore(); err.mockRestore(); }
+    });
+  });
+
+  test("refuses while a link connect from an older version holds only the link apply lock", async () => {
+    await withHome(async (home, lockPath) => {
+      writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
+      writeMarker(home);
+      // A pre-A link connect, suspended for hours, holds the apply lock and never takes A.
+      const result = await withLinkApply(() => recover(lockPath));
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("client connect is pending");
+      expect(readFileSync(join(home, "client-connect-pending"), "utf8")).toBe(marker);
+      expect(readFileSync(join(home, "service-api-token"), "utf8")).toBe(`${key}\n`);
     });
   });
 

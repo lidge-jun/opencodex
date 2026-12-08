@@ -193,6 +193,23 @@ export function tryHoldClientConnectAttempt(deps: ClientLifecycleLockDeps = {}):
   let database: Database;
   try { database = acquire(deps, CONNECT_ATTEMPT_LOCK, CONNECT_ATTEMPT_SUFFIX); }
   catch { return null; }
+  return heldLease(database);
+}
+
+/**
+ * Probe an existing lock file of this kind (the link apply lock) without waiting or creating it.
+ * "absent" means no holder can exist; null means it is held or could not be probed.
+ */
+export function tryHoldExistingClientLockFile(lockPath: string): { release(): void } | "absent" | null {
+  try { lstatSync(lockPath); }
+  catch (error) { return errorCode(error) === "ENOENT" ? "absent" : null; }
+  let database: Database;
+  try { database = acquire({ lockPath }); }
+  catch { return null; }
+  return heldLease(database);
+}
+
+function heldLease(database: Database): { release(): void } {
   let released = false;
   return { release() {
     if (released) return;
