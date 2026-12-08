@@ -109,6 +109,8 @@ describe("orphan recovery and a pending connect marker", () => {
       writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
       writeMarker(home);
       const replacement = `${"d".repeat(64)}\n`;
+      // Windows cannot replace a name recovery holds open (EPERM): the swap is impossible there.
+      let replaced = false;
       const log = spyOn(console, "log").mockImplementation(() => {});
       const err = spyOn(console, "error").mockImplementation(() => {});
       try {
@@ -119,10 +121,16 @@ describe("orphan recovery and a pending connect marker", () => {
             writeFileSync(next, replacement, { mode: 0o600 });
             const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
             utimesSync(next, old, old);
-            renameSync(next, join(home, "client-connect-pending"));
+            try { renameSync(next, join(home, "client-connect-pending")); replaced = true; }
+            catch (error) { if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error; }
             return true;
           } },
         } as never);
+        if (!replaced) {
+          expect(code).toBe(0);
+          expect(existsSync(join(home, "client-connect-pending"))).toBe(false);
+          return;
+        }
         expect(code).toBe(1);
         expect(err.mock.calls.flat().join(" ")).toContain("token file changed");
         expect(readFileSync(join(home, "client-connect-pending"), "utf8")).toBe(replacement);
