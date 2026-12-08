@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDefaultConfig, saveConfig } from "../../src/config";
@@ -15,6 +15,13 @@ const linkId = "lnk_0123456789abcdef";
 const key = `ocx_data_${"a".repeat(40)}`;
 const marker = `${"c".repeat(64)}\n`;
 const noService = () => ({ kind: "absent" as const });
+/** The live Windows marker was two days old. */
+function writeMarker(home: string, ageMs = 2 * 24 * 60 * 60 * 1000): void {
+  const path = join(home, "client-connect-pending");
+  writeFileSync(path, marker, { mode: 0o600 });
+  const when = new Date(Date.now() - ageMs);
+  utimesSync(path, when, when);
+}
 
 async function withHome(run: (home: string, lockPath: string) => Promise<void>): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), "ocx-orphan-pending-"));
@@ -60,7 +67,7 @@ describe("orphan recovery and a pending connect marker", () => {
   test("archives a marker left by a dead connect together with the token", async () => {
     await withHome(async (home, lockPath) => {
       writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
-      writeFileSync(join(home, "client-connect-pending"), marker, { mode: 0o600 });
+      writeMarker(home);
       const result = await recover(lockPath);
       expect(result.err).toBe("");
       expect(result.code).toBe(0);
@@ -75,7 +82,7 @@ describe("orphan recovery and a pending connect marker", () => {
 
   test("archives a dead connect's marker when no token is left", async () => {
     await withHome(async (home, lockPath) => {
-      writeFileSync(join(home, "client-connect-pending"), marker, { mode: 0o600 });
+      writeMarker(home);
       const result = await recover(lockPath);
       expect(result.err).toBe("");
       expect(result.code).toBe(0);
@@ -84,10 +91,23 @@ describe("orphan recovery and a pending connect marker", () => {
     });
   });
 
+  test("refuses a recent marker that a connect from an older version may still own", async () => {
+    await withHome(async (home, lockPath) => {
+      writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
+      writeMarker(home, 5 * 60 * 1000);
+      const result = await recover(lockPath);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("client connect is pending");
+      expect(result.err).toContain("over an hour old");
+      expect(readFileSync(join(home, "client-connect-pending"), "utf8")).toBe(marker);
+      expect(readFileSync(join(home, "service-api-token"), "utf8")).toBe(`${key}\n`);
+    });
+  });
+
   test("refuses while a connect attempt holds its lock", async () => {
     await withHome(async (home, lockPath) => {
       writeFileSync(join(home, "service-api-token"), `${key}\n`, { mode: 0o600 });
-      writeFileSync(join(home, "client-connect-pending"), marker, { mode: 0o600 });
+      writeMarker(home);
       const result = await withClientConnectAttempt(() => recover(lockPath), { lockPath });
       expect(result.code).toBe(1);
       expect(result.err).toContain("client connect is pending");

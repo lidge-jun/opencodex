@@ -158,7 +158,7 @@ export function auditCatalogWriteWithPermit(
 }
 
 function ownerRefusal(canonicalCodexHome: string): "foreign-owner" | "owner-unknown" | null {
-  quarantineZeroedCodexHomeJournal(canonicalCodexHome);
+  if (quarantineZeroedCodexHomeJournal(canonicalCodexHome).kind === "refused") return "owner-unknown";
   const owner = inspectCodexHomeOwner(canonicalCodexHome);
   return owner.kind === "foreign" ? "foreign-owner" : owner.kind === "unknown" ? "owner-unknown" : null;
 }

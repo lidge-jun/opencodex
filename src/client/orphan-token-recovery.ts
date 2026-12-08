@@ -23,6 +23,17 @@ import { tryHoldClientConnectAttempt, withClientLifecycle, type ClientLifecycleL
 import { pendingClientConnectMayOwnToken, readClientConnectionState } from "./state";
 
 const PENDING_CONNECT_MARKER = "client-connect-pending";
+/**
+ * A connect from a version before lock A never takes it, so a free A alone cannot prove such a
+ * connect dead. Its enrollment is bounded far below this age; a marker the interrupted attempt
+ * left days ago (#9425) passes, one a running pre-upgrade connect just wrote does not.
+ */
+export const STALE_PENDING_CONNECT_MS = 60 * 60 * 1000;
+
+function pendingMarkerOldEnough(now = Date.now()): boolean {
+  try { return lstatSync(join(getConfigDir(), PENDING_CONNECT_MARKER)).mtimeMs <= now - STALE_PENDING_CONNECT_MS; }
+  catch { return false; }
+}
 
 export interface OrphanTokenRecoveryDeps {
   lifecycleLockDeps?: ClientLifecycleLockDeps;
@@ -55,7 +66,9 @@ function assertDisconnected(staleMarker: boolean): void {
     [entry.key, entry.pendingRotation?.key].some(value => value && serviceApiTokenFingerprint(value.trim()) === token.fingerprint))) {
     throw new Error("orphan recovery refused: the token matches a configured admission secret; inspect the API keys before retrying");
   }
-  if (pendingClientConnectMayOwnToken() && !staleMarker) throw new Error("orphan recovery refused: client connect is pending");
+  if (pendingClientConnectMayOwnToken() && !staleMarker) {
+    throw new Error("orphan recovery refused: client connect is pending; if no ocx connect or link enrollment is running on this machine, retry once the client-connect-pending marker is over an hour old");
+  }
   const receipt = readDesktopDisconnectReceipt();
   if (receipt.kind === "unsafe" || (receipt.kind === "valid" && receipt.value.phase !== "complete")) {
     throw new Error("orphan recovery refused: disconnect is pending or unsafe");
@@ -308,10 +321,11 @@ export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}):
   let connectIdle: { release(): void } | null = null;
   try {
     connectIdle = tryHoldClientConnectAttempt(deps.lifecycleLockDeps);
+    const markerStale = connectIdle !== null && pendingMarkerOldEnough();
     return await withClientLifecycle(async () => {
       const prepared = withConfigMutationLockSync(() => {
-        assertDisconnected(connectIdle !== null);
-        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(connectIdle !== null) };
+        assertDisconnected(markerStale);
+        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(markerStale) };
       });
       const markerSeen = prepared.sources.entries.some(entry => entry.name === PENDING_CONNECT_MARKER && entry.source);
       try {

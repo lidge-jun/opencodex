@@ -1,5 +1,4 @@
-import { randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, renameSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { sameFileIdentity } from "../lib/file-identity";
@@ -109,33 +108,49 @@ function readJournalBytes(journalPath: string): { bytes: Buffer; identity: { dev
  * crash residue. Write gates move exactly such a file aside, keeping it, so ownership is
  * re-decided from what remains. Any other unreadable journal still fails closed.
  */
-export function quarantineZeroedCodexHomeJournal(home: string): string | null {
+export type ZeroedJournalQuarantine =
+  | { readonly kind: "none" }
+  | { readonly kind: "moved"; readonly path: string }
+  /** The move could not be proven to be exactly the zeroed file; callers must refuse. */
+  | { readonly kind: "refused" };
+
+/** Test seams around the rename; production passes none. */
+export interface ZeroedJournalQuarantineHooks { beforeRename?: () => void; afterRename?: () => void }
+
+const zeroFilled = (bytes: Buffer): boolean => bytes.every(byte => byte === 0);
+
+export function quarantineZeroedCodexHomeJournal(home: string, hooks: ZeroedJournalQuarantineHooks = {}): ZeroedJournalQuarantine {
   const journalPath = join(home, CODEX_HOME_JOURNAL_FILE);
   const read = readJournalBytes(journalPath);
-  if (!read || read.bytes.some(byte => byte !== 0)) return null;
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const destination = join(home, `${CODEX_HOME_JOURNAL_FILE}.zeroed-${stamp}-${randomBytes(4).toString("hex")}`);
-  try {
-    // renameSync replaces an existing destination on Windows; the random suffix makes one
-    // unlikely and this check refuses the rest.
-    lstatSync(destination);
-    return null;
-  } catch (error) { if (!absent(error)) return null; }
-  try {
-    const current = lstatSync(journalPath, { bigint: true });
-    if (!current.isFile() || current.isSymbolicLink() || !sameFileIdentity(current, read.identity)) return null;
-    renameSync(journalPath, destination);
-  } catch { return null; }
-  let moved: { dev: bigint; ino: bigint } | undefined;
-  try { moved = lstatSync(destination, { bigint: true }); } catch { /* checked below */ }
-  if (!moved || !sameFileIdentity(moved, read.identity)) {
-    // A writer replaced the journal between the check and the rename; put its file back and
-    // let the ownership check decide from it.
-    try { if (provenAbsent(journalPath)) renameSync(destination, journalPath); } catch { /* refusal follows */ }
-    return null;
+  if (!read || !zeroFilled(read.bytes)) return { kind: "none" };
+  // A fresh private folder makes the rename unable to replace anything, on Windows too.
+  let folder: string;
+  try { folder = mkdtempSync(join(home, `${CODEX_HOME_JOURNAL_FILE}.zeroed-`)); }
+  catch { return { kind: "refused" }; }
+  const destination = join(folder, CODEX_HOME_JOURNAL_FILE);
+  hooks.beforeRename?.();
+  try { renameSync(journalPath, destination); }
+  catch (error) {
+    try { rmdirSync(folder); } catch { /* an empty folder is harmless */ }
+    // Gone already: another gate moved it, and ownership is decided from what is there now.
+    return absent(error) ? { kind: "none" } : { kind: "refused" };
   }
-  console.warn(`OpenCodex moved a zero-filled Codex journal, left by an unclean shutdown, to ${destination}; it held no recoverable snapshot.`);
-  return destination;
+  hooks.afterRename?.();
+  // Whatever the name held at the rename is what moved: it must be the same file, still empty
+  // or all NUL at the same length. Anything else was another writer's journal.
+  const moved = readJournalBytes(destination);
+  if (moved && sameFileIdentity(moved.identity, read.identity) && moved.bytes.length === read.bytes.length && zeroFilled(moved.bytes)) {
+    console.warn(`OpenCodex moved a zero-filled Codex journal, left by an unclean shutdown, to ${destination}; it held no recoverable snapshot.`);
+    return { kind: "moved", path: destination };
+  }
+  // Put it back without replacing a journal published since; on any failure both names stay
+  // as they are and the caller refuses.
+  try {
+    linkSync(destination, journalPath);
+    unlinkSync(destination);
+    rmdirSync(folder);
+  } catch { /* refusal below; the folder name says where the file is */ }
+  return { kind: "refused" };
 }
 
 function inspectBinding(boundHome: string, current: string): CodexHomeOwnership {
@@ -174,7 +189,7 @@ export class CodexHomeOwnerRefusal extends Error {
   }
 }
 export function assertCodexHomeOwner(home: string): void {
-  quarantineZeroedCodexHomeJournal(home);
+  if (quarantineZeroedCodexHomeJournal(home).kind === "refused") throw new CodexHomeOwnerRefusal("owner-unknown");
   const owner = inspectCodexHomeOwner(home);
   if (owner.kind === "foreign" || owner.kind === "unknown") {
     throw new CodexHomeOwnerRefusal(owner.kind === "foreign" ? "foreign-owner" : "owner-unknown");
