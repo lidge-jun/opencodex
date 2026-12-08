@@ -132,7 +132,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   `_meta.antigravity.systemPrompt.append`. Text replay under pressure bounds total prompt text
   (including any fallback tool-instruction prefix) to 180,000 UTF-8 bytes without splitting surrogate
   pairs, keeps the latest substantive user request (skipping pure Codex metadata envelopes and empty
-  user turns for anchor selection), preceding proposal and paired tool result, reports pre-clip
+  user turns for anchor selection, falling back to the last nonblank user message—including a
+  metadata envelope—when no substantive user message exists), preceding proposal and paired tool result, reports pre-clip
   `ingressBytes` alongside post-clip budget stats on debug clipping diagnostics, and fills older turns
   contiguously from newest backwards without leaving orphan tool calls.
   Unusable config options received while idle or during cancellation prevent live reuse; the next turn cold-resumes with fresh options.
