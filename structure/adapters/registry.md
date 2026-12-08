@@ -131,7 +131,9 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   `session/new` when the server advertises either `sessionCapabilities.systemPrompt` or
   `_meta.antigravity.systemPrompt.append`. Text replay under pressure bounds total prompt text
   (including any fallback tool-instruction prefix) to 180,000 UTF-8 bytes without splitting surrogate
-  pairs, keeps the latest request, preceding proposal and paired tool result, and fills older turns
+  pairs, keeps the latest substantive user request (skipping pure Codex metadata envelopes and empty
+  user turns for anchor selection), preceding proposal and paired tool result, reports pre-clip
+  `ingressBytes` alongside post-clip budget stats on debug clipping diagnostics, and fills older turns
   contiguously from newest backwards without leaving orphan tool calls.
   Unusable config options received while idle or during cancellation prevent live reuse; the next turn cold-resumes with fresh options.
   Selection errors use fixed text. Answer and reasoning
