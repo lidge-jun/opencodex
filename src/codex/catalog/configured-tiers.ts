@@ -23,7 +23,7 @@ export function clearComboServiceTiers(entry: RawEntry): void {
 export function supportsConfiguredFlex(policy: ResolvedFastPolicy | undefined): boolean {
   return policy?.eligibility === "eligible"
     && policy.fastWire?.kind === "service-tier"
-    && policy.fastWire.canonicalToWire.flex === "flex"
+    && (policy.officialOpenAiFlex ?? policy.fastWire.canonicalToWire.flex === "flex")
     && policy.forwardCallerTier;
 }
 
