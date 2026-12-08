@@ -10,6 +10,7 @@ import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_TOOL_PREFIX, CODEBUDDY_MCP_SERV
 import { codeBuddyMcpInvocation } from "../coding-agent/turn";
 
 const TOOL_ARGUMENT_SHAPE = { maxDepth: 64, maxNodes: 10_000 };
+const LAZY_MCP_TOOL_NAME = "call_mcp_tool";
 
 // Gemini requires `items` on array parameters; `{}` keeps the client's element contract open instead of guessing a type.
 function fillMissingArrayItems(value: unknown): unknown {
@@ -42,6 +43,10 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
     `mcp_${CODEBUDDY_MCP_SERVER_NAME}_${tool.name}`,
     { wire: bridge.emittedNameMap.get(CODEBUDDY_MCP_TOOL_PREFIX + tool.name)!, schema: tool.inputSchema },
   ]));
+  const lazyNames = new Map(bridge.tools.map(tool => [
+    tool.name,
+    { wire: bridge.emittedNameMap.get(CODEBUDDY_MCP_TOOL_PREFIX + tool.name)!, schema: tool.inputSchema },
+  ]));
   const servers = [];
   if (names.size) {
     const catalog = join(tmp, "client-tools.json");
@@ -58,8 +63,16 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
     const call = raw as Record<string, unknown>;
     if (typeof call.name !== "string" || typeof call.toolCallId !== "string") return;
     if (!sibling && (call.status === "failed" || call.status === "cancelled")) return;
-    const tool = names.get(call.name);
-    const input = call.rawInput ?? call.args;
+    const rawInput = call.rawInput ?? call.args;
+    if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return;
+    let tool = names.get(call.name);
+    let input: unknown = rawInput;
+    if (!tool && call.name === LAZY_MCP_TOOL_NAME) {
+      const envelope = rawInput as Record<string, unknown>;
+      if (envelope.ServerName !== CODEBUDDY_MCP_SERVER_NAME || typeof envelope.ToolName !== "string") return;
+      tool = lazyNames.get(envelope.ToolName) ?? names.get(envelope.ToolName);
+      input = envelope.Arguments === undefined ? {} : envelope.Arguments;
+    }
     if (!tool || !input || typeof input !== "object" || Array.isArray(input)) return;
     const args = { ...input } as Record<string, unknown>;
     const props = tool.schema.properties;
