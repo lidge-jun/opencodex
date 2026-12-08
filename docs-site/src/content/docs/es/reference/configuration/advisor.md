@@ -49,6 +49,7 @@ En **Advisor**, bajo **Subagentes** en la barra lateral del dashboard, elige el 
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Interruptor principal. Deshabilitado no añade comportamiento del asesor a las solicitudes. Habilitarlo no registra consentimiento. |
 | `model?` | `string` | — | Modelo experto. Admite un modelo nativo sin prefijo (`gpt-6-astra`), un `provider/model` explícito (`anthropic/claude-sonnet-4-6`, `xai/grok-...`) o un modelo nativo de una cuenta concreta. El asesor y el modelo principal pueden usar proveedores distintos. |
+| `fallbackModel?` | `string` | — | Modelo experto secundario, con el mismo formato que `model`. Solo se usa cuando `model` es el mismo modelo que el principal enrutado. Consulta [Mismo modelo que el principal](#same-model-workers). |
 | `effort?` | `string` | `"max"` | Esfuerzo de razonamiento de la consulta (`low` a `ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | Cuándo se consulta al asesor. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Intercambio de contexto. `question-only` exige una pregunta explícita del agente y suspende consultas automáticas. |
@@ -57,6 +58,19 @@ En **Advisor**, bajo **Subagentes** en la barra lateral del dashboard, elige el 
 | `contextSharingConsent?` | `"v1"` | Ausente | Consentimiento del operador para enviar el contexto al proveedor del asesor. Solo `"v1"` es vigente. Un valor ausente, obsoleto o diferente impide enviar el contexto. |
 
 Puedes administrarlo en **Advisor** —la casilla para compartir contexto empieza desmarcada— o con `ocx advisor status`, `ocx advisor on --ack-context-sharing`, `ocx advisor consent`, `ocx advisor consent --revoke`, `ocx advisor off` y `ocx advisor set --model <model> --effort <effort> --policy <manual|preflight|adaptive>`. Si falta consentimiento, `ocx advisor on` sin `--ack-context-sharing` muestra la explicación y se detiene sin habilitar el intercambio entre proveedores. `ocx advisor set` no concede consentimiento.
+
+<a id="same-model-workers"></a>
+
+## Mismo modelo que el principal
+
+Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor, y el proxy registra una sola línea `[advisor] skipped same-model`.
+
+```sh
+ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
+ocx advisor set --fallback-model ""   # clear the fallback
+```
+
+Una referencia corresponde al modelo principal cuando coincide con su identificador de modelo, cuando su forma `provider/model` coincide con el proveedor y el modelo de la ruta (sin distinguir mayúsculas), o cuando el enrutador la resuelve al mismo proveedor y modelo. Los selectores de combo y de política nunca se tratan como el modelo principal. La comprobación se aplica a los turnos enrutados del modelo principal; `ocx advisor consult` y la herramienta MCP `consult_advisor` usan `model` tal como está configurado.
 
 <a id="policies"></a>
 
