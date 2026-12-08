@@ -89,6 +89,9 @@ config.client = {
   selectedClients: ["codex", ...(options.deferFileApply ? [] : options.fileClients ?? [])], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "fixture-client",
   tokenFingerprint: serviceApiTokenFingerprint(token), protocolVersion: 1, connectedAt: "2026-10-01T00:00:00.000Z",
 };
+// The linked-Child Claude intercept binds port+100, which can collide or overflow on a random
+// test port and print a startup warning; no case here measures it (claude-intercept-linked-child does).
+config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
 saveConfig(config);
 const expected = structuredClone(config.client);
 const codexProbe = join(home, "unexpected-codex-discovery");
