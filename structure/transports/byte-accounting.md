@@ -152,6 +152,17 @@ envelopes, and real HTTP streams; `tests/server/inbound-body-budget.test.ts` cov
 
 ## Stream-buffer accounting
 
+Cursor Connect compressed responses retain their coded frame charge while asynchronous zlib
+decoding runs. `src/adapters/cursor/live-transport.ts` admits the resulting decoded bytes as a
+second `cursor_transport` owner before protobuf or END_STREAM parsing and releases that owner after
+the frame. The decoder independently limits one expansion to a 200x ratio with an 8 MiB floor and
+limits all decoded compressed frames in one turn to 32 MiB, while every frame remains under the
+existing 16 MiB effective-frame ceiling. Settled frame workers skip queued decode and parse
+work while still releasing each coded frame's original charge. Ordinary gzip data and END_STREAM
+frames retain their wire behavior. `tests/providers/cursor/cursor-transport-hardening.test.ts`
+covers asynchronous ordinary decoding, ratio and cumulative ceilings, unknown encodings, and
+compressed data and error terminals.
+
 Responses terminal repair in `src/server/responses-terminal-repair.ts` uses the shared incremental
 SSE block buffer. Each append measures its new decoded fragment. Draining measures each consumed
 block to subtract its bytes and keeps the existing byte count for the residual suffix. Delimiter

@@ -3,7 +3,11 @@ import http2 from "node:http2";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { namespacedToolName, type OcxProviderConfig, type OcxUsage } from "../../types";
 import { CONNECT_FLAG_END_STREAM, ConnectFrameError, consumeConnectFrames, encodeConnectFrame } from "./framing";
-import { decompressConnectFramePayload } from "./connect-decompress";
+import {
+  CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES,
+  connectFrameDecompressionLimit,
+  decompressConnectFramePayload,
+} from "./connect-decompress";
 import {
   CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
   CURSOR_MAX_CONNECT_FRAME_BYTES,
@@ -1238,6 +1242,7 @@ class LiveCursorTransport implements CursorTransport {
     let backlog = new Uint8Array();
     let backlogStart = 0;
     let backlogEnd = 0;
+    let decompressedTurnBytes = 0;
     const BACKLOG_COMPACT_MIN_SAVINGS = 64 * 1024;
     const appendBacklog = (chunk: Uint8Array): void => {
       const used = backlogEnd - backlogStart;
@@ -1273,68 +1278,97 @@ class LiveCursorTransport implements CursorTransport {
       backlogEnd = 0;
     };
     const handleFrame = async (frame: ReturnType<typeof consumeConnectFrames>["frames"][number]) => {
+      // A prior frame or competing terminal source owns the verdict. Pending frames retain only
+      // their cleanup work; they must not spend more CPU or refresh stream health after settlement.
+      if (settler.settled()) return;
       this.framesReceived++;
-      const framePayload = frame.compressed
-        ? decompressConnectFramePayload(frame.payload, contentEncoding, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES)
-        : frame.payload;
-      if ((frame.flags & CONNECT_FLAG_END_STREAM) === CONNECT_FLAG_END_STREAM) {
-        const endError = parseConnectEndStreamError(framePayload);
-        debugProviderDiagnostic("cursor", "connect-end-stream", endError ? {
-          code: cursorConnectErrorCode(framePayload),
-          message: redactCursorForLog(endError.message),
-          classified: classifyCursorError(endError.message),
-          framesReceived: this.framesReceived,
-          elapsedMs: Date.now() - this.turnStartedAt,
-        } : { framesReceived: this.framesReceived, elapsedMs: Date.now() - this.turnStartedAt });
-        if (endError) {
-          failAndClear(endError);
+      let framePayload = frame.payload;
+      let decodedBytesCharged = 0;
+      if (frame.compressed) {
+        const remainingTurnBytes = CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES - decompressedTurnBytes;
+        const decodeLimit = connectFrameDecompressionLimit(
+          frame.payload.byteLength,
+          CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
+          remainingTurnBytes,
+        );
+        framePayload = await decompressConnectFramePayload(frame.payload, contentEncoding, decodeLimit);
+        // An asynchronous decode may race a timeout, abort, or session error. Its result is inert
+        // once that terminal settles; later queued frames take the pre-decode return above.
+        if (settler.settled()) return;
+        decompressedTurnBytes += framePayload.byteLength;
+        if (decompressedTurnBytes > CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES) {
+          throw new ConnectFrameError(
+            "payload_too_large",
+            `Decompressed Connect frames exceed ${CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES} bytes per turn`,
+          );
+        }
+        // The compressed payload remains charged until frame cleanup. Charge the effective bytes
+        // as their own overlapping owner before END_STREAM/protobuf parsing, then release below.
+        this.reserveTransportBytes(framePayload.byteLength);
+        decodedBytesCharged = framePayload.byteLength;
+      }
+      try {
+        if ((frame.flags & CONNECT_FLAG_END_STREAM) === CONNECT_FLAG_END_STREAM) {
+          const endError = parseConnectEndStreamError(framePayload);
+          debugProviderDiagnostic("cursor", "connect-end-stream", endError ? {
+            code: cursorConnectErrorCode(framePayload),
+            message: redactCursorForLog(endError.message),
+            classified: classifyCursorError(endError.message),
+            framesReceived: this.framesReceived,
+            elapsedMs: Date.now() - this.turnStartedAt,
+          } : { framesReceived: this.framesReceived, elapsedMs: Date.now() - this.turnStartedAt });
+          if (endError) {
+            failAndClear(endError);
+            return;
+          }
+          // Connect's clean END_STREAM envelope is the protocol terminal. Cursor's RunSSE body can
+          // remain open after this frame (or close through an AbortError), so waiting for HTTP EOF
+          // strands an otherwise completed turn until the outer bridge stall watchdog fires.
+          //
+          // Earlier frames in this serialized frameWork chain have already run. Preserve their real
+          // turnEnded terminal when present; otherwise finalize the clean protocol end once so open
+          // tool calls still fail closed, a text-only turn receives its normal done event, and a
+          // drained client-tool turn does not lose the pending terminal when protocol cleanup clears
+          // its grace timer.
+          const hasPendingClientToolFinalization = this.pendingFinalize !== undefined;
+          if (
+            !this.expectedClose
+            && !state.terminated
+            && !this.emittedTerminal
+            && (
+              state.openToolCalls.size > 0
+              || this.sawAssistantText
+              || hasPendingClientToolFinalization
+              || hasBufferedTextToolCalls(state)
+            )
+          ) {
+            const terminal = hasPendingClientToolFinalization && state.openToolCalls.size === 0
+              ? finalizeAfterDrain(state)
+              : finalizeTurnEvents(state);
+            for (const event of terminal) push(event);
+          }
+          this.markProtocolComplete();
+          releaseBacklogLease();
+          settler.settleFinish();
           return;
         }
-        // Connect's clean END_STREAM envelope is the protocol terminal. Cursor's RunSSE body can
-        // remain open after this frame (or close through an AbortError), so waiting for HTTP EOF
-        // strands an otherwise completed turn until the outer bridge stall watchdog fires.
-        //
-        // Earlier frames in this serialized frameWork chain have already run. Preserve their real
-        // turnEnded terminal when present; otherwise finalize the clean protocol end once so open
-        // tool calls still fail closed, a text-only turn receives its normal done event, and a
-        // drained client-tool turn does not lose the pending terminal when protocol cleanup clears
-        // its grace timer.
-        const hasPendingClientToolFinalization = this.pendingFinalize !== undefined;
-        if (
-          !this.expectedClose
-          && !state.terminated
-          && !this.emittedTerminal
-          && (
-            state.openToolCalls.size > 0
-            || this.sawAssistantText
-            || hasPendingClientToolFinalization
-            || hasBufferedTextToolCalls(state)
-          )
-        ) {
-          const terminal = hasPendingClientToolFinalization && state.openToolCalls.size === 0
-            ? finalizeAfterDrain(state)
-            : finalizeTurnEvents(state);
-          for (const event of terminal) push(event);
+        const decoded = fromBinary(AgentServerMessageSchema, framePayload);
+        // T04: every decoded frame refreshes the silence clock; only non-liveness frames
+        // refresh the progress clock. First decoded frame arms the watchdog (the first-frame
+        // timer owned everything before this point).
+        const decodedUpdate = decoded.message.case === "interactionUpdate" ? decoded.message.value.message?.case : undefined;
+        const livenessOnly = decodedUpdate === "heartbeat" || decoded.message.case === "conversationCheckpointUpdate";
+        if (!this.streamHealthFail) {
+          const now = this.streamHealthClock.now();
+          this.lastInboundFrameAt = now;
+          this.lastMeaningfulFrameAt = now;
+          this.streamHealthFail = failAndClear;
         }
-        this.markProtocolComplete();
-        releaseBacklogLease();
-        settler.settleFinish();
-        return;
+        this.noteInboundFrame(livenessOnly);
+        await this.handleServerMessage(decoded, state, push);
+      } finally {
+        if (decodedBytesCharged > 0) this.releaseTransportBytes(decodedBytesCharged);
       }
-      const decoded = fromBinary(AgentServerMessageSchema, framePayload);
-      // T04: every decoded frame refreshes the silence clock; only non-liveness frames
-      // refresh the progress clock. First decoded frame arms the watchdog (the first-frame
-      // timer owned everything before this point).
-      const decodedUpdate = decoded.message.case === "interactionUpdate" ? decoded.message.value.message?.case : undefined;
-      const livenessOnly = decodedUpdate === "heartbeat" || decoded.message.case === "conversationCheckpointUpdate";
-      if (!this.streamHealthFail) {
-        const now = this.streamHealthClock.now();
-        this.lastInboundFrameAt = now;
-        this.lastMeaningfulFrameAt = now;
-        this.streamHealthFail = failAndClear;
-      }
-      this.noteInboundFrame(livenessOnly);
-      await this.handleServerMessage(decoded, state, push);
     };
     const drainPendingFrames = () => {
       const availableSlots = CURSOR_MAX_PENDING_FRAMES - this.pendingTransportFrames;

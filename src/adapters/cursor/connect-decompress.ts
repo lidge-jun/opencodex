@@ -1,16 +1,43 @@
 import zlib from "node:zlib";
 import { ConnectFrameError } from "./framing";
 
+/** Match the established inbound compression-bomb policy while preserving small valid frames. */
+export const CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT = 200;
+export const CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES = 8 * 1024 * 1024;
+export const CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES = 32 * 1024 * 1024;
+
+/** Bound one decode by its ratio, the Connect frame cap, and the turn's remaining allowance. */
+export function connectFrameDecompressionLimit(
+  compressedBytes: number,
+  maxFrameBytes: number,
+  remainingTurnBytes: number,
+): number {
+  if (remainingTurnBytes <= 0) {
+    throw new ConnectFrameError(
+      "payload_too_large",
+      `Decompressed Connect frames exceed ${CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES} bytes per turn`,
+    );
+  }
+  return Math.min(
+    maxFrameBytes,
+    remainingTurnBytes,
+    Math.max(
+      CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES,
+      compressedBytes * CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT,
+    ),
+  );
+}
+
 /**
  * Bounded decompression for Connect frames carrying `CONNECT_FLAG_COMPRESSED` (`0x01`).
- * Uses `maxOutputLength` so a small compressed payload cannot expand past the Connect
- * frame budget (gzip-bomb defense). Unknown encodings fail closed.
+ * Uses asynchronous zlib work and `maxOutputLength`; the caller derives that limit from the
+ * frame, ratio, and cumulative turn budgets. Unknown encodings fail closed.
  */
-export function decompressConnectFramePayload(
+export async function decompressConnectFramePayload(
   payload: Uint8Array,
   encoding: string | undefined,
   maxOutputBytes: number,
-): Uint8Array {
+): Promise<Uint8Array> {
   const normalized = encoding?.trim().toLowerCase()
     || (payload.byteLength >= 2 && payload[0] === 0x1f && payload[1] === 0x8b ? "gzip" : "identity");
   if (normalized === "identity") return payload;
@@ -20,16 +47,32 @@ export function decompressConnectFramePayload(
     switch (normalized) {
       case "gzip":
       case "x-gzip":
-        out = zlib.gunzipSync(payload, { maxOutputLength: maxOutputBytes });
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.gunzip(payload, { maxOutputLength: maxOutputBytes }, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       case "deflate":
-        out = zlib.inflateSync(payload, { maxOutputLength: maxOutputBytes });
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.inflate(payload, { maxOutputLength: maxOutputBytes }, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       case "br":
-        out = zlib.brotliDecompressSync(payload, { maxOutputLength: maxOutputBytes });
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.brotliDecompress(payload, { maxOutputLength: maxOutputBytes }, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       case "zstd":
-        out = zlib.zstdDecompressSync(payload, { maxOutputLength: maxOutputBytes });
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.zstdDecompress(payload, { maxOutputLength: maxOutputBytes }, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       default:
         throw new ConnectFrameError(
