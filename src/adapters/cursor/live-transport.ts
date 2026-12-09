@@ -536,6 +536,8 @@ class LiveCursorTransport implements CursorTransport {
   private pendingTransportFrames = 0;
   private pendingCompressedDecodes = 0;
   private transportHighWaterPaused = false;
+  /** True when the last drain parsed every complete frame, leaving at most one partial frame buffered. */
+  private transportBacklogPartialOnly = true;
   private transportBufferedBytes = 0;
   private readonly desktopDeps: CursorNativeToolDeps;
   private execContext: CursorNativeExecContext = {};
@@ -843,14 +845,18 @@ class LiveCursorTransport implements CursorTransport {
     // output ceiling is clipped to the free buffer space, so only buffered data outside a decode
     // latches the byte high-water mark.
     const decoding = this.pendingCompressedDecodes > 0;
+    // With no frame work left, the buffer holds at most one incomplete frame (bounded by the frame cap),
+    // and only another read can drain it.
+    const awaitingTail = !decoding && this.pendingTransportFrames === 0 && this.transportBacklogPartialOnly;
     if (
-      (!decoding && this.transportBufferedBytes >= CURSOR_TRANSPORT_MAX_BUFFERED_BYTES)
+      (!decoding && !awaitingTail && this.transportBufferedBytes >= CURSOR_TRANSPORT_MAX_BUFFERED_BYTES)
       || this.pendingTransportFrames >= CURSOR_MAX_PENDING_FRAMES
     ) {
       this.transportHighWaterPaused = true;
     } else if (
-      this.transportBufferedBytes <= CURSOR_TRANSPORT_RESUME_BYTES
-      && this.pendingTransportFrames <= CURSOR_PENDING_FRAMES_RESUME
+      awaitingTail
+      || (this.transportBufferedBytes <= CURSOR_TRANSPORT_RESUME_BYTES
+        && this.pendingTransportFrames <= CURSOR_PENDING_FRAMES_RESUME)
     ) {
       this.transportHighWaterPaused = false;
     }
@@ -1430,6 +1436,7 @@ class LiveCursorTransport implements CursorTransport {
       const availableSlots = CURSOR_MAX_PENDING_FRAMES - this.pendingTransportFrames;
       const used = backlogEnd - backlogStart;
       if (availableSlots <= 0 || used === 0) {
+        this.transportBacklogPartialOnly = used === 0;
         if (used === 0) frameWork.noCompleteFrameRemaining();
         this.updateTransportFlowControl();
         return;
@@ -1444,6 +1451,7 @@ class LiveCursorTransport implements CursorTransport {
         CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
         availableSlots,
       );
+      this.transportBacklogPartialOnly = decoded.frames.length < availableSlots;
       if (decoded.frames.length > 0) {
         backlogStart += decoded.consumedBytes;
         this.releaseTransportBytes(decoded.consumedBytes - decoded.frames.reduce((n, frame) => n + frame.payload.byteLength, 0));

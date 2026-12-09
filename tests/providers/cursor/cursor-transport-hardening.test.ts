@@ -251,6 +251,63 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     }
   });
 
+  test("reads resume when decoded output fills the buffer and only a frame tail remains", async () => {
+    const endTurnMsg = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
+      message: { case: "interactionUpdate", value: create(InteractionUpdateSchema, {
+        message: { case: "turnEnded", value: create(TurnEndedUpdateSchema, {}) },
+      }) },
+    }));
+    // A protobuf message protobuf ignores: unknown field 100, length-delimited, 4-byte varint length.
+    const unknownField = (size: number, prefix?: Uint8Array) => {
+      const raw = Buffer.alloc(size, 0);
+      if (prefix) raw.set(prefix, 6);
+      let length = size - 6;
+      const header = [0xa2, 0x06];
+      while (length >= 0x80) { header.push((length & 0x7f) | 0x80); length >>>= 7; }
+      header.push(length);
+      expect(header).toHaveLength(6);
+      raw.set(header);
+      return raw;
+    };
+    const tail = encodeConnectFrame(unknownField(16 * 1024 * 1024, Buffer.alloc(0)));
+    let seed = 0x6a09e667;
+    const noise = Uint8Array.from({ length: 128 * 1024 }, () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed >>> 24; });
+    // Size the decoded output to exactly the space left after the compressed frame payload and the
+    // incomplete tail are buffered, so the retained output brings the buffer to 32 MiB.
+    let size = 16 * 1024 * 1024 - 256 * 1024;
+    let gzipped = zlib.gzipSync(unknownField(size, noise));
+    for (let i = 0; i < 20; i++) {
+      const next = 32 * 1024 * 1024 - gzipped.byteLength - (tail.byteLength - 1);
+      if (next === size) break;
+      size = next;
+      gzipped = zlib.gzipSync(unknownField(size, noise));
+    }
+    expect(size + gzipped.byteLength + tail.byteLength - 1).toBe(32 * 1024 * 1024);
+    expect(gzipped.byteLength * 200).toBeGreaterThan(size);
+    const first = Buffer.concat([encodeConnectFrame(gzipped, { compressed: true }), tail.subarray(0, tail.byteLength - 1)]);
+    const second = Buffer.concat([
+      tail.subarray(tail.byteLength - 1),
+      encodeConnectFrame(endTurnMsg),
+      encodeConnectFrame(new TextEncoder().encode("{}"), { endStream: true }),
+    ]);
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: scriptedHttp1Fetch([first, second], {
+        "content-type": "application/connect+proto", "connect-content-encoding": "gzip",
+      }, 50),
+      translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000, streamSilenceFailMs: 1_000,
+    });
+    const messages: CursorServerMessage[] = [];
+    let failure: unknown;
+    try {
+      for await (const msg of transport.run({ modelId: "fixture", conversationId: "cursor_resume_after_full_output",
+        system: [], messages: [{ role: "user", content: "hi" }] })) messages.push(msg);
+    } catch (error) { failure = error; }
+    finally { await transport.close?.(); }
+    expect(failure).toBeUndefined();
+    expect(messages.at(-1)).toMatchObject({ type: "done" });
+  });
+
   test("decodes gzip-compressed Connect END_STREAM error payload instead of losing the error code", async () => {
     const errPayload = new TextEncoder().encode(JSON.stringify({
       error: { code: "resource_exhausted", message: "too many requests" },

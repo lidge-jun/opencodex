@@ -16,7 +16,10 @@ output ceiling per frame. Frames requiring native decoding pause further reads u
 space is reserved and decoded; reads resume as soon as no decode is pending, unless buffered data
 outside a decode reached the 32 MiB mark or 1,024 frames were pending, in which case they resume at
 the 16 MiB / 512-frame marks. A decode's ceiling is clipped to the free buffer space and never latches
-that pause by itself. Identity-encoded frames do not trigger this decoder-specific pause
+that pause by itself. Once no frame work or decode is pending and only a partial frame is buffered
+(at most one frame, bounded by the frame cap), reads resume regardless of the marks, since only
+another read can drain it; the 32 MiB buffer limit still rejects anything beyond it.
+Identity-encoded frames do not trigger this decoder-specific pause
 or a separate output reservation; normal buffer thresholds still apply. The wire bytes and the
 actual retained output share the same turn budget.
 An HTTP/1 BidiAppend at the head of the outbound queue keeps its raw charge while waiting for
