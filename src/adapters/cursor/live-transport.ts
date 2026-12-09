@@ -535,6 +535,7 @@ class LiveCursorTransport implements CursorTransport {
   private readonly translatorBudget: TranslatorBudget;
   private pendingTransportFrames = 0;
   private pendingCompressedDecodes = 0;
+  private transportHighWaterPaused = false;
   private transportBufferedBytes = 0;
   private readonly desktopDeps: CursorNativeToolDeps;
   private execContext: CursorNativeExecContext = {};
@@ -837,22 +838,26 @@ class LiveCursorTransport implements CursorTransport {
   }
 
   private updateTransportFlowControl(): void {
+    // High-water pauses keep their hysteresis; a decode pause ends as soon as no decode is pending,
+    // so an incomplete frame tail buffered between the two marks can still be read.
     if (
       this.transportBufferedBytes >= CURSOR_TRANSPORT_MAX_BUFFERED_BYTES
-      || this.pendingCompressedDecodes > 0
       || this.pendingTransportFrames >= CURSOR_MAX_PENDING_FRAMES
     ) {
+      this.transportHighWaterPaused = true;
+    } else if (
+      this.transportBufferedBytes <= CURSOR_TRANSPORT_RESUME_BYTES
+      && this.pendingTransportFrames <= CURSOR_PENDING_FRAMES_RESUME
+    ) {
+      this.transportHighWaterPaused = false;
+    }
+    if (this.transportHighWaterPaused || this.pendingCompressedDecodes > 0) {
       this.stream?.pause();
       this.http1Connection?.pause();
       return;
     }
-    if (
-      this.transportBufferedBytes <= CURSOR_TRANSPORT_RESUME_BYTES
-      && this.pendingTransportFrames <= CURSOR_PENDING_FRAMES_RESUME
-    ) {
-      this.stream?.resume();
-      this.http1Connection?.resume();
-    }
+    this.stream?.resume();
+    this.http1Connection?.resume();
   }
 
   private writeConnectFrame(frame: Uint8Array): void {

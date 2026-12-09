@@ -192,6 +192,54 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     expect(messages.at(-1)).toMatchObject({ type: "done" });
   });
 
+  test("reads resume after a compressed decode when a max-size frame tail is still in flight", async () => {
+    const textMsg = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
+      message: { case: "interactionUpdate", value: create(InteractionUpdateSchema, {
+        message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "first" }) },
+      }) },
+    }));
+    const endTurnMsg = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
+      message: { case: "interactionUpdate", value: create(InteractionUpdateSchema, {
+        message: { case: "turnEnded", value: create(TurnEndedUpdateSchema, {}) },
+      }) },
+    }));
+    // A 16 MiB payload that protobuf accepts and ignores (unknown field 100, length-delimited).
+    const raw = Buffer.alloc(16 * 1024 * 1024, 0x41);
+    let length = raw.byteLength - 6;
+    const header = [0xa2, 0x06];
+    while (length >= 0x80) { header.push((length & 0x7f) | 0x80); length >>>= 7; }
+    header.push(length);
+    expect(header).toHaveLength(6);
+    raw.set(header);
+    const big = encodeConnectFrame(raw);
+    const compressed = encodeConnectFrame(zlib.gzipSync(textMsg), { compressed: true });
+    // The first read holds a compressed frame and all but the last byte of the max-size frame,
+    // which leaves more than the resume mark buffered when the decode finishes.
+    const first = Buffer.concat([compressed, big.subarray(0, big.byteLength - 1)]);
+    const second = Buffer.concat([
+      big.subarray(big.byteLength - 1),
+      encodeConnectFrame(endTurnMsg),
+      encodeConnectFrame(new TextEncoder().encode("{}"), { endStream: true }),
+    ]);
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: scriptedHttp1Fetch([first, second], {
+        "content-type": "application/connect+proto", "connect-content-encoding": "gzip",
+      }, 20),
+      translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000, streamSilenceFailMs: 1_000,
+    });
+    const messages: CursorServerMessage[] = [];
+    let failure: unknown;
+    try {
+      for await (const msg of transport.run({ modelId: "fixture", conversationId: "cursor_resume_after_decode",
+        system: [], messages: [{ role: "user", content: "hi" }] })) messages.push(msg);
+    } catch (error) { failure = error; }
+    finally { await transport.close?.(); }
+    expect(failure).toBeUndefined();
+    expect(messages.filter(m => m.type === "text").map(m => m.text)).toEqual(["first"]);
+    expect(messages.at(-1)).toMatchObject({ type: "done" });
+  });
+
   test("decodes gzip-compressed Connect END_STREAM error payload instead of losing the error code", async () => {
     const errPayload = new TextEncoder().encode(JSON.stringify({
       error: { code: "resource_exhausted", message: "too many requests" },
