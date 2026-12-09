@@ -3079,7 +3079,7 @@ export const ja: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "クレジットは毎月および紹介プログラム経由で獲得できます。",
   "codexAuth.creditsExpireNote": "クレジットは獲得から 30 日で失効します。",
   "codexAuth.useOneCredit": "リセット内容を確認",
-  "codexAuth.confirmResetTitle": "リセットクレジットを使用しますか?",
+  "codexAuth.confirmResetTitle": "利用上限のリセットを1回使いますか？",
   "codexAuth.confirmResetDesc": "リセットを1回使って、対象の利用上限を回復します。適用前に利用できるリセット回数: {count}。",
   "codexAuth.irreversible": "この操作は元に戻せません。",
   "codexAuth.useCredit": "リセットを 1 回使用",

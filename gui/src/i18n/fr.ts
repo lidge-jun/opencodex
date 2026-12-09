@@ -3180,7 +3180,7 @@ export const fr: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "Les crédits sont accordés chaque mois et dans le cadre du programme de parrainage.",
   "codexAuth.creditsExpireNote": "Les crédits expirent 30 jours après leur obtention.",
   "codexAuth.useOneCredit": "Vérifier avant de réinitialiser",
-  "codexAuth.confirmResetTitle": "Utiliser un crédit de réinitialisation?",
+  "codexAuth.confirmResetTitle": "Utiliser une réinitialisation des limites d’utilisation ?",
   "codexAuth.confirmResetDesc": "Une réinitialisation sera utilisée pour rétablir les limites d’utilisation admissibles. Réinitialisations disponibles avant utilisation : {count}.",
   "codexAuth.irreversible": "Cette action est irréversible.",
   "codexAuth.useCredit": "Utiliser 1 réinitialisation",

@@ -2446,7 +2446,7 @@ export const zhTW: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "額度每月自動發放，也可透過推薦計劃獲得。",
   "codexAuth.creditsExpireNote": "額度在獲得後 30 天過期。",
   "codexAuth.useOneCredit": "查看重設確認",
-  "codexAuth.confirmResetTitle": "使用重設額度？",
+  "codexAuth.confirmResetTitle": "使用 1 次用量重設？",
   "codexAuth.confirmResetDesc": "這將使用 1 次重設來恢復符合條件的用量限制。使用前可用的重設次數：{count}。",
   "codexAuth.irreversible": "此操作無法復原。",
   "codexAuth.useCredit": "使用 1 次重設",

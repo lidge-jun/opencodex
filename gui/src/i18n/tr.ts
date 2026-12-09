@@ -3199,7 +3199,7 @@ export const tr: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "Krediler aylık ve tavsiye programı ile kazanılır.",
   "codexAuth.creditsExpireNote": "Kredilerin süresi 30 gün içinde dolmaktadır.",
   "codexAuth.useOneCredit": "Sıfırlamayı incele",
-  "codexAuth.confirmResetTitle": "Sıfırlama Kredisi Kullanılsın mı?",
+  "codexAuth.confirmResetTitle": "Bir kullanım sıfırlama hakkı kullanılsın mı?",
   "codexAuth.confirmResetDesc": "Bu işlem, uygun kullanım limitlerini geri yüklemek için bir sıfırlama hakkı kullanır. İşlem öncesinde kullanılabilir sıfırlama hakkı: {count}.",
   "codexAuth.irreversible": "Bu işlem geri alınamaz.",
   "codexAuth.useCredit": "1 sıfırlama hakkını kullan",

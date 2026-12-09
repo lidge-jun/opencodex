@@ -3243,7 +3243,7 @@ export const es = {
   "codexAuth.earnCreditsHint": "Los créditos se obtienen mensualmente y a través del programa de referencia.",
   "codexAuth.creditsExpireNote": "Los créditos expiran 30 días después de ganar.",
   "codexAuth.useOneCredit": "Revisar restablecimiento",
-  "codexAuth.confirmResetTitle": "¿Reiniciar el crédito?",
+  "codexAuth.confirmResetTitle": "¿Canjear un restablecimiento de uso?",
   "codexAuth.confirmResetDesc": "Se usará un reinicio para restablecer los límites de uso que admiten el reinicio. Reinicios disponibles antes del canje: {count}.",
   "codexAuth.irreversible": "Esta acción no se puede deshacer.",
   "codexAuth.useCredit": "Usar 1 restablecimiento",

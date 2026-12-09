@@ -2523,7 +2523,7 @@ export const de: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "Gutschriften werden monatlich und über das Empfehlungsprogramm verdient.",
   "codexAuth.creditsExpireNote": "Gutschriften verfallen 30 Tage nach Erhalt.",
   "codexAuth.useOneCredit": "Reset prüfen",
-  "codexAuth.confirmResetTitle": "Reset-Gutschrift nutzen?",
+  "codexAuth.confirmResetTitle": "Einen Nutzungsreset einlösen?",
   "codexAuth.confirmResetDesc": "Damit wird ein Reset verwendet, um die dafür vorgesehenen Nutzungslimits wiederherzustellen. Verfügbare Resets vor dem Einlösen: {count}.",
   "codexAuth.irreversible": "Diese Aktion kann nicht rückgängig gemacht werden.",
   "codexAuth.useCredit": "1 Reset einlösen",

@@ -3225,7 +3225,7 @@ export const pt: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "Os créditos são ganhos mensalmente e pelo programa de indicação.",
   "codexAuth.creditsExpireNote": "Os créditos expiram 30 dias após serem ganhos.",
   "codexAuth.useOneCredit": "Revisar redefinição",
-  "codexAuth.confirmResetTitle": "Usar crédito de reset?",
+  "codexAuth.confirmResetTitle": "Resgatar uma redefinição de uso?",
   "codexAuth.confirmResetDesc": "Isso usa uma redefinição para restaurar os limites de uso elegíveis. Redefinições disponíveis antes do resgate: {count}.",
   "codexAuth.irreversible": "Esta ação não pode ser desfeita.",
   "codexAuth.useCredit": "Usar 1 redefinição",

@@ -3195,7 +3195,7 @@ export const vi: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "Credit được thưởng hàng tháng và qua chương trình giới thiệu (referral program).",
   "codexAuth.creditsExpireNote": "Credit hết hạn sau 30 ngày kể từ khi kiếm được.",
   "codexAuth.useOneCredit": "Xem lại trước khi đặt lại",
-  "codexAuth.confirmResetTitle": "Sử dụng Reset Credit?",
+  "codexAuth.confirmResetTitle": "Dùng một lượt đặt lại hạn mức sử dụng?",
   "codexAuth.confirmResetDesc": "Thao tác này dùng một lượt đặt lại để khôi phục các hạn mức sử dụng đủ điều kiện. Số lượt đặt lại trước khi dùng: {count}.",
   "codexAuth.irreversible": "Hành động này không thể hoàn tác.",
   "codexAuth.useCredit": "Dùng 1 lượt đặt lại",

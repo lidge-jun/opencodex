@@ -2568,7 +2568,7 @@ export const ko: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "크레딧은 매월 자동 지급되며 추천 프로그램으로도 획득할 수 있습니다.",
   "codexAuth.creditsExpireNote": "크레딧은 획득 후 30일 뒤 만료됩니다.",
   "codexAuth.useOneCredit": "초기화 검토",
-  "codexAuth.confirmResetTitle": "리셋 크레딧을 사용하시겠습니까?",
+  "codexAuth.confirmResetTitle": "사용량 한도 초기화 1회를 사용하시겠습니까?",
   "codexAuth.confirmResetDesc": "초기화 1회를 사용해 초기화 대상인 사용량 한도를 복원합니다. 사용 전 남은 초기화 횟수: {count}회.",
   "codexAuth.irreversible": "이 작업은 되돌릴 수 없습니다.",
   "codexAuth.useCredit": "초기화 1회 사용",

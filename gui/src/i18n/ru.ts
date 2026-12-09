@@ -3171,7 +3171,7 @@ export const ru: Record<TKey, string> = {
   "codexAuth.earnCreditsHint": "Кредиты начисляются ежемесячно и по реферальной программе.",
   "codexAuth.creditsExpireNote": "Кредиты истекают через 30 дней после начисления.",
   "codexAuth.useOneCredit": "Проверить условия сброса",
-  "codexAuth.confirmResetTitle": "Использовать кредит сброса?",
+  "codexAuth.confirmResetTitle": "Применить один сброс лимита использования?",
   "codexAuth.confirmResetDesc": "Будет использован один сброс, чтобы восстановить лимиты, для которых доступен сброс. Доступно сбросов перед применением: {count}.",
   "codexAuth.irreversible": "Это действие нельзя отменить.",
   "codexAuth.useCredit": "Использовать 1 сброс",
