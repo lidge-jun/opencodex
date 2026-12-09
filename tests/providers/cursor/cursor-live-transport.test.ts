@@ -1,10 +1,13 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { gzipSync } from "node:zlib";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { BinaryWriter } from "@bufbuild/protobuf/wire";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createLiveCursorTransport, CursorMissingCredentialError, parseConnectEndStreamError, resolveCursorToken } from "../../../src/adapters/cursor/live-transport";
+import * as compression from "../../../src/adapters/cursor/connect-decompress";
+import { encodeConnectFrame } from "../../../src/adapters/cursor/framing";
 import { safeCursorErrorMessage } from "../../../src/adapters/cursor/cursor-errors";
 import { isRetryableCursorError } from "../../../src/adapters/cursor/transport-retry";
 import { createTestTranslatorBudget } from "../../helpers/translator-budget";
@@ -12,7 +15,7 @@ import { CURSOR_EXTERNAL_ROOT_BLOB_LIMIT, CURSOR_EXTERNAL_ROOT_BYTE_LIMIT, CURSO
 import { classifyError, inferHttpStatusFromAdapterMessage } from "../../../src/lib/errors";
 import { estimateTokens } from "../../../src/lib/token-estimate";
 import type { OcxMessage } from "../../../src/types";
-import type { CursorRunRequest } from "../../../src/adapters/cursor/types";
+import type { CursorRunRequest, CursorServerMessage } from "../../../src/adapters/cursor/types";
 import {
   CursorBlobAdmissionError,
   cursorBlobByteLength,
@@ -24,10 +27,11 @@ import {
 } from "../../../src/adapters/cursor/native-exec";
 import {
   backgroundShellSpawnExec,
+  backgroundShellAdmissionMetrics,
   resetBackgroundShellStateForTests,
   setBackgroundShellRuntimeForTests,
 } from "../../../src/adapters/cursor/native-exec-shell";
-import { AgentClientMessageSchema, BackgroundShellSpawnArgsSchema, ConversationStateStructureSchema, ExecServerMessageSchema, GetBlobArgsSchema, KvServerMessageSchema, type AgentRunRequest } from "../../../src/adapters/cursor/gen/agent_pb";
+import { AgentClientMessageSchema, AgentServerMessageSchema, BackgroundShellSpawnArgsSchema, ConversationStateStructureSchema, ExecServerMessageSchema, GetBlobArgsSchema, InteractionUpdateSchema, KvServerMessageSchema, TextDeltaUpdateSchema, TokenDeltaUpdateSchema, type AgentRunRequest } from "../../../src/adapters/cursor/gen/agent_pb";
 import type { CursorProtobufEventState } from "../../../src/adapters/cursor/protobuf-events";
 
 describe("Cursor Fable policy gate details (#4508)", () => {
@@ -136,6 +140,79 @@ function spawnTransportOwnedShell(sessionId: string) {
 }
 
 describe("Cursor live transport", () => {
+  for (const terminal of ["body error", "body end"] as const) test(`closing transport rejects a compressed background spawn received before ${terminal}`, async () => {
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const decode = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      entered.resolve();
+      await resume.promise;
+      return original(...args);
+    });
+    let spawnCalls = 0;
+    setBackgroundShellRuntimeForTests({
+      spawn: (() => { spawnCalls++; return new TransportFakeChild() as unknown as ChildProcessWithoutNullStreams; }) as typeof import("node:child_process").spawn,
+      kill: child => { child.emit("close", 0, null); return true; },
+    });
+    const spawn = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: {
+      case: "execServerMessage", value: create(ExecServerMessageSchema, { id: 1, execId: "late-background", message: {
+        case: "backgroundShellSpawnArgs", value: create(BackgroundShellSpawnArgsSchema, { command: "fixture" }),
+      } }),
+    } }));
+    const updates = [
+      create(InteractionUpdateSchema, { message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "after spawn" }) } }),
+      create(InteractionUpdateSchema, { message: { case: "tokenDelta", value: create(TokenDeltaUpdateSchema, { tokens: 3 }) } }),
+    ];
+    const frames = Buffer.concat([
+      encodeConnectFrame(gzipSync(spawn), { compressed: true }),
+      ...updates.map(value => encodeConnectFrame(toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
+        message: { case: "interactionUpdate", value },
+      })))),
+      encodeConnectFrame(Buffer.from("{}"), { endStream: true }),
+    ]);
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let delivered = false;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }), {
+          headers: { "content-type": "application/connect+proto", "connect-content-encoding": "gzip" },
+        });
+      }
+      if (!delivered) { delivered = true; body.enqueue(frames); }
+      return new Response(new Uint8Array());
+    }) as typeof fetch;
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1", nativeLocalExec: "on" },
+      fetch: fetchImpl, translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000,
+    });
+    const abort = new AbortController();
+    const events: CursorServerMessage[] = [];
+    const run = (async () => {
+      try {
+        for await (const event of transport.run({ modelId: "fixture", conversationId: "cursor_closing_spawn",
+          system: [], messages: [{ role: "user", content: "hi" }] }, abort.signal)) events.push(event);
+      } catch (error) { return error; }
+    })();
+    try {
+      await Promise.race([entered.promise, run.then(error => { throw error ?? new Error("turn ended before spawn decode"); })]);
+      if (terminal === "body error") body.error(new Error("later body-read failure"));
+      else body.close();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      resume.resolve();
+      expect(await run).toBeUndefined();
+      await transport.close?.();
+      expect(backgroundShellAdmissionMetrics().active).toBe(0);
+      expect(spawnCalls).toBe(0);
+      expect(events).toContainEqual({ type: "text", text: "after spawn" });
+      expect(events.find(event => event.type === "done")).toMatchObject({ usage: { outputTokens: 3 } });
+      expect(events.filter(event => event.type === "done")).toHaveLength(1);
+    } finally {
+      resume.resolve(); abort.abort();
+      await transport.close?.(); await run;
+      decode.mockRestore();
+    }
+  });
+
   test("async LiveCursorTransport.close waits for session shell cleanup", async () => {
     const transport = createLiveCursorTransport({
       provider: { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: "test-token" },

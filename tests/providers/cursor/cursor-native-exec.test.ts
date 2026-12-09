@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { create, fromBinary } from "@bufbuild/protobuf";
 import { afterEach, describe, expect, test } from "bun:test";
 import { handleCursorNativeExec } from "../../../src/adapters/cursor/native-exec";
+import { CursorForegroundShellOwner } from "../../../src/adapters/cursor/native-foreground-shell";
 import {
   backgroundShellAdmissionMetrics,
   resetBackgroundShellStateForTests,
@@ -420,6 +421,26 @@ describe("Cursor native exec bridge", () => {
       expect(stdin.message.case).toBe("writeShellStdinResult");
       expect(stdin.message.value.result.case).toBe("success");
     }
+  });
+
+  for (const terminal of ["owner closed", "caller aborted"] as const) test(`background spawn returns cancellation without admission when ${terminal}`, async () => {
+    const owner = new CursorForegroundShellOwner();
+    const abort = new AbortController();
+    if (terminal === "owner closed") await owner.close();
+    else abort.abort();
+    let spawnCalls = 0;
+    setBackgroundShellRuntimeForTests({
+      spawn: (() => { spawnCalls++; throw new Error("spawn spy must not run"); }) as typeof import("node:child_process").spawn,
+    });
+    const before = backgroundShellAdmissionMetrics();
+    const reply = decode((await handleCursorNativeExec(execMessage({
+      case: "backgroundShellSpawnArgs", value: create(BackgroundShellSpawnArgsSchema, { command: "fixture" }),
+    }), { unsafeAllowNativeLocalExec: true, sessionId: "closing-owner", foregroundShellOwner: owner, signal: abort.signal }))[0]);
+    expect(spawnCalls).toBe(0);
+    expect(backgroundShellAdmissionMetrics()).toEqual(before);
+    expect(reply.message.case).toBe("backgroundShellSpawnResult");
+    if (reply.message.case !== "backgroundShellSpawnResult" || reply.message.value.result.case !== "error") throw new Error("expected spawn cancellation");
+    expect(reply.message.value.result.value.error).toMatch(/cancelled/i);
   });
 
   test("missing session owner returns typed errors and never spawns or writes", async () => {
