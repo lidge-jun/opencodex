@@ -132,9 +132,10 @@ service loaded its config when it started, so it never sees the runtime layer. B
 `ocx opencode` asks `opencode service status`. If a service is running and you started an
 interactive session, `run`, `mini`, `debug config` or `debug agents`, the launcher adds
 `--standalone` (a private server that reads the runtime layer) and prints one line saying so.
-A launch you already pointed somewhere with `--standalone` or `--server` is left as you wrote it.
-For any other command, or with `--server`, the launcher keeps your arguments and prints a
-warning in place of the "wired" line, because the running service will not load the provider.
+A launch that already passes `--standalone` is left as you wrote it. For any other command,
+or a launch with `--server`, the launcher keeps your arguments and, only while a service is
+running, prints a warning in place of the "wired" line, because that service will not load the
+provider.
 Use `ocx export --client opencode` for a block the service reads. If the status check fails or
 times out (opencode v1 has no service), the launch is unchanged.
 

@@ -8,7 +8,7 @@
  * asks `opencode service status` whether a service is running and decides, from the user's own
  * arguments, whether the launch can be moved to `--standalone` without changing what they asked for.
  */
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { commandInvocation } from "../lib/win-exec";
@@ -22,6 +22,7 @@ export type OpencodeServiceState =
 export type OpencodeServiceStatusRunner = (env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<string>;
 
 export const OPENCODE_SERVICE_STATUS_TIMEOUT_MS = 2_500;
+const STATUS_STDOUT_MAX_BYTES = 16 * 1024;
 const PRINTABLE_URL = /^https?:\/\/[A-Za-z0-9.:[\]-]{1,200}\/?$/;
 
 /** `opencode service status` prints the service URL when it runs and `stopped` when it does not. */
@@ -35,16 +36,33 @@ export function parseOpencodeServiceStatus(stdout: string): OpencodeServiceState
 function runServiceStatus(env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string> {
   const inv = commandInvocation("opencode", ["service", "status"]);
   return new Promise((resolveRun, reject) => {
-    const child = execFile(inv.file, inv.args, {
-      ...inv.options,
-      env,
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: timeoutMs,
-      killSignal: "SIGKILL",
-      maxBuffer: 16 * 1024,
-    }, (error, stdout) => { if (error) reject(error); else resolveRun(stdout); });
-    child.stdin?.end();
+    // stderr is discarded at the source so its volume can never fail the probe; stdout is capped.
+    const child = spawn(inv.file, inv.args, { ...inv.options, env, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let settled = false;
+    const settle = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) {
+        child.kill("SIGKILL");
+        reject(error);
+      } else {
+        resolveRun(Buffer.concat(chunks).toString("utf8"));
+      }
+    };
+    const timer = setTimeout(() => settle(new Error("opencode service status timed out")), timeoutMs);
+    child.stdout?.on("data", (chunk: Buffer) => {
+      bytes += chunk.byteLength;
+      if (bytes > STATUS_STDOUT_MAX_BYTES) settle(new Error("opencode service status printed too much"));
+      else chunks.push(chunk);
+    });
+    child.on("error", error => settle(error));
+    child.on("close", (code, signal) => {
+      if (code === 0 && !signal) settle();
+      else settle(new Error(`opencode service status exited with ${signal ?? code}`));
+    });
   });
 }
 
@@ -79,7 +97,7 @@ const OPENCODE_COMMANDS = new Set([
 /** Flags that take a separate value, so that value is not read as a command or project path. */
 const VALUE_FLAGS = new Set([
   "-m", "--model", "--agent", "--port", "--hostname", "--server", "-s", "--session", "-p", "--prompt",
-  "--log-level", "--title", "--file", "-f", "--format",
+  "--log-level", "--title",
 ]);
 
 export type OpencodeLaunchMode =

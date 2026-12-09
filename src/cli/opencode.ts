@@ -724,10 +724,10 @@ export async function cmdOpencode(args: string[], deps: OpencodeLaunchDeps = {})
   if (reachesService) {
     console.error(`✅ opencode wired to ${baseUrl} — ${modelCount} model(s) under provider \`${OPENCODE_PROVIDER_ID}\`.`);
     console.error("   Your existing opencode config files are left untouched; only the runtime provider blocks are injected.");
-  }
-  const providerOverride = opencodeProviderOverridePath(process.cwd());
-  if (providerOverride) {
-    console.error(`ℹ ${providerOverride} also defines our provider key; the runtime layer from ocx opencode overrides it for this launch.`);
+    const providerOverride = opencodeProviderOverridePath(process.cwd());
+    if (providerOverride) {
+      console.error(`ℹ ${providerOverride} also defines our provider key; the runtime layer from ocx opencode overrides it for this launch.`);
+    }
   }
 
   return await new Promise<number>(resolve => {

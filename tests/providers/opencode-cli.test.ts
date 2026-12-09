@@ -899,12 +899,32 @@ describe("ocx opencode with an opencode background service (#9045)", () => {
     expect(classify("run", "--server=http://127.0.0.1:4096")).toBe("server");
     expect(classify("run", "--", "--standalone")).toBe("eligible");
     expect(classify("-m", "pair")).toBe("eligible");
+    expect(classify("--file", "models")).toBe("other");
     expect(classifyOpencodeLaunch(["definitely-missing-dir-9045"])).toBe("other");
     expect(withStandalone(["run", "x"])).toEqual(["run", "x", "--standalone"]);
     expect(withStandalone(["run", "--", "--literal"])).toEqual(["run", "--standalone", "--", "--literal"]);
   });
 
-  async function launch(args: string[], service: OpencodeServiceState) {
+  test.skipIf(process.platform === "win32")("the real status probe reads stdout despite a stderr flood and stops on time", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "ocx-opencode-fake-"));
+    try {
+      const script = join(bin, "opencode");
+      const env = { PATH: `${bin}:/usr/bin:/bin` } as NodeJS.ProcessEnv;
+      writeFileSync(script, "#!/bin/sh\nhead -c 20480 /dev/zero | tr '\\0' x >&2\necho http://127.0.0.1:51177\n", { mode: 0o755 });
+      expect(await probeOpencodeService(env)).toEqual({ kind: "running", url: "http://127.0.0.1:51177" });
+      writeFileSync(script, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+      const started = Date.now();
+      expect(await probeOpencodeService(env, undefined, 200)).toEqual({ kind: "unknown" });
+      expect(Date.now() - started).toBeLessThan(5_000);
+      writeFileSync(script, "#!/bin/sh\necho http://127.0.0.1:51177\nexit 3\n", { mode: 0o755 });
+      expect(await probeOpencodeService(env)).toEqual({ kind: "unknown" });
+      expect(await probeOpencodeService({ PATH: join(bin, "missing") } as NodeJS.ProcessEnv)).toEqual({ kind: "unknown" });
+    } finally {
+      removeTreeWithRetry(bin);
+    }
+  });
+
+  async function launch(args: string[], service: OpencodeServiceState, options: { globalProvider?: boolean } = {}) {
     const home = mkdtempSync(join(tmpdir(), "ocx-opencode-service-"));
     const envKeys = ["OPENCODEX_HOME", "CODEX_HOME", "XDG_CONFIG_HOME", "OPENCODEX_ADMIN_AUTH_TOKEN", OPENCODE_CONFIG_CONTENT_ENV];
     const previous = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
@@ -931,6 +951,10 @@ describe("ocx opencode with an opencode background service (#9045)", () => {
       delete process.env[OPENCODE_CONFIG_CONTENT_ENV];
       mkdirSync(process.env.CODEX_HOME);
       writeFileSync(join(home, "config.json"), JSON.stringify(cfg()));
+      if (options.globalProvider) {
+        mkdirSync(join(home, "xdg", "opencode"), { recursive: true });
+        writeFileSync(join(home, "xdg", "opencode", "opencode.json"), JSON.stringify({ provider: { [OPENCODE_PROVIDER_ID]: { models: {} } } }));
+      }
       const code = await cmdOpencode(args, { serviceStatus: async env => { probedEnv = env; return service; } });
       return { code, spawnArgs, lines, probedEnv, launchedEnv };
     } finally {
@@ -960,11 +984,15 @@ describe("ocx opencode with an opencode background service (#9045)", () => {
 
   test("a running service never gets a success claim for a launch the blocks cannot reach", async () => {
     for (const args of [["pair"], ["--server", "http://127.0.0.1:4096"]]) {
-      const result = await launch(args, { kind: "running" });
+      const result = await launch(args, { kind: "running" }, { globalProvider: true });
       expect(result.spawnArgs).toEqual(args);
       expect(wired(result.lines)).toBe(false);
+      expect(result.lines.some(line => line.includes("overrides it for this launch"))).toBe(false);
       expect(result.lines.some(line => line.includes("will not load") && line.includes("ocx export --client opencode"))).toBe(true);
     }
+    // The same config still gets the override note when the runtime layer does apply.
+    const applied = await launch(["run", "x"], { kind: "stopped" }, { globalProvider: true });
+    expect(applied.lines.some(line => line.includes("overrides it for this launch"))).toBe(true);
   });
 
   test("explicit --standalone, a stopped service and an unknown status keep today's launch", async () => {
