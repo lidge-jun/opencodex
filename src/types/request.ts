@@ -132,6 +132,8 @@ export interface OcxParsedRequest {
   _clientThreadId?: string;
   /** Server-resolved caller for resource admission, including requests without conversation identity. */
   _admissionPrincipalId?: string;
+  /** Internal ACP continuation namespace bound to a verified principal and a thread-pinned socket. */
+  _acpResumeOwner?: Readonly<{ key: string; signal: AbortSignal }>;
   /**
    * This request's OWN Codex thread id (`thread-id`), as opposed to `_clientThreadId`, which
    * carries `x-codex-parent-thread-id` and is therefore shared by every parallel child of one

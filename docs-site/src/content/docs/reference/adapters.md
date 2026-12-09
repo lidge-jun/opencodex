@@ -1156,11 +1156,12 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
   backwards, and adds a `[truncated]` marker when older history is cut. When the CLI lacks separate system prompt
   support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
-- When the CLI advertises `sessionCapabilities.resume`, completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace in memory (up to 64 entries, 30 min TTL)
-  so a follow-up that continues the same conversation with the same model, selected Antigravity account, and system text
+- When the CLI advertises `sessionCapabilities.resume`, eligible completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace (up to 64 entries, 30 min TTL).
+  A follow-up on the same local WebSocket, under the same admission and conversation, with the same model, selected Antigravity account, and system text
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
   or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
-  the turn falls back to `session/new` with full replay.
+  the turn falls back to `session/new` with full replay. HTTP requests, reconnects, explicit branches, and frames whose
+  metadata names another thread or forks away from the socket's thread start fresh.
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
   `agy-acp:prompt-budget` diagnostic reports byte and block counts, image count, and whether the latest user block was
   preserved or clipped. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.

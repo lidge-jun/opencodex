@@ -76,6 +76,8 @@ mock.module("../../src/client/lifecycle-lock", () => ({ ...lifecycle,
 }));
 const token = `ocx_data_${"c".repeat(40)}`;
 const config = getDefaultConfig();
+// Stop/restore tests exercise the Link listener. They reserve no port for Claude interception.
+config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
 const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
 const fixtureHome = options.transport === "hub" ? undefined : unavailableFixtureHome();
 config.port = probe.port!;
