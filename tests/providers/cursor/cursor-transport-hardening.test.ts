@@ -216,6 +216,73 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     expect(caught!.message).toContain("too many requests");
   });
 
+  for (const terminal of ["clean", "error", "user abort"] as const) test(`accepted compressed END_STREAM precedes a later body-read error: ${terminal}`, async () => {
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const decode = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      entered.resolve();
+      await resume.promise;
+      return original(...args);
+    });
+    const text = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: {
+      case: "interactionUpdate", value: create(InteractionUpdateSchema, { message: {
+        case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "before terminal" }),
+      } }),
+    } }));
+    const envelope = terminal === "error" ? { error: { code: "resource_exhausted", message: "terminal quota" } } : {};
+    const frames = Buffer.concat([
+      encodeConnectFrame(text),
+      encodeConnectFrame(zlib.gzipSync(Buffer.from(JSON.stringify(envelope))), { compressed: true, endStream: true }),
+    ]);
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let delivered = false;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }), {
+          headers: { "content-type": "application/connect+proto", "connect-content-encoding": "gzip" },
+        });
+      }
+      if (!delivered) { delivered = true; body.enqueue(frames); }
+      return new Response(new Uint8Array());
+    }) as typeof fetch;
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: fetchImpl, translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000,
+    });
+    const abort = new AbortController();
+    const events: CursorServerMessage[] = [];
+    let settled = false;
+    const run = (async () => {
+      try {
+        for await (const event of transport.run({ modelId: "fixture", conversationId: "cursor_terminal_order",
+          system: [], messages: [{ role: "user", content: "hi" }] }, abort.signal)) events.push(event);
+      } catch (error) { return error; }
+      finally { settled = true; }
+    })();
+    try {
+      await Promise.race([entered.promise, run.then(error => { throw error ?? new Error("turn ended before terminal decode"); })]);
+      body.error(new Error("later body-read failure"));
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+      if (terminal === "user abort") abort.abort();
+      else resume.resolve();
+      const error = await run;
+      expect(events).toContainEqual({ type: "text", text: "before terminal" });
+      if (terminal === "clean") {
+        expect(error).toBeUndefined();
+        expect(events.filter(event => event.type === "done")).toHaveLength(1);
+      } else {
+        expect(String(error)).toMatch(terminal === "error" ? /resource_exhausted.*terminal quota/ : /abort/i);
+        expect(events.some(event => event.type === "done")).toBe(false);
+      }
+    } finally {
+      resume.resolve(); abort.abort();
+      await transport.close?.(); await run;
+      decode.mockRestore();
+    }
+  });
+
   test("removes AbortSignal listener on normal turn completion (no closure leak)", async () => {
     const controller = new AbortController();
     const signal = controller.signal;

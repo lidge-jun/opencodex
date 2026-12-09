@@ -1495,7 +1495,11 @@ class LiveCursorTransport implements CursorTransport {
         framesReceived: this.framesReceived,
         elapsedMs: Date.now() - this.turnStartedAt,
       });
-      failAndClear(realErr);
+      // A body-read/stream error follows bytes already received, including a compressed
+      // END_STREAM whose verdict is still decoding. Release native work before draining;
+      // caller aborts and fatal session errors retain their immediate settlement paths.
+      void this.startShellCleanup();
+      afterReceivedFrames(() => failAndClear(realErr));
     };
     const onStreamEnd = () => {
       // Native frameWork can be awaiting a shell; cancel before waiting for it to drain.
@@ -1586,7 +1590,8 @@ class LiveCursorTransport implements CursorTransport {
           },
           onData,
           onEnd: onStreamEnd,
-          onError: onStreamError,
+          onError: failAndClear,
+          onReceiveError: onStreamError,
         },
         ...(providerFetch ? { fetch: providerFetch } : {}),
       });

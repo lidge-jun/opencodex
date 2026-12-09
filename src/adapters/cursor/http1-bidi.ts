@@ -22,6 +22,8 @@ export interface CursorHttp1BidiCallbacks {
   onData(chunk: Uint8Array): void;
   onEnd(): void;
   onError(error: Error): void;
+  /** Receive errors follow previously delivered bytes; outbound failures remain immediate. */
+  onReceiveError?(error: Error): void;
 }
 
 export interface CursorHttp1BidiOptions {
@@ -178,7 +180,7 @@ export class CursorHttp1BidiConnection {
   start(): void {
     void this.runSse().catch(error => {
       this.rejectRunSseReady(error);
-      this.fail(asError(error));
+      this.fail(asError(error), true);
     });
   }
 
@@ -402,14 +404,15 @@ export class CursorHttp1BidiConnection {
     return new Promise(resolve => this.resumeWaiters.push(resolve));
   }
 
-  private fail(error: Error): void {
+  private fail(error: Error, fromReceive = false): void {
     if (this.terminal) return;
     this.terminal = true;
     this.destroyed = true;
     this.resume();
     this.rejectRunSseReady(error);
     if (!this.abortController.signal.aborted) this.abortController.abort(error);
-    this.options.callbacks.onError(error);
+    if (fromReceive && this.options.callbacks.onReceiveError) this.options.callbacks.onReceiveError(error);
+    else this.options.callbacks.onError(error);
   }
 
   private finish(): void {

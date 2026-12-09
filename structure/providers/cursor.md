@@ -19,7 +19,10 @@ a decoder reservation to shrink. It reserves its encoded bytes before the decode
 handler runs. This wait and the subsequent HTTP request share the existing 30-second append deadline.
 If bytes already delivered in one read leave insufficient space for the active frame, the turn
 returns a buffer-limit error and releases its reservations.
-The client-tool grace timer waits for complete frames already received when it fires. Settlement cancels queued decoding.
+The client-tool grace timer and remote stream errors wait for complete frames already received,
+so an accepted Connect terminal keeps its verdict during asynchronous decoding. Caller cancellation
+and fatal session errors settle immediately, as do HTTP/1 outbound append failures and deadlines.
+Settlement cancels queued decoding.
 
 ## Cursor Native Exec
 
