@@ -597,6 +597,7 @@
     "codex-catalog-self-heal.test.ts": "codex-integration",
     "codex-catalog-heal-integration.test.ts": "codex-integration",
     "codex-home-owner.test.ts": "codex-integration",
+    "codex-home-owner-zeroed.test.ts": "codex-integration",
     "codex-home-owner-lifecycle.test.ts": "codex-integration",
     "codex-catalog-write-serialization.test.ts": "codex-integration",
     "codex-catalog-writer.test.ts": "codex-integration",
