@@ -42,7 +42,7 @@ import { outboundCredentials } from "../../lib/outbound-credential-registry";
 import { replayRefusalResponse } from "../../lib/upstream-retry";
 import { compressUpstreamRequestBody, isCanonicalCodexResponsesUrl } from "./request-compression";
 import { redeemOutboundTurnState, TURN_STATE_BINDING_INIT, turnStateBinding } from "../turn-state-handles";
-import { EXECUTOR_PHYSICAL_SEND_RECEIPT, inheritAdapterSupportExecutor, markPhysicalSendReceiptExecutor, registerAdapterSupportExecutor } from "../../lib/executor-physical-send-receipt";
+import { EXECUTOR_PHYSICAL_SEND_RECEIPT, inheritAdapterSupportExecutor, isPhysicalSendReceiptExecutor, markPhysicalSendReceiptExecutor, registerAdapterSupportExecutor } from "../../lib/executor-physical-send-receipt";
 import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
 import { currentTurnReplayState } from "../../lib/turn-replay-gate";
 import { observeTurnReplayReceipt } from "../../lib/turn-replay-receipt";
@@ -740,6 +740,11 @@ export async function fetchWithHeaderTimeout(
     if (preferIdentityEncoding && !headers.has("accept-encoding")) {
       headers.set("accept-encoding", "identity");
     }
+    // A receipt executor reports the moment the request leaves (an HTTP send or a WebSocket
+    // frame). Until then our own deadline means nothing was sent, so it stays an ordinary timeout,
+    // as in fetchWithAttemptDeadline. Any other executor may already have sent when it fires.
+    const priorReceipt = (init as Record<symbol, (() => void) | undefined>)[EXECUTOR_PHYSICAL_SEND_RECEIPT];
+    let dispatched = !isPhysicalSendReceiptExecutor(pacing.fetchWithPacingSlot ? executor : fetchExecutor);
     const dispatchInit = {
       ...init,
       headers,
@@ -749,6 +754,7 @@ export async function fetchWithHeaderTimeout(
       signal: AbortSignal.any([abortSignal, timeout.signal]),
       [HEADER_DEADLINE]: deadline,
       timeout: 0,
+      ...(dispatched ? {} : { [EXECUTOR_PHYSICAL_SEND_RECEIPT]: () => { priorReceipt?.(); dispatched = true; } }),
     };
     try {
       return pacing.fetchWithPacingSlot
@@ -758,7 +764,7 @@ export async function fetchWithHeaderTimeout(
       // Inspect the caller before outer cleanup can abort its controller. A dispatched POST
       // may already run upstream; our own header deadline must not authorize another send.
       if (abortSignal.aborted) throw abortSignal.reason;
-      if (init.method?.toUpperCase() === "POST" && ownDeadlineError && timeout.signal.aborted
+      if (init.method?.toUpperCase() === "POST" && dispatched && ownDeadlineError && timeout.signal.aborted
         && dispatchInit.signal.reason === ownDeadlineError
         && (error === ownDeadlineError || (error instanceof Error && error.cause === ownDeadlineError))) {
         return replayRefusalResponse();
