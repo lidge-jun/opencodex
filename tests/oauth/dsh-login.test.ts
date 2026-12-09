@@ -389,16 +389,23 @@ describe("DSH profile endpoint answers without a profile", () => {
   test.each([202, 204, 200])("an empty HTTP %d profile response is reported as unavailable, not invalid", async status => {
     globalThis.fetch = async () => emptyEdgeResponse(status);
     expect(await validateDshAccountToken("synthetic-dsh-token"))
-      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status });
+      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status, emptyBody: true });
   });
 
-  test("a non-200 success status is unavailable even when it carries a profile body", async () => {
+  test("a non-200 success status is unavailable and its profile body is never trusted", async () => {
     globalThis.fetch = async () => Response.json(
       { code: 0, data: { biz_code: 0, biz_data: { id: "user-202" } } },
       { status: 202 },
     );
     expect(await validateDshAccountToken("synthetic-dsh-token"))
-      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202 });
+      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202, emptyBody: false });
+  });
+
+  test("an empty rejection keeps its own classification", async () => {
+    globalThis.fetch = async () => emptyEdgeResponse(401);
+    expect(await validateDshAccountToken("synthetic-dsh-token")).toEqual({ valid: false, error: "ACCOUNT_TOKEN_INVALID" });
+    globalThis.fetch = async () => emptyEdgeResponse(500);
+    expect(await validateDshAccountToken("synthetic-dsh-token")).toEqual({ valid: false, error: "Platform returned HTTP 500" });
   });
 
   test("loginDshAccount reports an unverified account without calling the grant invalid", async () => {
@@ -420,20 +427,33 @@ describe("DSH profile endpoint answers without a profile", () => {
     expect(error).toBeInstanceOf(DshProfileUnavailableError);
     const unavailable = error as DshProfileUnavailableError;
     expect(unavailable.status).toBe(202);
-    expect(unavailable.message).toContain("HTTP 202");
+    expect(unavailable.emptyBody).toBe(true);
+    expect(unavailable.message).toContain("HTTP 202 with an empty body");
     expect(unavailable.message).toContain("was not rejected");
     expect(unavailable.message).not.toMatch(/invalid|expired|re-login/i);
     expect(unavailable.message).not.toContain("synthetic_grant_token_202");
+    expect(unavailable.message).not.toMatch(/cloudfront|text\/html/i);
   });
 
-  test("every login surface keeps the fixed unavailable wording and status", async () => {
+  test("every login surface rebuilds the fixed wording from the status alone", async () => {
     const { publicOAuthAuthenticationErrorMessage } = await import("../../src/oauth/index");
     const { oauthLoginFailureDiagnostic } = await import("../../src/oauth/login-cli-errors");
     const { classifyLoginCodeError } = await import("../../src/oauth/login-flow-state");
-    const error = new DshProfileUnavailableError(202);
-    expect(publicOAuthAuthenticationErrorMessage(error)).toBe(error.message);
+    const error = new DshProfileUnavailableError(202, true);
+    const original = error.message;
+    error.message = "Server: CloudFront text/html synthetic-dsh-token Error from cloudfront";
+    expect(publicOAuthAuthenticationErrorMessage(error)).toBe(original);
     expect(oauthLoginFailureDiagnostic(error)).toBe("HTTP 202");
     expect(classifyLoginCodeError(error)).toBe("provider_unreachable");
+
+    const withBody = new DshProfileUnavailableError(202, false);
+    expect(publicOAuthAuthenticationErrorMessage(withBody)).toContain("(HTTP 202)");
+    expect(publicOAuthAuthenticationErrorMessage(withBody)).not.toContain("empty body");
+
+    // A status outside the HTTP range never reaches the text or the diagnostic.
+    const bogus = new DshProfileUnavailableError(Number.NaN, true);
+    expect(publicOAuthAuthenticationErrorMessage(bogus)).toBe("OAuth authentication failed. Check the OpenCodex account status and retry.");
+    expect(oauthLoginFailureDiagnostic(bogus)).toBe("oauth_authentication_failed");
   });
 });
 

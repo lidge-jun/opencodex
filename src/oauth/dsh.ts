@@ -44,6 +44,39 @@ export interface DshValidatedAccountIdentity {
   email?: string;
   name?: string;
   error?: string;
+  /** HTTP status of a success answer that carried no profile (PROFILE_ENDPOINT_UNAVAILABLE only). */
+  status?: number;
+  /** Whether that answer's body was read to completion and held zero bytes. */
+  emptyBody?: boolean;
+}
+
+const GENERIC_OAUTH_FAILURE = "OAuth authentication failed. Check the OpenCodex account status and retry.";
+
+/**
+ * Fixed, account-free text for a profile request the platform answered without a profile (#9372).
+ * Only an integer HTTP status is interpolated; headers and body never reach the sentence.
+ */
+export function dshProfileUnavailableMessage(status: unknown, emptyBody: unknown): string {
+  if (typeof status !== "number" || !Number.isInteger(status) || status < 100 || status > 599) return GENERIC_OAUTH_FAILURE;
+  const answer = emptyBody === true ? `HTTP ${status} with an empty body` : `HTTP ${status}`;
+  return `DeepSeek's account platform returned no profile for the DeepSeek Harness sign-in (${answer}), `
+    + "so OpenCodex could not verify the account. The grant was not rejected; retry later.";
+}
+
+/**
+ * The profile endpoint answered with a success status but no profile, as an edge/CDN error page does.
+ * The grant was not rejected, so this must not read as an invalid or expired sign-in.
+ */
+export class DshProfileUnavailableError extends Error {
+  constructor(readonly status: number, readonly emptyBody: boolean) {
+    super(dshProfileUnavailableMessage(status, emptyBody));
+    this.name = "DshProfileUnavailableError";
+  }
+}
+
+/** Rebuilt from the status alone, so even a mutated Error.message cannot leak. */
+export function publicDshLoginErrorMessage(error: unknown): string | undefined {
+  return error instanceof DshProfileUnavailableError ? dshProfileUnavailableMessage(error.status, error.emptyBody) : undefined;
 }
 
 export function resolveDshCredentialsPath(): string {
@@ -138,6 +171,18 @@ export async function validateDshAccountToken(
       inactivityTimeoutMs: DSH_PROFILE_FETCH_TIMEOUT_MS,
       fatalUtf8: true,
     });
+    const completed = !bounded.oversized && !bounded.truncated && !bounded.timedOut && bounded.displaySafe;
+    // A success status other than 200, or a 200 with nothing in it, is an answer without a profile
+    // (an edge error page such as an empty CloudFront 202), not a rejected grant. Its body is never
+    // parsed as an identity.
+    if (response.status !== 200 || (completed && bounded.text.length === 0)) {
+      return {
+        valid: false,
+        error: "PROFILE_ENDPOINT_UNAVAILABLE",
+        status: response.status,
+        emptyBody: completed && bounded.text.length === 0,
+      };
+    }
     if (bounded.oversized || bounded.truncated || !bounded.displaySafe) {
       return { valid: false, error: "PROFILE_VALIDATION_FAILED" };
     }
@@ -204,6 +249,9 @@ export async function loginDshAccount(
   }
 
   const validation = await validateDshAccountToken(detection.token, ctrl.signal);
+  if (validation.error === "PROFILE_ENDPOINT_UNAVAILABLE" && validation.status !== undefined) {
+    throw new DshProfileUnavailableError(validation.status, validation.emptyBody === true);
+  }
   if (!validation.valid || !validation.accountId) {
     throw new Error(
       `DeepSeek Harness account token in ~/.dsh/.credentials.yaml is invalid or expired (${validation.error ?? "unknown"}). ` +
