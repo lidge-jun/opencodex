@@ -383,7 +383,9 @@ machine. Run it (the Windows commands are written for PowerShell), then choose *
   app's own runtime (see below), so later app updates update it too.
 - **Elsewhere, or for a native (WinSW) service, the proxy is older and runs from the `opencodex`
   package**: `opencodex update --yes --json --version <app version>`. If its JSON result does not show
-  `"healthy":true`, run `opencodex service restart`.
+  `"healthy":true`, run `opencodex service restart` (on macOS and Linux,
+  `OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart`, so the command reaches the package rather than
+  the app's `ocx`).
 
   Taking the proxy over from the app is not a lasting fix for either, because the service starts
   it again at the next sign-in.

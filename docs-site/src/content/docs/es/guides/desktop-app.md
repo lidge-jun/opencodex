@@ -197,7 +197,9 @@ que corrige este equipo. Ejecútalo (los comandos de Windows están escritos par
   aplicación también lo actualizan.
 - **En otros sistemas, o para un servicio nativo (WinSW), el proxy es más antiguo y se ejecuta desde el
   paquete `opencodex`**: `opencodex update --yes --json --version <app version>`. Si su resultado JSON
-  no muestra `"healthy":true`, ejecuta `opencodex service restart`.
+  no muestra `"healthy":true`, ejecuta `opencodex service restart` (en macOS y Linux,
+  `OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart`, para que el comando llegue al paquete y no al
+  `ocx` de la aplicación).
 
   Tomar el control del proxy desde la aplicación no lo resuelve de forma duradera en ninguno de los dos
   casos, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.

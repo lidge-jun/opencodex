@@ -42,7 +42,8 @@ Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` nee
 `ocx service restart`; a Windows Task Scheduler service on the separately installed package moves onto the
 bundled runtime with `ocx service install`; elsewhere, and for the native backend, a package service is
 updated to this app's exact
-version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` when its
+version with `opencodex update --yes --json --version <v>` (then `opencodex service restart`, prefixed with `OCX_NO_DESKTOP_HANDOFF=1` on macOS and Linux where the
+package launcher would otherwise hand the verb to the Desktop's `ocx`, when its
 result does not show `"healthy":true`), and the warning says a
 takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
 `incomparable` relations, get no remedy. `ocx status` probes the same supervision evidence.
