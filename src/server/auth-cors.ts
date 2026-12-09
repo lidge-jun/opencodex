@@ -1345,6 +1345,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   openaiChatEofTolerance: "editor",
   foldDeveloperRoleToSystem: "editor",
   singleLeadingSystemMessage: "editor",
+  omitImageDetail: "editor",
   promptCacheKey: "editor",
   cacheAffinity: "editor",
   chatServiceTier: "editor",

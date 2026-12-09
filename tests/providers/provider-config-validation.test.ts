@@ -74,22 +74,24 @@ describe("provider config validation leaf", () => {
     )).toEqual({ claude: { inputModalities: ["text"] } });
   });
 
-  test("Mistral image caps are bounded integers that PATCH can clear", () => {
+  test("image caps are bounded integers that PATCH can clear", () => {
     const base = { adapter: "openai-chat", baseUrl: "https://api.mistral.ai/v1", authMode: "key" };
-    for (const value of [{ "deepseek-v4-1-flash-1017": { mistralMaxImages: 20 } }, { "mistral-medium-latest": { mistralMaxImages: 1 } }]) {
-      const candidate = { ...base, modelCapabilities: value };
-      expect(providerConfigSchema.safeParse(candidate).success).toBe(true);
-      expect(providerManagementConfigError("mistral", candidate)).toBeNull();
+    for (const axis of ["mistralMaxImages", "maxImagesPerRequest"] as const) {
+      for (const value of [{ "deepseek-v4-1-flash-1017": { [axis]: 20 } }, { "mistral-medium-latest": { [axis]: 1 } }]) {
+        const candidate = { ...base, modelCapabilities: value };
+        expect(providerConfigSchema.safeParse(candidate).success).toBe(true);
+        expect(providerManagementConfigError("mistral", candidate)).toBeNull();
+      }
+      for (const declaration of [0, 1001, 8.5, "20", null]) {
+        const candidate = { ...base, modelCapabilities: { "m": { [axis]: declaration } } };
+        expect(providerConfigSchema.safeParse(candidate).success).toBe(false);
+        expect(providerManagementConfigError("mistral", candidate)).toContain(`modelCapabilities ${axis}`);
+      }
+      expect(mergeModelCapabilities({ m: { [axis]: 20, contextTier: "default" } }, { m: { [axis]: null } }))
+        .toEqual({ m: { contextTier: "default" } });
+      expect(sanitizeModelCapabilitiesForLoad({ m: { [axis]: 20 }, broken: { [axis]: -1, contextTier: "default" } }))
+        .toEqual({ m: { [axis]: 20 }, broken: { contextTier: "default" } });
     }
-    for (const mistralMaxImages of [0, 1001, 8.5, "20", null]) {
-      const candidate = { ...base, modelCapabilities: { "m": { mistralMaxImages } } };
-      expect(providerConfigSchema.safeParse(candidate).success).toBe(false);
-      expect(providerManagementConfigError("mistral", candidate)).toContain("modelCapabilities");
-    }
-    expect(mergeModelCapabilities({ m: { mistralMaxImages: 20, contextTier: "default" } }, { m: { mistralMaxImages: null } }))
-      .toEqual({ m: { contextTier: "default" } });
-    expect(sanitizeModelCapabilitiesForLoad({ m: { mistralMaxImages: 20 }, broken: { mistralMaxImages: -1, contextTier: "default" } }))
-      .toEqual({ m: { mistralMaxImages: 20 }, broken: { contextTier: "default" } });
   });
 
   test("accepts only credential-free HTTP(S) base URLs", () => {

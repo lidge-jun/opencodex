@@ -328,6 +328,8 @@ export interface ModelCapabilities extends ReasoningCapabilities {
   deepseekImageFiles?: boolean;
   /** Images a first-party Mistral Chat request may carry for this model; older ones are pruned. */
   mistralMaxImages?: number;
+  /** Images one Chat request may carry for this model at any destination; outranks `mistralMaxImages`. */
+  maxImagesPerRequest?: number;
   /** Exact-model Responses custom-tool support; absent inherits the provider contract. */
   responsesCustomTools?: boolean;
 }
@@ -1153,6 +1155,8 @@ export interface OcxProviderConfig {
   foldDeveloperRoleToSystem?: boolean;
   /** Merge text-only Chat instruction messages into one leading system message. LM Studio seeds true. */
   singleLeadingSystemMessage?: boolean;
+  /** Drop `image_url.detail` from outbound Chat images for a destination whose schema refuses the field. */
+  omitImageDetail?: boolean;
   /**
    * Opt-in: forward `prompt_cache_key` to the upstream `/chat/completions` body.
    * OpenAI-specific extension; strict backends (Groq, Cerebras, etc.) reject unknown
