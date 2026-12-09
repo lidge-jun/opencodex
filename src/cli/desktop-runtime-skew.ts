@@ -67,7 +67,7 @@ function quoted(bundle: DesktopBundleCli): string {
 }
 
 /** The shell's Check for Updates item; not a command line, but the action that fixes it. */
-export const DESKTOP_UPDATE_ACTION = "Check for Updates";
+export const DESKTOP_UPDATE_ACTION = "Check for Updates…";
 
 function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: string; warning: string } | null {
   const bundle = context.bundle;
@@ -82,18 +82,23 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
     return {
       remedy: DESKTOP_UPDATE_ACTION,
       warning: `OpenCodex Desktop ${cli} is older than the running proxy ${proxy}, so it did not attach to it. `
-        + `Update OpenCodex Desktop to ${proxy} or later: choose ${DESKTOP_UPDATE_ACTION} in the OpenCodex menu${elevated}.`,
+        + `Update OpenCodex Desktop to ${proxy} or later: choose ${DESKTOP_UPDATE_ACTION} in the OpenCodex tray menu${elevated}.`,
     };
   }
   const head = `OpenCodex Desktop ${cli} is installed, but the running proxy still serves ${proxy}, so this app did not attach to it.`;
   const same = context.samePath ?? defaultSamePath(bundle.platform);
   const stop = `${ocx} stop`;
   const stopWarning = `${head} Stop it with: ${stop}, then choose Retry; OpenCodex Desktop then starts its own ${cli} runtime.`;
-  const supervised = context.supervision?.kind === "desktop" && same(context.supervision.app, bundle.desktop);
-  const desktopOwned = context.ownership.kind === "owned" && context.ownership.ownership.owner === "desktop";
-  if (supervised || desktopOwned) return { remedy: stop, warning: stopWarning };
+  // Every command below needs to know who supervises the runtime: an unknown answer is what the
+  // package updater refuses on, and another installation's Desktop is not this app's to stop.
+  const supervision = context.supervision;
+  if (!supervision || supervision.kind === "unknown" || supervision.kind === "unsupported") return null;
+  if (supervision.kind === "desktop") return same(supervision.app, bundle.desktop) ? { remedy: stop, warning: stopWarning } : null;
   if (context.service.kind === "unknown") return null;
   if (context.service.kind === "none") return { remedy: stop, warning: stopWarning };
+  // A service whose recorded owner is not the CLI: the service verbs refuse a foreign owner and the
+  // package updater refuses a Desktop-owned runtime, so no command here would fix it.
+  if (context.ownership.kind === "owned" && context.ownership.ownership.owner !== "cli") return null;
   const state = context.service.state;
   if (state.bunPath && same(state.bunPath, bundle.ocx)) {
     const restart = `${ocx} service restart`;
@@ -110,7 +115,8 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
     return {
       remedy: update,
       warning: `${head} The background service runs the separately installed opencodex package. `
-        + `Update it to ${cli} with: ${update} (if that reports up-to-date, run: opencodex service restart), then choose Retry. `
+        + `Update it to ${cli} with: ${update} (if its result shows "applied": false because the package already is ${cli}, `
+        + "run: opencodex service restart), then choose Retry. "
         + "Taking the proxy over from this app does not last: the service starts it again at the next sign-in.",
     };
   }
@@ -131,7 +137,8 @@ export interface LiveDesktopSkewDeps {
   bundle?: () => DesktopBundleCli | null;
   ownership?: () => ServiceOwnershipResolution;
   service?: () => ServiceStateResolution;
-  supervision?: SupervisionEvidence;
+  /** The live runtime's supervision evidence; absent reads as unknown, which names no command. */
+  supervision?: () => SupervisionEvidence;
 }
 
 function unknownOnThrow<T>(read: () => T, unknown: (reason: string) => T): T {
@@ -152,7 +159,9 @@ export function liveDesktopSkew(skew: VersionSkew, liveSource: string | undefine
     liveSource,
     ownership: unknownOnThrow(deps.ownership ?? resolveServiceOwnership, reason => ({ kind: "unknown", reason })),
     service: unknownOnThrow(deps.service ?? (() => resolveServiceState()), reason => ({ kind: "unknown", reason })),
-    supervision: deps.supervision,
+    supervision: deps.supervision
+      ? unknownOnThrow(deps.supervision, reason => ({ kind: "unknown", reason, desktopSeen: false }))
+      : undefined,
   });
 }
 

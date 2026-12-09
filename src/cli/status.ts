@@ -952,7 +952,10 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   // healthz body, so the version came back with the liveness result.
   // #8246/#8938: on a Desktop installation the warning names the command that brings the running
   // runtime to this app's version; the same text the Desktop shows when it refuses to attach.
-  const versionSkew = liveDesktopSkew(computeVersionSkew(packageVersion(), live?.version), live?.source);
+  // The same supervision evidence resolve uses, probed only when a Desktop bundle faces a skew.
+  const versionSkew = liveDesktopSkew(computeVersionSkew(packageVersion(), live?.version), live?.source, {
+    supervision: live?.pid != null ? () => inspectDesktopSupervision({ targetPid: live.pid! }) : undefined,
+  });
   // OCX-6: what this machine applied and, on a Child, when its runtime started. Additive and
   // always present (null when unknown), so `schemaVersion` stays 1.
   const appliedCodexSettings = await collectAppliedCodexSettingsStatus(config, live);

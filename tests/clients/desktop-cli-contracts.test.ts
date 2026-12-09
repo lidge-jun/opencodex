@@ -90,6 +90,10 @@ describe("desktop CLI contracts", () => {
     // The CLI names the fix and the shell acts on its presence: without a remedy nothing is refused,
     // so a refusal always tells the person what to run.
     expect(resolveTs).toContain("withDesktopSkewRemedy(computeVersionSkew(cliVersion, live.version)");
+    // ocx status names the same command because it reads the same supervision evidence.
+    const statusTs = readFileSync(repoPath("src", "cli", "status.ts"), "utf8");
+    expect(statusTs).toContain("liveDesktopSkew(computeVersionSkew(packageVersion(), live?.version), live?.source, {");
+    expect(statusTs).toContain("inspectDesktopSupervision({ targetPid: live.pid! })");
     expect(resolveRs).toContain("pub remedy: Option<String>");
     expect(resolveRs).toContain("skew.remedy.as_ref()?;");
     const startup = code(STARTUP);

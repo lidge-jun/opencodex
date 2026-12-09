@@ -29,15 +29,20 @@ It also answers how the live runtime's version compares to the bundled CLI's
 (`versionSkew.relation`; future relation strings read as unknown without discarding the live answer), and the shell acts on the direction instead of reparsing the warning.
 When this CLI is a Desktop bundle and the proxy this home's runtime record attests runs an ordered
 other version, `src/cli/desktop-runtime-skew.ts` rewrites the warning to name the command that fixes
-this machine and repeats it in the additive `versionSkew.remedy` (#8938). First match wins: unknown
-ownership names nothing; a newer runtime asks for Check for Updates (plus the elevated
-`update --desktop` on Windows); a runtime this installation supervises, or a desktop-owned one, is
-stopped with the bundled `ocx stop`; an unreadable install state names nothing; no registered service
-means `ocx stop`; a service whose recorded runtime is the bundled `ocx` needs `ocx service restart`;
-a service on the separately installed package is updated to this app's exact version with
-`opencodex update --yes --json --version <v>` (then `opencodex service restart` if that plan is
-already up to date), and the warning says a takeover would not last past the next sign-in. Any other
-runtime, and `match`, `unknown` and `incomparable` relations, get no remedy. `Resolved::version_refusal`
+this machine and repeats it in the additive `versionSkew.remedy` (#8938). Unknown ownership names
+nothing. A newer runtime asks for the tray's Check for Updates… (plus the elevated `update --desktop`
+on Windows). For an older runtime, first match wins: supervision that is missing, unknown or
+unsupported, or another installation's Desktop, names nothing; a runtime this installation's app
+supervises is stopped with the bundled `ocx stop`; an unreadable install state names nothing; no
+registered service means `ocx stop`; a registered service whose recorded owner is not the CLI names
+nothing, because the service verbs refuse a foreign owner and the package updater refuses a
+Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` needs
+`ocx service restart`; a service on the separately installed package is updated to this app's exact
+version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` when its
+result shows `"applied": false` because the package already is that version), and the warning says a
+takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
+`incomparable` relations, get no remedy. `ocx status` probes the same supervision evidence.
+`Resolved::version_refusal`
 turns every guest outcome (held consent, an unreadable owner, a blocked takeover, a newer runtime a
 takeover would downgrade, a recovery, a declined prompt) into a refused attach when a remedy is present:
 the run fails at Attaching with both versions and the verbatim warning and notes the holder, so a launch
