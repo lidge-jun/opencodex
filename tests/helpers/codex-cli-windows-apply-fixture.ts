@@ -2,7 +2,7 @@ import { createCodexCliTestRoot } from "./codex-cli-fixture-root";
 import { SPAWN_BUDGET_MS } from "./test-budget";
 import { trustWindowsTempFixtureAncestry } from "./windows-temp-ancestry";
 import { afterEach, expect, test } from "bun:test";
-import { cpSync, realpathSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { realpathSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { createCodexCliUpdatePlan } from "../../src/codex/cli-update-plan";
 import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
@@ -49,6 +49,22 @@ export function fixtureCleanupProven(messages: readonly unknown[], requestId: st
 export const mainRoot = "node_modules/@openai/codex", backingRoot = "node_modules/@openai/codex-win32-x64";
 export const nativePath = "vendor/x86_64-pc-windows-msvc/bin/codex.exe";
 export const write = (path: string, bytes: string | Buffer) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes); };
+/**
+ * Copy a directory tree file by file. Bun's recursive cpSync opens the source directory with access
+ * a standard Windows user lacks under Program Files (EPERM on an MSI-installed Node's npm), while
+ * reading entries and copying single files need only read access. Links are refused rather than
+ * followed, so the copy cannot silently take in files from outside the tree.
+ */
+export function copyTreeByFiles(source: string, destination: string): void {
+  mkdirSync(destination, { recursive: true });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name), to = join(destination, entry.name);
+    if (lstatSync(from).isSymbolicLink()) throw new Error(`refusing to copy a link in the fixture tree: ${from}`);
+    if (entry.isDirectory()) copyTreeByFiles(from, to);
+    else if (entry.isFile()) copyFileSync(from, to);
+    else throw new Error(`unexpected entry in the fixture tree: ${from}`);
+  }
+}
 export function artifacts(version: string, executable?: Buffer) {
   const pe = Buffer.alloc(512); pe.write("MZ"); pe.writeUInt32LE(64, 60); pe.write("PE\0\0", 64);
   pe.writeUInt16LE(0x8664, 68); pe.writeUInt16LE(1, 70); pe.writeUInt16LE(240, 84); pe.writeUInt16LE(2, 86); pe.writeUInt16LE(0x20b, 88);
@@ -97,7 +113,7 @@ export function createWindowsApplyFixtures() {
     const sourceNode = realpathSync(Bun.which("node.exe")!);
     const nodeDir = join(root, "nodejs"); mkdirSync(nodeDir);
     copyFileSync(sourceNode, join(nodeDir, "node.exe"));
-    cpSync(join(dirname(sourceNode), "node_modules", "npm"), join(nodeDir, "node_modules", "npm"), { recursive: true });
+    copyTreeByFiles(join(dirname(sourceNode), "node_modules", "npm"), join(nodeDir, "node_modules", "npm"));
     const inspectionDeps = { env: { CODEX_CLI_PATH: join(prefix, "codex.cmd"), PATH: nodeDir, PATHEXT: ".EXE;.CMD" },
       configDir: join(root, "absent-home"), arch: "x64" as const, selectionAttested: true };
     const deps = { platform: "win32" as const, inspectionDeps,
