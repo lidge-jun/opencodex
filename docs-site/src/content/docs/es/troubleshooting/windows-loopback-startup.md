@@ -26,6 +26,18 @@ no se puede demostrar que no hay ninguno, el rechazo `liveness_unknown` indica
 los puntos de conexión que no se pudieron verificar y sugiere iniciar el proxy
 manualmente con `ocx start`.
 
+WSL 2 con red en modo reflejado (`networkingMode=mirrored`) puede agotar el
+tiempo de espera del mismo modo en un puerto `127.0.0.1` libre. En ese modo
+Linux y Windows comparten los mismos puertos, así que OpenCodex hace la misma
+comprobación de socket dentro de WSL. Lee el modo con
+`wslinfo --networking-mode`. En el modo NAT predeterminado, Linux y Windows
+tienen puertos separados y desde WSL no se puede descartar un proxy de Windows,
+así que un tiempo de espera agotado sigue impidiendo el inicio. Un puerto
+incluido en `[experimental] ignoredPorts` de `.wslconfig` se puede abrir en WSL
+aunque Windows lo use, así que la comprobación se omite y el inicio se sigue
+rechazando si el puerto de OpenCodex aparece ahí, si su propio `.wslconfig` no
+se puede leer o decodificar desde WSL, o si la comprobación no termina a tiempo.
+
 Un cliente conectado puede iniciarse con otro `--port` explícito si su propio
 `OPENCODEX_HOME` no tiene registros de PID ni de ejecución y OpenCodex verifica
 que el proceso que escucha en el puerto configurado pertenece a otro directorio.

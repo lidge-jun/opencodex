@@ -12,9 +12,9 @@
  * shell keeps attaching: a remedy is the shell's signal to refuse, so no row may produce one
  * without a command that works.
  */
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import { isStandaloneBinary } from "../lib/standalone";
+import { detectDesktopInstall, type DetectProbe } from "../desktop-update/install";
 import type { SupervisionEvidence } from "../service/desktop-supervision.mjs";
 import { resolveServiceOwnership, resolveServiceState, type ServiceOwnershipResolution, type ServiceStateResolution } from "../service/state";
 import type { VersionSkew } from "./version-skew";
@@ -26,27 +26,18 @@ export interface DesktopBundleCli {
   platform: NodeJS.Platform;
 }
 
-export interface DesktopBundleProbe {
-  platform?: NodeJS.Platform;
-  execPath?: string;
-  standalone?: boolean;
-  exists?: (path: string) => boolean;
-}
-
-/** The compiled ocx running beside opencodex-desktop(.exe), or null for every other CLI. */
-export function desktopBundleCli(probe: DesktopBundleProbe = {}): DesktopBundleCli | null {
-  const platform = probe.platform ?? process.platform;
-  if (platform !== "win32" && platform !== "darwin" && platform !== "linux") return null;
-  if (!(probe.standalone ?? isStandaloneBinary())) return null;
-  const execPath = probe.execPath ?? process.execPath;
-  const path = platform === "win32" ? win32 : posix;
-  const name = platform === "win32" ? "ocx.exe" : "ocx";
-  if (platform === "win32" ? !/^[A-Za-z]:[\\/]/.test(execPath) : !execPath.startsWith("/")) return null;
-  if ((platform === "win32" ? path.basename(execPath).toLowerCase() : path.basename(execPath)) !== name) return null;
-  const ocx = platform === "win32" ? execPath.replaceAll("/", "\\") : execPath;
-  const desktop = path.join(path.dirname(ocx), platform === "win32" ? "opencodex-desktop.exe" : "opencodex-desktop");
-  if (!(probe.exists ?? existsSync)(desktop)) return null;
-  return { ocx, desktop, platform };
+/**
+ * This CLI as a Desktop installation's bundled ocx (the MSI sidecar, the macOS app bundle or the
+ * Debian package, as the headless updater recognizes them), or null for every other CLI. An
+ * AppImage has no stable ocx path to name, so it gets no remedy.
+ */
+export function desktopBundleCli(probe: DetectProbe = {}): DesktopBundleCli | null {
+  const install = detectDesktopInstall(probe);
+  if (!install) return null;
+  if (install.kind === "msi") return { ocx: install.ocxExe, desktop: install.desktopExe, platform: "win32" };
+  if (install.kind === "app-bundle") return { ocx: install.ocx, desktop: install.desktopExe, platform: "darwin" };
+  if (install.kind === "deb") return { ocx: install.ocx, desktop: install.desktopExe, platform: "linux" };
+  return null;
 }
 
 export interface DesktopSkewContext {

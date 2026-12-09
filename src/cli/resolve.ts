@@ -439,7 +439,12 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     }
   }
   let desktop: { bundle: DesktopBundleCli; service: ServiceStateResolution } | undefined;
-  const bundle = live ? (io.desktopBundle ?? desktopBundleCli)() : null;
+  // Recognizing the installation can spawn the platform's package tools, so it runs only for an
+  // ordered difference, the only case a remedy is named for.
+  const ordered = live
+    ? ["cli-newer", "proxy-newer"].includes(computeVersionSkew(cliVersion(), live.version).relation)
+    : false;
+  const bundle = ordered ? (io.desktopBundle ?? desktopBundleCli)() : null;
   if (bundle) {
     let service: ServiceStateResolution;
     try {

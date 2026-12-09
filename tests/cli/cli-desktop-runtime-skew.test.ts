@@ -130,15 +130,31 @@ describe("Desktop runtime skew remedy (#8938)", () => {
 
 describe("desktopBundleCli", () => {
   const exists = (paths: string[]) => (path: string) => paths.includes(path);
-  test("only a compiled ocx beside the Desktop executable is a Desktop bundle", () => {
+  test("only an installation the headless updater recognizes is a Desktop bundle", () => {
     expect(desktopBundleCli({ platform: "win32", standalone: true, execPath: WIN.ocx, exists: exists([WIN.desktop]) }))
       .toEqual(WIN);
     expect(desktopBundleCli({ platform: "win32", standalone: false, execPath: WIN.ocx, exists: exists([WIN.desktop]) })).toBeNull();
     expect(desktopBundleCli({ platform: "win32", standalone: true, execPath: WIN.ocx, exists: exists([]) })).toBeNull();
     const app = "/Applications/OpenCodex.app/Contents/MacOS";
-    expect(desktopBundleCli({ platform: "darwin", standalone: true, execPath: app + "/ocx", exists: exists([app + "/opencodex-desktop"]) }))
-      .toEqual({ ocx: app + "/ocx", desktop: app + "/opencodex-desktop", platform: "darwin" });
-    expect(desktopBundleCli({ platform: "linux", standalone: true, execPath: "/usr/bin/bun", exists: exists(["/usr/bin/opencodex-desktop"]) })).toBeNull();
+    const mac = {
+      platform: "darwin" as const, standalone: true, execPath: app + "/ocx", realpath: (path: string) => path,
+      exists: exists([app + "/opencodex-desktop"]),
+      bundleInfo: () => ({ id: "com.opencodex.desktop", version: "2.100.5", executable: "opencodex-desktop" }),
+    };
+    // The bundle layout is resolved with the host's path module, so it is checked on POSIX hosts.
+    if (process.platform !== "win32") {
+      expect(desktopBundleCli(mac))
+        .toEqual({ ocx: app + "/ocx", desktop: app + "/opencodex-desktop", platform: "darwin" });
+    }
+    expect(desktopBundleCli({ ...mac, bundleInfo: () => ({ id: "com.example.other", version: "1", executable: "opencodex-desktop" }) })).toBeNull();
+    const deb = {
+      platform: "linux" as const, standalone: true, execPath: "/usr/bin/ocx", realpath: (path: string) => path, arch: "x64",
+      exists: exists(["/usr/bin/opencodex-desktop"]), debOwner: () => "open-codex", debVersion: () => "2.100.5", env: {},
+    };
+    expect(desktopBundleCli(deb)).toEqual({ ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" });
+    // An AppImage has no stable ocx path, and a plain Bun is not a bundle.
+    expect(desktopBundleCli({ ...deb, env: { APPIMAGE: "/home/u/OpenCodex.AppImage", APPDIR: "/tmp/.mount" }, execPath: "/tmp/.mount/usr/bin/ocx" })).toBeNull();
+    expect(desktopBundleCli({ ...deb, execPath: "/usr/bin/bun" })).toBeNull();
   });
 });
 
