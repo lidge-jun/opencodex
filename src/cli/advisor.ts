@@ -21,10 +21,11 @@ const USAGE = `Usage:
   ocx advisor on [--ack-context-sharing] [--json]
   ocx advisor off [--json]
   ocx advisor consent [--revoke] [--json]
-  ocx advisor set [--model <model>] [--effort <effort>] [--policy <manual|preflight|adaptive>] [--context-mode <context|full|question-only>] [--max-consultations <1-3>] [--timeout-ms <ms>] [--auto-mount-mcp <on|off>] [--mcp-clients <list|auto|none>] [--json]`;
+  ocx advisor set [--model <model>] [--fallback-model <model>] [--effort <effort>] [--policy <manual|preflight|adaptive>] [--context-mode <context|full|question-only>] [--max-consultations <1-3>] [--timeout-ms <ms>] [--auto-mount-mcp <on|off>] [--mcp-clients <list|auto|none>] [--json]`;
 
 const VALUED_FLAGS = new Set([
   "--model",
+  "--fallback-model",
   "--effort",
   "--policy",
   "--context-mode",
@@ -36,6 +37,7 @@ const VALUED_FLAGS = new Set([
 
 interface SetOptions {
   model?: string;
+  fallbackModel?: string;
   effort?: string;
   policy?: string;
   contextMode?: string;
@@ -52,10 +54,11 @@ function parseSetArgs(args: string[]): SetOptions {
     if (!VALUED_FLAGS.has(arg)) throw new CliUsageError(`unknown advisor set option ${arg}`, USAGE);
     const value = args[++index];
     if (value === undefined || value.startsWith("--")) throw new CliUsageError(`${arg} requires a value`, USAGE);
-    // An explicitly supplied empty value is meaningful for --model alone: the settings route
-    // treats "" as the supported "clear the model" state. Every other valued flag still needs one.
-    if (value === "" && arg !== "--model") throw new CliUsageError(`${arg} requires a value`, USAGE);
+    // An explicitly supplied empty value is meaningful for the model flags alone: the settings
+    // route treats "" as the supported "clear" state. Every other valued flag still needs one.
+    if (value === "" && arg !== "--model" && arg !== "--fallback-model") throw new CliUsageError(`${arg} requires a value`, USAGE);
     if (arg === "--model") options.model = value;
+    else if (arg === "--fallback-model") options.fallbackModel = value;
     else if (arg === "--effort") options.effort = value;
     else if (arg === "--policy") options.policy = value;
     else if (arg === "--context-mode") options.contextMode = value;
@@ -65,7 +68,7 @@ function parseSetArgs(args: string[]): SetOptions {
     else options.timeoutMs = value;
   }
   if (Object.keys(options).length === 0) {
-    throw new CliUsageError("advisor set requires a model, effort, policy, context mode, task limit, MCP mode, or timeout option", USAGE);
+    throw new CliUsageError("advisor set requires a model, fallback model, effort, policy, context mode, task limit, MCP mode, or timeout option", USAGE);
   }
   return options;
 }
@@ -183,6 +186,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const options = parseSetArgs(args);
   const patch: Record<string, unknown> = {};
   if (options.model !== undefined) patch.model = options.model;
+  if (options.fallbackModel !== undefined) patch.fallbackModel = options.fallbackModel;
   if (options.effort !== undefined) patch.effort = options.effort;
   if (options.policy !== undefined) patch.policy = options.policy;
   if (options.contextMode !== undefined) patch.contextMode = options.contextMode;

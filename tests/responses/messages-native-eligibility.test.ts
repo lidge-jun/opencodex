@@ -77,6 +77,23 @@ describe("native Messages decline reasons", () => {
     expect(nativeMessagesDeclineReason(route({ modelId: "shared" }), TEXT_BODY, cfg)).toBe("bridge-only-policy");
     expect(nativeMessagesDeclineReason(route({ providerName: "expert", modelId: "shared" }), TEXT_BODY, cfg)).toBeUndefined();
   });
+  test.each([
+    { label: "different fallback", fallbackModel: "custom/bar", reason: "bridge-only-policy" },
+    { label: "no fallback", fallbackModel: undefined, reason: undefined },
+    { label: "fallback is also the worker", fallbackModel: "custom/foo", reason: undefined },
+  ])("a same-model Advisor selects the Messages lane using its $label", ({ fallbackModel, reason }) => {
+    const cfg = config({ ...ON, defaultProvider: "custom",
+      providers: { custom: { adapter: "anthropic", baseUrl: "https://worker.invalid/v1", authMode: "key", apiKey: "fixture", models: ["foo", "bar"] } },
+      advisor: { enabled: true, model: "custom/foo", fallbackModel, policy: "manual", contextSharingConsent: "v1" },
+    });
+    const worker = route({ providerName: "custom", modelId: "foo", provider: cfg.providers.custom! });
+    expect(nativeMessagesDeclineReason(worker, TEXT_BODY, cfg)).toBe(reason);
+    expect(isNativeMessagesRouteEligible(worker, TEXT_BODY, cfg)).toBe(reason === undefined);
+    const snapshot = buildProtocolPlanSnapshot(cfg, { model: "custom/foo", inbound: "messages", features: [] });
+    expect(snapshot.candidates[0]).toMatchObject({ nativeEligible: reason === undefined, declineReasons: reason ? [reason] : [] });
+    expect(previewProtocolPlan(cfg, { model: "custom/foo", inbound: "messages", features: [] }).mode)
+      .toBe(reason ? "legacy-bridge" : "native");
+  });
   test("the switch is checked first and defaults off", () => {
     expect(nativeMessagesDeclineReason(route(), TEXT_BODY, config())).toBe("rollout-disabled");
     expect(isNativeMessagesRouteEligible(route(), TEXT_BODY, config())).toBe(false);

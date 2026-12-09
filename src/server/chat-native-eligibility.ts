@@ -5,7 +5,7 @@ import type { RouteResult } from "../router";
 import type { OcxConfig } from "../types";
 import { isModelTextOnly, requiresVisionPreprocessing } from "../vision";
 import { isCommandCodeDecisionRoute } from "../providers/command-code-decision-models";
-import { isAdvisorDestination } from "./advisor-destination";
+import { resolveAdvisorModelForRoute } from "./advisor-destination";
 
 type Rec = Record<string, unknown>;
 
@@ -50,9 +50,7 @@ export function nativeChatDeclineReason(
   // enabled advisor has nothing to attach to and the worker never sees the tool. Route such a
   // turn through the translated lane instead (except advisor's own internal loopback hops, which
   // never recurse and can travel natively on openai-chat destinations).
-  const advisorModel = typeof config?.advisor?.model === "string" ? config.advisor.model.trim() : "";
-  const isSelfAdvisorRoute = advisorModel !== "" && config !== undefined && isAdvisorDestination(route, config, advisorModel);
-  if (config?.advisor?.enabled === true && advisorModel !== "" && !options?.advisorInternal && !isSelfAdvisorRoute) {
+  if (config?.advisor?.enabled === true && !options?.advisorInternal && resolveAdvisorModelForRoute(route, config) !== null) {
     return "responses-only-feature";
   }
   // Combo and policy execution own multi-candidate retries in the Responses pipeline.
