@@ -4,7 +4,8 @@ import { win32 } from "node:path";
 import { winswXmlPath } from "../lib/winsw";
 import { hardenSecretPath } from "../lib/windows-secret-acl";
 import { durableBunRuntime, type DurableBunRuntime } from "../lib/bun-runtime";
-import { assertSelectedRuntimeWritable, type RuntimePreflightDeps } from "../lib/bun-runtime-preflight";
+import { admitServiceRuntime, assertSelectedRuntimeWritable, type RuntimePreflightDeps } from "../lib/bun-runtime-preflight";
+import { selectServiceRuntime } from "./desktop-runtime";
 import { parseBakedListenPort } from "./definition";
 import { windowsServiceScriptPath } from "./state";
 import { execFileSync } from "node:child_process";
@@ -673,9 +674,9 @@ export interface WindowsServiceInstallDeps extends RuntimePreflightDeps {
 }
 
 export function installWindows(selected?: DurableBunRuntime, deps: WindowsServiceInstallDeps = {}): void {
-  const runtime = Object.freeze({ ...(selected ?? (deps.selectRuntime ?? durableBunRuntime)()) });
+  const chosen = Object.freeze({ ...(selected ?? (deps.selectRuntime ?? (() => selectServiceRuntime("scheduler")))()) });
   const configDir = (deps.configDir ?? getConfigDir)();
-  (deps.assertRuntimeWritable ?? assertSelectedRuntimeWritable)(runtime, configDir, { platform: deps.platform, rootWasAbsent: !existsSync(configDir) });
+  const runtime = admitServiceRuntime(chosen, configDir, { platform: deps.platform, rootWasAbsent: !existsSync(configDir) }, deps.assertRuntimeWritable);
   commitWindowsInstall(runtime, deps);
 }
 

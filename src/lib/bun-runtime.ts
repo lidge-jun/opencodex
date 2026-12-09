@@ -49,6 +49,13 @@ export type DurableBunRuntime = {
   path: string;
   source: BunRuntimeSource;
   overrideEnv: typeof BUN_OVERRIDE_ENV;
+  /**
+   * Set only on a Windows service selection of an OpenCodex Desktop installation's ocx.exe
+   * (src/service/desktop-runtime.ts, #8938): the installation it came from and the package runtime
+   * frozen beside it, which admission and the service wrapper fall back to.
+   */
+  desktop?: { dir: string; version: string };
+  fallback?: DurableBunRuntime;
 };
 
 /**

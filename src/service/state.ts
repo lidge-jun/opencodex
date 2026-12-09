@@ -50,17 +50,27 @@ export const serviceSourceDir = dirname(import.meta.dir);
 
 export type ServiceBackend = "scheduler" | "native";
 
-export function cliEntry(runtime: DurableBunRuntime = durableBunRuntime()): { bun: string; bunRuntimeSource: BunRuntimeSource; cli: string | null } {
+export function cliEntry(runtime: DurableBunRuntime = durableBunRuntime()): {
+  bun: string;
+  bunRuntimeSource: BunRuntimeSource;
+  cli: string | null;
+  /** The package runtime a Desktop-runtime scheduler wrapper falls back to (#8938). */
+  fallback?: { bun: string; cli: string };
+} {
   // Bake the bundled Bun (manager-owned global package directory, survives `ocx update`) rather than
   // a transient system Bun, so launchd/systemd/schtasks keep resolving even if a
   // standalone Bun is later removed. The CLI entry lives at src/cli/index.ts.
   //
   // Path and provenance come from ONE resolution so the marker can never describe a
   // different binary than the one actually baked.
+  const fallback = runtime.desktop && runtime.fallback && runtime.fallback.source !== "standalone" && !isStandaloneBinary()
+    ? { bun: runtime.fallback.path, cli: join(serviceSourceDir, "cli", "index.ts") }
+    : undefined;
   return {
     bun: runtime.path,
     bunRuntimeSource: runtime.source,
     cli: runtime.source === "standalone" || isStandaloneBinary() ? null : join(serviceSourceDir, "cli", "index.ts"),
+    ...(fallback ? { fallback } : {}),
   };
 }
 

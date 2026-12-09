@@ -28,6 +28,12 @@ function windowsBatchValue(value: string): string {
 
 type WindowsBatchValueKind = "raw" | "path" | "pathList";
 
+/**
+ * Five-second waits for a missing OpenCodex Desktop executable before a Desktop-runtime wrapper
+ * runs its package runtime (#8938): two minutes covers a Desktop update replacing the file.
+ */
+export const DESKTOP_RUNTIME_WAITS = 24;
+
 function windowsBatchSet(name: string, value: string | undefined, kind: WindowsBatchValueKind = "raw"): string | null {
   if (!value) return null;
   const rendered =
@@ -65,15 +71,24 @@ function taskXmlRunLevelAcceptable(principal: string): boolean {
 /**
  * Batch wrapper the scheduled task runs: restarts the proxy on exit, restores a transactional-update
  * backup when the install is gone, and waits while bundled Bun is still npm's placeholder.
+ *
+ * A wrapper that runs an OpenCodex Desktop installation's ocx.exe (#8938) also carries the package
+ * runtime it was installed from. When the Desktop executable is missing it waits for it (a Desktop
+ * update replaces the file), then runs the package runtime so an uninstalled Desktop does not take
+ * the service down; the next loop prefers the Desktop executable again once it exists.
  */
 export function buildWindowsServiceScript(
   entry = cliEntry(),
   port = resolveServiceListenPort(),
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
+  options: { desktopRuntimeWaits?: number } = {},
 ): string {
   // Provenance rides along with the entry: a second durableBunRuntime() call here could
   // resolve differently from the binary the caller actually baked.
   const { bun, bunRuntimeSource, cli } = entry;
+  // Only the standalone (Desktop) form carries a fallback; the package form already is one.
+  const fallback = !cli ? entry.fallback : undefined;
+  const waits = options.desktopRuntimeWaits ?? DESKTOP_RUNTIME_WAITS;
   const path = filterTransientServicePath(process.env.PATH ?? "", ";", "win32");
   const lines = [
     "@echo off",
@@ -97,6 +112,8 @@ export function buildWindowsServiceScript(
     windowsBatchSet("OCX_SERVICE_LOG", serviceLogPath()),
     windowsBatchSet("OCX_BUN", bun, "path"),
     windowsBatchSet("OCX_CLI", cli ?? undefined, "path"),
+    fallback ? windowsBatchSet("OCX_FALLBACK_BUN", fallback.bun, "path") : null,
+    fallback ? windowsBatchSet("OCX_FALLBACK_CLI", fallback.cli, "path") : null,
     // Standalone executables have no npm package tree; recovery is "replace the executable", so no OCX_PKG_DIR/restore_backup wiring.
     // Package root for the transactional-update restore path (#1942): cli is
     // <pkg>\src\cli\index.ts, so the package dir is three levels up.
@@ -116,7 +133,8 @@ export function buildWindowsServiceScript(
     "  call :restore_backup",
     ")",
     // Locale dates can contain parentheses. Keep timestamp expansion outside blocks.
-    'if not exist "%OCX_BUN%" goto bun_missing',
+    fallback ? 'if not exist "%OCX_BUN%" goto desktop_missing' : 'if not exist "%OCX_BUN%" goto bun_missing',
+    fallback ? 'set "OCX_DESKTOP_WAITS=0"' : null,
     // An in-place npm install extracts the bun package's tiny placeholder before its postinstall
     // swaps in the real binary. Executing it fails with exit 216 and, in an interactive session,
     // a modal "Unsupported 16-Bit Application" dialog that blocks this loop until dismissed.
@@ -145,6 +163,35 @@ export function buildWindowsServiceScript(
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] bundled Bun is not ready (%OCX_BUN_BYTES% bytes, npm placeholder or mid-install); waiting for its postinstall, retrying in 5s - if this persists, reinstall opencodex with bun scripts allowed',
     "ping -n 6 127.0.0.1 >nul",
     "goto loop",
+    // #8938: the Desktop executable is gone. A Desktop update replaces it within a few seconds, so
+    // wait first; after the waits run the package runtime with its own provenance, in a setlocal so
+    // the next loop starts the Desktop executable with the wrapper's original markers.
+    fallback ? ":desktop_missing" : null,
+    fallback ? "set /a OCX_DESKTOP_WAITS+=1" : null,
+    fallback ? `if %OCX_DESKTOP_WAITS% GTR ${waits} goto fallback_run` : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] the OpenCodex Desktop runtime is missing (for example during a Desktop update); retrying in 5s' : null,
+    fallback ? "ping -n 6 127.0.0.1 >nul" : null,
+    fallback ? "goto loop" : null,
+    fallback ? ":fallback_run" : null,
+    fallback ? 'set "OCX_DESKTOP_WAITS=0"' : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] the OpenCodex Desktop runtime is still missing; starting the opencodex package runtime instead' : null,
+    fallback ? 'if not exist "%OCX_FALLBACK_BUN%" goto bun_missing' : null,
+    fallback ? 'if not exist "%OCX_FALLBACK_CLI%" goto bun_missing' : null,
+    fallback ? 'set "OCX_BUN_BYTES="' : null,
+    fallback ? 'for %%F in ("%OCX_FALLBACK_BUN%") do set "OCX_BUN_BYTES=%%~zF"' : null,
+    fallback ? "if not defined OCX_BUN_BYTES goto bun_not_ready" : null,
+    fallback ? `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto bun_not_ready` : null,
+    fallback ? "call :fallback_start" : null,
+    fallback ? `if "%ERRORLEVEL%"=="${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE}" goto stopped` : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] child exited with code %ERRORLEVEL%; restarting in 5s' : null,
+    fallback ? "ping -n 6 127.0.0.1 >nul" : null,
+    fallback ? "goto loop" : null,
+    fallback ? ":fallback_start" : null,
+    fallback ? "setlocal" : null,
+    fallback ? `set "${BUN_RUNTIME_SOURCE_ENV}=bundled"` : null,
+    fallback ? `set "${BUN_RUNTIME_PATH_ENV}=%OCX_FALLBACK_BUN%"` : null,
+    fallback ? `"%OCX_FALLBACK_BUN%" "%OCX_FALLBACK_CLI%" start --port ${port} >>"%OCX_SERVICE_LOG%" 2>&1` : null,
+    fallback ? "endlocal & exit /b %ERRORLEVEL%" : null,
     ":bun_missing",
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] installation is incomplete: bundled Bun is missing; reinstall opencodex, then run ocx service repair',
     "exit /b 3",
