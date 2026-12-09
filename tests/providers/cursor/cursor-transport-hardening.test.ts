@@ -30,6 +30,7 @@ import { createTestTranslatorBudget } from "../../helpers/translator-budget";
 function scriptedHttp1Fetch(
   frames: Uint8Array[],
   headers: Record<string, string> = { "content-type": "application/connect+proto" },
+  paceMs?: number,
 ): typeof fetch {
   let runController!: ReadableStreamDefaultController<Uint8Array>;
   let delivered = false;
@@ -43,10 +44,20 @@ function scriptedHttp1Fetch(
     if (url.pathname === "/aiserver.v1.BidiService/BidiAppend") {
       if (!delivered) {
         delivered = true;
-        queueMicrotask(() => {
-          for (const frame of frames) runController.enqueue(frame);
-          runController.close();
-        });
+        if (paceMs === undefined) {
+          queueMicrotask(() => {
+            for (const frame of frames) runController.enqueue(frame);
+            runController.close();
+          });
+        } else {
+          // Deliver one frame at a time so earlier frames can drain before the next arrives.
+          void (async () => {
+            try {
+              for (const frame of frames) { runController.enqueue(frame); await Bun.sleep(paceMs); }
+              runController.close();
+            } catch { /* the transport already cancelled the body */ }
+          })();
+        }
       }
       return new Response(new Uint8Array(), { status: 200 });
     }
@@ -590,8 +601,58 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
       .toBe(64 * 1024 * CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT);
     expect(connectFrameDecompressionLimit(64 * 1024, 16 * 1024 * 1024, 4 * 1024 * 1024))
       .toBe(4 * 1024 * 1024);
+    // 128 KiB x 200 exceeds the 16 MiB frame cap, which then bounds the decode.
+    expect(connectFrameDecompressionLimit(128 * 1024, 16 * 1024 * 1024, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES))
+      .toBe(16 * 1024 * 1024);
     expect(() => connectFrameDecompressionLimit(1, 16 * 1024 * 1024, 0))
       .toThrow(expect.objectContaining({ code: "payload_too_large" }));
+  });
+
+  test("a frame that would expand past the 16 MiB frame cap is rejected below the turn allowance", async () => {
+    // About 256 KiB of incompressible bytes followed by zeros: 20 MiB decoded, so the ratio allows more than 16 MiB.
+    const plain = Buffer.alloc(20 * 1024 * 1024, 0);
+    let seed = 0x9e3779b9;
+    for (let i = 0; i < 256 * 1024; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; plain[i] = seed >>> 24; }
+    const compressed = new Uint8Array(zlib.gzipSync(plain));
+    const limit = connectFrameDecompressionLimit(compressed.byteLength, 16 * 1024 * 1024, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES);
+    expect(compressed.byteLength * CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT).toBeGreaterThan(20 * 1024 * 1024);
+    expect(limit).toBe(16 * 1024 * 1024);
+    await expect(decompressConnectFramePayload(compressed, "gzip", limit)).rejects.toMatchObject({ code: "payload_too_large" });
+  });
+
+  test("compressed-flag identity frames count toward the cumulative turn allowance", async () => {
+    // Identity bytes are full size on the wire, so use frames small enough to drain through the read buffer.
+    const raw = Buffer.alloc(4 * 1024 * 1024, 0x41);
+    // Unknown field 100, length-delimited: protobuf accepts and ignores the ordinary payload.
+    let length = raw.byteLength - 6;
+    const header = [0xa2, 0x06];
+    while (length >= 0x80) { header.push((length & 0x7f) | 0x80); length >>>= 7; }
+    header.push(length);
+    raw.set(header);
+    const frame = encodeConnectFrame(raw, { compressed: true });
+    expect(header).toHaveLength(6);
+    const decode = spyOn(compression, "decompressConnectFramePayload");
+    const budget = createTestTranslatorBudget();
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: scriptedHttp1Fetch(Array(9).fill(frame), {
+        "content-type": "application/connect+proto", "connect-content-encoding": "identity",
+      }, 5), translatorBudget: budget, firstFrameTimeoutMs: 2_000,
+    });
+    const events: CursorServerMessage[] = [];
+    let failure: unknown;
+    try {
+      for await (const event of transport.run({ modelId: "fixture", conversationId: "cursor_identity_cumulative_limit",
+        system: [], messages: [{ role: "user", content: "hi" }] })) events.push(event);
+    } catch (error) { failure = error; }
+    finally { await transport.close?.(); }
+    try {
+      expect(failure).toMatchObject({ code: "payload_too_large" });
+      expect(String(failure)).toContain("33554432 bytes per turn");
+      // Eight 4 MiB identity frames fill the 32 MiB allowance; the ninth is refused before any decode.
+      expect(decode).toHaveBeenCalledTimes(8);
+      expect(events.some(event => event.type === "done")).toBe(false);
+    } finally { decode.mockRestore(); }
   });
 
   test("the live transport stops decoding valid unknown-field frames after its cumulative allowance", async () => {
