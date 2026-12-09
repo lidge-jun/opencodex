@@ -41,10 +41,12 @@ export function thoughtOption(current: string, values = ["low", "medium", "high"
   return { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: current, options: values.map(value => ({ value, name: value[0]!.toUpperCase() + value.slice(1) })) };
 }
 export const OFFERED = ["gemini-3.8-flash", "gemini-4-argon", "claude-opus-5-5"];
+export const fixtureResumeOwner = { key: "admitted-test-conversation", signal: new AbortController().signal };
 
 export function parsed(overrides: Partial<OcxParsedRequest> = {}, reasoning?: string): OcxParsedRequest {
   return {
     modelId: "gemini-3.8-flash", stream: true,
+    _acpResumeOwner: fixtureResumeOwner,
     options: reasoning ? { reasoning } : {},
     context: { systemPrompt: ["be brief"], messages: [{ role: "user", content: "hi there" }] },
     ...overrides,

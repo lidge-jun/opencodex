@@ -38,7 +38,7 @@ import { LOCAL_MANAGEMENT_READ_PATHS } from "../lib/local-management-capability"
 import { fetchBoundLocalManagementRead } from "../server/local-management-read-client";
 import { collectAppliedCodexSettingsStatus, type CliAppliedCodexSettingsStatus } from "./status-codex-settings";
 import { installDetectionStatus, type InstallDetectionStatus } from "./status-install";
-import { windowsDesktopInstall, withDesktopSkewAdvice } from "../desktop-update/install";
+import { liveDesktopSkew } from "./desktop-runtime-skew";
 import { collectLocalCredentials, type LocalCredentialSnapshot } from "../local-credentials/inventory";
 import { collectLinkConnectionGeneration } from "./status-link";
 import { readChildLinkMarker, readClientLinkState } from "../client/link-state";
@@ -982,14 +982,17 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   const service = diagnoseService();
   // No extra request: findLiveProxy's identity probe already parsed and validated the
   // healthz body, so the version came back with the liveness result.
-  // #8246: on a Windows Desktop installation a newer CLI means the MSI installed an update that the
-  // running runtime has not picked up; the warning says so with the command that finishes it.
+  // #8246/#8938: on a Desktop installation the warning names the command that brings the running
+  // runtime to this app's version; the same text the Desktop shows when it refuses to attach.
+  // The same supervision evidence resolve uses, probed only when a Desktop bundle faces a skew.
   // #9359: a linked Child's scheduler restart refuses, so its advice must not send it there.
-  // The Desktop advice is applied last and wins, since it names update --desktop instead.
+  // The Desktop remedy is applied last and wins, since the Desktop shell repeats it verbatim.
   const linkChildSkew = withLinkChildSkewAdvice(computeVersionSkew(packageVersion(), live?.version), schedulerRestartRefusedLink({
     serviceBackend: service.backend, connection: readClientConnectionState(), startedByChild: linkStartedByThisChild,
   }));
-  const versionSkew = withDesktopSkewAdvice(linkChildSkew, windowsDesktopInstall(), live?.source);
+  const versionSkew = liveDesktopSkew(linkChildSkew, live?.source, {
+    supervision: live?.pid != null ? () => inspectDesktopSupervision({ targetPid: live.pid! }) : undefined,
+  });
   // A service can be registered and still not serve: the manager reports the job
   // either way. When the identity-probed live proxy provides an attested startup verdict,
   // prefer it over a shell-local service-manager probe that lacks the service environment.

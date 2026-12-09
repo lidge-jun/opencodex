@@ -1,6 +1,7 @@
 export type Holder = "sync" | "update" | "free" | "unknown";
 export type Observation = "free" | "active" | "unknown";
 export type Acquisition = { kind: "acquired"; addDelegate(pid: number): void; release(): void } | { kind: "busy"; holder: Exclude<Holder, "free"> };
+export declare function pathStatMatchesDescriptor(pathStat: { dev: number | bigint; ino: number | bigint }, descriptorStat: { dev: number | bigint; ino: number | bigint }): boolean;
 export declare function tryAcquireUpdateSyncMutex(home: string, kind: "sync" | "update", deps?: { now?: () => number; processAlive?: (pid: number) => boolean }): Acquisition;
 export declare function inspectUpdateSyncMutex(home: string): Holder;
 export declare function parentHoldsSyncMutex(home: string, claimedPid?: string): boolean;

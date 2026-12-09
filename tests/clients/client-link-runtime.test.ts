@@ -73,6 +73,8 @@ test("link runtime refuses a busy configured port instead of selecting an epheme
       protocolVersion: 1,
       connectedAt: "2026-09-25T00:00:00.000Z",
     };
+    // The linked-Child Claude intercept binds port+100 (collision/overflow on random test ports); not measured here.
+    config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
     saveConfig(config);
     await expect(startClientRuntime({ block: false }, { portWaitMs: 300 }))
       .rejects.toThrow(`link mode needs port ${holder.port}`);
@@ -113,6 +115,7 @@ test.each(["SIGINT", "SIGTERM", "restart"])("%s shutdown persists queued diagnos
     config.port = ${freePort()};
     config.runtimeRole = "client";
     config.client = ${JSON.stringify(linkClientState())};
+    config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
     saveConfig(config);
     await startClientRuntime({ block: false }, { restartSupervisor: async () => null });
     if (${JSON.stringify(signal)} === "restart") {
@@ -174,7 +177,9 @@ test("an accepted Home disconnect recycles once after a competing apply releases
     mock.module(replacement, () => ({ spawnReplacementStart: async () => console.log("replacement") }));
     const { startClientRuntime } = await import(${JSON.stringify(repoPath("src/client/runtime.ts"))});
     const config = getDefaultConfig(), connection = ${JSON.stringify(linkClientState())};
-    config.port = ${freePort()}; config.runtimeRole = "client"; config.client = connection; saveConfig(config);
+    config.port = ${freePort()}; config.runtimeRole = "client"; config.client = connection;
+    config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
+    saveConfig(config);
     let machine;
     await startClientRuntime({ block: false }, { startListener: (port, deps) => {
       machine = deps.machineApi;

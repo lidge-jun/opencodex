@@ -1,4 +1,5 @@
 import { debugProviderDiagnostic } from "../../lib/debug";
+import { carryProxyError } from "../../lib/client-error-body";
 import { isDebugEnabled } from "../../lib/debug-settings";
 import {
   releaseTranslatedEvent,
@@ -298,7 +299,7 @@ export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter 
       structuredOutput,
     )) {
       if (missingHeaderReading && (event.type === "done" || event.type === "incomplete" || event.type === "error")) {
-        yield { ...event, usage: withMissingCreditReading(event.usage) };
+        yield carryProxyError(event, { ...event, usage: withMissingCreditReading(event.usage) });
       } else {
         yield event;
       }

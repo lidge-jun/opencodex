@@ -96,6 +96,9 @@ Si `ocx update` y `ocx sync` siguen rechazando `update-in-flight` tras esperar, 
 
 Las versiones actuales registran al supervisor del instalador Windows y limpian el marcador tras el plazo de 15 minutos cuando supervisor y launcher ya no existen. Hasta 2.100.x no se registraba ese supervisor; tras cerrar consola, Ctrl+C, suspensión o corte de energía, ese marcador no se puede verificar y no se limpia solo. Ante esa causa, la terminal muestra ruta y comando para renombrarlo; dashboard, Desktop y Remote Link solo muestran el código. Ejecuta `ocx update` en una terminal para ver las instrucciones.
 
+En Windows, OpenCodex 2.100.17 y anteriores también pueden rechazar la actualización por el Node.js que ejecuta `ocx`. Las compilaciones de Node que incluyen libuv 1.49 o 1.50 (compruébalo con `node -p process.versions.uv`) informan una identidad de archivo distinta para el marcador y para el archivo abierto, así que incluso el marcador de una actualización terminada parece una actualización en curso y no se muestran instrucciones para renombrarlo. Las versiones posteriores aceptan ese marcador. En una versión afectada, actualiza Node.js a una compilación con libuv 1.51 o posterior antes de reintentar. Las actualizaciones de Desktop y Remote Link necesitan esa actualización de Node.js, porque el mismo desajuste también las detiene después de comprobar el marcador. Si todavía no puedes actualizar Node.js, renombrar el marcador como se describe abajo permite ejecutar `ocx update` en una terminal o la actualización del dashboard.
+
+
 Antes de renombrar, verifica que no haya una actualización activa:
 
 1. Ningún `ocx update` ni actualización de dashboard en otra ventana.
@@ -202,3 +205,5 @@ Antes de ejecutar el instalador, detenga el proxy a través de su propietario y 
 
 Ejecute el instalador descargado y, a continuación, vuelva a abrir la aplicación de escritorio o reinicie el servicio propietario.
 En Windows, `"C:\Program Files\OpenCodex\ocx.exe" update --desktop` (desde una terminal con privilegios elevados abierta con la cuenta que ejecuta OpenCodex, ajustando la carpeta a su instalación) realiza la misma descarga verificada y una instalación sin interfaz sin la ventana de la aplicación, y después reinicia el proxy con la nueva versión. Si ya ejecutó un MSI a mano y `ocx status` advierte de que la versión instalada es más reciente que el proxy en ejecución, el mismo comando reinicia ese proxy antiguo sin volver a instalar.
+
+En macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` hace lo mismo intercambiando el paquete de la aplicación; en Linux, `/usr/bin/ocx update --desktop` instala el paquete Debian como root o mediante `sudo` no interactivo y muestra el comando que reinicia el proxy. Si sale con 3 y `recovery-required`, una actualización anterior de macOS se interrumpió de un modo que no pudo terminar ni deshacer por sí misma: el mensaje nombra la carpeta oculta `.ocx-desktop-update-*` junto a la aplicación, que contiene el otro paquete. La salida 77 significa que la cuenta no puede instalar (sin escritura en la aplicación en macOS, o sin root ni `sudo -n` en Linux).

@@ -11,6 +11,29 @@ Cursor's direct adapter does not enter the OpenAI Chat serializer's
 [chronological instruction ordering](chat-compat.md#chronological-in-conversation-instructions).
 
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
+Cursor processes compressed Connect frames sequentially with asynchronous codecs and a 16 MiB
+output ceiling per frame. Frames requiring native decoding pause further reads until their output
+space is reserved and decoded; reads resume as soon as no decode is pending, unless buffered data
+outside a decode reached the 32 MiB mark or 1,024 frames were pending, in which case they resume at
+the 16 MiB / 512-frame marks. A decode's ceiling is clipped to the free buffer space and never latches
+that pause by itself. Once no frame work or decode is pending and only a partial frame is buffered
+(at most one frame, bounded by the frame cap), reads resume regardless of the marks, since only
+another read can drain it; the 32 MiB buffer limit still rejects anything beyond it.
+Identity-encoded frames do not trigger this decoder-specific pause
+or a separate output reservation; normal buffer thresholds still apply. The wire bytes and the
+actual retained output share the same turn budget.
+An HTTP/1 BidiAppend at the head of the outbound queue keeps its raw charge while waiting for
+a decoder reservation to shrink. It reserves its encoded bytes before the decoded frame's native
+handler runs. This wait and the subsequent HTTP request share the existing 30-second append deadline.
+HTTP/1 heartbeats coalesce into one deferred intent while decoding or earlier appends hold capacity.
+They reserve both raw and encoded bytes when space returns; terminal settlement discards the intent.
+If bytes already delivered in one read leave insufficient space for the active frame, the turn
+returns a buffer-limit error and releases its reservations.
+The client-tool grace timer and remote stream errors wait for complete frames already received,
+so an accepted Connect terminal keeps its verdict during asynchronous decoding. Caller cancellation
+and fatal session errors settle immediately, as do HTTP/1 outbound append failures and deadlines.
+Settlement cancels queued decoding. Intentional client-tool suspension releases the backlog and
+finishes the iterator after its terminal event, independently of later transport close callbacks.
 
 ## Cursor Native Exec
 
@@ -37,9 +60,11 @@ Foreground `shellArgs` and `shellStreamArgs` are unavailable on every platform, 
 until a kernel-backed descendant owner exists; process-group disappearance is not cleanup proof.
 The streaming form still sends start, aborted exit, typed failure, and stream close, with no output
 frames. The synchronous form sends one typed failure. Both preserve catalog-specific client-tool
-redirects. Transport teardown seals the foreground owner, and queued frames then report cancellation.
-No child, output buffer, timer, or process-table scan is created. This does not change background
-shell admission, synchronous filesystem tools, or separately configured MCP/desktop executors.
+redirects. Transport teardown seals the shell owner before taking the background-child cleanup
+snapshot. Queued foreground and background-spawn frames then report cancellation, including frames
+still decoding when the body ends or fails. Text, usage and Connect terminals continue draining in
+receive order. A cancelled shell request creates no child, output buffer, timer, or process-table
+scan. Synchronous filesystem tools and separately configured MCP/desktop executors keep their policies.
 
 > Decision record: [ADR-0047](../decisions/ADR-0047-cursor-native-exec.md)
 > Decision record: [ADR-0105](../decisions/ADR-0105-cursor-foreground-shell-ownership.md)
@@ -487,11 +512,34 @@ JSON errors and `ErrorDetails`, and `live-transport.ts` decodes numeric gRPC tra
 plus percent-encoded `grpc-message` values. Coverage lives in
 `tests/providers/cursor/cursor-error-details.test.ts`.
 
-`src/adapters/cursor/connect-decompress.ts` handles `CONNECT_FLAG_COMPRESSED` (`0x01`) frames
-bounded by `CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES` (rejecting decompression bombs with
-`payload_too_large` and failing closed on unknown encodings). `src/adapters/cursor/live-transport.ts`
-detaches its `AbortSignal` listener upon settlement and fails fast on HTTP/2 `GOAWAY` frames that
-reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions on `GOAWAY` and
+`src/adapters/cursor/connect-decompress.ts` handles `CONNECT_FLAG_COMPRESSED` (`0x01`) frames with
+asynchronous zlib callbacks. Each decode is bounded by `CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES`,
+a 200x compression ratio with an 8 MiB compatibility floor, and the remaining 32 MiB cumulative
+decompressed allowance for that turn; excess expansion fails with the internal transport code
+`payload_too_large`, and unknown encodings fail closed. Compressed-flag frames using `identity`
+count toward the cumulative allowance without a decoder-specific pause or output reservation.
+`src/adapters/cursor/live-transport.ts` charges each decoded payload as an
+overlapping `cursor_transport` owner before protobuf or END_STREAM parsing and releases it after the
+frame. Its serialized worker checks terminal settlement before starting each queued frame and after
+each asynchronous decode, so a failed turn cannot continue decompressing or parsing its backlog.
+It also detaches its `AbortSignal` listener upon settlement and fails fast on HTTP/2 `GOAWAY` frames
+that reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions on `GOAWAY` and
 `frameError`, letting accepted streams (`id <= lastStreamID`) finish on graceful `NO_ERROR`
 `GOAWAY` while immediately destroying rejected or errored streams. Coverage lives in
 `tests/providers/cursor/cursor-transport-hardening.test.ts`.
+
+### Held runs (#8986)
+
+Each turn reads its stream through its own pipeline: `src/adapters/cursor/stream-pipeline.ts`
+(`attachCursorStreamPipeline`) owns the listeners, Connect backlog, decompression, frame work, terminal
+settler, first-frame timer and abort listener for one binding, and `detach()` removes them, including
+the stream-health latch, without settling. `live-transport.ts` dials, attaches one pipeline and writes
+the run request. With `OPENCODEX_CURSOR_HELD_RUN=1` and a Grok 4.6/4.7 wire model
+(`src/adapters/cursor/held-run.ts`), a drained client-tool turn on HTTP/2 parks instead of cancelling
+(`held-run-transport.ts`): its pipeline is detached, a parked reader absorbs heartbeats and checkpoints
+and answers KV requests, and the run is registered by account, conversation and credential (10-minute
+idle lease, 24 runs, lazy shutdown hook). The next request resumes it only when its trailing tool results
+answer every pending call id with text: it gets a fresh event state and pipeline, one counted send,
+and one `mcpResult` per exec echoing both exec ids. A stream gone before the first result is
+`HeldCursorRunGoneError`, which the retry wrapper replays; every other case closes the held run and
+replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.

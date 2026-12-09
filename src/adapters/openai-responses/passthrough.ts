@@ -29,6 +29,8 @@ import { preparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-ag
 import { isMetaAiResponsesDestination, rewriteMuseToolNamesForUpstream } from "../../responses/muse-tool-name-alias";
 import { NATIVE_GPT62_ASTRA_MODEL, NATIVE_GPT62_SOL_MODEL } from "../../codex/catalog/native-models";
 import { buildResponsesTransport } from "./transport";
+import { isOfficialFlexModel } from "../../providers/openai-flex";
+import { isOfficialOpenAiResponsesDestination } from "../../providers/openai-tiers-destination";
 export { FORWARD_HEADERS } from "./transport";
 import { normalizeResponsesCodeMode } from "../responses-code-mode";
 import { injectXaiResponsesXSearch, normalizeXaiResponsesWebSearch } from "../xai-web-search";
@@ -565,6 +567,12 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         && isPlainObject(wireBody) && typeof wireBody.previous_response_id === "string"
         && wireBody.instructions !== undefined) {
         throw new ContinuationReplayRequiredError();
+      }
+      if (tierLog?.outcome.wireKind === "service-tier" && tierLog.outcome.wireValue === "flex"
+        && isPlainObject(wireBody) && wireBody.service_tier === "flex" && typeof wireBody.model === "string"
+        && isOfficialFlexModel(wireBody.model) && (provider.authMode ?? "key") === "key"
+        && isOfficialOpenAiResponsesDestination(provider)) {
+        tierLog.outcome.firstPartyOpenAiFlexModel = wireBody.model;
       }
       const body = JSON.stringify(wireBody);
       const releaseBodyObservation = translatorBudget.observeExternallyCapped(

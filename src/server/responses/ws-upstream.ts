@@ -1,5 +1,5 @@
 import { codexWsIncrementalHasRetainedState, codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
-import { assertSendAdmission } from "./send-admission";
+import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
 import type { PhysicalHeaderGuard } from "./fetch-helpers";
 import { OPENAI_API_RESPONSES_URL } from "./native-response-control";
 import { isInjectionRequest } from "./native-injection-protocol";
@@ -231,6 +231,7 @@ export async function codexWsUpstreamFetch(
   // A local refusal is not a failed upgrade and must never enter the SSE fallback path.
   try {
     assertSendAdmission();
+    assertTurnReplayAdmission();
     beforeDispatch?.(new Headers(headers));
   } catch (error) {
     return Promise.reject(error);

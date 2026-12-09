@@ -26,11 +26,37 @@ The bundled CLI answers ownership and takeover compatibility through `ocx resolv
 (`desktop/src-tauri/src/resolve.rs`, inside the launch sequence that
 `desktop/src-tauri/src/startup.rs` drives).
 It also answers how the live runtime's version compares to the bundled CLI's
-(`versionSkew.relation`; future relation strings read as unknown without discarding the live answer), and the shell acts on the direction instead of reparsing the
-warning: `proxy-newer` makes a supported takeover a downgrade, so the run attaches as a
-guest with the versions, downgrade risk and verbatim CLI warning rather than asking consent to it. Every other guest path — held
-consent, an unreadable owner, a blocked takeover, a declined prompt, a recovery — appends
-the CLI's warning to its phase detail, and the consent panel shows it beside the subject.
+(`versionSkew.relation`; future relation strings read as unknown without discarding the live answer), and the shell acts on the direction instead of reparsing the warning.
+When this CLI is a Desktop bundle and the proxy this home's runtime record attests runs an ordered
+other version, `src/cli/desktop-runtime-skew.ts` rewrites the warning to name the command that fixes
+this machine and repeats it in the additive `versionSkew.remedy` (#8938). Windows commands use PowerShell's call operator
+(`& "<path>\ocx.exe" <verb>`), the form the default terminal accepts, and the warning never claims a refusal:
+the shell's refusal detail says it did not attach, because the same warning also sits beside a still-offered takeover. Unknown ownership names
+nothing. A newer runtime asks for the tray's Check for Updates… (plus the elevated `update --desktop`
+on Windows). For an older runtime, first match wins: supervision that is missing, unknown or
+unsupported, or another installation's Desktop, names nothing; a runtime whose live parent is another
+process of this installation's app names that app's tray **Quit** (a bare `ocx stop` would lose to its
+restart backoff); an unreadable install state names nothing; no
+registered service means `ocx stop`; a registered service whose recorded owner is not the CLI names
+nothing, because the service verbs refuse a foreign owner and the package updater refuses a
+Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` needs
+`ocx service restart`; a Windows Task Scheduler service on the separately installed package moves onto the
+bundled runtime with `ocx service install`; elsewhere, and for the native backend, a package service is
+updated to this app's exact
+version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` unless its
+result shows both `"applied":true` and `"healthy":true`; on macOS and Linux both commands are prefixed
+with `OCX_NO_DESKTOP_HANDOFF=1`, because the package launcher would otherwise hand the restart, and the
+`service repair` a successful update runs, to the Desktop's `ocx`), and the warning says a
+takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
+`incomparable` relations, get no remedy. `ocx status` probes the same supervision evidence.
+`Resolved::version_refusal`
+turns every guest outcome (held consent, an unreadable owner, a blocked takeover, a newer runtime a
+takeover would downgrade, a recovery, a declined prompt) into a refused attach when a remedy is present:
+the run fails at Attaching with both versions and the verbatim warning and notes the holder, so a launch
+waits for Retry and a recovery parks until a different process answers. A supported takeover over an
+older runtime is still offered, because approving it replaces the runtime, and the consent panel shows
+the warning beside the subject. A Child's client runtime is attached to as before. Without a remedy every
+guest path appends the CLI's warning to its phase detail.
 Unknown ownership never means "nobody owns it". A supported offer shows the endpoint, home
 and owner. After consent, the shell resolves again and refuses a changed answer without
 invoking stop. It passes the approved token, endpoint and PID to the CLI's opt-in guarded
@@ -44,6 +70,28 @@ terminal before its own silence wait or claim. Only parsed `stopped` or validate
 `history-incomplete` proceeds to the refused-probe receipt and `ocx service claim`
 (`desktop/src-tauri/src/claim.rs`), which rechecks the approved subject and compatibility.
 Declining attaches as a guest; a failed claim does not pretend a stopped runtime was restored.
+
+During an in-app update, `exit::prepare_restart` (the updater's coordinated restart only, never the
+tray's Stop or Quit) asks `desktop/src-tauri/src/service_resume.rs` what to do once the drain reports
+`Drained`, whether this app never started a runtime or its recorded child has since given the port to
+another listener (the drain reads that listener as foreign and leaves it alone; `exit::drain_current`,
+`exit::with_service_stopped`): the bundled `ocx resolve --json` carries an additive
+`service` projection (`none`, `unknown`, or `registered` with the Windows `backend` and whether its
+recorded executable is this CLI's own, `runtime: "this-cli"`). A live Task Scheduler service on this
+app's `ocx.exe` would hold the file the installer replaces, so the shell writes a one-shot
+`service-resume.json` (the configuration home) into its config directory and runs the bundled
+`ocx service stop`; a failed or timed-out stop, or an unanswered resolve, turns the verdict into
+`DrainFailed`, which keeps `msiexec` from starting. The marker is written before the stop and kept
+when the stop fails, because the task may have ended before its proof failed. The next run that proves
+nothing listens on that home (a relaunch, or the recovery after a failed install) runs the bundled
+`ocx service start` instead of spawning its own runtime and attaches to the service; the marker is
+removed only once that service answers and identifies itself. A failed start ends the run with the
+marker kept and names `ocx service start` or `ocx service uninstall`, so no runtime of this app starts
+beside a task that may still be coming up. A run that finds the scheduler service on this `ocx` already
+live also removes the marker, so a later deliberate `ocx service stop` stays stopped. This is what the
+`service.desktop-runtime/1` contract promises. On Windows a Task Scheduler service on the package moves onto
+the bundled runtime with `"<ocx>" service install` (the remedy the warning names); the native backend
+and other platforms keep the exact-version package update.
 
 Both `ocx stop` children Desktop runs — this guarded takeover and the exit/restart drain — receive
 their deadline as `OCX_STOP_DEADLINE_MS` (decimal milliseconds from the child's start), computed in
@@ -268,7 +316,7 @@ and the outcome is uncertain (exit 3). The installed `ocx.exe --version` must th
 a 3010 install still reporting the old version asks for a reboot (exit 2), and a mismatch reports
 where the moved image is. Only after a matching read-back is the moved image scheduled for deletion
 at restart; each apply first deletes earlier `.update-old`/`.update-new` files no process still maps.
-Removing the staging directory is best effort and never changes the outcome.
+Removing the staging directory is best effort and never changes the outcome. The published `<asset>.sha256` must name the same bytes (`sha256_mismatch` refuses before any install); the result reports `platform`, `installKind`, `artifact` and `capability` (`elevated`/`not-elevated` from TokenElevation).
 
 `runtime.ts` starts no runtime when none of this home's answered before the install (`installed-stopped`:
 the command finds the proxy through the invoking account's home, so it has to run as the account that
@@ -295,7 +343,147 @@ replacement. Another image, an unattested or newer runtime, an unknown version, 
 refused restart, an unconfirmed drain or service restart, or a timeout is reported with the restart command and exit 2; nothing else is
 stopped. The Desktop shell process keeps its pre-update image until it is relaunched.
 
-`ocx status` on such an installation, for a proxy this home's runtime record attests
-(`source: "runtime"`), replaces the CLI-newer version warning with the installed
-and serving versions and `"<dir>\ocx.exe" update --desktop` (`withDesktopSkewAdvice` in
-`install.ts`, applied in `src/cli/status.ts`).
+`ocx status` on a Desktop bundle uses the same remedy (`liveDesktopSkew` in
+`src/cli/desktop-runtime-skew.ts`, applied in `src/cli/status.ts`), so the terminal and the app name the
+same command for the same runtime.
+
+## Headless macOS and Linux Desktop update
+
+The same command updates the other Desktop installation kinds. `install.ts`
+`detectDesktopInstall` admits a compiled `ocx` at `<X>.app/Contents/MacOS/ocx` beside
+`opencodex-desktop` whose Info.plist names `com.opencodex.desktop`, or `/usr/bin/ocx` owned by the
+`open-codex` Debian package (`debPackageOwning`, `ii`, amd64, x64 host). An AppImage (`APPIMAGE`
+and `APPDIR` set, `execPath` under it) is recognized only to report `unsupported-installation`.
+`headless.ts` owns the feed decision, download, signature and published-SHA-256 checks
+(`release.ts`, `targets.ts`: per-kind feed key, exact asset, signed `file:` name and container
+magic; the macOS archive's signed name is `OpenCodex.app.tar.gz` with no version), the runtime
+handoff and the `ocx.desktop.headless-update/1` result; an applier (`apply.ts`) owns capability,
+recovery, the installation lease and turning verified bytes into a read-back version.
+`msi-apply.ts` is the Windows path above, moved behind that seam unchanged.
+
+macOS (`macos.ts`, bindings in `posix-system.ts`): the verified bytes are unpacked from memory by
+`archive.ts`, which admits only file and directory entries under one `OpenCodex.app/` root, verifies
+every header checksum, refuses links, devices, absolute, empty, `.` and `..` components,
+duplicates and entries before their directory, reduces modes to 0755/0644, caps entries and
+unpacked size, and creates every file `wx` inside a 0700 stage `<appParent>/.ocx-desktop-update-<32
+hex>`. Before staged code runs, the staged Info.plist must give this bundle id, executable and
+exactly the announced version (the version binding the unversioned signature lacks),
+`codesign --verify --deep --strict` must pass, and a Team ID on the installed bundle must equal
+the staged one; only then must the staged `ocx --version` equal the target. The bundles are exchanged
+with `renamex_np(RENAME_SWAP)`; ENOTSUP/EINVAL refuses with nothing changed and there is no
+two-rename fallback, so the app path always holds a complete bundle. A journal
+(`transaction.json`, temp file + fsync + rename + directory fsync) records
+`staging → swapping → swapped → committed`; a read-back mismatch swaps back (`rolled-back`).
+Every apply, before reading the feed (a crash right after a swap leaves a CLI that already matches it), takes an installation-scoped lease (`<appParent>/.ocx-desktop-update.lock`, the ownership
+mutation lease) besides the per-home mutex, then recovers leftovers by reading both bundles: the
+installed one at the journal's previous version means remove the stage; target plus `committed`
+means remove; target with the previous bundle staged means swap back; anything else, an unjournaled
+directory, another uid's or another app's stage is kept and reported (`pendingRecovery`;
+recognized-but-unresolved stops the run with `recovery-required`, exit 3). `--check` never
+recovers or takes the lease. A Rust or Bun process renamed with its bundle keeps its exec-time path
+(`std::env::current_exe`, `process.execPath`, `ps -o comm=`), so the app's sidecar respawn, a
+detached self-respawn and `launchd` start the new bundle; pathname identity after the swap proves
+nothing about bytes, so `captureMacRuntime` binds the attested runtime before the swap (image equals
+the installed `ocx`, Desktop supervisor, `ps -o lstart=` plus a digest of the runtime record's
+secret) and `settleRuntime` with `requirePreverified` acts only when `revalidateMacRuntime` finds
+the same process; a missing binding, another pid or a changed identity leaves it running
+(`unattested`/`runtime-changed`). With nothing newer published, a stale POSIX runtime that this run did not bind is only reported, never restarted. A folder that cannot be listed is reported as `uninspectable` and stops an apply, never read as "nothing to recover". Recovery removes a stage or swaps back only when the bundle that stays passes `codesign --verify` (for the previous bundle only if it verified before the update, recorded as `previousVerified` in the journal), and an undo ends the run as `rolled-back`. A stale outcome keeps the previous bundle and reports it in
+`backup`; the next apply's recovery removes it.
+
+Linux (`linux.ts`): capability is root, or `sudo -n /usr/bin/true`; otherwise apply refuses with
+`elevation-required` (exit 77) before downloading. The package's own `control` (read from the
+verified bytes) must be `open-codex`, amd64, the target version, and `dpkg-query` must report the
+installed package `ii` at the running version, or the run stops as `installer-uncertain` rather
+than stack on an unfinished install. Every privileged step is
+`/usr/bin/env -i PATH=… LC_ALL=C DEBIAN_FRONTEND=noninteractive` with absolute tools, through
+`/usr/bin/sudo -n` unless root: `mktemp -d` (root 0700), `install -o root -m 0644`, `sha256sum`
+(must equal the verified digest), `dpkg --force-confdef --force-confold -i`, `rm -rf`. A denial
+before dpkg is `elevation-required`. dpkg's frontend and database locks exclude a second install
+across homes. A dpkg past 15 minutes is left running with its package and no follow-up
+(`installer-uncertain`); a non-zero dpkg is `installer-failed` with exit 3 and the observed
+`db:Status-Abbrev`/version, never a rollback claim. Success needs dpkg's record and `/usr/bin/ocx
+--version` at the target. The Linux owner handoff is not proven, so the runtime is never stopped:
+an old one yields `installed-restart-required` (exit 2) with `ocx service restart` or reopening the
+app. `ocx update --plan --json` is unchanged (its key set is exact-match in
+`src/link/child-update-contract.ts`); `desktop-app-owned`'s stderr line names
+`ocx update --desktop --check --json`, whose `capability` tells an orchestrator whether this host
+can update headlessly. `--version <v>` (#9395) pins the published version: right after the feed is parsed, any other
+version ends `refused`/`version_mismatch` (exit 1) before a download, on `--check` and on an apply, unless the install is already at that version, which takes the not-newer path (`up-to-date` or `old-runtime-serving`); a Home updating a linked
+Child passes its own version (`src/link/child-desktop-update.ts`). `cli.ts` prints exactly one result document under `--json` for every exit,
+usage, unsupported installation, a busy home and an unexpected throw included; `posix-system.ts` keeps a bounded tail of tool output while draining it. Tests: `tests/update/update-desktop-headless-{targets,archive,macos,linux,contract}.test.ts`.
+
+## Windows Desktop service runtime
+
+This section describes which runtime a Windows Task Scheduler service bakes when OpenCodex Desktop
+is installed, and how the Desktop's updater stops and resumes a service that runs its executable.
+Admission itself follows the [selected-runtime write preflight](service-and-sidecars.md#windows-selected-runtime-write-preflight).
+
+A Task Scheduler service written from an npm/source CLI used to bake the package's Bun and
+`src/cli/index.ts`, which an OpenCodex Desktop MSI update never reaches, so the app and the service
+drifted apart (#8938). `src/service/desktop-runtime.ts` `selectServiceRuntime` now feeds the
+scheduler seams (`installServiceSafely`, the fresh scheduler install, `installWindows`, and
+`repair`/`restart`/bare `ocx service` when the recorded backend is the scheduler; `ocx update`'s
+post-update repair goes through the same path). Off Windows, for the native (WinSW) backend, with
+`OCX_NO_DESKTOP_HANDOFF=1`, or with an `override` selection (`OPENCODEX_BUN_PATH`), it is exactly
+`durableBunRuntime()` with no other I/O; a test process never reads this machine's registry unless
+a reader is injected.
+
+Discovery reads the installer's `InstallDir` under `Software\opencodex\OpenCodex` from HKLM's 64-bit
+view and then HKCU (what the released MSI writes), through one trusted PowerShell whose values come
+back base64 UTF-8. HKLM goes first because anything running as this account can write an HKCU value,
+so a machine-wide installation wins over a per-user one. Each value is tried in that order and a
+failure on the first moves to the second:
+the folder must be a drive-letter path below a drive root (no UNC, device or relative form, no dot
+segments, already normalized), every component a real directory and not a link or junction, the
+realpath equal to the spelling, and `ocx.exe` and `opencodex-desktop.exe` regular files. ACLs are
+then checked with `verifyWindowsEntriesAcl`: every ancestor `trusted-ancestry`, the folder and both
+executables `write-private` (the `src/lib/local-control-socket.ts` pattern), so a folder other users
+can change is refused. The stock `Program Files` folder ACL passes: its inherit-only `CREATOR OWNER`
+template grants each new child to its own creator, who already needed create rights on the folder, so
+`write-private` admits that one template (`src/lib/windows-owner-acl.ts`). Only after those checks does `ocx.exe` run (hidden, no shell, five seconds,
+`OCX_NO_DESKTOP_HANDOFF=1`): `capabilities --contracts` must list `service.desktop-runtime/1`, the
+contract a Desktop build lists when its updater stops and resumes such a service, and `--version`
+must answer `opencodex <version>`. A usable installation becomes `{ path: ocx.exe, source:
+"standalone", desktop, fallback }`, where `fallback` is the package runtime frozen in the same call;
+otherwise the package runtime is kept and, when a Desktop was found, one line names each refusal.
+When the CLI is the Desktop's own `ocx.exe` (`windowsDesktopInstall`), the service's recorded
+package Bun and CLI entry become the fallback instead, so the Desktop's remedy command keeps the same
+rollback. The wrapper may run that pair later, so it passes the candidate's checks: canonical
+drive-letter paths outside the Desktop folder (another drive is outside), no link or junction in the
+path, regular files whose realpath equals the spelling, every ancestor `trusted-ancestry` and both
+folders and both files `write-private`. Anything else keeps the plain selection without a fallback.
+
+[Admission](service-and-sidecars.md#windows-selected-runtime-write-preflight) runs the same child probe in a foreign Desktop
+`ocx.exe` with `BUN_BE_BUN=1` set on that child only. `admitServiceRuntime` replaces a refused
+foreign Desktop selection with its frozen fallback, admits that, and prints why; any other refusal
+propagates, and nothing else is discovered. The admitted runtime is what rendering and the install
+state use, so the state records `bunPath` = `ocx.exe` and `cliPath: null`.
+
+The wrapper (`buildWindowsServiceScript`) for such an entry adds `OCX_FALLBACK_BUN`/`OCX_FALLBACK_CLI`
+after `OCX_BUN` and sends a missing, unreadable or undersized (below the 1 MB placeholder gate)
+`%OCX_BUN%` to `:desktop_missing`: up to `DESKTOP_RUNTIME_WAITS`
+(24) five-second waits for the file to come back (an MSI replaces it), then `:fallback_run`. A Desktop
+runtime that exits `DESKTOP_RUNTIME_QUICK_EXITS` (5) times within the minute it started goes to
+`:desktop_failing` and then `:fallback_run`. `:fallback_run` sets `OCX_FALLBACK_ACTIVE`, so later
+iterations go straight back to the package runtime while `ocx.exe` is still missing or undersized, and applies the
+placeholder size gate to the fallback Bun and `call :fallback_start`, a `setlocal` block that sets
+`OCX_BUN_RUNTIME_SOURCE=bundled` and `OCX_BUN_RUNTIME_PATH` as a pair, launches
+`"%OCX_FALLBACK_BUN%" "%OCX_FALLBACK_CLI%" start --port N` and returns its exit code with `endlocal &
+exit /b`; the stay-out code still stops the loop, and once `ocx.exe` passes the checks again the next
+iteration clears the flag and starts it. This wrapper never calls the package backup restore, which needs
+the `OCX_PKG_DIR` only a package wrapper sets. The
+single `"%OCX_BUN%"` launch line is unchanged. `src/service-manager-probe.ts` accepts the two names in
+its ordered allowlist, reads the runtime markers from the prefix only, and compares the control flow
+with the real fallback generator (no legacy variants for it); a half pair or an edited fallback launch
+is not a generated wrapper. Checked stop binds wrappers by image and script path and is unaffected.
+
+The Desktop side of the contract is described in [runtime ownership from the app's side](#runtime-ownership-from-the-apps-side):
+an in-app update stops such a service before the installer runs and the next run resumes it
+(`desktop/src-tauri/src/service_resume.rs`: the pure decision from the resolve `service` projection, the
+one-shot `service-resume.json` marker naming the configuration home, and the bundled `ocx service stop`/
+`ocx service start` calls). Out of
+scope: the Codex shim keeps baking the package runtime, and the native (WinSW) backend keeps its
+runtime because its entry has no fallback. Tests: `tests/service/service-desktop-runtime.test.ts`,
+`tests/service/service-desktop-runtime-admission.test.ts`,
+`tests/windows/windows-service-wrapper-desktop-fallback.test.ts` (runs the wrapper in `cmd.exe`) and
+the probe cases in `tests/codex-integration/codex-service-manager-probe.test.ts`.

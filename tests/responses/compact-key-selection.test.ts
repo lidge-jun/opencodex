@@ -267,6 +267,24 @@ test("a synthetic non-replayable compact 429 never cools a distributed key", asy
   unchanged(config); noLeaks(config);
 });
 
+test("a Compact upstream 429 with a no-retry header still cools only the sending key", async () => {
+  const config = fixture();
+  let sends = 0;
+  globalThis.fetch = (async () => {
+    sends++;
+    return Response.json({ error: { message: "fixture quota" } }, {
+      status: 429, headers: { "x-should-retry": "false", "retry-after": "60" },
+    });
+  }) as typeof fetch;
+  const result = await start(config, new AbortController());
+  expect(result.response.status).toBe(429);
+  expect(sends).toBe(1);
+  expect(getKeyCooldownUntil(NAME, "k1")).not.toBeNull();
+  expect(getKeyCooldownUntil(NAME, "k2")).toBeNull();
+  expect(getKeyCooldownUntil(NAME, "k3")).toBeNull();
+  unchanged(config); noLeaks(config);
+});
+
 for (const statusCode of [401, 429]) test(`compact static Authorization ${statusCode} retains pool availability`, async () => {
   const config = fixture();
   config.providers[NAME]!.supportsNativeCompactEndpoint = true;

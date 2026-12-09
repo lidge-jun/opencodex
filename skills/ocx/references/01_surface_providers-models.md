@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 55.
+Declared capabilities: 59.
 
 ### `ocx models price`
 
@@ -129,6 +129,67 @@ State-changing: yes. JSON mode: `payload`.
 | `--json` | boolean | Emit the keychain status or result as JSON. |
 
 - status reads by provider name; store/restore POST {name,action}. These move an existing secret between config and OS keychain; keep credential material out of transcripts.
+
+### `ocx batch submit`
+
+Usage: `ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] [--json]`
+
+Submit independent text requests to the official OpenAI Batch API (opt-in; refuses agent-driven runs).
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--model` | string | Native Batch-capable OpenAI model. |
+| `--prompt` | string | Shared instruction. |
+| `--file` | string | Explicit UTF-8 file; repeat for independent items. |
+| `--dry-run` | boolean | Preview without credentials or upload. |
+| `--json` | boolean | Print machine-readable results. |
+
+### `ocx batch list`
+
+Usage: `ocx batch list [--after BATCH_ID] [--json]`
+
+Find OpenCodex batches in the same API project.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--after` | string | Cursor from the previous page. |
+| `--json` | boolean | Print machine-readable results. |
+
+### `ocx batch status`
+
+Usage: `ocx batch status BATCH_ID [--json]`
+
+Read job state and request counts.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Print machine-readable results. |
+
+### `ocx batch results`
+
+Usage: `ocx batch results BATCH_ID [--json]`
+
+Read output and errors by input ID.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Print machine-readable results. |
 
 ### `ocx provider add`
 

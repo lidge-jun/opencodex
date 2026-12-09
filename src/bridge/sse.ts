@@ -1531,7 +1531,7 @@ export function bridgeToResponsesSSE(
               if (currentWebSearch) closeCurrentWebSearch("failed", []);
               releasePendingWebSources();
               flushHiddenReasoningEnvelope();
-              const failure = adapterFailureFromEvent(event);
+              const failure = adapterFailureFromEvent(event, options?.proxyErrorContext);
               if (event.usage) options?.onUsage?.(event.usage);
               await awaitThoughtSignatureDurability();
               emit("response.failed", {

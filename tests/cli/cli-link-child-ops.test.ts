@@ -142,6 +142,21 @@ describe("ocx link child operation results", () => {
     }
   });
 
+  test("a Desktop Child's update evidence is kept exactly; a malformed one is refused (#9395)", async () => {
+    const desktop = { outcome: "updated", artifactSha256: "ab".repeat(32), runtimeVersion: "2.100.0" };
+    const done = job("update", "done", [{ state: "succeeded", fromVersion: "2.99.0", toVersion: "2.100.0", desktop }]);
+    expect(validateChildJob(done).items[0]!.desktop).toEqual(desktop);
+    const result = await run(["update", "--link-id", LINK, "--yes"], deps(accepted(done)));
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout[0]!).items[0].desktop).toEqual(desktop);
+    const nothingVerified = { outcome: "refused", artifactSha256: null, runtimeVersion: null };
+    expect(validateChildJob(job("update", "done", [{ state: "refused", reason: "desktop-version-mismatch", desktop: nothingVerified }])).items[0]!.desktop).toEqual(nothingVerified);
+    for (const broken of [{ ...desktop, artifactSha256: "AB".repeat(32) }, { ...desktop, artifactSha256: 7 }, { ...desktop, outcome: null },
+      { ...desktop, runtimeVersion: "the new one" }, "updated"]) {
+      expect(() => validateChildJob(job("update", "done", [{ state: "succeeded", desktop: broken }]))).toThrow("desktop");
+    }
+  });
+
   test("refusals: 409 exits 5, an older Home exits 4 with the update message, link_not_found keeps the route's", async () => {
     expect((await run(["sync", "--link-id", LINK], deps(() => ({ status: 409, body: { error: { code: "link_operation_in_progress", message: "x" } } })))).code).toBe(5);
     const noRoute = await run(["update", "--all", "--yes"], deps(() => ({ status: 404, body: { error: "not found" } })));

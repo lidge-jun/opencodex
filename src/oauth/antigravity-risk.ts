@@ -61,7 +61,8 @@ export const ANTIGRAVITY_RISK_WARNING = [
   "  - Getting access back depends on Google's appeal process and is not guaranteed.",
   "  - Use only a separate Google account you can afford to lose. Never use your main, personal,",
   "    school, or work account.",
-  "  Safer option: use a Gemini API key (Google AI Studio or Vertex AI) instead.",
+  "  Safer option: use a Gemini API key (Google AI Studio or Gemini Enterprise Agent Platform)",
+  "  instead.",
   "",
 ].join("\n");
 

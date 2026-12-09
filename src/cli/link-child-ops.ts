@@ -2,6 +2,7 @@ import type { ChildItemState, ChildJob, ChildJobItem, ChildOp } from "../link/ch
 import { CATALOG_FANOUT, CHILD_CODEX_RESTART, CHILD_UPDATES, type ChildPolicyRead } from "../link/child-policy";
 import { CliUsageError, RuntimeApiError, printData, rejectArgs, takeFlag, takeIntegerOption, takeJsonFlag, takeOption } from "./runtime-api";
 import type { LinkCliDeps } from "./link";
+import { parseStrictSemver } from "../lib/strict-semver";
 
 type LinkRequest = <T>(path: string, init: RequestInit, deps: LinkCliDeps) => Promise<T>;
 
@@ -30,7 +31,8 @@ export const CHILD_ITEM_WAIT_MS: Readonly<Record<ChildOp, number>> = {
   observe: 120_000,                 // wp2's value: one 60 s plan probe, one read-only inspection
   sync: 420_000,                    // platform probe 30 s + two pinned syncs of 180 s
   "restart-codex": 420_000,
-  update: 2_100_000,                // probe 30 s + identity sync 180 s + plan 60 s + apply 900 s + 120 s grace
+  update: 3_000_000,                // probe 30 s + identity sync 180 s + plan 60 s + Desktop check 60 s (#9395)
+                                    // + apply (Desktop 1 740 s, orchestrated at most 900 s) + 120 s grace
                                     // + post-update sync with retry 2 × 360 s + 30 s
 };
 /** Never poll longer than this from submission, queued or not; the Home keeps a finished job one hour. */
@@ -88,6 +90,17 @@ export function validateChildJob(value: unknown): ChildJob {
         // A wp3 Home always sends restart.requested; an older document may not.
         ...(key === "restart" && nested.requested !== undefined ? { requested: text(nested.requested, `item ${index} restart.requested`) } : {}),
         ...(nested.reason === undefined ? {} : { reason: nullableText(nested.reason, `item ${index} ${key}.reason`) }) };
+    }
+    // #9395: a Desktop Child's update evidence. outcome is an open enum kept for display; the digest and version are exact.
+    if (raw.desktop !== undefined && raw.desktop !== null) {
+      const desktop = raw.desktop;
+      if (!isRecord(desktop)) return fail(`item ${index} desktop`);
+      const sha = nullableText(desktop.artifactSha256, `item ${index} desktop.artifactSha256`);
+      if (sha !== null && !/^[0-9a-f]{64}$/.test(sha)) fail(`item ${index} desktop.artifactSha256`);
+      const runtimeVersion = nullableText(desktop.runtimeVersion, `item ${index} desktop.runtimeVersion`);
+      if (runtimeVersion !== null && parseStrictSemver(runtimeVersion) === null) fail(`item ${index} desktop.runtimeVersion`);
+      item.desktop = { outcome: text(desktop.outcome, `item ${index} desktop.outcome`) as NonNullable<ChildJobItem["desktop"]>["outcome"],
+        artifactSha256: sha, runtimeVersion };
     }
     return item;
   });

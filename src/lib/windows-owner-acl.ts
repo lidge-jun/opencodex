@@ -18,7 +18,9 @@ export interface WindowsPrivateEntry {
  *   serving token or a kernel-equivalent owner (SYSTEM, Administrators, TrustedInstaller)
  *   must own the object, and no grantee outside the trusted write set may hold write,
  *   create, delete or DACL/owner control, including inherit-only templates for
- *   children this process may create. Read grants to anyone are fine.
+ *   children this process may create. Read grants to anyone are fine. An inherit-only
+ *   CREATOR OWNER template (the stock Program Files ACL) is also fine: it is replaced by
+ *   the creator of each new child, who already needed create rights on this object.
  * - "trusted-ancestry": the POSIX uid∈{euid,0} + non-shared-writable ancestor analog.
  *   The owner must be the serving token or a kernel-equivalent owner (SYSTEM,
  *   Administrators, TrustedInstaller — each can already take ownership of any object,
@@ -67,6 +69,8 @@ const READ_MASK = 0x80000000 /* GENERIC_READ */ | 0x20000000 /* GENERIC_EXECUTE 
   | 0x8 /* FILE_READ_EA */ | 0x1 /* FILE_READ_DATA/LIST */;
 const CREATE_MASK = 0x4 /* FILE_APPEND_DATA/ADD_SUBDIRECTORY */ | 0x2 /* FILE_WRITE_DATA/ADD_FILE */;
 const INHERIT_ONLY_ACE = 0x8;
+/** CREATOR OWNER: on an inherit-only template it stands for whoever creates the child. */
+const CREATOR_OWNER = "S-1-3-0";
 
 // This script is constant. Literal paths are environment data, never PowerShell source.
 // Read the descriptor through .NET (Owner, Group and Access, as Get-Acl does). Get-Acl is a module-autoloaded
@@ -273,6 +277,9 @@ function confinedEntryOk(entry: ParsedEntry | null, run: ParsedAclRun, policy: W
     if (ace.type !== 0) return false; // only ACCESS_ALLOWED records can be evaluated.
     if (ace.flags === null || ace.mask === null || ace.sid === null) return false;
     if (policy === "trusted-ancestry" && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
+    // Each child gets this template as a grant to its own creator, who needed create rights here,
+    // and those rights are held only by grantees this loop admits.
+    if (ace.sid === CREATOR_OWNER && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
     if (ace.sid === run.user || TRUSTED_WRITE_SIDS.has(ace.sid)) continue;
     // Create rights on a sticky trusted ancestor are safe for that ancestor itself,
     // but an inherit-only template would grant them inside a newly created child.

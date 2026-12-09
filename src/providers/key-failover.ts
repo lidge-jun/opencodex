@@ -34,6 +34,7 @@ import { ProviderApiKeyPausedError } from "./api-key-pause-state";
 // probe machinery onto it.
 import { cachedApiKeyQuota } from "./quota-key-accounts";
 import { isDisplayOnlyQuota } from "./quota-types";
+import { turnReplayRefusal } from "../lib/turn-replay-gate";
 
 // ---- cooldown state (api-key-cooldowns.ts; a running server persists it until expiry) ----
 
@@ -1026,6 +1027,8 @@ export function rotateProviderTransportOn429(
   routedProvider: OcxProviderTransport,
   options: RotateProviderTransportOptions = {},
 ): OcxProviderTransport | null {
+  // A rotated key exists to send the same turn again; a sealed turn may not be sent again.
+  if (turnReplayRefusal() !== undefined) return null;
   const rotated = rotateKeyOn429(
     config,
     providerName,
@@ -1047,6 +1050,7 @@ export function rotateProviderTransportOn401(
   routedProvider: OcxProviderTransport,
   options: Omit<RotateProviderTransportOptions, "retryAfter"> = {},
 ): OcxProviderTransport | null {
+  if (turnReplayRefusal() !== undefined) return null;
   const rotated = rotateKeyOn401(config, providerName, options.now, options.attemptedKey,
     options.attemptedSelection ?? routedProvider._apiKeyAttempt);
   if (!rotated) return null;

@@ -1152,7 +1152,7 @@ describe("agy acp use policy at runTurn", () => {
       expect(h.spawned).toBe(0);
       expect(h.probed).toBe(0);
       expect(terminal(h)).toEqual([expect.objectContaining({ type: "error", status: 403, errorType: "permission_error", code })]);
-      expect((terminal(h)[0] as { message: string }).message).toMatch(/Gemini API key or Vertex AI/);
+      expect((terminal(h)[0] as { message: string }).message).toContain("Gemini API key or Gemini Enterprise Agent Platform");
     }
   });
 

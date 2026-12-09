@@ -993,6 +993,14 @@ Si un proxy no puede transportar el flujo HTTP/2 predeterminado de Cursor, estab
 o en su alias `"h1"`. Esto cambia la inferencia al transporte de compatibilidad `RunSSE` + `BidiAppend` de Cursor y también usa HTTP/1.1 para el descubrimiento con `GetUsableModels`. El valor requiere una `baseUrl` HTTPS. Déjelo sin definir o use `"auto"` para conservar el comportamiento HTTP/2 existente. En el panel elija
 **Proveedores → Cursor → Configuración → Transporte de Cursor**.
 
+Experimental: con `OPENCODEX_CURSOR_HELD_RUN=1` en el entorno del proxy, una ejecución de Grok 4.6 o
+Grok 4.7 sigue abierta mientras el cliente ejecuta una herramienta solicitada, y el resultado se envía
+por esa misma ejecución. Sin esa variable, la siguiente solicitud abre una ejecución nueva que el
+modelo puede leer como un turno nuevo del usuario. La ejecución retenida solo se usa cuando la siguiente
+solicitud responde con texto a todas las llamadas pendientes de la misma cuenta, conversación y modelo;
+cualquier otro caso, el transporte HTTP/1.1, una ejecución inactiva durante 10 minutos o una
+ejecución cerrada porque hay más de 24 retenidas (primero la más antigua) vuelve a reenviar el historial. Está desactivado de forma predeterminada.
+
 La escalera de optimización del Cursor Router se expone como ids de Codex separados porque el selector no puede representar los parámetros de modelo específicos de Cursor:
 
 | Modelo Codex | Modo router Cursor |

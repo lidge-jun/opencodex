@@ -308,7 +308,7 @@ interface BlockedModelRedirectState {
   requestedModel?: string;
 }
 
-function crossProviderRedirectTarget(config: OcxConfig, providerName: string, value: string | undefined): string | undefined {
+export function crossProviderRedirectTarget(config: OcxConfig, providerName: string, value: string | undefined): string | undefined {
   if (!value) return undefined;
   const slash = value.indexOf("/");
   if (slash <= 0) return undefined;
