@@ -184,6 +184,9 @@ describe("linked Windows Child skew advice", () => {
     for (const other of [computeVersionSkew("2.43.0", "2.100.12"), computeVersionSkew("2.100.12", "2.100.12"), computeVersionSkew("2.100.12", undefined)]) {
       expect(withLinkChildSkewAdvice(other, { linkId: "lnk_x", owner: "home" })).toBe(other);
     }
+    // A Desktop remedy wins: the Desktop shell repeats that warning verbatim.
+    const desktop = { ...newer, warning: "OpenCodex Desktop 2.100.12 is installed, …", remedy: "Check for Updates…" };
+    expect(withLinkChildSkewAdvice(desktop, { linkId: "lnk_x", owner: "child" })).toBe(desktop);
   });
 
   const broken = () => { throw new Error("unreadable"); };

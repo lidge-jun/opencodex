@@ -103,13 +103,14 @@ export type LinkOwner = "child" | "home" | "unknown";
  * the link decides the disconnect: a Child-initiated link refuses `--expect-link` and its plain
  * disconnect also revokes it on the Home, while a Home-initiated one keeps its Home record after a
  * Child-side disconnect, so it is removed on the Home first. When the owner is unknown, it names
- * only where to look, since both disconnect orders can refuse.
+ * only where to look, since both disconnect orders can refuse. A skew that already carries a Desktop
+ * remedy (src/cli/desktop-runtime-skew.ts) is left alone: that advice wins.
  */
 export function withLinkChildSkewAdvice(
   skew: VersionSkew,
   link: { linkId?: string; owner: LinkOwner } | null,
 ): VersionSkew {
-  if (!link || skew.relation !== "cli-newer") return skew;
+  if (!link || skew.relation !== "cli-newer" || skew.remedy) return skew;
   const id = link.linkId;
   let steps: string;
   if (link.owner === "child") {
