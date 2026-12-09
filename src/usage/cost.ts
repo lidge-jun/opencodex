@@ -19,6 +19,7 @@ import {
 import type { AttemptTierOutcome, OcxUsage } from "../types";
 import type { PromptLengthPricing } from "../types/provider";
 import { canonicalFastTierMarker } from "../providers/fastwire";
+import { officialFlexPrice, OPENAI_FLEX_PRICING_SOURCE } from "../providers/openai-flex";
 import { CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { baseProviderLabel } from "../providers/label";
 import type { PersistedUsageAttempt, UsageStatus } from "./log";
@@ -873,6 +874,30 @@ function resolveAttemptCost(
   return { cost: calculateCost(tokens, cost4) };
 }
 
+// Undefined delegates to the normal pricing path (including credits and operator overrides).
+// Null means Flex was served but its observed usage cannot be priced from the published row.
+function confirmedFlexEstimate(
+  input: CostInput & { usage: OcxUsage }, outcome: AttemptTierOutcome | undefined,
+  tokens: CostTokens | null, base: MatchedPrice | null, creditPrices: ReadonlyMap<string, number>,
+): (Pick<CostEstimate, "tokens" | "cost" | "estimated" | "contextTier"> & { price: MatchedPrice }) | null | undefined {
+  const model = outcome?.firstPartyOpenAiFlexModel;
+  if (!model || outcome?.wireKind !== "service-tier" || outcome.wireValue !== "flex"
+    || outcome.responseTierAuthoritative === false || outcome.responseServiceTier !== "flex"
+    || base?.source === "user" || creditCost(input.provider, input.usage, creditPrices).kind !== "absent") return undefined;
+  const row = officialFlexPrice(model, input.usage.inputTokens);
+  // The normalized cache-write counter doesn't distinguish OpenAI's 30m and 12h rates.
+  if (!row || !tokens || !costTokensWithinBound(tokens) || tokens.cacheWrite !== 0
+    || (tokens.cacheRead > 0 && row.band[2] === null)) return null;
+  const provider = base?.provider ?? input.provider;
+  const cost4 = scaleCost4({ input: row.band[0], output: row.band[1], cacheRead: row.band[2] ?? 0, cacheWrite: 0 },
+    base?.multiplier ?? activePriceMultipliers().get(input.provider) ?? 1);
+  const price: MatchedPrice = { provider, modelId: model, cost4, source: "expected", status: "verified",
+    sourceRef: OPENAI_FLEX_PRICING_SOURCE, ...(base?.multiplier !== undefined ? { multiplier: base.multiplier } : {}),
+    ...(base?.apiEquivalent ? { apiEquivalent: true } : {}) };
+  return { tokens, price, cost: calculateCost(tokens, cost4), estimated: isEstimated(input.usage, input.usageStatus, price.status),
+    ...(row.long ? { contextTier: "long" } : {}) };
+}
+
 export function estimateAttemptCost(
   attempt: AttemptCostInput,
   overlays: readonly ExpectedPriceOverlay[] = EXPECTED_PRICE_OVERLAYS,
@@ -883,6 +908,8 @@ export function estimateAttemptCost(
   if (!hasMeasuredUsage(attempt)) return null;
   const tokens = normalizeCostTokens(attempt.usage);
   const price = resolveMatchedPrice(attempt.provider, attempt.model, overlays, userOverlays, attempt);
+  const flex = confirmedFlexEstimate(attempt, attempt.tierOutcome, tokens, price, creditPrices);
+  if (flex !== undefined) return flex === null ? null : { ...flex, ordinal: attempt.ordinal, provider: attempt.provider, model: attempt.model };
   if (!price) return null;
   const attemptServiceTier = attempt.tierOutcome
     ? serviceTierContextFromOutcome(attempt.tierOutcome)
@@ -1061,8 +1088,10 @@ export function estimateRequestCost(
   if (!hasMeasuredUsage(input)) return null;
   const tokens = normalizeCostTokens(input.usage);
   const price = resolveMatchedPrice(input.provider, input.model, overlays, userOverlays, input);
-  if (!price) return null;
   const outcome = typeof input.serviceTier === "object" ? input.serviceTier.tierOutcome : undefined;
+  const flex = confirmedFlexEstimate(input, outcome, tokens, price, creditPrices);
+  if (flex !== undefined) return flex;
+  if (!price) return null;
   const [tieredCost4, contextTier, contextPriorityLowerBound, customThresholdApplied] = applyPromptLengthPricing(
     price.cost4, price.provider, input.model, input.usage.inputTokens, input.serviceTier, price.promptLengthPricing,
   );
