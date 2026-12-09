@@ -637,9 +637,13 @@ pub async fn drain_current(app: &AppHandle) -> DrainVerdict {
         // This app never started a runtime, so it does not stop one.
         return DrainVerdict::Drained;
     };
-    match drain_verdict(confirm(&proxy, child_pid, &watch).await) {
-        Some(verdict) => verdict,
-        None => {
+    // A listener that is not the recorded child (a stale child record whose port a service took) is
+    // left alone and counts as drained; the update path then stops such a service (#8938).
+    match confirm(&proxy, child_pid, &watch).await {
+        Ownership::Gone => DrainVerdict::Drained,
+        Ownership::Foreign => DrainVerdict::Drained,
+        Ownership::Unknown => DrainVerdict::OwnershipUnknown,
+        Ownership::Ours => {
             let deadline = Instant::now() + runtime_stop::DEADLINE;
             let result = runtime_stop::run(app, deadline).await;
             if result.is_stopped() {
@@ -651,17 +655,6 @@ pub async fn drain_current(app: &AppHandle) -> DrainVerdict {
                 DrainVerdict::Failed
             }
         }
-    }
-}
-
-/// What the drain concludes from who holds the endpoint; None when it is this app's child, which
-/// the bundled stop has to end first. A listener that is not the recorded child (a stale child
-/// record whose port a service took) is left alone and counts as drained.
-fn drain_verdict(ownership: Ownership) -> Option<DrainVerdict> {
-    match ownership {
-        Ownership::Gone | Ownership::Foreign => Some(DrainVerdict::Drained),
-        Ownership::Unknown => Some(DrainVerdict::OwnershipUnknown),
-        Ownership::Ours => None,
     }
 }
 
@@ -701,26 +694,16 @@ fn hide_windows(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        decide, drain_verdict, with_service_stopped, AbortedRestart, DrainVerdict, ExitCoordinator,
-        ExitDecision, ExitPhase, ExitReason, Ownership, RestartReadiness, Supervision,
+        decide, with_service_stopped, AbortedRestart, DrainVerdict, ExitCoordinator, ExitDecision,
+        ExitPhase, ExitReason, RestartReadiness, Supervision,
     };
     use crate::tray_availability::TrayAvailability;
 
     #[test]
     fn a_stale_child_record_still_stops_the_service_before_the_installer_runs() {
-        // The recorded child exited and a service took the port: the listener is not the child,
-        // so the drain leaves it alone and reports drained (#8938).
-        assert_eq!(
-            drain_verdict(Ownership::Foreign),
-            Some(DrainVerdict::Drained)
-        );
-        assert_eq!(drain_verdict(Ownership::Gone), Some(DrainVerdict::Drained));
-        assert_eq!(
-            drain_verdict(Ownership::Unknown),
-            Some(DrainVerdict::OwnershipUnknown)
-        );
-        assert_eq!(drain_verdict(Ownership::Ours), None);
-        // After that drain the service stop runs, and only its success lets the installer start.
+        // The recorded child exited and a service took the port: the drain reads that listener as
+        // foreign and reports drained (pinned in tests/clients/desktop-exit-ownership.test.ts).
+        // The service stop then runs, and only its success lets the installer start (#8938).
         let refused =
             tauri::async_runtime::block_on(with_service_stopped(DrainVerdict::Drained, || async {
                 Err("ocx service stop exited with 1".to_owned())
