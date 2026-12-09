@@ -87,15 +87,20 @@ export function mapCodexAuthContextErrorToResponse(
   if (error instanceof CodexDaybreakSelectionError) {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", error.message), "model_availability");
   }
+  // A local recovery hold refused this request before inference, not because quota ran out.
+  // Preserve the limiter's deadline; this response does not admit an early recovery probe.
+  if (error instanceof CodexRecoveryWithheldError) {
+    const retryAfter = String(Math.max(1, Math.ceil((error.cooldownUntil - options.now) / 1000)));
+    return markProxyError(formatErrorResponse(503, "server_busy", error.message, { retryAfter }), "recovery");
+  }
   if (error instanceof CodexAccountCooldownError) {
     const response = cooldownErrorResponse(error, options.now, options.accountSelector);
     if (error instanceof CodexMainAccountCreditsOffError || error instanceof CodexPoolAccountCreditsOffError) {
       return markProxyQuotaExhaustion(response);
     }
-    // Exact class only (#7850): main hard-lock, credit, Reserve, recovery-withheld and future
+    // Exact class only (#7850): main hard-lock, credit, Reserve and future
     // policy subclasses keep their own retry semantics, including in combo target cooldowns.
     const presentation = error instanceof CodexMainAccountHardLockError ? "hard_lock"
-      : error instanceof CodexRecoveryWithheldError ? "recovery"
       : error instanceof CodexReserveUnavailableError ? undefined
       : options.accountSelector ? "cooldown_pinned" : "cooldown";
     return markProxyError(error.constructor === CodexAccountCooldownError ? markCodexAccountCooldownResponse(response) : response, presentation);
