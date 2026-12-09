@@ -68,6 +68,8 @@ function quoted(bundle: DesktopBundleCli): string {
 
 /** The shell's Check for Updates item; not a command line, but the action that fixes it. */
 export const DESKTOP_UPDATE_ACTION = "Check for Updates…";
+/** The tray item of the other running Desktop that supervises the runtime. */
+export const DESKTOP_QUIT_ACTION = "Quit";
 
 function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: string; warning: string } | null {
   const bundle = context.bundle;
@@ -93,7 +95,17 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
   // package updater refuses on, and another installation's Desktop is not this app's to stop.
   const supervision = context.supervision;
   if (!supervision || supervision.kind === "unknown" || supervision.kind === "unsupported") return null;
-  if (supervision.kind === "desktop") return same(supervision.app, bundle.desktop) ? { remedy: stop, warning: stopWarning } : null;
+  if (supervision.kind === "desktop") {
+    // Its live parent is another OpenCodex Desktop process from this installation, which starts a
+    // stopped child again after a short backoff; quitting that app stops it for good.
+    return same(supervision.app, bundle.desktop)
+      ? {
+        remedy: DESKTOP_QUIT_ACTION,
+        warning: `${head} Another OpenCodex Desktop process from this installation runs it and would start it again. `
+          + `Choose ${DESKTOP_QUIT_ACTION} in that app's tray menu, which also stops its proxy, then choose Retry.`,
+      }
+      : null;
+  }
   if (context.service.kind === "unknown") return null;
   if (context.service.kind === "none") return { remedy: stop, warning: stopWarning };
   // A service whose recorded owner is not the CLI: the service verbs refuse a foreign owner and the
@@ -124,16 +136,18 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
     }
     // The npm bin name: the Desktop's own PATH entry provides only ocx, so this reaches the
     // package the service runs. An exact version, so the service lands on this app's version.
-    const update = `opencodex update --yes --json --version ${cli}`;
     // On macOS and Linux the package launcher hands every other verb to this Desktop's ocx when its
     // terminal command is enabled, and a service verb run there would move the service onto it.
-    // `update` is never handed off; the restart opts out explicitly. Windows hands off by PATH only,
-    // and `opencodex` is never the Desktop's command there.
-    const restart = bundle.platform === "win32" ? "opencodex service restart" : "OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart";
+    // `update` itself is never handed off, but the `service repair` it runs after a successful
+    // apply inherits its environment, so both commands opt out. Windows hands off by PATH only, and
+    // `opencodex` is never the Desktop's command there.
+    const prefix = bundle.platform === "win32" ? "" : "OCX_NO_DESKTOP_HANDOFF=1 ";
+    const update = `${prefix}opencodex update --yes --json --version ${cli}`;
+    const restart = `${prefix}opencodex service restart`;
     return {
       remedy: update,
       warning: `${head} The background service runs the separately installed opencodex package. `
-        + `Update it to ${cli} with: ${update} (if its result does not show "healthy":true, `
+        + `Update it to ${cli} with: ${update} (unless its result shows both "applied":true and "healthy":true, `
         + `run: ${restart}), then choose Retry. `
         + "Taking the proxy over from this app does not last: the service starts it again at the next sign-in.",
     };

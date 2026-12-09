@@ -34,17 +34,19 @@ this machine and repeats it in the additive `versionSkew.remedy` (#8938). Window
 the shell's refusal detail says it did not attach, because the same warning also sits beside a still-offered takeover. Unknown ownership names
 nothing. A newer runtime asks for the tray's Check for Updates… (plus the elevated `update --desktop`
 on Windows). For an older runtime, first match wins: supervision that is missing, unknown or
-unsupported, or another installation's Desktop, names nothing; a runtime this installation's app
-supervises is stopped with the bundled `ocx stop`; an unreadable install state names nothing; no
+unsupported, or another installation's Desktop, names nothing; a runtime whose live parent is another
+process of this installation's app names that app's tray **Quit** (a bare `ocx stop` would lose to its
+restart backoff); an unreadable install state names nothing; no
 registered service means `ocx stop`; a registered service whose recorded owner is not the CLI names
 nothing, because the service verbs refuse a foreign owner and the package updater refuses a
 Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` needs
 `ocx service restart`; a Windows Task Scheduler service on the separately installed package moves onto the
 bundled runtime with `ocx service install`; elsewhere, and for the native backend, a package service is
 updated to this app's exact
-version with `opencodex update --yes --json --version <v>` (then `opencodex service restart`, prefixed with `OCX_NO_DESKTOP_HANDOFF=1` on macOS and Linux where the
-package launcher would otherwise hand the verb to the Desktop's `ocx`, when its
-result does not show `"healthy":true`), and the warning says a
+version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` unless its
+result shows both `"applied":true` and `"healthy":true`; on macOS and Linux both commands are prefixed
+with `OCX_NO_DESKTOP_HANDOFF=1`, because the package launcher would otherwise hand the restart, and the
+`service repair` a successful update runs, to the Desktop's `ocx`), and the warning says a
 takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
 `incomparable` relations, get no remedy. `ocx status` probes the same supervision evidence.
 `Resolved::version_refusal`
@@ -71,16 +73,22 @@ Declining attaches as a guest; a failed claim does not pretend a stopped runtime
 
 During an in-app update, `exit::prepare_restart` (the updater's coordinated restart only, never the
 tray's Stop or Quit) asks `desktop/src-tauri/src/service_resume.rs` what to do once the drain reports
-`Drained` for an app that started no runtime: the bundled `ocx resolve --json` carries an additive
+`Drained`, whether this app never started a runtime or its recorded child has since given the port to
+another listener (the drain reads that listener as foreign and leaves it alone; `exit::drain_verdict`,
+`exit::with_service_stopped`): the bundled `ocx resolve --json` carries an additive
 `service` projection (`none`, `unknown`, or `registered` with the Windows `backend` and whether its
 recorded executable is this CLI's own, `runtime: "this-cli"`). A live Task Scheduler service on this
 app's `ocx.exe` would hold the file the installer replaces, so the shell writes a one-shot
 `service-resume.json` (the configuration home) into its config directory and runs the bundled
 `ocx service stop`; a failed or timed-out stop, or an unanswered resolve, turns the verdict into
-`DrainFailed`, which keeps `msiexec` from starting. The next run that proves nothing listens on that
-home (a relaunch, or the recovery after a failed install) runs the bundled `ocx service start` instead
-of spawning its own runtime, removes the marker once that start returns, and attaches to the service;
-a failed start is reported and the run starts its own runtime. This is what the
+`DrainFailed`, which keeps `msiexec` from starting. The marker is written before the stop and kept
+when the stop fails, because the task may have ended before its proof failed. The next run that proves
+nothing listens on that home (a relaunch, or the recovery after a failed install) runs the bundled
+`ocx service start` instead of spawning its own runtime and attaches to the service; the marker is
+removed only once that service answers and identifies itself. A failed start ends the run with the
+marker kept and names `ocx service start` or `ocx service uninstall`, so no runtime of this app starts
+beside a task that may still be coming up. A run that finds the scheduler service on this `ocx` already
+live also removes the marker, so a later deliberate `ocx service stop` stays stopped. This is what the
 `service.desktop-runtime/1` contract promises. On Windows a Task Scheduler service on the package moves onto
 the bundled runtime with `"<ocx>" service install` (the remedy the warning names); the native backend
 and other platforms keep the exact-version package update.

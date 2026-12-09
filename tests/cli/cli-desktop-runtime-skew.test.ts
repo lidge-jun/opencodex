@@ -53,15 +53,18 @@ describe("Desktop runtime skew remedy (#8938)", () => {
       service: state({ backend: undefined }),
     }));
     expect(skew.relation).toBe("cli-newer");
-    expect(skew.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+    expect(skew.remedy).toBe("OCX_NO_DESKTOP_HANDOFF=1 opencodex update --yes --json --version 2.100.5");
     expect(skew.warning).toContain("2.100.5");
     expect(skew.warning).toContain("2.100.3");
     expect(skew.warning).toContain("opencodex update --yes --json --version 2.100.5");
-    expect(skew.warning).toContain('"healthy":true');
-    // macOS and Linux hand service verbs to the Desktop's ocx; the restart has to stay with the package.
+    expect(skew.warning).toContain('unless its result shows both "applied":true and "healthy":true');
+    // macOS and Linux hand service verbs to the Desktop's ocx, including the service repair a
+    // successful update runs; both the update and the restart have to stay with the package.
+    expect(skew.warning).toContain("with: OCX_NO_DESKTOP_HANDOFF=1 opencodex update --yes --json --version 2.100.5 (");
     expect(skew.warning).toContain("run: OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart)");
     // Windows hands off by PATH only, where `opencodex` is never the Desktop's command.
     const native = withDesktopSkewRemedy(cliNewer(), ctx({ service: state({ backend: "native" }) }));
+    expect(native.remedy).toBe("opencodex update --yes --json --version 2.100.5");
     expect(native.warning).toContain("run: opencodex service restart)");
     expect(native.warning).not.toContain("OCX_NO_DESKTOP_HANDOFF");
     expect(skew.warning).toContain("next sign-in");
@@ -92,11 +95,15 @@ describe("Desktop runtime skew remedy (#8938)", () => {
     expect(skew.warning).toContain("Retry");
   });
 
-  test("a runtime this installation supervises is stopped first; another installation's is not this app's", () => {
+  test("a runtime another process of this installation supervises means quitting that app; another installation's is not this app's", () => {
     const supervised = withDesktopSkewRemedy(cliNewer(), ctx({
       supervision: { kind: "desktop", runtimePid: 7, supervisorPid: 6, app: "e:\\app\\opencodex\\OpenCodex-Desktop.exe", proxy: WIN.ocx },
     }));
-    expect(supervised.remedy).toBe(OCX + " stop");
+    // ocx stop would lose a race with that app's restart backoff.
+    expect(supervised.remedy).toBe("Quit");
+    expect(supervised.warning).toContain("Choose Quit in that app's tray menu");
+    expect(supervised.warning).toContain("Retry");
+    expect(supervised.warning).not.toContain(OCX + " stop");
     const plain = cliNewer();
     // Another installation's Desktop supervises it: nothing this app can run fixes that.
     expect(withDesktopSkewRemedy(plain, ctx({

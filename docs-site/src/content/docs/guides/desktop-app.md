@@ -382,10 +382,10 @@ machine. Run it (the Windows commands are written for PowerShell), then choose *
   `opencodex` package**: `& "<install folder>\ocx.exe" service install` moves the service onto the
   app's own runtime (see below), so later app updates update it too.
 - **Elsewhere, or for a native (WinSW) service, the proxy is older and runs from the `opencodex`
-  package**: `opencodex update --yes --json --version <app version>`. If its JSON result does not show
-  `"healthy":true`, run `opencodex service restart` (on macOS and Linux,
-  `OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart`, so the command reaches the package rather than
-  the app's `ocx`).
+  package**: `opencodex update --yes --json --version <app version>`. Unless its JSON result shows both
+  `"applied":true` and `"healthy":true`, run `opencodex service restart`. On macOS and Linux both
+  commands start with `OCX_NO_DESKTOP_HANDOFF=1`, so they and the service refresh the update runs stay
+  with the package rather than the app's `ocx`.
 
   Taking the proxy over from the app is not a lasting fix for either, because the service starts
   it again at the next sign-in.
@@ -393,6 +393,9 @@ machine. Run it (the Windows commands are written for PowerShell), then choose *
   `& "<install folder>\ocx.exe" service restart` (on macOS and Linux, the bundled `ocx` path).
 - **The proxy is older and no service manages it**: `& "<install folder>\ocx.exe" stop`; the app
   then starts its own proxy.
+- **The proxy is older and another running OpenCodex Desktop from this installation started it**:
+  choose **Quit** in that app's tray menu, which also stops its proxy. Stopping the proxy alone does
+  not last, because that app starts it again.
 - **The proxy is newer than the app**: update the app with **Check for Updates…** in the tray menu
   (on Windows also `ocx.exe update --desktop` from an elevated terminal).
 
@@ -412,8 +415,9 @@ The app is used only when its folder and both executables can be changed by nobo
 the system (the default `Program Files` installation qualifies; a folder on a data drive that
 every user can write to does not), and only when the installed app supports this. Otherwise the
 service keeps the package runtime and the command prints why. The service also remembers the
-package runtime: if the app's `ocx.exe` is missing for more than about two minutes, for example
-after uninstalling the app, the service starts the package runtime instead. Set
+package runtime: if the app's `ocx.exe` is missing or incomplete for more than about two minutes,
+for example after uninstalling the app, or keeps exiting right after it starts, the service runs the
+package runtime until a working `ocx.exe` is back. Set
 `OCX_NO_DESKTOP_HANDOFF=1`, or choose a runtime with `OPENCODEX_BUN_PATH`, to keep the package
 runtime. A native (WinSW) service and the Codex auto-start shim keep the package runtime.
 

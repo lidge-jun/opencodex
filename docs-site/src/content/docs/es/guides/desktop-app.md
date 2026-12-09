@@ -196,10 +196,11 @@ que corrige este equipo. Ejecútalo (los comandos de Windows están escritos par
   al runtime de la propia aplicación (ver más abajo), de modo que las siguientes actualizaciones de la
   aplicación también lo actualizan.
 - **En otros sistemas, o para un servicio nativo (WinSW), el proxy es más antiguo y se ejecuta desde el
-  paquete `opencodex`**: `opencodex update --yes --json --version <app version>`. Si su resultado JSON
-  no muestra `"healthy":true`, ejecuta `opencodex service restart` (en macOS y Linux,
-  `OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart`, para que el comando llegue al paquete y no al
-  `ocx` de la aplicación).
+  paquete `opencodex`**: `opencodex update --yes --json --version <app version>`. Salvo que su resultado
+  JSON muestre a la vez `"applied":true` y `"healthy":true`, ejecuta `opencodex service restart`. En
+  macOS y Linux ambos comandos empiezan por `OCX_NO_DESKTOP_HANDOFF=1`, para que ellos y la
+  actualización del servicio que ejecuta la actualización se queden en el paquete y no pasen al `ocx`
+  de la aplicación.
 
   Tomar el control del proxy desde la aplicación no lo resuelve de forma duradera en ninguno de los dos
   casos, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
@@ -207,6 +208,9 @@ que corrige este equipo. Ejecútalo (los comandos de Windows están escritos par
   aplicación**: `& "<install folder>\ocx.exe" service restart` (en macOS y Linux, la ruta del `ocx` incluido).
 - **El proxy es más antiguo y ningún servicio lo gestiona**: `& "<install folder>\ocx.exe" stop`; después
   la aplicación inicia su propio proxy.
+- **El proxy es más antiguo y lo inició otra OpenCodex Desktop de esta instalación que sigue abierta**:
+  elige **Quit** en el menú de la bandeja de esa aplicación, lo que también detiene su proxy. Detener
+  solo el proxy no basta, porque esa aplicación lo vuelve a iniciar.
 - **El proxy es más reciente que la aplicación**: actualiza la aplicación con **Check for Updates…** en
   el menú de la bandeja (en Windows también `ocx.exe update --desktop` desde una terminal con
   privilegios elevados).
@@ -228,8 +232,10 @@ La aplicación solo se usa cuando su carpeta y ambos ejecutables solo pueden mod
 (la instalación predeterminada en `Program Files` lo cumple; una carpeta en una unidad de datos en la
 que cualquier usuario puede escribir, no) y solo cuando la aplicación instalada lo admite. En caso
 contrario, el servicio conserva el runtime del paquete y el comando indica el motivo. El servicio
-también recuerda el runtime del paquete: si el `ocx.exe` de la aplicación falta durante más de unos dos
-minutos, por ejemplo tras desinstalar la aplicación, el servicio inicia el runtime del paquete. Define
+también recuerda el runtime del paquete: si el `ocx.exe` de la aplicación falta o está incompleto durante
+más de unos dos minutos, por ejemplo tras desinstalar la aplicación, o se cierra repetidamente justo
+después de iniciarse, el servicio ejecuta el runtime del paquete hasta que vuelva a haber un `ocx.exe`
+que funcione. Define
 `OCX_NO_DESKTOP_HANDOFF=1`, o elige un runtime con `OPENCODEX_BUN_PATH`, para conservar el runtime del
 paquete. Un servicio nativo (WinSW) y el shim de inicio automático de Codex conservan el runtime del
 paquete.
