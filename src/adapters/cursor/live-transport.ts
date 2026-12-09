@@ -1,12 +1,9 @@
 import { CursorForegroundShellOwner } from "./native-foreground-shell";
 import http2 from "node:http2";
-import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { namespacedToolName, type OcxProviderConfig, type OcxUsage } from "../../types";
-import { CONNECT_FLAG_END_STREAM, CONNECT_FRAME_HEADER_BYTES, ConnectFrameError, consumeConnectFrames, encodeConnectFrame } from "./framing";
-import { connectFrameDecompressionLimit, connectFrameEncoding, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES, decompressConnectFramePayload } from "./connect-decompress";
-import { CursorFrameWork } from "./frame-work";
+import { encodeConnectFrame } from "./framing";
 import {
-  CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
   CURSOR_MAX_CONNECT_FRAME_BYTES,
   CURSOR_MAX_PENDING_FRAMES,
   CURSOR_PENDING_FRAMES_RESUME,
@@ -23,8 +20,6 @@ import { cursorRequestMessagesFromRaw } from "./request-builder";
 import {
   createCursorContextUsageTracker,
   createCursorProtobufEventState,
-  finalizeTurnEvents,
-  hasBufferedTextToolCalls,
   mapCursorProtobufServerMessage,
   mapSyntheticMcpExecToToolEvents,
   reportableContextTokens,
@@ -33,7 +28,6 @@ import {
 } from "./protobuf-events";
 import {
   AgentClientMessageSchema,
-  AgentServerMessageSchema,
   AskQuestionInteractionResponseSchema,
   AskQuestionRejectedSchema,
   AskQuestionResultSchema,
@@ -57,9 +51,8 @@ import {
   type InteractionResponse,
 } from "./gen/agent_pb";
 import { debugProviderDiagnostic } from "../../lib/debug";
-import { classifyCursorError, CursorUnexpectedCancelError, isCursorAbortError, isCursorBenignCancelError, safeCursorErrorMessage } from "./cursor-errors";
+import { classifyCursorError, CursorUnexpectedCancelError, isCursorAbortError, isCursorBenignCancelError } from "./cursor-errors";
 import { decodeInteractionUpdateExtension, hasCursorTtftBreakdown } from "./wire-extensions";
-import { formatCursorConnectErrorObject, formatCursorGrpcTrailerError } from "./error-details";
 import { mcpArgsFromToolCall } from "./protobuf-events";
 import { OCX_RESPONSES_TOOL_PROVIDER } from "./tool-definitions";
 import {
@@ -96,10 +89,16 @@ import type { CursorStreamHealthClock, CursorTransport, CursorTransportFactoryIn
 import { CursorHttp1BidiConnection } from "./http1-bidi";
 import { isPinnedHttp1 } from "../../lib/upstream-http-version";
 
+import {
+  attachCursorStreamPipeline,
+  CURSOR_CLIENT_VERSION,
+  finalizeAfterDrain,
+  redactCursorForLog,
+  type CursorStreamPipeline,
+} from "./stream-pipeline";
+export { armTimeoutDestroyFallback, createTerminalSettler, finalizeAfterDrain, parseConnectEndStreamError } from "./stream-pipeline";
 const CURSOR_RUN_PATH = "/agent.v1.AgentService/Run";
-const CURSOR_CLIENT_VERSION = "cli-2026.07.08-0c04a8a";
 const HEARTBEAT_MS = 5_000;
-const CURSOR_FIRST_FRAME_TIMEOUT_MS = 30_000;
 /**
  * T04 (senpi #1062 second half): after the first frame, a turn with NO inbound decoded
  * frames for this long is failed instead of waiting for the 300s bridge stall watchdog
@@ -128,7 +127,6 @@ const REAL_STREAM_HEALTH_CLOCK: CursorStreamHealthClock = {
  * after a short grace so any trailing frames (late usage, checkpoint) still land.
  */
 const TURN_ENDED_CLOSE_GRACE_MS = 500;
-const CURSOR_TIMEOUT_DESTROY_GRACE_MS = 1_000;
 const CLIENT_TOOL_FINALIZE_GRACE_MS = 50;
 const GENERIC_TOOL_COUNT_MIN_FINALIZE_GRACE_MS = 750;
 const GENERIC_TOOL_COUNT_MAX_FINALIZE_GRACE_MS = 1_800;
@@ -144,52 +142,7 @@ const GENERIC_TOOL_COUNT_PER_TOOL_GRACE_MS = 125;
 const CHECKPOINT_CAPTURE_GRACE_MS = 1_500;
 const cursorContextUsageTracker = createCursorContextUsageTracker();
 
-/**
- * Single-shot terminal settlement for one Cursor turn: whichever of fail/finish wins first owns
- * the terminal; later calls are no-ops. Prevents double-terminal mutation when multiple sources
- * race (stream error + session error, end + late session error, timeout + destroy error).
- * Exported for direct unit testing — the callbacks are otherwise private to run()/open().
- */
-export function createTerminalSettler(hooks: {
-  fail: (error: Error) => void;
-  finish: () => void;
-  clearTimer: () => void;
-}): { settleFail: (error: Error) => void; settleFinish: () => void; settled: () => boolean } {
-  let settled = false;
-  return {
-    settleFail(error) {
-      if (settled) return;
-      settled = true;
-      hooks.clearTimer();
-      hooks.fail(error);
-    },
-    settleFinish() {
-      if (settled) return;
-      settled = true;
-      hooks.clearTimer();
-      hooks.finish();
-    },
-    settled: () => settled,
-  };
-}
 
-/**
- * Arm the post-close destroy fallback for a timed-out turn: close() waits for in-flight frames,
- * but a dead socket can ignore it, leaving a stalled TLS session past the timeout. Exported for
- * unit testing with fakes. The timer is unref'd so it never holds the process open.
- */
-export function armTimeoutDestroyFallback(
-  stream: { destroyed: boolean; destroy: () => void },
-  session: { destroyed: boolean; destroy: () => void },
-  graceMs: number,
-): ReturnType<typeof setTimeout> {
-  const timer = setTimeout(() => {
-    try { if (!stream.destroyed) stream.destroy(); } catch { /* gone */ }
-    try { if (!session.destroyed) session.destroy(); } catch { /* gone */ }
-  }, graceMs);
-  timer.unref?.();
-  return timer;
-}
 
 /** Carry context-usage totals across conversation-id rotation for external-model replay. */
 export function rekeyCursorContextUsage(fromConversationId: string, toConversationId: string): void {
@@ -217,25 +170,6 @@ export function resolveCursorToken(provider: OcxProviderConfig, headers?: Header
   throw new CursorMissingCredentialError();
 }
 
-/**
- * Classify a Connect end-stream (trailer) frame. Cursor terminates EVERY stream with this
- * frame; success is signalled by the ABSENCE of an `error` field (typically `{}`), not by the
- * absence of the frame. Returns null on success, an Error only on a real Connect error.
- * Mirrors jawcode `parseConnectEndStream` (see devlog 350.98). Exported for unit testing.
- */
-export function parseConnectEndStreamError(payload: Uint8Array): Error | null {
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(payload)) as {
-      error?: { code?: string; message?: string; details?: unknown };
-    };
-    if (parsed?.error) {
-      return formatCursorConnectErrorObject(parsed.error);
-    }
-    return null;
-  } catch {
-    return new Error("Cursor Connect end-stream error");
-  }
-}
 
 function encodeClientMessage(message: Parameters<typeof create<typeof AgentClientMessageSchema>>[1]): Uint8Array {
   return encodeConnectFrame(toBinary(AgentClientMessageSchema, create(AgentClientMessageSchema, message)));
@@ -431,16 +365,6 @@ export function planInteractionQueryReply(query: InteractionQuery): { response: 
   };
 }
 
-/**
- * Re-check the drain guard at grace-timer fire time and finalize turn 1 only if still drained. A
- * sibling client tool call announced after the timer was armed reopens `openToolCalls`, so this
- * returns `[]` (the pending finalize is revoked); a later drain re-arms it. Pure for unit testing.
- */
-export function finalizeAfterDrain(state: ReturnType<typeof createCursorProtobufEventState>): CursorServerMessage[] {
-  if (state.terminated) return [];
-  if (state.openToolCalls.size > 0) return [];
-  return finalizeTurnEvents(state);
-}
 
 /**
  * Whether a drained client-tool turn should wait one more bounded window for the conversation
@@ -492,12 +416,14 @@ export function clientToolFinalizeGraceMsForRequest(request: CursorRunRequest, b
   return Math.max(baseGraceMs, expandedGraceMs);
 }
 
-class LiveCursorTransport implements CursorTransport {
+export class LiveCursorTransport implements CursorTransport {
+  /** The pipeline reading the current turn (stream-pipeline.ts). */
+  pipeline?: CursorStreamPipeline;
   private session?: http2.ClientHttp2Session;
   private stream?: http2.ClientHttp2Stream;
-  private http1Connection?: CursorHttp1BidiConnection;
+  http1Connection?: CursorHttp1BidiConnection;
   private heartbeat?: ReturnType<typeof setInterval>;
-  private firstFrameTimer?: ReturnType<typeof setTimeout>;
+  firstFrameTimer?: ReturnType<typeof setTimeout>;
   private turnEndedCloseTimer?: ReturnType<typeof setTimeout>;
   /**
    * T04 inbound stream-health watchdog. Armed after the request is on the wire, reset by
@@ -507,38 +433,38 @@ class LiveCursorTransport implements CursorTransport {
    * when neither deadline has actually elapsed.
    */
   private streamHealthTimer?: ReturnType<typeof setTimeout>;
-  private lastInboundFrameAt = 0;
-  private lastMeaningfulFrameAt = 0;
-  private streamHealthFail?: (error: Error) => void;
+  lastInboundFrameAt = 0;
+  lastMeaningfulFrameAt = 0;
+  streamHealthFail?: (error: Error) => void;
   /** Time source for the T04 watchdog only; the globals unless a test injects one. */
-  private readonly streamHealthClock: CursorStreamHealthClock;
-  private committed = false;
-  private expectedClose = false;
-  private frameAbort?: AbortController;
-  private afterReceivedFrames?: (run: () => void) => void;
-  private finishSuspendedRun?: () => void;
+  readonly streamHealthClock: CursorStreamHealthClock;
+  committed = false;
+  expectedClose = false;
+  frameAbort?: AbortController;
+  afterReceivedFrames?: (run: () => void) => void;
+  finishSuspendedRun?: () => void;
   /**
    * True once a terminal (`done` or `error`) has been admitted to the outbound queue. Read only
    * by the EOF branch below: after a mapper error the bridge has already failed the turn, so
    * failing again on EOF would add a duplicate adapter error for no benefit.
    */
-  private emittedTerminal = false;
-  private pendingFinalize?: ReturnType<typeof setTimeout>;
+  emittedTerminal = false;
+  pendingFinalize?: ReturnType<typeof setTimeout>;
   /** The armed finalize body, so the checkpoint frame can run it early instead of waiting out the window. */
   private pendingFinalizeRun?: () => void;
   private checkpointGraceExtended = false;
   private wantsCheckpointCapture = false;
   private readonly clientToolFinalizeGraceMs: number;
   private activeClientToolFinalizeGraceMs: number;
-  private readonly token: string;
+  readonly token: string;
   private readonly mcpManager?: CursorMcpManager;
-  private readonly translatorBudget: TranslatorBudget;
-  private pendingTransportFrames = 0;
-  private pendingCompressedDecodes = 0;
+  readonly translatorBudget: TranslatorBudget;
+  pendingTransportFrames = 0;
+  pendingCompressedDecodes = 0;
   private transportHighWaterPaused = false;
   /** True when the last drain parsed every complete frame, leaving at most one partial frame buffered. */
-  private transportBacklogPartialOnly = true;
-  private transportBufferedBytes = 0;
+  transportBacklogPartialOnly = true;
+  transportBufferedBytes = 0;
   private readonly desktopDeps: CursorNativeToolDeps;
   private execContext: CursorNativeExecContext = {};
   private mcpPrepared?: Promise<void>;
@@ -549,18 +475,18 @@ class LiveCursorTransport implements CursorTransport {
   private shellCleanup?: Promise<BackgroundShellTerminationReport>;
   // Per-turn diagnostic counters/timestamps when provider debug is on (`ocx debug provider on`). Stamped in open(), cleared on
   // close; safe to read after a stream failure because open() owns the only writer before run().
-  private turnStartedAt = 0;
-  private framesReceived = 0;
-  private sawAssistantText = false;
- private firstFrameAt?: number;
-  private firstFrameLogged = false;
+  turnStartedAt = 0;
+  framesReceived = 0;
+  sawAssistantText = false;
+ firstFrameAt?: number;
+  firstFrameLogged = false;
   /** Stable session identifier sent as x-session-id; mirrors IDE session semantics. */
-  private readonly sessionId: string;
+  readonly sessionId: string;
   /** Per-transport owner for native-exec / background shells. Must not share conversationId. */
   private readonly shellOwnerId = crypto.randomUUID();
   private capturedCheckpointBytes?: Uint8Array;
 
-  constructor(private readonly input: CursorTransportFactoryInput) {
+  constructor(readonly input: CursorTransportFactoryInput) {
     this.sessionId = input.sessionId?.trim() || crypto.randomUUID();
     this.translatorBudget = input.translatorBudget;
     this.token = resolveCursorToken(input.provider, input.headers);
@@ -823,7 +749,7 @@ class LiveCursorTransport implements CursorTransport {
 
   writeClient(_message: CursorClientMessage): void {}
 
-  private reserveTransportBytes(bytes: number): void {
+  reserveTransportBytes(bytes: number): void {
     if (this.transportBufferedBytes + bytes > CURSOR_TRANSPORT_MAX_BUFFERED_BYTES) {
       throw new TranslatorBudgetExceededError("cursor_transport", CURSOR_TRANSPORT_MAX_BUFFERED_BYTES);
     }
@@ -832,14 +758,14 @@ class LiveCursorTransport implements CursorTransport {
     this.updateTransportFlowControl();
   }
 
-  private releaseTransportBytes(bytes: number): void {
+  releaseTransportBytes(bytes: number): void {
     this.transportBufferedBytes = Math.max(0, this.transportBufferedBytes - bytes);
     this.translatorBudget.releaseRetained(bytes, { kind: "cursor_transport" });
     this.updateTransportFlowControl();
     this.http1Connection?.flushPendingHeartbeat();
   }
 
-  private updateTransportFlowControl(): void {
+  updateTransportFlowControl(): void {
     // High-water pauses keep their hysteresis; a decode pause ends as soon as no decode is pending,
     // so an incomplete frame tail buffered between the two marks can still be read. A decode's
     // output ceiling is clipped to the free buffer space, so only buffered data outside a decode
@@ -881,14 +807,14 @@ class LiveCursorTransport implements CursorTransport {
     return this.committed;
   }
 
-  private clearFirstFrameTimer(): void {
+  clearFirstFrameTimer(): void {
     if (this.firstFrameTimer) {
       clearTimeout(this.firstFrameTimer);
       this.firstFrameTimer = undefined;
     }
   }
 
-  private clearStreamHealthTimer(): void {
+  clearStreamHealthTimer(): void {
     if (this.streamHealthTimer) {
       this.streamHealthClock.clearTimeout(this.streamHealthTimer);
       this.streamHealthTimer = undefined;
@@ -952,7 +878,7 @@ class LiveCursorTransport implements CursorTransport {
    * clock — matching senpi's split so a server that only pings still fails at the
    * heartbeat-only threshold.
    */
-  private noteInboundFrame(livenessOnly: boolean): void {
+  noteInboundFrame(livenessOnly: boolean): void {
     const now = this.streamHealthClock.now();
     this.lastInboundFrameAt = now;
     if (!livenessOnly) this.lastMeaningfulFrameAt = now;
@@ -965,7 +891,7 @@ class LiveCursorTransport implements CursorTransport {
    * Stop client-side liveness work and classify that later transport close as
    * expected without actively sending an RST_STREAM back to Cursor.
    */
-  private markProtocolComplete(): void {
+  markProtocolComplete(): void {
     this.expectedClose = true;
     this.clearPendingFinalize();
     if (this.heartbeat) {
@@ -976,7 +902,7 @@ class LiveCursorTransport implements CursorTransport {
     this.clearStreamHealthTimer();
   }
 
-  private startShellCleanup(): Promise<BackgroundShellTerminationReport> {
+  startShellCleanup(): Promise<BackgroundShellTerminationReport> {
     if (!this.shellCleanup) {
       // Seal native shell admission before the background-child snapshot. Received frames
       // may still be decoding while a remote end/error drains the accepted frame queue.
@@ -1157,8 +1083,6 @@ class LiveCursorTransport implements CursorTransport {
     }
     this.turnStartedAt = Date.now();
     this.framesReceived = 0;
-    const frameAbort = new AbortController();
-    this.frameAbort = frameAbort;
     this.checkpointGraceExtended = false;
     // A turn must not inherit the previous one's snapshot: a stale capture would make
     // shouldExtendForCheckpointCapture skip the wait this turn actually needs.
@@ -1205,474 +1129,9 @@ class LiveCursorTransport implements CursorTransport {
       this.stream = stream;
     }
 
-    // Single-shot terminal owner for this turn (createTerminalSettler): stream error, session
-    // error, trailers, end, abort, and the first-frame timeout all race into it, and only the
-    // first wins. The first-frame timer is cleared by any settlement so it can never leak.
-    let contentEncoding: string | undefined;
-    let detachAbortListener: (() => void) | undefined;
-    const settler = createTerminalSettler({
-      fail: error => {
-        fail(error);
-        this.http1Connection?.close();
-      },
-      finish,
-      clearTimer: () => {
-        frameAbort.abort();
-        if (this.frameAbort === frameAbort) {
-          this.afterReceivedFrames = undefined;
-          this.finishSuspendedRun = undefined;
-        }
-        detachAbortListener?.();
-        detachAbortListener = undefined;
-        void this.startShellCleanup();
-        this.clearFirstFrameTimer();
-        this.clearStreamHealthTimer();
-      },
-    });
-    const failAndClear = (error: Error) => {
-      releaseBacklogLease();
-      if (this.expectedClose) {
-        // We already emitted a terminal `done` and cancelled the run (client-tool suspension). The
-        // RST_STREAM CANCEL surfaces here as a stream error/abort; it is expected, not a failure.
-        debugProviderDiagnostic("cursor", "stream-cancel-expected", {
-          code: (error as { code?: unknown }).code,
-          message: redactCursorForLog(error.message),
-          framesReceived: this.framesReceived,
-          elapsedMs: Date.now() - this.turnStartedAt,
-        });
-        settler.settleFinish();
-        return;
-      }
-      settler.settleFail(error);
-    };
-    // Session-level errors (TLS/socket/GOAWAY) do not always propagate to the stream listener;
-    // without this handler they could bypass orderly failure reporting entirely.
-    const onSessionError = (err: unknown) => {
-      const realErr = err instanceof Error ? err : new Error(String(err));
-      debugProviderDiagnostic("cursor", "session-error", {
-        code: String((realErr as { code?: unknown }).code ?? ""),
-        message: redactCursorForLog(realErr.message),
-        elapsedMs: Date.now() - this.turnStartedAt,
-      });
-      failAndClear(realErr);
-    };
-    this.firstFrameTimer = setTimeout(() => {
-      this.firstFrameTimer = undefined;
-      debugProviderDiagnostic("cursor", "first-frame-timeout", { timeoutMs: this.input.firstFrameTimeoutMs ?? CURSOR_FIRST_FRAME_TIMEOUT_MS });
-      try { stream?.close(); } catch { /* already closing */ }
-      try { session?.close(); } catch { /* already closing */ }
-      this.http1Connection?.close();
-      if (stream && session) {
-        // close() waits for in-flight frames; a dead socket can ignore it — force-destroy shortly
-        // after so a stalled TLS session cannot linger past the timeout.
-        armTimeoutDestroyFallback(stream, session, this.input.timeoutDestroyGraceMs ?? CURSOR_TIMEOUT_DESTROY_GRACE_MS);
-      }
-      releaseBacklogLease();
-      settler.settleFail(new Error("Cursor transport timed out before first response"));
-    }, this.input.firstFrameTimeoutMs ?? CURSOR_FIRST_FRAME_TIMEOUT_MS);
-
-    // Raw Connect backlog with a parse cursor: appends copy only the incoming
-    // chunk (amortized capacity growth), the consumed prefix is reclaimed
-    // lazily, and the RAW used length (headers included) is what the 32 MiB
-    // transport cap bounds — payload-only accounting let tiny-frame/header
-    // floods slip through.
-    let backlog = new Uint8Array();
-    let backlogStart = 0;
-    let backlogEnd = 0;
-    let decompressedTurnBytes = 0;
-    const BACKLOG_COMPACT_MIN_SAVINGS = 64 * 1024;
-    const appendBacklog = (chunk: Uint8Array): void => {
-      const used = backlogEnd - backlogStart;
-      let start = backlogStart;
-      let end = backlogEnd;
-      // Reclaim the consumed prefix when it is large or needed for capacity.
-      if (start > 0 && (start >= BACKLOG_COMPACT_MIN_SAVINGS || end + chunk.byteLength > backlog.byteLength)) {
-        backlog = backlog.slice(start, end);
-        start = 0;
-        end = used;
-      }
-      if (end + chunk.byteLength > backlog.byteLength) {
-        const capacity = Math.max(8192, backlog.byteLength * 2, end + chunk.byteLength);
-        const next = new Uint8Array(Math.min(CURSOR_TRANSPORT_MAX_BUFFERED_BYTES, capacity));
-        next.set(backlog.subarray(start, end), 0);
-        backlog = next;
-      }
-      backlog.set(chunk, end);
-      backlogStart = start;
-      backlogEnd = end + chunk.byteLength;
-    };
-    const frameWork = new CursorFrameWork(err => failAndClear(err instanceof Error ? err : new Error(String(err))));
-    // Idempotent terminal owner for the backlog lease: every settle/close path
-    // must leave the raw charge at zero instead of relying on budget disposal.
-    let backlogLeaseReleased = false;
-    const releaseBacklogLease = () => {
-      if (backlogLeaseReleased) return;
-      backlogLeaseReleased = true;
-      const leftover = backlogEnd - backlogStart;
-      if (leftover > 0) this.releaseTransportBytes(leftover);
-      backlog = new Uint8Array();
-      backlogStart = 0;
-      backlogEnd = 0;
-    };
-    // Tool suspension already emitted its terminal event. A failed HTTP/1 body may
-    // suppress later close callbacks, so finish here without waiting for transport EOF.
-    this.finishSuspendedRun = () => {
-      releaseBacklogLease();
-      settler.settleFinish();
-    };
-    const dispatchFrame = async (flags: number, framePayload: Uint8Array) => {
-      this.framesReceived++;
-      if ((flags & CONNECT_FLAG_END_STREAM) === CONNECT_FLAG_END_STREAM) {
-        const endError = parseConnectEndStreamError(framePayload);
-        debugProviderDiagnostic("cursor", "connect-end-stream", endError ? {
-          code: cursorConnectErrorCode(framePayload),
-          message: redactCursorForLog(endError.message),
-          classified: classifyCursorError(endError.message),
-          framesReceived: this.framesReceived,
-          elapsedMs: Date.now() - this.turnStartedAt,
-        } : { framesReceived: this.framesReceived, elapsedMs: Date.now() - this.turnStartedAt });
-        if (endError) {
-          failAndClear(endError);
-          return;
-        }
-        // Connect's clean END_STREAM envelope is the protocol terminal. Cursor's RunSSE body can
-        // remain open after this frame (or close through an AbortError), so waiting for HTTP EOF
-        // strands an otherwise completed turn until the outer bridge stall watchdog fires.
-        //
-        // Earlier frames in this serialized frameWork chain have already run. Preserve their real
-        // turnEnded terminal when present; otherwise finalize the clean protocol end once so open
-        // tool calls still fail closed, a text-only turn receives its normal done event, and a
-        // drained client-tool turn does not lose the pending terminal when protocol cleanup clears
-        // its grace timer.
-        const hasPendingClientToolFinalization = this.pendingFinalize !== undefined;
-        if (
-          !this.expectedClose
-          && !state.terminated
-          && !this.emittedTerminal
-          && (
-            state.openToolCalls.size > 0
-            || this.sawAssistantText
-            || hasPendingClientToolFinalization
-            || hasBufferedTextToolCalls(state)
-          )
-        ) {
-          const terminal = hasPendingClientToolFinalization && state.openToolCalls.size === 0
-            ? finalizeAfterDrain(state)
-            : finalizeTurnEvents(state);
-          for (const event of terminal) push(event);
-        }
-        this.markProtocolComplete();
-        releaseBacklogLease();
-        settler.settleFinish();
-        return;
-      }
-      const decoded = fromBinary(AgentServerMessageSchema, framePayload);
-      // T04: every decoded frame refreshes the silence clock; only non-liveness frames
-      // refresh the progress clock. First decoded frame arms the watchdog (the first-frame
-      // timer owned everything before this point).
-      const decodedUpdate = decoded.message.case === "interactionUpdate" ? decoded.message.value.message?.case : undefined;
-      const livenessOnly = decodedUpdate === "heartbeat" || decoded.message.case === "conversationCheckpointUpdate";
-      if (!this.streamHealthFail) {
-        const now = this.streamHealthClock.now();
-        this.lastInboundFrameAt = now;
-        this.lastMeaningfulFrameAt = now;
-        this.streamHealthFail = failAndClear;
-      }
-      this.noteInboundFrame(livenessOnly);
-      await this.handleServerMessage(decoded, state, push);
-    };
-    const handleFrame = async (frame: ReturnType<typeof consumeConnectFrames>["frames"][number], encoding?: string) => {
-      if (encoding === undefined || encoding === "identity") {
-        if (frameAbort.signal.aborted) return;
-        const payload = encoding === undefined ? frame.payload
-          : await decompressConnectFramePayload(frame.payload, encoding, connectFrameDecompressionLimit(frame.payload.byteLength,
-            CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES - decompressedTurnBytes), frameAbort.signal);
-        if (!frameAbort.signal.aborted) {
-          if (encoding === "identity") decompressedTurnBytes += payload.byteLength;
-          await dispatchFrame(frame.flags, payload);
-        }
-        return;
-      }
-      let payload: Uint8Array;
-      try {
-        if (frameAbort.signal.aborted) return;
-        const frameCeiling = connectFrameDecompressionLimit(frame.payload.byteLength,
-          CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES - decompressedTurnBytes);
-        const ceiling = Math.min(frameCeiling, this.translatorBudget.availableTurnBytes(),
-          CURSOR_TRANSPORT_MAX_BUFFERED_BYTES - this.transportBufferedBytes);
-        // Reserve before starting the asynchronous codec. Its native minimum output allowance is one byte.
-        const transportAllowance = this.transportBufferedBytes + ceiling;
-        if (ceiling < 1) throw new TranslatorBudgetExceededError("cursor_transport", transportAllowance);
-        this.reserveTransportBytes(ceiling);
-        const bidi = this.http1Connection;
-        bidi?.setDecodeReservation(ceiling);
-        try {
-          payload = await decompressConnectFramePayload(frame.payload, encoding, ceiling, frameAbort.signal);
-        } catch (error) {
-          if (ceiling < frameCeiling && error instanceof ConnectFrameError && error.code === "payload_too_large") {
-            throw new TranslatorBudgetExceededError("cursor_transport", transportAllowance);
-          }
-          throw error;
-        } finally { this.releaseTransportBytes(ceiling); }
-        // Replace the ceiling with actual retained output in the same synchronous turn.
-        if (frameAbort.signal.aborted) return;
-        // CPU allowance is cumulative even when decoded buffers are released after mapping.
-        decompressedTurnBytes += payload.byteLength;
-        this.reserveTransportBytes(payload.byteLength);
-        bidi?.setDecodeReservation(0);
-      } finally {
-        this.pendingCompressedDecodes--;
-      }
-      try {
-        // A slow native handler must not keep the decoder-only pause after output admission.
-        this.updateTransportFlowControl();
-        if (!frameAbort.signal.aborted) await dispatchFrame(frame.flags, payload);
-      } finally {
-        this.releaseTransportBytes(payload.byteLength);
-      }
-    };
-    const drainPendingFrames = () => {
-      if (frameAbort.signal.aborted) return;
-      const availableSlots = CURSOR_MAX_PENDING_FRAMES - this.pendingTransportFrames;
-      const used = backlogEnd - backlogStart;
-      if (availableSlots <= 0 || used === 0) {
-        this.transportBacklogPartialOnly = used === 0;
-        if (used === 0) frameWork.noCompleteFrameRemaining();
-        this.updateTransportFlowControl();
-        return;
-      }
-      // Cursor decode, zero-copy: frame payloads are views into the backlog, so
-      // the charge TRANSFERS — only consumed header bytes leave the counter
-      // (payload bytes stay charged and are released when each frame's work
-      // finishes). An exact 16 MiB payload therefore peaks at 16 MiB + 5, not
-      // at double its size.
-      const decoded = consumeConnectFrames(
-        backlog.subarray(backlogStart, backlogEnd),
-        CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
-        availableSlots,
-      );
-      this.transportBacklogPartialOnly = decoded.frames.length < availableSlots;
-      if (decoded.frames.length > 0) {
-        backlogStart += decoded.consumedBytes;
-        this.releaseTransportBytes(decoded.consumedBytes - decoded.frames.reduce((n, frame) => n + frame.payload.byteLength, 0));
-      }
-      for (const frame of decoded.frames) {
-        this.pendingTransportFrames += 1;
-        // Stop the next socket/read-loop chunk before it can spend the serial decoder's headroom.
-        // A partial frame has no entry here, so its remaining bytes can still arrive.
-        const encoding = frame.compressed ? connectFrameEncoding(frame.payload, contentEncoding) : undefined;
-        if (encoding !== undefined && encoding !== "identity") this.pendingCompressedDecodes++;
-        this.updateTransportFlowControl();
-        frameWork.frame(CONNECT_FRAME_HEADER_BYTES + frame.payload.byteLength, async () => {
-          try { await handleFrame(frame, encoding); }
-          catch (err) { failAndClear(err instanceof Error ? err : new Error(String(err))); }
-          finally {
-            this.releaseTransportBytes(frame.payload.byteLength);
-            this.pendingTransportFrames = Math.max(0, this.pendingTransportFrames - 1);
-            this.updateTransportFlowControl();
-            drainPendingFrames();
-          }
-        });
-      }
-      if (decoded.frames.length < availableSlots) frameWork.noCompleteFrameRemaining();
-    };
-    const afterReceivedFrames = (run: () => void) => {
-      if (frameAbort.signal.aborted) return;
-      frameWork.afterReceived(backlogEnd - backlogStart, () => { if (!frameAbort.signal.aborted) run(); });
-      drainPendingFrames();
-    };
-    this.afterReceivedFrames = afterReceivedFrames;
-    const onData = (chunk: string | Uint8Array) => {
-      this.clearFirstFrameTimer();
-      // Once the turn has settled, late network bytes must never be charged —
-      // the backlog lease is already released and nobody would own these.
-      if (settler.settled() || frameAbort.signal.aborted) return;
-      if (!this.firstFrameLogged) {
-        this.firstFrameLogged = true;
-        this.firstFrameAt = Date.now();
-        debugProviderDiagnostic("cursor", "first-frame", { latencyMs: this.firstFrameAt - this.turnStartedAt });
-      }
-      const bytes = typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      let charged = false;
-      let appended = false;
-      try {
-        // RAW chunk bytes (headers included) join the backlog charge; consumed
-        // bytes leave it at drain. No whole-backlog replacement copy anymore.
-        this.reserveTransportBytes(bytes.byteLength);
-        charged = true;
-        appendBacklog(bytes);
-        appended = true;
-        drainPendingFrames();
-      } catch (err) {
-        // Release ONLY when the reservation succeeded but the append never
-        // happened. A failed reservation charged nothing — releasing here
-        // would debit unrelated existing ownership; an appended chunk is owned
-        // by the terminal backlog cleanup.
-        if (charged && !appended) this.releaseTransportBytes(bytes.byteLength);
-        failAndClear(err instanceof Error ? err : new Error(String(err)));
-      }
-    };
-    const onTrailers = (trailers: http2.IncomingHttpHeaders) => {
-      const status = trailers["grpc-status"];
-      if (status !== undefined) debugProviderDiagnostic("cursor", "trailers", { grpcStatus: String(status) });
-      if (status && status !== "0") {
-        // HTTP/2 trailers follow DATA on this stream, including complete frames still decoding.
-        const error = formatCursorGrpcTrailerError(status, trailers["grpc-message"]);
-        afterReceivedFrames(() => failAndClear(error));
-      }
-    };
-    const onStreamError = (err: unknown) => {
-      const realErr = err instanceof Error ? err : new Error(String(err));
-      if (this.expectedClose) {
-        failAndClear(realErr);
-        return;
-      }
-      const code = (realErr as { code?: unknown }).code;
-      const errno = (realErr as { errno?: unknown }).errno;
-      debugProviderDiagnostic("cursor", "stream-error", {
-        code: typeof code === "string" || typeof code === "number" ? String(code) : undefined,
-        errno: typeof errno === "string" || typeof errno === "number" ? String(errno) : undefined,
-        name: realErr.name,
-        message: redactCursorForLog(realErr.message),
-        committed: this.committed,
-        framesReceived: this.framesReceived,
-        elapsedMs: Date.now() - this.turnStartedAt,
-      });
-      // A body-read/stream error follows bytes already received, including a compressed
-      // END_STREAM whose verdict is still decoding. Release native work before draining;
-      // caller aborts and fatal session errors retain their immediate settlement paths.
-      void this.startShellCleanup();
-      afterReceivedFrames(() => failAndClear(realErr));
-    };
-    const onStreamEnd = () => {
-      // Native frameWork can be awaiting a shell; cancel before waiting for it to drain.
-      void this.startShellCleanup();
-      this.clearFirstFrameTimer();
-      debugProviderDiagnostic("cursor", "stream-end", {
-        committed: this.committed,
-        framesReceived: this.framesReceived,
-        expectedClose: this.expectedClose,
-        elapsedMs: Date.now() - this.turnStartedAt,
-      });
-      // Settle only after queued frame work drains to quiescence (the chain can
-      // extend itself while draining), then classify the terminal state:
-      // a trailing incomplete frame is a typed failure, and a zero-frame,
-      // zero-byte end without an expected close stays the existing unexpected
-      // EOF — both beat the old silent success.
-      void (async () => {
-        let previous: Promise<void>;
-        do {
-          previous = frameWork.current;
-          await previous;
-        } while (previous !== frameWork.current);
-      })().then(() => {
-        if (settler.settled()) return;
-        const leftover = backlogEnd - backlogStart;
-        if (leftover > 0 && !this.expectedClose) {
-          releaseBacklogLease();
-          settler.settleFail(new ConnectFrameError(
-            "frame_incomplete",
-            `Cursor Connect stream ended with ${leftover} unconsumed bytes (incomplete frame)`,
-          ));
-          return;
-        }
-        if (this.framesReceived === 0 && !this.expectedClose) {
-          releaseBacklogLease();
-          settler.settleFail(new Error("Cursor stream ended before any response frame (unexpected EOF)"));
-          return;
-        }
-        // `emittedTerminal` joins dev's two conditions so EOF finalization cannot append a
-        // second terminal after a mapper error already failed the turn (integration 010).
-        if (state.terminated || this.expectedClose || this.emittedTerminal) {
-          releaseBacklogLease();
-          settler.settleFinish();
-          return;
-        }
-        // Open tools fail-closed as a truncation *event* (finalizeTurnEvents), not a thrown
-        // transport error. settleFail here would hide that typed message as adapter_eof.
-        if (state.openToolCalls.size > 0) {
-          for (const event of finalizeTurnEvents(state)) push(event);
-          releaseBacklogLease();
-          settler.settleFinish();
-          return;
-        }
-        if (this.framesReceived > 0 && (this.sawAssistantText || hasBufferedTextToolCalls(state))) {
-          for (const event of finalizeTurnEvents(state)) push(event);
-          releaseBacklogLease();
-          settler.settleFinish();
-          return;
-        }
-        releaseBacklogLease();
-        settler.settleFinish();
-      }).catch((err) => {
-        failAndClear(err instanceof Error ? err : new Error(String(err)));
-      });
-    };
-
-    if (useHttp1) {
-      const providerFetch = this.input.fetch
-        ?? (this.input.provider as OcxProviderConfig & { fetch?: typeof globalThis.fetch }).fetch;
-      this.http1Connection = new CursorHttp1BidiConnection({
-        baseUrl,
-        token: this.token,
-        clientVersion: CURSOR_CLIENT_VERSION,
-        sessionId: this.sessionId,
-        requestId,
-        translatorBudget: this.translatorBudget,
-        onRunDispatch: this.input.onRunDispatch,
-        callbacks: {
-          onCommitted: () => {
-            this.committed = true;
-            debugProviderDiagnostic("cursor", "connected", {
-              transport: "http1.1",
-              connectMs: Date.now() - this.turnStartedAt,
-            });
-          },
-          onResponseHeaders: (headers) => {
-            contentEncoding = headers.get("connect-content-encoding") ?? undefined;
-          },
-          onData,
-          onEnd: onStreamEnd,
-          onError: failAndClear,
-          onReceiveError: onStreamError,
-        },
-        ...(providerFetch ? { fetch: providerFetch } : {}),
-      });
-      this.http1Connection.start();
-    } else {
-      session!.on("error", onSessionError);
-      session!.on("goaway", (errorCode: number, lastStreamID: number) => {
-        const streamId = stream?.id;
-        if (errorCode === 0 && streamId !== undefined && streamId <= lastStreamID) return;
-        failAndClear(new Error(`Cursor HTTP/2 session received GOAWAY (code ${errorCode}, lastStreamID ${lastStreamID})`));
-      });
-      stream!.on("response", (headers) => {
-        const enc = headers["connect-content-encoding"];
-        contentEncoding = Array.isArray(enc) ? enc[0] : enc;
-      });
-      stream!.on("data", onData);
-      stream!.on("trailers", onTrailers);
-      stream!.on("error", onStreamError);
-      stream!.on("end", onStreamEnd);
-      stream!.on("close", () => { void this.startShellCleanup(); });
-    }
-
-    const onAbort = () => {
-      this.close();
-      failAndClear(new Error("Cursor request was aborted"));
-    };
-    if (signal) {
-      signal.addEventListener("abort", onAbort, { once: true });
-      detachAbortListener = () => signal.removeEventListener("abort", onAbort);
-    }
-    // Close the race between the preflight above and listener installation. No request payload is
-    // written until after this check.
-    if (signal?.aborted) {
-      this.close();
-      failAndClear(signal.reason instanceof Error ? signal.reason : new Error("Cursor request was aborted"));
-      return;
-    }
-
+    const pipeline = attachCursorStreamPipeline(this, { useHttp1, baseUrl, requestId, session, stream }, { state, push, fail, finish, signal });
+    this.pipeline = pipeline;
+    if (pipeline.aborted) return;
     this.writeConnectFrame(encodeConnectFrame(encodedRequest));
     const heartbeatFrame = () => encodeClientMessage({
       message: { case: "clientHeartbeat", value: create(ClientHeartbeatSchema, {}) },
@@ -1687,7 +1146,7 @@ class LiveCursorTransport implements CursorTransport {
     return this.capturedCheckpointBytes;
   }
 
-  private async handleServerMessage(
+  async handleServerMessage(
     message: AgentServerMessage,
     state: ReturnType<typeof createCursorProtobufEventState>,
     push: (message: CursorServerMessage) => void,
@@ -1918,24 +1377,7 @@ function cursorHostLabel(baseUrl: string): string {
   }
 }
 
-/** Redact a Cursor error message for diagnostic output. Cursor error strings can carry raw
- * credential key=value pairs beyond what redactSecretString covers; safeCursorErrorMessage
- * already applies the full sanitizer plus the classified prefix, so reuse it verbatim. */
-function redactCursorForLog(message: string): string {
-  return safeCursorErrorMessage(message).slice(0, 300);
-}
 
-/** Extract the Connect end-stream `error.code` from the raw trailer frame payload without
- * surfacing the (potentially secret-bearing) message — used for `[ocx:cursor:connect-end-stream]`
- * diagnostics. Returns undefined when the payload is not the expected Connect error shape. */
-function cursorConnectErrorCode(payload: Uint8Array): string | undefined {
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(payload)) as { error?: { code?: string } };
-    return parsed?.error?.code;
-  } catch {
-    return undefined;
-  }
-}
 
 export function createLiveCursorTransport(input: CursorTransportFactoryInput): CursorTransport {
   return new LiveCursorTransport(input);
