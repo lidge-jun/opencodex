@@ -223,6 +223,12 @@ describe("a live enrollment with an operation id", () => {
       error: { code: "child_relay_failed", status: 502 },
     })]);
     expect(JSON.stringify(list.body)).not.toMatch(/fixture-child-key|private-remote-output/);
+    // After the Child is disconnected, the receipt neither blocks the next plain attempt nor gains a sibling entry.
+    delete h.overrides.catalog;
+    h.disconnectChild();
+    const retried = await h.enroll({ operationId: undefined });
+    expect({ status: retried.status, code: code(retried) }).toEqual({ status: 202, code: undefined });
+    expect(h.journal().operations).toHaveLength(1);
     const id = String(failed.body.operationId);
     expect((await reopened.call("operations/" + id + "/resolve", {})).body.resolvedAt).toBeString();
     expect(reopened.ssh).toEqual([]);
@@ -257,6 +263,8 @@ describe("a live enrollment with an operation id", () => {
     expect(failed.status).toBe(500);
     expect(code(failed)).toBe("compensation_failed");
     expect(failed.body.error).toMatchObject({ hint: expect.stringContaining("child_relay_failed") });
+    // The live answer still carries the link-bound Child recovery.
+    expect(failed.body).toMatchObject({ linkId: expect.any(String), recovery: expect.stringContaining("ocx disconnect --expect-link " + String(failed.body.linkId)) });
     expect(h.journal().operations).toEqual([expect.objectContaining({
       state: "unknown", childResidual: true, error: { code: "child_relay_failed", status: 502 },
     })]);
@@ -268,6 +276,8 @@ describe("a live enrollment with an operation id", () => {
     const applied = await h.enroll();
     expect({ status: applied.status, code: code(applied), outcome: applied.body.outcome, residual: applied.body.residual }).toEqual({ status: 502, code: "child_restart_failed", outcome: "residual", residual: true });
     expect(h.journal().operations[0]!.state).toBe("residual");
+    // A journalled attempt keeps its own entry; the plain-apply receipt is not written beside it.
+    expect(h.journal().operations).toHaveLength(1);
     expect(h.config.apiKeys).toEqual([]);
     expect(h.store.links).toEqual([]);
   });
