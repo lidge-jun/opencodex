@@ -494,17 +494,18 @@ Translated union combos check the selected hosted Advisor against each candidate
 (`bridgeOnlyPolicyApplies`, excluding first-party `oauth` when `managedMessagesNativeOAuth` preserves
 native wire fidelity) decline direct native Chat / Messages forwarding when `config.advisor.enabled`
 is true with a non-self advisor model so worker turns enter the Responses sidecar pipeline.
-`advisorPlan.injectWorkerNotice` places a runtime-marked `developer` worker notice (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`) ahead of the latest user
-turn only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
+`advisorPlan.injectWorkerNotice` adds a fixed runtime-owned system block (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`)
+only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
 when permitted by `tool_choice` and `explicitClientToolChoices`, `webSearchAdvisor`, or normal
 translated exchange after attaching the synthetic `advisor` tool — excluding run-turn and
 image/video paths without an allowed external advisor tool, and skipping duplicate synthetic
 attachment on both normal and web-search paths only when `advisorPlan.hasExternalMcpTool` is true
 for the effective `tool_choice`).
-When long tool loops or repeated errors push an older runtime notice beyond `ADVISOR_TAIL_NOTICE_WINDOW`,
-only validated runtime-marked copies are stripped and re-anchored at the tail (`urgentRepair` wording
-after `>= 2` errors or long loops) without touching application-owned `## Advisor` developer messages
-or splitting `tool_call`/`tool_result` pairs.
+The notice stays byte-identical while history grows, including after tool errors and long loops. The
+repair reminder is conditional policy in that block and in the synthetic tool description, rather
+than a moving history message. Anthropic renders the name using its actual tool catalog mapping.
+Legacy runtime-marked developer copies are removed; caller-owned policy and all tool pairs stay
+in place. Continuations remove the runtime block when the synthetic tool becomes unavailable.
 `src/advisor/state.ts` keeps in-flight preflight ledger claims alive for the full duration of an
 active consultation (`isAlive` liveness predicate settled in `finally`) while retaining
 `ADVISOR_INFLIGHT_TTL_MS` for untracked/abandoned claims.

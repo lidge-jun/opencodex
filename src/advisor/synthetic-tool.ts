@@ -14,9 +14,10 @@ export const ADVISOR_TOOL_NAME = "advisor";
 
 export function buildAdvisorTool(contextMode: AdvisorContextMode = "context"): OcxTool {
   const questionOnly = contextMode === "question-only";
+  const repairReminder = " After two recent tool errors or repeated stalled repairs, pause and consult before repeating the failure.";
   return {
     name: ADVISOR_TOOL_NAME,
-    description: questionOnly
+    description: (questionOnly
       ? "Consult an independent expert advisor using only your question. No conversation history, "
         + "task, tool results, files or tool catalog is attached automatically. Write a concise, "
         + `self-contained question with the essential background and relevant evidence (up to ${MAX_ADVISOR_QUESTION_CHARACTERS} `
@@ -27,7 +28,7 @@ export function buildAdvisorTool(contextMode: AdvisorContextMode = "context"): O
       + "you are stuck, before starting substantive implementation on a hard task, or when you want "
       + "a second opinion on a plan or diagnosis. The advisor cannot execute tools or edit files; "
       + "you remain responsible for all execution. Optionally pass a short `question` to focus the "
-      + "consultation.",
+      + "consultation.") + repairReminder,
     parameters: {
       type: "object",
       properties: {

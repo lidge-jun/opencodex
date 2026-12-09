@@ -5,6 +5,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createAnthropicAdapter } from "../../../src/adapters/anthropic";
+import { buildAdvisorTool } from "../../../src/advisor/synthetic-tool";
+import { injectAdvisorWorkerNotice } from "../../../src/advisor/context";
 import { CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../../../src/oauth/anthropic";
 import { providerConfigSchema } from "../../../src/config/schema/leaf-validators";
 import { CHECKPOINT_CONTINUATION_NOTE, encodeCompactionSummary, SUMMARY_PREFIX } from "../../../src/responses/compaction";
@@ -59,6 +61,21 @@ function leadBlock(message: WireMessage | undefined): WireBlock | undefined {
 }
 
 describe("anthropic oauth caller system shape", () => {
+  test.each([false, true])("Advisor policy stays in system with the actual catalog name (relocation=%s)", async relocation => {
+    const request = parseRequest({ model: "claude-opus-5-5", instructions: CALLER_SYSTEM, stream: false,
+      input: [{ role: "user", content: "Review fixture" }] });
+    request.context.tools = [buildAdvisorTool()];
+    injectAdvisorWorkerNotice(request);
+    const originalContext = structuredClone(request.context);
+    const body = await bodyOf(request, provider({ anthropicOAuthUserInstructions: relocation }));
+    const system = texts(body.system).join("\n");
+    expect(system).toContain("You have a `custom_advisor` tool");
+    expect(body.tools).toContainEqual(expect.objectContaining({ name: "custom_advisor" }));
+    expect(JSON.stringify(body.messages)).not.toContain("ocx-advisor-worker-notice");
+    expect(system.includes(CALLER_SYSTEM)).toBe(!relocation);
+    expect(request.context).toEqual(originalContext);
+  });
+
   test("the operator option accepts only booleans and remains absent by default", () => {
     const configured = { adapter: "anthropic", baseUrl: "https://api.anthropic.com" };
     expect(providerConfigSchema.parse(configured).anthropicOAuthUserInstructions).toBeUndefined();

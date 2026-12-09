@@ -40,6 +40,17 @@ import { clipAdvisorQuestion } from "./advisor-question";
 
 export const ADVISOR_TOOL_NAME = "advisor";
 
+/** Strip only complete system blocks registered as runtime Advisor policy; preserve caller text. */
+export function removeAdvisorWorkerSystemNotice(parsed: OcxParsedRequest): void {
+  const { systemPrompt = [], proxySystemPrompt = [] } = parsed.context;
+  const removed = new Set(proxySystemPrompt.filter(part => part.advisorToolName !== undefined
+    && systemPrompt[part.blockIndex] === part.suffix).map(part => part.blockIndex));
+  if (removed.size === 0) return;
+  parsed.context.systemPrompt = systemPrompt.filter((_, index) => !removed.has(index));
+  parsed.context.proxySystemPrompt = proxySystemPrompt.filter(part => !removed.has(part.blockIndex))
+    .map(part => ({ ...part, blockIndex: part.blockIndex - [...removed].filter(index => index < part.blockIndex).length }));
+}
+
 export function advisorToolAllowed(
   parsed: OcxParsedRequest,
   advisorTool: Pick<OcxTool, "name" | "namespace"> = { name: ADVISOR_TOOL_NAME },
@@ -565,6 +576,7 @@ export function createAdvisorGuard(
         context: { ...parsed.context, messages, tools },
         options: exhausted ? { ...parsed.options, toolChoice: withoutAdvisorChoice(choice, tools ?? [], sidecar.coolingDown()) } : parsed.options,
       };
+      if (exhausted) removeAdvisorWorkerSystemNotice(nextParsed);
       parsed = nextParsed;
       // All replay owners were admitted while the raw leg was still live.
       held.length = legEvents.length = advisorCalls.length = 0;

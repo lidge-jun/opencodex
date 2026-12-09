@@ -180,6 +180,70 @@ function workerRequest(input: unknown, threadId?: string, stream = true, tools?:
 }
 
 describe("advisor responses wiring (end-to-end)", () => {
+  test.each([true, false])("Claude requests preserve growing history (Advisor enabled=%s)", async enabled => {
+    const workerBodies: string[] = [], chatRequests: string[] = [];
+    const config = advisorConfig(
+      { enabled, model: "expert/gpt-6-astra", contextSharingConsent: "v1", policy: "manual" },
+      (async (_url, init) => {
+        workerBodies.push(String(init?.body));
+        return sse([
+          { type: "message_start", message: { id: "msg_fixture", model: "claude-fixture", usage: { input_tokens: 10 } } },
+          { type: "content_block_start", index: 0, content_block: { type: "text", text: "OK" } },
+          { type: "content_block_stop", index: 0 },
+          { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+          { type: "message_stop" },
+        ]);
+      }) as typeof fetch,
+    );
+    config.providers.worker!.adapter = "anthropic";
+    config.providers.worker!.baseUrl = "https://api.anthropic.com";
+    config.providers.worker!.models = ["claude-fixture"];
+    config.cacheRetention = "long";
+    loopbackInterceptor(config, { chatRequests });
+    const tools = [{ type: "function", name: "fixture_lookup", description: "Look up fixture", parameters: { type: "object" } }];
+    const input: Record<string, unknown>[] = [
+      { role: "developer", content: "Caller-owned developer policy." },
+      { role: "user", content: "Look up the fixtures." },
+    ];
+    for (let i = 0; i < 4; i++) {
+      input.push({ role: "user", content: `[Turn 1, Step ${i + 1} of this run]` });
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json", "thread-id": "advisor-cache-fixture" },
+        body: JSON.stringify({ model: "worker/claude-fixture", input, tools, stream: true }),
+      }), config, { model: "", provider: "" });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("response.completed");
+      input.push(
+        { type: "function_call", call_id: `call_fixture_${i}`, name: "fixture_lookup", arguments: "{}" },
+        { type: "function_call_output", call_id: `call_fixture_${i}`, output: "Fixture result" },
+      );
+    }
+    expect(chatRequests).toHaveLength(0);
+    expect(workerBodies).toHaveLength(4);
+    const bodies = workerBodies.map(body => JSON.parse(body));
+    // cache_control moves as normal. Compare the ordered content blocks at both old endpoints.
+    const messages = (body: typeof bodies[number]) => body.messages.map((message: { role: string; content: string | Record<string, unknown>[] }) => ({
+      role: message.role,
+      content: typeof message.content === "string" ? [{ type: "text", text: message.content }]
+        : message.content.map(({ cache_control: _marker, ...block }) => block),
+    }));
+    for (let i = 0; i < bodies.length; i++) {
+      const body = bodies[i];
+      if (i > 0) {
+        const previous = messages(bodies[i - 1]);
+        expect(messages(body).slice(0, previous.length)).toEqual(previous);
+        expect(body.system).toEqual(bodies[i - 1].system);
+        expect(body.tools).toEqual(bodies[i - 1].tools);
+      }
+      const system = JSON.stringify(body.system);
+      expect(system.includes("You have a `advisor` tool")).toBe(enabled);
+      expect(system.includes("After two recent tool errors")).toBe(enabled);
+      expect(JSON.stringify(body.messages)).not.toContain("ocx-advisor-worker-notice");
+      expect(body.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+      expect(body.tools.some((tool: { name: string }) => tool.name === "advisor")).toBe(enabled);
+    }
+  });
+
   test("a rejected optional Advisor lets the worker finish this turn and the next HTTP request", async () => {
     releaseSpendHome = acquireOwnedSpendHome();
     const workerBodies: string[] = [], chatRequests: string[] = [];

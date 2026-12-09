@@ -51,6 +51,7 @@ import {
   createAdvisorCallResolver,
   MAX_ADVISOR_CONTINUATIONS_PER_REQUEST,
   parseAdvisorQuestionArgs,
+  removeAdvisorWorkerSystemNotice,
   type AdvisorSidecarStep,
 } from "../server/responses/advisor-slot";
 
@@ -1123,6 +1124,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     if (signal.aborted) throw new LoopError(499, "client closed request during advisor consultation");
     messages.push(consulted.message);
     if (advisor.exhausted()) {
+      removeAdvisorWorkerSystemNotice(parsed);
       allTools = allTools.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME);
       activeToolChoice = withoutAdvisorChoice(activeToolChoice, allTools, advisor.coolingDown());
     }
