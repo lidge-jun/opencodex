@@ -451,7 +451,7 @@ Yeni OAuth belirteciyle yapılan kota sorgusu 5 saatlik, haftalık veya aylık k
 
 **Codex → Çoklu kimlik doğrulama** bölümünde **Bakiyeleri göster** anahtarını açarak kimlik bilgileri bulunan ana hesabın ve havuz hesaplarının kredi bilgilerini görebilirsiniz. Anahtar varsayılan olarak kapalıdır ve `showCodexCredits` olarak kaydedilir. Varsa aşım uyarısı önceliklidir ve bakiye yalnızca biliniyorsa uyarıyla birlikte gösterilir. Uyarı yoksa, hizmet bildiriyorsa sınırsız durum gösterilir; aksi hâlde sayısal bakiye (sıfır dâhil) veya bakiyenin bildirilmediği gösterilir. Anahtar yalnızca görünümü değiştirir.
 
-**Sıfırlama** sayacına tıkladığınızda kullanılabilir kullanım sıfırlamalarının salt okunur listesi açılır. Listede sıfırlamanın türü ve bildirilmişse yerel saatle son kullanma zamanı gösterilir. **Sıfırlamayı incele** onay ekranını açar. Yalnızca **1 sıfırlama hakkını kullan** seçeneği bir sıfırlama hakkını harcar.
+**Sıfırlama** sayacına tıkladığınızda kullanılabilir kullanım sıfırlamalarının salt okunur listesi açılır. Her satırda bildirilen başlık, başlık yoksa genel bir etiket gösterilir. Son kullanma zamanı biliniyorsa yerel saatle gösterilir. **Sıfırlamayı incele** onay ekranını açar. Yalnızca **1 sıfırlama hakkını kullan** seçeneği bir sıfırlama hakkını harcar.
 
 Arka plan doğrulaması ayrı ve varsayılan olarak kapalıdır. Token Guardian, `openai` için `proactive` yenileme ilkesi ve `tokenGuardian.codexWarmupEnabled` gerektirir; kayıt doğrulaması bekleyen hesapları atlar.
 

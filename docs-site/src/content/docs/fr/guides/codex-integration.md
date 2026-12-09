@@ -399,7 +399,7 @@ Si la lecture authentifiée des quotas avec le nouveau jeton OAuth confirme un q
 
 Dans **Codex → Multi-authentification**, activez **Afficher les soldes** pour afficher les crédits du compte principal et des comptes du pool qui disposent d’identifiants. Le commutateur est désactivé par défaut et son état est enregistré dans `showCodexCredits`. L’avertissement de plafond de dépassement atteint est prioritaire et n’inclut le solde que s’il est disponible. Sans avertissement, la carte affiche d’abord « Illimité » si le service le signale, sinon le solde numérique (y compris zéro) ou « Non communiqué » si le solde n’est pas disponible. Le commutateur ne change que l’affichage.
 
-Le compteur **Réinitialisations** ouvre une liste en lecture seule des réinitialisations de quota disponibles. Elle indique leur type et, si elle est connue, leur heure d’expiration locale. **Vérifier avant de réinitialiser** ouvre la confirmation. Seul **Utiliser 1 réinitialisation** consomme une réinitialisation.
+Le compteur **Réinitialisations** ouvre une liste en lecture seule des réinitialisations de quota disponibles. Chaque ligne affiche le titre fourni ou un libellé générique, ainsi que l’heure d’expiration locale si elle est connue. **Vérifier avant de réinitialiser** ouvre la confirmation. Seul **Utiliser 1 réinitialisation** consomme une réinitialisation.
 
 La revalidation en arrière-plan est distincte et désactivée par défaut. Elle nécessite Token Guardian, la politique `proactive` du fournisseur `openai` et `tokenGuardian.codexWarmupEnabled`, et ignore les comptes dont la validation d’inscription est en attente.
 
