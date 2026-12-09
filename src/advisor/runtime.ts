@@ -142,17 +142,20 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   };
   // A spent adaptive task budget hides the synthetic tool exactly like a retry window: every
   // further call would be refused locally, and each refusal still costs a full worker leg.
-  let budgetSpent = false;
-  let budgetProbed = false;
+  let taskBudget: { limit: number; spent: boolean } | undefined;
   const taskBudgetSpent = (parsed: OcxParsedRequest): boolean => {
-    if (budgetSpent) return true;
-    if (budgetProbed) return false;
-    budgetProbed = true;
     const current = liveSettings();
+    if (current.policy !== "adaptive") {
+      taskBudget = undefined;
+      return false;
+    }
     const key = identify(parsed).budget;
-    if (current.policy !== "adaptive" || !key) return false;
-    budgetSpent = budget.exhausted?.(key, current.maxConsultationsPerTask, now()) === true;
-    return budgetSpent;
+    if (!key) return false;
+    const limit = current.maxConsultationsPerTask;
+    if (taskBudget?.limit !== limit) {
+      taskBudget = { limit, spent: budget.exhausted?.(key, limit, now()) === true };
+    }
+    return taskBudget.spent;
   };
   const coolingDown = (parsed: OcxParsedRequest) => failureScope(parsed).paused(now()) || taskBudgetSpent(parsed);
   const unavailable = (parsed: OcxParsedRequest, content = ADVISOR_BACKOFF_NOTICE): AdvisorConsultOutcome => {
@@ -259,8 +262,9 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       ? budget.reserve(budgetKey, current.maxConsultationsPerTask, now())
       : undefined;
     // Taking the last allowance (or finding none) spends the task: later checks hide the tool.
-    if (reservation && (reservation.ok ? reservation.used >= current.maxConsultationsPerTask : reservation.reason === "exhausted")) {
-      budgetSpent = true;
+    if (reservation && (reservation.ok || reservation.reason === "exhausted")) {
+      taskBudget = { limit: current.maxConsultationsPerTask,
+        spent: !reservation.ok || reservation.used >= current.maxConsultationsPerTask };
     }
     if (requestCapped || (reservation && !reservation.ok)) {
       const id = activities.start({ trigger: reason, workerModel: deps.workerModelId, advisorModel: current.model, requestedEffort: current.effort }, now());
@@ -435,6 +439,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   };
 
   const plan: AdvisorPlan = {
+    coolingDown,
     shouldCountManualConsultation: question =>
       liveSettings().contextMode !== "question-only" || Boolean(question?.trim()),
     consult: (parsed, reason, question, abortSignal) => runConsultation(parsed, reason, question, undefined, abortSignal),

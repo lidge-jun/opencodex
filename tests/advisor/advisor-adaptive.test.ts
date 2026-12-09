@@ -10,7 +10,10 @@ import { parseAdvisorSettingsPatch } from "../../src/server/management/advisor-r
 import { resolveAdvisorSettings } from "../../src/advisor/settings";
 import { parseRequest } from "../../src/responses/parser";
 import { createAdvisorSidecarStep } from "../../src/server/responses/advisor-slot";
-import type { OcxConfig } from "../../src/types";
+import { runWithWebSearch } from "../../src/web-search/loop";
+import { createTestTranslatorBudget } from "../helpers/translator-budget";
+import type { ProviderAdapter } from "../../src/adapters/base";
+import type { AdapterEvent, OcxConfig, OcxParsedRequest } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
 const roots: string[] = [];
@@ -50,10 +53,11 @@ function fixture(limit = 3) {
   })!;
   return { config, budget, budgetPath, ledger, activities, plan };
 }
-function loopback() {
+function loopback(beforeReply?: () => void) {
   const calls: Record<string, unknown>[] = [];
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     calls.push(JSON.parse(String(init?.body)));
+    beforeReply?.();
     return Response.json({ choices: [{ message: { content: "private-advice: inspect the state owner" } }], usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 } },
       { headers: { "x-opencodex-advisor-reasoning": '{"effectiveEffort":"high"}' } });
   }) as typeof fetch;
@@ -166,6 +170,86 @@ test("a spent task budget withdraws the advisor for later requests and after the
   expect(f.plan().coolingDown(request())).toBe(false);
   expect(calls).toHaveLength(2);
 });
+
+test.each(["manual", "preflight"] as const)("a spent plan follows a live policy change to %s", async policy => {
+  const f = fixture(1); const calls = loopback(); const plan = f.plan(); const parsed = request();
+  expect((await plan.consult(parsed, "manual", "first")).ok).toBe(true);
+  expect(plan.coolingDown(parsed)).toBe(true);
+  f.config.advisor = { ...f.config.advisor!, policy };
+  expect(plan.coolingDown(parsed)).toBe(false);
+  expect(plan.injectWorkerNotice(parsed, "advisor")).toBe(true);
+  expect((await plan.consult(parsed, "manual", "after policy change")).ok).toBe(true);
+  f.config.advisor = { ...f.config.advisor!, policy: "adaptive" };
+  expect(plan.coolingDown(parsed)).toBe(true);
+  expect(calls).toHaveLength(2);
+});
+
+test("a live task allowance change refreshes both spent and unspent cached state", async () => {
+  const f = fixture(2); loopback(); const plan = f.plan(); const parsed = request();
+  expect(plan.coolingDown(parsed)).toBe(false);
+  expect((await plan.consult(parsed, "manual", "first")).ok).toBe(true);
+  expect(plan.coolingDown(parsed)).toBe(false);
+  f.config.advisor = { ...f.config.advisor!, maxConsultationsPerTask: 1 };
+  expect(plan.coolingDown(parsed)).toBe(true);
+  f.config.advisor = { ...f.config.advisor!, maxConsultationsPerTask: 2 };
+  expect(plan.coolingDown(parsed)).toBe(false);
+  expect((await plan.consult(parsed, "manual", "second")).ok).toBe(true);
+  expect(plan.coolingDown(parsed)).toBe(true);
+});
+
+for (const path of ["normal", "web-search"] as const) {
+  test.each([
+    { label: "last allowance", limit: 1, available: false },
+    { label: "remaining allowance", limit: 2, available: true },
+    { label: "manual policy during consultation", limit: 1, available: true, policy: "manual" as const },
+    { label: "raised allowance during consultation", limit: 1, available: true, raised: 2 },
+  ])(`${path} continuation retains the final advice and uses the live allowance ($label)`, async scenario => {
+    const f = fixture(scenario.limit);
+    const calls = loopback(() => {
+      if (scenario.policy) f.config.advisor = { ...f.config.advisor!, policy: scenario.policy };
+      if (scenario.raised) f.config.advisor = { ...f.config.advisor!, maxConsultationsPerTask: scenario.raised };
+    });
+    const plan = f.plan(); const parsed = request(); parsed.stream = true;
+    parsed.context.tools = [plan.tool, { name: "write", parameters: {} }, { name: "web_search", parameters: {} }];
+    parsed.options.toolChoice = { allowedTools: ["advisor", "write", "web_search"], mode: "auto" };
+    const first: AdapterEvent[] = [{ type: "tool_call_start", id: "final-advice", name: "advisor" },
+      { type: "tool_call_delta", arguments: '{"question":"what next?"}' }, { type: "tool_call_end" }, { type: "done" }];
+    const final: AdapterEvent[] = [{ type: "text_delta", text: "Worker finished" }, { type: "done" }];
+    const requests: OcxParsedRequest[] = [];
+    let output: string;
+    if (path === "normal") {
+      plan.attachGuard(parsed);
+      requests.push(parsed);
+      const events: AdapterEvent[] = [];
+      for await (const event of parsed._advisorGuard!({ parsed,
+        firstEvents: (async function* () { yield* first; })(),
+        continuation: next => { requests.push(next); return (async function* () { yield* final; })(); },
+      })) events.push(event);
+      output = JSON.stringify(events);
+    } else {
+      const adapter: ProviderAdapter = {
+        name: "fixture",
+        buildRequest(next) { requests.push(structuredClone(next)); return { url: "https://worker.test", method: "POST", headers: {}, body: "{}" }; },
+        fetchResponse: async (_request, ctx) => { ctx?.onPhysicalSend?.({ ordinal: 1 }); return new Response("fixture"); },
+        async *parseStream() { yield* requests.length === 1 ? first : final; },
+      };
+      const response = await runWithWebSearch({ parsed, adapter, advisor: createAdvisorSidecarStep(plan),
+        backend: "exa", exaApiKey: "fixture", hostedTool: { type: "web_search" }, maxSearches: 1,
+        settings: { model: "worker", reasoning: "low", timeoutMs: 1000 },
+        incomingMeta: { headers: new Headers(), translatorBudget: createTestTranslatorBudget() },
+      });
+      output = await response.text();
+    }
+    expect(output).toContain("Worker finished");
+    expect(requests).toHaveLength(2);
+    expect(calls).toHaveLength(1);
+    const continued = requests[1]!;
+    expect(continued.context.tools!.some(tool => tool.advisor)).toBe(scenario.available);
+    expect(continued.options.toolChoice).toEqual({ allowedTools: scenario.available ? ["advisor", "write", "web_search"] : ["write", "web_search"], mode: "auto" });
+    expect(continued.context.messages.at(-1)).toMatchObject({ role: "toolResult", toolCallId: "final-advice", isError: false, content: expect.stringContaining("private-advice") });
+    expect(f.activities.snapshot().map(entry => entry.status)).toEqual(["ok"]);
+  });
+}
 
 test("unavailable budget fails open for the worker without an expert call", async () => {
   const f = fixture(); const calls = loopback(); const parsed = request(true);

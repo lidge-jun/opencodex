@@ -408,8 +408,11 @@ or full database refuses the expert call while the worker continues. No database
 for writing until an adaptive consultation with stable identity is actually admitted; a read-only
 `exhausted` probe opens an existing file only, never creates one, and reads unavailable as
 not exhausted. A spent task joins the retry-window predicate (`coolingDown`): the runtime probes
-once per request plan, also marks the task spent when a reservation takes the last allowance or is
-refused as exhausted, and the sidecar step withdraws the tool after an in-request `budget`
+once per request plan and current allowance, refreshing when the live limit changes and ignoring
+the adaptive cap when the live policy changes to manual or preflight. Reservations update that
+cached state. After every consultation, the normal and web-search sidecars check the live runtime
+state and withdraw the tool before continuing the worker when the last allowance was spent,
+including a successful final consultation whose advice is still delivered, or after a `budget`
 refusal. The worker therefore stops seeing an Advisor that can only refuse. Manual and preflight
 policies retain request limits and the existing preflight ledger without the durable task cap.
 Activity and worker results distinguish a request consultation `limit` from a durable task `budget` refusal.

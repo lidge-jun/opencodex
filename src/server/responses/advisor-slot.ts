@@ -152,6 +152,8 @@ export interface AdvisorConsultOutcome {
 
 /** The structural plan the optional advisor subsystem registers per request. */
 export interface AdvisorPlan {
+  /** Live retry-window or task-budget state, including an allowance spent by a successful call. */
+  coolingDown?(parsed: OcxParsedRequest): boolean;
   /** Synchronous admission: invalid question-only calls do not reserve a consultation. */
   shouldCountManualConsultation?(question: string | undefined): boolean;
   /**
@@ -228,8 +230,9 @@ export function createAdvisorSidecarStep(plan: AdvisorPlan, initiallyCoolingDown
           };
         }
       }
-      // A spent task budget refuses every later call too; withdraw the tool for this request.
-      coolingDown ||= outcome.blocked === "cooldown" || outcome.blocked === "budget";
+      // A successful call may spend the final allowance. Preserve its advice, but withdraw
+      // the tool before the worker continuation using the policy that is live after the await.
+      coolingDown ||= outcome.blocked === "cooldown" || outcome.blocked === "budget" || plan.coolingDown?.(parsed) === true;
       return { outcome, message: advisorToolResult(call.id, outcome) };
     },
     unavailableCallResult(id: string): OcxToolResultMessage {
