@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { retainReplayRefusal } from "../../src/lib/upstream-retry";
 import { registerUpstreamRewriter } from "../../src/plugins/upstream-hooks";
 import { apiKeyAccountLogLabel } from "../../src/codex/account-label";
 import { configureSharedSpendLedger, spendPolicyFromConfig } from "../../src/lib/spend-reservation-ledger";
@@ -93,6 +94,39 @@ function start(config: OcxConfig, abort: AbortController) {
   void pending.catch(() => {});
   return pending;
 }
+
+test.each([400, 401, 402, 429])("replay veto: native Messages probes a body-only refusal before key recovery (%i)", async statusCode => {
+  const config = fixture();
+  let sends = 0;
+  (provider(config) as OcxProviderConfig & { fetch: typeof fetch }).fetch = (async () => {
+    sends++;
+    if (sends > 1) return Response.json(MESSAGE);
+    return Response.json({ type: "error", code: "upstream_response_refused", error: {
+      type: statusCode === 401 ? "authentication_error" : "billing_error", message: "Your credit balance is too low to access the Anthropic API.",
+    } }, { status: statusCode });
+  }) as typeof fetch;
+  const { response, text } = await start(config, new AbortController());
+  expect(sends).toBe(1);
+  expect(response.status).toBe(429);
+  expect(response.headers.get("x-should-retry")).toBe("false");
+  expect(JSON.parse(text).error.code).toBe("upstream_response_refused");
+});
+test.each([false, true])("only a physical native Messages 429 cools the sending key (synthetic=%s)", async synthetic => {
+  const config = fixture();
+  let sends = 0;
+  (provider(config) as OcxProviderConfig & { fetch: typeof fetch }).fetch = (async () => {
+    sends++;
+    const rateLimit = Response.json({ error: { message: "x".repeat(17_000) } }, { status: 429, headers: { "retry-after": "30" } });
+    return synthetic ? retainReplayRefusal(rateLimit) : rateLimit;
+  }) as typeof fetch;
+  const { response } = await start(config, new AbortController());
+  expect(sends).toBe(1);
+  expect(response.headers.get("x-should-retry")).toBe("false");
+  if (synthetic) expect(getKeyCooldownUntil(NAME, "k1")).toBeNull();
+  else expect(getKeyCooldownUntil(NAME, "k1")).toBeGreaterThan(Date.now());
+  expect(getKeyCooldownUntil(NAME, "k2")).toBeNull();
+});
+
 function unchanged(config: OcxConfig) {
   expect(provider(config).apiKey).toBe(KEYS[0]);
   expect(provider(config).apiKeySelectionRevision).toBe("saved-revision");

@@ -16,6 +16,7 @@ import {
   type OcxErrorPayload,
 } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
+import { proxyErrorPresentation, rememberProxyErrorMessage } from "../lib/client-error-body";
 import { formatRetryAfterAdvice } from "../lib/retry-delay";
 import { usageDisplayTotalTokens } from "../usage/totals";
 
@@ -146,7 +147,7 @@ export function toolCallArgumentsCouldBeJson(args: string): boolean {
     || first === "n";
 }
 
-export function adapterFailureFromEvent(event: Extract<AdapterEvent, { type: "error" }>): { httpStatus: number; error: OcxErrorPayload } {
+export function adapterFailureFromEvent(event: Extract<AdapterEvent, { type: "error" }>, proxyErrorContext?: object): { httpStatus: number; error: OcxErrorPayload } {
   const message = redactSecretString(event.message);
   if (event.status === undefined && event.errorType === undefined && event.code === undefined) {
     return adapterFailureFromMessage(message);
@@ -172,6 +173,10 @@ export function adapterFailureFromEvent(event: Extract<AdapterEvent, { type: "er
     error.code = CYBER_POLICY_ERROR_CODE;
     error.type = cyberPolicyErrorType(event.errorType);
     httpStatus = 400;
+  }
+  const presentation = proxyErrorPresentation(event);
+  if (presentation !== undefined && proxyErrorContext) {
+    rememberProxyErrorMessage(proxyErrorContext, error.message, { status: httpStatus, type: error.type, code: error.code, presentation });
   }
   return { httpStatus, error };
 }

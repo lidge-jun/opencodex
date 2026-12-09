@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * sanitized repair can spend instead, but never both.
  */
 import { sharedSpendPolicy, type SpendSeed, type SpendScopes, type SpendReservationProof, type SpendAdmissionPolicy, type SpendUsage } from "./spend-reservation-ledger";
+import { createTurnReplayState, turnReplayRefusal, type TurnReplayState } from "./turn-replay-gate";
 import { SendBudgetExhaustedError, type RetryRecoveryAdmission, type TransientSendBudget } from "./upstream-retry";
 
 export type SendClass =
@@ -266,6 +267,12 @@ const RESERVE_FUNDED_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>([
   "auth-recovery",
 ]);
 
+/**
+ * Classes whose bytes are not this turn's content. Every other class, `initial` included, sends
+ * the turn; a sealed turn has already been dispatched once, so none of them may send it again.
+ */
+const NON_TURN_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>(["auxiliary", "prewarm"]);
+
 let logicalRequestSeq = 0;
 
 /**
@@ -302,9 +309,26 @@ interface SharedSendLedger {
   claimAmbiguousResend(limit: number): boolean;
   readonly ambiguousResendSpent: boolean;
   readonly observer?: RequestSendObserver;
+  /** The logical request's replay seal (src/lib/turn-replay-gate.ts), shared like the counter. */
+  readonly turnReplay: TurnReplayState;
 }
 
 const sharedSendLedgers = new WeakMap<RequestExecutionBudget, SharedSendLedger>();
+// A holder that did not come from this factory still names one logical request.
+const foreignTurnReplayStates = new WeakMap<object, TurnReplayState>();
+
+/** The replay state of the logical request this budget belongs to; derived scopes share it. */
+export function turnReplayStateOf(budget: TransientSendBudget | undefined): TurnReplayState | undefined {
+  if (budget === undefined) return undefined;
+  const ledger = sharedSendLedgers.get(budget as RequestExecutionBudget);
+  if (ledger) return ledger.turnReplay;
+  let state = foreignTurnReplayStates.get(budget);
+  if (!state) {
+    state = createTurnReplayState();
+    foreignTurnReplayStates.set(budget, state);
+  }
+  return state;
+}
 // Only optional-work queries capture this fallback. Factory scopes key it by their shared
 // ledger; legacy/foreign holders key it by their public owner. No accounting observer is added.
 const fallbackSpendPolicies = new WeakMap<object, SpendAdmissionPolicy>();
@@ -710,10 +734,14 @@ function createRequestExecutionBudgetWithLedger(
       return Number.isSafeInteger(admitted) ? Math.max(0, Math.min(remaining, admitted)) : 0;
     },
     claimAmbiguousResend(limit: number): boolean {
-      return counter.claimAmbiguousResend(limit);
+      // An operator replacement is still a second send of the turn; a sealed turn has none.
+      return turnReplayRefusal(counter.turnReplay) === undefined && counter.claimAmbiguousResend(limit);
     },
     get ambiguousResendSpent(): boolean { return counter.ambiguousResendSpent; },
     reserveDispatch(intent: DispatchIntent): DispatchDecision {
+      if (!NON_TURN_CLASSES.has(intent.sendClass) && turnReplayRefusal(counter.turnReplay) !== undefined) {
+        return { allowed: false, reason: "not-replay-safe" };
+      }
       if (recovery && (intent.targetKey !== recovery.targetKey || intent.sendClass !== "transient")) {
         return { allowed: false, reason: "target-transition-exhausted" };
       }
@@ -904,6 +932,7 @@ export function createRequestExecutionBudget(
   policy: RequestExecutionBudgetPolicy = CODEX_TEXT_GUARDED_BUDGET_POLICY,
   logicalRequestId?: string,
   observer?: RequestSendObserver,
+  turnReplay: TurnReplayState = createTurnReplayState(),
 ): RequestExecutionBudget {
   const grant = createAmbiguousResendGrant();
   return createRequestExecutionBudgetWithLedger(policy, logicalRequestId, {
@@ -913,6 +942,7 @@ export function createRequestExecutionBudget(
     pendingExternalSends: new Set(),
     claimAmbiguousResend: grant.claimAmbiguousResend,
     get ambiguousResendSpent(): boolean { return grant.ambiguousResendSpent; },
+    turnReplay,
     ...(observer ? { observer } : {}),
   });
 }
@@ -1016,6 +1046,7 @@ function ledgerFor(parent: RequestExecutionBudget): SharedSendLedger {
   }
   const claims = bridged;
   return {
+    turnReplay: turnReplayStateOf(parent)!,
     get spent(): number { return parent.used; },
     set spent(next: number) { parent.used = next; },
     recoveryOwner: parent,

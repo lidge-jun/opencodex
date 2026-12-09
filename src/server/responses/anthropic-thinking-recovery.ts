@@ -6,7 +6,10 @@ import { messagesCarryThinkingReplay } from "../../responses/reasoning-envelope"
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
 import { upstreamErrorMessageFromPayload } from "../../lib/errors";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
-import { isNonReplayableResponse } from "../../lib/upstream-retry";
+import {
+  isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalCode, hasUpstreamReplayRefusal, observedReplayRefusalCode,
+  replayRefusalBodyVerdict, replayRefusalEvent, hasExplicitClientReplayVeto,
+} from "../../lib/upstream-retry";
 import { rememberReasoningReplayOpaqueBlobRejection } from "../../responses/reasoning-replay-cache";
 import { prepareOpaqueBlobRecovery, type OpaqueBlobRecoveryGuard } from "./core-opaque-recovery";
 
@@ -65,9 +68,10 @@ export function createAnthropicThinkingRecovery(
   };
 
   const prepareHttp = async (response: Response, adapterName: string, attempt = parsed): Promise<boolean> => {
-    if (signal.aborted || !canRetry() || response.status !== 400 || isNonReplayableResponse(response)
+    if (signal.aborted || !canRetry() || response.status !== 400 || isAutomaticReplayBlocked(response)
       || adapterName !== "anthropic" || guard.attempted
       || parsed._stripReasoningEncryptedContent === true || !carriesThinkingState(attempt)) return false;
+    if (await hasUpstreamReplayRefusal(response, signal, { requireCompleteBody: true })) return false;
     try {
       const body = await readBoundedResponseBody(response.clone(), { signal });
       if (!body.displaySafe || body.truncated) return false;
@@ -103,7 +107,8 @@ export function createAnthropicThinkingRecovery(
           const next = await iterator.next();
           if (next.done) return;
           const event = next.value;
-          if (replaySafe && event.type === "error" && prepare(event.message, adapterName(), attempt, response)) {
+          if (replaySafe && event.type === "error" && event.retryable !== false && !isReplayRefusalCode(event.code)
+            && prepare(event.message, adapterName(), attempt, response)) {
             // Close the rejected body before acquiring another dispatch/pacing slot.
             await iterator.return?.();
             source = retry();
@@ -114,7 +119,12 @@ export function createAnthropicThinkingRecovery(
           // carrying a side-effect latch is never evidence that a turn is safe to repeat.
           replaySafe &&= event.type === "heartbeat" && event.replayUnsafe !== true;
           observe(event);
-          yield event;
+          if (event.type === "error" && isReplayRefusalCode(event.code)) {
+            const explicitVeto = event.retryable === false || (source === events && response !== undefined && hasExplicitClientReplayVeto(response));
+            yield { ...event, ...replayRefusalEvent(event.code, explicitVeto) };
+          } else {
+            yield event;
+          }
         }
       } finally {
         if (!recovered) await iterator.return?.();
@@ -141,14 +151,19 @@ export function createAnthropicThinkingRecovery(
     for (const event of events) observe(event);
   };
   const projectHttpFailure = async (response: Response, abortSignal: AbortSignal): Promise<Extract<AdapterEvent, { type: "error" }>> => {
+    // A probe may already have established the refusal even if delivery cannot read the body.
+    const observedCode = observedReplayRefusalCode(response);
     const nonReplayable = isNonReplayableResponse(response);
     if (nonReplayable) response = await sanitizeNonReplayableUpstreamError(response, abortSignal);
     const text = await readDisplaySafeErrorText(response, abortSignal, `Provider error ${response.status}`);
+    const verdict = replayRefusalBodyVerdict(text);
+    const refusalCode = observedCode ?? verdict.refusalCode;
+    if (refusalCode) return replayRefusalEvent(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(response));
     const error = normalizeUpstreamErrorText(text, `Provider error ${response.status}`);
     if (proxyErrorContext && isProxyError(response)) rememberProxyErrorMessage(proxyErrorContext, error.message ?? error.safeText, { status: response.status, type: error.type ?? "upstream_error", code: error.code, presentation: proxyErrorPresentation(response) });
     return { type: "error", status: response.status, message: error.message ?? error.safeText,
       errorType: error.type ?? "upstream_error", ...(error.code ? { code: error.code } : {}),
-      ...(nonReplayable ? { retryable: false } : {}) };
+      ...(verdict.explicitVeto || isAutomaticReplayBlocked(response) ? { retryable: false } : {}) };
   };
   return { prepareHttp, prepareEvent: prepare, observeIteration, projectHttpFailure, wrap, rememberSuccess };
 }

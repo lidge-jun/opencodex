@@ -1,3 +1,4 @@
+import { runOutsideTurnReplay } from "../../lib/turn-replay-gate";
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { JevModelInvokeError, type JevModelInvoke, type JevModelInvokeResult } from "../../combos/jev-model-backend";
@@ -154,7 +155,8 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
         body,
         signal,
       });
-      const response = await context.handleResponses(request, context.config, childLog, {
+      // The decision call is its own logical request, never the caller's turn (src/lib/turn-replay-gate.ts).
+      const response = await runOutsideTurnReplay(() => context.handleResponses(request, context.config, childLog, {
         abortSignal: signal,
         ...(context.options.admission ? { admission: context.options.admission } : {}),
         // The parent's resolved snapshot, not a scope recomputed from its admission: a
@@ -171,7 +173,7 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
         sendBudget: createInferenceSendBudget(context.req, childLog),
         turnAdmissionLease: lease,
         internalDecisionCall: true,
-      });
+      }));
       if (!response.ok) {
         try { void response.body?.cancel().catch(() => undefined); } catch { /* best effort */ }
         throw new JevModelInvokeError("http", `decision model returned ${response.status}`);
