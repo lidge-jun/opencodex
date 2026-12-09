@@ -13,7 +13,7 @@
  * reports what it would recover.
  */
 import { basename, dirname, join } from "node:path";
-import type { ApplyInput, ApplyOutcome, Capability, PayloadApplier, PendingRecovery } from "./apply";
+import type { ApplyInput, ApplyOutcome, Capability, PayloadApplier, PendingRecovery, RecoveryResult } from "./apply";
 import { macosTarget } from "./targets";
 
 export const MAC_BUNDLE_ID = "com.opencodex.desktop";
@@ -152,8 +152,10 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
       return stages().map(stage => { const c = classify(stage); return { stage, state: c.state, detail: c.detail }; });
     },
 
-    recover(log): PendingRecovery[] {
+    async recover(log): Promise<RecoveryResult> {
       const unresolved: PendingRecovery[] = [];
+      const restored: string[] = [];
+      const signatureHolds = async (app: string) => (await deps.run(CODESIGN, ["--verify", "--deep", "--strict", app], TOOL_TIMEOUT_MS)).code === 0;
       for (const stage of stages()) {
         const c = classify(stage);
         const journal = c.journal;
@@ -161,31 +163,38 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
         const staged = join(stage, "new", STAGED_APP);
         const info = deps.bundleInfo(install.appPath);
         const stagedInfo = deps.bundleInfo(staged);
-        // Which bundle sits where is read from the bundles themselves, never from the journal alone.
+        // Which bundle sits where is read from the bundles themselves, never from the journal alone,
+        // and nothing is removed unless the installed bundle is whole (its signature holds).
         const installedPrevious = info?.id === MAC_BUNDLE_ID && info.version === journal.previousVersion;
         const installedTarget = info?.id === MAC_BUNDLE_ID && info.version === journal.target;
+        const stagedPrevious = stagedInfo?.id === MAC_BUNDLE_ID && stagedInfo.version === journal.previousVersion;
+        const keep = (why: string) => unresolved.push({ stage, state: journal.state, detail: `${c.detail}: ${why}; both bundles were kept` });
         try {
-          if (installedPrevious) {
-            // The installed bundle is the one before the update (never replaced, or already put back).
+          if (installedPrevious && !stagedPrevious) {
+            // Never replaced, or already put back: the stage holds only the new bundle.
+            if (!(await signatureHolds(install.appPath))) { keep("the installed bundle's signature does not hold"); continue; }
             deps.remove(stage);
             log(`Removed an unfinished update stage (${stage}); ${install.appPath} is still ${journal.previousVersion}.`);
-          } else if (installedTarget && journal.state === "committed") {
+          } else if (installedTarget && stagedPrevious && journal.state === "committed") {
+            if (!(await signatureHolds(install.appPath))) { keep("the installed bundle's signature does not hold"); continue; }
             deps.remove(stage);
             log(`Removed the previous bundle kept by a completed update (${stage}).`);
-          } else if (installedTarget && stagedInfo?.id === MAC_BUNDLE_ID && stagedInfo.version === journal.previousVersion) {
-            // Swapped but never read back: undo it, the next apply installs again from scratch.
+          } else if (installedTarget && stagedPrevious) {
+            // Swapped but never confirmed: undo it; the next run installs again from scratch.
+            if (!(await signatureHolds(staged))) { keep("the previous bundle's signature does not hold"); continue; }
             deps.swap(staged, install.appPath);
             deps.writeJournal(stage, { ...journal, state: "staging" });
             deps.remove(stage);
+            restored.push(install.appPath);
             log(`Restored ${install.appPath} ${journal.previousVersion} from an update that was interrupted before it was confirmed.`);
           } else {
-            unresolved.push({ stage, state: journal.state, detail: `${c.detail}: neither bundle matches the record; both were kept` });
+            keep("neither bundle matches the record");
           }
         } catch (error) {
-          unresolved.push({ stage, state: journal.state, detail: `${c.detail}: recovery failed (${error instanceof Error ? error.message : String(error)}); both bundles were kept` });
+          keep(`recovery failed (${error instanceof Error ? error.message : String(error)})`);
         }
       }
-      return unresolved;
+      return { unresolved, restored };
     },
 
     lease: () => deps.lease(lockPath),

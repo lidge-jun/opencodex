@@ -16,7 +16,7 @@ import { compareToInstalled, DesktopUpdateRefusal, parseDesktopFeed, parseSha256
 import { settleRuntime, type RuntimeCapture, type RuntimeOutcome, type RuntimeReplaceDeps } from "./runtime";
 import { desktopUpdateCommand, installOcx, type HeadlessInstall, type WindowsDesktopInstall } from "./install";
 import { msiApplier, type MsiApplierDeps } from "./msi-apply";
-import type { Capability, InstallerView, PayloadApplier, PendingRecovery } from "./apply";
+import type { Capability, InstallerView, PayloadApplier, PendingRecovery, RecoveryResult } from "./apply";
 import { computeVersionSkew } from "../cli/version-skew";
 
 export { INSTALLER_TIMEOUT_MS, type StagingArea } from "./msi-apply";
@@ -161,7 +161,40 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps
     targetVersion: null, artifact, capability, pendingRecovery, runtime: null, installer: null, backup: null, reason: null, ...fields,
   });
   const reportAdvice = () => `Replace it: ${applier.restartAdvice()}.`;
+  const runtimeDeadline = () => deps.runtime.now() + (deps.runtimeDeadlineMs ?? RUNTIME_DEADLINE_MS);
+  if (options.check) return await run(true);
 
+  // An apply first takes the installation lease and finishes or undoes an interrupted earlier run,
+  // whatever the feed says: a crash right after a swap leaves a CLI that already matches the feed.
+  let lease: { release(): void } | null;
+  try { lease = applier.lease(); } catch { lease = null; }
+  if (!lease) {
+    return finish({ outcome: "busy", exitCode: HEADLESS_EXIT.unchanged, reason: "installation_busy",
+      message: "Another update of this OpenCodex Desktop installation is in progress; retry when it finishes." });
+  }
+  try {
+    let recovery: RecoveryResult | null = null;
+    try { recovery = await applier.recover(deps.log); }
+    catch (error) {
+      return finish({ outcome: "recovery-required", exitCode: HEADLESS_EXIT.uncertain, reason: "pending_recovery",
+        message: `Checking for an interrupted earlier update failed (${error instanceof Error ? error.message : String(error)}). Nothing new was installed.` });
+    }
+    if (recovery) pendingRecovery = recovery.unresolved;
+    if (pendingRecovery?.some(entry => entry.state !== "unrecognized")) {
+      return finish({ outcome: "recovery-required", exitCode: HEADLESS_EXIT.uncertain, reason: "pending_recovery",
+        message: `An earlier interrupted update could not be finished or undone automatically: ${pendingRecovery.filter(entry => entry.state !== "unrecognized").map(entry => `${entry.stage} (${entry.detail})`).join("; ")}. Nothing new was installed.` });
+    }
+    if (recovery?.restored.length) {
+      // The running ocx may be the version that was just undone; decide nothing more on its behalf.
+      return finish({ outcome: "rolled-back", exitCode: HEADLESS_EXIT.unchanged, reason: "interrupted_update_undone",
+        message: `An earlier update that was interrupted before it was confirmed was undone (${recovery.restored.join(", ")} is back at its previous version). Run the command again to update.` });
+    }
+    return await run(false);
+  } finally {
+    lease.release();
+  }
+
+  async function run(check: boolean): Promise<HeadlessResult> {
   // 1. The published channel.
   let candidate;
   try {
@@ -170,7 +203,6 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps
     return failure(error, null);
   }
   const relation = compareToInstalled(installed, candidate.version);
-  const runtimeDeadline = () => deps.runtime.now() + (deps.runtimeDeadlineMs ?? RUNTIME_DEADLINE_MS);
 
   // 2. Nothing newer: an earlier install may still have an old runtime serving.
   if (relation !== "newer") {
@@ -182,13 +214,15 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps
     // Only this home's attested runtime, older than this installation, is one an install left behind.
     const stale = live?.source === "runtime" && live.version !== undefined
       && computeVersionSkew(installed, live.version).relation === "cli-newer";
-    if (options.check || !stale || applier.runtimeHandoff === "report") {
+    // On POSIX a path names whatever bytes an earlier install put there, so a runtime this run did
+    // not bind before replacing files is reported with its owner's command, never restarted.
+    if (check || !stale || applier.runtimeHandoff === "report" || pathStyle === "posix") {
       return finish({
         outcome: stale ? "old-runtime-serving" : "up-to-date",
         exitCode: stale ? HEADLESS_EXIT.runtimeStale : HEADLESS_EXIT.ok,
         targetVersion: candidate.version, runtime: runtimeView(live),
         message: stale
-          ? `OpenCodex Desktop ${installed} is installed, but the running proxy still serves ${live!.version}. ${applier.runtimeHandoff === "report" ? reportAdvice() : `Replace it with: ${desktopUpdateCommand(deps.install)}`}`
+          ? `OpenCodex Desktop ${installed} is installed, but the running proxy still serves ${live!.version}. ${pathStyle === "posix" ? reportAdvice() : `Replace it with: ${desktopUpdateCommand(deps.install)}`}`
           : `OpenCodex Desktop is up to date (${installed}).`,
       });
     }
@@ -197,7 +231,7 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps
     return fromRuntime(settled, installed, null, null, "runtime-replaced");
   }
 
-  if (options.check) {
+  if (check) {
     const live = await deps.runtime.findLive();
     const blocked = capability?.elevation === "unavailable";
     return finish({ outcome: "available", exitCode: HEADLESS_EXIT.ok, targetVersion: candidate.version, runtime: runtimeView(live),
@@ -211,21 +245,7 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps
     return finish({ outcome: "elevation-required", exitCode: HEADLESS_EXIT.elevationRequired, targetVersion: candidate.version, reason: "elevation",
       message: `OpenCodex Desktop ${candidate.version} is available, but ${capability.reason ?? "this account cannot install it"}. Nothing was downloaded.` });
   }
-  let lease: { release(): void } | null;
-  try { lease = applier.lease(); } catch { lease = null; }
-  if (!lease) {
-    return finish({ outcome: "busy", exitCode: HEADLESS_EXIT.unchanged, targetVersion: candidate.version, reason: "installation_busy",
-      message: "Another update of this OpenCodex Desktop installation is in progress; retry when it finishes." });
-  }
-  try {
-    try { pendingRecovery = applier.recover(deps.log); } catch { /* reported as still pending below */ }
-    if (pendingRecovery?.some(entry => entry.state !== "unrecognized")) {
-      return finish({ outcome: "recovery-required", exitCode: HEADLESS_EXIT.uncertain, targetVersion: candidate.version, reason: "pending_recovery",
-        message: `An earlier interrupted update could not be finished or undone automatically: ${pendingRecovery.filter(entry => entry.state !== "unrecognized").map(entry => `${entry.stage} (${entry.detail})`).join("; ")}. Nothing new was installed.` });
-    }
-    return await install(candidate);
-  } finally {
-    lease.release();
+  return await install(candidate);
   }
 
   async function install(candidate: { version: string; url: string; signature: string }): Promise<HeadlessResult> {

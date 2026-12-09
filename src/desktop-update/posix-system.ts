@@ -24,9 +24,10 @@ export async function runTool(file: string, args: readonly string[], timeoutMs: 
     stdin: "ignore", stdout: "pipe", stderr: "pipe",
     env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL: "C" },
   });
-  // Drain both pipes from the start so a chatty tool never blocks on a full pipe.
-  const stdout = new Response(child.stdout).text();
-  const stderr = new Response(child.stderr).text();
+  // Drain both pipes from the start, keeping only a bounded tail, so a chatty tool never blocks on a
+  // full pipe and never grows this process's memory.
+  const stdout = boundedTail(child.stdout);
+  const stderr = boundedTail(child.stderr);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const exited = await Promise.race([
     child.exited.then(code => ({ code: code as number | null, done: true })),
@@ -39,7 +40,20 @@ export async function runTool(file: string, args: readonly string[], timeoutMs: 
     return { code: null, stdout: "", stderr: "", timedOut: true };
   }
   const [out, err] = await Promise.all([stdout, stderr]);
-  return { code: exited.code, stdout: out.slice(-OUTPUT_CAP), stderr: err.slice(-OUTPUT_CAP), timedOut: false };
+  return { code: exited.code, stdout: out, stderr: err, timedOut: false };
+}
+
+/** Read a stream to its end, keeping at most the last {@link OUTPUT_CAP} bytes, decoded once. */
+export async function boundedTail(stream: ReadableStream<Uint8Array>, cap = OUTPUT_CAP): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let kept = 0;
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+    kept += chunk.byteLength;
+    while (kept - chunks[0]!.byteLength >= cap) kept -= chunks.shift()!.byteLength;
+  }
+  const joined = Buffer.concat(chunks);
+  return new TextDecoder().decode(joined.subarray(Math.max(0, joined.byteLength - cap)));
 }
 
 function fsyncDirectory(path: string): void {

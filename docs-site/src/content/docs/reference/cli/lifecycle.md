@@ -1583,7 +1583,7 @@ when a newer version is published:
 A proxy whose executable is not this installation's `ocx`, one this home cannot attest, or one
 newer than the installation is never stopped. When no proxy for this home was found, none is
 started (`installed-stopped`). With nothing newer published, the command still restarts an old
-proxy left behind by an earlier install (Windows and macOS). `--check` reports the published,
+proxy left behind by an earlier install on Windows; on macOS and Linux it reports that proxy and the command that restarts it, because a path no longer proves which bytes an earlier install replaced. Before anything else an apply finishes or undoes an interrupted earlier macOS update; one it undid ends the run (exit 1, run it again). `--check` reports the published,
 installed and serving versions, whether this account can install (`capability`), and any
 interrupted update, without downloading, recovering or restarting anything. The Desktop app window
 itself keeps running its previous version until you quit and reopen it.

@@ -37,6 +37,7 @@ interface Scenario {
   lease?: boolean;
   pending?: PendingRecovery[];
   recovered?: PendingRecovery[];
+  restored?: string[];
   outcome?: ApplyOutcome["kind"] | Extract<ApplyOutcome, { kind: "stopped" }>;
   handoff?: "restart" | "report";
   sha256?: string;
@@ -56,7 +57,7 @@ function harness(s: Scenario = {}) {
     runtimeHandoff: s.handoff ?? "restart",
     capability: async () => s.capability ?? { supported: true, elevation: "not-required", reason: null },
     pendingRecovery: () => s.pending ?? [],
-    recover: () => { events.push("recover"); return s.recovered ?? []; },
+    recover: async () => { events.push("recover"); return { unresolved: s.recovered ?? [], restored: s.restored ?? [] }; },
     lease: () => { events.push("lease"); return s.lease === false ? null : { release: () => events.push("release") }; },
     restartAdvice: () => "quit and reopen OpenCodex Desktop",
     apply: async input => {
@@ -112,7 +113,7 @@ describe("headless result contract", () => {
       message: "OpenCodex Desktop 2.100.18 is installed and the proxy on port 10100 serves 2.100.18.",
     });
     const order = h.events.map(event => event.split(" ")[0]);
-    expect(order).toEqual(["fetch", "lease", "recover", "capture", "fetch", "fetch", "apply", "revalidate", "restart", "finalize", "release"]);
+    expect(order).toEqual(["lease", "recover", "fetch", "capture", "fetch", "fetch", "apply", "revalidate", "restart", "finalize", "release"]);
     expect(h.events).toContain("finalize keep=false");
   });
 
@@ -126,7 +127,7 @@ describe("headless result contract", () => {
     const capability: Capability = { supported: true, elevation: "unavailable", reason: "installing the Debian package needs root" };
     const apply = harness({ capability });
     expect(await runHeadlessDesktopUpdate({ check: false }, apply.deps)).toMatchObject({ outcome: "elevation-required", exitCode: HEADLESS_EXIT.elevationRequired, capability });
-    expect(apply.events).toEqual([`fetch latest.json 262144`]);
+    expect(apply.events).toEqual(["lease", "recover", "fetch latest.json 262144", "release"]);
     const check = harness({ capability });
     const checked = await runHeadlessDesktopUpdate({ check: true }, check.deps);
     expect(checked).toMatchObject({ outcome: "available", exitCode: 0, capability });
@@ -146,10 +147,16 @@ describe("headless result contract", () => {
     expect(busy.events).not.toContain("recover");
     const stuck = harness({ recovered: [{ stage: "/Applications/.ocx-desktop-update-y", state: "swapped", detail: "neither bundle matches" }] });
     expect(await runHeadlessDesktopUpdate({ check: false }, stuck.deps)).toMatchObject({ outcome: "recovery-required", exitCode: 3 });
-    expect(stuck.events.filter(event => event.startsWith("fetch"))).toHaveLength(1);
+    expect(stuck.events.filter(event => event.startsWith("fetch"))).toHaveLength(0);
     expect(stuck.events.at(-1)).toBe("release");
     const unknown = harness({ recovered: [{ stage: "/Applications/.ocx-desktop-update-z", state: "unrecognized", detail: "left untouched" }] });
     expect(await runHeadlessDesktopUpdate({ check: false }, unknown.deps)).toMatchObject({ outcome: "updated" });
+  });
+
+  test("an interrupted swap is recovered even when the running CLI already matches the feed", async () => {
+    const h = harness({ installed: "2.100.18", restored: [APP] });
+    expect(await runHeadlessDesktopUpdate({ check: false }, h.deps)).toMatchObject({ outcome: "rolled-back", exitCode: 1, reason: "interrupted_update_undone" });
+    expect(h.events).toEqual(["lease", "recover", "release"]);
   });
 
   test("an applier stop is reported with the backup it names", async () => {
@@ -188,6 +195,12 @@ describe("runtime handoff after a POSIX install", () => {
     const stale = harness({ handoff: "report", installed: "2.100.18", runtime: [live(7, "2.100.17")] });
     expect(await runHeadlessDesktopUpdate({ check: false }, stale.deps)).toMatchObject({ outcome: "old-runtime-serving", exitCode: 2 });
     expect(stale.events.some(event => event.startsWith("restart"))).toBe(false);
+    // On POSIX an old runtime an earlier install left behind was never bound, so it is only reported.
+    const earlier = harness({ installed: "2.100.18", runtime: [live(7, "2.100.17")] });
+    const reported = await runHeadlessDesktopUpdate({ check: false }, earlier.deps);
+    expect(reported).toMatchObject({ outcome: "old-runtime-serving", exitCode: 2 });
+    expect(reported.message).toContain("quit and reopen OpenCodex Desktop");
+    expect(earlier.events.some(event => event.startsWith("restart"))).toBe(false);
     const none = harness({ handoff: "report", runtime: [null] });
     expect(await runHeadlessDesktopUpdate({ check: false }, none.deps)).toMatchObject({ outcome: "installed-stopped", exitCode: 0 });
   });

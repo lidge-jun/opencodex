@@ -59,7 +59,7 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
       return { supported: true, elevation: elevated === null ? null : elevated ? "elevated" : "not-elevated", reason: null };
     },
     pendingRecovery: () => null,
-    recover: () => null,
+    recover: async () => null,
     // The per-home update mutex and Windows Installer's own mutex (exit 1618) serialize installs.
     lease: () => ({ release() {} }),
     restartAdvice: () => "quit and reopen OpenCodex Desktop",

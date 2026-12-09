@@ -133,9 +133,8 @@ function applierFor(install: HeadlessInstall): PayloadApplier | undefined {
   return undefined;
 }
 
-export async function runHeadlessDesktopUpdateCommand(args: readonly string[]): Promise<number> {
+async function runCommand(args: readonly string[], version: string): Promise<number> {
   const jsonRequested = args.includes("--json");
-  const version = (() => { try { return packageVersion(); } catch { return "unknown"; } })();
   const parsed = parseHeadlessArgs(args);
   if (!parsed.ok) {
     if (jsonRequested) print(headlessEarlyResult("usage", HEADLESS_EXIT.usage, version, HEADLESS_USAGE), true);
@@ -217,5 +216,24 @@ export async function runHeadlessDesktopUpdateCommand(args: readonly string[]): 
     return result.exitCode;
   } finally {
     if (mutex?.kind === "acquired") mutex.release();
+  }
+}
+
+/**
+ * `ocx update --desktop`: every exit after argument parsing, an unexpected throw in detection,
+ * locking or wiring included, still ends in one result (a JSON document under `--json`).
+ */
+export async function runHeadlessDesktopUpdateCommand(args: readonly string[]): Promise<number> {
+  const jsonRequested = args.includes("--json");
+  let version = "unknown";
+  try { version = packageVersion(); } catch { /* reported as unknown */ }
+  try {
+    return await runCommand(args, version);
+  } catch (error) {
+    const result = headlessEarlyResult("failed", HEADLESS_EXIT.uncertain, version,
+      `ocx update --desktop stopped unexpectedly (${error instanceof Error ? error.message : String(error)}). Run 'ocx update --desktop --check' to see the current state.`,
+      { reason: "internal" });
+    print(result, jsonRequested && parseHeadlessArgs(args).ok);
+    return result.exitCode;
   }
 }

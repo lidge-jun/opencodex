@@ -137,37 +137,46 @@ describe("macOS interrupted-update recovery", () => {
     expect(h.world.events).toEqual([]);
   });
 
-  test("an install that was never swapped, or already put back, is cleaned up", () => {
+  test("an install that was never swapped, or already put back, is cleaned up", async () => {
     for (const state of ["staging", "swapping", "swapped"] as const) {
       const h = harness({ leftovers: [[STAGE, journal(state), bundle("2.100.18")]] });
-      expect(h.applier.recover(() => {})).toEqual([]);
+      expect(await h.applier.recover(() => {})).toEqual({ unresolved: [], restored: [] });
       expect(h.world.dirs.has(STAGE)).toBe(false);
       expect(h.world.events).not.toContain("swap");
     }
   });
 
-  test("a swapped but unconfirmed install is undone; a committed one is finished", () => {
+  test("a swapped but unconfirmed install is undone; a committed one is finished", async () => {
     const swapped = harness({ installed: "2.100.18", leftovers: [[STAGE, journal("swapping"), bundle("2.100.17")]] });
-    expect(swapped.applier.recover(() => {})).toEqual([]);
+    expect(await swapped.applier.recover(() => {})).toEqual({ unresolved: [], restored: [APP] });
     expect(swapped.world.bundles.get(APP)?.version).toBe("2.100.17");
     const committed = harness({ installed: "2.100.18", leftovers: [[STAGE, journal("committed"), bundle("2.100.17")]] });
-    expect(committed.applier.recover(() => {})).toEqual([]);
+    expect(await committed.applier.recover(() => {})).toEqual({ unresolved: [], restored: [] });
     expect(committed.world.bundles.get(APP)?.version).toBe("2.100.18");
     expect(committed.world.events).not.toContain("swap");
   });
 
-  test("anything unproven is kept and reported; unjournaled or foreign directories are never touched", () => {
+  test("nothing is removed or swapped back unless the bundle that stays verifies", async () => {
+    const broken = harness({ codesignOk: false, leftovers: [[STAGE, journal("staging"), bundle("2.100.18")]] });
+    expect((await broken.applier.recover(() => {})).unresolved).toMatchObject([{ stage: STAGE }]);
+    expect(broken.world.dirs.has(STAGE)).toBe(true);
+    const undo = harness({ codesignOk: false, installed: "2.100.18", leftovers: [[STAGE, journal("swapped"), bundle("2.100.17")]] });
+    expect((await undo.applier.recover(() => {})).unresolved).toHaveLength(1);
+    expect(undo.world.events).not.toContain("swap");
+  });
+
+  test("anything unproven is kept and reported; unjournaled or foreign directories are never touched", async () => {
     const odd = harness({ installed: "2.100.99", leftovers: [[STAGE, journal("swapped"), bundle("2.100.17")]] });
-    expect(odd.applier.recover(() => {})).toMatchObject([{ stage: STAGE, state: "swapped" }]);
+    expect((await odd.applier.recover(() => {})).unresolved).toMatchObject([{ stage: STAGE, state: "swapped" }]);
     expect(odd.world.dirs.has(STAGE)).toBe(true);
     const bare = harness({ leftovers: [[STAGE, null, null]] });
-    expect(bare.applier.recover(() => {})).toMatchObject([{ stage: STAGE, state: "unrecognized" }]);
+    expect((await bare.applier.recover(() => {})).unresolved).toMatchObject([{ stage: STAGE, state: "unrecognized" }]);
     expect(bare.world.dirs.has(STAGE)).toBe(true);
     const foreign = harness({ leftovers: [[STAGE, { ...journal("staging"), appPath: "/Applications/Other.app" }, null]] });
-    expect(foreign.applier.recover(() => {})).toMatchObject([{ state: "unrecognized" }]);
+    expect((await foreign.applier.recover(() => {})).unresolved).toMatchObject([{ state: "unrecognized" }]);
     expect(foreign.world.dirs.has(STAGE)).toBe(true);
     const badName = harness({ leftovers: [["/Applications/.ocx-desktop-update-x", journal("staging"), null]] });
-    expect(badName.applier.recover(() => {})).toMatchObject([{ state: "unrecognized" }]);
+    expect((await badName.applier.recover(() => {})).unresolved).toMatchObject([{ state: "unrecognized" }]);
   });
 });
 

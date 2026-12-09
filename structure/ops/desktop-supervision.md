@@ -327,7 +327,7 @@ with `renamex_np(RENAME_SWAP)`; ENOTSUP/EINVAL refuses with nothing changed and 
 two-rename fallback, so the app path always holds a complete bundle. A journal
 (`transaction.json`, temp file + fsync + rename + directory fsync) records
 `staging → swapping → swapped → committed`; a read-back mismatch swaps back (`rolled-back`).
-Apply takes an installation-scoped lease (`<appParent>/.ocx-desktop-update.lock`, the ownership
+Every apply, before reading the feed (a crash right after a swap leaves a CLI that already matches it), takes an installation-scoped lease (`<appParent>/.ocx-desktop-update.lock`, the ownership
 mutation lease) besides the per-home mutex, then recovers leftovers by reading both bundles: the
 installed one at the journal's previous version means remove the stage; target plus `committed`
 means remove; target with the previous bundle staged means swap back; anything else, an unjournaled
@@ -340,7 +340,7 @@ nothing about bytes, so `captureMacRuntime` binds the attested runtime before th
 the installed `ocx`, Desktop supervisor, `ps -o lstart=` plus a digest of the runtime record's
 secret) and `settleRuntime` with `requirePreverified` acts only when `revalidateMacRuntime` finds
 the same process; a missing binding, another pid or a changed identity leaves it running
-(`unattested`/`runtime-changed`). A stale outcome keeps the previous bundle and reports it in
+(`unattested`/`runtime-changed`). With nothing newer published, a stale POSIX runtime that this run did not bind is only reported, never restarted. Recovery removes a stage or swaps back only when the bundle that stays passes `codesign --verify`, and an undo ends the run as `rolled-back`. A stale outcome keeps the previous bundle and reports it in
 `backup`; the next apply's recovery removes it.
 
 Linux (`linux.ts`): capability is root, or `sudo -n /usr/bin/true`; otherwise apply refuses with
@@ -361,5 +361,5 @@ app. `ocx update --plan --json` is unchanged (its key set is exact-match in
 `src/link/child-update-contract.ts`); `desktop-app-owned`'s stderr line names
 `ocx update --desktop --check --json`, whose `capability` tells an orchestrator whether this host
 can update headlessly. `cli.ts` prints exactly one result document under `--json` for every exit,
-usage, unsupported installation and a busy home included. Tests: `tests/update/update-desktop-headless-{targets,archive,macos,linux,contract}.test.ts`.
+usage, unsupported installation, a busy home and an unexpected throw included; `posix-system.ts` keeps a bounded tail of tool output while draining it. Tests: `tests/update/update-desktop-headless-{targets,archive,macos,linux,contract}.test.ts`.
 

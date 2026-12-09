@@ -25,6 +25,11 @@ export interface PendingRecovery {
   detail: string;
 }
 
+export interface RecoveryResult {
+  unresolved: PendingRecovery[];
+  restored: string[];
+}
+
 export interface InstallerView {
   exitCode: number | null;
   log: string | null;
@@ -67,8 +72,11 @@ export interface PayloadApplier {
   capability(): Promise<Capability>;
   /** Read only: what earlier interrupted runs left behind. */
   pendingRecovery(): PendingRecovery[] | null;
-  /** Under the installation lease, finish or undo interrupted runs; returns what still needs a person. */
-  recover(log: (line: string) => void): PendingRecovery[] | null;
+  /**
+   * Under the installation lease, finish or undo interrupted runs. `unresolved` still needs a person;
+   * `restored` names installations an undo put back to their previous version.
+   */
+  recover(log: (line: string) => void): Promise<RecoveryResult | null>;
   /** Take the installation-scoped lease; null when another operation holds it. */
   lease(): { release(): void } | null;
   apply(input: ApplyInput): Promise<ApplyOutcome>;

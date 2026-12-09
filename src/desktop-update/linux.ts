@@ -127,7 +127,7 @@ export function debApplier(install: DebDesktopInstall, deps: DebApplierDeps): Pa
     runtimeHandoff: "report",
     capability: elevation,
     pendingRecovery: () => null,
-    recover: () => null,
+    recover: async () => null,
     // dpkg's own frontend and database locks are the installation-scoped exclusion here.
     lease: () => ({ release() {} }),
 

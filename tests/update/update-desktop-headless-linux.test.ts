@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { debApplier, readDebControl, type DebApplierDeps, type DebDesktopInstall } from "../../src/desktop-update/linux";
 import { detectDesktopInstall } from "../../src/desktop-update/install";
 import type { ApplyInput } from "../../src/desktop-update/apply";
+import { boundedTail, runTool } from "../../src/desktop-update/posix-system";
 
 const INSTALL: DebDesktopInstall = { platform: "linux", kind: "deb", ocx: "/usr/bin/ocx", desktopExe: "/usr/bin/opencodex-desktop", installedVersion: "2.100.17" };
 const SHA = "a".repeat(64);
@@ -157,5 +158,25 @@ describe("Debian control and installation detection", () => {
     expect(detectDesktopInstall({ ...base, execPath: "/usr/local/bin/ocx" })).toBeNull();
     expect(detectDesktopInstall({ ...base, execPath: "/tmp/.mount_Open/usr/bin/ocx", env: { APPIMAGE: "/home/u/OpenCodex.AppImage", APPDIR: "/tmp/.mount_Open" } }))
       .toEqual({ platform: "linux", kind: "appimage", appImage: "/home/u/OpenCodex.AppImage" });
+  });
+});
+
+describe("bounded tool runs", () => {
+  test("a stream larger than the cap keeps only its tail", async () => {
+    const big = new ReadableStream<Uint8Array>({ start(controller) {
+      for (let i = 0; i < 100; i++) controller.enqueue(new TextEncoder().encode(`line ${String(i).padStart(3, "0")}\n`));
+      controller.close();
+    } });
+    const tail = await boundedTail(big, 30);
+    expect(tail.length).toBeLessThanOrEqual(30);
+    expect(tail.endsWith("line 099\n")).toBe(true);
+  });
+
+  test.skipIf(process.platform === "win32")("a tool past its deadline is reported as timed out and left running", async () => {
+    expect(await runTool("/bin/echo", ["ok"], 10_000)).toEqual({ code: 0, stdout: "ok\n", stderr: "", timedOut: false });
+    const started = Date.now();
+    const slow = await runTool("/bin/sleep", ["2"], 200);
+    expect(slow).toMatchObject({ code: null, timedOut: true });
+    expect(Date.now() - started).toBeLessThan(1_500);
   });
 });
