@@ -102,7 +102,8 @@ because they may have incurred usage. Revoked consent before dispatch spends no 
 Once a task's allowance is spent, later turns for that task stop advertising the synthetic
 `advisor` tool and skip automatic attempts, and a budget refusal withdraws the tool for the rest of
 the request. The worker therefore no longer spends extra turns calling an Advisor that can only
-refuse. The allowance itself is unrelated to provider subscription or credit usage.
+refuse. A continuation that replays signed Anthropic thinking keeps the tool declared within that
+request, because its signature covers the earlier conversation; a repeated call is refused. The allowance itself is unrelated to provider subscription or credit usage.
 Clients without a stable identity keep manual, request-bounded access but receive no automatic
 adaptive consultation. Legacy `manual` and `preflight` retain their previous task-dedup behavior.
 

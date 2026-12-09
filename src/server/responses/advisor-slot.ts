@@ -1,4 +1,5 @@
 import { assistantReplayContent } from "../../responses/assistant-replay";
+import { messagesCarryThinkingReplay } from "../../responses/reasoning-envelope";
 /**
  * Core-owned registration slot for the optional advisor subsystem (src/advisor).
  *
@@ -232,7 +233,10 @@ export function createAdvisorSidecarStep(plan: AdvisorPlan, initiallyCoolingDown
       }
       // A successful call may spend the final allowance. Preserve its advice, but withdraw
       // the tool before the worker continuation using the policy that is live after the await.
-      coolingDown ||= outcome.blocked === "cooldown" || outcome.blocked === "budget" || plan.coolingDown?.(parsed) === true;
+      // A continuation replaying signed thinking keeps its declared catalog; later calls there
+      // receive the budget refusal without reserving another consultation.
+      const spent = outcome.blocked === "budget" || plan.coolingDown?.(parsed) === true;
+      coolingDown ||= outcome.blocked === "cooldown" || (spent && !messagesCarryThinkingReplay(parsed.context.messages));
       return { outcome, message: advisorToolResult(call.id, outcome) };
     },
     unavailableCallResult(id: string): OcxToolResultMessage {
