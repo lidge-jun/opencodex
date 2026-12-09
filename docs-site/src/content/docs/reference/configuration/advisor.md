@@ -73,18 +73,24 @@ An advisor that is the worker model gives no independent second opinion, so Open
 consult the worker model about its own work. When `model` names the routed worker, OpenCodex
 consults `fallbackModel` instead. If no fallback is set, or the fallback is also the worker, the
 advisor is skipped for that request: the worker gets no `advisor` tool, no automatic
-consultation and no advisor notice, and the proxy logs one `[advisor] skipped same-model` line.
+consultation and no advisor notice. On the translated pipeline, the proxy also logs one
+`[advisor] skipped same-model` line.
 
 ```sh
 ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
 ocx advisor set --fallback-model ""   # clear the fallback
 ```
 
-A reference names the worker when it equals the worker's model id, when its `provider/model`
-form matches the route's provider and model id (case-insensitive), or when the router resolves it
-to the same provider and model. Combo and policy selectors are never treated as the worker. The
-check applies to routed worker turns; `ocx advisor consult` and the `consult_advisor` MCP tool
+A reference names the worker when the router resolves it to the same provider and model, including
+aliases. Combo and policy selectors stay eligible even when their name equals the worker model id.
+Only when routing cannot resolve the selector does the check fall back to a case-insensitive match
+of the worker's model id or `provider/model`. The check applies to routed worker turns;
+`ocx advisor consult` and the `consult_advisor` MCP tool
 use `model` as configured.
+
+Native Chat and API-key Messages worker turns use the translated pipeline when a usable fallback
+is configured, so the worker can consult it. A fallback failure pauses that effective model only;
+it does not prevent another worker from consulting the primary model.
 
 ## Policies
 

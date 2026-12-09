@@ -24,14 +24,12 @@ import type { OcxConfig, OcxParsedRequest, OcxTool } from "../types";
 import type { AdvisorPlan, AdvisorConsultOutcome } from "../server/responses/advisor-slot";
 import { createAdvisorGuard, MAX_ADVISOR_CONSULTATIONS_PER_REQUEST } from "../server/responses/advisor-slot";
 import {
-  advisorModelMatchesWorker,
   resolveAdvisorSettings,
-  resolveEffectiveAdvisorModel,
   type AdvisorContextMode,
   type AdvisorPolicy,
   type AdvisorSettings,
 } from "./settings";
-import { isAdvisorDestination } from "../server/advisor-destination";
+import { resolveAdvisorModelForRoute } from "../server/advisor-destination";
 import { consultAdvisor } from "./consult";
 import { buildAdvisorTool } from "./synthetic-tool";
 import { sanitizeLogMetadataString } from "../lib/redact";
@@ -119,12 +117,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   // Consulting the worker model about its own work gives no independent opinion. Use the
   // secondary model when it differs from the worker; otherwise keep the Advisor off this request.
   const worker = { providerName: deps.workerProviderName, modelId: deps.workerModelId };
-  // A literal match, or the same concrete destination the router resolves for the selector
-  // (aliases included). Combo and policy selectors never count as the worker.
-  const isWorkerModel = (ref: string) => advisorModelMatchesWorker(ref, worker)
-    || (deps.workerProviderName !== undefined
-      && isAdvisorDestination({ providerName: deps.workerProviderName, modelId: deps.workerModelId }, deps.config as OcxConfig, ref));
-  const advisorModelFor = (settings: AdvisorSettings) => resolveEffectiveAdvisorModel(settings, worker, isWorkerModel);
+  const advisorModelFor = (settings: AdvisorSettings) => resolveAdvisorModelForRoute(worker, deps.config as OcxConfig, settings);
   if (advisorModelFor(initial) === null) {
     console.warn("[advisor] skipped same-model worker=" + (sanitizeLogMetadataString(deps.workerModelId, 120) ?? "unknown"));
     return null;
@@ -159,9 +152,9 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   // Callers without a stable task share protection only within this plan.
   const anonymousOwner = {};
   const root = advisorPlanRootConfig(deps.config);
-  const failureScope = (parsed: OcxParsedRequest, current = liveSettings()) => {
+  const failureScope = (parsed: OcxParsedRequest, current: AdvisorSettings, advisorModel: string) => {
     const { budget: task, caller } = identify(parsed);
-    return advisorFailureScope(task ? root : anonymousOwner, root, task, caller, current);
+    return advisorFailureScope(task ? root : anonymousOwner, root, task, caller, { ...current, model: advisorModel });
   };
   // A spent adaptive task budget hides the synthetic tool exactly like a retry window: every
   // further call would be refused locally, and each refusal still costs a full worker leg.
@@ -180,8 +173,12 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     }
     return taskBudget.spent;
   };
+  // One predicate: the effective model's retry window or a spent adaptive task budget.
   const coolingDown = (parsed: OcxParsedRequest) => {
-    const paused = failureScope(parsed).paused(now()) || taskBudgetSpent(parsed);
+    const current = liveSettings();
+    const advisorModel = advisorModelFor(current);
+    const paused = (advisorModel !== null && failureScope(parsed, current, advisorModel).paused(now()))
+      || taskBudgetSpent(parsed);
     // Continuations share this message array. A withdrawn tool must not leave its runtime
     // instructions behind; application-owned guidance and paired advice remain intact.
     if (paused) removeAdvisorWorkerNotice(parsed);
@@ -270,7 +267,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       }
     }
     if (consultationSignal?.aborted) return { ok: false, isError: true, cancelled: true, content: "" };
-    const scope = failureScope(parsed, current);
+    const scope = failureScope(parsed, current, advisorModel);
     if (scope.paused(now())) return unavailable(parsed);
     // Same-consultation dedup within this request: identical trigger + focus returns a
     // non-advice outcome instead of a second expert call.

@@ -3,7 +3,7 @@
  *
  * Nothing else reads the `advisor` key directly: the sidecar planner, the management API and the
  * CLI all resolve through here, so they cannot disagree about defaults or validity. Type-only
- * config import keeps this module free of runtime edges.
+ * config imports and pure helpers keep runtime subsystems inactive.
  */
 import type { OcxConfig } from "../types";
 import { ADVISOR_CONTEXT_SHARING_CONSENT_VERSION } from "./disclosure";
@@ -203,50 +203,6 @@ export function advisorContextSharingBlocked(settings: AdvisorSettings): boolean
     && settings.contextSharingConsent !== ADVISOR_CONTEXT_SHARING_CONSENT_VERSION;
 }
 
-/** The routed worker a sidecar plan serves: the route's provider name and upstream model id. */
-export interface AdvisorWorkerRoute {
-  providerName?: string;
-  modelId: string;
-}
-
-const normalizeModelRef = (value: string): string => value.trim().toLowerCase();
-
-/**
- * Whether an Advisor model reference names the routed worker model.
- *
- * A whole-string match against the worker model id counts (a bare id, or an upstream id that
- * itself contains a slash). A `provider/model` reference also counts when its prefix equals
- * the route provider name and the remainder equals the model id. Comparison is trimmed and
- * case-insensitive. Aliases, combos and account-qualified native references are not resolved,
- * so they only match when they literally name the worker; anything else is treated as a
- * different model and is consulted as before.
- */
-export function advisorModelMatchesWorker(ref: string, worker: AdvisorWorkerRoute): boolean {
-  const advisor = normalizeModelRef(ref);
-  const modelId = normalizeModelRef(worker.modelId);
-  if (advisor === "" || modelId === "") return false;
-  if (advisor === modelId) return true;
-  const provider = normalizeModelRef(worker.providerName ?? "");
-  const slash = advisor.indexOf("/");
-  if (provider === "" || slash <= 0) return false;
-  return advisor.slice(0, slash) === provider && advisor.slice(slash + 1) === modelId;
-}
-
-/**
- * The model a consultation for this worker should use: the primary model, or the secondary
- * model when the primary names the worker itself. Null when both name the worker (or no
- * usable secondary exists), meaning the Advisor is skipped for this request. `isWorkerModel`
- * defaults to the literal comparison; the runtime adds router-resolved destination matching.
- */
-export function resolveEffectiveAdvisorModel(
-  settings: AdvisorSettings,
-  worker: AdvisorWorkerRoute,
-  isWorkerModel: (ref: string) => boolean = ref => advisorModelMatchesWorker(ref, worker),
-): string | null {
-  const primary = settings.model.trim();
-  if (primary === "") return null;
-  if (!isWorkerModel(primary)) return primary;
-  const fallback = settings.fallbackModel.trim();
-  if (fallback === "" || isWorkerModel(fallback)) return null;
-  return fallback;
-}
+// Preserve the settings API while sharing pure selection with the core's native eligibility.
+// Runtime routing takes precedence over the literal fallback, including alias resolution.
+export { advisorModelMatchesWorker, resolveEffectiveAdvisorModel, type AdvisorWorkerRoute } from "../lib/advisor-model";

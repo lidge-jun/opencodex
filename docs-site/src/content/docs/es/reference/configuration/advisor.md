@@ -63,14 +63,16 @@ Puedes administrarlo en **Advisor** —la casilla para compartir contexto empiez
 
 ## Mismo modelo que el principal
 
-Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor, y el proxy registra una sola línea `[advisor] skipped same-model`.
+Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor. En la ruta traducida, el proxy también registra una sola línea `[advisor] skipped same-model`.
 
 ```sh
 ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
 ocx advisor set --fallback-model ""   # clear the fallback
 ```
 
-Una referencia corresponde al modelo principal cuando coincide con su identificador de modelo, cuando su forma `provider/model` coincide con el proveedor y el modelo de la ruta (sin distinguir mayúsculas), o cuando el enrutador la resuelve al mismo proveedor y modelo. Los selectores de combo y de política nunca se tratan como el modelo principal. La comprobación se aplica a los turnos enrutados del modelo principal; `ocx advisor consult` y la herramienta MCP `consult_advisor` usan `model` tal como está configurado.
+Una referencia corresponde al modelo principal cuando el enrutador la resuelve al mismo proveedor y modelo, incluidos los alias. Los selectores de combo y de política siguen siendo elegibles aunque su nombre coincida con el identificador del modelo principal. Solo cuando el enrutador no puede resolver el selector se compara, sin distinguir mayúsculas, el identificador del modelo principal o su forma `provider/model`. La comprobación se aplica a los turnos enrutados del modelo principal; `ocx advisor consult` y la herramienta MCP `consult_advisor` usan `model` tal como está configurado.
+
+Los turnos de Chat nativo y de Messages con clave de API usan la ruta traducida cuando hay un modelo alternativo utilizable, para que el modelo principal pueda consultarlo. Un fallo del alternativo pausa solo ese modelo efectivo; no impide que otro modelo principal consulte al asesor primario.
 
 <a id="policies"></a>
 

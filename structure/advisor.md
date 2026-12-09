@@ -206,17 +206,17 @@ gap is visible rather than assumed absent.
 An Advisor never consults the routed worker model about its own work. `createAdvisorRuntimePlan`
 (`src/advisor/runtime.ts`) receives the route's `workerProviderName` and `workerModelId` from
 `src/server/responses/sidecar-execution.ts` and resolves the effective Advisor model with
-`resolveEffectiveAdvisorModel` (`src/advisor/settings.ts`). A reference names the worker when
-`advisorModelMatchesWorker` matches it literally (trimmed, case-insensitive: the whole string equals
-the model id, or a `provider/model` prefix equals the route provider and the rest equals the model
-id), or when `isAdvisorDestination` (`src/server/advisor-destination.ts`) previews it to the same
-concrete provider and model. Combo and policy selectors never count as the worker. When
+`resolveAdvisorModelForRoute` (`src/server/advisor-destination.ts`), shared with native eligibility.
+Router preview takes precedence: a reference names the worker only at the same concrete provider and model.
+Combo and policy selectors stay eligible even when named like the worker. If preview or the worker provider is unavailable,
+`advisorModelMatchesWorker` (`src/lib/advisor-model.ts`, re-exported by `src/advisor/settings.ts`)
+falls back to trimmed, case-insensitive comparison of the model id or `provider/model`. When
 `advisor.model` names the worker, `advisor.fallbackModel` is used if it is set and does not name
 the worker; otherwise the plan is null for that request (no synthetic tool, no preflight, no worker
 notice) and one `[advisor] skipped same-model worker=<id>` line is logged. Each consultation
 re-resolves the effective model from live settings: a mid-request change that makes it the worker
 returns the `blocked: "settings"` outcome without dispatch. The consult call, dedup fingerprint,
-activity record and consultation log all carry the effective model. The external MCP / CLI consult
+activity record, failure retry window and consultation log all carry the effective model. The external MCP / CLI consult
 path (`src/advisor/external-consult.ts`) does not apply this rule: its worker model is a
 client-reported string, not a route.
 
@@ -406,7 +406,8 @@ The consultation executor opens the window on HTTP 401, 403, 404 or 429, or on a
 credential, permission or missing-model error in JSON or streamed responses. The window lasts one
 hour or the provider's longer `Retry-After`.
 The live config owns up to 512 entries keyed by task digest, caller principal and admission policy,
-and Advisor model, effort, context mode and policy. At capacity it prunes expired entries, then
+and effective Advisor model, effort, context mode and policy. A fallback failure does not pause the primary
+when another worker can consult it. At capacity it prunes expired entries, then
 evicts the oldest remaining entry if needed. Changing Advisor settings resets the table.
 Without a stable task identity the window applies only to the current request plan. During the window the runtime
 skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
@@ -524,7 +525,8 @@ Translated union combos check the selected hosted Advisor against each candidate
 `src/server/chat-native-eligibility.ts` and `src/server/messages-native-eligibility.ts`
 (`bridgeOnlyPolicyApplies`, excluding first-party `oauth` when `managedMessagesNativeOAuth` preserves
 native wire fidelity) decline direct native Chat / Messages forwarding when `config.advisor.enabled`
-is true with a non-self advisor model so worker turns enter the Responses sidecar pipeline.
+is true with an independent effective Advisor model, including a usable fallback for a same-model primary,
+so worker turns enter the Responses sidecar pipeline. Otherwise they retain the native lane; Advisor's internal Chat hops never recurse.
 `advisorPlan.injectWorkerNotice` places a runtime-marked `developer` worker notice (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`) ahead of the latest user
 turn only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
 when permitted by `tool_choice` and `explicitClientToolChoices`, `webSearchAdvisor`, or normal
@@ -552,7 +554,9 @@ that starts a retry window ends the read immediately, without waiting for `[DONE
 Caller cancellation during cleanup takes precedence over the rejection. Ordinary streams end at
 `[DONE]` or EOF. Data fields reset `createInactivitySignal` before EOF (ignoring `: ` heartbeat
 comments; default `timeoutMs` is `600_000` ms / 10 min, max `1_800_000` ms / 30 min).
-`src/server/advisor-destination.ts` compares the Advisor selector's resolved provider and model with the actual route for native Chat and Messages self-route exemptions; unresolved, combo and policy selectors stay on the bridge.
+`src/server/advisor-destination.ts` shares primary/fallback selection across native Chat, Messages and the Advisor runtime.
+Combo and policy selectors remain eligible for consultation on the bridge;
+unresolved selectors use only the literal fallback described under cross-provider consultation.
 
 For harnesses whose built-in models bypass the OpenCodex proxy,
 `src/server/management/advisor-routes.ts` exposes `POST /api/advisor/consult`, backed by `src/advisor/external-consult.ts` with uniform consent checks

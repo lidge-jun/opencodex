@@ -10,6 +10,7 @@ import {
 import { parseAdvisorSettingsPatch } from "../../src/server/management/advisor-routes";
 import { handleAdvisorCommand } from "../../src/cli/advisor";
 import { parseRequest } from "../../src/responses/parser";
+import { previewRouteModel } from "../../src/router";
 import type { OcxConfig } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
@@ -27,12 +28,12 @@ function config(advisor: Record<string, unknown>): OcxConfig {
   } as OcxConfig;
 }
 
-function plan(cfg: OcxConfig, activities = createAdvisorActivityStore()) {
+function plan(cfg: OcxConfig, activities = createAdvisorActivityStore(), worker = opus) {
   return createAdvisorRuntimePlan({
     config: cfg,
-    workerIdentity: "claude-opus-5-5 (provider anthropic)",
-    workerModelId: opus.modelId,
-    workerProviderName: opus.providerName,
+    workerIdentity: `${worker.modelId} (provider ${worker.providerName})`,
+    workerModelId: worker.modelId,
+    workerProviderName: worker.providerName,
     ledger: createAdvisorPreflightLedger(),
     activities,
     baseUrlOverride: "http://advisor.test",
@@ -102,6 +103,75 @@ test("a same-model Advisor consults the fallback model and records it", async ()
   expect(outcome.ok).toBe(true);
   expect(models).toEqual(["gpt-6-astra"]);
   expect(activities.snapshot().map(entry => entry.advisorModel)).toEqual(["gpt-6-astra"]);
+});
+
+function routedConfig(advisor: Record<string, unknown>): OcxConfig {
+  return {
+    ...config(advisor),
+    defaultProvider: "custom",
+    providers: {
+      custom: { adapter: "openai-chat", baseUrl: "https://custom.invalid", apiKey: "fixture", models: ["foo", "bar", "baz"] },
+      other: { adapter: "openai-chat", baseUrl: "https://other.invalid", apiKey: "fixture", models: ["foo"] },
+    },
+  };
+}
+
+test.each(["combo", "policy", "other-provider"])("a %s selector equal to the worker id still consults its routed destination", async kind => {
+  const cfg = routedConfig({ model: "foo" });
+  if (kind === "combo") cfg.combos = { expert: { alias: "foo", targets: [{ provider: "custom", model: "bar" }] } };
+  if (kind === "policy") cfg.routingProfiles = { expert: { alias: "foo", candidates: [{ provider: "custom", model: "bar" }] } };
+  if (kind === "other-provider") cfg.providers = { other: cfg.providers.other!, custom: cfg.providers.custom! };
+  const destination = previewRouteModel(cfg, "foo");
+  if (kind === "other-provider") expect(destination.providerName).toBe("other");
+  else expect(destination.routeKind).toBe(kind);
+  const models = loopback();
+  for (const advisor of [{ model: "foo" }, { model: "custom/foo", fallbackModel: "foo" }]) {
+    cfg.advisor = { ...cfg.advisor, ...advisor };
+    const runtime = plan(cfg, undefined, { providerName: "custom", modelId: "foo" });
+    expect(runtime).not.toBeNull();
+    expect((await runtime!.consult(parsed(), "manual", "Check the design")).ok).toBe(true);
+  }
+  expect(models).toEqual(["foo", "foo"]);
+});
+
+test("resolved aliases to the worker select the fallback or skip when the fallback is also the worker", async () => {
+  const cfg = routedConfig({ model: "expert", fallbackModel: "custom/bar" });
+  cfg.providers.custom!.modelAliases = { foo: "expert" };
+  expect(previewRouteModel(cfg, "expert")).toMatchObject({ providerName: "custom", modelId: "foo" });
+  const worker = { providerName: "custom", modelId: "foo" };
+  const models = loopback();
+  expect((await plan(cfg, undefined, worker)!.consult(parsed(), "manual", "Check this")).ok).toBe(true);
+  expect(models).toEqual(["custom/bar"]);
+  cfg.advisor = { ...cfg.advisor, model: "custom/foo", fallbackModel: "expert" };
+  expect(plan(cfg, undefined, worker)).toBeNull();
+});
+
+test("a fallback failure pauses that model without suppressing the primary on another worker", async () => {
+  const cfg = routedConfig({ model: "custom/foo", fallbackModel: "custom/bar", policy: "preflight" });
+  const models: string[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const model = (JSON.parse(String(init?.body)) as { model: string }).model;
+    models.push(model);
+    return model === "custom/bar"
+      ? new Response(null, { status: 429 })
+      : Response.json({ choices: [{ message: { content: "independent advice" } }] });
+  }) as typeof fetch;
+  const make = (modelId: string) => plan(cfg, undefined, { providerName: "custom", modelId })!;
+  const fallback = make("foo");
+  expect((await fallback.consult(parsed(), "manual", "Check this")).blocked).toBe("cooldown");
+  expect(fallback.coolingDown(parsed())).toBe(true);
+  expect((await make("foo").consult(parsed(), "manual", "Retry this")).blocked).toBe("cooldown");
+  const primary = make("baz");
+  expect(primary.coolingDown(parsed())).toBe(false);
+  const oriented = parseRequest({ model: "custom/baz", input: [
+    { role: "user", content: "Review this change" },
+    { type: "function_call", call_id: "read", name: "shell", arguments: "{}" },
+    { type: "function_call_output", call_id: "read", output: "read complete" },
+  ] });
+  oriented._codexOwnThreadId = "same-model-thread";
+  expect(await primary.preflightInject(oriented)).toBe(true);
+  expect((await make("baz").consult(parsed(), "manual", "Check this")).ok).toBe(true);
+  expect(models).toEqual(["custom/bar", "custom/foo", "custom/foo"]);
 });
 
 test("a live model change that makes the Advisor the worker refuses without sending", async () => {
