@@ -53,7 +53,10 @@ describe("request peer scope", () => {
 describe("use policy", () => {
   test("only the certain signals refuse; a local interactive turn passes", () => {
     expect(agyAcpPolicyRefusal({ headers: new Headers(), local: true })).toBeUndefined();
-    expect(agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-parent-thread-id": "t" }), local: true })?.code).toBe("agy_acp_interactive_only");
+    const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-parent-thread-id": "t" }), local: true });
+    expect(delegated?.code).toBe("agy_acp_interactive_only");
+    expect(delegated?.message).toContain("OpenCodex reserves");
+    expect(delegated?.message).toContain("Gemini API key");
     expect(agyAcpPolicyRefusal({ headers: new Headers(), comboAttempt: true, local: true })?.code).toBe("agy_acp_interactive_only");
     expect(agyAcpPolicyRefusal({ headers: new Headers(), internalDecisionCall: true, local: true })?.code).toBe("agy_acp_interactive_only");
     expect(agyAcpPolicyRefusal({ headers: new Headers(), subagentFallback: true, local: true })?.code).toBe("agy_acp_interactive_only");
