@@ -62,11 +62,13 @@ test("the orchestrated result channel round-trips when the path stat reports dev
     "const session = createOrchestratedChildSession({ home, resultPath: channel.resultPath, resultCapability: channel.capability, expect, verifyIdentity: () => true });",
     "const started = session.start();",
     "session.finishPreflight();",
-    "console.log(JSON.stringify({ started, result: channel.read() }));",
-    "channel.dispose();",
+    "console.log(JSON.stringify({ directory: channel.directory, started, result: channel.read() }));",
   ].join("\n"));
+  // The channel lives under the system temp directory; dispose() keeps it on Windows by design.
+  const output = result.stdout.trim() ? JSON.parse(result.stdout) : {};
+  if (typeof output.directory === "string") roots.push(output.directory);
   expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
-  expect(JSON.parse(result.stdout)).toEqual({ started: { ok: true }, result: { phase: "preflight" } });
+  expect({ started: output.started, result: output.result }).toEqual({ started: { ok: true }, result: { phase: "preflight" } });
 }, 20000);
 
 test("only a zero device on the path side is tolerated, and the file id must still match", () => {
