@@ -13,9 +13,10 @@ Cursor's direct adapter does not enter the OpenAI Chat serializer's
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
 Cursor processes compressed Connect frames sequentially with asynchronous codecs and a 16 MiB
 output ceiling per frame. Frames requiring native decoding pause further reads until their output
-space is reserved and decoded; reads resume as soon as no decode is pending, unless the 32 MiB buffer
-or pending-frame high-water mark paused them, in which case they resume at the 16 MiB / 512-frame
-marks. Identity-encoded frames do not trigger this decoder-specific pause
+space is reserved and decoded; reads resume as soon as no decode is pending, unless buffered data
+outside a decode reached the 32 MiB mark or 1,024 frames were pending, in which case they resume at
+the 16 MiB / 512-frame marks. A decode's ceiling is clipped to the free buffer space and never latches
+that pause by itself. Identity-encoded frames do not trigger this decoder-specific pause
 or a separate output reservation; normal buffer thresholds still apply. The wire bytes and the
 actual retained output share the same turn budget.
 An HTTP/1 BidiAppend at the head of the outbound queue keeps its raw charge while waiting for
