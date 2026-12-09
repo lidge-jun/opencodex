@@ -445,8 +445,10 @@ over a Remote Link under Task Scheduler, `ocx service restart` refuses, so `ocx 
 names the order that works instead: for a link the Home added, `ocx link revoke --link-id <id>` on the Home
 (or `ocx disconnect --expect-link <id>` on the Child when the Home no longer lists it), then
 `ocx service restart` and adding the link again; for a link the Child started, `ocx disconnect` on the
-Child, then `ocx service restart` and connecting again. On a Desktop installation the Desktop update
-advice takes precedence. If the proxy is newer, upgrade the CLI
+Child, then `ocx service restart` and connecting again. When the Child's link records cannot be read and
+neither names the link, it is not known who started it and `--expect-link` would refuse, so the advice names
+no disconnect and asks you to check the link with `ocx connect status --json` on the Child and
+`ocx link status` on the Home first. On a Desktop installation the Desktop update advice takes precedence. If the proxy is newer, upgrade the CLI
 or resolve `PATH` to the intended installation. These diagnostics do not repair the service or
 change whether requests are allowed.
 

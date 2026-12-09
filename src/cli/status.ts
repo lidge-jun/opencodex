@@ -16,7 +16,7 @@ import { CODEX_CONFIG_PATH, activeCodexConfigPath } from "../codex/paths";
 import { diagnoseCodexShim } from "../codex/shim";
 import { displayCodexRuntimePath, effortClampAppliesToRuntime, liveRemovedEfforts, loadLastEffortClamp, resolveCodexRuntime } from "../codex/runtime";
 import { packageVersion } from "./help";
-import { computeVersionSkew, schedulerRestartRefusedLink, withLinkChildSkewAdvice, type VersionSkew } from "./version-skew";
+import { computeVersionSkew, schedulerRestartRefusedLink, withLinkChildSkewAdvice, type LinkOwner, type VersionSkew } from "./version-skew";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import { collectOrcaCodexHomeDiagnostic, type OrcaCodexHomeDiagnostic } from "../codex/home";
 import { grokFenceEndpointDrift, readGrokStatus } from "../grok/status";
@@ -988,7 +988,7 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   // #9359: a linked Child's scheduler restart refuses, so its advice must not send it there.
   // The Desktop remedy is applied last and wins, since the Desktop shell repeats it verbatim.
   const linkChildSkew = withLinkChildSkewAdvice(computeVersionSkew(packageVersion(), live?.version), schedulerRestartRefusedLink({
-    serviceBackend: service.backend, connection: readClientConnectionState(), startedByChild: linkStartedByThisChild,
+    serviceBackend: service.backend, connection: readClientConnectionState(), linkOwner: childLinkOwner,
   }));
   const versionSkew = liveDesktopSkew(linkChildSkew, live?.source, {
     supervision: live?.pid != null ? () => inspectDesktopSupervision({ targetPid: live.pid! }) : undefined,
@@ -1189,21 +1189,23 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
 }
 
 /**
- * Whether this Child started the link itself, by the records `ocx disconnect --expect-link` checks
- * before refusing with client_initiated_link (src/client/connect.ts). Each record is read on its own,
- * so an unreadable one cannot hide the other; when neither can be read the answer is false.
+ * Who started the link, by the records `ocx disconnect --expect-link` checks before refusing
+ * (src/client/connect.ts). Either record naming the link is enough for "child", even when the other
+ * cannot be read. "home" needs both records read and neither naming it; otherwise the answer is
+ * "unknown", because that guard refuses with invalid_state while either record is unreadable.
  */
-export function linkStartedByThisChild(
+export function childLinkOwner(
   linkId: string,
   reads: { marker?: typeof readChildLinkMarker; sidecar?: typeof readClientLinkState } = {},
-): boolean {
+): LinkOwner {
+  let unreadable = false;
   try {
     const marker = (reads.marker ?? readChildLinkMarker)();
-    if (marker.kind === "link" && marker.linkId === linkId) return true;
-  } catch { /* fall through to the sidecar */ }
+    if (marker.kind === "link" && marker.linkId === linkId) return "child";
+    if (marker.kind === "unreadable") unreadable = true;
+  } catch { unreadable = true; }
   try {
-    return (reads.sidecar ?? readClientLinkState)()?.linkId === linkId;
-  } catch {
-    return false;
-  }
+    if ((reads.sidecar ?? readClientLinkState)()?.linkId === linkId) return "child";
+  } catch { unreadable = true; }
+  return unreadable ? "unknown" : "home";
 }

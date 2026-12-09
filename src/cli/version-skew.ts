@@ -90,24 +90,38 @@ export function computeVersionSkew(cliVersion: string, proxyVersion: string | un
 }
 
 /**
+ * Who started a Remote Link, by this Child's own link records. "unknown" when they cannot say:
+ * `ocx disconnect --expect-link` refuses with invalid_state while either record is unreadable, so
+ * neither disconnect order can be named as one that works.
+ */
+export type LinkOwner = "child" | "home" | "unknown";
+
+/**
  * #9359: a Task Scheduler `ocx service restart` refuses while this machine is a Child connected over
  * a Remote Link (`LINK_CHILD_RESTART_REFUSAL`, src/service/orchestration.ts), so the cli-newer advice
  * above names a command that refuses in that same state. Name the order that does work. Who started
  * the link decides the disconnect: a Child-initiated link refuses `--expect-link` and its plain
  * disconnect also revokes it on the Home, while a Home-initiated one keeps its Home record after a
- * Child-side disconnect, so it is removed on the Home first.
+ * Child-side disconnect, so it is removed on the Home first. When the owner is unknown, it names
+ * only where to look, since both disconnect orders can refuse.
  */
 export function withLinkChildSkewAdvice(
   skew: VersionSkew,
-  link: { linkId?: string; startedByChild?: boolean } | null,
+  link: { linkId?: string; owner: LinkOwner } | null,
 ): VersionSkew {
   if (!link || skew.relation !== "cli-newer") return skew;
-  const id = link.linkId ?? "<id from ocx connect status --json>";
-  const steps = link.startedByChild
-    ? "Run ocx disconnect here (it also revokes the link on the Home), then ocx service restart, then connect this Child to the Home again."
-    : `Remove the link on the Home first with ocx link revoke --link-id ${id}, which also disconnects this Child, `
+  const id = link.linkId;
+  let steps: string;
+  if (link.owner === "child") {
+    steps = "Run ocx disconnect here (it also revokes the link on the Home), then ocx service restart, then connect this Child to the Home again.";
+  } else if (link.owner === "home" && id) {
+    steps = `Remove the link on the Home first with ocx link revoke --link-id ${id}, which also disconnects this Child, `
       + "then run ocx service restart here and add the link again from the Home. "
       + `If the Home no longer lists the link, run ocx disconnect --expect-link ${id} here instead of the revoke.`;
+  } else {
+    steps = "This Child's link records cannot show whether it or the Home started the link, so no disconnect step is named here. "
+      + `Check ${id ? `link ${id}` : "the link"} with ocx connect status --json here and ocx link status on the Home first.`;
+  }
   return {
     ...skew,
     warning: `CLI ${skew.cliVersion} does not match the running proxy ${skew.proxyVersion} — the running proxy is older than this CLI. `
@@ -118,17 +132,17 @@ export function withLinkChildSkewAdvice(
 /**
  * The link a scheduler restart would refuse for, or null. Same inputs as the guard: an installed
  * Task Scheduler service, which only Windows reports (WinSW has no such refusal), and a connection
- * over a Remote Link. `startedByChild` reads this machine's own link records; an id it cannot
- * check is treated as Home-initiated, whose advice starts on the Home.
+ * over a Remote Link. `linkOwner` reads this machine's own link records; a link with no id cannot
+ * be checked, so its owner is unknown.
  */
 export function schedulerRestartRefusedLink(input: {
   serviceBackend: string | null;
   connection: ClientConnectionState;
-  startedByChild: (linkId: string) => boolean;
-}): { linkId?: string; startedByChild?: boolean } | null {
+  linkOwner: (linkId: string) => LinkOwner;
+}): { linkId?: string; owner: LinkOwner } | null {
   if (input.serviceBackend !== "scheduler") return null;
   const { connection } = input;
   if (connection.kind !== "connected" || connection.value.transport !== "link") return null;
   const linkId = connection.value.link?.linkId;
-  return linkId ? { linkId, startedByChild: input.startedByChild(linkId) } : {};
+  return linkId ? { linkId, owner: input.linkOwner(linkId) } : { owner: "unknown" };
 }
