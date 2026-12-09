@@ -254,6 +254,32 @@ describe("xAI Fast capability follows the captured authentication transport", ()
 });
 
 describe("service-tier capability is exact-model and provider-scoped", () => {
+  test("official Flex uses the final Responses adapter rather than the provider-wide Chat adapter", () => {
+    const model = "gpt-6-sol";
+    const provider: OcxProviderConfig = {
+      ...providerConfigSeed(getProviderRegistryEntry("openai-apikey")!),
+      adapter: "openai-chat", authMode: "key", apiKey: "sk-test", chatServiceTier: true,
+      modelAdapters: { [model]: "openai-responses" },
+    };
+    const row = (config: OcxProviderConfig) => {
+      const entry: RawEntry = {};
+      applyCatalogModelMetadata(entry, applyProviderConfigHints("openai-apikey", config, { provider: "openai-apikey", id: model }));
+      return entry;
+    };
+    const policy = fastPolicyForModel(provider, model, "openai-apikey");
+    expect(policy).toMatchObject({ adapter: "openai-responses", officialOpenAiFlex: true });
+    expect(row(provider).additional_speed_tiers).toEqual(["fast", "flex"]);
+    expect(decideTier(policy, undefined, "flex")).toEqual({ kind: "forward-caller" });
+    expect(decideTier(policy, true, "flex")).toEqual({ kind: "set", value: "priority" });
+    expect(decideTier(policy, false, "flex")).toEqual({ kind: "drop" });
+    for (const chat of [{ ...provider, modelAdapters: {} },
+      { ...provider, adapter: "openai-responses", modelAdapters: { [model]: "openai-chat" } }]) {
+      expect(fastPolicyForModel(chat, model, "openai-apikey")).toMatchObject({ adapter: "openai-chat", forwardCallerTier: true });
+      expect(fastPolicyForModel(chat, model, "openai-apikey").officialOpenAiFlex).toBeUndefined();
+      expect(row(chat).additional_speed_tiers ?? []).not.toContain("flex");
+    }
+  });
+
   test("an exact model entry overrides the provider fallback in both directions", () => {
     const provider: OcxProviderConfig = {
       adapter: "openai-responses",

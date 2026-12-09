@@ -100,7 +100,7 @@ function buildFastPolicyAuthority(
       ?? registry?.supportsServiceTier;
   const authority: FastPolicyAuthority = Object.freeze({
     providerAdapter: provider.adapter,
-    ...(provider.adapter === "openai-responses" && authTransport === "authorization_bearer"
+    ...(authTransport === "authorization_bearer"
       && isOfficialOpenAiResponsesDestination(provider) ? { officialOpenAiFlex: true as const } : {}),
     providerAuthMode: provider.authMode ?? registry?.authKind ?? "key",
     fastWireDeclaration: cloneFastWire(
