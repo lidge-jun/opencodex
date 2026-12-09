@@ -382,7 +382,9 @@ test("a .wslconfig is decoded the way WSL reads it, and anything undecodable is 
   expect(decodeWslconfig(new Uint8Array([0x61, 0x00, 0x62, 0x00]))).toBeUndefined();
   expect(decodeWslconfig(new Uint8Array([0x61, 0xff]))).toBeUndefined();
 
-  // The real reader: raw bytes from disk under a temporary drive mount root.
+  // The real reader: raw bytes from disk under a temporary drive mount root. A drive mount root is a
+  // Linux path inside WSL; a Windows host's temporary directory is not one, so this half runs off Windows.
+  if (process.platform === "win32") return;
   const root = mkdtempSync(join(tmpdir(), "ocx-wslconfig-"));
   try {
     const profile = join(root, "c", "Users", "test");
