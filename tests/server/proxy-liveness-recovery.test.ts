@@ -3,7 +3,11 @@ import { findLiveProxy, observeProxyLiveness, probeEndpointLiveness, START_OWNER
 import { localConnectTimeoutFetch } from "../helpers/local-connect-timeout";
 import { decideStartWithLiveOwner } from "../../src/cli/dispatch";
 import { createServer, type Server } from "node:net";
-import { resetWslNetworkingModeForTests, wslconfigIgnoredPortsState, wslIgnoredPortsState, wslNetworkingMode } from "../../src/lib/wsl-runtime";
+import { decodeWslconfig, resetWslNetworkingModeForTests, wslconfigIgnoredPortsState, wslIgnoredPortsState, wslNetworkingMode } from "../../src/lib/wsl-runtime";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const refused = () => Object.assign(new Error("connect refused"), { code: "ECONNREFUSED" });
 const timeout = () => Object.assign(new Error("timeout"), { code: "ETIMEDOUT" });
@@ -331,7 +335,7 @@ test("ignoredPorts is read from every readable Windows profile under the drive m
   const denied = new Set(["/win/c/Users/x/.wslconfig"]);
   const deps = (users: string[] | null, broken = new Set<string>()) => ({
     wslConf: "[automount]\nroot = /win/\n",
-    env: {},
+    env: {} as NodeJS.ProcessEnv,
     readdir: async (path: string) => {
       expect(path).toBe("/win/c/Users");
       if (!users) throw Object.assign(new Error("not mounted"), { code: "ENOENT" });
@@ -342,7 +346,7 @@ test("ignoredPorts is read from every readable Windows profile under the drive m
       if (broken.has(path)) throw Object.assign(new Error("io"), { code: "EIO" });
       const content = files[path];
       if (content === undefined) throw Object.assign(new Error("missing"), { code: "ENOENT" });
-      return content;
+      return new TextEncoder().encode(content);
     },
   });
   expect(await wslIgnoredPortsState(10100, 1_000, deps(["example", "Public", "x"]))).toBe("clear");
@@ -352,12 +356,47 @@ test("ignoredPorts is read from every readable Windows profile under the drive m
   // USERPROFILE adds a profile the folder listing did not show.
   const withProfile = { ...deps(["example"]), env: { USERPROFILE: "C:\\Users\\test" } };
   expect(await wslIgnoredPortsState(10100, 1_000, withProfile)).toBe("listed");
-  // A stalled DrvFS read cannot hold startup past its budget, and an exhausted budget never reads.
-  const stalled = { ...deps(["example"]), readFile: () => new Promise<string>(() => {}) };
+  // A permission error on the launching user's own profile is not clear: WSL's service may still read it.
+  expect(await wslIgnoredPortsState(10100, 1_000, { ...deps(["example", "x"]), env: { USERPROFILE: "C:\\Users\\x" } })).toBe("unknown");
+  // A stalled DrvFS read cannot hold startup past its budget, its handle is closed, and an exhausted budget never reads.
+  let closedStalled = 0;
+  const stalled = {
+    ...deps(["example"]),
+    readFile: (_path: string, track: (close: () => void) => void) => {
+      track(() => { closedStalled++; });
+      return new Promise<Uint8Array>(() => {});
+    },
+  };
   const started = Date.now();
   expect(await wslIgnoredPortsState(10100, 20, stalled)).toBe("unknown");
   expect(Date.now() - started).toBeLessThan(1_000);
+  expect(closedStalled).toBe(1);
   expect(await wslIgnoredPortsState(10100, 0, deps(["example"]))).toBe("unknown");
+});
+
+test("a .wslconfig is decoded the way WSL reads it, and anything undecodable is not clear (#9416)", async () => {
+  const utf16le = (text: string) => new Uint8Array([0xff, 0xfe, ...new Uint8Array(Buffer.from(text, "utf16le"))]);
+  expect(decodeWslconfig(utf16le("[experimental]\r\nignoredPorts=10100\r\n"))).toBe("[experimental]\r\nignoredPorts=10100\r\n");
+  expect(decodeWslconfig(new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode("a=1")]))).toBe("a=1");
+  expect(decodeWslconfig(new Uint8Array([0xfe, 0xff, 0x00, 0x61]))).toBeUndefined();
+  expect(decodeWslconfig(new Uint8Array([0x61, 0x00, 0x62, 0x00]))).toBeUndefined();
+  expect(decodeWslconfig(new Uint8Array([0x61, 0xff]))).toBeUndefined();
+
+  // The real reader: raw bytes from disk under a temporary drive mount root.
+  const root = mkdtempSync(join(tmpdir(), "ocx-wslconfig-"));
+  try {
+    const profile = join(root, "c", "Users", "test");
+    mkdirSync(profile, { recursive: true });
+    const deps = { wslConf: `[automount]\nroot = ${root}/\n`, env: {} as NodeJS.ProcessEnv };
+    writeFileSync(join(profile, ".wslconfig"), utf16le("[experimental]\r\nignoredPorts=3000,10100\r\n"));
+    expect(await wslIgnoredPortsState(10100, 1_000, deps)).toBe("listed");
+    writeFileSync(join(profile, ".wslconfig"), utf16le("[experimental]\r\nignoredPorts=3000\r\n"));
+    expect(await wslIgnoredPortsState(10100, 1_000, deps)).toBe("clear");
+    writeFileSync(join(profile, ".wslconfig"), new Uint8Array([0xfe, 0xff, 0x00, 0x5b]));
+    expect(await wslIgnoredPortsState(10100, 1_000, deps)).toBe("unknown");
+  } finally {
+    removeTreeWithRetry(root);
+  }
 });
 
 test.each(["127.0.0.1", "0.0.0.0", "error"])("mirrored WSL startup refuses when the bind at %s is unprovable (#9416)", async blocked => {

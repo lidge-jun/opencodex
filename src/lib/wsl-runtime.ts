@@ -78,21 +78,50 @@ export type WslIgnoredPortsState = "clear" | "listed" | "unknown";
 
 export type WslIgnoredPortsDeps = WslRuntimeDeps & {
   readdir?: (path: string) => Promise<string[]>;
-  readFile?: (path: string) => Promise<string>;
+  /** Raw bytes of one `.wslconfig`; `track` receives a close hook the budget timer can call. */
+  readFile?: (path: string, track: (close: () => void) => void) => Promise<Uint8Array>;
 };
 
 /** A real `.wslconfig` is a few lines; anything larger is not inspected. */
 const WSLCONFIG_MAX_BYTES = 64 * 1024;
 
-async function readSmallFile(path: string): Promise<string> {
+async function readSmallFile(path: string, track: (close: () => void) => void): Promise<Uint8Array> {
   const handle = await open(path, "r");
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    void handle.close().catch(() => undefined);
+  };
+  // A stalled DrvFS read must not pin the descriptor after the budget expires.
+  track(close);
   try {
     const buffer = Buffer.alloc(WSLCONFIG_MAX_BYTES + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     if (bytesRead > WSLCONFIG_MAX_BYTES) throw Object.assign(new Error(".wslconfig is too large"), { code: "EFBIG" });
-    return buffer.subarray(0, bytesRead).toString("utf8");
+    return buffer.subarray(0, bytesRead);
   } finally {
-    await handle.close();
+    close();
+  }
+}
+
+/**
+ * Text of a `.wslconfig` as WSL reads it: UTF-8 (an optional UTF-8 BOM is dropped), or UTF-16LE when
+ * the file starts with its BOM, which the Windows reader honours. Anything else WSL might accept but
+ * this cannot decode with certainty (UTF-16BE, a NUL byte, invalid UTF-8) is undefined.
+ */
+export function decodeWslconfig(bytes: Uint8Array): string | undefined {
+  try {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      if (bytes.length % 2 !== 0) return undefined;
+      const text = new TextDecoder("utf-16le", { fatal: true, ignoreBOM: false }).decode(bytes);
+      return text.includes("\0") ? undefined : text;
+    }
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return undefined;
+    if (bytes.includes(0)) return undefined;
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    return undefined;
   }
 }
 
@@ -115,12 +144,14 @@ export function wslconfigIgnoredPortsState(content: string, port: number): WslIg
 /**
  * Whether `[experimental] ignoredPorts` in a Windows user's `.wslconfig` can let a Linux bind on this
  * port succeed while a Windows process holds it (#9416). WSL applies the `.wslconfig` of the Windows
- * user who started it, and processes inside WSL act as that user, so that file is readable. Every
- * readable `.wslconfig` under the C: drive's Users folder (and `USERPROFILE` when it maps there) is
- * checked; a profile this user cannot read is another user's, which WSL does not apply. An unreadable
- * Users folder, a value that does not parse, an oversized file, or I/O that does not finish within
- * `budgetMs` (DrvFS can stall) is "unknown", which callers treat as not clear. The file is the
- * configured state; WSL applies it when its VM starts, so an edit made since then is a residual.
+ * user who started it. Every `.wslconfig` under the C: drive's Users folder (and `USERPROFILE` when
+ * it maps there) is checked. A missing file is clear. A permission error on another profile is
+ * clear, so a locked neighbour does not disable the proof, but on the `USERPROFILE` profile it is
+ * "unknown": DrvFS mode bits can deny this process while WSL's service still reads the file. An
+ * unreadable Users folder, a value or encoding that does not parse, an oversized file, or I/O that
+ * does not finish within `budgetMs` (DrvFS can stall) is "unknown", which callers treat as not clear.
+ * The file is the configured state; WSL applies it when its VM starts, so an edit made since then,
+ * and a launching profile outside `c/Users` that `USERPROFILE` does not name, are residuals.
  */
 export async function wslIgnoredPortsState(
   port: number,
@@ -128,19 +159,30 @@ export async function wslIgnoredPortsState(
   deps: WslIgnoredPortsDeps = {},
 ): Promise<WslIgnoredPortsState> {
   if (!(budgetMs > 0)) return "unknown";
+  const closers: Array<() => void> = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<WslIgnoredPortsState>(resolve => {
-    timer = setTimeout(() => resolve("unknown"), budgetMs);
+    timer = setTimeout(() => {
+      for (const close of closers) close();
+      resolve("unknown");
+    }, budgetMs);
     (timer as { unref?: () => void }).unref?.();
   });
   try {
-    return await Promise.race([inspectIgnoredPorts(port, deps).catch((): WslIgnoredPortsState => "unknown"), expired]);
+    return await Promise.race([
+      inspectIgnoredPorts(port, deps, close => { closers.push(close); }).catch((): WslIgnoredPortsState => "unknown"),
+      expired,
+    ]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function inspectIgnoredPorts(port: number, deps: WslIgnoredPortsDeps): Promise<WslIgnoredPortsState> {
+async function inspectIgnoredPorts(
+  port: number,
+  deps: WslIgnoredPortsDeps,
+  track: (close: () => void) => void,
+): Promise<WslIgnoredPortsState> {
   const readdir = deps.readdir ?? ((path: string) => readdirAsync(path));
   const read = deps.readFile ?? readSmallFile;
   const root = wslAutomountRoot(deps);
@@ -153,14 +195,18 @@ async function inspectIgnoredPorts(port: number, deps: WslIgnoredPortsDeps): Pro
   }
   const profiles = new Set(entries.map(entry => posix.join(usersRoot, entry)));
   const profile = (deps.env ?? process.env).USERPROFILE?.replaceAll("\\", "/").match(/^([A-Za-z]):\/Users\/([^/]+)$/);
-  if (profile) profiles.add(posix.join(root, profile[1]!.toLowerCase(), "Users", profile[2]!));
+  const ownProfile = profile ? posix.join(root, profile[1]!.toLowerCase(), "Users", profile[2]!) : undefined;
+  if (ownProfile) profiles.add(ownProfile);
   const states = await Promise.all([...profiles].map(async (dir): Promise<WslIgnoredPortsState> => {
     try {
-      return wslconfigIgnoredPortsState(await read(posix.join(dir, ".wslconfig")), port);
+      const text = decodeWslconfig(await read(posix.join(dir, ".wslconfig"), track));
+      return text === undefined ? "unknown" : wslconfigIgnoredPortsState(text, port);
     } catch (error) {
-      // Missing, not a profile folder, or another user's profile: WSL does not apply it.
       const code = (error as { code?: unknown } | null)?.code;
-      return code === "ENOENT" || code === "ENOTDIR" || code === "EACCES" || code === "EPERM" ? "clear" : "unknown";
+      if (code === "ENOENT" || code === "ENOTDIR") return "clear";
+      // A denied neighbour is not applied; a denied launching profile may still be applied by WSL.
+      if ((code === "EACCES" || code === "EPERM") && dir !== ownProfile) return "clear";
+      return "unknown";
     }
   }));
   return states.includes("listed") ? "listed" : states.includes("unknown") ? "unknown" : "clear";

@@ -29,8 +29,9 @@ ports, so OpenCodex runs the same bind check inside WSL. It reads the mode with
 separate ports and a Windows proxy cannot be ruled out from WSL, so a timeout
 still refuses startup. A port listed in `[experimental] ignoredPorts` in
 `.wslconfig` can be bound in WSL while Windows uses it, so the check is skipped
-and startup still refuses when the OpenCodex port is listed there or when
-`.wslconfig` cannot be read from WSL.
+and startup still refuses when the OpenCodex port is listed there, when your
+own `.wslconfig` cannot be read or decoded from WSL, or when the check does
+not finish in time.
 
 A connected client can start on a different explicit `--port` when its own
 `OPENCODEX_HOME` has no PID or runtime record and OpenCodex verifies that the
