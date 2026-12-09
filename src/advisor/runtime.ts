@@ -23,7 +23,13 @@
 import type { OcxConfig, OcxParsedRequest, OcxTool } from "../types";
 import type { AdvisorPlan, AdvisorConsultOutcome } from "../server/responses/advisor-slot";
 import { createAdvisorGuard, MAX_ADVISOR_CONSULTATIONS_PER_REQUEST } from "../server/responses/advisor-slot";
-import { resolveAdvisorSettings, type AdvisorContextMode, type AdvisorPolicy } from "./settings";
+import {
+  resolveAdvisorSettings,
+  type AdvisorContextMode,
+  type AdvisorPolicy,
+  type AdvisorSettings,
+} from "./settings";
+import { resolveAdvisorModelForRoute } from "../server/advisor-destination";
 import { consultAdvisor } from "./consult";
 import { buildAdvisorTool } from "./synthetic-tool";
 import { sanitizeLogMetadataString } from "../lib/redact";
@@ -64,6 +70,8 @@ export interface AdvisorRuntimeDeps {
   /** Routed worker identity for logs and the advisor payload, e.g. "deepseek-chat (provider deepseek)". */
   workerIdentity: string;
   workerModelId: string;
+  /** Route provider name, so a "provider/model" Advisor reference can be compared with the worker. */
+  workerProviderName?: string;
   callerPrincipal?: string;
   admissionScope?: AdmissionModelScope;
   admissionPolicy?: import("../types/admission-policy").CapturedAdmissionPolicy;
@@ -106,6 +114,14 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   // still refuse a manual call in-band without sending task context. Disabled, or enabled
   // with no model, stays off the path.
   if (!initial.enabled || initial.model.trim() === "") return null;
+  // Consulting the worker model about its own work gives no independent opinion. Use the
+  // secondary model when it differs from the worker; otherwise keep the Advisor off this request.
+  const worker = { providerName: deps.workerProviderName, modelId: deps.workerModelId };
+  const advisorModelFor = (settings: AdvisorSettings) => resolveAdvisorModelForRoute(worker, deps.config as OcxConfig, settings);
+  if (advisorModelFor(initial) === null) {
+    console.warn("[advisor] skipped same-model worker=" + (sanitizeLogMetadataString(deps.workerModelId, 120) ?? "unknown"));
+    return null;
+  }
   const ledger = deps.ledger ?? sharedPreflightLedger;
   const now = deps.now ?? (() => Date.now());
   const budget = deps.budget ?? createAdvisorTaskBudget();
@@ -136,9 +152,9 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   // Callers without a stable task share protection only within this plan.
   const anonymousOwner = {};
   const root = advisorPlanRootConfig(deps.config);
-  const failureScope = (parsed: OcxParsedRequest, current = liveSettings()) => {
+  const failureScope = (parsed: OcxParsedRequest, current: AdvisorSettings, advisorModel: string) => {
     const { budget: task, caller } = identify(parsed);
-    return advisorFailureScope(task ? root : anonymousOwner, root, task, caller, current);
+    return advisorFailureScope(task ? root : anonymousOwner, root, task, caller, { ...current, model: advisorModel });
   };
   // A spent adaptive task budget hides the synthetic tool exactly like a retry window: every
   // further call would be refused locally, and each refusal still costs a full worker leg.
@@ -157,8 +173,12 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     }
     return taskBudget.spent;
   };
+  // One predicate: the effective model's retry window or a spent adaptive task budget.
   const coolingDown = (parsed: OcxParsedRequest) => {
-    const paused = failureScope(parsed).paused(now()) || taskBudgetSpent(parsed);
+    const current = liveSettings();
+    const advisorModel = advisorModelFor(current);
+    const paused = (advisorModel !== null && failureScope(parsed, current, advisorModel).paused(now()))
+      || taskBudgetSpent(parsed);
     // Continuations share this message array. A withdrawn tool must not leave its runtime
     // instructions behind; application-owned guidance and paired advice remain intact.
     if (paused) removeAdvisorWorkerNotice(parsed);
@@ -200,14 +220,19 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       ? AbortSignal.any([deps.abortSignal, abortSignal])
       : abortSignal ?? deps.abortSignal;
     const current = liveSettings();
-    if (!current.enabled || current.model.trim() === "") {
+    // Re-resolved from live settings: a model change after plan creation can make the
+    // effective Advisor the worker itself, which is a settings refusal like an unset model.
+    const advisorModel = current.enabled ? advisorModelFor(current) : null;
+    if (advisorModel === null) {
       return {
         ok: false,
         isError: true,
         blocked: "settings",
         content: formatAdvisorUnavailable(
           reason === "manual" ? "manual" : "preflight",
-          "advisor is not configured",
+          current.enabled && current.model.trim() !== ""
+            ? "advisor model is the worker model; no consultation sent"
+            : "advisor is not configured",
         ),
       };
     }
@@ -242,17 +267,17 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       }
     }
     if (consultationSignal?.aborted) return { ok: false, isError: true, cancelled: true, content: "" };
-    const scope = failureScope(parsed, current);
+    const scope = failureScope(parsed, current, advisorModel);
     if (scope.paused(now())) return unavailable(parsed);
     // Same-consultation dedup within this request: identical trigger + focus returns a
     // non-advice outcome instead of a second expert call.
-    const fingerprint = JSON.stringify([current.model, current.effort, reason, question, evidence?.id]);
+    const fingerprint = JSON.stringify([advisorModel, current.effort, reason, question, evidence?.id]);
     let result;
     if (fingerprints.has(fingerprint)) {
       result = {
         ok: false,
         advice: "",
-        advisorModel: current.model,
+        advisorModel,
         error: "duplicate consultation request (already consulted with this focus in this request)",
         durationMs: 0,
       };
@@ -273,7 +298,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
         spent: !reservation.ok || reservation.used >= current.maxConsultationsPerTask };
     }
     if (requestCapped || (reservation && !reservation.ok)) {
-      const id = activities.start({ trigger: reason, workerModel: deps.workerModelId, advisorModel: current.model, requestedEffort: current.effort }, now());
+      const id = activities.start({ trigger: reason, workerModel: deps.workerModelId, advisorModel, requestedEffort: current.effort }, now());
       const blocked = requestCapped ? "limit" : "budget";
       activities.finish(id, { status: "blocked", durationMs: 0, blockReason: blocked });
       if (blocked === "budget") removeAdvisorWorkerNotice(parsed);
@@ -284,13 +309,13 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     consultations += 1;
     fingerprints.add(fingerprint);
     const startedAt = now();
-    const activityId = activities.start({ trigger: reason, workerModel: deps.workerModelId, advisorModel: current.model, requestedEffort: current.effort }, startedAt);
+    const activityId = activities.start({ trigger: reason, workerModel: deps.workerModelId, advisorModel, requestedEffort: current.effort }, startedAt);
     try {
       result = await consultAdvisor(
         {
           parsed,
           workerIdentity: deps.workerIdentity,
-          advisorModel: current.model,
+          advisorModel,
           reason,
           contextMode: current.contextMode,
           ...(evidence ? { evidence } : {}),
@@ -317,7 +342,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       durationMs: result.durationMs, effectiveEffort: result.effectiveEffort ?? null,
       ...(result.usage ? { usage: result.usage } : {}),
     });
-    logConsultation(reason, result, current.model);
+    logConsultation(reason, result, advisorModel);
 
     if (result.backoffMs !== undefined && !result.cancelled) {
       scope.pause(now(), result.backoffMs);
@@ -357,7 +382,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     const current = liveSettings();
     if (deps.abortSignal?.aborted) return false;
     // No consent, disabled, or no model: do not claim, do not inject, do not send task context.
-    if (!current.enabled || current.model.trim() === "" || current.contextSharingConsent === null) return false;
+    if (!current.enabled || advisorModelFor(current) === null || current.contextSharingConsent === null) return false;
     if (coolingDown(parsed)) {
       removeAdvisorWorkerNotice(parsed);
       return false;

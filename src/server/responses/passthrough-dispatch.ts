@@ -5,7 +5,7 @@ import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-sel
 import { markProxyError } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { continuationReplayRequiredResponse, passthroughBuildErrorResponse } from "./passthrough-build-error";
-import { recoverAutoPausedAccount, rotatePassthroughKeyOn429 } from "./passthrough-key-rotation";
+import { isOpenAiFlexCapacityResponse, recoverAutoPausedAccount, rotatePassthroughKeyOn429 } from "./passthrough-key-rotation";
 import { createAutoPauseRefreshErrorMapper } from "./account-auto-pause-recovery";
 import { physicalSendAccounting } from "./deferred-send-reporter";
 import { adoptCodexWsStage, capturePassthroughAffinity, observePassthroughCodexModelDenial } from "./passthrough-observations";
@@ -1605,6 +1605,8 @@ export async function preparePassthroughExchange(
       if (retryFrom && upstreamResponse === retryFrom) break passthroughRecovery;
       await hasUpstreamReplayRefusal(upstreamResponse, upstream.signal, { requireCompleteBody: true });
     }
+    if (upstreamResponse.status === 429 && request.tierLog?.outcome.firstPartyOpenAiFlexModel
+      && await isOpenAiFlexCapacityResponse(upstreamResponse, upstream.signal)) break passthroughRecovery;
     const keyRotation = await rotatePassthroughKeyOn429({ config, route, parsed, response: upstreamResponse, adapterName: transportState.adapter.name, budgetSpent: () => sendBudgetExhausted(transientSendAttempts()), refetch: () => rebuildAndRefetch("key-429") }); if (keyRotation) { if ("failed" in keyRotation) return keyRotation.failed; upstreamResponse = keyRotation; continue passthroughRecovery; }
     const captureAffinityResponse = (
       response: Response,

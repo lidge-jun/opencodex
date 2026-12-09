@@ -201,6 +201,20 @@ gap is visible rather than assumed absent.
 
 ## Cross-provider consultation
 
+### Same-model workers
+
+`createAdvisorRuntimePlan` (`src/advisor/runtime.ts`) receives `workerProviderName` and `workerModelId`
+from `src/server/responses/sidecar-execution.ts`. It shares `resolveAdvisorModelForRoute`
+(`src/server/advisor-destination.ts`) with native eligibility. Router preview determines whether
+the selector names the same concrete provider/model; combo and policy selectors remain eligible.
+If preview or provider is unavailable, `advisorModelMatchesWorker` (`src/lib/advisor-model.ts`,
+re-exported by `src/advisor/settings.ts`) compares trimmed, case-insensitive model or `provider/model`.
+When `advisor.model` names the worker, a distinct `advisor.fallbackModel` replaces it. Without one,
+the runtime omits the plan, tool, preflight and notice, logging one `[advisor] skipped same-model worker=<id>` line.
+Each consultation resolves live settings; a new same-model conflict yields `blocked: "settings"`
+without dispatch. Consultation, dedup, activity, cooldown and logs use the effective model. External
+MCP/CLI (`src/advisor/external-consult.ts`) is exempt because its worker string is client-reported, not routed.
+
 The loopback call re-enters the normal data plane, so model resolution, provider auth, effort
 mapping, and usage accounting are the routing authority's job. Any model string the router
 accepts works as the advisor: a bare native model, an explicit `provider/model`, or an
@@ -331,11 +345,6 @@ FULL latest user text (no truncation) together with the user-turn count. Task id
 correctness boundary, so a 32-bit hash is not acceptable there, and storing only the digest means
 a captured key reveals nothing about the conversation.
 
-Automatic-preflight dedup is ledger-authoritative. The fixed developer policy labels the
-separate user-role payload for the worker. Developer messages are never inspected for suppression. Manual advice
-remains a paired tool result whose `toolName` is the synthetic advisor tool and whose JSON
-`status` is the runtime-owned value `advice`.
-
 The preflight ledger is an atomic CLAIM table, not a has-then-mark pair: `claim` returns
 `claimed` / `inflight` / `complete` / `cooldown` with an ownership token, and a settlement whose
 token no longer matches is a no-op.
@@ -387,7 +396,8 @@ The consultation executor opens the window on HTTP 401, 403, 404 or 429, or on a
 credential, permission or missing-model error in JSON or streamed responses. The window lasts one
 hour or the provider's longer `Retry-After`.
 The live config owns up to 512 entries keyed by task digest, caller principal and admission policy,
-and Advisor model, effort, context mode and policy. At capacity it prunes expired entries, then
+and effective Advisor model, effort, context mode and policy. A fallback failure does not pause the primary
+when another worker can consult it. At capacity it prunes expired entries, then
 evicts the oldest remaining entry if needed. Changing Advisor settings resets the table.
 Without a stable task identity the window applies only to the current request plan. During the window the runtime
 skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
@@ -443,9 +453,6 @@ Activity and worker results distinguish a request consultation `limit` from a du
      claim result suppresses that automatic attempt: `inflight` (another request is consulting),
      `complete` (already advised), `cooldown` (recent provider failure), or `saturated` (the
      table is full of live claims). Identity-less clients skip the ledger and fail open.
-
-  Developer-message Advisor text and markers are informational transport and are not used as
-  suppression authority.
 
   An automatic attempt that starts the task retry window adds no message to worker history.
   Other dispatched failures such as timeouts produce an `<opencodex_advisor_unavailable>`
@@ -505,7 +512,8 @@ Translated union combos check the selected hosted Advisor against each candidate
 `src/server/chat-native-eligibility.ts` and `src/server/messages-native-eligibility.ts`
 (`bridgeOnlyPolicyApplies`, excluding first-party `oauth` when `managedMessagesNativeOAuth` preserves
 native wire fidelity) decline direct native Chat / Messages forwarding when `config.advisor.enabled`
-is true with a non-self advisor model so worker turns enter the Responses sidecar pipeline.
+is true with an independent effective Advisor model, including a usable fallback for a same-model primary,
+so worker turns enter the Responses sidecar pipeline. Otherwise they retain the native lane; Advisor's internal Chat hops never recurse.
 `advisorPlan.injectWorkerNotice` places a runtime-marked `developer` worker notice (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`) ahead of the latest user
 turn only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
 when permitted by `tool_choice` and `explicitClientToolChoices`, `webSearchAdvisor`, or normal
@@ -533,7 +541,6 @@ that starts a retry window ends the read immediately, without waiting for `[DONE
 Caller cancellation during cleanup takes precedence over the rejection. Ordinary streams end at
 `[DONE]` or EOF. Data fields reset `createInactivitySignal` before EOF (ignoring `: ` heartbeat
 comments; default `timeoutMs` is `600_000` ms / 10 min, max `1_800_000` ms / 30 min).
-`src/server/advisor-destination.ts` compares the Advisor selector's resolved provider and model with the actual route for native Chat and Messages self-route exemptions; unresolved, combo and policy selectors stay on the bridge.
 
 For harnesses whose built-in models bypass the OpenCodex proxy,
 `src/server/management/advisor-routes.ts` exposes `POST /api/advisor/consult`, backed by `src/advisor/external-consult.ts` with uniform consent checks
