@@ -380,15 +380,18 @@ machine. Run it (the Windows commands are written for PowerShell), then choose *
 
 - **The proxy is older and runs from the separately installed `opencodex` package** (for example a
   background service installed with npm): `opencodex update --yes --json --version <app version>`.
-  If its JSON result does not show `"healthy":true`, run
-  `opencodex service restart` (on macOS and Linux, `OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart`,
-  so the command reaches the package rather than the app's `ocx`). Taking the
+  Unless its JSON result shows both `"applied":true` and `"healthy":true`, run
+  `opencodex service restart`. On macOS and Linux both commands start with `OCX_NO_DESKTOP_HANDOFF=1`,
+  so they and the service refresh the update runs stay with the package rather than the app's `ocx`. Taking the
   proxy over from the app is not a lasting fix, because the service starts it again at the next
   sign-in.
 - **The proxy is older and is a background service already running the app's bundled `ocx`**:
   `& "<install folder>\ocx.exe" service restart` (on macOS and Linux, the bundled `ocx` path).
 - **The proxy is older and no service manages it**: `& "<install folder>\ocx.exe" stop`; the app
   then starts its own proxy.
+- **The proxy is older and another running OpenCodex Desktop from this installation started it**:
+  choose **Quit** in that app's tray menu, which also stops its proxy. Stopping the proxy alone does
+  not last, because that app starts it again.
 - **The proxy is newer than the app**: update the app with **Check for Updates…** in the tray menu
   (on Windows also `ocx.exe update --desktop` from an elevated terminal).
 

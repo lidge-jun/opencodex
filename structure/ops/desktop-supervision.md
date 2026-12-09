@@ -34,15 +34,17 @@ this machine and repeats it in the additive `versionSkew.remedy` (#8938). Window
 the shell's refusal detail says it did not attach, because the same warning also sits beside a still-offered takeover. Unknown ownership names
 nothing. A newer runtime asks for the tray's Check for Updates… (plus the elevated `update --desktop`
 on Windows). For an older runtime, first match wins: supervision that is missing, unknown or
-unsupported, or another installation's Desktop, names nothing; a runtime this installation's app
-supervises is stopped with the bundled `ocx stop`; an unreadable install state names nothing; no
+unsupported, or another installation's Desktop, names nothing; a runtime whose live parent is another
+process of this installation's app names that app's tray **Quit** (a bare `ocx stop` would lose to its
+restart backoff); an unreadable install state names nothing; no
 registered service means `ocx stop`; a registered service whose recorded owner is not the CLI names
 nothing, because the service verbs refuse a foreign owner and the package updater refuses a
 Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` needs
 `ocx service restart`; a service on the separately installed package is updated to this app's exact
-version with `opencodex update --yes --json --version <v>` (then `opencodex service restart`, prefixed with `OCX_NO_DESKTOP_HANDOFF=1` on macOS and Linux where the
-package launcher would otherwise hand the verb to the Desktop's `ocx`, when its
-result does not show `"healthy":true`), and the warning says a
+version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` unless its
+result shows both `"applied":true` and `"healthy":true`; on macOS and Linux both commands are prefixed
+with `OCX_NO_DESKTOP_HANDOFF=1`, because the package launcher would otherwise hand the restart, and the
+`service repair` a successful update runs, to the Desktop's `ocx`), and the warning says a
 takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
 `incomparable` relations, get no remedy. `ocx status` probes the same supervision evidence.
 `Resolved::version_refusal`
