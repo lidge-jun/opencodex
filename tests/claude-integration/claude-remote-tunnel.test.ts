@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startConnectProxy } from "../../src/claude/intercept/connect-proxy";
 import { createLocalInterceptCa, ensureLocalInterceptCa } from "../../src/claude/intercept/local-ca";
-import { ensureClaudeInterceptProxyToken } from "../../src/claude/intercept/proxy-auth";
+import { claudeInterceptProxyTokenPath, ensureClaudeInterceptProxyToken } from "../../src/claude/intercept/proxy-auth";
 import {
   ensureClaudeRemoteProxy,
   getClaudeRemoteProxyPort,
@@ -207,12 +207,21 @@ test("the restricted remote listener refuses loopback, link-local, metadata, pri
       "[fe80::1]:443", "10.0.0.1:443", "172.16.0.1:443", "192.168.1.1:443", "[fc00::1]:443",
       "api.anthropic.com:80", "api.anthropic.com:8443", "console.anthropic.com:443",
       "api.anthropic.com.evil.example:443", "example.com:443",
+      // Forms the loopback refusal alone does not catch: IPv4-mapped IPv6, userinfo, percent-encoding.
+      "[::ffff:169.254.169.254]:80", "[::ffff:10.0.0.1]:443", "[::ffff:a9fe:a9fe]:80",
+      // Userinfo authorities are joined at runtime so they do not read as e-mail addresses.
+      ["user", "api.anthropic.com:443"].join("@"), ["api.anthropic.com", "169.254.169.254:80"].join("@"), "api%2eanthropic.com:443",
     ]) {
       expect(await connectStatus(port!, `CONNECT ${authority} HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 403 Forbidden");
     }
+    // Absolute-form is not a CONNECT authority at all.
+    expect(await connectStatus(port!, `CONNECT https://api.anthropic.com:443 HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 405 Method Not Allowed");
     expect(await connectStatus(port!, "CONNECT api.anthropic.com:443 HTTP/1.1\r\n\r\n")).toBe("HTTP/1.1 407 Proxy Authentication Required");
     // The one admitted authority is spliced onto the local TLS intercept, never dialed upstream.
     expect(await connectStatus(port!, `CONNECT API.Anthropic.com.:443 HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 200 Connection Established");
+    // A credential that can no longer be read fails closed, even for the admitted authority.
+    rmSync(claudeInterceptProxyTokenPath(root));
+    expect(await connectStatus(port!, `CONNECT api.anthropic.com:443 HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 407 Proxy Authentication Required");
     expect(blindDials).toBe(0);
   } finally {
     await handle?.stop();
@@ -499,6 +508,12 @@ test("management API /api/claude-remote and CLI add/list/status/remove enforce a
     console.log = origLog;
   }
 
+  // A second configured host whose tunnel runs on the same restricted listener.
+  live.claudeCode!.remoteHosts = [...live.claudeCode!.remoteHosts!, { host: "gpu-box-2", remotePort: 10251, enabled: true }];
+  supervisor.syncHosts(live.claudeCode!.remoteHosts, 12001);
+  expect(spawned).toHaveLength(2);
+  expect(spawned[1]).toContain("127.0.0.1:10251:127.0.0.1:12001");
+
   // DELETE removes host and stops tunnel.
   const delUrl = new URL("http://127.0.0.1:10100/api/claude-remote/gpu-box?deprovision=0");
   const deleted = await handleManagementAPI(
@@ -507,7 +522,9 @@ test("management API /api/claude-remote and CLI add/list/status/remove enforce a
   );
   expect(deleted?.status).toBe(200);
   expect(loadConfig().claudeCode?.remoteHosts).toEqual([]);
-  // No restricted listener is bound in this process, yet the removed host's tunnel still stops.
+  // No restricted listener is bound in this process: the removed host's tunnel stops, and the
+  // survivor is stopped too instead of being relaunched toward a port nothing here owns.
   expect(supervisor.status()).toEqual([]);
+  expect(spawned).toHaveLength(2);
   await supervisor.stop();
 });

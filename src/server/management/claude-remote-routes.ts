@@ -218,15 +218,10 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     const supervisor = getClaudeRemoteTunnelSupervisor();
     const restrictedPort = getClaudeRemoteProxyPort();
     if (restrictedPort !== null) supervisor?.syncHosts(remaining, restrictedPort);
-    else if (supervisor) {
-      // No restricted listener: stop the removed tunnel, keep running ones on their current
-      // target, and never start a tunnel toward an unbound (or unrestricted) local port.
-      const running = supervisor.status().filter(item => item.host !== host);
-      supervisor.syncHosts(
-        remaining.filter(item => running.some(tunnel => tunnel.host === item.host)),
-        running[0]?.localProxyPort ?? 0,
-      );
-    }
+    // No restricted listener is bound, so no running tunnel targets a port this process still
+    // owns. Stop them all (an empty desired set launches nothing) rather than relaunching a
+    // survivor toward another entry's or an unbound port; the next add or startup resyncs.
+    else supervisor?.syncHosts([], 0);
 
     let deprovisioned: Awaited<ReturnType<typeof deprovisionRemoteHost>> | null = null;
     if (deprovision) {
