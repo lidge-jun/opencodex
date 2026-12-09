@@ -2252,7 +2252,7 @@ export const de: Record<TKey, string> = {
   "codexAuth.creditsOverage": "Zusatzlimit erreicht",
   "codexAuth.creditsApprox": "Ungefähre Nachrichten: lokal {local} · Cloud {cloud}",
   "codexAuth.creditsToggle": "Guthaben anzeigen",
-  "codexAuth.creditsToggleHint": "Verbleibende Codex-Credits auf Kontokarten anzeigen. Standardmäßig ausgeblendet.",
+  "codexAuth.creditsToggleHint": "Verbleibende Codex-Credits auf Kontokarten anzeigen. Standardmäßig ausgeblendet. Damit wird keine Ausgabe von Credits erlaubt.",
   "codexAuth.creditsShown": "Codex-Credits werden angezeigt",
   "codexAuth.creditsHidden": "Codex-Credits ausgeblendet",
   "codexAuth.creditsToggleFailed": "Codex-Credits-Einstellung konnte nicht geändert werden",

@@ -2269,7 +2269,7 @@ export const zh: Record<TKey, string> = {
   "codexAuth.creditsOverage": "已达到超额使用上限",
   "codexAuth.creditsApprox": "预计消息数：本地 {local} · 云端 {cloud}",
   "codexAuth.creditsToggle": "显示余额",
-  "codexAuth.creditsToggleHint": "在账户卡片上显示剩余 Codex 额度。默认隐藏。",
+  "codexAuth.creditsToggleHint": "在账户卡片上显示剩余 Codex 额度。默认隐藏。这不会授权使用额度。",
   "codexAuth.creditsShown": "已显示 Codex 额度",
   "codexAuth.creditsHidden": "已隐藏 Codex 额度",
   "codexAuth.creditsToggleFailed": "无法更改 Codex 额度设置",

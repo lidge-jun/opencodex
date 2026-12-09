@@ -346,7 +346,7 @@ ocx service install    # 常駐：登入時自動啟動，崩潰後自動重新�
 
 `ocx account refresh openai` 和 `ocx account list openai --quota --refresh` 僅查詢用量。模型驗證會消耗配額，因此需要使用者的儀表板工作階段：配額恢復後，開啟 `ocx gui` 並點選 **Refresh quotas**。無介面主機也需要透過瀏覽器存取其儀表板；僅憑管理員權杖無法授權驗證。暫停的帳號可以完成驗證，但不會因此恢復或被選取。模型授權錯誤會持續顯示，直到驗證或重新登入成功。
 
-在 **Codex Set → Multi-auth** 中開啟 **Codex Auth** 標題列的 **顯示餘額**，即可查看已有憑證的主帳號和集區帳號的點數資訊。預設關閉，並儲存為 `showCodexCredits`。已達超額使用上限的警告會優先顯示，且只有在有餘額資訊時才會附上餘額。沒有警告時，若上游回報無限額度則顯示無限；否則顯示數字餘額（包括零），沒有餘額資訊時則標為未回報。此開關僅控制顯示。
+在 **Codex Set → Multi-auth** 中開啟 **Codex Auth** 標題列的 **顯示餘額**，即可查看已有憑證的主帳號和集區帳號的點數資訊。預設關閉，並儲存為 `showCodexCredits`。已達超額使用上限的警告會優先顯示，且只有在有餘額資訊時才會附上餘額。沒有警告時，若上游回報無限額度則顯示無限；否則顯示數字餘額（包括零），沒有餘額資訊時則顯示 **未提供**。此開關僅控制顯示。
 
 背景重新驗證是獨立功能，預設關閉。它需要 Token Guardian、`openai` 的 `proactive` 更新政策及 `tokenGuardian.codexWarmupEnabled`，並略過等待註冊驗證的帳號。
 

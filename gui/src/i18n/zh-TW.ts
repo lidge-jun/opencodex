@@ -2235,7 +2235,7 @@ export const zhTW: Record<TKey, string> = {
   "codexAuth.creditsOverage": "已達超額使用上限",
   "codexAuth.creditsApprox": "預估訊息數：本機 {local} · 雲端 {cloud}",
   "codexAuth.creditsToggle": "顯示餘額",
-  "codexAuth.creditsToggleHint": "在帳號卡片上顯示剩餘 Codex 額度。預設隱藏。",
+  "codexAuth.creditsToggleHint": "在帳號卡片上顯示剩餘 Codex 額度。預設隱藏。這不會授權使用額度。",
   "codexAuth.creditsShown": "已顯示 Codex 額度",
   "codexAuth.creditsHidden": "已隱藏 Codex 額度",
   "codexAuth.creditsToggleFailed": "無法變更 Codex 額度設定",

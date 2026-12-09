@@ -2897,7 +2897,7 @@ export const ru: Record<TKey, string> = {
   "codexAuth.creditsOverage": "Лимит превышения достигнут",
   "codexAuth.creditsApprox": "Примерное число сообщений: локально {local} · в облаке {cloud}",
   "codexAuth.creditsToggle": "Показать баланс",
-  "codexAuth.creditsToggleHint": "Показывать оставшиеся кредиты Codex на карточках аккаунтов. По умолчанию скрыты.",
+  "codexAuth.creditsToggleHint": "Показывать оставшиеся кредиты Codex на карточках аккаунтов. По умолчанию скрыты. Показ балансов не разрешает расходовать кредиты.",
   "codexAuth.creditsShown": "Кредиты Codex показаны",
   "codexAuth.creditsHidden": "Кредиты Codex скрыты",
   "codexAuth.creditsToggleFailed": "Не удалось изменить настройку кредитов Codex",

@@ -2932,7 +2932,7 @@ export const vi: Record<TKey, string> = {
   "codexAuth.creditsOverage": "Đã đạt giới hạn vượt mức",
   "codexAuth.creditsApprox": "Số tin nhắn ước tính: cục bộ {local} · đám mây {cloud}",
   "codexAuth.creditsToggle": "Hiện số dư",
-  "codexAuth.creditsToggleHint": "Hiển thị tín dụng Codex còn lại trên thẻ tài khoản. Mặc định ẩn.",
+  "codexAuth.creditsToggleHint": "Hiển thị tín dụng Codex còn lại trên thẻ tài khoản. Mặc định ẩn. Tùy chọn này không cho phép sử dụng tín dụng.",
   "codexAuth.creditsShown": "Đã hiển thị tín dụng Codex",
   "codexAuth.creditsHidden": "Đã ẩn tín dụng Codex",
   "codexAuth.creditsToggleFailed": "Không thể thay đổi cài đặt tín dụng Codex",

@@ -2296,7 +2296,7 @@ export const ko: Record<TKey, string> = {
   "codexAuth.creditsOverage": "초과 사용 한도 도달",
   "codexAuth.creditsApprox": "예상 메시지: 로컬 {local} · 클라우드 {cloud}",
   "codexAuth.creditsToggle": "잔액 표시",
-  "codexAuth.creditsToggleHint": "계정 카드에 남은 Codex 크레딧을 표시합니다. 기본값은 숨김입니다.",
+  "codexAuth.creditsToggleHint": "계정 카드에 남은 Codex 크레딧을 표시합니다. 기본값은 숨김입니다. 크레딧 사용을 허용하지는 않습니다.",
   "codexAuth.creditsShown": "Codex 크레딧을 표시합니다",
   "codexAuth.creditsHidden": "Codex 크레딧을 숨겼습니다",
   "codexAuth.creditsToggleFailed": "Codex 크레딧 설정을 바꾸지 못했습니다",

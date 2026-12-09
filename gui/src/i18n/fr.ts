@@ -2911,7 +2911,7 @@ export const fr: Record<TKey, string> = {
   "codexAuth.creditsOverage": "Limite de dépassement atteinte",
   "codexAuth.creditsApprox": "Messages estimés : locaux {local} · cloud {cloud}",
   "codexAuth.creditsToggle": "Afficher les soldes",
-  "codexAuth.creditsToggleHint": "Afficher les crédits Codex restants sur les cartes de compte. Masqués par défaut.",
+  "codexAuth.creditsToggleHint": "Afficher les crédits Codex restants sur les cartes de compte. Masqués par défaut. Cette option n’autorise pas la dépense de crédits.",
   "codexAuth.creditsShown": "Crédits Codex affichés",
   "codexAuth.creditsHidden": "Crédits Codex masqués",
   "codexAuth.creditsToggleFailed": "Impossible de modifier le réglage des crédits Codex",

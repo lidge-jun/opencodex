@@ -2935,7 +2935,7 @@ export const tr: Record<TKey, string> = {
   "codexAuth.creditsOverage": "Aşım sınırına ulaşıldı",
   "codexAuth.creditsApprox": "Tahmini mesajlar: yerel {local} · bulut {cloud}",
   "codexAuth.creditsToggle": "Bakiyeleri göster",
-  "codexAuth.creditsToggleHint": "Hesap kartlarında kalan Codex kredilerini gösterir. Varsayılan olarak gizlidir.",
+  "codexAuth.creditsToggleHint": "Hesap kartlarında kalan Codex kredilerini gösterir. Varsayılan olarak gizlidir. Bu ayar kredi harcamaya izin vermez.",
   "codexAuth.creditsShown": "Codex kredileri gösteriliyor",
   "codexAuth.creditsHidden": "Codex kredileri gizlendi",
   "codexAuth.creditsToggleFailed": "Codex kredileri ayarı değiştirilemedi",

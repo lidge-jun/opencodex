@@ -2968,7 +2968,7 @@ export const es = {
   "codexAuth.creditsOverage": "Límite de exceso alcanzado",
   "codexAuth.creditsApprox": "Mensajes aproximados: local {local} · nube {cloud}",
   "codexAuth.creditsToggle": "Mostrar saldos",
-  "codexAuth.creditsToggleHint": "Mostrar los créditos restantes de Codex en las tarjetas de cuenta. Oculta por defecto.",
+  "codexAuth.creditsToggleHint": "Mostrar los créditos restantes de Codex en las tarjetas de cuenta. Oculta por defecto. Esto no permite gastar créditos.",
   "codexAuth.creditsShown": "Codex créditos mostrados",
   "codexAuth.creditsHidden": "Codex créditos ocultos",
   "codexAuth.creditsToggleFailed": "No se pudo cambiar la configuración de los créditos Codex",
