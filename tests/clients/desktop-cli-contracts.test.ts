@@ -78,12 +78,32 @@ describe("desktop CLI contracts", () => {
     // The CLI computes the comparison once (it already owns version-skew semantics for
     // `ocx status` and doctor); the shell consumes the relation rather than reparsing
     // versions, and a newer runtime must never be offered a takeover that downgrades it.
-    expect(resolveTs).toContain("versionSkew: computeVersionSkew(cliVersion, live.version)");
+    expect(resolveTs).toContain("computeVersionSkew(cliVersion, live.version)");
     expect(resolveRs).toContain("pub version_skew: Option<VersionSkew>");
     const startup = code(STARTUP);
     const newer = startup.indexOf("VersionRelation::ProxyNewer");
     expect(newer).toBeGreaterThan(-1);
     expect(startup.slice(newer)).toContain("AttachPlan::Guest(");
+  });
+
+  test("a Desktop bundle's skew carries the remedy the shell refuses on (#8938)", () => {
+    // The CLI names the fix and the shell acts on its presence: without a remedy nothing is refused,
+    // so a refusal always tells the person what to run.
+    expect(resolveTs).toContain("withDesktopSkewRemedy(computeVersionSkew(cliVersion, live.version)");
+    // ocx status names the same command because it reads the same supervision evidence.
+    const statusTs = readFileSync(repoPath("src", "cli", "status.ts"), "utf8");
+    expect(statusTs).toContain("liveDesktopSkew(computeVersionSkew(packageVersion(), live?.version), live?.source, {");
+    expect(statusTs).toContain("inspectDesktopSupervision({ targetPid: live.pid! })");
+    expect(resolveRs).toContain("pub remedy: Option<String>");
+    expect(resolveRs).toContain("skew.remedy.as_ref()?;");
+    const startup = code(STARTUP);
+    const plan = startup.indexOf("fn attach_plan(");
+    expect(plan).toBeGreaterThan(-1);
+    expect(startup.slice(plan, startup.indexOf("fn guest_or_ask(", plan))).toContain("answer.version_refusal()");
+    // A refusal parks instead of spawning a second runtime beside the one that answered.
+    const refuse = startup.indexOf("AttachPlan::Refuse(detail) => {");
+    expect(refuse).toBeGreaterThan(-1);
+    expect(startup.slice(refuse, startup.indexOf("AttachPlan::Ask =>", refuse))).toContain("startup.note_held(answer.liveness.pid)");
   });
 
   test("a Child's client runtime is attached to without a takeover prompt, never started beside", () => {
@@ -170,3 +190,34 @@ describe("desktop CLI contracts", () => {
     expect(stopRs).not.toContain('== "stopped"');
   });
 });
+
+test("an update stops a service that runs this app's executable and the next run resumes it (#8938)", () => {
+  const exit = code(repoPath(`${SHELL}/exit.rs`));
+  const prepare = exit.slice(exit.indexOf("pub async fn prepare_restart"), exit.indexOf("pub fn complete_restart"));
+  // Only for an update and only after a finished drain, whatever this process once spawned (a stale
+  // child record whose port a service took drains as foreign), and a failed stop is a failed drain.
+  expect(prepare).toContain("with_service_stopped(drained,");
+  expect(prepare).toContain("crate::service_resume::stop_for_update(app, deadline)");
+  expect(prepare).not.toContain("child_pid");
+  expect(prepare).toContain("if verdict != DrainVerdict::Drained {");
+  expect(prepare).toContain("Err(reason) => {");
+  expect(prepare).toContain("DrainVerdict::Failed");
+  expect(exit.slice(0, exit.indexOf("pub async fn prepare_restart"))).not.toContain("stop_for_update");
+  // The next run that proves absence starts the recorded service instead of a runtime of its own.
+  const startup = code(STARTUP);
+  const resume = startup.indexOf("resume_service(app, started, &answer.config_home, deadline)");
+  expect(resume).toBeGreaterThan(startup.indexOf("if !took_over && !resolve::may_start(&resolution)"));
+  expect(resume).toBeLessThan(startup.indexOf("spawn_runtime(app, endpoint, &watch)"));
+  // A failed start ends the run before any spawn; the marker clears only once a service answers.
+  const failed = startup.indexOf("ResumeOutcome::Failed(reason) => {", resume);
+  expect(failed).toBeGreaterThan(resume);
+  expect(startup.slice(failed, startup.indexOf("spawn_runtime(app, endpoint, &watch)"))).toContain("return;");
+  const resumeRs = code(repoPath(`${SHELL}/service_resume.rs`));
+  const production = resumeRs.slice(0, resumeRs.indexOf("mod tests"));
+  expect(production.match(/clear_marker\(&directory\)/g)?.length).toBe(1);
+  expect(production.slice(production.indexOf("pub fn finish_resume"))).toContain("clear_marker(&directory)");
+  expect(startup).toContain("crate::service_resume::finish_resume(app)");
+  expect(code(RESOLVE_RS)).toContain("pub service: Option<ServiceRecord>");
+  expect(readFileSync(RESOLVE_TS, "utf8")).toContain("...(live && service ? { service } : {})");
+});
+

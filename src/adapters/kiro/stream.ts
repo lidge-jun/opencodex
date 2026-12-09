@@ -1,4 +1,5 @@
 import { decodeEventStream } from "../../lib/eventstream-decoder";
+import { carryProxyError } from "../../lib/client-error-body";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import {
   isTranslatorBudgetExceededError,
@@ -1450,12 +1451,12 @@ export async function* parseKiroStream(
         };
         return;
       }
-      yield {
+      yield carryProxyError(secondResult.terminal, {
         ...secondResult.terminal,
         ...(secondResult.terminal.type === "error"
           ? { usage: mergeFallbackUsage(secondResult.terminal.usage) }
           : {}),
-      };
+      });
     } finally {
       secondResult.releaseRetained();
     }

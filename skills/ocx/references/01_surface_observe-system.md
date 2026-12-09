@@ -28,7 +28,7 @@ Drives no management route.
 | `--allow-downgrade` | boolean | With --version, permit a version older than the installed one (not below 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
 | `--not-after` | string | Refuse mutation after this Unix millisecond deadline. |
-| `--desktop` | boolean | Update a Windows Desktop installation headlessly (signature-verified MSI). |
+| `--desktop` | boolean | Update a Desktop installation headlessly (Windows MSI, macOS app, Linux deb; signature- and SHA-256-verified). |
 | `--check` | boolean | With --desktop, report the published and serving versions without installing. |
 
 - Orchestrated exit codes: 0 verified or up-to-date; 10 refused; 11 previous version verified; 12 uncertain; 64 usage.

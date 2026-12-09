@@ -883,6 +883,11 @@ async fn run(app: &AppHandle, started: Instant) {
         }),
     );
     let mut took_over = false;
+    // The service an update stopped already serves again: its stop never landed, or its manager
+    // started it. Nothing is left to resume, and a later deliberate stop must stay stopped (#8938).
+    if answer.scheduler_service_runs_this_cli() {
+        crate::service_resume::finish_resume(app);
+    }
     match resolve::live_verdict(&resolution) {
         resolve::LiveVerdict::Attach => {
             // Without our own id nothing can ever match us, which is the answer Refuse gives.
@@ -907,6 +912,23 @@ async fn run(app: &AppHandle, started: Instant) {
                         detail,
                     )
                     .await;
+                    return;
+                }
+                AttachPlan::Refuse(detail) => {
+                    // Another attempt finds the same runtime: a launch waits for Retry, a recovery
+                    // parks until a different process answers (the fix restarts the runtime).
+                    if let Some(startup) = app.try_state::<Startup>() {
+                        startup.note_held(answer.liveness.pid);
+                    }
+                    fail(
+                        app,
+                        started,
+                        Some(&target),
+                        &registration,
+                        &watch,
+                        Phase::Attaching,
+                        detail,
+                    );
                     return;
                 }
                 AttachPlan::Ask => {
@@ -946,24 +968,34 @@ async fn run(app: &AppHandle, started: Instant) {
                     // either a prompt still pending or the moved ceiling, never the gap.
                     deadline = startup.resolve_consent(deadline, approved);
                     if !approved {
-                        attach_as_guest(
-                            app,
-                            started,
-                            &target,
-                            &registration,
-                            &watch,
-                            &proxy,
-                            endpoint,
-                            deadline,
-                            format!(
-                                "a runtime was already listening and taking it over was declined, so this app is a guest on it{}",
-                                answer
-                                    .skew_warning()
-                                    .map(|warning| format!(" ({warning})"))
-                                    .unwrap_or_default()
-                            ),
-                        )
-                        .await;
+                        match declined_plan(answer) {
+                            Err(detail) => {
+                                startup.note_held(answer.liveness.pid);
+                                fail(
+                                    app,
+                                    started,
+                                    Some(&target),
+                                    &registration,
+                                    &watch,
+                                    Phase::Attaching,
+                                    detail,
+                                );
+                            }
+                            Ok(detail) => {
+                                attach_as_guest(
+                                    app,
+                                    started,
+                                    &target,
+                                    &registration,
+                                    &watch,
+                                    &proxy,
+                                    endpoint,
+                                    deadline,
+                                    detail,
+                                )
+                                .await;
+                            }
+                        }
                         return;
                     }
                     if take_over(
@@ -1046,6 +1078,29 @@ async fn run(app: &AppHandle, started: Instant) {
         .try_state::<AppState>()
         .is_some_and(|state| waits_on_child(state.child_age()))
         && watch.exit().is_none();
+    // The service an update stopped comes back under its own manager instead of a runtime of this
+    // app's own. A start that fails ends the run with the marker kept, so nothing is started beside a
+    // task that may still be coming up and the next attempt tries the service again (#8938).
+    let resumed = if owns_live_child || took_over {
+        false
+    } else {
+        match resume_service(app, started, &answer.config_home, deadline).await {
+            ResumeOutcome::NotRequested => false,
+            ResumeOutcome::Started => true,
+            ResumeOutcome::Failed(reason) => {
+                fail(
+                    app,
+                    started,
+                    Some(&target),
+                    &registration,
+                    &watch,
+                    Phase::Starting,
+                    reason,
+                );
+                return;
+            }
+        }
+    };
     if owns_live_child {
         report(
             app,
@@ -1053,6 +1108,10 @@ async fn run(app: &AppHandle, started: Instant) {
             Phase::Starting,
             Some("the runtime this app started has not exited; waiting on it again".to_owned()),
         );
+    } else if resumed {
+        // The service an update stopped is starting again under its own manager; the wait below
+        // attaches to it, and this app starts no runtime of its own beside it (#8938).
+        watch.reset();
     } else {
         report(app, started, Phase::Starting, None);
         watch.reset();
@@ -1092,6 +1151,10 @@ async fn run(app: &AppHandle, started: Instant) {
                 );
                 return;
             }
+            if resumed {
+                // The resumed service answers and identified itself: nothing is left to resume.
+                crate::service_resume::finish_resume(app);
+            }
             finish(app, started, endpoint);
             return;
         }
@@ -1125,6 +1188,40 @@ async fn run(app: &AppHandle, started: Instant) {
     );
 }
 
+/// What a run does about a background service an update stopped.
+enum ResumeOutcome {
+    /// Nothing was recorded for this home.
+    NotRequested,
+    /// The service was started; wait for it instead of spawning.
+    Started,
+    /// The start failed; the run ends with this detail and the marker stays.
+    Failed(String),
+}
+
+/// Start the background service an update stopped, when this run is the one recorded for it.
+async fn resume_service(
+    app: &AppHandle,
+    started: Instant,
+    config_home: &str,
+    deadline: Instant,
+) -> ResumeOutcome {
+    match crate::service_resume::resume_if_requested(app, config_home, deadline).await {
+        None => ResumeOutcome::NotRequested,
+        Some(Ok(())) => {
+            report(
+                app,
+                started,
+                Phase::Starting,
+                Some("starting the background service this app stopped for its update".to_owned()),
+            );
+            ResumeOutcome::Started
+        }
+        Some(Err(reason)) => ResumeOutcome::Failed(format!(
+            "the background service this app stopped for its update did not start ({reason}); run 'ocx service start' or 'ocx service uninstall', then choose Retry"
+        )),
+    }
+}
+
 /// What an attach turns into once the recorded owner and the CLI's compatibility answer are
 /// laid next to each other. The approved resolve answer carries the claim token.
 enum AttachPlan {
@@ -1132,9 +1229,55 @@ enum AttachPlan {
     Guest(String),
     /// Offer the takeover and wait on the user.
     Ask,
+    /// Do not attach: the runtime runs another OpenCodex version and the bundled CLI named the
+    /// command that fixes it (#8938). The string is the failure detail, warning included.
+    Refuse(String),
 }
 
 fn attach_plan(consent: ownership::Consent, answer: &resolve::Resolved, mode: Mode) -> AttachPlan {
+    match (
+        guest_or_ask(consent, answer, mode),
+        answer.version_refusal(),
+    ) {
+        // Every guest outcome on a skewed runtime with a named fix is refused: attaching would run
+        // this app's dashboard against another version's runtime with only a note in a phase
+        // detail. An offered takeover stays an offer, because approving it replaces the runtime.
+        (AttachPlan::Guest(_), Some(warning)) => {
+            AttachPlan::Refuse(refusal_detail(answer, warning))
+        }
+        (plan, _) => plan,
+    }
+}
+
+/// What a takeover the person declined turns into: a guest (Ok, the phase detail), unless the
+/// runtime is skewed with a named fix, which refuses (Err, the failure detail) for the same reason
+/// a guest attach does.
+fn declined_plan(answer: &resolve::Resolved) -> Result<String, String> {
+    match answer.version_refusal() {
+        Some(warning) => Err(refusal_detail(answer, warning)),
+        None => Ok(format!(
+            "a runtime was already listening and taking it over was declined, so this app is a guest on it{}",
+            answer
+                .skew_warning()
+                .map(|warning| format!(" ({warning})"))
+                .unwrap_or_default()
+        )),
+    }
+}
+
+fn refusal_detail(answer: &resolve::Resolved, warning: &str) -> String {
+    format!(
+        "a runtime was already listening, but it runs OpenCodex {} and this app bundles {}, so this app did not attach to it. {warning}",
+        answer
+            .liveness
+            .version
+            .as_deref()
+            .unwrap_or("an unknown version"),
+        answer.cli_version,
+    )
+}
+
+fn guest_or_ask(consent: ownership::Consent, answer: &resolve::Resolved, mode: Mode) -> AttachPlan {
     // The wire warning is the same sentence the CLI prints; it is appended verbatim so
     // this surface and `ocx status` never describe the same mismatch differently.
     let skew_note = || {
@@ -1844,10 +1987,10 @@ fn elapsed(started: Instant) -> u64 {
 mod tests {
     use super::{
         approval_still_current, attach_plan, claim_after_silence, consent_version_note,
-        keeps_update_page, loads_dashboard_on_ready, navigate_once, return_ready_dashboard,
-        shows_window, stop_after_approval, unavailable, waits_on_child, AttachPlan, ConsentState,
-        Expiry, LaunchOrigin, Mode, Phase, Progress, Startup, AUTOSTART_FLAG, CHILD_START_GRACE,
-        DEADLINE, PHASES, POLL,
+        declined_plan, keeps_update_page, loads_dashboard_on_ready, navigate_once,
+        return_ready_dashboard, shows_window, stop_after_approval, unavailable, waits_on_child,
+        AttachPlan, ConsentState, Expiry, LaunchOrigin, Mode, Phase, Progress, Startup,
+        AUTOSTART_FLAG, CHILD_START_GRACE, DEADLINE, PHASES, POLL,
     };
     use crate::claim::ClaimResult;
     use crate::ownership::{Claim, Consent, Owner, Recorded};
@@ -1902,6 +2045,7 @@ mod tests {
             },
             takeover,
             version_skew: None,
+            service: None,
         }
     }
 
@@ -1918,6 +2062,7 @@ mod tests {
             skewed: true,
             relation,
             warning: Some(warning.to_owned()),
+            remedy: None,
         });
         answer
     }
@@ -2073,7 +2218,7 @@ mod tests {
             AttachPlan::Guest(detail) => {
                 assert!(detail.contains("managing-cli-unsupported: path uses 2.59.0"))
             }
-            AttachPlan::Ask => panic!("a blocked takeover is not an offer"),
+            _ => panic!("a blocked takeover is not an offer"),
         }
     }
 
@@ -2093,7 +2238,7 @@ mod tests {
                     assert!(detail.contains("2.62.0"));
                     assert!(detail.contains(" (skew)"));
                 }
-                AttachPlan::Ask => panic!("a newer runtime must not be offered a downgrade"),
+                _ => panic!("a newer runtime must not be offered a downgrade"),
             }
         }
         // Recover mode already stays a guest; the proxy-newer rule keeps it so.
@@ -2106,7 +2251,7 @@ mod tests {
                 assert!(detail.contains("downgrade"));
                 assert!(detail.contains(" (skew)"));
             }
-            AttachPlan::Ask => panic!("a recovery must not prompt"),
+            _ => panic!("a recovery must not prompt"),
         }
     }
 
@@ -2121,6 +2266,7 @@ mod tests {
             skewed: false,
             relation: VersionRelation::Incomparable,
             warning: None,
+            remedy: None,
         });
         assert_eq!(
             consent_version_note(&answer).as_deref(),
@@ -2133,6 +2279,7 @@ mod tests {
             skewed: false,
             relation: VersionRelation::Match,
             warning: None,
+            remedy: None,
         });
         assert_eq!(consent_version_note(&answer), None);
         // A real warning always wins over the fallback.
@@ -2167,7 +2314,7 @@ mod tests {
             AttachPlan::Guest(detail) => {
                 assert!(detail.contains("does not match the running proxy"))
             }
-            AttachPlan::Ask => panic!("held consent never asks"),
+            _ => panic!("held consent never asks"),
         }
         match attach_plan(
             Consent::AskAgain,
@@ -2185,7 +2332,83 @@ mod tests {
                 assert!(detail.contains("managing-cli-unsupported"));
                 assert!(detail.contains("does not match the running proxy"));
             }
-            AttachPlan::Ask => panic!("a blocked takeover is not an offer"),
+            _ => panic!("a blocked takeover is not an offer"),
+        }
+    }
+
+    /// A skew answer whose CLI named a fix, as a Desktop bundle's resolve reports it (#8938).
+    fn remedied(relation: VersionRelation) -> Resolved {
+        let mut answer = skewed_answer(
+            relation,
+            "OpenCodex Desktop is installed, but the running proxy still serves 2.62.0. Run: the-fix",
+        );
+        if let Some(skew) = answer.version_skew.as_mut() {
+            skew.remedy = Some("the-fix".to_owned());
+        }
+        answer
+    }
+
+    #[test]
+    fn a_skewed_runtime_with_a_named_fix_is_refused_instead_of_attached() {
+        let answer = remedied(VersionRelation::CliNewer);
+        let mut blocked_answer = remedied(VersionRelation::CliNewer);
+        blocked_answer.takeover = blocked();
+        let newer = remedied(VersionRelation::ProxyNewer);
+        for (consent, answer, mode) in [
+            (Consent::Held, &answer, Mode::Launch),
+            (Consent::Refuse, &answer, Mode::Launch),
+            (Consent::AskAgain, &blocked_answer, Mode::Launch),
+            (Consent::AskFirstTime, &answer, Mode::Recover),
+            // Was a guest so a takeover could not downgrade it; it still never asks.
+            (Consent::AskFirstTime, &newer, Mode::Launch),
+            (Consent::Held, &newer, Mode::Recover),
+        ] {
+            match attach_plan(consent, answer, mode) {
+                AttachPlan::Refuse(detail) => {
+                    assert!(detail.contains("did not attach"), "{detail}");
+                    assert!(detail.contains("runs OpenCodex 2.62.0"), "{detail}");
+                    assert!(detail.contains("bundles 2.61.0"), "{detail}");
+                    assert!(detail.contains("Run: the-fix"), "{detail}");
+                }
+                _ => {
+                    panic!("{consent:?} in {mode:?} must refuse a skewed runtime with a named fix")
+                }
+            }
+        }
+        // An offer that replaces an older runtime stays an offer: approving it removes the skew.
+        assert!(matches!(
+            attach_plan(Consent::AskFirstTime, &answer, Mode::Launch),
+            AttachPlan::Ask
+        ));
+        // Declining that offer refuses for the same reason a guest attach does.
+        let declined = declined_plan(&answer).expect_err("a declined skewed takeover refuses");
+        assert!(declined.contains("Run: the-fix"));
+        assert!(declined_plan(&approved_answer()).is_ok());
+    }
+
+    #[test]
+    fn without_a_named_fix_or_an_ordered_difference_the_guest_attach_is_kept() {
+        // A skew the CLI has no working command for keeps today's guest attach and its note.
+        match attach_plan(
+            Consent::Held,
+            &skewed_answer(VersionRelation::CliNewer, "no fix"),
+            Mode::Launch,
+        ) {
+            AttachPlan::Guest(detail) => assert!(detail.contains("(no fix)")),
+            _ => panic!("no remedy, no refusal"),
+        }
+        // Unorderable, unknown and equal versions never refuse, even with a stray remedy.
+        for relation in [
+            VersionRelation::Incomparable,
+            VersionRelation::Unknown,
+            VersionRelation::Match,
+        ] {
+            let answer = remedied(relation);
+            assert!(matches!(
+                attach_plan(Consent::Held, &answer, Mode::Launch),
+                AttachPlan::Guest(_)
+            ));
+            assert!(declined_plan(&answer).is_ok());
         }
     }
 
@@ -2195,7 +2418,7 @@ mod tests {
         for consent in [Consent::AskFirstTime, Consent::AskAgain] {
             match attach_plan(consent, &answer_for(supported()), Mode::Recover) {
                 AttachPlan::Guest(detail) => assert!(detail.contains("guest")),
-                AttachPlan::Ask => panic!("a recovery must not prompt"),
+                _ => panic!("a recovery must not prompt"),
             }
             // A launch still asks.
             assert!(matches!(

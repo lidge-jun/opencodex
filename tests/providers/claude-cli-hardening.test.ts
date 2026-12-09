@@ -488,6 +488,22 @@ describe("4. [1m] model suffix handling for context window & reasoning effort", 
     }), provider({ reasoningEffortMap: { high: "default" } }));
     expect(defaultMapArgs).not.toContain("--effort");
   });
+
+  test("only a final group changes the effort lookup and the CLI receives the original model", () => {
+    const prov = provider({
+      reasoningEfforts: ["low", "high", "max"],
+      modelReasoningEfforts: { "model[first]": ["low", "high"] },
+    });
+    for (const [modelId, expected] of [
+      ["model[first][second]", "high"],
+      ["model[first][second] ", "max"],
+      ["model[first][second", "max"],
+    ] as const) {
+      const args = buildArgs(CLAUDE_CLI_PROFILE, parsed({ modelId, options: { reasoning: "max" } }), prov);
+      expect(args[args.indexOf("--model") + 1]).toBe(modelId);
+      expect(args[args.indexOf("--effort") + 1]).toBe(expected);
+    }
+  });
 });
 
 describe("5. Binary discovery, POSIX process-group reap, pre-abort & stderr tail", () => {

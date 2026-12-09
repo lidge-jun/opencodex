@@ -7,6 +7,7 @@ import {
 } from "../codex/forward-transport-headers";
 import { isUntypedBareUpstreamError } from "./bare-upstream-error";
 import type { NativeResponseControl } from "./responses/native-response-control";
+import { codexTurnStartsNewHistory } from "../adapters/anthropic/per-message-effort";
 import type { ConnectionReplayScope } from "../responses/state/connection-scope";
 import type { HandleResponsesOptions } from "./responses/core-options";
 import type { ServerWebSocket } from "bun";
@@ -25,6 +26,7 @@ import type { AudioSocketTarget } from "./audio-dictation";
 import type { CodexWebSocketActivity } from "../codex/websocket-activity";
 import { AGENT_ASSERTION_HEADER } from "../lib/authorization-scheme";
 import { isProxyError } from "../lib/client-error-body";
+import { isPlainObject } from "../lib/plain-data";
 import { responsesCompletionError } from "../lib/errors";
 import { WORKFLOW_LOCAL_REFUSAL_HEADER } from "../lib/workflow-budget";
 import { NativeContinuationRefusalError } from "./responses/native-continuation-refusal";
@@ -54,6 +56,7 @@ export interface WsData {
   admission?: DataPlaneAdmission;
   /** Local-only loopback replay identity; revalidated each turn without retaining its secret. */
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"];
+  acpResumeConnection?: HandleResponsesOptions["acpResumeConnection"];
   /** Original loopback shadow scope, when the handshake had no named caller. */
   shadowFollowLocalScope?: string;
   /**
@@ -169,18 +172,66 @@ export function buildResponsesWsData(
   client?: UsageClient,
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"],
   replayScope?: ConnectionReplayScope,
+  handshakePrincipal?: string,
 ): WsData {
+  const ownThread = headers.get("thread-id")?.trim();
+  const owner = handshakePrincipal ? { principal: handshakePrincipal }
+    : admission.kind === "loopback" && replayScope ? { loopbackScope: replayScope } : undefined;
   // Auth is handshake-time only on this path: the per-frame contexts have no
   // request headers left to re-resolve from, so the decision rides along here.
   return {
     headers,
     admission,
+    ...(ownThread && owner ? { acpResumeConnection: newAcpResumeConnection(ownThread, owner) } : {}),
     ...(replayPrincipal ? { replayPrincipal } : {}),
     ...(replayScope ? { replayScope } : {}),
     ...(client ? { client } : {}),
     ...(admissionLease ? { admissionLease } : {}),
     ...(sessionLaneId ? { sessionLaneId } : {}),
   };
+}
+
+function newAcpResumeConnection(thread: string, owner: NonNullable<WsData["acpResumeConnection"]>["owner"]) {
+  return { id: crypto.randomUUID(), thread, lifetime: new AbortController(), owner };
+}
+
+function turnMetadataRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isPlainObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The handshake `thread-id` stays on every frame, so a frame's own thread comes from its
+ * metadata. A frame that names another thread, or forks away from this one, must not continue
+ * a session retained for the handshake thread. A frame whose own thread is the handshake thread
+ * stays, even when its metadata records the parent it was forked from.
+ */
+function frameLeavesAcpThread(frame: Record<string, unknown>, thread: string): boolean {
+  const metadata = isPlainObject(frame.client_metadata) ? frame.client_metadata : undefined;
+  if (!metadata) return false;
+  const sources = [metadata, turnMetadataRecord(metadata[CODEX_TURN_METADATA_HEADER])]
+    .filter((source): source is Record<string, unknown> => source !== undefined);
+  if (sources.some(source => source.thread_id !== undefined && source.thread_id !== thread)) return true;
+  if (sources.some(source => source.thread_id === thread)) return false;
+  return sources.some(source => source.forked_from_thread_id === thread
+    || (typeof source.history_initialization === "string" && /fork/i.test(source.history_initialization)));
+}
+
+export function acpResumeConnectionForFrame(data: WsData, frame: Record<string, unknown>, headers: Headers) {
+  const current = data.acpResumeConnection;
+  if (!current || current.lifetime.signal.aborted || data.link) return undefined;
+  const alternate = frame.conversation != null || frame.previous_response_id != null || Object.hasOwn(frame, "stream_id")
+    || frameLeavesAcpThread(frame, current.thread);
+  if (alternate || codexTurnStartsNewHistory(frame, headers, "websocket")) {
+    current.lifetime.abort();
+    data.acpResumeConnection = newAcpResumeConnection(current.thread, current.owner);
+  }
+  return alternate ? undefined : data.acpResumeConnection;
 }
 
 export class WsSendDroppedError extends Error {

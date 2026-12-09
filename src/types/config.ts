@@ -592,6 +592,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   skills?: OcxSkillsConfig;
   /** Opt-in process-local aggregate request metrics on the authenticated management plane. */
   metricsExport?: { enabled?: boolean };
+  /** Opt-in operator CLI for OpenAI Batch jobs (`ocx batch`); off unless `enabled` is true. */
+  openaiBatch?: { enabled?: boolean };
   telemetry?: OcxTelemetryConfig;
   /**
    * Opt-in recovery of a managed service proxy that stays alive but stops answering /healthz:
@@ -1780,6 +1782,13 @@ export interface OcxAdvisorConfig {
    * "xai/grok-..."), or an account-qualified native model ("<namespace>/gpt-6-astra").
    */
   model?: string;
+  /**
+   * Secondary Advisor model, in the same format as `model`. Consulted only when `model` names
+   * the routed worker model; when absent (or also the worker), a same-model request skips the
+   * Advisor. Matching uses router-resolved destinations (including aliases), with literal matching
+   * only when resolution is unavailable; combo and policy selectors stay eligible.
+   */
+  fallbackModel?: string;
   /** Reasoning effort for the advisor call. Validated against the canonical effort ladder. */
   effort?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   /**

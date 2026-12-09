@@ -3,7 +3,7 @@
  *
  * Nothing else reads the `advisor` key directly: the sidecar planner, the management API and the
  * CLI all resolve through here, so they cannot disagree about defaults or validity. Type-only
- * config import keeps this module free of runtime edges.
+ * config imports and pure helpers keep runtime subsystems inactive.
  */
 import type { OcxConfig } from "../types";
 import { ADVISOR_CONTEXT_SHARING_CONSENT_VERSION } from "./disclosure";
@@ -55,6 +55,11 @@ export function normalizeAdvisorMcpClients(value: unknown): AdvisorMcpClientId[]
 export interface AdvisorSettings {
   enabled: boolean;
   model: string;
+  /**
+   * Secondary Advisor model, consulted only when `model` names the same model as the routed
+   * worker. Empty means no secondary: a same-model request skips the Advisor instead.
+   */
+  fallbackModel: string;
   effort: AdvisorEffort;
   policy: AdvisorPolicy;
   contextMode: AdvisorContextMode;
@@ -83,6 +88,7 @@ export interface AdvisorSettings {
 export const DEFAULT_ADVISOR_SETTINGS: Readonly<AdvisorSettings> = Object.freeze({
   enabled: false,
   model: "",
+  fallbackModel: "",
   effort: "max",
   policy: "manual",
   contextMode: "context",
@@ -134,6 +140,9 @@ export function resolveAdvisorSettings(config: Pick<OcxConfig, "advisor">): Advi
   if (!isRec(raw)) return { ...DEFAULT_ADVISOR_SETTINGS, sources: { ...DEFAULT_ADVISOR_SETTINGS.sources } };
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_ADVISOR_SETTINGS.enabled;
   const model = typeof raw.model === "string" ? raw.model.trim() : DEFAULT_ADVISOR_SETTINGS.model;
+  const fallbackModel = typeof raw.fallbackModel === "string"
+    ? raw.fallbackModel.trim()
+    : DEFAULT_ADVISOR_SETTINGS.fallbackModel;
   const effort = isValidAdvisorEffort(raw.effort) ? raw.effort : DEFAULT_ADVISOR_SETTINGS.effort;
   const policy = isValidAdvisorPolicy(raw.policy) ? raw.policy : DEFAULT_ADVISOR_SETTINGS.policy;
   const timeoutRaw = raw.timeoutMs;
@@ -153,6 +162,7 @@ export function resolveAdvisorSettings(config: Pick<OcxConfig, "advisor">): Advi
   return {
     enabled,
     model,
+    fallbackModel,
     effort,
     policy,
     contextMode: isValidAdvisorContextMode(raw.contextMode) ? raw.contextMode : DEFAULT_ADVISOR_SETTINGS.contextMode,
@@ -192,3 +202,7 @@ export function advisorContextSharingBlocked(settings: AdvisorSettings): boolean
     && settings.model.trim() !== ""
     && settings.contextSharingConsent !== ADVISOR_CONTEXT_SHARING_CONSENT_VERSION;
 }
+
+// Preserve the settings API while sharing pure selection with the core's native eligibility.
+// Runtime routing takes precedence over the literal fallback, including alias resolution.
+export { advisorModelMatchesWorker, resolveEffectiveAdvisorModel, type AdvisorWorkerRoute } from "../lib/advisor-model";

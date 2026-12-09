@@ -5,6 +5,38 @@ description: 제공자 설정, 자격 증명, 할당량, 모델 카탈로그 명
 
 이 명령들은 상위 제공자를 설정하고, 계정을 인증하고, 자격 증명 풀을 관리하고, Codex에 노출되는 모델 카탈로그를 제어합니다.
 
+## 급하지 않은 텍스트 작업을 Batch로 맡기기
+
+`ocx batch`는 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다. Batch는 기본적으로 꺼져 있습니다. 켜려면 `config.json`에 다음을 추가하세요.
+
+```json
+{ "openaiBatch": { "enabled": true } }
+```
+
+[Batch 지원 모델](https://platform.openai.com/docs/guides/batch)을 선택하고 먼저 미리보기를 실행하세요. 미리보기는 설정, 키, 네트워크가 필요 없습니다.
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt "세 줄로 요약" --file one.txt --file two.txt --dry-run
+```
+
+미리보기는 전송 없이 파일과 건수를 보여줍니다. 제출은 직접 실행하는 유료 작업입니다. 직접 연 터미널에서 `--dry-run`을 빼고 실행하면 한 번 제출하고 `batch_…` 접수 번호를 돌려줍니다. 코딩 에이전트나 CI가 시작한 제출은 거부하므로, Codex는 미리보기를 준비하고 결과를 읽을 수는 있지만 크레딧을 쓸 수는 없습니다. 파일이 없으면 지시문 하나를 제출합니다. 지정한 UTF-8 텍스트 파일마다 내용과 짧은 파일명, 공통 지시문만 전송합니다. 접수 후 PC를 꺼도 되며, 24시간 처리 기한에 일부만 완료될 수도 있습니다. 대화 기록이나 폴더 전체는 보내지 않으며 대화형 도구 작업은 대상이 아닙니다.
+
+지시문 내용이 실제로 `--`로 시작하면 `--prompt=TEXT` 형식을 사용하세요.
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt="-- 세 줄로 요약" --file one.txt --dry-run
+```
+
+제출 출력을 보관하세요. 접수 번호, 상태, 입력 파일 ID가 함께 나옵니다. `--json > batch-receipt.json`을 붙이면 `job.id`와 `job.input_file_id`가 담긴 JSON 접수증을 파일로 저장할 수 있습니다.
+
+제출한 항목은 OpenCodex 사용 기록에 `openai-apikey`의 `ocx-batch` 요청으로, 사용량 미보고 상태로 남습니다. OpenAI는 작업이 끝나야 토큰 수를 알려주므로 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
+
+Batch는 `api.openai.com`에 직접 연결합니다. 제공자 프록시, 전역 `proxy`, 또는 `HTTPS_PROXY`/`ALL_PROXY` 변수가 이 호스트에 적용되면 모든 명령이 키를 읽기 전에 거부합니다. 허용하려면 `openai-apikey` 제공자의 `proxy`를 `"direct"`로 설정하거나 `noProxy`에 `api.openai.com`을 넣으세요.
+
+나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID` 또는 `ocx batch results BATCH_ID --json`을 실행하면 상태와 항목별 성공·실패 결과를 볼 수 있습니다. `ocx batch list`는 해당 프로젝트의 OpenCodex 작업 목록을 보여주며, `--after BATCH_ID`로 다음 페이지를 읽습니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
+
+작업 생성 오류가 `input_file_id`를 알려준 경우에는 그 ID를 `ocx batch list`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 목록만으로 자신의 작업을 식별할 수 없습니다. 후보 접수 번호를 `status`와 `results`로 조회하고 세부 정보와 출력이 원래 작업에 맞는지 확인하세요. 여전히 구분이 어렵다면 같은 작업을 자동으로 다시 제출하지 마세요.
+
 ## 제공자
 
 ### `ocx provider <subcommand>`

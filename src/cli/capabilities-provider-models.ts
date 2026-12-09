@@ -3,6 +3,27 @@ import type { Capability } from "./capability-types";
 /** Existing provider/model handlers; local configuration operations deliberately have no routes. */
 export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
   {
+    command: ["batch", "submit"], summary: "Submit independent text requests to the official OpenAI Batch API (opt-in; refuses agent-driven runs).",
+    usage: "ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] [--json]",
+    routes: [], flags: [{"name":"--model","value":"string","summary":"Native Batch-capable OpenAI model."},{"name":"--prompt","value":"string","summary":"Shared instruction."},{"name":"--file","value":"string","summary":"Explicit UTF-8 file; repeat for independent items."},{"name":"--dry-run","value":"boolean","summary":"Preview without credentials or upload."},{"name":"--json","value":"boolean","summary":"Print machine-readable results."}], mutates: true, json: "envelope",
+    bannerLines: ["ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs"],
+  },
+  {
+    command: ["batch", "list"], summary: "Find OpenCodex batches in the same API project.",
+    usage: "ocx batch list [--after BATCH_ID] [--json]",
+    routes: [], flags: [{"name":"--after","value":"string","summary":"Cursor from the previous page."},{"name":"--json","value":"boolean","summary":"Print machine-readable results."}], mutates: false, json: "envelope",
+  },
+  {
+    command: ["batch", "status"], summary: "Read job state and request counts.",
+    usage: "ocx batch status BATCH_ID [--json]",
+    routes: [], flags: [{"name":"--json","value":"boolean","summary":"Print machine-readable results."}], mutates: false, json: "envelope",
+  },
+  {
+    command: ["batch", "results"], summary: "Read output and errors by input ID.",
+    usage: "ocx batch results BATCH_ID [--json]",
+    routes: [], flags: [{"name":"--json","value":"boolean","summary":"Print machine-readable results."}], mutates: false, json: "envelope",
+  },
+  {
     command: ["provider","add"],
     summary: "Add a provider locally or explicitly to the running proxy.",
     usage: "ocx provider add <name> [--adapter <id>] [--base-url <url>] [--responses-path <path>] [--auth-mode <key|forward|oauth|local>] [--api-key <key>] [--api-key-transport <x-api-key|bearer>] [--default-model <id>] [--model <id> --text-only] [--google-tool-schema-policy <compatible|reject-lossy>] [--allow-private-network] [--set-default] [--force] [--sync | --live] [--json]",

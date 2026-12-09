@@ -1,7 +1,8 @@
 import { findLiveProxy, proveLiveProxyOwnedByHome, proxyIdentityAt, SERVICE_STOP_LIVENESS } from "../server/proxy-liveness";
 import { existsSync, unlinkSync } from "node:fs";
-import { durableBunRuntime, type DurableBunRuntime } from "../lib/bun-runtime";
-import { assertSelectedRuntimeWritable, type RuntimePreflightDeps } from "../lib/bun-runtime-preflight";
+import type { DurableBunRuntime } from "../lib/bun-runtime";
+import { admitServiceRuntime, type RuntimePreflightDeps } from "../lib/bun-runtime-preflight";
+import { selectServiceRuntime } from "./desktop-runtime";
 import { getConfigDir } from "../config";
 import { readPid, readRuntimePort, removePid, removeRuntimePort, verifyPidIdentity } from "../config/process-state";
 import { isWslRuntime } from "../codex/home";
@@ -568,9 +569,10 @@ export async function installServiceSafely(
 ): Promise<void> {
   const latch = deps.supervisionLatch ?? createSupervisionLatch();
   assertNoDesktopSupervision(deps.inspectSupervision, latch);
-  const runtime = Object.freeze({ ...(deps.selectRuntime ?? durableBunRuntime)() });
+  // On Windows a usable OpenCodex Desktop's ocx.exe becomes the scheduler runtime (#8938).
+  const selected = Object.freeze({ ...(deps.selectRuntime ?? (() => selectServiceRuntime(requestedBackend)))() });
   const configDir = (deps.configDir ?? getConfigDir)();
-  (deps.assertRuntimeWritable ?? assertSelectedRuntimeWritable)(runtime, configDir, { platform: deps.platform, rootWasAbsent: !existsSync(configDir) });
+  const runtime = admitServiceRuntime(selected, configDir, { platform: deps.platform, rootWasAbsent: !existsSync(configDir) }, deps.assertRuntimeWritable);
   const prepared = await prepareServiceInstall(requestedBackend, { ...deps, supervisionLatch: latch });
   assertNoDesktopSupervision(deps.inspectSupervision, latch);
   await install(runtime);
@@ -653,7 +655,7 @@ export async function installFreshWindowsSchedulerSafely(
   const attemptNonce = randomUUID();
   const configDir = (deps.configDir ?? getConfigDir)();
   const configRootWasAbsent = !existsSync(configDir);
-  const runtime = Object.freeze({ ...(deps.selectRuntime ?? durableBunRuntime)() });
+  let runtime: DurableBunRuntime = Object.freeze({ ...(deps.selectRuntime ?? (() => selectServiceRuntime("scheduler")))() });
   let registered = false;
   let started = false;
   try {
@@ -674,7 +676,7 @@ export async function installFreshWindowsSchedulerSafely(
         + "aborting before service-manager cleanup or asset publication.",
       );
     }
-    (deps.assertRuntimeWritable ?? assertSelectedRuntimeWritable)(runtime, configDir, { platform: deps.platform, rootWasAbsent: false });
+    runtime = admitServiceRuntime(runtime, configDir, { platform: deps.platform, rootWasAbsent: false }, deps.assertRuntimeWritable);
     const prepared = await prepare();
     assertNoDesktopSupervision(deps.inspectSupervision, latch);
     removeNativeService();

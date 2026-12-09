@@ -1,5 +1,9 @@
 # CLI management and discovery
 
+`src/cli/openai-batch.ts` is a local operator command for asynchronous, independent Responses requests. It is off unless `openaiBatch.enabled` is true. It uses the active official API-key project, never Codex OAuth, relays, provider rotation, or the interactive Responses pipeline. The dry run loads no credential. Before resolving the key it accepts only a direct route to `api.openai.com` (provider, global and environment proxies refuse), and every request passes `proxy: false`. Only `submit` creates a job; it refuses agent-driven runs (`src/cli/agent-driven.ts`) before reading config, and its upload and create are single attempts. A confirmed create appends one unreported usage-log row per item (`client: unknown`, `clientName: ocx-batch`); an unanswered create records possible spend under its input file ID, and a 4xx refusal records nothing. Later commands use project-scoped job IDs and merge output and error files by `custom_id`.
+
+The Batch model gate shares the router's cross-provider redirect eligibility for provider-qualified keys, refusing an applicable redirect before resolving the active key. Qualified keys the router ignores, including same-provider targets, remain allowed. Literal `--prompt=TEXT` accepts leading dashes; a missing separate `--prompt` operand cannot consume `--dry-run`.
+
 Integration status uses a 10-second direct management read deadline covering headers and body. Caller cancellation remains effective; mutations receive no deadline or retries.
 
 Connected Hub clients can use the local admin token for the [scoped passive management reads](remote-link.md#hub-transport-relay). Relay key rows retain active and paused status for account listing and use positional display IDs. The stored relay lease is provisioned during connect and replaced after a committed key rotation.

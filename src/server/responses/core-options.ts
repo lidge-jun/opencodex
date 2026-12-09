@@ -177,6 +177,11 @@ export interface HandleResponsesOptions {
    * holder with no principal preserves keyless replay; never populate it from client data.
    */
   replayPrincipal?: Readonly<{ clientPrincipalId: string | undefined }>;
+  /** Internal namespace minted once for a local Responses socket with an explicit handshake thread. */
+  acpResumeConnection?: Readonly<{
+    id: string; thread: string; lifetime: AbortController;
+    owner: { principal: string; loopbackScope?: never } | { principal?: never; loopbackScope: ConnectionReplayScope };
+  }>;
   /** Local shadow history scope captured before WS or combo headers change. Grants no replay or data-plane authority. */
   shadowFollowLocalScope?: string;
   /**

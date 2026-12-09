@@ -1,4 +1,5 @@
 import { boundedServiceTier } from "../lib/response-service-tier";
+import { isOfficialFlexModel } from "./openai-flex";
 import type {
   AttemptTierOutcome,
   FastWire,
@@ -38,6 +39,7 @@ export type FastPolicyAuthTransport =
 
 export interface FastPolicyAuthority {
   readonly providerAdapter: string;
+  readonly officialOpenAiFlex?: true;
   readonly providerAuthMode?: ProviderAuthKind;
   readonly fastWireDeclaration: FastWire | null | undefined;
   readonly fastTierDescription?: string;
@@ -55,6 +57,8 @@ export interface FastPolicyAuthority {
 }
 
 export interface ResolvedFastPolicy {
+  /** A public API model has a known Flex contract; a gateway uses its own wire declaration. */
+  readonly officialOpenAiFlex?: boolean;
   readonly capability: boolean | undefined;
   readonly eligibility:
     | "eligible"
@@ -249,6 +253,10 @@ export function resolveFastPolicy(
     eligibility,
     adapter,
     fastWire,
+    ...(authority.officialOpenAiFlex === true && adapter === "openai-responses" ? {
+      officialOpenAiFlex: isOfficialFlexModel(modelId)
+        && (authority.fastWireDeclaration === undefined || fastWire?.canonicalToWire.flex === "flex"),
+    } : {}),
     ...(authority.fastTierDescription !== undefined
       ? { fastTierDescription: authority.fastTierDescription }
       : {}),

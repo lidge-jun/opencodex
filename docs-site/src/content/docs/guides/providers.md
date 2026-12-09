@@ -163,6 +163,10 @@ existing request-wide send allowance. Explicit `retryOn429` settings, including
 keys by default; `promptCacheKey: false` disables forwarding. Cache affinity improves the
 chance of reuse, but does not guarantee a cache hit or remove token-throughput limits.
 
+A no-retry directive or recognized replay-refusal code stops automatic recovery. The search and image sidecars also stop when a bounded error-body inspection cannot rule out a refusal; a large or slow ordinary error can therefore end that attempt without a same-key retry or account switch.
+
+On native Chat Completions and managed native Messages, an inconclusive upstream 429 body inspection stops same-key retry and credential rotation. The proxy returns HTTP 429 with `x-should-retry: false` and omits `Retry-After`.
+
 Mistral uses one API-key provider for both Studio and Vibe keys. Key types and plan allowances are
 described in [Mistral's API-key documentation](https://docs.mistral.ai/admin/identity-access/api-keys),
 and the proxy does not infer a subscription tier from the key. At `https://api.mistral.ai/v1`, the
@@ -807,6 +811,7 @@ On upgrade, startup adds Pro to a saved model list only when it exactly matches 
 - **Read-only DSH credential store:** OpenCodeX treats `~/.dsh/.credentials.yaml` as strictly read-only. OpenCodeX never writes, modifies, removes, or alters the permissions of any files belonging to DeepSeek Harness.
 - **Isolated credential copy & logout:** Upon import, OpenCodeX validates the token against DeepSeek's authoritative identity endpoint (`/auth-api/v0/users/current`) and saves its own copy to the OpenCodeX auth store. Logging out or removing the account in OpenCodeX only deletes the OpenCodeX local copy; it never triggers upstream remote session logout and will not sign you out of DeepSeek Harness Desktop.
 - **No background token rotation & 401 re-import:** DSH session grants do not feature an automatic background refresh endpoint. If upstream returns HTTP 401 (`ACCOUNT_TOKEN_INVALID`), OpenCodeX marks the account `needsReauth` and halts routing. To restore access, the user must explicitly re-import via `ocx login dsh-account`.
+- **Identity endpoint answers without a profile:** if the identity endpoint answers with a success status but no profile (for example an empty HTTP 202 from DeepSeek's CDN), the import stops without saving anything and reports `HTTP <status>` with "The grant was not rejected; retry later." This is not an invalid grant, so signing in to DeepSeek Harness again does not help; retry the import later.
 - **Third-party disclaimer:** OpenCodeX makes no claim of official endorsement or authorization by DeepSeek for third-party clients reusing session grants.
 
 ## 3. API-key catalog

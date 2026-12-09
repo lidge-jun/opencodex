@@ -14,6 +14,58 @@ provider events → internal adapter events → client dialect
 
 La representación Responses es el centro del puente. Las rutas nativas compatibles pueden omitir partes de la traducción y pasar una solicitud, pero la autenticación, el enrutamiento, el control de admisión y la seguridad de la respuesta aún ocurren en el límite del proxy. Configure el oyente y las claves de admisión en [Configuración](/es/reference/configuration/); use [Combos](/es/guides/combos/) cuando un identificador de modelo público seleccione entre varios objetivos.
 
+<a id="replay-refusals"></a>
+
+## Rechazo del reenvío
+
+Si un fallo del proveedor incluye `x-should-retry: false`, el proxy detiene los reintentos
+automáticos e impide que el combo pruebe otro destino. Si Responses falla sin generar salida
+y devuelve `response.retryable: false`, el proxy también impide que el combo pruebe otro
+destino o que se recurra a la compactación como alternativa. Si una solicitud de reemplazo
+autorizada en Responses termina en un rechazo definitivo, el proxy devuelve un mensaje de
+error fijo tanto en rutas nativas como en rutas traducidas. En Responses nativo, el proxy
+conserva el código de rechazo que ya recibió aunque falle la entrega del cuerpo de la respuesta
+de reemplazo. La cancelación del cliente tiene prioridad.
+
+En Responses nativo, un código de rechazo reconocido en JSON detiene el reenvío incluso si
+el proveedor indica que la respuesta está completa. Un evento `error` con un veto termina
+el flujo con un único evento de fallo. Las rutas directas y Combo usan un mensaje fijo también
+cuando el veto figura en los detalles de una respuesta incompleta sin otro error.
+Cuando se devuelve como error HTTP, un rechazo reconocido usa por defecto 429 y `x-should-retry: false`.
+Con [`replayRefusalRetryable`](/es/reference/configuration/server/) activado, un `upstream_reset_replay_refused`
+ambiguo sin veto explícito devuelve HTTP 502 y `x-should-retry: true`. Un `upstream_response_refused`
+o un veto explícito sobre un código reconocido conserva 429/false. El evento transmite el valor
+correspondiente en `response.retryable`. Las rutas nativas de Responses y
+Messages respetan los códigos de rechazo reconocidos en el cuerpo de las respuestas HTTP 429
+antes de reintentar con la misma clave. Los límites de frecuencia reales del proveedor siguen
+influyendo en las pausas temporales de las cuentas.
+Responses traducido también comprueba si las respuestas de reemplazo incluyen un código de
+rechazo antes de rotar credenciales.
+
+Si no se puede determinar a partir del cuerpo del error que sea seguro volver a enviar la solicitud,
+OpenCodex detiene los reintentos automáticos salvo que exista una garantía independiente de reenvío.
+Esto también se aplica al cambio de cuenta de Compact tras un HTTP 402. Responses, Compact, Chat Completions
+y Messages enrutado devuelven `x-should-retry: false` y omiten `Retry-After`. La contabilidad de cuota y de pausas conserva las cabeceras originales.
+
+Si una solicitud de Messages sin streaming recibe un rechazo de reenvío reconocido al
+procesar un flujo de Responses o eventos directos del proveedor, devuelve el mismo código, mensaje fijo,
+estado y directiva de reintento en el error de Messages, sin `Retry-After`.
+En Messages traducido con streaming, un evento `response.failed` con
+`response.retryable: false` y un código reconocido conserva el código y el mensaje fijo en
+el error SSE. El flujo conserva el estado HTTP ya enviado al cliente.
+
+Si el proxy vuelve a pedir al proveedor que termine un turno incompleto, un rechazo de
+reenvío en esa continuación también usa un mensaje fijo. Esto incluye los errores HTTP y
+los eventos de error dentro de una respuesta HTTP exitosa. Responses sin streaming informa
+del fallo e incluye la directiva de reintento correspondiente. Chat Completions y Messages enrutado, sin streaming,
+devuelven el estado del código de rechazo reconocido y conservan el estado del error
+cuando el veto carece de código.
+
+Si ya se envió una solicitud de inferencia por la ruta nativa de Anthropic Messages y se agota
+el plazo para recibir los encabezados del proveedor, el proxy devuelve
+`error.code: "upstream_reset_replay_refused"` con la política descrita arriba. Es posible que el
+proveedor ya haya ejecutado la inferencia.
+
 <a id="required-tools-on-buffered-native-combo-routes"></a>
 
 ## Herramientas obligatorias en rutas nativas de combo sin streaming

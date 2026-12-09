@@ -24,6 +24,8 @@ import {
   supportsServiceTierForModel,
 } from "../../src/providers/service-tier";
 import { candidateCapabilityEvidence } from "../../src/routing/capability";
+import { getKeyCooldownUntil } from "../../src/providers/key-failover";
+import { isOpenAiFlexCapacityResponse } from "../../src/server/responses/passthrough-key-rotation";
 import { resolveProductionBehaviorValues } from "../../src/routing/compatibility/behavior";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
@@ -252,6 +254,32 @@ describe("xAI Fast capability follows the captured authentication transport", ()
 });
 
 describe("service-tier capability is exact-model and provider-scoped", () => {
+  test("official Flex uses the final Responses adapter rather than the provider-wide Chat adapter", () => {
+    const model = "gpt-6-sol";
+    const provider: OcxProviderConfig = {
+      ...providerConfigSeed(getProviderRegistryEntry("openai-apikey")!),
+      adapter: "openai-chat", authMode: "key", apiKey: "sk-test", chatServiceTier: true,
+      modelAdapters: { [model]: "openai-responses" },
+    };
+    const row = (config: OcxProviderConfig) => {
+      const entry: RawEntry = {};
+      applyCatalogModelMetadata(entry, applyProviderConfigHints("openai-apikey", config, { provider: "openai-apikey", id: model }));
+      return entry;
+    };
+    const policy = fastPolicyForModel(provider, model, "openai-apikey");
+    expect(policy).toMatchObject({ adapter: "openai-responses", officialOpenAiFlex: true });
+    expect(row(provider).additional_speed_tiers).toEqual(["fast", "flex"]);
+    expect(decideTier(policy, undefined, "flex")).toEqual({ kind: "forward-caller" });
+    expect(decideTier(policy, true, "flex")).toEqual({ kind: "set", value: "priority" });
+    expect(decideTier(policy, false, "flex")).toEqual({ kind: "drop" });
+    for (const chat of [{ ...provider, modelAdapters: {} },
+      { ...provider, adapter: "openai-responses", modelAdapters: { [model]: "openai-chat" } }]) {
+      expect(fastPolicyForModel(chat, model, "openai-apikey")).toMatchObject({ adapter: "openai-chat", forwardCallerTier: true });
+      expect(fastPolicyForModel(chat, model, "openai-apikey").officialOpenAiFlex).toBeUndefined();
+      expect(row(chat).additional_speed_tiers ?? []).not.toContain("flex");
+    }
+  });
+
   test("an exact model entry overrides the provider fallback in both directions", () => {
     const provider: OcxProviderConfig = {
       adapter: "openai-responses",
@@ -445,6 +473,66 @@ describe("the gate fires on the live handleResponses path", () => {
     await turn.body?.cancel();
     return bodies[0] ?? {};
   }
+
+  test("the existing OpenAI API model picker exposes Flex only on supported routes and never forces it", async () => {
+    const provider = openAiKeyProvider();
+    const row = (id: string, changes: Partial<OcxProviderConfig> = {}) => {
+      const entry: RawEntry = {};
+      applyCatalogModelMetadata(entry, applyProviderConfigHints("openai-apikey", { ...provider, ...changes }, { provider: "openai-apikey", id }));
+      return entry;
+    };
+    expect(row("gpt-6-sol").additional_speed_tiers).toEqual(["fast", "flex"]);
+    expect(row("gpt-6.2-astra").additional_speed_tiers).toEqual(["fast"]);
+    expect(row("gpt-6.2-sol", { fastWire: { kind: "service-tier", canonicalToWire: { priority: "priority", flex: "flex" }, foreignCallerTiers: "verbatim" } }).additional_speed_tiers).not.toContain("flex");
+    for (const changes of [{ fastWire: null }, { modelSupportsServiceTier: { "gpt-6-sol": false } },
+      { baseUrl: "https://gateway.invalid/v1" }, { responsesPath: "/alternate" }, { authMode: "forward" as const },
+      { fastWire: { kind: "service-tier" as const, canonicalToWire: { priority: "priority" }, foreignCallerTiers: "verbatim" as const } }]) {
+      expect(row("gpt-6-sol", changes).additional_speed_tiers ?? []).not.toContain("flex");
+    }
+    const selected = await drive("openai-apikey", provider, "gpt-6-sol", { service_tier: "flex" });
+    expect(selected.service_tier).toBe("flex");
+  });
+
+  test("choosing an eligible API model without a speed selection leaves Standard unchanged", async () => {
+    const config = openAiKeyProvider();
+    const body = await drive("openai-apikey", config, "gpt-6-sol", {});
+    expect(body.model).toBe("gpt-6-sol");
+    expect(body).not.toHaveProperty("service_tier");
+  });
+
+  test("shared Flex capacity relays the original 429 and wait without rotating an API-key pool", async () => {
+    const sent: unknown[] = [];
+    const error = { error: { code: "resource_unavailable", message: "Resource unavailable" } };
+    globalThis.fetch = (async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)).service_tier);
+      return Response.json(error, { status: 429, headers: { "retry-after": "31" } });
+    }) as typeof fetch;
+    takeSpendHome();
+    const provider = { ...openAiKeyProvider(), apiKeyPool: [{ id: "flex-a", key: "sk-test" }, { id: "flex-b", key: "sk-test-b" }] };
+    const ctx: RequestLogContext = { model: "", provider: "" };
+    const reply = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "openai-apikey/gpt-6-sol", input: "ping", service_tier: "flex", stream: true }) }),
+      { providers: { "openai-apikey": provider } } as unknown as OcxConfig, ctx, {});
+    expect(ctx.tierOutcome?.firstPartyOpenAiFlexModel).toBe("gpt-6-sol");
+    expect(sent).toEqual(["flex"]);
+    expect(reply.status).toBe(429);
+    expect(reply.headers.get("retry-after")).toBe("31");
+    expect(await reply.json()).toEqual(error);
+    expect(getKeyCooldownUntil("openai-apikey", "flex-a")).toBeNull();
+    for (const code of ["insufficient_quota", "rate_limit_exceeded"]) {
+      expect(await isOpenAiFlexCapacityResponse(Response.json({ error: { code, message: "Resource unavailable" } }, { status: 429 }), new AbortController().signal)).toBe(false);
+    }
+  });
+
+  test("explicit quota evidence beside a capacity label is not treated as shared Flex capacity", async () => {
+    const capacity = (error: Record<string, unknown>) => isOpenAiFlexCapacityResponse(
+      Response.json({ error: { message: "Resource unavailable", ...error } }, { status: 429 }), new AbortController().signal);
+    // Contradictory fields keep the account-specific key failover path.
+    for (const error of [{ code: "resource_unavailable", type: "insufficient_quota" }, { code: "resource_unavailable", type: "rate_limit_exceeded" },
+      { code: "insufficient_quota", type: "resource_unavailable" }]) expect(await capacity(error)).toBe(false);
+    expect(await capacity({ code: "resource_unavailable" })).toBe(true);
+    expect(await capacity({ type: "resource_unavailable" })).toBe(true);
+  });
 
   const deepseekProvider = (): OcxProviderConfig =>
     ({ ...providerConfigSeed(getProviderRegistryEntry("deepseek")!), apiKey: "sk-test" });

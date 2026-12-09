@@ -181,6 +181,21 @@ fast_mode = true
 
 ### Codex에서 Flex 선택
 
+공식 OpenAI API 키를 쓰는 경우, 속도 설정을 기본값인 **Auto**로 두고 평소 쓰던 모델의
+속도 메뉴에서 **Flex**를 고르면 됩니다. 프로바이더를 추가하거나 키를 다시 입력할 필요가
+없습니다. OpenCodex의 전역 `fastMode`를 생략해야 하며, `true`이면 `priority`를 보내고
+`false`이면 `service_tier`를 제거합니다. 이때도 선택기에는 Flex가 표시될 수 있습니다.
+`gpt-6-sol`처럼 [공식 Flex 요금표](https://developers.openai.com/api/docs/pricing?latest-pricing=flex)에
+있는 모델에만 표시되고, GPT‑6.2 Astra와 Sol에는 표시되지 않습니다. 선택하지 않으면
+기존 속도가 유지됩니다. Batch는 결과를 나중에 받는 별도 작업이므로 이 메뉴에 없습니다.
+
+**429 Resource Unavailable**은 Flex 처리 용량이 일시적으로 부족하다는 뜻입니다.
+같은 모델에서 나중에 다시 시도하거나, 기다리기 어려우면 직접 Standard를 고르세요.
+직접 연결에서는 이 오류로 키를 돌리거나 Standard로 전환하지 않습니다. 서버가 Flex로
+처리했다고 확인한 요청에는 공개 Flex 요금으로 비용을 추정하지만, 운영자가 지정한 모델
+요금이나 프로바이더 크레딧 청구액이 있으면 이 값이 우선합니다. 공개 Flex 요금을 적용할
+때 캐시 쓰기 기간을 구분할 수 없으면 비용을 추정하지 않습니다.
+
 `service_tier: "flex"` 지원이 확인된 라우팅 프로바이더와 모델에 한해 Flex를
 명시적으로 선언할 수 있습니다. 아래 필드는 **기존** `providers.nanogpt` 설정에
 병합해야 하며 URL과 API 키를 덮어쓰면 안 됩니다.

@@ -189,7 +189,26 @@ Pero el catálogo de modelos y el identificador de nivel de solicitud en entorno
 
 ### Seleccionar Flex en Codex
 
-Para un proveedor y modelo enrutados cuya compatibilidad con `service_tier: "flex"` esté
+En la API oficial de OpenAI (Responses con una clave de API), elige tu modelo habitual y
+selecciona **Flex** en su menú de velocidad. No necesitas otro proveedor ni otra clave de API.
+Mantén el modo Fast global de OpenCodex en **Auto** (`fastMode` sin configurar): `true`
+envía `priority` y `false` elimina `service_tier`, aunque el selector siga ofreciendo Flex.
+El menú anuncia Flex solo para los modelos exactos de la
+[tabla de precios Flex de OpenAI](https://developers.openai.com/api/docs/pricing?latest-pricing=flex),
+como `gpt-6-sol`. GPT-6.2 Astra y Sol conservan sus opciones existentes. Standard sigue
+siendo el valor predeterminado. Batch es una API de trabajos asíncronos separada, no una
+velocidad interactiva.
+
+Si OpenAI devuelve **429 Resource Unavailable**, vuelve a intentarlo más tarde con Flex o
+elige Standard si te importa más la latencia que el precio. La ruta directa no cambia la
+velocidad ni rota claves de API por falta de capacidad compartida de Flex. Un reintento
+configurado con la misma clave conserva Flex. Las estimaciones de uso aplican los precios
+publicados de Flex cuando la respuesta oficial confirma ese nivel, salvo que tengan
+precedencia los precios de modelo definidos por el operador o los cargos por créditos del
+proveedor. Cuando se aplican los precios publicados de Flex, las escrituras de caché sin una
+duración de facturación distinguible quedan sin estimar.
+
+Para otros proveedores y modelos enrutados cuya compatibilidad con `service_tier: "flex"` esté
 verificada, declara Flex junto con la configuración existente de Fast. Combina estos campos
 con la entrada **existente** de `providers.nanogpt`; no reemplaces su URL ni sus credenciales:
 

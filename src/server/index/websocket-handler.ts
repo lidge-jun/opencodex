@@ -26,6 +26,7 @@ import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
   buildWsTurnForwardHeaders,
+  acpResumeConnectionForFrame,
   selectForwardHeaders,
   sendJsonFrame,
   buildResponsesWsData,
@@ -295,6 +296,7 @@ export function createWebsocketHandler(
         // leave stale invalidation ownership behind.
         updateCodexWebSocketAuthContext(ws, undefined);
 
+        const acpResumeConnection = acpResumeConnectionForFrame(ws.data, frame, ws.data.headers ?? new Headers());
         if (frame.generate === false) {
           for (const payload of buildWarmupCompletionFrames(frame)) {
             if (!isCurrent()) return;
@@ -388,6 +390,9 @@ export function createWebsocketHandler(
             // once closed or expired it stops backfilling the replay owner entirely.
             const retainedScope = ws.data.replayScope;
             const replayScope = retainedScope && connectionReplayScopeLive(retainedScope) ? retainedScope : undefined;
+            if ((retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId) || (retainedScope && !replayScope)) {
+              ws.data.acpResumeConnection?.lifetime.abort();
+            }
             const response = await handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
               ...(wsAdmission ? { admission: wsAdmission } : {}),
@@ -396,6 +401,7 @@ export function createWebsocketHandler(
               ...(replayPrincipal ? { replayPrincipal } : {}),
               ...(!replayPrincipal && ws.data.shadowFollowLocalScope ? { shadowFollowLocalScope: ws.data.shadowFollowLocalScope } : {}),
               ...(replayScope ? { replayScope } : {}),
+              acpResumeConnection,
               forceEmptyResponseId: true,
               inboundTransport: "websocket",
               nativeControl,
@@ -505,6 +511,7 @@ export function createWebsocketHandler(
         // Close the connection scope before cancelling the turn so a late completion
         // write is refused; then drop every entry this socket still owns.
         releaseConnectionReplayScope(ws.data.replayScope);
+        ws.data.acpResumeConnection?.lifetime.abort();
         ws.data.replayScope = undefined;
         ws.data.cancel?.(); // RC2: abort the upstream when the client disconnects
       },
