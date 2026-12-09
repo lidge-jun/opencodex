@@ -380,7 +380,8 @@ machine. Run it, then choose **Retry**:
 
 - **The proxy is older and runs from the separately installed `opencodex` package** (for example a
   background service installed with npm): `opencodex update --yes --json --version <app version>`.
-  If that reports the package is already up to date, run `opencodex service restart`. Taking the
+  If its JSON result shows `"applied": false` because the package already is that version, run
+  `opencodex service restart`. Taking the
   proxy over from the app is not a lasting fix, because the service starts it again at the next
   sign-in.
 - **The proxy is older and is a background service already running the app's bundled `ocx`**:
@@ -390,7 +391,8 @@ machine. Run it, then choose **Retry**:
 - **The proxy is newer than the app**: update the app with **Check for Updates…** in the tray menu
   (on Windows also `ocx.exe update --desktop` from an elevated terminal).
 
-When the app cannot tell who runs the proxy, it keeps attaching as before and shows the version
+When the app cannot tell who runs or supervises the proxy, or no command it could name would work
+(for example another installation's app supervises it), it keeps attaching as before and shows the version
 warning in the startup details. A proxy shared with a Remote Link Home (a Child's client runtime) is
 always attached to.
 
