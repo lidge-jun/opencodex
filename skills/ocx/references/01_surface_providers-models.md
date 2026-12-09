@@ -134,7 +134,7 @@ State-changing: yes. JSON mode: `payload`.
 
 Usage: `ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] [--json]`
 
-Submit independent text requests to the official OpenAI Batch API.
+Submit independent text requests to the official OpenAI Batch API (opt-in; refuses agent-driven runs).
 
 State-changing: yes. JSON mode: `envelope`.
 

@@ -7,13 +7,19 @@ These commands configure upstream providers, authenticate accounts, manage crede
 
 ## Deferred text work with OpenAI Batch
 
-Ask Codex: “Use OpenAI Batch to summarize `one.txt` and `two.txt` separately. Give me the job ID.” The OpenCodex CLI uses the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Choose a native model that [supports Batch](https://platform.openai.com/docs/guides/batch).
+`ocx batch` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
+
+```json
+{ "openaiBatch": { "enabled": true } }
+```
+
+Choose a native model that [supports Batch](https://platform.openai.com/docs/guides/batch). Preview first. The preview needs no configuration, key or network access:
 
 ```sh
 ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file one.txt --file two.txt --dry-run
 ```
 
-The preview reports names and count without uploading. Remove `--dry-run` to submit once; the CLI returns a `batch_…` ID. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
+The preview reports names and count without uploading. Submitting is a paid action you run yourself: remove `--dry-run` in your own terminal and the CLI submits once and returns a `batch_…` ID. It refuses a submission started by a coding agent or a CI runner, so Codex can prepare the preview and read results but cannot spend the credit. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
 
 For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` form:
 
@@ -21,7 +27,11 @@ For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` 
 ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
 ```
 
-Save the submission output. The normal success output includes the batch ID and status but no input file ID. When submitting after the preview, add `--json > batch-receipt.json` to save a JSON receipt containing `job.id` and `job.input_file_id`.
+Save the submission output. It names the batch ID, its status and the input file ID. Add `--json > batch-receipt.json` to keep a JSON receipt containing `job.id` and `job.input_file_id`.
+
+Each submitted item appears in the OpenCodex usage log as an `ocx-batch` request on `openai-apikey` with unreported usage. OpenAI reports token counts only when the job completes, so check the final cost on the API project's usage page.
+
+Batch connects directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, every command refuses before reading the key. To allow it, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
 
 Use `ocx batch status BATCH_ID` or `ocx batch results BATCH_ID --json` later with the same API project. Results are matched to numbered items, including failures. `ocx batch list` lists that project's OpenCodex jobs; `--after BATCH_ID` reads the next page. Job files remain subject to the project's retention policy.
 
