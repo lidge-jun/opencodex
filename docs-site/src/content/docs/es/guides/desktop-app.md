@@ -191,11 +191,16 @@ la que incluye, porque su panel controlaría entonces un runtime para el que no 
 lugar, la página de inicio se detiene en **Attaching**, muestra ambas versiones y nombra el comando
 que corrige este equipo. Ejecútalo y elige **Retry**:
 
-- **El proxy es más antiguo y se ejecuta desde el paquete `opencodex` instalado por separado** (por
-  ejemplo, un servicio en segundo plano instalado con npm): `opencodex update --yes --json --version <app version>`.
-  Si su resultado JSON muestra `"applied": false` porque el paquete ya tiene esa versión, ejecuta
-  `opencodex service restart`. Tomar el control del proxy desde la aplicación no lo resuelve de forma
-  duradera, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
+- **En Windows, el proxy es más antiguo y es un servicio en segundo plano que ejecuta el paquete
+  `opencodex` instalado por separado**: `"<install folder>\ocx.exe" service install` traslada el servicio
+  al runtime de la propia aplicación (ver más abajo), de modo que las siguientes actualizaciones de la
+  aplicación también lo actualizan.
+- **En otros sistemas, o para un servicio nativo (WinSW), el proxy es más antiguo y se ejecuta desde el
+  paquete `opencodex`**: `opencodex update --yes --json --version <app version>`. Si su resultado JSON
+  muestra `"applied": false` porque el paquete ya tiene esa versión, ejecuta `opencodex service restart`.
+
+  Tomar el control del proxy desde la aplicación no lo resuelve de forma duradera en ninguno de los dos
+  casos, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
 - **El proxy es más antiguo y es un servicio en segundo plano que ya ejecuta el `ocx` incluido en la
   aplicación**: `"<install folder>\ocx.exe" service restart` (en macOS y Linux, la ruta del `ocx` incluido).
 - **El proxy es más antiguo y ningún servicio lo gestiona**: `"<install folder>\ocx.exe" stop`; después
@@ -208,6 +213,24 @@ Cuando la aplicación no puede saber quién ejecuta o supervisa el proxy, o ning
 nombrar funcionaría (por ejemplo, porque lo supervisa la aplicación de otra instalación), sigue
 conectándose como antes y muestra el aviso de versión en los detalles de inicio. Siempre se conecta a
 un proxy compartido con un Home de Remote Link (el runtime cliente de un Child).
+
+### El servicio en segundo plano usa el runtime de la aplicación en Windows
+
+Cuando la aplicación de escritorio está instalada, `ocx service install`, `ocx service repair`,
+`ocx service restart` y la actualización del servicio tras `ocx update` hacen que un servicio del
+Programador de tareas ejecute el propio `ocx.exe` de la aplicación en lugar del runtime del paquete de
+npm, de modo que actualizar la aplicación también actualiza el servicio. La aplicación detiene ese
+servicio antes de instalar una actualización y lo vuelve a iniciar cuando se abre de nuevo.
+
+La aplicación solo se usa cuando su carpeta y ambos ejecutables solo pueden modificarlos tú y el sistema
+(la instalación predeterminada en `Program Files` lo cumple; una carpeta en una unidad de datos en la
+que cualquier usuario puede escribir, no) y solo cuando la aplicación instalada lo admite. En caso
+contrario, el servicio conserva el runtime del paquete y el comando indica el motivo. El servicio
+también recuerda el runtime del paquete: si el `ocx.exe` de la aplicación falta durante más de unos dos
+minutos, por ejemplo tras desinstalar la aplicación, el servicio inicia el runtime del paquete. Define
+`OCX_NO_DESKTOP_HANDOFF=1`, o elige un runtime con `OPENCODEX_BUN_PATH`, para conservar el runtime del
+paquete. Un servicio nativo (WinSW) y el shim de inicio automático de Codex conservan el runtime del
+paquete.
 cat > /tmp/__es_tr.md <<'R_EOF'
 
 
