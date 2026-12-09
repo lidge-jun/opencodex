@@ -43,6 +43,7 @@ interface Scenario {
   moveFails?: boolean;
   restoreBlocked?: boolean;
   discardFails?: boolean;
+  sha256?: string;
 }
 
 function harness(s: Scenario = {}) {
@@ -64,6 +65,9 @@ function harness(s: Scenario = {}) {
           url: desktopInstallerUrl(published), signature: s.signature ?? key.signBytes(MSI, published) } } }));
       }
       if (url === desktopInstallerUrl(published)) return s.msi ?? MSI;
+      if (url === `${desktopInstallerUrl(published)}.sha256`) {
+        return new TextEncoder().encode(`${s.sha256 ?? createHash("sha256").update(s.msi ?? MSI).digest("hex")}  OpenCodex-${published}-windows-x64.msi\n`);
+      }
       throw new Error(`unexpected ${url}`);
     },
     staging: {
@@ -112,6 +116,7 @@ describe("ocx update --desktop", () => {
     expect(h.events).toEqual([
       `fetch ${DESKTOP_UPDATE_FEED_URL} 262144`,
       `fetch ${desktopInstallerUrl("2.100.3")} 1073741824`,
+      `fetch ${desktopInstallerUrl("2.100.3")}.sha256 4096`,
       "retire -",
       "stage",
       "write C:\\Temp\\ocx-desktop-update-1\\OpenCodex-2.100.3-windows-x64.msi",

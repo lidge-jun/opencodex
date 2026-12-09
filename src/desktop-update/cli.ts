@@ -1,7 +1,9 @@
 /**
  * Production composition of `ocx update --desktop` (#8246). The decisions live in
- * `./headless.ts`; this file only binds them to the network, the filesystem, Windows Installer,
- * the runtime record and the terminal.
+ * `./headless.ts` and the appliers; this file only binds them to the network, the filesystem,
+ * the platform installer, the runtime record and the terminal. Under `--json` every exit, the
+ * refusals before any installation is known included, prints exactly one
+ * `ocx.desktop.headless-update/1` document on stdout; progress goes to stderr.
  */
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
@@ -14,10 +16,15 @@ import { inspectDesktopSupervision, trustedWindowsSystemDirectory, windowsProces
 import { tryAcquireUpdateSyncMutex } from "../update/sync-update-mutex.mjs";
 import { acquireBounded, fetchAcquireTransport, realAcquireTimers } from "./acquire";
 import { DRAIN_DEADLINE_MS, DRAIN_STOP_DEADLINE_ENV, parseDrainResult, serviceRestartFailureDetail } from "./drain";
-import { HEADLESS_EXIT, runHeadlessDesktopUpdate, type HeadlessResult } from "./headless";
-import { windowsDesktopInstall, type WindowsDesktopInstall } from "./install";
+import { HEADLESS_EXIT, headlessEarlyResult, runHeadlessDesktopUpdate, type HeadlessDeps, type HeadlessResult } from "./headless";
+import { detectDesktopInstall, installOcx, readBundleInfo, type HeadlessInstall } from "./install";
 import { ownImageMover } from "./image";
-import { createStagingDirectory, windowsStagingDeps } from "./staging";
+import { createStagingDirectory, processIsElevated, windowsStagingDeps } from "./staging";
+import { macApplier } from "./macos";
+import { debApplier } from "./linux";
+import type { PayloadApplier } from "./apply";
+import type { RuntimeReplaceDeps } from "./runtime";
+import { captureMacRuntime, debSystemDeps, macSystemDeps, posixProcessImage, revalidateMacRuntime } from "./posix-system";
 
 export const HEADLESS_USAGE = "Usage: ocx update --desktop [--check] [--json]";
 /**
@@ -58,9 +65,9 @@ async function readInstalledVersion(ocxExe: string): Promise<string | null> {
 }
 
 /** The installed CLI's own `ocx stop --json`, as the app's update drain runs it. */
-async function drainRuntime(install: WindowsDesktopInstall): Promise<{ ok: boolean; detail?: string }> {
+async function drainRuntime(ocx: string): Promise<{ ok: boolean; detail?: string }> {
   try {
-    const child = Bun.spawn([install.ocxExe, "stop", "--json"], {
+    const child = Bun.spawn([ocx, "stop", "--json"], {
       stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: DRAIN_DEADLINE_MS + 10_000,
       env: { ...process.env, [DRAIN_STOP_DEADLINE_ENV]: String(DRAIN_DEADLINE_MS - 3_000) },
     });
@@ -77,9 +84,9 @@ function desktopSupervisor(pid: number): string | null {
 }
 
 /** The installed CLI's `ocx service restart`, which confirms a different serving pid or exits 1. */
-async function restartService(install: WindowsDesktopInstall): Promise<{ ok: boolean; detail?: string }> {
+async function restartService(ocx: string): Promise<{ ok: boolean; detail?: string }> {
   try {
-    const child = Bun.spawn([install.ocxExe, "service", "restart"], {
+    const child = Bun.spawn([ocx, "service", "restart"], {
       stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true, timeout: SERVICE_RESTART_TIMEOUT_MS,
     });
     const [errors, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
@@ -100,69 +107,133 @@ function print(result: HeadlessResult, json: boolean): void {
   else console.error(`❌ ${line}`);
 }
 
-export async function runHeadlessDesktopUpdateCommand(args: readonly string[]): Promise<number> {
+function runtimeDeps(install: HeadlessInstall): RuntimeReplaceDeps {
+  const ocx = installOcx(install);
+  const posix = install.platform !== "windows";
+  return {
+    findLive: () => findLiveProxy(),
+    runtimeImage: pid => (posix ? posixProcessImage(pid) : windowsProcessPair(pid).child?.exe ?? null),
+    requestRestart: (live, targetVersion) => requestBoundSystemRestart(live, Date.now() + RESTART_REQUEST_WINDOW_MS,
+      { cliVersion: targetVersion, respawnRunsInstalledImage: true }),
+    desktopSupervisor,
+    drainRuntime: () => drainRuntime(ocx),
+    restartService: () => restartService(ocx),
+    now: Date.now,
+    wait: ms => Bun.sleep(ms),
+    ...(install.platform === "macos" ? {
+      capture: async (live: { pid: number; port: number }, installedExe: string) => captureMacRuntime(live.pid, live.port, installedExe, desktopSupervisor),
+      revalidate: revalidateMacRuntime,
+    } : {}),
+  };
+}
+
+function applierFor(install: HeadlessInstall): PayloadApplier | undefined {
+  if (install.platform === "macos") return macApplier(install, macSystemDeps(readInstalledVersion, readBundleInfo));
+  if (install.platform === "linux") return debApplier(install, debSystemDeps(readInstalledVersion));
+  return undefined;
+}
+
+async function runCommand(args: readonly string[], version: string): Promise<number> {
+  const jsonRequested = args.includes("--json");
   const parsed = parseHeadlessArgs(args);
   if (!parsed.ok) {
-    console.error(HEADLESS_USAGE);
+    if (jsonRequested) print(headlessEarlyResult("usage", HEADLESS_EXIT.usage, version, HEADLESS_USAGE), true);
+    else console.error(HEADLESS_USAGE);
     return HEADLESS_EXIT.usage;
   }
-  const install = windowsDesktopInstall();
-  if (!install) {
-    console.error("ocx update --desktop updates a Windows OpenCodex Desktop installation and must be run with that installation's ocx.exe "
-      + "(next to opencodex-desktop.exe). On other installations use 'ocx update', or the app's own updater (tray → Check for Updates).");
-    return HEADLESS_EXIT.usage;
+  const detected = detectDesktopInstall();
+  if (!detected || detected.kind === "appimage") {
+    const message = detected?.kind === "appimage"
+      ? "This OpenCodex Desktop runs as an AppImage, which ocx update --desktop does not update; use the app's own updater (tray → Check for Updates), or install the Debian package."
+      : "ocx update --desktop updates an OpenCodex Desktop installation and must be run with that installation's own ocx: "
+        + "\"C:\\\\Program Files\\\\OpenCodex\\\\ocx.exe\" on Windows, /Applications/OpenCodex.app/Contents/MacOS/ocx on macOS, /usr/bin/ocx from the open-codex Debian package on Linux. "
+        + "On other installations use 'ocx update', or the app's own updater (tray → Check for Updates).";
+    const result = headlessEarlyResult("unsupported-installation", HEADLESS_EXIT.usage, version, message, detected?.kind === "appimage"
+      ? { platform: "linux", installKind: "appimage", capability: { supported: false, elevation: null, reason: "appimage" } }
+      : { capability: { supported: false, elevation: null, reason: "not-a-desktop-installation" } });
+    print(result, parsed.json);
+    return result.exitCode;
   }
+  const install = detected;
   const log = (line: string) => (parsed.json ? console.error : console.log)(line);
   let mutex: ReturnType<typeof tryAcquireUpdateSyncMutex> | null = null;
   if (!parsed.check) {
     mutex = tryAcquireUpdateSyncMutex(getConfigDir(), "update");
     if (mutex.kind === "busy") {
-      console.error(`opencodex: another ${mutex.holder === "sync" ? "sync" : "update"} is in progress for this home; retry when it finishes.`);
-      return HEADLESS_EXIT.unchanged;
+      const result = headlessEarlyResult("busy", HEADLESS_EXIT.unchanged, version,
+        `opencodex: another ${mutex.holder === "sync" ? "sync" : "update"} is in progress for this home; retry when it finishes.`,
+        { platform: install.platform, installKind: install.kind, reason: "home_busy" });
+      if (parsed.json) print(result, true);
+      else console.error(result.message);
+      return result.exitCode;
     }
   }
   try {
-    const result = await runHeadlessDesktopUpdate({ check: parsed.check }, {
+    const runtime = runtimeDeps(install);
+    const deps: HeadlessDeps = {
       install,
-      currentVersion: packageVersion(),
+      currentVersion: version,
       fetch: (url, maxBytes) => acquireBounded(url, { maxBytes }, { transport: fetchAcquireTransport, timers: realAcquireTimers }),
-      staging: {
-        create: () => createStagingDirectory(windowsStagingDeps),
-        write: (path, bytes) => writeFileSync(path, bytes, { flag: "wx", mode: 0o600 }),
-        read: path => new Uint8Array(readFileSync(path)),
-        join: (dir, name) => join(dir, name),
-        discard: (dir, keep) => {
-          if (!keep.length) { rmSync(dir, { recursive: true, force: true }); return; }
-          for (const name of readdirSync(dir)) {
-            const path = join(dir, name);
-            if (!keep.includes(path)) rmSync(path, { force: true });
-          }
-        },
-      },
-      ...ownImageMover(install),
-      msiexecPath: () => win32.join(trustedWindowsSystemDirectory(), "msiexec.exe"),
-      spawnInstaller: (file, installerArgs) => {
-        const child = Bun.spawn([file, ...installerArgs], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
-        return { exited: child.exited };
-      },
-      timers: realAcquireTimers,
-      readInstalledVersion,
-      runtime: {
-        findLive: () => findLiveProxy(),
-        runtimeImage: pid => windowsProcessPair(pid).child?.exe ?? null,
-        requestRestart: (live, targetVersion) => requestBoundSystemRestart(live, Date.now() + RESTART_REQUEST_WINDOW_MS,
-          { cliVersion: targetVersion, respawnRunsInstalledImage: true }),
-        desktopSupervisor,
-        drainRuntime: () => drainRuntime(install),
-        restartService: () => restartService(install),
-        now: Date.now,
-        wait: ms => Bun.sleep(ms),
-      },
+      runtime,
       log,
-    });
+    };
+    const applier = applierFor(install);
+    if (applier) deps.applier = applier;
+    else if (install.platform === "windows") {
+      Object.assign(deps, {
+        staging: {
+          create: () => createStagingDirectory(windowsStagingDeps),
+          write: (path: string, bytes: Uint8Array) => writeFileSync(path, bytes, { flag: "wx", mode: 0o600 }),
+          read: (path: string) => new Uint8Array(readFileSync(path)),
+          join: (dir: string, name: string) => join(dir, name),
+          discard: (dir: string, keep: readonly string[]) => {
+            if (!keep.length) { rmSync(dir, { recursive: true, force: true }); return; }
+            for (const name of readdirSync(dir)) {
+              const path = join(dir, name);
+              if (!keep.includes(path)) rmSync(path, { force: true });
+            }
+          },
+        },
+        ...ownImageMover(install),
+        msiexecPath: () => win32.join(trustedWindowsSystemDirectory(), "msiexec.exe"),
+        spawnInstaller: (file: string, installerArgs: readonly string[]) => {
+          const child = Bun.spawn([file, ...installerArgs], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
+          return { exited: child.exited };
+        },
+        timers: realAcquireTimers,
+        readInstalledVersion,
+        elevated: processIsElevated,
+      } satisfies Partial<HeadlessDeps>);
+    }
+    let result: HeadlessResult;
+    try { result = await runHeadlessDesktopUpdate({ check: parsed.check }, deps); }
+    catch (error) {
+      result = headlessEarlyResult("failed", HEADLESS_EXIT.uncertain, version,
+        `The update stopped unexpectedly (${error instanceof Error ? error.message : String(error)}). Run 'ocx update --desktop --check' to see the current state.`,
+        { platform: install.platform, installKind: install.kind, reason: "internal" });
+    }
     print(result, parsed.json);
     return result.exitCode;
   } finally {
     if (mutex?.kind === "acquired") mutex.release();
+  }
+}
+
+/**
+ * `ocx update --desktop`: every exit after argument parsing, an unexpected throw in detection,
+ * locking or wiring included, still ends in one result (a JSON document under `--json`).
+ */
+export async function runHeadlessDesktopUpdateCommand(args: readonly string[]): Promise<number> {
+  const jsonRequested = args.includes("--json");
+  let version = "unknown";
+  try { version = packageVersion(); } catch { /* reported as unknown */ }
+  try {
+    return await runCommand(args, version);
+  } catch (error) {
+    const result = headlessEarlyResult("failed", HEADLESS_EXIT.uncertain, version,
+      `ocx update --desktop stopped unexpectedly (${error instanceof Error ? error.message : String(error)}). Run 'ocx update --desktop --check' to see the current state.`,
+      { reason: "internal" });
+    print(result, jsonRequested && parseHeadlessArgs(args).ok);
+    return result.exitCode;
   }
 }

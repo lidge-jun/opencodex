@@ -60,7 +60,7 @@ function loadSystemLibraries<A extends Parameters<typeof dlopen>[1], K extends P
   }
 }
 
-function processIsElevated(): boolean {
+export function processIsElevated(): boolean {
   const lib = loadSystemLibraries({
     OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
     GetTokenInformation: { args: ["u64", "u32", "ptr", "u32", "ptr"], returns: "i32" },
