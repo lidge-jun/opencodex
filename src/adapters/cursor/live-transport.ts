@@ -961,10 +961,16 @@ class LiveCursorTransport implements CursorTransport {
   }
 
   private startShellCleanup(): Promise<BackgroundShellTerminationReport> {
-    return this.shellCleanup ??= Promise.all([
-      terminateBackgroundShellsForSession(this.shellOwnerId),
-      this.foregroundShellOwner.close(),
-    ]).then(([backgroundReport]) => backgroundReport);
+    if (!this.shellCleanup) {
+      // Seal native shell admission before the background-child snapshot. Received frames
+      // may still be decoding while a remote end/error drains the accepted frame queue.
+      const foregroundCleanup = this.foregroundShellOwner.close();
+      this.shellCleanup = Promise.all([
+        terminateBackgroundShellsForSession(this.shellOwnerId),
+        foregroundCleanup,
+      ]).then(([backgroundReport]) => backgroundReport);
+    }
+    return this.shellCleanup;
   }
 
   async close(): Promise<void> {

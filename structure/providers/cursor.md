@@ -49,9 +49,11 @@ Foreground `shellArgs` and `shellStreamArgs` are unavailable on every platform, 
 until a kernel-backed descendant owner exists; process-group disappearance is not cleanup proof.
 The streaming form still sends start, aborted exit, typed failure, and stream close, with no output
 frames. The synchronous form sends one typed failure. Both preserve catalog-specific client-tool
-redirects. Transport teardown seals the foreground owner, and queued frames then report cancellation.
-No child, output buffer, timer, or process-table scan is created. This does not change background
-shell admission, synchronous filesystem tools, or separately configured MCP/desktop executors.
+redirects. Transport teardown seals the shell owner before taking the background-child cleanup
+snapshot. Queued foreground and background-spawn frames then report cancellation, including frames
+still decoding when the body ends or fails. Text, usage and Connect terminals continue draining in
+receive order. A cancelled shell request creates no child, output buffer, timer, or process-table
+scan. Synchronous filesystem tools and separately configured MCP/desktop executors keep their policies.
 
 > Decision record: [ADR-0047](../decisions/ADR-0047-cursor-native-exec.md)
 > Decision record: [ADR-0105](../decisions/ADR-0105-cursor-foreground-shell-ownership.md)
