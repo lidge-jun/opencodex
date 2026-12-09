@@ -408,6 +408,41 @@ describe("DSH profile endpoint answers without a profile", () => {
     expect(await validateDshAccountToken("synthetic-dsh-token")).toEqual({ valid: false, error: "Platform returned HTTP 500" });
   });
 
+  test("a non-200 success stays unavailable when its body cannot be read or decoded", async () => {
+    const malformed = new Uint8Array([0x7b, 0xff, 0x7d]);
+    const failing = () => new ReadableStream<Uint8Array>({ pull(controller) { controller.error(new Error("stream reset")); } });
+    const oversized = () => new Response("{}", { status: 202, headers: { "content-length": String(DSH_PROFILE_MAX_BYTES + 1) } });
+    for (const respond of [
+      () => new Response(malformed, { status: 202 }),
+      () => new Response(failing(), { status: 202 }),
+      oversized,
+    ]) {
+      globalThis.fetch = async () => respond();
+      expect(await validateDshAccountToken("synthetic-dsh-token"))
+        .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202, emptyBody: false });
+    }
+  });
+
+  test("emptiness is decided from raw bytes, so a BOM-only body is not empty", async () => {
+    for (const status of [200, 202]) {
+      globalThis.fetch = async () => new Response(new Uint8Array([0xef, 0xbb, 0xbf]), { status });
+      const result = await validateDshAccountToken("synthetic-dsh-token");
+      expect(result).toEqual(status === 200
+        ? { valid: false, error: "PROFILE_VALIDATION_FAILED" }
+        : { valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202, emptyBody: false });
+    }
+  });
+
+  test("a caller cancellation during a 202 body read still rejects with the caller's reason", async () => {
+    globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({ start() { /* open, no data */ } }), { status: 202 });
+    const controller = new AbortController();
+    const reason = new DOMException("operator cancelled", "AbortError");
+    const pending = validateDshAccountToken("synthetic-dsh-token", controller.signal);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  });
+
   test("loginDshAccount reports an unverified account without calling the grant invalid", async () => {
     const dir = join(tmp, "login-202");
     mkdirSync(dir, { recursive: true });
