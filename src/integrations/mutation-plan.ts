@@ -25,6 +25,7 @@ import {
   ZCODE_STORE_PROVIDER_RULES_PATH,
 } from "../clients/config-export/zcode-store";
 import { createClineIO, ClineTransactionError } from "./cline-io";
+import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { parseClineDocument } from "./cline-document";
 import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
 import {
@@ -175,6 +176,7 @@ const CLIENT_MANAGED_PATHS = {
   kilo: [["provider", OPENCODE_PROVIDER_ID]],
   droid: [["customModels", DYNAMIC_SEGMENT]],
   t3code: [["providerInstances", OPENCODE_PROVIDER_ID]],
+  "github-copilot-app": [["model_providers", OPENCODE_PROVIDER_ID], ["provider_models", OPENCODE_PROVIDER_ID]],
 } satisfies Record<IntegrationClientId, readonly (readonly string[])[]>;
 
 /** Not a configuration surface. Exported so a parity case can compare it against the shipped clients. */
@@ -681,6 +683,7 @@ export function observeRestore(
       return { failed: { ...observationFailure("unsafe", "unsafe", error.message, error.snapshotPath), residual: true } } as const;
     }
   }
+  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
   const snapshot = store.readSnapshot(entry);
   /*
    * Expiry is decided before the target is read, exactly as the writer decides it. Reading first
@@ -698,6 +701,7 @@ export function observeRestore(
   return {
     failed: undefined,
     clientId,
+    io,
     configPath,
     format: rowTarget.format,
     detectDir: resolved.detectDir,
@@ -756,7 +760,15 @@ export function previewIntegration(input: IntegrationWriteInput, request: Previe
     ...(request.profileId === undefined ? {} : { profileId: request.profileId }),
   };
 
-  return buildMutationPlan(shared);
+  const plan = buildMutationPlan(shared);
+  if (plan.willChange && observed.io.validateWrite) {
+    const next = request.operation === "disable" ? "{}" : JSON.stringify(
+      Object.fromEntries(observed.contribution.fragments.map(({ path, value }) => [path[0], { [path[1]!]: value }])),
+    );
+    const refusal = observed.io.validateWrite(observed.before, next);
+    if (refusal) return unboundPlan(input.clientId, request.operation, observationFailure("unsafe", "unsafe", refusal), request.profileId);
+  }
+  return plan;
 }
 
 /**
@@ -800,6 +812,10 @@ function previewRestore(input: IntegrationWriteInput, request: PreviewRequest): 
     request.resolved,
   );
   if (observed.failed) return unboundPlan(input.clientId, "restore", observed.failed, request.profileId);
+  if (!observed.driftsFromResult || request.confirmDrift) {
+    const message = observed.io.validateWrite?.(observed.before, observed.snapshotText);
+    if (message) return refusal(message);
+  }
 
   /*
    * Drift decides first. A row that recorded a file and now finds none has drifted, and calling
@@ -989,6 +1005,7 @@ export function observeIntegration(
   }
   if (effects.maintenance) store.retryPendingPrunes();
 
+  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
   const loaded = loadTarget(io, configPath);
   if (!loaded.ok) {
     return {
@@ -1018,7 +1035,7 @@ export function observeIntegration(
   const record = stored && stored.clientId === clientId && stored.configPath === configPath
     ? stored
     : null;
-  if (operation !== "disable") {
+  if (operation !== "disable" && !(clientId === "github-copilot-app" && before === null)) {
     const refusal = exportSpec.validateApply?.({ ...exportContextOf(input), document: parsed });
     if (refusal) return { failed: observationFailure("unsafe", "unsafe", refusal) } as const;
   }

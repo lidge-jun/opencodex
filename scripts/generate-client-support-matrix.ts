@@ -198,7 +198,15 @@ function exportProtocols(id: string, meta: ExportClientMetadata, inputs: MatrixI
       continue;
     }
     for (const value of values) {
-      const text = String(value);
+      let text = String(value);
+      if (field.jsonKey) {
+        try {
+          text = String(JSON.parse(text)?.[field.jsonKey]);
+        } catch {
+          problems.push(`${id}: ${field.path} is not valid JSON`);
+          continue;
+        }
+      }
       const key = field.match === "suffix"
         ? Object.keys(field.values).find(suffix => text.endsWith(suffix))
         : Object.prototype.hasOwnProperty.call(field.values, text) ? text : undefined;

@@ -2556,6 +2556,8 @@ export const vi: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "Quản lý mô hình OpenCodex trong ~/.workbuddy-ai/models.json. Cần kết nối loopback. Giữ nguyên cài đặt khác; Hoàn tác khôi phục bản sao lưu.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "Ứng dụng GitHub Copilot cho máy tính",
+  "integrations.semantics.githubCopilotApp": "Thêm nhà cung cấp opencodex vào cơ sở dữ liệu SQLite cục bộ của ứng dụng. Cần proxy loopback cục bộ. Nếu việc xóa mô hình ảnh hưởng đến phiên đang hoạt động, hãy lưu trữ các phiên đó trước.",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "Quản lý nhà cung cấp OpenCodex và mô hình tùy chỉnh trong ~/.qoder/settings.json. Yêu cầu truy cập loopback. Giữ nguyên các cài đặt khác; Hoàn tác khôi phục bản chụp.",

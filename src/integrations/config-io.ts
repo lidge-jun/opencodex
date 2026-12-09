@@ -225,7 +225,9 @@ export interface IntegrationIO {
   statKind: (path: string) => StatKind;
   /** Optional no-follow probe for paired-file clients. */
   lstatKind?: (path: string) => StatKind;
-  writeText: (path: string, text: string) => void;
+  writeText: (path: string, text: string, expected?: string | null) => void;
+  /** Logical targets can refuse a row deletion after observing associated state. */
+  validateWrite?: (before: string | null, next: string | null) => string | null;
   removeFile: (path: string) => void;
   mkdirp: (path: string) => void;
   now: () => number;

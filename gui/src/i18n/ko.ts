@@ -1965,6 +1965,8 @@ export const ko: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "~/.workbuddy-ai/models.json에서 OpenCodex 모델을 관리합니다. 루프백 연결이 필요합니다. 다른 설정은 유지되며 실행 취소로 스냅샷을 복원합니다.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "GitHub Copilot 데스크톱 앱",
+  "integrations.semantics.githubCopilotApp": "데스크톱 앱의 로컬 SQLite 데이터베이스에 opencodex 공급자를 추가합니다. 로컬 루프백 프록시가 필요합니다. 모델 제거가 활성 세션에 영향을 주면 먼저 해당 세션을 보관하세요.",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "~/.qoder/settings.json의 OpenCodex 공급자와 사용자 지정 모델을 관리합니다. 루프백 접근이 필요합니다. 다른 설정은 유지되며 실행 취소 시 스냅샷을 복원합니다.",

@@ -130,8 +130,8 @@ client registry + export context
 A generated contribution that raises `UnrepresentableSelectorError` produces an `unsafe` / `unresolvable-path` status for that client. The shared reader and mutation observer catch only that typed refusal: preview returns an unsafe plan with `canApply: false`, and mutations return the existing unsafe refusal (HTTP 409). Other clients in the status collection remain visible, and unexpected construction errors still propagate.
 
 Status and mutation must use the same classifier. A special case added only to a status endpoint
-would be misleading because refresh or disable could still reject the same file; a special case
-added only to a writer would let a mutation bypass the state users saw.
+would let refresh or disable disagree; a special case added only to a writer would bypass the state users saw.
+[GitHub Copilot Desktop App](github-copilot-app.md) uses the same lifecycle with a logical row snapshot instead of file bytes; unrelated app state is never restored.
 
 ## Read-only mutation plans
 

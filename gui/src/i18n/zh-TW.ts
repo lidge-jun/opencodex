@@ -3614,6 +3614,8 @@ export const zhTW: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "在 ~/.workbuddy-ai/models.json 中管理 OpenCodex 模型。需要本機回環連線。保留其他設定；復原可還原快照。",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "GitHub Copilot 桌面應用程式",
+  "integrations.semantics.githubCopilotApp": "將 opencodex 供應商加入桌面應用程式的本機 SQLite 資料庫。需要本機回環代理。如果移除模型會影響使用中的工作階段，請先封存這些工作階段。",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "管理 ~/.qoder/settings.json 中的 OpenCodex 供應商和自訂模型。需要回環存取。保留其他設定；復原會還原快照。",

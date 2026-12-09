@@ -86,15 +86,17 @@ export default function ClientConfigDialog({
           </p>
         )}
 
-        <div className="awi-clientconfig-line">
+        {client !== "github-copilot-app" && <div className="awi-clientconfig-line">
           <span className="muted text-label">{t("api.clientConfig.destination")}</span>
           <CopyableExample text={envelope.destination} />
-        </div>
+        </div>}
         <div className="awi-clientconfig-line">
           {client !== "cline" && envelope.apiKeyEnv !== "" && <span className="muted text-label">{t("api.clientConfig.envHint")}</span>}
           <CopyableExample text={envelope.exportHint} />
         </div>
-        <p className="muted small awi-clientconfig-merge">{t(client === "cline" ? "api.clientConfig.clineBundle" : "api.clientConfig.mergeWarning")}</p>
+        {client !== "github-copilot-app" && (
+          <p className="muted small awi-clientconfig-merge">{t(client === "cline" ? "api.clientConfig.clineBundle" : "api.clientConfig.mergeWarning")}</p>
+        )}
         {/* The old <details> is gone — this is the one place the answer lives now,
             so it is a labelled paragraph rather than a fold. */}
         {(client === "cline" || envelope.apiKeyEnv !== "") && <>

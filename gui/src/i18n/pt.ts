@@ -2594,6 +2594,8 @@ export const pt: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "Gerencia modelos OpenCodex em ~/.workbuddy-ai/models.json. Requer acesso local. Outras configurações são preservadas; Desfazer restaura o snapshot.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "Aplicativo de desktop do GitHub Copilot",
+  "integrations.semantics.githubCopilotApp": "Adiciona um provedor opencodex ao banco SQLite local do aplicativo de desktop. Requer um proxy em loopback. Se a remoção de modelos afetar sessões ativas, arquive-as primeiro.",
   "integrations.tab.droid": "Factory Droid",
   "integrations.aside.profilesTitle": "Perfis do Aside",
   "integrations.aside.profilesHint": "Escolha quais perfis recebem os modelos selecionados. O perfil ativo do Aside permanece inalterado.",

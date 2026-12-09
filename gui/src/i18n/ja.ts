@@ -2474,6 +2474,8 @@ export const ja: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "~/.workbuddy-ai/models.json の OpenCodex モデルを管理します。ループバック接続が必要です。他の設定を保持し、元に戻すとスナップショットを復元します。",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "GitHub Copilot デスクトップアプリ",
+  "integrations.semantics.githubCopilotApp": "デスクトップアプリのローカル SQLite データベースに opencodex プロバイダーを追加します。ループバックプロキシが必要です。モデルの削除がアクティブなセッションに影響する場合は、先にそのセッションをアーカイブしてください。",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "~/.qoder/settings.json の OpenCodex プロバイダーとカスタムモデルを管理します。ループバック接続が必要です。他の設定は保持され、元に戻すとスナップショットが復元されます。",

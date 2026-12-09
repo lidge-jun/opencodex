@@ -2566,6 +2566,8 @@ export const ru: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "Управляет моделями OpenCodex в ~/.workbuddy-ai/models.json. Требуется loopback. Остальные настройки сохраняются; отмена восстанавливает снимок.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "Приложение GitHub Copilot для компьютера",
+  "integrations.semantics.githubCopilotApp": "Добавляет провайдера opencodex в локальную базу SQLite приложения. Требуется прокси на loopback-адресе. Если удаление моделей затрагивает активные сеансы, сначала архивируйте их.",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "Управляет провайдерами OpenCodex и пользовательскими моделями в ~/.qoder/settings.json. Требуется доступ через loopback. Остальные настройки сохраняются; отмена восстанавливает снимок.",

@@ -1537,6 +1537,16 @@
       ]
     },
     {
+      "path": "clients/github-copilot-app.md",
+      "tier": 5,
+      "title": "GitHub Copilot Desktop App Client Integration",
+      "scope": "SQLite provider and model row ownership, catalog refresh, active sessions, and rollback.",
+      "documents": [
+        "src/clients/",
+        "src/integrations/"
+      ]
+    },
+    {
       "path": "desktop-shell.md",
       "tier": 6,
       "title": "Desktop shell",

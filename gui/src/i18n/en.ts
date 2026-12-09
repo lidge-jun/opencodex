@@ -2608,6 +2608,8 @@ export const en = {
   "integrations.semantics.workbuddyAi": "Manages OpenCodex models in ~/.workbuddy-ai/models.json. Requires loopback access. Other settings are preserved; Undo restores the snapshot.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "GitHub Copilot Desktop App",
+  "integrations.semantics.githubCopilotApp": "Adds an opencodex provider to the desktop app’s local SQLite database. Requires a local loopback proxy. If removing models would affect active sessions, archive those sessions first.",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "Manages OpenCodex providers and custom models in ~/.qoder/settings.json. Requires loopback access. Other settings are preserved; Undo restores the snapshot.",

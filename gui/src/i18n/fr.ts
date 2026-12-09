@@ -2580,6 +2580,8 @@ export const fr: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "Gère les modèles OpenCodex dans ~/.workbuddy-ai/models.json. Accès local requis. Les autres réglages sont conservés ; Annuler restaure la sauvegarde.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "Application de bureau GitHub Copilot",
+  "integrations.semantics.githubCopilotApp": "Ajoute un fournisseur opencodex à la base SQLite locale de l’application de bureau. Un proxy en boucle locale est nécessaire. Si le retrait de modèles affecte des sessions actives, archivez d’abord ces sessions.",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "Gère les fournisseurs OpenCodex et les modèles personnalisés dans ~/.qoder/settings.json. Nécessite qu’opencodex soit joignable sur une adresse de bouclage. Les autres paramètres sont conservés ; Annuler restaure la sauvegarde.",

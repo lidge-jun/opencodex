@@ -1921,6 +1921,8 @@ export const de: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "Verwaltet OpenCodex-Modelle in ~/.workbuddy-ai/models.json. Erfordert Loopback-Zugriff. Andere Einstellungen bleiben erhalten; Rückgängig stellt den Snapshot wieder her.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "GitHub Copilot-Desktop-App",
+  "integrations.semantics.githubCopilotApp": "Fügt der lokalen SQLite-Datenbank der Desktop-App einen opencodex-Anbieter hinzu. Ein lokaler Loopback-Proxy ist erforderlich. Wenn das Entfernen von Modellen aktive Sitzungen betrifft, archiviere sie zuerst.",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "Verwaltet OpenCodex-Anbieter und eigene Modelle in ~/.qoder/settings.json. Erfordert Loopback-Zugriff. Andere Einstellungen bleiben erhalten; Rückgängig stellt den Snapshot wieder her.",

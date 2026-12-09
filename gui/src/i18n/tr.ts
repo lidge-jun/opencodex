@@ -2593,6 +2593,8 @@ export const tr: Record<TKey, string> = {
   "integrations.semantics.workbuddyAi": "~/.workbuddy-ai/models.json içindeki OpenCodex modellerini yönetir. Yerel bağlantı gerekir. Diğer ayarlar korunur; Geri Al anlık görüntüyü geri yükler.",
   "integrations.tab.qoder": "Qoder",
   "integrations.tab.t3code": "T3 Code",
+  "integrations.tab.githubCopilotApp": "GitHub Copilot Masaüstü Uygulaması",
+  "integrations.semantics.githubCopilotApp": "Masaüstü uygulamasının yerel SQLite veritabanına bir opencodex sağlayıcısı ekler. Yerel bir geri döngü proxy’si gerekir. Model kaldırma işlemi etkin oturumları etkiliyorsa önce bu oturumları arşivleyin.",
   "api.clientConfig.clientQoder": "Qoder",
   "api.clientConfig.clientT3code": "T3 Code",
   "integrations.semantics.qoder": "~/.qoder/settings.json içindeki OpenCodex sağlayıcılarını ve özel modelleri yönetir. Loopback erişimi gerektirir. Diğer ayarlar korunur; Geri al, anlık görüntüyü geri yükler.",
