@@ -2,7 +2,7 @@ import { normalizeResponsesIncompleteReason } from "../../responses/incomplete-r
 import { MAX_CLIENT_SSE_FRAME_BYTES } from "../sse-frame-buffer";
 import {
   isTransientUpstreamStatus,
-  markResponseNonReplayable,
+  markAmbiguousSendNonReplayable,
   UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE,
   UPSTREAM_NO_RESPONSE_CODE,
 } from "../../lib/upstream-retry";
@@ -456,7 +456,7 @@ export function codexWsPreResponseFailure(status: 502 | 504, message: string, pr
   headers.set("cache-control", "no-store");
   const code = status === 504 ? UPSTREAM_NO_RESPONSE_CODE : UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE;
   const response = new Response(JSON.stringify({ error: { type: "upstream_error", code, message } }), { status, headers });
-  markResponseNonReplayable(response);
+  markAmbiguousSendNonReplayable(response);
   return response;
 }
 

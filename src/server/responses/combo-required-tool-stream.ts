@@ -6,7 +6,6 @@ import { isAuthorizedProviderExecutedCall, type ProviderExecutedCallType } from 
 import { requiredToolContractOf } from "./combo-required-tool-contract";
 import { requiredToolFulfillments } from "./combo-required-tool-fulfillments";
 import type { AdapterRequest } from "../../adapters/base";
-import { currentTurnReplayState, turnReplayRefusal, type TurnReplayState } from "../../lib/turn-replay-gate";
 
 type RecordValue = Record<string, unknown>;
 function record(value: unknown): RecordValue | undefined {
@@ -35,7 +34,7 @@ export function requiredToolReasoningPrelude(payload: unknown): boolean {
 }
 
 /** In-place projection is shared by the existing inspection and client rewrite owners. */
-function terminalGuard(fulfills: (item: RecordValue, clientCall: boolean) => boolean, ownership: ReadonlySet<ProviderExecutedCallType>, evidence: { replayUnsafe: boolean }, normalizeItem: (item: unknown) => unknown, turn: TurnReplayState | undefined) {
+function terminalGuard(fulfills: (item: RecordValue, clientCall: boolean) => boolean, ownership: ReadonlySet<ProviderExecutedCallType>, evidence: { replayUnsafe: boolean }, normalizeItem: (item: unknown) => unknown) {
   let fulfilled = false;
   const observe = (value: unknown, complete: boolean) => {
     const item = record(normalizeItem(value));
@@ -69,9 +68,6 @@ function terminalGuard(fulfills: (item: RecordValue, clientCall: boolean) => boo
       // An upstream verdict owns the terminal even when the requested call is missing.
       if (responsesCompletionError(event) != null
         || hasRefusalContent(event.output) || hasRefusalContent(response.output)) return false;
-      // The rewrite exists only to let a Combo send the turn to another target. A sealed turn may
-      // not be sent again, so the answer stays the upstream's own completion.
-      if (turnReplayRefusal(turn) !== undefined) return false;
       event.type = "response.failed";
       response.status = "failed";
       response.error = {
@@ -92,16 +88,15 @@ export function createComboRequiredToolStreamGuard(
 ) {
   const contract = requiredToolContractOf(rawBody);
   if (!contract) return undefined;
-  const turn = currentTurnReplayState();
   const fulfills = requiredToolFulfillments(rawBody, contract, normalizeItem, request);
-  const clientGuard = terminalGuard(fulfills, ownership, evidence, normalizeItem, turn);
+  const clientGuard = terminalGuard(fulfills, ownership, evidence, normalizeItem);
   return {
     rememberCompleted(response: RecordValue, remember: (response: RecordValue) => void) {
       const event = { type: "response.completed", response };
       if (responsesCompletionError(event) == null && !clientGuard.project(event)) remember(response);
     },
     inspectorFactory(handlers: SseInspectorHandlers) {
-      const guard = terminalGuard(fulfills, ownership, evidence, normalizeItem, turn);
+      const guard = terminalGuard(fulfills, ownership, evidence, normalizeItem);
       return createSseInspector({
         ...handlers,
         onOpaquePayload(payload) { if (payload !== "[DONE]") guard.opaque(); handlers.onOpaquePayload?.(payload); },

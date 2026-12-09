@@ -53,6 +53,15 @@ export function markLocalRefusalNonReplayable(response: Response): void {
 }
 
 /**
+ * A send whose outcome is unknown: no automatic resend may treat it as retryable, but an
+ * operator-granted replacement may still be its one replacement, so the turn is sealed only
+ * when that grant refuses (request-resend-gate.ts) or when the failure is consumed as final.
+ */
+export function markAmbiguousSendNonReplayable(response: Response): void {
+  nonReplayableResponses.add(response);
+}
+
+/**
  * A server-instructed wait longer than the retry budget: same-target 429 replay loops stop and
  * return the original response, while key rotation and ordinary error delivery are unaffected.
  */
