@@ -26,11 +26,35 @@ The bundled CLI answers ownership and takeover compatibility through `ocx resolv
 (`desktop/src-tauri/src/resolve.rs`, inside the launch sequence that
 `desktop/src-tauri/src/startup.rs` drives).
 It also answers how the live runtime's version compares to the bundled CLI's
-(`versionSkew.relation`; future relation strings read as unknown without discarding the live answer), and the shell acts on the direction instead of reparsing the
-warning: `proxy-newer` makes a supported takeover a downgrade, so the run attaches as a
-guest with the versions, downgrade risk and verbatim CLI warning rather than asking consent to it. Every other guest path — held
-consent, an unreadable owner, a blocked takeover, a declined prompt, a recovery — appends
-the CLI's warning to its phase detail, and the consent panel shows it beside the subject.
+(`versionSkew.relation`; future relation strings read as unknown without discarding the live answer), and the shell acts on the direction instead of reparsing the warning.
+When this CLI is a Desktop bundle and the proxy this home's runtime record attests runs an ordered
+other version, `src/cli/desktop-runtime-skew.ts` rewrites the warning to name the command that fixes
+this machine and repeats it in the additive `versionSkew.remedy` (#8938). Windows commands use PowerShell's call operator
+(`& "<path>\ocx.exe" <verb>`), the form the default terminal accepts, and the warning never claims a refusal:
+the shell's refusal detail says it did not attach, because the same warning also sits beside a still-offered takeover. Unknown ownership names
+nothing. A newer runtime asks for the tray's Check for Updates… (plus the elevated `update --desktop`
+on Windows). For an older runtime, first match wins: supervision that is missing, unknown or
+unsupported, or another installation's Desktop, names nothing; a runtime whose live parent is another
+process of this installation's app names that app's tray **Quit** (a bare `ocx stop` would lose to its
+restart backoff); an unreadable install state names nothing; no
+registered service means `ocx stop`; a registered service whose recorded owner is not the CLI names
+nothing, because the service verbs refuse a foreign owner and the package updater refuses a
+Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` needs
+`ocx service restart`; a service on the separately installed package is updated to this app's exact
+version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` unless its
+result shows both `"applied":true` and `"healthy":true`; on macOS and Linux both commands are prefixed
+with `OCX_NO_DESKTOP_HANDOFF=1`, because the package launcher would otherwise hand the restart, and the
+`service repair` a successful update runs, to the Desktop's `ocx`), and the warning says a
+takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
+`incomparable` relations, get no remedy. `ocx status` probes the same supervision evidence.
+`Resolved::version_refusal`
+turns every guest outcome (held consent, an unreadable owner, a blocked takeover, a newer runtime a
+takeover would downgrade, a recovery, a declined prompt) into a refused attach when a remedy is present:
+the run fails at Attaching with both versions and the verbatim warning and notes the holder, so a launch
+waits for Retry and a recovery parks until a different process answers. A supported takeover over an
+older runtime is still offered, because approving it replaces the runtime, and the consent panel shows
+the warning beside the subject. A Child's client runtime is attached to as before. Without a remedy every
+guest path appends the CLI's warning to its phase detail.
 Unknown ownership never means "nobody owns it". A supported offer shows the endpoint, home
 and owner. After consent, the shell resolves again and refuses a changed answer without
 invoking stop. It passes the approved token, endpoint and PID to the CLI's opt-in guarded
@@ -295,10 +319,9 @@ replacement. Another image, an unattested or newer runtime, an unknown version, 
 refused restart, an unconfirmed drain or service restart, or a timeout is reported with the restart command and exit 2; nothing else is
 stopped. The Desktop shell process keeps its pre-update image until it is relaunched.
 
-`ocx status` on such an installation, for a proxy this home's runtime record attests
-(`source: "runtime"`), replaces the CLI-newer version warning with the installed
-and serving versions and `"<dir>\ocx.exe" update --desktop` (`withDesktopSkewAdvice` in
-`install.ts`, applied in `src/cli/status.ts`).
+`ocx status` on a Desktop bundle uses the same remedy (`liveDesktopSkew` in
+`src/cli/desktop-runtime-skew.ts`, applied in `src/cli/status.ts`), so the terminal and the app name the
+same command for the same runtime.
 
 ## Headless macOS and Linux Desktop update
 

@@ -78,12 +78,32 @@ describe("desktop CLI contracts", () => {
     // The CLI computes the comparison once (it already owns version-skew semantics for
     // `ocx status` and doctor); the shell consumes the relation rather than reparsing
     // versions, and a newer runtime must never be offered a takeover that downgrades it.
-    expect(resolveTs).toContain("versionSkew: computeVersionSkew(cliVersion, live.version)");
+    expect(resolveTs).toContain("computeVersionSkew(cliVersion, live.version)");
     expect(resolveRs).toContain("pub version_skew: Option<VersionSkew>");
     const startup = code(STARTUP);
     const newer = startup.indexOf("VersionRelation::ProxyNewer");
     expect(newer).toBeGreaterThan(-1);
     expect(startup.slice(newer)).toContain("AttachPlan::Guest(");
+  });
+
+  test("a Desktop bundle's skew carries the remedy the shell refuses on (#8938)", () => {
+    // The CLI names the fix and the shell acts on its presence: without a remedy nothing is refused,
+    // so a refusal always tells the person what to run.
+    expect(resolveTs).toContain("withDesktopSkewRemedy(computeVersionSkew(cliVersion, live.version)");
+    // ocx status names the same command because it reads the same supervision evidence.
+    const statusTs = readFileSync(repoPath("src", "cli", "status.ts"), "utf8");
+    expect(statusTs).toContain("liveDesktopSkew(computeVersionSkew(packageVersion(), live?.version), live?.source, {");
+    expect(statusTs).toContain("inspectDesktopSupervision({ targetPid: live.pid! })");
+    expect(resolveRs).toContain("pub remedy: Option<String>");
+    expect(resolveRs).toContain("skew.remedy.as_ref()?;");
+    const startup = code(STARTUP);
+    const plan = startup.indexOf("fn attach_plan(");
+    expect(plan).toBeGreaterThan(-1);
+    expect(startup.slice(plan, startup.indexOf("fn guest_or_ask(", plan))).toContain("answer.version_refusal()");
+    // A refusal parks instead of spawning a second runtime beside the one that answered.
+    const refuse = startup.indexOf("AttachPlan::Refuse(detail) => {");
+    expect(refuse).toBeGreaterThan(-1);
+    expect(startup.slice(refuse, startup.indexOf("AttachPlan::Ask =>", refuse))).toContain("startup.note_held(answer.liveness.pid)");
   });
 
   test("a Child's client runtime is attached to without a takeover prompt, never started beside", () => {

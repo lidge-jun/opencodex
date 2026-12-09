@@ -723,3 +723,35 @@ test("resolve human output names the supervisor and absence never probes it", as
     else expect(lines.join(" ")).not.toContain("supervisor:");
   }
 });
+
+test("a Desktop bundle's resolve names the command for a skewed runtime and nothing else does (#8938)", async () => {
+  const bundle = { ocx: "C:\\OpenCodex\\ocx.exe", desktop: "C:\\OpenCodex\\opencodex-desktop.exe", platform: "win32" as const };
+  const npmState = {
+    kind: "state", revision: 2, needsRepair: false,
+    state: { version: 2, codexHome: "C:\\c", opencodexHome: "C:\\o", backend: "scheduler", bunPath: "C:\\npm\\bun.exe", cliPath: "C:\\npm\\src\\cli\\index.ts" },
+  } as const;
+  async function skewWith(io: Parameters<typeof runResolve>[1]) {
+    const lines: string[] = [];
+    const code = await runResolve({ json: true }, {
+      ...ioOwnership(), configDir: () => "/h", cliVersion: () => "2.100.5",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      findLive: async () => fakeLive({ version: "2.100.3" }), stdout: { log: value => lines.push(value) },
+      resolveState: () => npmState,
+      ...io,
+    });
+    expect(code).toBe(0);
+    return JSON.parse(lines[0]!).versionSkew as { relation: string; warning: string; remedy?: string };
+  }
+  const desktop = await skewWith({ desktopBundle: () => bundle });
+  expect(desktop.relation).toBe("cli-newer");
+  expect(desktop.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+  expect(desktop.warning).toContain(desktop.remedy!);
+  const terminal = await skewWith({ desktopBundle: () => null });
+  expect(terminal.relation).toBe("cli-newer");
+  expect(terminal.remedy).toBeUndefined();
+  // An unreadable install state is unknown: today's warning, no remedy, so the shell still attaches.
+  const unreadable = await skewWith({ desktopBundle: () => bundle, resolveState: () => { throw new Error("EACCES"); } });
+  expect(unreadable.remedy).toBeUndefined();
+  expect(unreadable.warning).toContain("does not match the running proxy");
+});
+

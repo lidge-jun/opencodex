@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { DESKTOP_UPDATE_FEED_URL, desktopInstallerUrl } from "../../src/desktop-update/trust";
 import { HEADLESS_EXIT, runHeadlessDesktopUpdate, type HeadlessDeps } from "../../src/desktop-update/headless";
-import { desktopUpdateCommand, windowsDesktopInstall, withDesktopSkewAdvice } from "../../src/desktop-update/install";
+import { desktopUpdateCommand, windowsDesktopInstall } from "../../src/desktop-update/install";
 import { parseHeadlessArgs, parseVersionOutput } from "../../src/desktop-update/cli";
-import { computeVersionSkew } from "../../src/cli/version-skew";
 import type { LiveProxy } from "../../src/server/proxy-liveness";
 
 const INSTALL = { dir: "C:\\Program Files\\OpenCodex", ocxExe: "C:\\Program Files\\OpenCodex\\ocx.exe", desktopExe: "C:\\Program Files\\OpenCodex\\opencodex-desktop.exe" };
@@ -223,21 +222,6 @@ describe("Desktop installation and stale-runtime advice", () => {
     expect(windowsDesktopInstall({ platform: "win32", standalone: false, execPath: INSTALL.ocxExe, exists })).toBeNull();
     expect(windowsDesktopInstall({ platform: "win32", standalone: true, execPath: "C:\\bun\\bun.exe", exists })).toBeNull();
     expect(windowsDesktopInstall({ platform: "win32", standalone: true, execPath: INSTALL.ocxExe, exists: () => false })).toBeNull();
-  });
-
-  test("ocx status names the installed and serving versions and the command that finishes the update", () => {
-    const skew = withDesktopSkewAdvice(computeVersionSkew("2.100.3", "2.99.0"), INSTALL, "runtime");
-    expect(skew.warning).toBe('OpenCodex Desktop 2.100.3 is installed, but the running proxy still serves 2.99.0. '
-      + 'Replace it with: "C:\\Program Files\\OpenCodex\\ocx.exe" update --desktop (or quit and reopen OpenCodex Desktop).');
-    expect(skew.relation).toBe("cli-newer");
-    const other = computeVersionSkew("2.100.3", "2.101.0");
-    expect(withDesktopSkewAdvice(other, INSTALL, "runtime")).toBe(other);
-    const plain = computeVersionSkew("2.100.3", "2.99.0");
-    expect(withDesktopSkewAdvice(plain, null, "runtime")).toBe(plain);
-    // A proxy found without this home's runtime record (another home's) gets no Desktop advice.
-    expect(withDesktopSkewAdvice(plain, INSTALL, "config")).toBe(plain);
-    expect(withDesktopSkewAdvice(plain, INSTALL, undefined)).toBe(plain);
-    expect(withDesktopSkewAdvice(plain, INSTALL, "runtime").warning).toContain("update --desktop");
   });
 
   test("argument and version parsing are exact", () => {

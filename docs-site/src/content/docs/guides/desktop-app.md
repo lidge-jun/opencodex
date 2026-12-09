@@ -368,8 +368,37 @@ app itself keeps running its previous version until you quit and reopen it. An A
 by the app's own updater only.
 
 If you installed an MSI by hand, the old proxy keeps serving until it restarts. `ocx status`
-then says that the installed version is newer than the running proxy and prints the
-`ocx update --desktop` command that replaces it.
+run with the installation's own `ocx` then says that the installed version is newer than the
+running proxy and prints the command that replaces it (see below).
+
+### When the app and the proxy run different versions
+
+The desktop app does not attach to a proxy that runs a different OpenCodex version than the one
+it bundles, because its dashboard would then drive a runtime it was not built for. Instead the
+startup page stops at **Attaching**, shows both versions and names the command that fixes this
+machine. Run it (the Windows commands are written for PowerShell), then choose **Retry**:
+
+- **The proxy is older and runs from the separately installed `opencodex` package** (for example a
+  background service installed with npm): `opencodex update --yes --json --version <app version>`.
+  Unless its JSON result shows both `"applied":true` and `"healthy":true`, run
+  `opencodex service restart`. On macOS and Linux both commands start with `OCX_NO_DESKTOP_HANDOFF=1`,
+  so they and the service refresh the update runs stay with the package rather than the app's `ocx`. Taking the
+  proxy over from the app is not a lasting fix, because the service starts it again at the next
+  sign-in.
+- **The proxy is older and is a background service already running the app's bundled `ocx`**:
+  `& "<install folder>\ocx.exe" service restart` (on macOS and Linux, the bundled `ocx` path).
+- **The proxy is older and no service manages it**: `& "<install folder>\ocx.exe" stop`; the app
+  then starts its own proxy.
+- **The proxy is older and another running OpenCodex Desktop from this installation started it**:
+  choose **Quit** in that app's tray menu, which also stops its proxy. Stopping the proxy alone does
+  not last, because that app starts it again.
+- **The proxy is newer than the app**: update the app with **Check for Updates…** in the tray menu
+  (on Windows also `ocx.exe update --desktop` from an elevated terminal).
+
+When the app cannot tell who runs or supervises the proxy, or no command it could name would work
+(for example another installation's app supervises it), it keeps attaching as before and shows the version
+warning in the startup details. A proxy shared with a Remote Link Home (a Child's client runtime) is
+always attached to.
 
 ## Widget
 

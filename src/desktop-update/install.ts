@@ -10,7 +10,6 @@ import { win32 } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { isStandaloneBinary } from "../lib/standalone";
-import type { VersionSkew } from "../cli/version-skew";
 import { debPackageOwning } from "../update/deb-ownership";
 import { macDesktopInstall, type BundleInfo, type MacDesktopInstall } from "./macos";
 import { DEB_DESKTOP, DEB_OCX, DEB_PACKAGE, type DebDesktopInstall } from "./linux";
@@ -118,18 +117,4 @@ export function detectDesktopInstall(probe: DetectProbe = {}): DetectedInstall {
   if ((probe.debOwner ?? debPackageOwning)(DEB_OCX) !== DEB_PACKAGE) return null;
   const installedVersion = (probe.debVersion ?? installedDebVersion)();
   return installedVersion ? { platform: "linux", kind: "deb", ocx: DEB_OCX, desktopExe: DEB_DESKTOP, installedVersion } : null;
-}
-
-/**
- * On a Desktop installation, a CLI newer than the serving proxy means the MSI installed an update
- * the running runtime has not picked up. Say so, with the command that completes it, only for a
- * proxy this home's runtime record attests: the command never replaces any other.
- */
-export function withDesktopSkewAdvice(skew: VersionSkew, install: WindowsDesktopInstall | null, liveSource: string | undefined): VersionSkew {
-  if (!install || liveSource !== "runtime" || skew.relation !== "cli-newer" || !skew.proxyVersion) return skew;
-  return {
-    ...skew,
-    warning: `OpenCodex Desktop ${skew.cliVersion} is installed, but the running proxy still serves ${skew.proxyVersion}. `
-      + `Replace it with: ${desktopUpdateCommand(install)} (or quit and reopen OpenCodex Desktop).`,
-  };
 }

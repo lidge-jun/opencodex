@@ -67,6 +67,7 @@ import { observeManagingClis } from "../service/managing-cli";
 import { SERVICE_OWNERSHIP_MINIMUM_CLI_VERSION } from "../service/install-state-contract.mjs";
 import { inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import { computeVersionSkew, type VersionSkew } from "./version-skew";
+import { desktopBundleCli, withDesktopSkewRemedy, type DesktopBundleCli } from "./desktop-runtime-skew";
 
 /** Wire version of the resolve document. Bump only on an incompatible shape change. */
 export const RESOLVE_SCHEMA = "ocx-resolve/1";
@@ -191,6 +192,8 @@ export interface ResolveIo {
     state: ServiceInstallState | null,
   ) => Readonly<Record<ManagingCliRole, ManagingCliObservation>>;
   inspectSupervision?: typeof inspectDesktopSupervision;
+  /** This CLI as a Desktop bundle, or null; production default is desktopBundleCli. */
+  desktopBundle?: () => DesktopBundleCli | null;
   stdout?: { log: (s: string) => void };
   stderr?: { error: (s: string) => void };
 }
@@ -219,6 +222,7 @@ export function buildResolveJson(
   ownership: ServiceOwnershipResolution,
   takeover: ResolveTakeover,
   supervision?: ReturnType<typeof inspectDesktopSupervision>,
+  desktop?: { bundle: DesktopBundleCli; service: ServiceStateResolution },
 ): ResolveJson {
   const configured = config.port ?? RESOLVE_DEFAULT_PORT;
   return {
@@ -238,7 +242,15 @@ export function buildResolveJson(
     takeover,
     // A proven absence has nothing to skew against; the field is omitted there rather
     // than emitted as an "unknown" row, matching the liveness identity fields.
-    ...(live ? { versionSkew: computeVersionSkew(cliVersion, live.version) } : {}),
+    // On a Desktop bundle the warning names the command that fixes this machine and `remedy`
+    // repeats it: the shell refuses to attach to a skewed runtime only when one is present (#8938).
+    ...(live ? {
+      versionSkew: desktop
+        ? withDesktopSkewRemedy(computeVersionSkew(cliVersion, live.version), {
+          bundle: desktop.bundle, service: desktop.service, ownership, supervision, liveSource: live.source,
+        })
+        : computeVersionSkew(cliVersion, live.version),
+    } : {}),
   };
 }
 
@@ -426,7 +438,24 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
       supervision = { kind: "unknown", reason: "probe-failed", desktopSeen: false };
     }
   }
-  const json = buildResolveJson(diagnostics.config, live, configHome, cliVersion(), ownership, takeover, supervision);
+  let desktop: { bundle: DesktopBundleCli; service: ServiceStateResolution } | undefined;
+  // Recognizing the installation can spawn the platform's package tools, so it runs only for an
+  // ordered difference, the only case a remedy is named for.
+  const ordered = live
+    ? ["cli-newer", "proxy-newer"].includes(computeVersionSkew(cliVersion(), live.version).relation)
+    : false;
+  const bundle = ordered ? (io.desktopBundle ?? desktopBundleCli)() : null;
+  if (bundle) {
+    let service: ServiceStateResolution;
+    try {
+      service = resolveState();
+    } catch (error) {
+      // Unknown install state keeps today's warning; it never names a command.
+      service = { kind: "unknown", reason: error instanceof Error ? error.message : String(error) };
+    }
+    desktop = { bundle, service };
+  }
+  const json = buildResolveJson(diagnostics.config, live, configHome, cliVersion(), ownership, takeover, supervision, desktop);
   if (args.json) stdout.log(JSON.stringify(json));
   else reportHuman(json, stdout);
   return 0;
