@@ -14,6 +14,7 @@
 
 import { createTranslatorBudget, type TranslatorBudget } from "../lib/translator-budget";
 import { jsonUtf8Bytes } from "../lib/json-byte-size";
+import type { OcxMessage } from "../types";
 
 export const OCX_REASONING_PREFIX = "ocxr1:";
 
@@ -135,6 +136,17 @@ export function isLikelyRealAnthropicThinkingSignature(signature: string | undef
   if (typeof signature !== "string" || signature.length < 16) return false;
   if (/^(fc|call|msg|rs|resp|reasoning|item|ws|tool|func|function)[-_]/i.test(signature)) return false;
   return /^[A-Za-z0-9+/_=-]+$/.test(signature);
+}
+
+/**
+ * Whether any assistant turn replays a signed or redacted Anthropic thinking block. Such a block is
+ * bound to the exact conversation that produced it, so callers must not rewrite earlier history.
+ */
+export function messagesCarryThinkingReplay(messages: readonly OcxMessage[]): boolean {
+  return messages.some(message => message.role === "assistant"
+    && message.content.some(part => part.type === "thinking"
+      && (isLikelyRealAnthropicThinkingSignature(part.signature)
+        || part.redacted?.some(data => typeof data === "string" && data.length > 0))));
 }
 
 /** Decode an ocxr1 envelope; returns null for native (OpenAI-encrypted) blobs or garbage. */

@@ -2,6 +2,7 @@ import type { FailureDetail } from "../lib/failure-detail";
 import { boundedModelIdentity, knownModelIdentity } from "../lib/model-identity";
 import { daybreakProgramFields, type DaybreakProgramFields } from "./daybreak-program";
 import { boundedServiceTier } from "../lib/response-service-tier";
+import { isOfficialFlexModel } from "../providers/openai-flex";
 import { createHash, type Hash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -721,6 +722,8 @@ function normalizeAttemptTierOutcome(raw: unknown): AttemptTierOutcome | null {
       ? { responseTierAuthoritative: outcome.responseTierAuthoritative }
       : {}),
     ...(responseServiceTier ? { responseServiceTier } : {}),
+    ...(outcome.wireKind === "service-tier" && wireValue === "flex" && typeof outcome.firstPartyOpenAiFlexModel === "string"
+      && isOfficialFlexModel(outcome.firstPartyOpenAiFlexModel) ? { firstPartyOpenAiFlexModel: outcome.firstPartyOpenAiFlexModel } : {}),
     ...(outcome.firstPartyAnthropicFast === true && outcome.wireKind === "anthropic-speed" && wireValue === "fast"
       ? { firstPartyAnthropicFast: true as const } : {}),
   };

@@ -260,6 +260,8 @@ export interface AttemptTierOutcome {
   responseServiceTier?: string;
   /** The Fast wire was serialized for the official Anthropic Messages endpoint. */
   firstPartyAnthropicFast?: true;
+  /** Exact wire model when the official key-auth Responses endpoint received Flex. */
+  firstPartyOpenAiFlexModel?: string;
   /** False retains the raw echo as evidence only, including during cost estimation. */
   responseTierAuthoritative?: boolean;
 }

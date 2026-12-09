@@ -93,6 +93,9 @@ denetlenemez ve hiçbir zaman kendiliğinden temizlenmez. Neden buysa, terminald
 Pano, Desktop ve Remote Link yalnızca `update-in-flight` bildirir; yönergeyi görmek için
 `ocx update` komutunu bir terminalde çalıştırın.
 
+Windows'ta OpenCodex 2.100.17 ve öncesi, `ocx` komutunu çalıştıran Node.js nedeniyle de reddedebilir. libuv 1.49 veya 1.50 içeren Node derlemeleri (`node -p process.versions.uv` ile kontrol edin) işaret dosyası için açık dosyadan farklı bir dosya kimliği bildirir; bu yüzden tamamlanmış bir güncellemenin işaret dosyası bile süren bir güncelleme gibi görünür ve yeniden adlandırma yönergesi yazdırılmaz. Sonraki sürümler bu dosyayı kabul eder. Etkilenen bir sürümde, yeniden denemeden önce Node.js'i libuv 1.51 veya sonrasını içeren bir derlemeye güncelleyin. Desktop ve Remote Link güncellemeleri bu Node.js güncellemesini gerektirir, çünkü aynı uyumsuzluk işaret dosyası denetiminden sonra onları da durdurur. Node.js'i henüz güncelleyemiyorsanız, dosyayı aşağıda anlatıldığı gibi yeniden adlandırmak terminalde `ocx update` komutunun veya pano güncellemesinin çalışmasını sağlar.
+
+
 Dosyayı yeniden adlandırmadan önce hiçbir güncellemenin çalışmadığından emin olun:
 
 1. Başka bir pencerede `ocx update` veya pano güncellemesi sürmüyor.

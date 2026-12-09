@@ -6860,7 +6860,7 @@ describe("OpenAI API trusted catalog augmentation", () => {
     const entries = buildCatalogEntries(nativeTemplate(), [], models);
     expect(entries.find(row => row.slug === "openai-apikey/gpt-6-astra")).toMatchObject({
       context_window: 1_050_000, auto_compact_token_limit: 922_000,
-      additional_speed_tiers: ["fast"],
+      additional_speed_tiers: ["fast", "flex"],
       // Routed catalogs advertise OCX's synthetic Ultra; the API wire ladder above stops at max.
       supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra"].map(effort => expect.objectContaining({ effort })),
     });

@@ -12,6 +12,7 @@ import type { AdvisorTrigger } from "./activity";
 import type { AdvisorRepairEvidence } from "./evidence";
 import type { AdvisorContextMode } from "./settings";
 import { clipAdvisorQuestion } from "../server/responses/advisor-question";
+import { messagesCarryThinkingReplay } from "../responses/reasoning-envelope";
 
 /** Per-message text cap. Tool outputs (shell/test logs) are the usual oversize offenders. */
 const MAX_MESSAGE_CHARS = 4_000;
@@ -295,7 +296,9 @@ function isRuntimeAdvisorWorkerNotice(message: OcxMessage): boolean {
 export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
   const messages = parsed.context.messages;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (isRuntimeAdvisorWorkerNotice(messages[i]!)) messages.splice(i, 1);
+    // A notice already sent ahead of replayed signed thinking is part of that signature's
+    // bound conversation; removing it would invalidate the replay.
+    if (isRuntimeAdvisorWorkerNotice(messages[i]!) && !messagesCarryThinkingReplay(messages.slice(i + 1))) messages.splice(i, 1);
   }
 }
 

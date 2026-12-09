@@ -639,7 +639,8 @@ describe("advisor responses wiring (end-to-end)", () => {
       { type: "function_call", call_id: "new-edit", name: "apply_patch", arguments: "{}" },
       { type: "function_call_output", call_id: "new-edit", output: "Success. Updated files" }, ...validation("new-retry")]);
     expect(chatRequests).toHaveLength(2);
-    expect(advisorActivityStore(config).snapshot()[0]!.status).toBe("blocked");
+    // The spent task is withdrawn before dispatch, so no blocked attempt is recorded either.
+    expect(advisorActivityStore(config).snapshot()).toHaveLength(activity.length);
   });
   for (const delivery of ["buffered", "bridge", "direct"] as const) {
     for (const retry of [false, true]) for (const catalog of ["empty", "omitted", "partial"] as const) {

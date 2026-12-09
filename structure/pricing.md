@@ -40,6 +40,13 @@ the existing Anthropic multiplier, including after a configuration rename or cha
 The destination fallback leaves user price overrides intact. Standard, assumed Fast, and
 third-party routes retain their previous rates.
 
+## OpenAI Flex
+
+For OpenAI Flex the usage record preserves the exact wire model only when the official
+key-auth Responses route serializes Flex. Single and per-attempt estimates use its
+published rate only on an authoritative Flex echo. Operator rates and credit charges
+take precedence; missing price bands and ambiguous cache writes remain unpriced.
+
 ## Ultrafast
 
 `ULTRAFAST_PRICING_RULES` in `src/usage/expected-prices.ts` records OpenAI's published Ultrafast

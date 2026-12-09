@@ -204,6 +204,13 @@ To turn this off, set `"linkRequestCompression": false` in the Home's `config.js
 
 ## Troubleshooting
 
+If **Add Child** or `ocx link add` fails after a full OpenCodex Child may have connected, use these steps on the two machines.
+
+1. Use the link ID from the failure response. On the Home, run `ocx link operations --json` and use only the receipt whose `reserved.linkId` exactly matches that ID. If the response is unavailable, compare the current link ID from `ocx connect status --json` on the intended Child with the Home receipts. Continue only if you can independently identify that link as the failed attempt. An alias or error code can match several attempts. If no matching receipt was saved, the original response’s ID can still be used for the Child check below.
+2. On the Child, run `ocx connect status --json`. If its current link ID matches the failed attempt, run `ocx disconnect --expect-link <link-id>`, then `ocx restart` if it disconnected. Leave a different link in place.
+3. If Home cleanup also failed, run `ocx link status --json` on the Home and remove the failed link if its ID matches. To check a remaining key by ID, use the Home's authenticated [management API](/reference/management-api/). Find the receipt's `reserved.apiKeyId` in `GET /api/keys`. If that exact ID remains, send `DELETE /api/keys` with the JSON body `{"id":"<reserved.apiKeyId>"}`, substituting the actual ID. Key names may repeat. If you have no verified key ID, leave the keys in place.
+4. After verifying cleanup on both machines, mark the saved attempt resolved on the Home with `ocx link operations resolve --operation-id <operation-id> --yes`. Skip this step when no record was saved.
+
 When a step fails, the dashboard shows the reason and, when SSH reported one, a short sanitized hint from its last non-empty error line under the message. Remote-shell errors can appear there even when the remote shell emits non-UTF-8 text; OpenCodex removes terminal controls, link keys and URL queries and limits the hint's length.
 
 - **Could not connect to the SSH host**: the host must accept your SSH key without a password prompt; `ssh -o BatchMode=yes <alias> true` must succeed from a terminal. A `ProxyCommand` helper such as `cloudflared` must be installed in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin`, `~/.local/bin` or another directory on the PATH OpenCodex runs with.
