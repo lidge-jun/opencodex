@@ -57,6 +57,13 @@ Child에서 `ocx stop`을 실행하면 프로세스나 서비스를 종료하기
 
 ## 링크 상태
 
+전체 OpenCodex가 설치된 Child를 추가하다 연결 오류가 발생하면 두 기기에서 다음을 확인하세요.
+
+1. 실패 응답에 표시된 연결 ID를 확인하세요. Home에서 `ocx link operations --json`을 실행하고 `reserved.linkId`가 그 ID와 정확히 일치하는 기록만 사용하세요. 오류 창을 이미 닫았다면 해당 Child에서 `ocx connect status --json`으로 현재 연결 ID를 확인해 Home 기록과 대조하세요. 그 연결이 실패한 시도의 것이라고 별도로 확인할 수 있을 때만 진행하세요. 기기 별칭이나 오류 코드는 여러 시도에서 같을 수 있습니다. 일치하는 기록이 저장되지 않았어도 원래 오류 응답의 ID로 다음 단계의 Child 확인을 진행할 수 있습니다.
+2. Child에서 `ocx connect status --json`을 실행하세요. 현재 연결 ID가 실패한 시도의 ID와 일치할 때만 `ocx disconnect --expect-link <link-id>`를 실행하고, 연결이 해제되면 `ocx restart`를 실행하세요. 다른 ID의 연결은 유지하세요.
+3. Home 정리도 실패했다면 Home에서 `ocx link status --json`을 확인하고, ID가 일치하는 연결이 남아 있을 때 제거하세요. 남은 키는 Home의 인증된 [관리 API](/ko/reference/management-api/)에서 ID로 확인할 수 있습니다. `GET /api/keys` 결과에 복구 기록의 `reserved.apiKeyId`와 일치하는 ID가 있으면 `DELETE /api/keys`에 JSON 본문 `{"id":"<reserved.apiKeyId>"}`를 보내세요. 꺾쇠 부분을 실제 ID로 바꿉니다. 이름은 중복될 수 있으므로 ID를 확인할 수 없는 키는 유지하세요.
+4. 두 기기에서 정리를 확인한 뒤 Home에서 `ocx link operations resolve --operation-id <operation-id> --yes`로 해당 기록을 정리하세요. 저장된 기록이 없으면 이 단계는 건너뛰세요.
+
 - **Connected**는 SSH 터널이 준비되어 Child가 Home 링크를 사용할 수 있다는 뜻입니다.
 - **Reconnecting**은 터널을 다시 연결하는 중이라는 뜻입니다. 재시도 중에는 요청이 일시적으로 `Retry-After`와 함께 `503`을 반환할 수 있습니다. 자기 대시보드에서 연결한 Child에서는 요청이 먼저 터널이 돌아오기를 최대 15초 기다립니다.
 - **Failed**는 조치가 필요하다는 뜻입니다. SSH 인증, 확인한 호스트 키, 포워딩 또는 타임아웃 사유를 확인하세요. SSH 터널을 띄운 쪽이 절전, 장애, 재시작 뒤에도 스스로 다시 시도합니다. Home이 추가한 Child라면 Home이, 자기 대시보드에서 연결한 Child라면 Child가 시도합니다. 타임아웃이나 포워딩 오류 뒤에는 1분 뒤에 다시 시도하고, 다시 실패할 때마다 간격을 두 배로 늘려 최대 5분마다 시도합니다. 인증 오류 뒤에는 5분마다 시도합니다. 호스트 키가 바뀐 경우에는 다시 시도하지 않습니다. 바로 다시 연결하려면 Home 대시보드에서 **Retry**를 누르거나 Home에서 `ocx link reconnect --link-id <id>`를 실행하세요. OpenCodex를 재시작하지 않고 그 링크의 터널만 다시 띄웁니다.
