@@ -24,6 +24,15 @@ send. The transport checks both again after pacing and plugin rewrites.
 `src/adapters/anthropic.ts` rejects a build carrying compacted history for a
 different continuation owner.
 
+On the translated Messages lane, `src/adapters/anthropic.ts` appends declared Anthropic server
+tools (web search, web fetch, Advisor) without the caller's `cache_control` and `defer_loading`.
+The lane sends every tool eagerly, and its own prompt-caching breakpoint lands on the last tool,
+which is often the appended Advisor; Anthropic rejects `cache_control` on a deferred tool with a
+400. Caching stays on: under first-party default retention that Advisor carries the adapter's 1h
+breakpoint (`tests/claude-integration/claude-translated-advisor-tool.test.ts`). Native passthrough
+keeps the caller's declarations, and `src/adapters/anthropic/cache-retention.ts` only adds the 1h
+TTL to its unpinned breakpoints.
+
 Fast serialization for the official Messages endpoint records destination evidence for the
 [renamed-route pricing rule](../pricing.md#anthropic-fast-on-renamed-routes).
 

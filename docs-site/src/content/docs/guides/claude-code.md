@@ -1162,7 +1162,9 @@ fallbacks and search sidecars. Those destinations cannot uniformly preserve the 
 search is never silently widened. Duplicate search declarations cannot bypass this rule.
 A forced hosted-search choice with no surviving declaration returns HTTP 400.
 First-party Anthropic destinations still receive the typed declarations, without the caller's
-`cache_control` and `defer_loading`, through the existing server-tool lane when translation proceeds; native passthrough preserves them directly.
+`cache_control` and `defer_loading`, through the existing server-tool lane when translation proceeds. Native passthrough forwards them
+directly, except that under the first-party default 1-hour retention a `cache_control` breakpoint
+without a `ttl` gains `ttl: "1h"` unless the caller pinned another breakpoint to a different TTL.
 Unrestricted translated search remains available under the existing sidecar and admission rules.
 
 Valid function definitions with `defer_loading: true` remain callable as ordinary functions on

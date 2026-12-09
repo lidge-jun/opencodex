@@ -517,6 +517,9 @@ describe("advisor declarations on the translated Messages lane", () => {
     expect(tools.map(tool => tool.name)).toEqual(["Read", "advisor"]);
     expect(tools[1]).toMatchObject(ADVISOR);
     expect(tools.some(tool => "defer_loading" in tool)).toBe(false);
+    // The invalid combination is fixed by dropping deferral, not caching: under first-party default
+    // retention the last tool, the Advisor, still carries the adapter's own 1h breakpoint.
+    expect(tools[1]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect(betas(wires[0]!)).toContain(BETA);
   });
 
