@@ -99,6 +99,11 @@ not a permanent session or daily monetary budget. Only digests, counts and expir
 stored. There is room for 512 live tasks; a full, unavailable or locked budget skips the expert
 call while the worker continues. Failed or disconnected dispatched calls retain their reservation
 because they may have incurred usage. Revoked consent before dispatch spends no allowance.
+Once a task's allowance is spent, later turns for that task stop advertising the synthetic
+`advisor` tool and skip automatic attempts, and a budget refusal withdraws the tool for the rest of
+the request. The worker therefore no longer spends extra turns calling an Advisor that can only
+refuse. A continuation that replays signed Anthropic thinking keeps the tool declared within that
+request, because its signature covers the earlier conversation; a repeated call is refused. The allowance itself is unrelated to provider subscription or credit usage.
 Clients without a stable identity keep manual, request-bounded access but receive no automatic
 adaptive consultation. Legacy `manual` and `preflight` retain their previous task-dedup behavior.
 

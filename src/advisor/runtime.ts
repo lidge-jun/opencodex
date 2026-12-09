@@ -140,7 +140,30 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     const { budget: task, caller } = identify(parsed);
     return advisorFailureScope(task ? root : anonymousOwner, root, task, caller, current);
   };
-  const coolingDown = (parsed: OcxParsedRequest) => failureScope(parsed).paused(now());
+  // A spent adaptive task budget hides the synthetic tool exactly like a retry window: every
+  // further call would be refused locally, and each refusal still costs a full worker leg.
+  let taskBudget: { limit: number; spent: boolean } | undefined;
+  const taskBudgetSpent = (parsed: OcxParsedRequest): boolean => {
+    const current = liveSettings();
+    if (current.policy !== "adaptive") {
+      taskBudget = undefined;
+      return false;
+    }
+    const key = identify(parsed).budget;
+    if (!key) return false;
+    const limit = current.maxConsultationsPerTask;
+    if (taskBudget?.limit !== limit) {
+      taskBudget = { limit, spent: budget.exhausted?.(key, limit, now()) === true };
+    }
+    return taskBudget.spent;
+  };
+  const coolingDown = (parsed: OcxParsedRequest) => {
+    const paused = failureScope(parsed).paused(now()) || taskBudgetSpent(parsed);
+    // Continuations share this message array. A withdrawn tool must not leave its runtime
+    // instructions behind; application-owned guidance and paired advice remain intact.
+    if (paused) removeAdvisorWorkerNotice(parsed);
+    return paused;
+  };
   const unavailable = (parsed: OcxParsedRequest, content = ADVISOR_BACKOFF_NOTICE): AdvisorConsultOutcome => {
     removeAdvisorWorkerNotice(parsed);
     return { ok: false, isError: true, blocked: "cooldown", content };
@@ -241,11 +264,19 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     }
     const budgetKey = identify(parsed).budget;
     const requestCapped = consultations >= MAX_ADVISOR_CONSULTATIONS_PER_REQUEST;
-    if (requestCapped
-      || (current.policy === "adaptive" && budgetKey && !budget.reserve(budgetKey, current.maxConsultationsPerTask, now()).ok)) {
+    const reservation = !requestCapped && current.policy === "adaptive" && budgetKey
+      ? budget.reserve(budgetKey, current.maxConsultationsPerTask, now())
+      : undefined;
+    // Taking the last allowance (or finding none) spends the task: later checks hide the tool.
+    if (reservation && (reservation.ok || reservation.reason === "exhausted")) {
+      taskBudget = { limit: current.maxConsultationsPerTask,
+        spent: !reservation.ok || reservation.used >= current.maxConsultationsPerTask };
+    }
+    if (requestCapped || (reservation && !reservation.ok)) {
       const id = activities.start({ trigger: reason, workerModel: deps.workerModelId, advisorModel: current.model, requestedEffort: current.effort }, now());
       const blocked = requestCapped ? "limit" : "budget";
       activities.finish(id, { status: "blocked", durationMs: 0, blockReason: blocked });
+      if (blocked === "budget") removeAdvisorWorkerNotice(parsed);
       return { ok: false, isError: true, blocked, content: formatAdvisorUnavailable(blocked, requestCapped
         ? "per-request consultation limit reached; no consultation sent"
         : "task budget exhausted or unavailable; no consultation sent") };
@@ -415,6 +446,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   };
 
   const plan: AdvisorPlan = {
+    coolingDown,
     shouldCountManualConsultation: question =>
       liveSettings().contextMode !== "question-only" || Boolean(question?.trim()),
     consult: (parsed, reason, question, abortSignal) => runConsultation(parsed, reason, question, undefined, abortSignal),

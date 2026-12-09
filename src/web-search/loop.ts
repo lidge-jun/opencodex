@@ -1,4 +1,5 @@
 import type { AnthropicImageRecovery } from "../server/responses/image-context-recovery";
+import { messagesCarryThinkingReplay } from "../responses/reasoning-envelope";
 import { bindAnthropicRejectionResponse } from "../adapters/anthropic-rejection-memo";
 import { anthropicDeclaredTools } from "../adapters/anthropic-tool-catalog";
 import { enableAnthropicReplayCapture, takeAnthropicReplay, bindAnthropicReplay, type AnthropicReplaySnapshot } from "../adapters/anthropic-replay";
@@ -1122,7 +1123,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     ));
     if (signal.aborted) throw new LoopError(499, "client closed request during advisor consultation");
     messages.push(consulted.message);
-    if (advisor.exhausted()) {
+    // Signed or redacted thinking binds the declared catalog; further calls are refused instead.
+    if (advisor.exhausted() && !messagesCarryThinkingReplay(messages)) {
       allTools = allTools.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME);
       activeToolChoice = withoutAdvisorChoice(activeToolChoice, allTools, advisor.coolingDown());
     }

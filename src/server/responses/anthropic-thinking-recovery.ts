@@ -2,7 +2,7 @@ import { proxyErrorPresentation, isProxyError, rememberProxyErrorMessage } from 
 import { anthropicRejectionPolicy, bindAnthropicRejectionPolicy, rejectedAnthropicPayloads } from "../../adapters/anthropic-rejection-memo";
 import { normalizeUpstreamErrorText, readDisplaySafeErrorText } from "./core-errors";
 import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
-import { isLikelyRealAnthropicThinkingSignature } from "../../adapters/anthropic";
+import { messagesCarryThinkingReplay } from "../../responses/reasoning-envelope";
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
 import { upstreamErrorMessageFromPayload } from "../../lib/errors";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
@@ -17,10 +17,7 @@ export function isAnthropicThinkingSignatureBindingRejectionMessage(message: str
 }
 
 function carriesThinkingState(parsed: OcxParsedRequest): boolean {
-  return parsed.context.messages.some(message => message.role === "assistant"
-    && message.content.some(part => part.type === "thinking"
-      && (isLikelyRealAnthropicThinkingSignature(part.signature)
-        || part.redacted?.some(data => typeof data === "string" && data.length > 0))));
+  return messagesCarryThinkingReplay(parsed.context.messages);
 }
 
 /** One request owns both the HTTP refusal and initial-event recovery, never a fresh retry guard. */
