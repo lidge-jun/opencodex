@@ -118,7 +118,7 @@ des sélecteurs de compte, un choix natif non qualifié peut se décliner en plu
 qualifiées par sélecteur ; les choix configurés et les lignes annoncées ne correspondent donc pas
 nécessairement un à un.
 
-Utilisez `modelPickerOrder` pour ordonner uniquement l’affichage des lignes routées `<provider>/<model>`
+Utilisez un `modelPickerOrder` manuel pour ordonner uniquement l’affichage des lignes routées `<provider>/<model>`
 au-delà de ce bloc mis en avant :
 
 ```json
@@ -157,7 +157,7 @@ vides sont ignorées.
 Auparavant, les identifiants natifs dans `modelPickerOrder` étaient ignorés. Une liste
 existante contenant un identifiant natif non qualifié ordonne désormais tout le sélecteur,
 y compris les lignes mises en avant. Supprimez ces identifiants pour conserver l’ancien
-comportement limité aux lignes routées. Les listes absentes, vides ou uniquement routées
+comportement limité aux lignes routées. Les listes absentes, vides ou uniquement routées et manuelles
 conservent leur comportement ; le calcul des candidats pour les consignes d’OpenCodex selon les priorités naturelles reste inchangé.
 
 `modelPickerOrder` préserve le calcul d’OpenCodex qui retient jusqu’à cinq candidats préférés
@@ -181,8 +181,8 @@ restent des champs de visibilité, pas des contrôles d’ordre. Il n’existe a
 
 ## Préréglages du sélecteur
 
-Dans **Models**, choisissez Par défaut, A–Z par modèle, Par fournisseur ou Instantané des usages, puis appliquez l’ordre. Les identifiants routés actuellement disponibles et `modelPickerOrderMode` (`alphabetical`, `provider`, `most-used`) sont enregistrés. Les usages conservés sont lus une seule fois lors de l’application ; un rechargement ou un changement de modèles ne recalcule rien. Un ordre personnalisé ou natif complet reste intact jusqu’à une application explicite. Par défaut efface les deux champs même sans modèle disponible.
+Dans **Models**, choisissez Par défaut, A–Z par modèle, Par fournisseur ou Instantané des usages, puis appliquez l’ordre. Les identifiants routés actuellement disponibles et `modelPickerOrderMode` (`alphabetical`, `provider`, `most-used`) sont enregistrés. Les préréglages se réappliquent automatiquement lorsque les modèles routés changent. L’instantané des usages est actualisé lorsque l’ensemble visible change, puis conservé. Un ordre personnalisé ou natif complet reste intact jusqu’à une application explicite. Par défaut efface les deux champs même sans modèle disponible.
 
 `GET/PUT /api/subagent-models` conserve les choix enregistrés désactivés ou absents dans `chosen` et `available` ; `pickerAvailable` contient les identifiants routés admissibles. Models envoie `pickerOrder` et `pickerOrderMode`, jamais `models`. Une sauvegarde du roster seul conserve l’ordre. Entrée invalide ou échec de sauvegarde préserve l’état précédent.
 
-Les plages prioritaires et natives restent en place. Les préréglages affectent le catalogue Codex et les groupes routés de la découverte Claude, sans modifier le préfixe natif Claude ni les profils Desktop explicites ou la propriété des alias. Les rangs de guidage OpenCodex et les réglages de repli sont conservés ; les cinq choix annoncés nativement par Codex et le défaut recommandé peuvent changer. Aucun client n’est redémarré ; une actualisation peut rester en attente et nécessiter de rouvrir le client.
+Les préréglages ordonnent tous les modèles routés visibles, y compris ceux mis en avant ; les priorités natives restent inchangées. Les préréglages affectent le catalogue Codex et les groupes routés de la découverte Claude, sans modifier le préfixe natif Claude ni les profils Desktop explicites ou la propriété des alias. Les rangs de guidage OpenCodex et les réglages de repli sont conservés ; les cinq choix annoncés nativement par Codex et le défaut recommandé peuvent changer. Aucun client n’est redémarré ; une actualisation peut rester en attente et nécessiter de rouvrir le client.

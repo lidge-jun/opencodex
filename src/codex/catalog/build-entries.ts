@@ -50,6 +50,7 @@ import { NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection, type ReserveCatalogProjection } from "./reserve";
 import { deriveEntry, finishUpstreamNativeEntry, isExactComboCatalogEntry } from "./derive-entry";
 import { PICKER_ORDER_PRIORITY_BASE, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
+import { resolveModelPickerPreset, type ModelPickerPreset } from "./picker-order-policy";
 import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSlugs } from "./configured-tiers";
 import { applyNativeUltraFastTier } from "./native-ultrafast";
 import { applyNativePriority, retainedNativeSourcePriorities, type NativePrioritySource } from "./native-priority";
@@ -104,6 +105,7 @@ export function buildCatalogEntries(
   nativeSource?: NativePrioritySource,
   routedCatalogDefaults?: Readonly<RoutedCatalogDefaults>,
   multiAgentModeByModel?: ReadonlyMap<string, MultiAgentModelMode>,
+  modelPickerOrderMode?: ModelPickerPreset,
 ): RawEntry[] {
   const entries = buildCatalogEntriesFromObservedState({
     template,
@@ -134,7 +136,9 @@ export function buildCatalogEntries(
       || trustedAccountBoundNativeCatalogSlug(entry) !== undefined) continue;
     applyConfiguredUltraFast(entry, undefined, configured.has(entry.slug), false);
   }
-  applyFullModelPickerOrder(entries, modelPickerOrder);
+  if (!applyRoutedModelPickerPreset(entries, modelPickerOrder, modelPickerOrderMode)) {
+    applyFullModelPickerOrder(entries, modelPickerOrder);
+  }
   return entries;
 }
 
@@ -380,8 +384,10 @@ export function orderForModelPicker(
   models: readonly CatalogModel[],
   order: readonly string[] = [],
   featured: readonly string[] = [],
+  mode?: ModelPickerPreset,
 ): CatalogModel[] {
-  const pickerOrder = normalizeModelPickerOrder(order);
+  const preset = resolveModelPickerPreset(mode, order, models.map(catalogModelSlug));
+  const pickerOrder = preset ?? normalizeModelPickerOrder(order);
   if (pickerOrder.length === 0) return [...models];
   const pickerRank = modelPickerRank(pickerOrder);
   const featuredRank = modelPickerRank(featured);
@@ -391,6 +397,7 @@ export function orderForModelPicker(
     const featuredIndex = featuredRank(slug) ?? featuredRank(`${model.provider}/${model.id}`);
     const natural = featuredIndex ?? 5;
     const index = pickerRank(slug) ?? pickerRank(`${model.provider}/${model.id}`);
+    if (preset !== null) return index === undefined ? natural : PICKER_ORDER_PRIORITY_BASE + index;
     if (complete) return index ?? pickerOrder.length + natural;
     // Preserve the legacy featured/alias bands, including unlisted rows before listed rows.
     if (featuredIndex !== undefined || model.nativeAlias === true) return natural;
@@ -502,6 +509,37 @@ export function applyFullModelPickerOrder(entries: RawEntry[], order: readonly s
   }
 }
 
+/** Apply a routed preset to the current visible catalog, preserving natural guidance ranks. */
+export function applyRoutedModelPickerPreset(
+  entries: RawEntry[],
+  savedOrder: readonly string[],
+  mode?: ModelPickerPreset,
+): boolean {
+  const routed = entries.filter(entry => entry.visibility === "list"
+    && typeof entry.slug === "string" && entry.slug.includes("/")
+    && !isNativeAliasCatalogEntry(entry)
+    && trustedAccountBoundNativeCatalogSlug(entry) === undefined
+    && isOcxAuthoredRoutedEntry(entry));
+  const order = resolveModelPickerPreset(mode, savedOrder, routed.map(entry => String(entry.slug)));
+  if (order === null) return false;
+  const ranked = new Set(routed);
+  const rankOf = modelPickerRank(order);
+  const naturalPriority = (entry: RawEntry): number => {
+    const value = entry[SPAWN_PRIORITY_FIELD] ?? entry.priority;
+    return typeof value === "number" && Number.isFinite(value) ? value : 9;
+  };
+  // Keep the routed block contiguous even when native or foreign rows have high priorities.
+  const start = entries.reduce((highest, entry) => entry.visibility === "list" && !ranked.has(entry)
+    ? Math.max(highest, naturalPriority(entry) + 1) : highest, PICKER_ORDER_PRIORITY_BASE);
+  for (const entry of routed) {
+    const rank = rankOf(String(entry.slug));
+    if (rank === undefined) continue;
+    entry[SPAWN_PRIORITY_FIELD] = naturalPriority(entry);
+    entry.priority = start + rank;
+  }
+  return true;
+}
+
 export interface ObservedCatalogMergeInput {
   /** Preserve operator-supplied Ultra Fast only from the exact persisted routed row. */
   readonly ultraFastTier?: boolean;
@@ -515,6 +553,7 @@ export interface ObservedCatalogMergeInput {
   readonly baseline: ReadonlyMap<string, number>;
   readonly featured: readonly string[];
   readonly modelPickerOrder?: readonly string[];
+  readonly modelPickerOrderMode?: ModelPickerPreset;
   readonly accountSelectors?: readonly string[];
   readonly wsEnabled: boolean;
   readonly template: RawEntry | null;
@@ -565,6 +604,7 @@ export function mergeCatalogEntriesFromObservedState({
   baseline,
   featured,
   modelPickerOrder = [],
+  modelPickerOrderMode,
   accountSelectors = [],
   wsEnabled,
   template,
@@ -1023,7 +1063,9 @@ export function mergeCatalogEntriesFromObservedState({
     { keepNativeChatGptOnV1, preserveDefaultMultiAgentVersion: isReserveCatalogProjection, nativeDefaults: nativeMultiAgentDefaults,
       modelModes: multiAgentModeByModel },
   );
-  applyFullModelPickerOrder(versionedEntries, modelPickerOrder);
+  if (!applyRoutedModelPickerPreset(versionedEntries, modelPickerOrder, modelPickerOrderMode)) {
+    applyFullModelPickerOrder(versionedEntries, modelPickerOrder);
+  }
   for (const entry of versionedEntries) {
     // Templates and account clones must not inherit the native row's overlay marker.
     delete entry.opencodex_native_display_name;

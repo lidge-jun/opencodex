@@ -774,8 +774,9 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   subagentModelsVersion?: number;
   /**
    * Display-only order for the Codex picker, independent of subagentModels.
-   * Routed-only lists order non-featured routed rows; featured and native rows keep
-   * their normal positions. Including a bare native id opts into ordering the complete
+   * Manual routed-only lists order non-featured routed rows; featured and native rows keep
+   * their normal positions. A saved preset applies to all current routed rows, including
+   * featured rows. Including a bare native id opts into ordering the complete
    * picker: listed ids appear first in array order, followed by unlisted rows in their
    * natural priority order. Exact catalog ids take precedence over equivalent raw/encoded
    * routed ids; empty entries are ignored. The separate natural priority used by
@@ -784,7 +785,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * Unset or empty leaves catalog priorities unchanged.
    */
   modelPickerOrder?: string[];
-  /** Saved preset provenance; snapshots are not recomputed during catalog discovery. */
+  /** Saved routed picker preset; applied again when the visible model set changes. */
   modelPickerOrderMode?: "alphabetical" | "provider" | "most-used";
   /**
    * Priority-ordered fallback models for spawned sub-agents. When the requested

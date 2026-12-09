@@ -100,7 +100,7 @@ Utilice `subagentModels` para elegir y ordenar los modelos líderes que Codex ta
 
 Si ninguna cuenta configurada admite un modelo nativo con apertura de cuenta, la solicitud falla como una opción de modelo no válida. Si las cuentas de soporte existen pero están temporalmente agotadas o no están disponibles, falla como un límite de tasa reintentable. Estos estados nunca se informan como una clave API no válida; elija otro modelo disponible o espere a que se vuelva a abrir la ventana de cuota de la cuenta capaz.
 
-Utilice `modelPickerOrder` para ordenar solo en pantalla las filas enrutadas `<provider>/<model>` más allá del bloque destacado:
+Utilice un `modelPickerOrder` manual para ordenar solo en pantalla las filas enrutadas `<provider>/<model>` más allá del bloque destacado:
 
 ```json
 {
@@ -128,7 +128,7 @@ Las filas listadas aparecen primero en orden de array, seguidas de las filas no 
 
 ### Nota de migración: ID nativos en pedidos existentes
 
-Anteriormente, los identificadores nativos en `modelPickerOrder` fueron ignorados. Una lista existente que contiene un id nativo desnudo ahora activa el pedido de un selector completo, incluidas las filas destacadas. Retire los id nativos desnudos para mantener el comportamiento anterior solo enrutado. Las listas sin configurar, vacías y solo enrutadas conservan su comportamiento; El cálculo de los candidatos a orientación de prioridad natural de OpenCodex no ha cambiado.
+Anteriormente, los identificadores nativos en `modelPickerOrder` fueron ignorados. Una lista existente que contiene un id nativo desnudo ahora activa el pedido de un selector completo, incluidas las filas destacadas. Retire los id nativos desnudos para mantener el comportamiento anterior solo enrutado. Las listas sin configurar, vacías y manuales solo enrutadas conservan su comportamiento; El cálculo de los candidatos a orientación de prioridad natural de OpenCodex no ha cambiado.
 
 `modelPickerOrder` conserva el cálculo de prioridad natural de OpenCodex de hasta cinco candidatos preferidos para la orientación de subagentes. Cada fila movida conserva su prioridad natural por separado de su `priority` nativo; el cambio de orden del selector por sí solo no debe cambiar ese cálculo de OpenCodex. No restringe la elegibilidad para una anulación de modelo de nombre exacto: la lista nativa anunciada no es una lista de permisos, y aún se aplican las restricciones de autenticación, modelo/esfuerzo y backend existentes.
 
@@ -140,11 +140,11 @@ Native Codex utiliza Native `priority` para seleccionar los primeros cinco model
 
 ## Configuración preestablecidos del selector de panel
 
-En **Modelos**, elija **Predeterminado**, **A–Z por modelo**, **Grupo por proveedor** o **Instantánea más utilizada** y luego **Aplicar orden**. Esto guarda los identificadores enrutados visibles en ese momento y `modelPickerOrderMode` (`alphabetical`, `provider` o `most-used`). La opción más utilizada lee todo el uso conservado una vez al aplicarse; las recargas restauran la instantánea sin volver a consultar el uso. Los modelos nuevos o eliminados no la recalculan automáticamente. Un orden guardado manualmente, incluido un orden completo/nativo, permanece intacto hasta que aplique explícitamente un reemplazo. El valor predeterminado borra ambos campos del selector, incluso cuando no hay modelos enrutados disponibles.
+En **Modelos**, elija **Predeterminado**, **A–Z por modelo**, **Grupo por proveedor** o **Instantánea más utilizada** y luego **Aplicar orden**. Esto guarda los identificadores enrutados visibles en ese momento y `modelPickerOrderMode` (`alphabetical`, `provider` o `most-used`). Los ajustes se reaplican automáticamente cuando cambian los modelos enrutados. La instantánea de uso se actualiza cuando cambia el conjunto visible y se conserva el resto del tiempo. Un orden guardado manualmente, incluido un orden completo/nativo, permanece intacto hasta que aplique explícitamente un reemplazo. El valor predeterminado borra ambos campos del selector, incluso cuando no hay modelos enrutados disponibles.
 
 Los controles usan `GET/PUT /api/subagent-models`: `chosen` y `available` retienen las opciones guardadas de la lista, incluidos los modelos desactivados o desaparecidos; `pickerAvailable` contiene solo identificadores de catálogo enrutados elegibles. La página Modelos envía `pickerOrder` y `pickerOrderMode`, nunca `models`. La lista solo guarda la configuración del selector de conservación. Las actualizaciones combinadas no válidas y la persistencia fallida dejan intacto el estado anterior del selector/roster.
 
-Los ajustes preestablecidos de solo ruta mantienen las bandas de prioridad existentes destacadas/nativas. Afectan al catálogo Codex y a los grupos dirigidos del descubrimiento Claude; El prefijo nativo de Claude y la propiedad explícita de perfil/alias de escritorio permanecen sin cambios. Se conservan los rangos de guía OpenCodex y los ajustes de reserva configurados, pero los cinco anuncios de Codex nativos y el valor predeterminado recomendado pueden cambiar con la prioridad de visualización. Guardar no reinicia clientes; puede que una actualización de catálogo permanezca pendiente, y los clientes que tengan un catálogo antiguo pueden necesitar volver a abrir.
+Los ajustes ordenan todos los modelos enrutados visibles, incluidos los destacados; las prioridades nativas no cambian. Afectan al catálogo Codex y a los grupos dirigidos del descubrimiento Claude; El prefijo nativo de Claude y la propiedad explícita de perfil/alias de escritorio permanecen sin cambios. Se conservan los rangos de guía OpenCodex y los ajustes de reserva configurados, pero los cinco anuncios de Codex nativos y el valor predeterminado recomendado pueden cambiar con la prioridad de visualización. Guardar no reinicia clientes; puede que una actualización de catálogo permanezca pendiente, y los clientes que tengan un catálogo antiguo pueden necesitar volver a abrir.
 
 
 <a id="custom-routed-order"></a>
