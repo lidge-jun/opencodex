@@ -22,6 +22,7 @@ import {
 import type { InboundBodyBudget } from "../server/inbound-body-budget";
 import { linkChildRelayWaitObserver } from "./link-websocket-limits";
 import {
+  REPLAY_REFUSAL_MESSAGE,
   replayRefusalClientHeaders,
   replayRefusedStatus,
   retainReplayRefusal,
@@ -194,8 +195,7 @@ function linkReplayRefusal(code: ReplayRefusalCode): Response {
   const response = new Response(JSON.stringify({ error: {
     type: "upstream_error",
     code,
-    message: "The link exchange did not complete reliably. "
-      + "The request may already have been processed; automatic replay was stopped.",
+    message: REPLAY_REFUSAL_MESSAGE,
   } }), {
     status: replayRefusedStatus(code),
     headers: { "content-type": "application/json", ...replayRefusalClientHeaders(code) },
@@ -630,6 +630,8 @@ export async function relayLinkDataRequest(
   };
 
   let upstream: Response | undefined;
+  // Only a method that can carry a turn may settle as an already-dispatched refusal.
+  const unsafeMethod = req.method.toUpperCase() !== "GET" && req.method.toUpperCase() !== "HEAD";
   while (!upstream) {
     if (!await readyForFetch()) return await tunnelUnavailable();
     const fetchStartedAt = performance.now();
@@ -669,7 +671,8 @@ export async function relayLinkDataRequest(
       // again once the tunnel is back inside the same hold window. Anything else may already
       // have carried the turn: answering home_unreachable would authorize a second send to
       // another target while the first may still be running, so it settles as the replay refusal.
-      if (dataRequestStarted && !connectionRefused(error)) return await tunnelUnavailable("transport_error", "link tunnel unavailable", undefined, true);
+      // GET and HEAD carry no turn, so a failure there keeps the honest home_unreachable verdict.
+      if (dataRequestStarted && unsafeMethod && !connectionRefused(error)) return await tunnelUnavailable("transport_error", "link tunnel unavailable", undefined, true);
       const resendable = body === null || (!body.locked && !bodyCancelled);
       if (!resendable || !tunnel || !tunnel.pending() || !await holdForTunnel(tunnel)) return await tunnelUnavailable("transport_error");
     }
@@ -680,8 +683,9 @@ export async function relayLinkDataRequest(
   releaseWhenSent();
   if (relayAbort.signal.aborted) {
     try { await upstream.body?.cancel(); } catch { /* best effort */ }
-    // The dispatch already resolved; the abort only closed the caller-facing exchange.
-    return await tunnelUnavailable(undefined, undefined, undefined, true);
+    // The dispatch already resolved; the abort only closed the caller-facing exchange. A safe
+    // method carried no turn, so it keeps the previous answer.
+    return await tunnelUnavailable(undefined, undefined, undefined, unsafeMethod);
   }
 
   const sse = isSse(upstream.headers);

@@ -1520,6 +1520,34 @@ export async function deliverPassthroughResponse(
       inspectResponseLogJson(logCtx, text);
       const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(text);
       if (refusalCode) return carryReplayRefusal(upstreamResponse, projectReplayRefusal(refusalCode, explicitVeto || hasExplicitClientReplayVeto(upstreamResponse)));
+      // An explicit veto without a refusal code takes the buffered SSE terminal projection: fixed
+      // error text, no upstream detail, no-retry headers and a non-replayable mark. It returns before
+      // the required-tool guard, whose replayable 502 would hand the turn to the next Combo target,
+      // and before any continuation state is written.
+      if (explicitVeto) {
+        let vetoHttp: NativeTerminalReplayHttpEdits | undefined;
+        let vetoed: unknown;
+        try {
+          const terminal = JSON.parse(text) as { status?: unknown };
+          const terminalType = terminal.status === "failed" ? "response.failed"
+            : terminal.status === "incomplete" ? "response.incomplete" : "response.completed";
+          const projected = rewriteNonRetryableFailurePayload(
+            JSON.stringify({ type: terminalType, response: terminal }), options.comboAttempt === true,
+            createSynthesizedCopyMask(nativeExchange.request.headers, createSentValueGuard(nativeExchange.request.headers)),
+            { status: upstreamResponse.status, onProjection: edits => { vetoHttp = edits; } },
+            nativeExchange.upstreamResponse, options.inboundWire === "anthropic",
+          );
+          if (vetoHttp) vetoed = (JSON.parse(projected) as { response?: unknown }).response;
+        } catch { /* non-JSON despite content-type: the ordinary path below answers it */ }
+        if (vetoHttp && vetoed !== undefined) {
+          const vetoHeaders = new Headers(headers);
+          vetoHeaders.set("content-type", "application/json");
+          vetoHttp.applyHeaders(vetoHeaders);
+          return markPreinspectedJsonResponse(markProjectedNativeTerminalResponse(
+            new Response(JSON.stringify(vetoed), { status: vetoHttp.status, headers: vetoHeaders }), vetoHttp.coded,
+          ));
+        }
+      }
       let plaintextV2RestoreFailed = false;
       let clientJson = (() => {
         const restoredNamespace = restoreRoutedNamespaceCallsInJson(

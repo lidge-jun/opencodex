@@ -1640,6 +1640,34 @@ test("completed native JSON refusal wins before Combo tool validation", async ()
   } finally { release(); }
 });
 
+test.each([
+  ["completed with a vetoed error", { status: "completed", error: { message: "fixture diagnostic", cause: { retryable: false } } }],
+  ["incomplete with a vetoed reason", { status: "incomplete", incomplete_details: { reason: "content_filter", retryable: false, detail: "fixture diagnostic" } }],
+] as const)("native JSON %s and no refusal code stays on the first Combo target", async (_name, terminal) => {
+  const hosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    hosts.push(new URL(input instanceof Request ? input.url : input).hostname);
+    return Response.json({ id: "resp_vetoed_json", object: "response", output: [], ...terminal }, { headers: { "retry-after": "60" } });
+  }) as typeof fetch;
+  const release = acquireOwnedSpendHome();
+  try {
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/pair", stream: false, ...RESPONSES_TURN,
+        tool_choice: "required", tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }] }),
+    }), comboReplayConfig(), { model: "", provider: "" });
+    const body = await response.text();
+    expect(hosts).toEqual([COMBO_FIRST_HOST]);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect(response.headers.get("retry-after")).toBeNull();
+    expect(body).not.toContain("fixture diagnostic");
+    expect(JSON.parse(body)).toMatchObject({ retryable: false, error: { message: "Upstream reported a non-replayable failed completion." } });
+    const followUp = { previous_response_id: "resp_vetoed_json", input: [] };
+    expandPreviousResponseInput(followUp, undefined, null);
+    expect(previousResponseReplayFailure(followUp)?.reason).toBe("missing");
+  } finally { release(); }
+});
+
 const sparseReplayCases = ["bare code", "bare veto", "flat incomplete", "nested incomplete"].flatMap(kind =>
   ["first/model", "combo/pair"].flatMap(model => [true, false].map(stream => ({ kind, model, stream }))));
 

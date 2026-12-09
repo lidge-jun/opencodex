@@ -756,6 +756,19 @@ describe("client link relay while the tunnel reconnects", () => {
     expect(waited).toBe(0);
   });
 
+  test("a GET that fails after the data request started keeps home_unreachable", async () => {
+    let calls = 0;
+    const response = await relayLinkDataRequest(new Request("http://127.0.0.1:10100/v1/models", { method: "GET" }), target, {
+      tunnel: { connected: () => ({ kind: "match" }), pending: () => false, waitForConnected: async () => true },
+      fetchImpl: (async () => { calls += 1; throw Object.assign(new Error("socket reset"), { code: "ECONNRESET" }); }) as typeof fetch,
+    });
+    // A safe method carries no turn, so the reset must not settle as an already-dispatched refusal.
+    expect(calls).toBe(1);
+    expect(response.status).toBe(503);
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBeNull();
+    expect(isNonReplayableResponse(response)).toBe(false);
+  });
+
   test("marks the answer non-replayable when the caller vanishes after upstream resolved", async () => {
     const caller = new AbortController();
     let calls = 0;
