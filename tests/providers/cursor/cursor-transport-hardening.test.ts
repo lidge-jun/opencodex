@@ -1,11 +1,14 @@
 import http2 from "node:http2";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import zlib from "node:zlib";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { create, toBinary } from "@bufbuild/protobuf";
 import {
   AgentServerMessageSchema,
   InteractionUpdateSchema,
   TextDeltaUpdateSchema,
+  TokenDeltaUpdateSchema,
   TurnEndedUpdateSchema,
 } from "../../../src/adapters/cursor/gen/agent_pb";
 import { ConnectFrameError, encodeConnectFrame } from "../../../src/adapters/cursor/framing";
@@ -16,7 +19,9 @@ import {
   connectFrameDecompressionLimit,
   decompressConnectFramePayload,
 } from "../../../src/adapters/cursor/connect-decompress";
+import * as compression from "../../../src/adapters/cursor/connect-decompress";
 import { CursorH2SessionPool } from "../../../src/adapters/cursor/h2-pool";
+import { CursorHttp1BidiConnection } from "../../../src/adapters/cursor/http1-bidi";
 import { createLiveCursorTransport } from "../../../src/adapters/cursor/live-transport";
 import type { CursorServerMessage } from "../../../src/adapters/cursor/types";
 import type { OcxProviderConfig } from "../../../src/types";
@@ -50,12 +55,81 @@ function scriptedHttp1Fetch(
 }
 
 describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY)", () => {
+  for (const terminal of ["remote trailer", "user abort", "connection error"] as const) {
+    test(`ordered HTTP/2 trailer with pending compressed DATA: ${terminal}`, async () => {
+      const opened = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      let paused = false;
+      const stream = Object.assign(new EventEmitter(), {
+        write: () => { opened.resolve(); return true; }, resume() { paused = false; }, pause() { paused = true; }, close() {},
+      });
+      const session = Object.assign(new EventEmitter(), { request: () => stream, close() {} });
+      const connect = spyOn(http2, "connect").mockReturnValue(session as unknown as http2.ClientHttp2Session);
+      const original = compression.decompressConnectFramePayload;
+      const decode = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+        entered.resolve();
+        await resume.promise;
+        return original(...args);
+      });
+      const transport = createLiveCursorTransport({
+        provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "test-token" },
+        translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000,
+      });
+      const controller = new AbortController();
+      const events: CursorServerMessage[] = [];
+      const run = (async () => {
+        try {
+          for await (const event of transport.run({ modelId: "claude-opus-5", conversationId: "cursor_trailers",
+            system: [], messages: [{ role: "user", content: "hi" }] }, controller.signal)) events.push(event);
+        } catch (error) { return error; }
+        throw new Error("expected a terminal error");
+      })();
+      try {
+        await Promise.race([opened.promise, run.then(error => { throw error; })]);
+        stream.emit("response", { "connect-content-encoding": "gzip" });
+        const updates = [
+          create(InteractionUpdateSchema, { message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "before trailer" }) } }),
+          create(InteractionUpdateSchema, { message: { case: "tokenDelta", value: create(TokenDeltaUpdateSchema, { tokens: 3 }) } }),
+        ];
+        for (const value of updates) {
+          const data = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: { case: "interactionUpdate", value } }));
+          stream.emit("data", encodeConnectFrame(zlib.gzipSync(data), { compressed: true }));
+        }
+        await entered.promise;
+        expect(paused).toBe(true);
+        stream.emit("trailers", { "grpc-status": "13", "grpc-message": "fixture trailer" });
+        if (terminal === "remote trailer") {
+          stream.emit("end");
+          resume.resolve();
+          const error = await run;
+          expect(String(error)).toContain("fixture trailer");
+          expect(error).toMatchObject({ partialUsage: { outputTokens: 3 } });
+          expect(events).toContainEqual({ type: "text", text: "before trailer" });
+        } else {
+          if (terminal === "user abort") controller.abort();
+          else session.emit("error", new Error("fixture connection failed"));
+          // The decoder is still held. These local/fatal events must settle the run immediately.
+          expect(String(await run)).toMatch(terminal === "user abort" ? /abort/i : /fixture connection failed/);
+          expect(events).toHaveLength(0);
+        }
+      } finally {
+        resume.resolve();
+        controller.abort();
+        await transport.close?.();
+        await run.catch(() => {});
+        decode.mockRestore();
+        connect.mockRestore();
+      }
+    });
+  }
+
   test("decodes gzip-compressed Connect data and END_STREAM frames", async () => {
-    const textMsg = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
+    const textMsg = (text: string) => toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
       message: {
         case: "interactionUpdate",
         value: create(InteractionUpdateSchema, {
-          message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "compressed ok" }) },
+          message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text }) },
         }),
       },
     }));
@@ -68,7 +142,9 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
       },
     }));
     const frames = [
-      encodeConnectFrame(new Uint8Array(zlib.gzipSync(textMsg)), { compressed: true }),
+      encodeConnectFrame(zlib.gzipSync(textMsg("first")), { compressed: true }),
+      encodeConnectFrame(textMsg("middle")),
+      encodeConnectFrame(zlib.gzipSync(textMsg("last")), { compressed: true }),
       encodeConnectFrame(new Uint8Array(zlib.gzipSync(endTurnMsg)), { compressed: true }),
       encodeConnectFrame(new Uint8Array(zlib.gzipSync(new TextEncoder().encode("{}"))), { compressed: true, endStream: true }),
     ];
@@ -100,7 +176,8 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
       await transport.close?.();
     }
 
-    expect(messages).toContainEqual({ type: "text", text: "compressed ok" });
+    expect(messages.filter(m => m.type === "text").map(m => m.text)).toEqual(["first", "middle", "last"]);
+    expect(messages.filter(m => m.type === "done")).toHaveLength(1);
     expect(messages.at(-1)).toMatchObject({ type: "done" });
   });
 
@@ -143,6 +220,73 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     expect(caught).toBeDefined();
     expect(caught!.message).toContain("resource_exhausted");
     expect(caught!.message).toContain("too many requests");
+  });
+
+  for (const terminal of ["clean", "error", "user abort"] as const) test(`accepted compressed END_STREAM precedes a later body-read error: ${terminal}`, async () => {
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const decode = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      entered.resolve();
+      await resume.promise;
+      return original(...args);
+    });
+    const text = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: {
+      case: "interactionUpdate", value: create(InteractionUpdateSchema, { message: {
+        case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "before terminal" }),
+      } }),
+    } }));
+    const envelope = terminal === "error" ? { error: { code: "resource_exhausted", message: "terminal quota" } } : {};
+    const frames = Buffer.concat([
+      encodeConnectFrame(text),
+      encodeConnectFrame(zlib.gzipSync(Buffer.from(JSON.stringify(envelope))), { compressed: true, endStream: true }),
+    ]);
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let delivered = false;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }), {
+          headers: { "content-type": "application/connect+proto", "connect-content-encoding": "gzip" },
+        });
+      }
+      if (!delivered) { delivered = true; body.enqueue(frames); }
+      return new Response(new Uint8Array());
+    }) as typeof fetch;
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: fetchImpl, translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000,
+    });
+    const abort = new AbortController();
+    const events: CursorServerMessage[] = [];
+    let settled = false;
+    const run = (async () => {
+      try {
+        for await (const event of transport.run({ modelId: "fixture", conversationId: "cursor_terminal_order",
+          system: [], messages: [{ role: "user", content: "hi" }] }, abort.signal)) events.push(event);
+      } catch (error) { return error; }
+      finally { settled = true; }
+    })();
+    try {
+      await Promise.race([entered.promise, run.then(error => { throw error ?? new Error("turn ended before terminal decode"); })]);
+      body.error(new Error("later body-read failure"));
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+      if (terminal === "user abort") abort.abort();
+      else resume.resolve();
+      const error = await run;
+      expect(events).toContainEqual({ type: "text", text: "before terminal" });
+      if (terminal === "clean") {
+        expect(error).toBeUndefined();
+        expect(events.filter(event => event.type === "done")).toHaveLength(1);
+      } else {
+        expect(String(error)).toMatch(terminal === "error" ? /resource_exhausted.*terminal quota/ : /abort/i);
+        expect(events.some(event => event.type === "done")).toBe(false);
+      }
+    } finally {
+      resume.resolve(); abort.abort();
+      await transport.close?.(); await run;
+      decode.mockRestore();
+    }
   });
 
   test("removes AbortSignal listener on normal turn completion (no closure leak)", async () => {
@@ -229,26 +373,194 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     }
   });
 
+  test("decompressConnectFramePayload bounds ordinary output and preserves encoding errors", async () => {
+    const small = zlib.gzipSync(Buffer.from("hello"));
+    await expect(decompressConnectFramePayload(small, "gzip", 4)).rejects.toMatchObject({ code: "payload_too_large" });
+    await expect(decompressConnectFramePayload(small, "unknown", 8)).rejects.toThrow(/Unsupported Connect frame/);
+  });
+
+  test("RunSSE delivers EOF after its last chunk even when the decoder paused reads", async () => {
+    const ended = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const connection = new CursorHttp1BidiConnection({
+      baseUrl: "https://cursor.example", token: "fixture", clientVersion: "test", sessionId: "test",
+      requestId: "test", translatorBudget: createTestTranslatorBudget(),
+      fetch: (async () => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        controller.enqueue(Uint8Array.of(1)); controller.close();
+      } }))) as typeof fetch,
+      callbacks: { onCommitted() {}, onData() { events.push("data"); connection.pause(); },
+        onEnd() { events.push("end"); ended.resolve(); }, onError: ended.reject },
+    });
+    connection.start();
+    try { await ended.promise; expect(events).toEqual(["data", "end"]); } finally { connection.close(); }
+  });
+
+  for (const collision of ["none", "decode", "delivery"] as const) test(`live compressed-frame output reservation (collision=${collision})`, async () => {
+    const limit = 4096;
+    const budget = createTestTranslatorBudget({ maxTurnBytes: limit });
+    const releaseObservation = budget.observeExternallyCapped("mcp_payload", 32);
+    const sample = Array.from({ length: 24 }, (_, i) => createHash("sha256").update(String(i)).digest("hex").slice(0, 28)).join("");
+    const lines = Array.from({ length: 10 }, (_, i) => `${i}: ${sample}`);
+    const payloads = lines.map(text => {
+      const message = create(AgentServerMessageSchema, { message: { case: "interactionUpdate", value: create(InteractionUpdateSchema, {
+        message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text }) },
+      }) } });
+      return toBinary(AgentServerMessageSchema, message);
+    });
+    const frames = payloads.map(payload => encodeConnectFrame(zlib.gzipSync(payload), { compressed: true }));
+    // Every overlap for the active frame fits. Reading all later chunks before decoding does not.
+    expect(frames.reduce((sum, frame) => sum + frame.byteLength, 0) + sample.length).toBeGreaterThan(limit);
+    const chunks = collision !== "none" ? [frames[0]!] : [
+      frames[0]!.subarray(0, 3),
+      Buffer.concat([frames[0]!.subarray(3), frames[1]!, frames[2]!.subarray(0, 3)]),
+      frames[2]!.subarray(3), ...frames.slice(3), encodeConnectFrame(Buffer.from("{}"), { endStream: true }),
+    ];
+    const ready = Promise.withResolvers<void>();
+    const feed = Promise.withResolvers<void>();
+    let reads = 0;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await feed.promise;
+            if (reads === chunks.length) controller.close();
+            else controller.enqueue(chunks[reads++]!);
+          },
+        }, { highWaterMark: 0 }), { headers: { "content-type": "application/connect+proto", "connect-content-encoding": "gzip" } });
+      }
+      ready.resolve();
+      return new Response(new Uint8Array());
+    }) as typeof fetch;
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const decode = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      entered.resolve();
+      await resume.promise;
+      return original(...args);
+    });
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: fetchImpl, translatorBudget: budget, firstFrameTimeoutMs: 2_000,
+    });
+    const events: CursorServerMessage[] = [];
+    const abort = new AbortController();
+    const run = (async () => {
+      try {
+        for await (const event of transport.run({ modelId: "fixture", conversationId: "cursor_budget_fixture",
+          system: [], messages: [{ role: "user", content: "hi" }] }, abort.signal)) events.push(event);
+      } catch (error) { return error; }
+    })();
+    let held: ReturnType<typeof budget.reserveTransient> | undefined;
+    try {
+      await Promise.race([ready.promise, run.then(error => { throw error ?? new Error("turn ended before RunSSE"); })]);
+      await new Promise<void>(resolve => setImmediate(resolve)); // the synthetic BidiAppend has settled
+      if (collision !== "none") {
+        const outputRoom = collision === "decode" ? 8 : payloads[0]!.byteLength + 8;
+        held = budget.reserveTransient(budget.availableTurnBytes() - frames[0]!.byteLength - outputRoom, { kind: "retained_collectors" });
+      }
+      const baseline = budget.availableTurnBytes();
+      const baselineOwned = budget.snapshot().currentBytes;
+      feed.resolve();
+      await Promise.race([entered.promise, run.then(error => { throw error ?? new Error("turn ended before decoding"); })]);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(reads).toBe(collision !== "none" ? 1 : 2);
+      expect(budget.availableTurnBytes()).toBe(0); // input and the native output ceiling jointly reserve the test budget
+      resume.resolve();
+      const error = await run;
+      if (collision !== "none") {
+        expect(error).toMatchObject({ code: "translation_buffer_limit" });
+        expect(events).toHaveLength(0);
+      } else {
+        expect(error).toBeUndefined();
+        expect(events.filter(e => e.type === "text").map(e => e.text)).toEqual(lines);
+        expect(events.filter(e => e.type === "done")).toHaveLength(1);
+      }
+      const deadline = performance.now() + 2000;
+      while (budget.availableTurnBytes() !== baseline && performance.now() < deadline) await Bun.sleep(1);
+      expect(budget.availableTurnBytes()).toBe(baseline); // prior to close or budget disposal
+      expect(budget.snapshot().currentBytes).toBe(baselineOwned);
+    } finally {
+      feed.resolve(); resume.resolve(); abort.abort();
+      await transport.close?.(); await run;
+      decode.mockRestore(); held?.release();
+      releaseObservation();
+    }
+  });
+
+  test("cancelling queued compressed work prevents delivery from every codec", async () => {
+    const plain = Buffer.from("ok");
+    const fixtures = [
+      ["gzip", zlib.gzipSync(plain)], ["deflate", zlib.deflateSync(plain)],
+      ["br", zlib.brotliCompressSync(plain)], ["zstd", zlib.zstdCompressSync(plain)], ["identity", plain],
+    ] as const;
+    for (const [encoding, packed] of fixtures) {
+      expect(Buffer.from(await decompressConnectFramePayload(packed, encoding, 8, new AbortController().signal))).toEqual(plain);
+      const controller = new AbortController();
+      const pending = decompressConnectFramePayload(packed, encoding, 8, controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    }
+  });
+
+  test("aborting a run after a compressed frame drops queued work and releases transport accounting", async () => {
+    const makeTextFrame = (text: string) => encodeConnectFrame(zlib.gzipSync(toBinary(
+      AgentServerMessageSchema, create(AgentServerMessageSchema, { message: {
+        case: "interactionUpdate", value: create(InteractionUpdateSchema, { message: {
+          case: "textDelta", value: create(TextDeltaUpdateSchema, { text }),
+        } }),
+      } }),
+    )), { compressed: true });
+    const frames = [makeTextFrame("first"), makeTextFrame("next"), makeTextFrame("last")];
+    const budget = createTestTranslatorBudget();
+    const provider = { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "test-token",
+      upstreamHttpVersion: "http1.1", fetch: scriptedHttp1Fetch(frames, {
+        "content-type": "application/connect+proto", "connect-content-encoding": "gzip",
+      }) } satisfies OcxProviderConfig & { fetch: typeof fetch };
+    const transport = createLiveCursorTransport({ provider, translatorBudget: budget, firstFrameTimeoutMs: 2_000 });
+    const signal = new AbortController();
+    const text: string[] = [];
+    let failure: unknown;
+    try {
+      for await (const msg of transport.run({ modelId: "claude-opus-5", conversationId: "cursor_abort_frames",
+        system: [], messages: [{ role: "user", content: "hi" }] }, signal.signal)) {
+        if (msg.type === "text") {
+          text.push(msg.text);
+          signal.abort();
+        }
+      }
+    } catch (error) {
+      failure = error;
+    } finally {
+      await transport.close?.();
+    }
+    expect(String(failure)).toMatch(/abort/i);
+    expect(text).toEqual(["first"]);
+    // close() returns without waiting for a submitted native callback. Its frame lease
+    // must be retired when that callback and the existing serialized work chain settle.
+    const deadline = performance.now() + 2_000;
+    while (budget.snapshot().currentBytes > 0 && performance.now() < deadline) await Bun.sleep(1);
+    expect(budget.snapshot().currentBytes).toBe(0);
+  });
+
   test("decompressConnectFramePayload asynchronously preserves supported codecs and rejects ratio bombs", async () => {
     const ordinary = new TextEncoder().encode("ordinary compressed Cursor frame");
     const codecs = [
-      { encoding: "gzip", payload: zlib.gzipSync(ordinary) },
-      { encoding: "deflate", payload: zlib.deflateSync(ordinary) },
-      { encoding: "br", payload: zlib.brotliCompressSync(ordinary) },
-      { encoding: "zstd", payload: zlib.zstdCompressSync(ordinary) },
-    ];
+      { encoding: "gzip", async: "gunzip", sync: "gunzipSync", payload: zlib.gzipSync(ordinary) },
+      { encoding: "deflate", async: "inflate", sync: "inflateSync", payload: zlib.deflateSync(ordinary) },
+      { encoding: "br", async: "brotliDecompress", sync: "brotliDecompressSync", payload: zlib.brotliCompressSync(ordinary) },
+      { encoding: "zstd", async: "zstdDecompress", sync: "zstdDecompressSync", payload: zlib.zstdCompressSync(ordinary) },
+    ] as const;
     for (const codec of codecs) {
-      let completed = false;
-      const pending = decompressConnectFramePayload(
-        new Uint8Array(codec.payload),
-        codec.encoding,
-        CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES,
-      ).then(decoded => {
-        completed = true;
-        return decoded;
-      });
-      expect(completed).toBe(false);
-      expect(await pending).toEqual(ordinary);
+      const asyncCodec = spyOn(zlib, codec.async);
+      const syncCodec = spyOn(zlib, codec.sync);
+      try {
+        expect(await decompressConnectFramePayload(codec.payload, codec.encoding, CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES)).toEqual(ordinary);
+        expect(asyncCodec).toHaveBeenCalledTimes(1);
+        expect(syncCodec).not.toHaveBeenCalled();
+      } finally {
+        asyncCodec.mockRestore(); syncCodec.mockRestore();
+      }
     }
 
     const bomb = new Uint8Array(zlib.gzipSync(Buffer.alloc(16 * 1024 * 1024, 0x41)));
@@ -280,5 +592,41 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
       .toBe(4 * 1024 * 1024);
     expect(() => connectFrameDecompressionLimit(1, 16 * 1024 * 1024, 0))
       .toThrow(expect.objectContaining({ code: "payload_too_large" }));
+  });
+
+  test("the live transport stops decoding valid unknown-field frames after its cumulative allowance", async () => {
+    const raw = Buffer.alloc(CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES, 0x41);
+    // Unknown field 100, length-delimited: protobuf accepts and ignores the ordinary payload.
+    let length = raw.byteLength - 6;
+    const header = [0xa2, 0x06];
+    while (length >= 0x80) { header.push((length & 0x7f) | 0x80); length >>>= 7; }
+    header.push(length);
+    expect(header).toHaveLength(6);
+    raw.set(header);
+    const frame = encodeConnectFrame(zlib.gzipSync(raw), { compressed: true });
+    const decode = spyOn(compression, "decompressConnectFramePayload");
+    const budget = createTestTranslatorBudget();
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: scriptedHttp1Fetch(Array(5).fill(frame), {
+        "content-type": "application/connect+proto", "connect-content-encoding": "gzip",
+      }), translatorBudget: budget, firstFrameTimeoutMs: 2_000,
+    });
+    const events: CursorServerMessage[] = [];
+    let failure: unknown;
+    try {
+      for await (const event of transport.run({ modelId: "fixture", conversationId: "cursor_cumulative_limit",
+        system: [], messages: [{ role: "user", content: "hi" }] })) events.push(event);
+    } catch (error) { failure = error; }
+    finally { await transport.close?.(); }
+    try {
+      expect(failure).toMatchObject({ code: "payload_too_large" });
+      expect(String(failure)).toContain("33554432 bytes per turn");
+      expect(decode).toHaveBeenCalledTimes(4);
+      expect(events.some(event => event.type === "done")).toBe(false);
+      const deadline = performance.now() + 2_000;
+      while (budget.snapshot().currentBytes > 0 && performance.now() < deadline) await Bun.sleep(1);
+      expect(budget.snapshot().currentBytes).toBe(0);
+    } finally { decode.mockRestore(); }
   });
 });

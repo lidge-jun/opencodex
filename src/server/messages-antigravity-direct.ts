@@ -74,6 +74,7 @@ function recordingBudget(budget: TranslatorBudget): { budget: TranslatorBudget; 
     observeAcceptedRequestCopy: bytes => budget.observeAcceptedRequestCopy(bytes),
     observeExternallyCapped: (kind, bytes) => budget.observeExternallyCapped(kind, bytes),
     snapshot: () => budget.snapshot(),
+    availableTurnBytes: () => budget.availableTurnBytes(),
     dispose: () => budget.dispose(),
   };
   return {

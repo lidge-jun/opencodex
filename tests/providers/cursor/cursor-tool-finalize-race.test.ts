@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { gzipSync } from "node:zlib";
 import { create, toBinary } from "@bufbuild/protobuf";
 import {
   clientToolFinalizeGraceMsForRequest,
@@ -6,6 +7,10 @@ import {
   shouldExtendForCheckpointCapture,
 } from "../../../src/adapters/cursor/live-transport";
 import { createTestTranslatorBudget } from "../../helpers/translator-budget";
+import { CursorFrameWork } from "../../../src/adapters/cursor/frame-work";
+import * as compression from "../../../src/adapters/cursor/connect-decompress";
+import { encodeConnectFrame } from "../../../src/adapters/cursor/framing";
+import { cursorToolWireName } from "../../../src/adapters/cursor/tool-naming";
 import { createCursorProtobufEventState } from "../../../src/adapters/cursor/protobuf-events";
 import type { CursorRunRequest, CursorServerMessage } from "../../../src/adapters/cursor/types";
 import {
@@ -121,6 +126,7 @@ function makeHarness(
   clientToolNames: string[],
   freeformToolNames: string[] = [],
   wantsCheckpointCapture = false,
+  afterReceivedFrames: (run: () => void) => void = run => run(),
 ): Harness {
   const transport = createLiveCursorTransport({
     provider: { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: "test-token" },
@@ -130,10 +136,12 @@ function makeHarness(
   }) as unknown as {
     stream: unknown;
     wantsCheckpointCapture: boolean;
+    afterReceivedFrames: (run: () => void) => void;
     handleServerMessage: (m: unknown, s: unknown, p: (e: CursorServerMessage) => void) => Promise<void>;
   };
   // Normally set from the run request; the harness drives handleServerMessage directly.
   transport.wantsCheckpointCapture = wantsCheckpointCapture;
+  transport.afterReceivedFrames = afterReceivedFrames;
   const events: CursorServerMessage[] = [];
   const closeCodes: number[] = [];
   // Fake h2 stream: records RST_STREAM close codes; never touches the network.
@@ -189,6 +197,109 @@ describe("client-tool finalize grace selection", () => {
 });
 
 describe("transport finalize race (hidden parallel sibling)", () => {
+  test("a complete compressed sibling in the live transport survives a tool grace deadline", async () => {
+    const startedDecode = Promise.withResolvers<void>();
+    const resumeDecode = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const decoder = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      startedDecode.resolve();
+      await resumeDecode.promise;
+      return original(...args);
+    });
+    const wire = (message: ReturnType<typeof startedFrame>) => encodeConnectFrame(toBinary(AgentServerMessageSchema, message));
+    const tools = ["echo_a", "echo_b"].map(name => ({ name, description: name, parameters: {} }));
+    const a = cursorToolWireName(tools[0]!, tools);
+    const b = cursorToolWireName(tools[1]!, tools);
+    const sibling = gzipSync(toBinary(AgentServerMessageSchema, startedFrame("b", b)));
+    let response!: ReadableStreamDefaultController<Uint8Array>;
+    let sent = false;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { response = controller; } }), {
+          headers: { "content-type": "application/connect+proto", "connect-content-encoding": "gzip" },
+        });
+      }
+      if (!sent) {
+        sent = true;
+        response.enqueue(wire(startedFrame("a", a)));
+        response.enqueue(wire(execFrame(1, "a", a, "A")));
+        response.enqueue(encodeConnectFrame(sibling, { compressed: true }));
+        response.enqueue(wire(execFrame(2, "b", b, "B")));
+      }
+      return new Response();
+    }) as typeof fetch;
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", upstreamHttpVersion: "http1.1", baseUrl: "https://cursor.example", apiKey: "test" },
+      fetch: fetchImpl, translatorBudget: createTestTranslatorBudget(), clientToolFinalizeGraceMs: 5,
+    });
+    const events: CursorServerMessage[] = [];
+    const controller = new AbortController();
+    const run = (async () => {
+      for await (const msg of transport.run({ ...requestForGrace("hello"), tools, contextUsageStoreCheckpoints: false }, controller.signal)) {
+        events.push(msg);
+      }
+    })();
+    try {
+      await Promise.race([startedDecode.promise, run.then(() => { throw new Error("turn ended before sibling decode"); })]);
+      await sleep(25);
+      expect(events.filter(e => e.type === "done")).toHaveLength(0);
+      resumeDecode.resolve();
+      await run;
+      expect(events.filter(e => e.type === "done")).toHaveLength(1);
+      expect(events.filter(e => e.type === "tool_call_end")).toHaveLength(2);
+    } finally {
+      resumeDecode.resolve();
+      controller.abort();
+      decoder.mockRestore();
+      await transport.close?.();
+      await run.catch(() => {});
+    }
+  });
+
+  test("tool grace waits for its received sibling while later input cannot extend the snapshot", async () => {
+    const work = new CursorFrameWork(error => { throw error; });
+    const fired = Promise.withResolvers<void>();
+    const sibling = Promise.withResolvers<void>();
+    const later = Promise.withResolvers<void>();
+    let snapshot = Promise.resolve();
+    const h = makeHarness(5, ["echo_a", "echo_b"], [], false, run => {
+      work.afterReceived(0, run);
+      snapshot = work.current;
+      fired.resolve();
+    });
+    await h.feed(startedFrame("call_a", "echo_a"));
+    await h.feed(execFrame(1, "call_a", "echo_a", "A"));
+    work.frame(8, async () => { await sibling.promise; await h.feed(startedFrame("call_b", "echo_b")); });
+    await fired.promise;
+    work.frame(8, () => later.promise);
+    try {
+      expect(h.cancelled()).toBe(false);
+      sibling.resolve();
+      await snapshot;
+      expect(h.cancelled()).toBe(false);
+      expect(h.events.filter(e => e.type === "done")).toHaveLength(0);
+    } finally { later.resolve(); }
+    await work.current;
+    await h.feed(execFrame(2, "call_b", "echo_b", "B"));
+    await sleep(30);
+    expect(h.events.filter(e => e.type === "done")).toHaveLength(1);
+    expect(h.closeCodes).toEqual([NGHTTP2_CANCEL]);
+  });
+
+  test("an admission backlog places snapshots after complete frames and before a partial suffix", async () => {
+    const work = new CursorFrameWork(error => { throw error; });
+    const events: string[] = [];
+    work.frame(6, async () => { events.push("admitted"); });
+    work.afterReceived(8, () => events.push("exact"));
+    work.afterReceived(11, () => events.push("partial"));
+    work.frame(8, async () => { events.push("backlogged"); });
+    work.frame(5, async () => { events.push("completed later"); });
+    work.afterReceived(2, () => events.push("idle suffix"));
+    work.noCompleteFrameRemaining();
+    await work.current;
+    expect(events).toEqual(["admitted", "backlogged", "exact", "partial", "completed later", "idle suffix"]);
+  });
+
   test("completion-only freeform wait emits liveness while native arguments are pending", async () => {
     const h = makeHarness(20, ["apply_patch"], ["apply_patch"]);
 

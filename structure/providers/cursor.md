@@ -11,6 +11,18 @@ Cursor's direct adapter does not enter the OpenAI Chat serializer's
 [chronological instruction ordering](chat-compat.md#chronological-in-conversation-instructions).
 
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
+Cursor processes compressed Connect frames sequentially with asynchronous codecs and a 16 MiB
+output ceiling per frame. A complete compressed frame pauses further reads until its output space
+is reserved and decoded. The wire bytes and the actual retained output share the same turn budget.
+An HTTP/1 BidiAppend at the head of the outbound queue keeps its raw charge while waiting for
+a decoder reservation to shrink. It reserves its encoded bytes before the decoded frame's native
+handler runs. This wait and the subsequent HTTP request share the existing 30-second append deadline.
+If bytes already delivered in one read leave insufficient space for the active frame, the turn
+returns a buffer-limit error and releases its reservations.
+The client-tool grace timer and remote stream errors wait for complete frames already received,
+so an accepted Connect terminal keeps its verdict during asynchronous decoding. Caller cancellation
+and fatal session errors settle immediately, as do HTTP/1 outbound append failures and deadlines.
+Settlement cancels queued decoding.
 
 ## Cursor Native Exec
 

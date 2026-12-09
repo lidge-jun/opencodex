@@ -358,6 +358,8 @@ El `ultra` del cliente se reduce a `max` durante el análisis. Los valores fijad
 
 ## `cursor`
 
+- Descomprime las respuestas de forma asíncrona con un límite de 16 MiB por trama, un límite de expansión de 200× con un mínimo de 8 MiB y un máximo total de 32 MiB descomprimidos por turno. Superar un límite de compresión termina el turno con `payload_too_large`. Liberar las tramas anteriores no repone el máximo total.
+
 **Objetivos:** `agent.v1.AgentService/Run` de Cursor sobre HTTP/2 Connect streaming en `api2.cursor.sh` por defecto. Con `upstreamHttpVersion: "http1.1"` (o `"h1"`), utiliza el par de compatibilidad HTTP/1.1 de Cursor: `agent.v1.AgentService/RunSSE` para la salida del servidor y `aiserver.v1.BidiService/BidiAppend` para mensajes de cliente. **Auth:** Cursor OAuth /token de acceso desde `provider.apiKey` o la cabecera de autorización reenviada.
 
 - Utiliza `runTurn` en lugar de la ruta ordinaria de extracción / análisis. Las solicitudes, los eventos del servidor, los argumentos de la herramienta, los puntos de control de uso y las respuestas del cliente se codifican con `@bufbuild/protobuf` esquemas en `cursor/gen/agent_pb.ts` y se enmarcan como mensajes de conexión.

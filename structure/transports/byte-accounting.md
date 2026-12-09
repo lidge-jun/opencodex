@@ -152,24 +152,13 @@ envelopes, and real HTTP streams; `tests/server/inbound-body-budget.test.ts` cov
 
 ## Stream-buffer accounting
 
-Cursor Connect compressed responses retain their coded frame charge while asynchronous zlib
-decoding runs. `src/adapters/cursor/live-transport.ts` admits the resulting decoded bytes as a
-second `cursor_transport` owner before protobuf or END_STREAM parsing and releases that owner after
-the frame. The decoder independently limits one expansion to a 200x ratio with an 8 MiB floor and
-limits all decoded compressed frames in one turn to 32 MiB, while every frame remains under the
-existing 16 MiB effective-frame ceiling. Settled frame workers skip queued decode and parse
-work while still releasing each coded frame's original charge. Ordinary gzip data and END_STREAM
-frames retain their wire behavior. `tests/providers/cursor/cursor-transport-hardening.test.ts`
-covers asynchronous ordinary decoding, ratio and cumulative ceilings, unknown encodings, and
-compressed data and error terminals.
+The translator budget's `availableTurnBytes()` reports remaining hard capacity and excludes observation-only copies.
+The high-water counter includes reservations such as a Cursor decoder's output ceiling and can differ from actual process memory usage. The [Cursor compression contract](../providers/cursor.md#structured-errordetails-compressed-connect-frames-and-h2-goaway) separately bounds cumulative decode work; releasing live-memory reservations does not replenish that allowance.
 
-Responses terminal repair in `src/server/responses-terminal-repair.ts` uses the shared incremental
-SSE block buffer. Each append measures its new decoded fragment. Draining measures each consumed
-block to subtract its bytes and keeps the existing byte count for the residual suffix. Delimiter
-searches resume at the scan cursor, and consumed prefixes are compacted before yielding. Replacement overlap admission,
-Unicode decoding, delayed LF handling, terminal decisions and teardown retain their contracts.
-`tests/responses/responses-terminal-repair.test.ts` bounds byte-measurement work by input size
-for fragmented and coalesced frames and checks exact overlap admission with another retained owner.
+Responses terminal repair in `src/server/responses-terminal-repair.ts` measures each new decoded fragment in the shared incremental SSE block buffer.
+Draining subtracts consumed bytes and retains the suffix count. Delimiter searches resume at the scan cursor, and consumed prefixes are compacted before yielding.
+Replacement overlap admission, Unicode decoding, delayed LF handling, terminal decisions and teardown retain their contracts.
+`tests/responses/responses-terminal-repair.test.ts` bounds byte-measurement work by input size for fragmented and coalesced frames and checks exact overlap admission with another retained owner.
 
 `src/lib/tool-envelope-echo-filter.ts` retains at most 65,536 UTF-16 code units of
 unresolved marker-line content, independently of its existing bounded fenced-code hold.
