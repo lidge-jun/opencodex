@@ -770,6 +770,17 @@ export function metricsExportConfigError(value: unknown): string | null {
   return null;
 }
 
+/** Load degrades a malformed Batch CLI opt-in to off; live writes reject the same shape. */
+export function openaiBatchConfigError(value: unknown): string | null {
+  const raw = rawConfigRecord(value);
+  if (!raw || !Object.hasOwn(raw, "openaiBatch") || raw.openaiBatch === undefined) return null;
+  const openaiBatch = rawConfigRecord(raw.openaiBatch);
+  if (!openaiBatch) return "schema_invalid: openaiBatch: must be an object or omitted";
+  if (Object.keys(openaiBatch).some(key => key !== "enabled")) return "schema_invalid: openaiBatch: contains an unsupported field";
+  if (openaiBatch.enabled !== undefined && typeof openaiBatch.enabled !== "boolean") return "schema_invalid: openaiBatch.enabled: must be a boolean";
+  return null;
+}
+
 /** Load degrades a malformed service health recovery section to off; live writes reject it. */
 export function serviceHealthRecoveryConfigError(value: unknown): string | null {
   const raw = rawConfigRecord(value);
@@ -887,6 +898,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? providerAliasTemplateConfigError(value)
     ?? dashboardTrustedProxyConfigError(value)
     ?? metricsExportConfigError(value)
+    ?? openaiBatchConfigError(value)
     ?? serviceHealthRecoveryConfigError(value)
     ?? telemetryConfigError(value)
     ?? skillsConfigError(value);
