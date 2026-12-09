@@ -148,6 +148,37 @@ function fakeUpstream(answer: (index: number) => Response | Promise<Response>): 
   return bodies;
 }
 
+test.each(["thinking", "continuation"] as const)("replay veto: %s replacement keeps the root refusal ahead of overflow wording", async kind => {
+  const bodies = fakeUpstream(index => index === 1 ? kind === "thinking" ? streamRejection() : success(true, "")
+    : Response.json({ code: "upstream_response_refused", error: { message: "maximum context length exceeded" } },
+      { status: 503, headers: { "x-should-retry": "false" } }));
+  const cfg = config(); cfg.emptyCompletionRetry = kind === "continuation";
+  const response = await handleResponses(request(true), cfg, { model: "", provider: "" });
+  const text = await response.text();
+  const failure = streamedFailure(text);
+  expect(bodies).toHaveLength(2);
+  expect(failure.error.code).toBe("upstream_response_refused");
+  expect(failure.retryable).toBe(false);
+  expect(httpStatusFromTerminalError(failure.error)).toBe(429);
+  expect(text).not.toContain("maximum context length exceeded");
+});
+
+test.each([false, true])("thinking replacement controls later empty-completion sends (veto=%s)", async blocked => {
+  const cfg = config();
+  cfg.emptyCompletionRetry = true;
+  const sends = fakeUpstream(index => {
+    if (index === 1) return streamRejection();
+    const response = success(true, index === 2 ? "" : "empty retry recovered");
+    if (blocked && index === 2) response.headers.set("x-should-retry", "false");
+    return response;
+  });
+  const result = await handleResponses(request(true), cfg, { model: "", provider: "" });
+  const text = await result.text();
+  expect(sends).toHaveLength(blocked ? 2 : 3);
+  if (blocked) expect(streamedFailure(text).retryable).toBe(false);
+  else expect(text).toContain("empty retry recovered");
+});
+
 async function send(stream: boolean, threadId?: string, options: Parameters<typeof handleResponses>[3] = {}) {
   const log: RequestLogContext = { model: "", provider: "" };
   const response = await handleResponses(request(stream, threadId), config(), log, options);

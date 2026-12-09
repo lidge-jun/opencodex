@@ -38,7 +38,7 @@ export const orchestratedChildReview: UpdateReviewTable = {
       'import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, writeSync } from "node:fs";',
       // Pre-mutation path validation and synchronization admission.
       'import { basename, dirname, isAbsolute, join } from "node:path";',
-      'import { inspectUpdateMarker, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";',
+      'import { inspectUpdateMarker, pathStatMatchesDescriptor, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";',
       'import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";',
       // Read-only: this worker's creation identity and PID scope, stamped into the marker.
       'import { selfHolderIdentity } from "../lib/process-holder.mjs";',

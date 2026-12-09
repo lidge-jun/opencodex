@@ -11,6 +11,11 @@ export interface CliCommandEntry {
 
 export const CLI_COMMANDS: CliCommandEntry[] = [
   {
+    name: "batch", usage: "ocx batch <submit|list|status|results> [options]",
+    summary: "Send independent text tasks to OpenAI Batch and retrieve results later.",
+    details: ["Off unless openaiBatch.enabled is true. Uses the configured official OpenAI API project over a direct connection. Submit is billable and refuses agent-driven runs; --dry-run never uploads. No running proxy or open chat required."],
+  },
+  {
     name: "codex-provider",
     usage: "ocx codex-provider <status|allow <id> [--yes]|revoke <id>>",
     summary: "Explicitly allow or revoke local routing management for a custom Codex provider.",
@@ -316,7 +321,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     details: [
       "--plan --json previews an orchestrated update; --yes --json applies it. --expect-plan binds apply to the returned planToken; --not-after sets a Unix millisecond mutation deadline. --allow-downgrade permits an exact --version older than the installed one, down to 2.97.0.",
       "Orchestrated exit codes: 0 verified or up-to-date; 10 refused; 11 failed with previous version verified; 12 unverified or still running; 64 invalid usage.",
-      "--desktop updates a Windows OpenCodex Desktop installation without its window: it verifies the published MSI with the app's updater key, installs it silently and restarts the runtime that still serves the old version. Run it with that installation's ocx.exe from an elevated terminal. --check only reports.",
+      "--desktop updates an OpenCodex Desktop installation without its window: it verifies the published package with the app's updater key and its SHA-256, installs it (Windows MSI silently, the macOS app bundle by an atomic swap, the Linux Debian package through dpkg as root or with sudo -n) and replaces the runtime that still serves the old version where that is supported (Linux reports the command instead). Run it with that installation's own ocx. --check only reports; --json prints one ocx.desktop.headless-update/1 document on every exit; exit 77 means the account lacks the rights to install.",
       "Desktop exit codes: 0 done or up to date; 1 nothing installed; 2 installed but the old runtime still serves (or a reboot is pending); 3 installer outcome uncertain; 64 invalid usage or not a Desktop installation.",
     ],
   },
@@ -429,7 +434,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "Start with ocx advisor consult --question <text> [--context <text>] [--worker-model <model>] [--task-id <id>] [--wait-ms <ms>]; poll with ocx advisor consult --consultation-id <id> [--wait-ms <ms>]. ocx advisor mcp exposes consult_advisor over stdio MCP.",
       "ocx advisor on requires current context-sharing consent. Pass --ack-context-sharing to record consent v1 and enable. ocx advisor off disables the sidecar without granting consent.",
       "ocx advisor consent records consent v1 after printing the disclosure. ocx advisor consent --revoke removes it: consultations not yet dispatched are blocked, while a dispatched consultation cannot be cancelled and task content already sent cannot be retracted.",
-      "ocx advisor set updates --model, --effort, --policy, --context-mode (<context|full|question-only>), --max-consultations, --timeout-ms, --auto-mount-mcp (<on|off>) and --mcp-clients (<comma-list|auto|none>); the model may be any routable model string (bare native, provider/model, or account-qualified). set does not grant consent.",
+      "ocx advisor set updates --model, --fallback-model, --effort, --policy, --context-mode (<context|full|question-only>), --max-consultations, --timeout-ms, --auto-mount-mcp (<on|off>) and --mcp-clients (<comma-list|auto|none>); the model may be any routable model string (bare native, provider/model, or account-qualified). When --model names the routed worker model, --fallback-model is consulted instead, or the Advisor is skipped for that request. set does not grant consent.",
       "In the default context mode, policy manual consults only when the worker calls the synthetic advisor tool; policy preflight also attempts one automatic consultation per task with a stable conversation identity, once the task shows orientation evidence. Without a stable identity, each eligible request may trigger another consultation. Both require current consent before any task context is sent. The question-only mode pauses automatic consultations.",
     ],
   },

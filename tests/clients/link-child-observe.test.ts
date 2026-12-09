@@ -59,7 +59,7 @@ describe("observeChild", () => {
     expect(client.calls).toEqual([]);
   });
 
-  test("plan up-to-date, orchestrated, desktop-request (peer feature) and launcher-bypassed rows", async () => {
+  test("plan up-to-date, orchestrated, desktop (no peer-feature route, #9395) and launcher-bypassed rows", async () => {
     const upToDate = await observeChild(record(), deps(ran(plan({ currentVersion: "2.100.0", canApply: false, reason: "up-to-date" }))).value);
     expect(upToDate).toMatchObject({ state: "succeeded", observation: { source: "plan", installedVersion: "2.100.0", installKind: "npm",
       updateRoute: "none", updateReason: "up-to-date" } });
@@ -67,8 +67,9 @@ describe("observeChild", () => {
     expect(orchestrated).toMatchObject({ state: "succeeded", observation: { installKind: "bun", updateRoute: "orchestrated", updateReason: null, targetVersion: "2.100.0" },
       probe: { childNowMs: 1762819200000, startedAt: NOW.getTime(), platform: "posix", classification: { planToken: TOKEN } } });
     const desktopPlan = plan({ installer: "desktop-app", runtimeOwner: "desktop-app", canApply: false, reason: "desktop-app-owned" });
+    // The peer feature routes nothing; only the Child's own Desktop check can (tests/clients/link-child-desktop-update-runner.test.ts).
     const desktop = await observeChild(record(), deps(ran(desktopPlan), { peer: () => peer("2.97.0", ["desktop-update-request/1"]) }).value);
-    expect(desktop.observation).toMatchObject({ installKind: "desktop-app", updateRoute: "desktop-request", runtimeOwner: "desktop-app" });
+    expect(desktop.observation).toMatchObject({ installKind: "desktop-app", updateRoute: "owner-action", updateReason: "desktop-app-owned", runtimeOwner: "desktop-app" });
     const noFeature = await observeChild(record(), deps(ran(desktopPlan)).value);
     expect(noFeature.observation).toMatchObject({ updateRoute: "owner-action" });
     const bypassed = await observeChild(record(), deps(ran(plan(), "ocx-fanout:selected:2.97.0\nocx-fanout:entry:pair\n")).value);
@@ -118,10 +119,10 @@ describe("observeChild", () => {
     } finally { spy.mockRestore(); }
   });
 
-  test("a Windows Desktop request and a POSIX npm plan keep their routes (#9172)", async () => {
+  test("a Windows Desktop Child stays owner-action and a POSIX npm plan keeps its route (#9172, #9395)", async () => {
     const desktop = await observeChild(record({ remotePlatform: "windows" }), deps(ran(plan({ installer: "desktop-app", canApply: false, reason: "desktop-app-owned" })), {
       platformOf: async () => "windows", peer: () => peer("2.97.0", ["desktop-update-request/1"]) }).value);
-    expect(desktop.observation).toMatchObject({ installKind: "desktop-app", updateRoute: "desktop-request", updateReason: "desktop-app-owned" });
+    expect(desktop.observation).toMatchObject({ installKind: "desktop-app", updateRoute: "owner-action", updateReason: "desktop-app-owned" });
     const posix = await observeChild(record(), deps(ran(plan())).value);
     expect(posix.observation).toMatchObject({ installKind: "npm", updateRoute: "orchestrated", updateReason: null, platform: "posix" });
   });

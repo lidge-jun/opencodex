@@ -41,7 +41,10 @@ function residualChildStep(body: Record<string, unknown>, ephemeralFlow: boolean
     : body.residualInstall === "ephemeral" || body.residualInstall === "full" ? body.residualInstall
       : body.residualKind === "enrollment" ? "enrollment" : ephemeralFlow ? "ephemeral" : "full";
   const platform = body.remotePlatform === "posix" || body.remotePlatform === "windows" ? body.remotePlatform : undefined;
-  return residualRecovery(kind, typeof body.linkId === "string" ? body.linkId : undefined, platform);
+  const step = residualRecovery(kind, typeof body.linkId === "string" ? body.linkId : undefined, platform);
+  if (body.recoveryRecorded === false) return step + " The Home could not save this recovery record. Keep this link id.";
+  if (typeof body.operationId === "string" && OPERATION_ID.test(body.operationId)) return step + " On the Home, match this link id in ocx link operations --json.";
+  return step;
 }
 const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 // Refusals of ocx link add --operation-id and --require-ephemeral (structure/remote-link.md, "Operation journal").

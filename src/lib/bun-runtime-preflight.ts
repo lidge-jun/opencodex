@@ -93,7 +93,7 @@ function probeInProcess(fs: RuntimePreflightFs, path: string): void {
   }
 }
 
-function probeChild(runtime: DurableBunRuntime, path: string, nonce: string, spawn: typeof spawnSync): void {
+function probeChild(runtime: DurableBunRuntime, path: string, nonce: string, spawn: typeof spawnSync, env?: NodeJS.ProcessEnv): void {
   // The child emits only this invocation's nonce and a fixed result, never paths/errors.
   const script = `const fs = require("node:fs"); const path = ${JSON.stringify(path)};
 let result = "create", owned;
@@ -112,6 +112,7 @@ process.exitCode = result === "ok" ? 0 : 1;`;
     child = spawn(runtime.path, ["-e", script], {
       shell: false, windowsHide: true, timeout: RUNTIME_PREFLIGHT_TIMEOUT_MS,
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024,
+      ...(env ? { env } : {}),
     });
   } catch { throw new RuntimePreflightError("spawn"); }
   if (child.error) {
@@ -130,12 +131,43 @@ export function assertSelectedRuntimeWritable(
   deps: RuntimePreflightOptions = {},
 ): void {
   if ((deps.platform ?? process.platform) !== "win32") return;
-  if (runtime.source === "standalone" && runtime.path !== process.execPath) throw new RuntimePreflightError("protocol");
+  // Another standalone executable is admitted only as a Desktop service selection, and then by
+  // running the same probe in it: a compiled Bun executable runs `-e` as Bun when BUN_BE_BUN=1.
+  const foreignDesktop = runtime.source === "standalone" && runtime.path !== process.execPath;
+  if (foreignDesktop && (!runtime.desktop || !runtime.fallback)) throw new RuntimePreflightError("protocol");
   const fs = deps.fs ?? probeFs;
   // The config root is durable: never delete it by pathname, even on refusal.
   prepareRoot(fs, configDir, deps.rootWasAbsent);
   const nonce = (deps.nonce ?? randomUUID)();
   const path = join(configDir, `.ocx-runtime-probe-${nonce}`);
-  if (runtime.source === "standalone") probeInProcess(fs, path);
-  else probeChild(runtime, path, nonce, deps.spawnSync ?? spawnSync);
+  if (runtime.source === "standalone" && !foreignDesktop) probeInProcess(fs, path);
+  else probeChild(runtime, path, nonce, deps.spawnSync ?? spawnSync, foreignDesktop ? { ...process.env, BUN_BE_BUN: "1" } : undefined);
+}
+
+/**
+ * Admit a service selection. A Desktop runtime the preflight refuses is replaced by the package
+ * runtime frozen beside it, which is admitted in turn; nothing else is discovered. Every other
+ * refusal propagates unchanged.
+ */
+export function admitServiceRuntime(
+  runtime: DurableBunRuntime,
+  configDir: string,
+  options: RuntimePreflightOptions,
+  assert: typeof assertSelectedRuntimeWritable = assertSelectedRuntimeWritable,
+  log: (line: string) => void = line => console.log(line),
+): DurableBunRuntime {
+  try {
+    assert(runtime, configDir, options);
+    return runtime;
+  } catch (error) {
+    // Only a foreign Desktop executable falls back. When this CLI is the Desktop's own ocx.exe, its
+    // in-process probe failing says the config directory refuses this account, not this executable.
+    if (!(error instanceof RuntimePreflightError) || !runtime.desktop || !runtime.fallback
+      || runtime.path === process.execPath) throw error;
+    log(`OpenCodex Desktop's runtime could not create and remove a directory in the OpenCodex config directory `
+      + `(preflight: ${error.reason}); the background service keeps this installation's runtime.`);
+    const fallback = Object.freeze({ ...runtime.fallback });
+    assert(fallback, configDir, options);
+    return fallback;
+  }
 }

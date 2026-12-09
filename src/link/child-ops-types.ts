@@ -3,6 +3,7 @@ import type { SshRunner } from "./ssh-runner";
 import type { LinkWireState } from "./status-projection";
 import type { ChildObservation, ChildOp } from "./child-observations";
 import type { ObserveOutcome } from "./child-observe";
+import type { DesktopEvidence } from "./child-desktop-update";
 
 /**
  * The ocx.link.child-job/1 vocabulary (030 2.1). ChildOp is declared once, in child-observations.ts; the GUI keeps its
@@ -38,6 +39,11 @@ export interface ChildJobItem {
   /** executable: set only when 010's selected-kind marker reported ocx-child (Revision 4). */
   sync?: { state: "synced" | "skipped" | "failed" | "timed-out"; reason: string | null; executable?: "ocx-child" };
   restart?: { requested: "app-server" | "codex"; outcome: ChildRestartOutcome };
+  /**
+   * #9395, a Desktop Child's update: the headless outcome, the SHA-256 of the payload the Child verified against its
+   * signature and the published checksum (null when it got no further), and the version its restarted runtime answered.
+   */
+  desktop?: DesktopEvidence;
   startedAt: string | null;
   finishedAt: string | null;
 }

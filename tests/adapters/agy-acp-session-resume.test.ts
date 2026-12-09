@@ -6,17 +6,20 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createAgyAcpAdapter, clearKeptSessionsForTests, keepSessionForTests,
+  createAgyAcpAdapter, clearKeptSessionsForTests, keepSessionForTests, takeKeptSession,
 } from "../../src/adapters/agy-acp/adapter";
 import * as agyProfiles from "../../src/adapters/agy-acp/profiles";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../src/responses/state/connection-scope";
+import { acpResumeOwner } from "../../src/server/responses/replay-owner";
+import { contextPrincipalIdOf, resolveDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
 import type { AdapterEvent } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import {
-  FakeChild, OFFERED, methods, modelOption, parsed, provider, run, script, terminal, thoughtOption, type Frame,
+  FakeChild, OFFERED, fixtureResumeOwner, methods, modelOption, parsed, provider, run, script, terminal, thoughtOption, type Frame,
 } from "../fixtures/agy-acp/harness";
 
 afterEach(() => {
@@ -130,6 +133,87 @@ describe("session resume", () => {
     const replay = await run(script(undefined, { resume: true }), { parsed: sameConversation });
     expect(methods(replay)).toContain("session/new");
     expect(methods(replay)).not.toContain("session/resume");
+  });
+
+  test("isolates end-turn sessions with identical history and cleans up an unowned turn", async () => {
+    const a = await run(script(undefined, { resume: true }), { parsed: parsed() });
+    const other = { key: "another-owner", signal: new AbortController().signal };
+    const b = await run(script(undefined, { resume: true }), { parsed: parsed({ _acpResumeOwner: other }) });
+    const followUp = parsed();
+    followUp.context.messages.push({ role: "assistant", content: [{ type: "text", text: "hello" }] }, { role: "user", content: "next" });
+    const fresh = await run(script(undefined, { resume: true }), { parsed: { ...followUp, _acpResumeOwner: undefined } });
+    expect(methods(fresh)).toContain("session/new");
+    expect(fresh.removed).toBe(true);
+    expect((await run(script(), { parsed: followUp })).spawned).toBe(0);
+    expect((await run(script(), { parsed: { ...followUp, _acpResumeOwner: other } })).spawned).toBe(0);
+    for (const first of [a, b]) expect(methods(first).filter(method => method === "session/prompt")).toHaveLength(2);
+  });
+
+  test("a fresh or separate conversation replays the original request and tool result without consuming the owner's session", async () => {
+    const workspace = { dir: "fixture", tmp: "fixture", remove: async () => {} };
+    const followUp = parsed();
+    keepSessionForTests(fixtureResumeOwner, "fixture-call", "fixture-session", workspace, followUp.modelId);
+    followUp.context.systemPrompt = [];
+    followUp.context.messages = [
+      { role: "user", content: "fixture original request" },
+      { role: "assistant", content: [{ type: "toolCall", id: "fixture-call", name: "read_fixture", arguments: {} }] },
+      { role: "toolResult", toolName: "read_fixture", toolCallId: "fixture-call", content: "fixture result", isError: false },
+    ];
+    for (const owner of [undefined, { key: "another-owner", signal: new AbortController().signal }]) {
+      const fresh = await run(script(undefined, { resume: true }), { parsed: { ...followUp, _acpResumeOwner: owner } });
+      expect(methods(fresh)).toContain("session/new");
+      expect(methods(fresh)).not.toContain("session/resume");
+      expect(terminal(fresh)).toMatchObject([{ type: "done" }]);
+      const prompt = fresh.sent.find(frame => frame.method === "session/prompt")?.params.prompt[0].text;
+      expect(prompt).toContain("fixture original request");
+      expect(prompt).toContain("read_fixture");
+      expect(prompt).toContain("fixture result");
+    }
+    expect(takeKeptSession(followUp, followUp.modelId)?.workspace).toBe(workspace);
+  });
+
+  test("credential revocation cleans the retained workspace and refuses a late registration", async () => {
+    const lifetime = new AbortController();
+    const config = { apiKeys: [{ id: "mock", name: "mock", key: "test-acp-credential", createdAt: "2026-01-01" }] };
+    const principal = contextPrincipalIdOf(resolveDataPlaneAdmissionSecret(config.apiKeys[0]!.key, config) ?? undefined)!;
+    const connection = { id: "fixture-generation", thread: "fixture-thread", lifetime, owner: { principal } };
+    const owner = acpResumeOwner(principal, connection.thread, connection, config)!;
+    let removed = 0;
+    const workspace = { dir: "fixture", tmp: "fixture", remove: async () => { removed++; } };
+    keepSessionForTests(owner, "fixture-call", "fixture-session", workspace, "fixture-model");
+    expect(acpResumeOwner(principal, connection.thread, connection, { apiKeys: [] })).toBeUndefined();
+    expect(owner.signal.aborted).toBe(true);
+    await Promise.resolve();
+    expect(removed).toBe(1);
+    keepSessionForTests(owner, "late-call", "late-session", workspace, "fixture-model");
+    await Promise.resolve();
+    expect(removed).toBe(2);
+  });
+
+  test("one keyless loopback socket continues its turn and retires its workspace once its connection proof is gone", async () => {
+    const thread = "fixture-thread";
+    const scope = mintConnectionReplayScope(thread)!;
+    const connection = { id: "fixture-generation", thread, lifetime: new AbortController(), owner: { loopbackScope: scope } };
+    const resolveOwner = () => acpResumeOwner(undefined, thread, connection, { apiKeys: [] });
+    const cleanup = Promise.withResolvers<void>();
+    let removals = 0;
+    await run(script(undefined, { resume: true }), {
+      parsed: parsed({ _acpResumeOwner: resolveOwner() }),
+      deps: { createWorkspace: async () => ({
+        dir: "fixture", tmp: "fixture", remove: async () => { removals++; cleanup.resolve(); },
+      }) },
+    });
+    const followUp = parsed({ _acpResumeOwner: resolveOwner() });
+    followUp.context.messages.push({ role: "assistant", content: [{ type: "text", text: "hello" }] }, { role: "user", content: "next" });
+    const resumed = await run(script(), { parsed: followUp });
+    expect(resumed.spawned).toBe(0);
+    expect(terminal(resumed)).toMatchObject([{ type: "done" }]);
+    expect(removals).toBe(0);
+    releaseConnectionReplayScope(scope);
+    expect(resolveOwner()).toBeUndefined();
+    expect(followUp._acpResumeOwner?.signal.aborted).toBe(true);
+    await cleanup.promise;
+    expect(removals).toBe(1);
   });
 
   test("concurrent identical follow-ups claim a retained end-turn session once", async () => {
@@ -274,7 +358,7 @@ describe("session resume", () => {
 
   test("does not send session/resume when sessionCapabilities.resume is not advertised", async () => {
     let removed = false;
-    keepSessionForTests("call_kept_1", "s-kept", {
+    keepSessionForTests(fixtureResumeOwner, "call_kept_1", "s-kept", {
       dir: "/tmp/ocx-agy-acp-kept",
       tmp: "/tmp/ocx-agy-acp-kept/.tmp",
       remove: async () => { removed = true; },

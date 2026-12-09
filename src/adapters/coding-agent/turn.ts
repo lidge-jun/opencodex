@@ -9,6 +9,7 @@ import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget
 import { commandInvocation } from "../../lib/win-exec";
 import { isStandaloneBinary } from "../../lib/standalone";
 import { modelRecordValue } from "../../reasoning-effort";
+import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
 import type { IncomingMeta } from "../base";
 import {
   buildConversationInput,
@@ -511,7 +512,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       // flat cap.
       const explicitWindow = modelRecordValue(provider.modelContextWindows, parsed.modelId);
       const suffixed1m = explicitWindow === undefined && /\[1m\]$/i.test(parsed.modelId) ? 1_000_000 : undefined;
-      const baseModelId = parsed.modelId.replace(/\[[^\]]*\]$/, "");
+      const baseModelId = modelIdWithoutBracketSuffix(parsed.modelId);
       const baseWindow = explicitWindow === undefined && suffixed1m === undefined && baseModelId !== parsed.modelId
         ? modelRecordValue(provider.modelContextWindows, baseModelId)
         : undefined;

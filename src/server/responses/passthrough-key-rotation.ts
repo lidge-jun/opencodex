@@ -1,4 +1,5 @@
-import { isNonReplayableResponse } from "../../lib/upstream-retry";
+import { isAutomaticReplayBlocked, isNonReplayableResponse } from "../../lib/upstream-retry";
+import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { hasKeyPoolFailover, rotateProviderTransportOn429 } from "../../providers/key-failover";
 import type { RouteResult } from "../../router";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
@@ -6,6 +7,26 @@ import { bindRouteReasoningReplayScope } from "./core-replay";
 
 // Passthrough's credential moves share one import site so passthrough-dispatch.ts stays under its line cap.
 export { recoverAutoPausedAccount } from "./account-auto-pause-recovery";
+
+/** Shared Flex capacity is independent of which API key made the request. Read a bounded copy
+ * so the normal error path still owns the original body and Retry-After. Other 429s, including
+ * explicit account quota errors, go through the existing key selection policy. */
+export async function isOpenAiFlexCapacityResponse(response: Response, signal: AbortSignal): Promise<boolean> {
+  if (response.status !== 429 || isNonReplayableResponse(response)) return false;
+  try {
+    const result = await readBoundedResponseBody(response.clone(), { signal, maxBytes: 8192, totalTimeoutMs: 750, inactivityTimeoutMs: 750 });
+    if (!result.displaySafe || result.truncated) return false;
+    const label = (v: unknown) => typeof v === "string" && /^resource[ _]unavailable[.!]?$/i.test(v.trim());
+    if (label(result.text)) return true;
+    const error = JSON.parse(result.text)?.error;
+    if (!error || typeof error !== "object") return false;
+    // Account quota or rate-limit evidence in either field wins over a capacity label.
+    const accountLimit = (v: unknown) => v === "insufficient_quota" || v === "rate_limit_exceeded";
+    if (accountLimit(error.code) || accountLimit(error.type)) return false;
+    if (error.code != null && error.code !== "") return label(error.code);
+    return label(error.type) || label(error.message);
+  } catch { return false; }
+}
 
 /**
  * Key-pool failover for a native passthrough 429 before any output. This wire returns before the
@@ -25,7 +46,7 @@ export async function rotatePassthroughKeyOn429<T>(options: {
   refetch: () => Promise<T>;
 }): Promise<T | undefined> {
   const { config, route, parsed, response, adapterName, refetch } = options;
-  if (response.status !== 429 || isNonReplayableResponse(response) || !hasKeyPoolFailover(route.provider)
+  if (response.status !== 429 || isAutomaticReplayBlocked(response) || !hasKeyPoolFailover(route.provider)
     || route.provider._apiKeyAttempt?.distributed || options.budgetSpent()) return;
   const rotated = rotateProviderTransportOn429(config, route.providerName, route.provider, {
     retryAfter: response.headers.get("retry-after"),

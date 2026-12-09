@@ -1,5 +1,6 @@
 import { buildExecArgv, LinkSshArgumentError, remotePinnedSyncArgv } from "./ssh-argv";
 import { classifyUpdateApply, remoteUpdateApplyArgv } from "./child-gated-ocx";
+import { classifyDesktopApply, DESKTOP_APPLY_TIMEOUT_MS, DESKTOP_HINTS, remoteDesktopApplyArgv, type DesktopApplyVerdict } from "./child-desktop-update";
 import { requireRemotePlatform } from "./remote-platform";
 import { SshRunnerError, type SshRunResult } from "./ssh-runner";
 import { classifySyncResult, childSkipHint } from "./sync-fanout-classify";
@@ -236,7 +237,8 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
     ? { state: "up-to-date", reason: null, ...(plan.installedVersion ? { fromVersion: plan.installedVersion, toVersion: plan.installedVersion } : {}) }
     : { state: "refused", reason: plan.updateReason ?? "plan-unavailable", ...versions };
   if (plan.updateRoute === "owner-action" || plan.updateRoute === "replant") return { state: "owner-action", reason: plan.updateReason,
-    ...(plan.updateReason === "launcher-node-missing" ? { hint: LAUNCHER_HINT } : plan.updateReason === "deb-managed" ? { hint: debChildUpdateHint(target) } : {}),
+    ...(plan.updateReason === "launcher-node-missing" ? { hint: LAUNCHER_HINT } : plan.updateReason === "deb-managed" ? { hint: debChildUpdateHint(target) }
+      : plan.updateReason && Object.hasOwn(DESKTOP_HINTS, plan.updateReason) ? { hint: DESKTOP_HINTS[plan.updateReason] } : {}),
     ...versions };
   if (plan.updateInFlight) return { state: "busy", reason: "update-in-flight", ...versions };
   const suppressed = env.readObservation(record.id)?.suppressedTarget ?? null;
@@ -246,15 +248,17 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   } else if (suppressed !== null) {
     env.writeObservation(record.id, { suppressedTarget: null });    // a manual update clears it (D12 step 2)
   }
-  // H4: the Desktop branch precedes the Windows refusal. 080 replaces this line with the Desktop request runner.
-  if (plan.updateRoute === "desktop-request") return { state: "owner-action", reason: "desktop-app", ...versions };
+  // H4: the Desktop branch precedes the Windows refusal. #9395: a POSIX desktop-request runs the Child's own pinned
+  // ocx update --desktop; observe never routes a Windows Child there, and one that arrives stays an owner action.
+  const desktop = plan.updateRoute === "desktop-request";
+  if (desktop && probe.platform === "windows") return { state: "owner-action", reason: "desktop-app", ...versions };
   if (probe.platform === "windows") return { state: "unsupported", reason: "windows-apply", ...versions }; // D20
-  // updateRoute === "orchestrated" on POSIX.
+  // updateRoute === "orchestrated" or "desktop-request" on POSIX.
   // M9: --not-after is evaluated on the Child's clock. childNowMs was printed at the start of the plan probe, so the
   // window counts from the plan; what is left of it is the window minus the Home's own elapsed time since the probe.
   // Defensive (audit r2 R3): the 60 s probe bound and no queueing between observe and apply make it unreachable today.
   const remaining = APPLY_NOT_AFTER_MS - (env.now() - probe.startedAt);
-  if (remaining < APPLY_MIN_REMAINING_MS) return { state: "busy", reason: "plan-expired", ...versions };
+  if (!desktop && remaining < APPLY_MIN_REMAINING_MS) return { state: "busy", reason: "plan-expired", ...versions };
   const homeClock = probe.childNowMs === null;       // marker missing (should not happen): fall back to the Home clock
   const notAfter = homeClock ? env.now() + remaining : probe.childNowMs! + APPLY_NOT_AFTER_MS;
   const viaLauncher = plan.installKind === "npm" || plan.installKind === "pnpm";      // A4 (H2): apply only, npm/pnpm only
@@ -263,14 +267,14 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   try {
     if (plan.planToken === null) throw new LinkSshArgumentError("invalid plan token");
     argv = buildExecArgv({ alias: record.alias, knownHostsFile: env.knownHostsFile, route: record.explicitRoute ?? null,
-      argv: remoteUpdateApplyArgv({ homeVersion: target, planToken: plan.planToken, notAfter, viaLauncher }, "posix") });
+      argv: desktop ? remoteDesktopApplyArgv(target) : remoteUpdateApplyArgv({ homeVersion: target, planToken: plan.planToken, notAfter, viaLauncher }, "posix") });
   } catch (error) {
     if (error instanceof LinkSshArgumentError) return { state: "failed", reason: "ssh-argument-invalid", ...versions };
     throw error;
   }
   let result: SshRunResult;
   try {
-    result = await env.runner.run(argv, { timeoutMs: Math.min(plan.mutationBoundMs, APPLY_MUTATION_BOUND_MAX_MS) + APPLY_GRACE_MS });
+    result = await env.runner.run(argv, { timeoutMs: desktop ? DESKTOP_APPLY_TIMEOUT_MS + APPLY_GRACE_MS : Math.min(plan.mutationBoundMs, APPLY_MUTATION_BOUND_MAX_MS) + APPLY_GRACE_MS });
   } catch (error) {
     // A spawn failure sent nothing to the Child (as for the sync path), so there is nothing to recover.
     if (error instanceof SshRunnerError && error.code === "spawn") return { state: "failed", reason: "ssh-spawn-failed", ...versions };
@@ -282,10 +286,10 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
     return { state: "uncertain", reason: error instanceof SshRunnerError && error.code === "timeout"
       ? "deadline-exceeded" : "ssh-runner-failed", ...versions };
   }
-  const verdict = classifyUpdateApply(result);
+  const verdict: DesktopApplyVerdict = desktop ? classifyDesktopApply(result, target) : classifyUpdateApply(result);
   if (verdict.suppressTarget) env.writeObservation(record.id, { suppressedTarget: target });
   const verdictVersions = { ...versions, ...(verdict.fromVersion ? { fromVersion: verdict.fromVersion } : {}),
-    ...(verdict.toVersion ? { toVersion: verdict.toVersion } : {}) };
+    ...(verdict.toVersion ? { toVersion: verdict.toVersion } : {}), ...(verdict.desktop ? { desktop: verdict.desktop } : {}) };
   if (verdict.state === "refused" && verdict.reason === "deadline-passed") return { state: "refused", reason: "deadline-passed",
     ...(homeClock ? { hint: CLOCK_SKEW_HINT } : {}),
     ...verdictVersions };
@@ -299,7 +303,8 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   // Resync without a restart; the verdict (and any suppressedTarget written above) stands, the sync is reported beside it.
   if (verdict.state === "failed") return { state: "failed", reason: verdict.reason, ...verdictVersions,
     sync: await pinnedSync(record, "posix", "none", env) };
-  if (verdict.state !== "succeeded") return { state: verdict.state, reason: verdict.reason, ...verdictVersions };
+  if (verdict.state !== "succeeded") return { state: verdict.state, reason: verdict.reason,
+    ...(desktop && verdict.reason && Object.hasOwn(DESKTOP_HINTS, verdict.reason) ? { hint: DESKTOP_HINTS[verdict.reason] } : {}), ...verdictVersions };
   // Always resync: an unsupervised stop removed routing and start alone does not reapply it. The restart obeys A2.
   let { sync, restart, restartUnknown } = await syncWithRestart(record, "posix", job.restart, env);
   if (sync.state === "skipped" && sync.reason === "child-updating") {

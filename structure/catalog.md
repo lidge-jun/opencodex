@@ -1,4 +1,6 @@
 # Model Catalog
+
+For the official key-auth Responses endpoint, the ordinary routed speed picker advertises Flex only for exact models in the published Flex pricing table. Eligibility follows the final model adapter, including a provider-wide Chat adapter overridden to Responses by `modelAdapters`; a final Chat route does not inherit official Flex. Explicit wire and capability opt-outs still apply. Third-party gateways retain their own wire declarations; the catalog never treats Fast or Batch support as Flex evidence.
 WorkBuddy AI discovery and account-scoped cache follow the [WorkBuddy contract](providers/workbuddy.md).
 Activation-owned metadata discovery no longer refreshes known deadlines merely because quota snapshots age. See the [quota activation contract](providers/openai-tiers.md#public-provider-contract). Pool 2 discovery uses the [instance credential ownership contract](providers/anthropic-account-pool.md#discovery-credential-ownership). The retained writer uses an observed catalog's nonblocking runtime snapshot for effort diagnostics; it does not run a synchronous version probe. Unchanged clamp diagnostics follow the [effort-clamp observation contract](catalog-effort-clamp.md). Portable Rust-driven Bun contracts run in `.github/workflows/catalog-async-contracts.yml` on Linux, macOS and Windows.
 

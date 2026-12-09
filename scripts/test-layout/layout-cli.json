@@ -1,0 +1,4 @@
+{
+  "cli-openai-batch-jobs.test.ts": "cli",
+  "cli-desktop-runtime-skew.test.ts": "cli"
+}
