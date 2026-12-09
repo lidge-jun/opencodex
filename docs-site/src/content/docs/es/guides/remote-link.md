@@ -213,6 +213,13 @@ Si `ocx disconnect` se rechaza antes de empezar a restaurar Claude Desktop, por 
 
 ## Solución de problemas
 
+Si **Agregar Child** u `ocx link add` falla cuando un Child con la instalación completa ya puede estar conectado, sigue estos pasos en ambos equipos.
+
+1. Usa el ID del enlace de la respuesta de error. En el Home, ejecuta `ocx link operations --json` y usa únicamente el registro cuyo `reserved.linkId` coincida exactamente con ese ID. Si ya no tienes la respuesta, compara el ID actual que muestra `ocx connect status --json` en el Child afectado con los registros del Home. Continúa solo si puedes confirmar por otra vía que ese enlace corresponde al intento fallido. Varios intentos pueden tener el mismo alias o código de error. Si no se guardó un registro coincidente, aún puedes usar el ID de la respuesta original para comprobar el Child en el paso siguiente.
+2. En el Child, ejecuta `ocx connect status --json`. Si el ID actual coincide con el del intento fallido, ejecuta `ocx disconnect --expect-link <link-id>` y después `ocx restart` si se desconectó. Conserva cualquier enlace con un ID distinto.
+3. Si la limpieza del Home también falló, ejecuta allí `ocx link status --json` y elimina el enlace fallido si coincide el ID. Para comprobar una clave por ID, usa la [API de gestión](/es/reference/management-api/) autenticada del Home. Busca el valor de `reserved.apiKeyId` del registro en `GET /api/keys`. Si esa clave todavía existe, envía `DELETE /api/keys` con el cuerpo JSON `{"id":"<reserved.apiKeyId>"}`, sustituyendo el marcador por el ID real. Los nombres pueden repetirse. Si no tienes un ID verificado, conserva las claves.
+4. Una vez verificada la limpieza en ambos equipos, marca el intento guardado como resuelto en el Home con `ocx link operations resolve --operation-id <operation-id> --yes`. Omite este paso si no se guardó el registro.
+
 Cuando un paso falla, el panel de control muestra la razón y, cuando SSH informó de uno, una breve pista desinfectada de su última línea de error no vacía debajo del mensaje. Los errores de shell remoto pueden aparecer allí incluso cuando el shell remoto emite texto que no es UTF-8; OpenCodex elimina los controles de terminal, las claves de enlace y las consultas de URL y limita la longitud de la pista.
 
 - **No se pudo conectar al host SSH**: el host debe aceptar su clave SSH sin una solicitud de contraseña; `ssh -o BatchMode=yes <alias> true` debe tener éxito desde una terminal. Un ayudante `ProxyCommand` como `cloudflared` debe instalarse en `/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin`, `~/.local/bin` u otro directorio en el PATH OpenCodex se ejecuta con.

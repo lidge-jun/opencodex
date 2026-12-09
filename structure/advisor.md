@@ -405,7 +405,19 @@ original task key is captured before automatic user-role injection and reused by
 Reservations count dispatched failures and cancellations, expire 24 hours from the first
 attempt, survive restarts, and never evict live tasks (512-task capacity). A locked, unavailable
 or full database refuses the expert call while the worker continues. No database is opened
-until an adaptive consultation with stable identity is actually admitted. Manual and preflight
+for writing until an adaptive consultation with stable identity is actually admitted; a read-only
+`exhausted` probe opens an existing file only, never creates one, and reads unavailable as
+not exhausted. A spent task joins the retry-window predicate (`coolingDown`): the runtime probes
+once per request plan and current allowance, refreshing when the live limit changes and ignoring
+the adaptive cap when the live policy changes to manual or preflight. Reservations update that
+cached state. After every consultation, the normal and web-search sidecars check the live runtime
+state and withdraw the tool before continuing the worker when the last allowance was spent,
+including a successful final consultation whose advice is still delivered, or after a `budget`
+refusal. Reporting a paused or spent runtime also removes its tagged worker notice from the
+shared continuation messages; a budget refusal does the same. A continuation replaying signed or
+redacted thinking keeps the notice and tool (its bound prefix); a repeat call gets the refusal. Final
+paired advice and application-owned guidance remain intact. If the live policy or allowance permits
+another consultation, the notice stays. The worker stops seeing an Advisor that can only refuse. Manual and preflight
 policies retain request limits and the existing preflight ledger without the durable task cap.
 Activity and worker results distinguish a request consultation `limit` from a durable task `budget` refusal.
 

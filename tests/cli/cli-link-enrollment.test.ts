@@ -103,10 +103,11 @@ describe("CLI Remote Link enrollment", () => {
   test("residual failures retain fixed Child recovery without remote error text", async () => {
     const h = harness(); try {
       let i = 0;
-      h.deps.fetchImpl = async () => ++i < 3 ? Response.json(i === 1 ? probe : confirm) : Response.json({ error: { code: "child_restart_failed", message: "ocx_data_secret", hint: "ocx_data_secret" }, residual: true, residualKind: "enrollment", residualInstall: "full", linkId, recovery: "ocx_data_secret" }, { status: 502 });
+      h.deps.fetchImpl = async () => ++i < 3 ? Response.json(i === 1 ? probe : confirm) : Response.json({ error: { code: "child_restart_failed", message: "ocx_data_secret", hint: "ocx_data_secret" }, residual: true, residualKind: "enrollment", residualInstall: "full", linkId, operationId: "ocx_data_secret", recovery: "ocx_data_secret" }, { status: 502 });
       expect(await runLinkCommand(["add", "child-a", "--expect-fingerprint", fingerprint], h.deps)).toBe(1);
       // The step can be read long after the attempt, when the Child may belong to another link: it is bound to this attempt's link.
       expect(h.err.join("\n")).toContain(FULL_STEP);
+      expect(h.err.join("\n")).toContain("ocx link operations --json");
       expect(h.err.join("\n")).not.toContain("Before the next step");
       expect(h.err.join("\n")).not.toContain("ocx_data_secret"); expect(h.out).toEqual([]);
     } finally { h.restore(); }
