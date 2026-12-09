@@ -20,7 +20,9 @@ class but auxiliary and prewarm), the ambiguous-resend grant, key rotation, the 
 rewrite and both loops. The physical send boundary (`sendWithConnectionPolicy`, the WebSocket
 send and captured WebSocket admission) asks again and refuses with the fixed no-retry refusal.
 Local refusals answered before any dispatch, and helper requests that are not the turn (search,
-image and vision sidecars, the advisor, JEV decision calls), never seal it. The managed native
+image and vision sidecars, the advisor, JEV decision calls), never seal it. The image loop also
+checks the seal after it reads each iteration and before it fulfills an image or video call: a sealed
+turn cannot carry the result back to the model, so it ends there without paying for generation. The managed native
 Messages relay keeps its exact upstream read pacing and records only the header verdict at receipt.
 `tests/routing/combo-turn-replay-gate.test.ts` drives vetoed and allowed failovers through
 `handleResponses`; `tests/lib/turn-replay-gate.test.ts` covers the state, tap and send boundary.
