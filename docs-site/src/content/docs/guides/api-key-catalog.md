@@ -924,7 +924,8 @@ CLI headlessly (`claude -p`, `stream-json`) once per turn:
 
 OpenCodex can use a Google Antigravity subscription through Google's own CLI instead of replaying an
 Antigravity credential. The `antigravity-acp` preset starts the official Antigravity CLI as `agy acp --sandbox`
-once per turn and talks to it over the Agent Client Protocol on stdin and stdout:
+for a new session and talks to it over the Agent Client Protocol on stdin and stdout. Eligible follow-up
+turns on the same live WebSocket can reuse the retained CLI process:
 
 ```json
 {

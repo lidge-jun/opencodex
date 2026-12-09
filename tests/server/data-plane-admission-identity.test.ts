@@ -120,6 +120,35 @@ test("only a new-history WebSocket warmup retires the prior ACP conversation bef
   expect(data.acpResumeConnection).toBe(fresh);
 });
 
+test.each([false, true])("closing a socket retires its ACP owner before turn cancellation (authenticated=%s)", authenticated => {
+  const thread = "fixture-thread";
+  const headers = new Headers({ "thread-id": thread });
+  const admission = { kind: "loopback", source: "loopback" } as const;
+  const config = loopbackConfig();
+  if (!authenticated) config.apiKeys = [];
+  const principal = authenticated
+    ? resolveContextPrincipal(request({ "x-api-key": config.apiKeys![0]!.key }), config, admission)
+    : undefined;
+  const data = () => buildResponsesWsData(headers, admission, undefined, undefined, undefined, undefined,
+    authenticated ? undefined : mintConnectionReplayScope(thread), principal);
+  const first = data();
+  const other = data();
+  const retired = acpResumeOwner(principal, thread, first.acpResumeConnection, config)!;
+  const live = acpResumeOwner(principal, thread, other.acpResumeConnection, config)!;
+  const cancelledWith: boolean[] = [];
+  first.cancel = () => { cancelledWith.push(retired.signal.aborted); };
+  const handler = createWebsocketHandler({ config, deps: {} } as Parameters<typeof createWebsocketHandler>[0]);
+  const socket = (value: typeof first) => ({ data: value, readyState: 3 }) as Parameters<typeof handler.close>[0];
+  expect(retired.signal.aborted).toBe(false);
+  handler.close(socket(first), 1000, "fixture closed");
+  // Observe the captured signals directly: an owner lookup can itself retire stale authority.
+  expect(retired.signal.aborted).toBe(true);
+  expect(cancelledWith).toEqual([true]);
+  expect(live.signal.aborted).toBe(false);
+  expect(first.replayScope).toBeUndefined();
+  handler.close(socket(other), 1000, "fixture cleanup");
+});
+
 // The admission path already knew WHICH key matched and threw it away. These
 // tests pin two things at once: the id now survives, and no admission decision
 // changed while it started surviving.

@@ -412,7 +412,7 @@ OpenCodex puede gastar una suscripción de Claude a través del propio arnés de
 
 ## Antigravity CLI (ACP, local)
 
-OpenCodex puede usar una suscripción de Google Antigravity a través de la propia CLI de Google en lugar de reproducir una credencial de Antigravity. El preajuste `antigravity-acp` inicia la Antigravity CLI oficial como `agy acp --sandbox` una vez por turno y se comunica con ella mediante el Agent Client Protocol por stdin y stdout:
+OpenCodex puede usar una suscripción de Google Antigravity a través de la propia CLI de Google en lugar de reproducir una credencial de Antigravity. El preajuste `antigravity-acp` inicia la Antigravity CLI oficial como `agy acp --sandbox` para una sesión nueva y se comunica con ella mediante el Agent Client Protocol por stdin y stdout. Los turnos de seguimiento que cumplan los requisitos en el mismo WebSocket activo pueden reutilizar el proceso CLI retenido:
 
 ```json
 {
