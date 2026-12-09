@@ -744,7 +744,8 @@ test("a Desktop bundle's resolve names the command for a skewed runtime and noth
   }
   const desktop = await skewWith({ desktopBundle: () => bundle });
   expect(desktop.relation).toBe("cli-newer");
-  expect(desktop.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+  // A Windows scheduler service on the npm runtime moves onto the bundled runtime.
+  expect(desktop.remedy).toBe('& "C:\\OpenCodex\\ocx.exe" service install');
   expect(desktop.warning).toContain(desktop.remedy!);
   const terminal = await skewWith({ desktopBundle: () => null });
   expect(terminal.relation).toBe("cli-newer");
@@ -753,5 +754,30 @@ test("a Desktop bundle's resolve names the command for a skewed runtime and noth
   const unreadable = await skewWith({ desktopBundle: () => bundle, resolveState: () => { throw new Error("EACCES"); } });
   expect(unreadable.remedy).toBeUndefined();
   expect(unreadable.warning).toContain("does not match the running proxy");
+});
+
+
+test("resolve projects the registered service and whether it runs this CLI's executable (#8938)", async () => {
+  const exe = "C:\\OpenCodex\\ocx.exe";
+  async function serviceWith(resolveState: () => unknown, live = true) {
+    const lines: string[] = [];
+    await runResolve({ json: true }, {
+      ...ioOwnership(), configDir: () => "/h", cliVersion: () => "2.100.5",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      findLive: async () => (live ? fakeLive({ version: "2.100.5" }) : null), stdout: { log: value => lines.push(value) },
+      resolveState: resolveState as never, execPath: () => exe,
+    });
+    return JSON.parse(lines[0]!).service;
+  }
+  const record = (bunPath: string, cliPath: string | null, backend?: string) => ({
+    kind: "state", revision: 1, needsRepair: false,
+    state: { version: 2, codexHome: "C:\\c", opencodexHome: "C:\\o", bunPath, cliPath, ...(backend ? { backend } : {}) },
+  });
+  const win = process.platform === "win32";
+  expect(await serviceWith(() => record("c:\\opencodex\\OCX.EXE", null))).toEqual(
+    win ? { state: "registered", backend: "scheduler", runtime: "this-cli" } : { state: "registered", runtime: "other" });
+  expect(await serviceWith(() => record("C:\\npm\\bun.exe", "C:\\npm\\src\\cli\\index.ts", "native"))).toMatchObject({ state: "registered", runtime: "other" });
+  expect(await serviceWith(() => ({ kind: "none", revision: 0, needsRepair: false }))).toEqual({ state: "none" });
+  expect(await serviceWith(() => { throw new Error("EACCES"); })).toEqual({ state: "unknown" });
 });
 

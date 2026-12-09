@@ -883,6 +883,11 @@ async fn run(app: &AppHandle, started: Instant) {
         }),
     );
     let mut took_over = false;
+    // The service an update stopped already serves again: its stop never landed, or its manager
+    // started it. Nothing is left to resume, and a later deliberate stop must stay stopped (#8938).
+    if answer.scheduler_service_runs_this_cli() {
+        crate::service_resume::finish_resume(app);
+    }
     match resolve::live_verdict(&resolution) {
         resolve::LiveVerdict::Attach => {
             // Without our own id nothing can ever match us, which is the answer Refuse gives.
@@ -1073,6 +1078,29 @@ async fn run(app: &AppHandle, started: Instant) {
         .try_state::<AppState>()
         .is_some_and(|state| waits_on_child(state.child_age()))
         && watch.exit().is_none();
+    // The service an update stopped comes back under its own manager instead of a runtime of this
+    // app's own. A start that fails ends the run with the marker kept, so nothing is started beside a
+    // task that may still be coming up and the next attempt tries the service again (#8938).
+    let resumed = if owns_live_child || took_over {
+        false
+    } else {
+        match resume_service(app, started, &answer.config_home, deadline).await {
+            ResumeOutcome::NotRequested => false,
+            ResumeOutcome::Started => true,
+            ResumeOutcome::Failed(reason) => {
+                fail(
+                    app,
+                    started,
+                    Some(&target),
+                    &registration,
+                    &watch,
+                    Phase::Starting,
+                    reason,
+                );
+                return;
+            }
+        }
+    };
     if owns_live_child {
         report(
             app,
@@ -1080,6 +1108,10 @@ async fn run(app: &AppHandle, started: Instant) {
             Phase::Starting,
             Some("the runtime this app started has not exited; waiting on it again".to_owned()),
         );
+    } else if resumed {
+        // The service an update stopped is starting again under its own manager; the wait below
+        // attaches to it, and this app starts no runtime of its own beside it (#8938).
+        watch.reset();
     } else {
         report(app, started, Phase::Starting, None);
         watch.reset();
@@ -1119,6 +1151,10 @@ async fn run(app: &AppHandle, started: Instant) {
                 );
                 return;
             }
+            if resumed {
+                // The resumed service answers and identified itself: nothing is left to resume.
+                crate::service_resume::finish_resume(app);
+            }
             finish(app, started, endpoint);
             return;
         }
@@ -1150,6 +1186,40 @@ async fn run(app: &AppHandle, started: Instant) {
             DEADLINE.as_secs()
         ),
     );
+}
+
+/// What a run does about a background service an update stopped.
+enum ResumeOutcome {
+    /// Nothing was recorded for this home.
+    NotRequested,
+    /// The service was started; wait for it instead of spawning.
+    Started,
+    /// The start failed; the run ends with this detail and the marker stays.
+    Failed(String),
+}
+
+/// Start the background service an update stopped, when this run is the one recorded for it.
+async fn resume_service(
+    app: &AppHandle,
+    started: Instant,
+    config_home: &str,
+    deadline: Instant,
+) -> ResumeOutcome {
+    match crate::service_resume::resume_if_requested(app, config_home, deadline).await {
+        None => ResumeOutcome::NotRequested,
+        Some(Ok(())) => {
+            report(
+                app,
+                started,
+                Phase::Starting,
+                Some("starting the background service this app stopped for its update".to_owned()),
+            );
+            ResumeOutcome::Started
+        }
+        Some(Err(reason)) => ResumeOutcome::Failed(format!(
+            "the background service this app stopped for its update did not start ({reason}); run 'ocx service start' or 'ocx service uninstall', then choose Retry"
+        )),
+    }
 }
 
 /// What an attach turns into once the recorded owner and the CLI's compatibility answer are
@@ -1975,6 +2045,7 @@ mod tests {
             },
             takeover,
             version_skew: None,
+            service: None,
         }
     }
 

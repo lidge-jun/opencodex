@@ -378,13 +378,17 @@ it bundles, because its dashboard would then drive a runtime it was not built fo
 startup page stops at **Attaching**, shows both versions and names the command that fixes this
 machine. Run it (the Windows commands are written for PowerShell), then choose **Retry**:
 
-- **The proxy is older and runs from the separately installed `opencodex` package** (for example a
-  background service installed with npm): `opencodex update --yes --json --version <app version>`.
-  Unless its JSON result shows both `"applied":true` and `"healthy":true`, run
-  `opencodex service restart`. On macOS and Linux both commands start with `OCX_NO_DESKTOP_HANDOFF=1`,
-  so they and the service refresh the update runs stay with the package rather than the app's `ocx`. Taking the
-  proxy over from the app is not a lasting fix, because the service starts it again at the next
-  sign-in.
+- **On Windows, the proxy is older and is a background service running the separately installed
+  `opencodex` package**: `& "<install folder>\ocx.exe" service install` moves the service onto the
+  app's own runtime (see below), so later app updates update it too.
+- **Elsewhere, or for a native (WinSW) service, the proxy is older and runs from the `opencodex`
+  package**: `opencodex update --yes --json --version <app version>`. Unless its JSON result shows both
+  `"applied":true` and `"healthy":true`, run `opencodex service restart`. On macOS and Linux both
+  commands start with `OCX_NO_DESKTOP_HANDOFF=1`, so they and the service refresh the update runs stay
+  with the package rather than the app's `ocx`.
+
+  Taking the proxy over from the app is not a lasting fix for either, because the service starts
+  it again at the next sign-in.
 - **The proxy is older and is a background service already running the app's bundled `ocx`**:
   `& "<install folder>\ocx.exe" service restart` (on macOS and Linux, the bundled `ocx` path).
 - **The proxy is older and no service manages it**: `& "<install folder>\ocx.exe" stop`; the app
@@ -399,6 +403,23 @@ When the app cannot tell who runs or supervises the proxy, or no command it coul
 (for example another installation's app supervises it), it keeps attaching as before and shows the version
 warning in the startup details. A proxy shared with a Remote Link Home (a Child's client runtime) is
 always attached to.
+
+### The background service uses the app's runtime on Windows
+
+When the desktop app is installed, `ocx service install`, `ocx service repair`, `ocx service restart`
+and the service refresh after `ocx update` make a Task Scheduler service run the app's own
+`ocx.exe` instead of the npm package's runtime, so an app update also updates the service. The app
+stops that service before it installs an update and starts it again when it reopens.
+
+The app is used only when its folder and both executables can be changed by nobody but you and
+the system (the default `Program Files` installation qualifies; a folder on a data drive that
+every user can write to does not), and only when the installed app supports this. Otherwise the
+service keeps the package runtime and the command prints why. The service also remembers the
+package runtime: if the app's `ocx.exe` is missing or incomplete for more than about two minutes,
+for example after uninstalling the app, or keeps exiting right after it starts, the service runs the
+package runtime until a working `ocx.exe` is back. Set
+`OCX_NO_DESKTOP_HANDOFF=1`, or choose a runtime with `OPENCODEX_BUN_PATH`, to keep the package
+runtime. A native (WinSW) service and the Codex auto-start shim keep the package runtime.
 
 ## Widget
 

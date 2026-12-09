@@ -561,7 +561,12 @@ pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
         drain_now(app, reason);
         return RestartReadiness::Busy;
     }
-    let verdict = drain_current(app).await;
+    let drained = drain_current(app).await;
+    let verdict = with_service_stopped(drained, || async {
+        let deadline = Instant::now() + runtime_stop::DEADLINE;
+        crate::service_resume::stop_for_update(app, deadline).await
+    })
+    .await;
     if let Some(coordinator) = app.try_state::<ExitCoordinator>() {
         coordinator.finish_drain(verdict);
     }
@@ -569,6 +574,32 @@ pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
         DrainVerdict::Drained => RestartReadiness::Ready,
         DrainVerdict::Failed => RestartReadiness::DrainFailed,
         DrainVerdict::OwnershipUnknown => RestartReadiness::OwnershipUnknown,
+    }
+}
+
+/// A service running this app's own executable is not this app's child, so the drain left it
+/// serving: when this app never started a runtime, and when its child has since given the port to
+/// that service (the drain then reads the listener as foreign). What the bundled resolve sees live
+/// decides, not what this process once spawned; the installer would otherwise meet that file in
+/// use. Only after a drain that succeeded; a stop that fails keeps the installer from starting
+/// (#8938).
+async fn with_service_stopped<F, Fut>(verdict: DrainVerdict, stop: F) -> DrainVerdict
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    if verdict != DrainVerdict::Drained {
+        return verdict;
+    }
+    match stop().await {
+        Ok(()) => DrainVerdict::Drained,
+        Err(reason) => {
+            crate::logging::log_once(
+                "the background service could not be stopped for the update",
+                &reason,
+            );
+            DrainVerdict::Failed
+        }
     }
 }
 
@@ -606,6 +637,8 @@ pub async fn drain_current(app: &AppHandle) -> DrainVerdict {
         // This app never started a runtime, so it does not stop one.
         return DrainVerdict::Drained;
     };
+    // A listener that is not the recorded child (a stale child record whose port a service took) is
+    // left alone and counts as drained; the update path then stops such a service (#8938).
     match confirm(&proxy, child_pid, &watch).await {
         Ownership::Gone => DrainVerdict::Drained,
         Ownership::Foreign => DrainVerdict::Drained,
@@ -661,10 +694,34 @@ fn hide_windows(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        decide, AbortedRestart, DrainVerdict, ExitCoordinator, ExitDecision, ExitPhase, ExitReason,
-        RestartReadiness, Supervision,
+        decide, with_service_stopped, AbortedRestart, DrainVerdict, ExitCoordinator, ExitDecision,
+        ExitPhase, ExitReason, RestartReadiness, Supervision,
     };
     use crate::tray_availability::TrayAvailability;
+
+    #[test]
+    fn a_stale_child_record_still_stops_the_service_before_the_installer_runs() {
+        // The recorded child exited and a service took the port: the drain reads that listener as
+        // foreign and reports drained (pinned in tests/clients/desktop-exit-ownership.test.ts).
+        // The service stop then runs, and only its success lets the installer start (#8938).
+        let refused =
+            tauri::async_runtime::block_on(with_service_stopped(DrainVerdict::Drained, || async {
+                Err("ocx service stop exited with 1".to_owned())
+            }));
+        assert_eq!(refused, DrainVerdict::Failed);
+        let stopped =
+            tauri::async_runtime::block_on(with_service_stopped(DrainVerdict::Drained, || async {
+                Ok(())
+            }));
+        assert_eq!(stopped, DrainVerdict::Drained);
+        // A drain that did not finish never reaches the service stop.
+        for verdict in [DrainVerdict::Failed, DrainVerdict::OwnershipUnknown] {
+            let kept = tauri::async_runtime::block_on(with_service_stopped(verdict, || async {
+                panic!("the service stop must not run after an unfinished drain")
+            }));
+            assert_eq!(kept, verdict);
+        }
+    }
 
     #[test]
     fn stop_quit_and_update_stop_wanting_a_runtime_and_only_a_resume_restores_it() {

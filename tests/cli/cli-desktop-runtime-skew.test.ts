@@ -38,26 +38,38 @@ function ctx(overrides: Partial<DesktopSkewContext> = {}): DesktopSkewContext {
 const cliNewer = () => computeVersionSkew("2.100.5", "2.100.3");
 
 describe("Desktop runtime skew remedy (#8938)", () => {
-  test("an npm-runtime service names the exact-version update of that package, then its restart", () => {
+  test("a Windows scheduler service on the npm runtime is moved onto this app's runtime", () => {
     const skew = withDesktopSkewRemedy(cliNewer(), ctx());
     expect(skew.relation).toBe("cli-newer");
-    expect(skew.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+    expect(skew.remedy).toBe(OCX + " service install");
+    expect(skew.warning).toContain(OCX + " service install");
+    expect(skew.warning).toContain("falls back to the package runtime");
+    expect(skew.warning).toContain("next sign-in");
+  });
+
+  test("elsewhere an npm-runtime service names the exact-version update of that package, then its restart", () => {
+    const skew = withDesktopSkewRemedy(cliNewer(), ctx({
+      bundle: { ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" },
+      service: state({ backend: undefined }),
+    }));
+    expect(skew.relation).toBe("cli-newer");
+    expect(skew.remedy).toBe("OCX_NO_DESKTOP_HANDOFF=1 opencodex update --yes --json --version 2.100.5");
     expect(skew.warning).toContain("2.100.5");
     expect(skew.warning).toContain("2.100.3");
     expect(skew.warning).toContain("opencodex update --yes --json --version 2.100.5");
     expect(skew.warning).toContain('unless its result shows both "applied":true and "healthy":true');
-    expect(skew.warning).toContain("run: opencodex service restart)");
-    expect(skew.warning).not.toContain("OCX_NO_DESKTOP_HANDOFF");
     // macOS and Linux hand service verbs to the Desktop's ocx, including the service repair a
     // successful update runs; both the update and the restart have to stay with the package.
-    const linux = withDesktopSkewRemedy(cliNewer(), ctx({ bundle: { ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" } }));
-    expect(linux.remedy).toBe("OCX_NO_DESKTOP_HANDOFF=1 opencodex update --yes --json --version 2.100.5");
-    expect(linux.warning).toContain("with: OCX_NO_DESKTOP_HANDOFF=1 opencodex update --yes --json --version 2.100.5 (");
-    expect(linux.warning).toContain("run: OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart)");
+    expect(skew.warning).toContain("with: OCX_NO_DESKTOP_HANDOFF=1 opencodex update --yes --json --version 2.100.5 (");
+    expect(skew.warning).toContain("run: OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart)");
+    // Windows hands off by PATH only, where `opencodex` is never the Desktop's command.
+    const native = withDesktopSkewRemedy(cliNewer(), ctx({ service: state({ backend: "native" }) }));
+    expect(native.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+    expect(native.warning).toContain("run: opencodex service restart)");
+    expect(native.warning).not.toContain("OCX_NO_DESKTOP_HANDOFF");
     expect(skew.warning).toContain("next sign-in");
     // The shell's refusal detail says it did not attach; the warning also sits beside an offered takeover.
     expect(skew.warning).not.toContain("did not attach");
-    // PR1 never points the service at the Desktop's own executable.
     expect(skew.warning).not.toContain("service install");
   });
 
@@ -70,6 +82,13 @@ describe("Desktop runtime skew remedy (#8938)", () => {
     const skew = withDesktopSkewRemedy(cliNewer(), ctx({ service: state({ bunPath: "e:\\app\\OPENCODEX\\ocx.exe", cliPath: null }) }));
     expect(skew.remedy).toBe(OCX + " service restart");
     expect(skew.warning).toContain(OCX + " service restart");
+    // The call operator is PowerShell syntax; cmd.exe rejects it.
+    expect(skew.warning.endsWith(" Run that command in PowerShell.")).toBe(true);
+    const posix = withDesktopSkewRemedy(cliNewer(), ctx({
+      bundle: { ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" },
+      service: state({ bunPath: "/usr/bin/ocx", cliPath: null }),
+    }));
+    expect(posix.warning).not.toContain("PowerShell");
   });
 
   test("a service on some other standalone executable has no command this app can name", () => {
