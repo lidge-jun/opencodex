@@ -86,9 +86,23 @@ describe("routed capacity evidence", () => {
     expect(routedCapacityFromReports({ providers }, [report("removed", 10)], now)).toBe(false);
     expect(routedCapacityFromReports({ providers }, [report("openai", 100), report("anthropic", 47)], now)).toBe(true);
   });
-  test("an exhausted or unreported provider does not count", () => {
+  test("an exhausted or unreported subscription does not count", () => {
     expect(routedCapacityFromReports({ providers }, [report("anthropic", 100)], now)).toBe(false);
     expect(routedCapacityFromReports({ providers }, [], now)).toBe(false);
+  });
+  test("a separate API key without a quota probe keeps the composer available when subscriptions are exhausted", () => {
+    const api: OcxProviderConfig = { adapter: "openai-responses", authMode: "key", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-api-key" };
+    const subscriptions = [report("openai", 100), report("anthropic", 100)];
+    const capacity = (overrides: Partial<OcxProviderConfig>) => routedCapacityFromReports({ providers: { ...providers, "openai-api": { ...api, ...overrides } } }, subscriptions, now);
+    expect(capacity({})).toBe(true);
+    expect(capacity({ disabled: true })).toBe(false);
+    expect(capacity({ authMode: "forward" })).toBe(false);
+    expect(capacity({ apiKey: undefined })).toBe(false);
+    expect(capacity({ apiKey: "${OCX_DESKTOP_TEST_MISSING_API_KEY}" })).toBe(false);
+    expect(capacity({ apiKeyPool: [{ id: "paused", key: "fixture-api-key", disabled: true }] })).toBe(false);
+    expect(routedCapacityFromReports({ providers: { "openai-api": api } }, [report("openai-api", 100)], now)).toBe(false);
+    const deepseek: OcxProviderConfig = { ...api, adapter: "openai-chat", baseUrl: "https://api.deepseek.com" };
+    expect(routedCapacityFromReports({ providers: { deepseek } }, [], now)).toBe(false);
   });
 });
 

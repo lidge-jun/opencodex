@@ -1303,14 +1303,20 @@ If prerequisites are missing, observation stays off and the model proxy continue
 Saving this preference does not start or stop the current service. Use its separate service
 controls for immediate changes. If a save cannot be confirmed, refresh its status before retrying.
 
-To keep Send open while the ChatGPT account is exhausted and another provider still has quota,
+To keep Send open while the ChatGPT account is exhausted and another provider is available,
 use **Set up everything** after authorizing Desktop actions. One confirmation prepares and trusts
 the certificate, starts the service, turns on **Resume observation when OpenCodex starts** and
-**Keep Send open while another provider has quota**, and starts that routed policy immediately.
+**Keep Send open while another provider is available**, and starts that routed policy immediately.
+An enabled API provider with an active key can count even when it has no quota endpoint.
+Its own billing and rate limits still apply. A provider with a reported exhausted quota does not count.
 An already prepared certificate is trusted only if it still has the fingerprint shown when you
 confirmed. If setup stops partway, choose **Refresh status**, resolve any reported prerequisite,
 then choose **Set up everything** and confirm again; steps already done are skipped. When setup
 succeeds, save drafts, close Codex and choose **Open Codex** in the panel.
+
+If the panel says native routing no longer matches, review the integration, save drafts and close
+Codex. Choose **Stop service**, then **Set up everything** to verify the current routing before using
+**Open Codex** again. You can reuse the trusted certificate.
 
 Once both startup preferences are on, each OpenCodex start resumes observation and the routed
 policy without any action or code. If startup observation cannot start (a missing prerequisite or

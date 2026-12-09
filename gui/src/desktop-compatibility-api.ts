@@ -175,10 +175,12 @@ export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal
     await runCompatibilityAction(apiBase, { target: "certificate", action: "trust", fingerprint: expected }, signal);
   }
   const runtime = await readCompatibilityRuntime(apiBase, signal);
+  if (runtime.phase === "running" && runtime.contextFailure) throw new CompatibilityApiError(runtime.contextFailure);
   if (runtime.phase === "off") await runCompatibilityAction(apiBase, { target: "runtime", action: "start" }, signal);
   let settings = await readCompatibilityStartupSettings(apiBase, signal);
   if (!settings.startOnProxyStart || !settings.routedProviderUnlock) settings = await saveCompatibilityStartupSettings(apiBase, settings, true, signal, true);
   const final = await syncRoutedRuntime(apiBase, true, signal);
+  if (final.contextFailure) throw new CompatibilityApiError(final.contextFailure);
   if (final.phase !== "running" || final.usage?.mode !== "routed") throw new CompatibilityApiError("setup_incomplete");
   return settings;
 }

@@ -111,16 +111,18 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const available = !!snapshot?.certificate.supported && !!snapshot.runtime.supported;
   const idle = snapshot?.runtime.phase === "off" && !snapshot.certificate.busy;
   const running = snapshot?.runtime.phase === "running";
-  // A runtime confirmation is only meaningful while the service still runs.
-  if (choice?.target === "runtime" && snapshot && !running) { setChoice(null); setAcknowledged(false); }
-  const routedActive = running && snapshot?.runtime.usage?.mode === "routed";
+  const routingInvalid = running && snapshot?.runtime.contextFailure === "native_routing_unverified";
+  // Drop confirmations when the action can no longer run.
+  if (snapshot && (choice?.target === "runtime" && (!running || routingInvalid)
+    || choice?.target === "setup" && running && snapshot.runtime.contextFailure)) { setChoice(null); setAcknowledged(false); }
+  const routedActive = running && !snapshot?.runtime.contextFailure && snapshot?.runtime.usage?.mode === "routed";
   // Ready: routed now and saved to resume at the next proxy start, so the pairing card can fold away.
   const ready = available && snapshot?.certificate.state === "trusted" && routedActive
     && startup.data?.startOnProxyStart === true && startup.data.routedProviderUnlock;
   const actions: PanelAction[] = [];
   if (snapshot && available) {
     const cert = snapshot.certificate;
-    if (!ready && (idle || running) && ["missing", "prepared", "trusted"].includes(cert.state)) actions.push({ target: "setup", action: "setup", fingerprint: cert.fingerprint });
+    if (!ready && (idle || running && !snapshot.runtime.contextFailure) && ["missing", "prepared", "trusted"].includes(cert.state)) actions.push({ target: "setup", action: "setup", fingerprint: cert.fingerprint });
     if (idle && cert.state === "missing") actions.push({ target: "certificate", action: "prepare" });
     if (idle && cert.fingerprint) {
       if (cert.state === "prepared") actions.push({ target: "certificate", action: "trust", fingerprint: cert.fingerprint });
@@ -129,8 +131,8 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       if (["prepared", "trusted", "expired", "renewal-required"].includes(cert.state)) actions.push({ target: "certificate", action: "renew", fingerprint: cert.fingerprint });
     }
     if (idle && cert.state === "trusted") actions.push({ target: "runtime", action: "start" });
-    if (running) actions.push({ target: "runtime", action: "launch" }, { target: "runtime", action: "observe" }, { target: "runtime", action: "apply" });
-    if (running && !routedActive) actions.push({ target: "runtime", action: "routed" });
+    if (running && !routingInvalid) actions.push({ target: "runtime", action: "launch" }, { target: "runtime", action: "observe" }, { target: "runtime", action: "apply" });
+    if (running && !routingInvalid && !routedActive) actions.push({ target: "runtime", action: "routed" });
     if (running || snapshot.runtime.phase === "cleanup-required") actions.push({ target: "runtime", action: "stop" });
   }
   const certTone = snapshot?.certificate.state === "trusted" ? "ok" : snapshot?.certificate.state === "missing" ? "idle" : "warn";
@@ -181,7 +183,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       {snapshot.runtime.usage?.mode === "apply" && <InlineBanner tone="warn">{t("desktopCompat.trialRisk")}</InlineBanner>}
       {snapshot.runtime.usage?.mode === "observe" && snapshot.runtime.usage.phase.endsWith("awaiting-original-response") && <InlineBanner tone="warn" role="status">{t("desktopCompat.cacheRefreshHint")}</InlineBanner>}
       {snapshot.runtime.contextFailure && <InlineBanner tone="warn" role="status">{t(errorLabel[snapshot.runtime.contextFailure])}</InlineBanner>}
-      {running && <p className="muted text-control">{t("desktopCompat.reconnectHint")}</p>}
+      {running && !routingInvalid && <p className="muted text-control">{t("desktopCompat.reconnectHint")}</p>}
       {snapshot.runtime.usage?.observation && <p className="muted text-control" role="status">{t("desktopCompat.observation", {
         json: snapshot.runtime.usage.observation.jsonSnapshots, sse: snapshot.runtime.usage.observation.streamSnapshots,
         streams: snapshot.runtime.usage.observation.validatedActiveStreams,

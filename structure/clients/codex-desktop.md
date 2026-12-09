@@ -225,9 +225,11 @@ The `routed-provider-capacity` activation scope is a standing alternative to tha
 exhausted ChatGPT account whose user routes turns to other OpenCodex providers. It needs the same
 account-wide consent and identity check but no exhaustion observation, and it has no trial
 deadline. Each eligible record is corrected only while `routed-capacity.ts` finds a configured,
-enabled provider other than the native ChatGPT forward provider whose provider quota report is not
-exhausted; it reads the dashboard's provider quota reports, so a provider without quota evidence
-never counts. Otherwise the original record passes. The runtime rechecks capacity every 30 seconds
+enabled provider other than the native ChatGPT forward provider with a non-exhausted quota report,
+or a route with a resolvable active API key for which OpenCodex has no quota probe. If a report
+exists, its exhaustion result takes precedence. A failed supported quota probe does not count as
+capacity. API routes retain the limits enforced by their upstream provider. Otherwise the
+original record passes. The runtime rechecks capacity every 30 seconds
 and closes bound usage streams when it changes, so the app reads a matching snapshot. A failed
 capacity read is not a change. The watch is bound to the activation generation, so each routed
 activation starts from a fresh baseline even when observation and a new activation both happen

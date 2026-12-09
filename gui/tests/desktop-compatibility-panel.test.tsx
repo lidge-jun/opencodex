@@ -309,7 +309,7 @@ test("an uncertain auto-start write is not replayed and refresh recovers its com
 });
 test("the routed toggle asks for consent, saves both startup preferences and moves the running service at once", async () => {
   server(false, "trusted", "observing"); const container = await mount();
-  const toggle = button(container, "Keep Send open while another provider has quota");
+  const toggle = button(container, "Keep Send open while another provider is available");
   const writes = () => requests.filter(req => req.method === "POST" && (req.url.endsWith("/settings") || req.url.endsWith("/runtime")));
   await act(async () => toggle.click());
   expect(writes()).toHaveLength(0);
@@ -322,7 +322,7 @@ test("the routed toggle asks for consent, saves both startup preferences and mov
 });
 test("a machine session change discards a pending routed consent", async () => {
   server(false, "trusted", "observing"); const container = await mount();
-  const toggle = button(container, "Keep Send open while another provider has quota");
+  const toggle = button(container, "Keep Send open while another provider is available");
   await act(async () => toggle.click());
   const fieldset = toggle.closest(".panel")!.querySelector("fieldset") as HTMLElement;
   await act(async () => (fieldset.querySelector("input[type=checkbox]") as HTMLInputElement).click());
@@ -347,7 +347,7 @@ test("a saved routed withdrawal whose runtime step failed offers a runtime-only 
     return Response.json({ ok: true, runtime: { supported: true, phase: "running", running: true, usage: { mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } });
   }) as typeof fetch;
   const container = await mount();
-  const toggle = button(container, "Keep Send open while another provider has quota");
+  const toggle = button(container, "Keep Send open while another provider is available");
   await act(async () => toggle.click());
   const setting = toggle.closest(".panel") as HTMLElement;
   await act(async () => button(setting, "Refresh status").click());
@@ -359,7 +359,7 @@ test("a saved routed withdrawal whose runtime step failed offers a runtime-only 
   expect(requests.filter(req => req.method === "POST" && req.url.endsWith("/runtime")).at(-1)?.body).toEqual({ action: "observe", confirmed: true });
   expect(mode).toBe("observe");
 });
-function routedServer(state: { routed: boolean; startup: boolean; mode: string; failApply: boolean; settingsBroken?: boolean; stopped?: boolean }) {
+function routedServer(state: { routed: boolean; startup: boolean; mode: string; failApply: boolean; settingsBroken?: boolean; stopped?: boolean; contextFailure?: string }) {
   requests.length = 0;
   globalThis.fetch = (async (input, init) => {
     const url = String(input), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -377,12 +377,26 @@ function routedServer(state: { routed: boolean; startup: boolean; mode: string; 
     }
     if (url.endsWith("/certificate")) return Response.json({ ok: true, certificate: { supported: true, mutationAuthorized: true, state: "trusted", busy: null, fingerprint: "A".repeat(64) } });
     if (state.stopped) return Response.json({ ok: true, runtime: { supported: true, phase: "off", running: false } });
-    return Response.json({ ok: true, runtime: { supported: true, phase: "running", running: true, usage: { mode: state.mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } });
+    return Response.json({ ok: true, runtime: { supported: true, phase: "running", running: true, contextFailure: state.contextFailure, usage: { mode: state.mode, phase: "observing", outputs: 0, appCacheConfirmed: false } } });
   }) as typeof fetch;
 }
+test("a trusted certificate with invalidated routing offers service restart instead of managed launch", async () => {
+  const state = { routed: true, startup: true, mode: "observe", failApply: false, contextFailure: undefined as string | undefined };
+  routedServer(state); const container = await mount();
+  await act(async () => button(container, "Set up everything").click());
+  expect(container.querySelector("fieldset")).not.toBeNull();
+  state.contextFailure = "native_routing_unverified";
+  const refresh = container.querySelector<HTMLButtonElement>(".acc-desktop__refresh")!;
+  await act(async () => refresh.click());
+  expect(container.querySelector("fieldset")).toBeNull();
+  expect(container.textContent).toContain("before running setup again");
+  expect(container.textContent).not.toContain("Open Codex");
+  expect(container.textContent).not.toContain("Set up everything");
+  expect(button(container, "Stop service").disabled).toBe(false);
+});
 test("a pending routed activation retry needs a fresh acknowledgment and is dropped on a machine session change", async () => {
   routedServer({ routed: false, startup: true, mode: "observe", failApply: true }); const container = await mount();
-  const toggle = button(container, "Keep Send open while another provider has quota");
+  const toggle = button(container, "Keep Send open while another provider is available");
   const setting = toggle.closest(".panel") as HTMLElement;
   await act(async () => toggle.click());
   await act(async () => (setting.querySelector("fieldset input[type=checkbox]") as HTMLInputElement).click());
@@ -435,7 +449,7 @@ test("startup settings that become unreadable disable the switches without block
   await act(async () => panelRefresh.click());
   expect(button(container, "Stop service").disabled).toBe(false);
   expect(autoStart.disabled).toBe(true);
-  expect(button(container, "Keep Send open while another provider has quota").disabled).toBe(true);
+  expect(button(container, "Keep Send open while another provider is available").disabled).toBe(true);
   expect(autoStart.closest(".panel")!.textContent).toContain("settings_invalid");
 });
 test("a routed confirmation for a service that stopped reports an error, not success", async () => {
