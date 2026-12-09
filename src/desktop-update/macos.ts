@@ -12,9 +12,12 @@
  * next apply under the installation lease finishes or undoes an interrupted one. `--check` only
  * reports what it would recover.
  */
-import { basename, dirname, join } from "node:path";
+import { posix } from "node:path";
 import type { ApplyInput, ApplyOutcome, Capability, PayloadApplier, PendingRecovery, RecoveryResult } from "./apply";
 import { macosTarget } from "./targets";
+
+// A macOS bundle path is POSIX on every host this module is tested or compiled on.
+const { basename, dirname, join } = posix;
 
 export const MAC_BUNDLE_ID = "com.opencodex.desktop";
 export const MAC_EXECUTABLE = "opencodex-desktop";
