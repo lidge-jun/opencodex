@@ -122,8 +122,8 @@ and overrides only conflicting keys for the child process.
 | Relative `{file:…}` paths | Still resolve against the config file that originally defined them |
 
 If a global or project config also defines the provider under `provider.opencodex` or
-`providers.opencodex`, the launcher prints an informational note: the runtime layer from
-`ocx opencode` overrides it for that launch.
+`providers.opencodex`, the launcher prints an informational note with the "wired" line: the runtime
+layer from `ocx opencode` overrides it for that launch.
 
 ### When an opencode background service is running
 

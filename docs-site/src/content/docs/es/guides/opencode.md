@@ -99,7 +99,7 @@ Solo para ese inicio, opencodex añade los dos bloques generados, `provider.open
 | Configuración en línea (`OPENCODE_CONFIG_CONTENT`) | Recibe los bloques generados `provider.opencodex` y `providers.opencodex`, combinados con la configuración en línea heredada |
 | Rutas relativas `{file:…}` | Se resuelven respecto del archivo de configuración que las definió |
 
-Si la configuración global o del proyecto ya define `provider.opencodex` o `providers.opencodex`, el lanzador muestra una nota informativa: la capa de `ocx opencode` tiene prioridad durante ese inicio.
+Si la configuración global o del proyecto ya define `provider.opencodex` o `providers.opencodex`, el lanzador muestra, junto con la línea de conexión, una nota informativa: la capa de `ocx opencode` tiene prioridad durante ese inicio.
 
 <a id="when-an-opencode-background-service-is-running"></a>
 
