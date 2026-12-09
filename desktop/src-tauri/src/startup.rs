@@ -883,6 +883,11 @@ async fn run(app: &AppHandle, started: Instant) {
         }),
     );
     let mut took_over = false;
+    // The service an update stopped already serves again: its stop never landed, or its manager
+    // started it. Nothing is left to resume, and a later deliberate stop must stay stopped (#8938).
+    if answer.scheduler_service_runs_this_cli() {
+        crate::service_resume::finish_resume(app);
+    }
     match resolve::live_verdict(&resolution) {
         resolve::LiveVerdict::Attach => {
             // Without our own id nothing can ever match us, which is the answer Refuse gives.

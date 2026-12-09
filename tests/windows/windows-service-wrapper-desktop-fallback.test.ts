@@ -25,6 +25,10 @@ describe("Desktop-runtime service wrapper (#8938)", () => {
     expect(lines).toContain('set "OCX_FALLBACK_BUN=C:\\npm\\opencodex\\node_modules\\bun\\bin\\bun.exe"');
     expect(lines).toContain('if not exist "%OCX_BUN%" goto desktop_missing');
     expect(lines).toContain(`if %OCX_DESKTOP_WAITS% GTR ${DESKTOP_RUNTIME_WAITS} goto fallback_run`);
+    // The package backup restore needs OCX_PKG_DIR, which this wrapper never sets: with it unset the
+    // restore would look for backups beside the drive root.
+    expect(lines).not.toContain("  call :restore_backup");
+    expect(script).not.toContain("OCX_PKG_DIR=");
     // The fallback's provenance is replaced as a pair, inside a setlocal that the next loop does not inherit.
     const start = lines.indexOf(":fallback_start");
     expect(lines.slice(start, start + 6)).toEqual([
