@@ -745,7 +745,7 @@ test("a Desktop bundle's resolve names the command for a skewed runtime and noth
   const desktop = await skewWith({ desktopBundle: () => bundle });
   expect(desktop.relation).toBe("cli-newer");
   // A Windows scheduler service on the npm runtime moves onto the bundled runtime.
-  expect(desktop.remedy).toBe('"C:\\OpenCodex\\ocx.exe" service install');
+  expect(desktop.remedy).toBe('& "C:\\OpenCodex\\ocx.exe" service install');
   expect(desktop.warning).toContain(desktop.remedy!);
   const terminal = await skewWith({ desktopBundle: () => null });
   expect(terminal.relation).toBe("cli-newer");
