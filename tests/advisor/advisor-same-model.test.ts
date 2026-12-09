@@ -1,7 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createAdvisorRuntimePlan } from "../../src/advisor/runtime";
 import { createAdvisorActivityStore } from "../../src/advisor/activity";
 import { createAdvisorPreflightLedger } from "../../src/advisor/state";
+import { createAdvisorTaskBudget } from "../../src/advisor/budget";
 import {
   advisorModelMatchesWorker,
   resolveAdvisorSettings,
@@ -204,4 +208,39 @@ test("management and CLI accept and clear fallbackModel", async () => {
   expect(await handleAdvisorCommand(["set", "--fallback-model", "gpt-6-astra", "--json"], deps)).toBe(0);
   expect(await handleAdvisorCommand(["set", "--fallback-model", "", "--json"], deps)).toBe(0);
   expect(bodies).toEqual([{ fallbackModel: "gpt-6-astra" }, { fallbackModel: "" }]);
+});
+
+test("a fallback consultation that spends the last task allowance withdraws the Advisor for that task", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ocx-advisor-fallback-budget-"));
+  try {
+    const budget = createAdvisorTaskBudget(join(dir, "advisor-budget.sqlite"));
+    const models = loopback();
+    const activities = createAdvisorActivityStore();
+    const cfg = config({ model: "anthropic/claude-opus-5-5", fallbackModel: "gpt-6-astra", policy: "adaptive", maxConsultationsPerTask: 1 });
+    const make = () => createAdvisorRuntimePlan({
+      config: cfg, workerIdentity: "claude-opus-5-5 (provider anthropic)", workerModelId: opus.modelId,
+      workerProviderName: opus.providerName, ledger: createAdvisorPreflightLedger(), activities, budget,
+      baseUrlOverride: "http://advisor.test",
+    })!;
+    const first = make();
+    expect(first.coolingDown(parsed())).toBe(false);
+    expect((await first.consult(parsed(), "manual", "Is this design sound?")).ok).toBe(true);
+    // The fallback took the only allowance, so the same plan and a later worker request withdraw the tool.
+    expect(first.coolingDown(parsed())).toBe(true);
+    const later = make();
+    expect(later.coolingDown(parsed())).toBe(true);
+    const refused = await later.consult(parsed(), "manual", "Anything else?");
+    expect(refused.blocked).toBe("budget");
+    expect(models).toEqual(["gpt-6-astra"]);
+    // Newest first: the refusal and the consultation both name the effective fallback model.
+    expect(activities.snapshot().map(entry => [entry.advisorModel, entry.status])).toEqual([
+      ["gpt-6-astra", "blocked"],
+      ["gpt-6-astra", "ok"],
+    ]);
+    // Switching the live policy to manual makes the same plan offer the Advisor again.
+    cfg.advisor = { ...cfg.advisor!, policy: "manual" };
+    expect(later.coolingDown(parsed())).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
