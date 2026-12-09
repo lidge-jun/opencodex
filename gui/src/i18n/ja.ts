@@ -4729,6 +4729,7 @@ export const ja: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex は実行されていません",
   "remoteLink.child.ownerAction.legacy-ocx": "この Child の OpenCodex を手動で更新してください",
   "remoteLink.child.ownerAction.desktop-app-owned": "この Child の OpenCodex Desktop で「アップデートを確認」を使用してください",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "この Child で OpenCodex Desktop を終了して再度開き、更新後のバージョンで実行してください",
   "remoteLink.child.ownerAction.goat": "GOAT がこの Child を最新に保ちます",
   "remoteLink.child.ownerAction.launcher-node-missing": "この Child に Node.js がありません。インストールしてからそこで更新してください",
   "remoteLink.child.ownerAction.launcher-bypassed": "この Child の起動方法は OpenCodex の更新処理を通りません。手動で更新してください",

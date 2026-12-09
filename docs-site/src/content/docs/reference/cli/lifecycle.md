@@ -1522,7 +1522,7 @@ reports `reason: "latest_unavailable"` and the dashboard offers a retry.
 #### Headless Desktop update
 
 ```bash
-ocx update --desktop [--check] [--json]
+ocx update --desktop [--check] [--json] [--version <version>]
 ```
 
 Updates an OpenCodex Desktop installation without its window, for example over SSH or from an
@@ -1601,7 +1601,10 @@ including usage and unsupported installations, with `outcome`, `exitCode`, `plat
 `capability` (`supported`, `elevation`, `reason`), `pendingRecovery`, `runtime`,
 `installer`, `backup`, `reason` and `message`; progress goes to stderr. `ocx update --plan --json`
 keeps reporting such installations as `reason: "desktop-app-owned"`; an orchestrator then runs
-`ocx update --desktop --check --json` to learn whether this host can update headlessly.
+`ocx update --desktop --check --json` to learn whether this host can update headlessly. `--version <version>`
+acts only on that published version: when the release feed announces another one, the command ends
+`refused` with reason `version_mismatch` (exit 1) before downloading anything, on `--check` and on an
+update. A Home updating a linked Desktop Child passes its own version this way.
 
 When `ocx status` on a Windows Desktop installation sees an installed version newer than the
 running proxy, its version warning names both versions and prints this command.
@@ -1727,7 +1730,7 @@ ocx link sync --link-id <id> (--restart-app-server-only | --restart-codex --yes)
 ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wait] [--json]
 ```
 
-These commands start one job on the Home for Home-initiated Children and print it as an `ocx.link.child-job/1` document: `{schema, jobId, op, trigger, restart, state, createdAt, finishedAt, items}`. Each item carries `linkId`, `alias`, `state`, `reason`, `startedAt` and `finishedAt`, and where they apply `hint`, `fromVersion`, `toVersion`, `sync` (`{state, reason}`) and `restart` (`{requested, outcome}`, where `outcome` is `requested`, `unsupported`, `not-run` or `skipped`). What each command runs on the Child, the version floors and the Windows and `ocx-child` limits are in [Operating Children from the Home](/guides/remote-link/#operating-children-from-the-home). A restart names exactly one link; `update`, `restart-codex` and `--restart-codex` need `--yes`.
+These commands start one job on the Home for Home-initiated Children and print it as an `ocx.link.child-job/1` document: `{schema, jobId, op, trigger, restart, state, createdAt, finishedAt, items}`. Each item carries `linkId`, `alias`, `state`, `reason`, `startedAt` and `finishedAt`, and where they apply `hint`, `fromVersion`, `toVersion`, `sync` (`{state, reason}`) and `restart` (`{requested, outcome}`, where `outcome` is `requested`, `unsupported`, `not-run` or `skipped`); an update of a Desktop Child also carries `desktop` (`{outcome, artifactSha256, runtimeVersion}`: the headless outcome, the SHA-256 of the payload the Child verified, or null, and the version its restarted OpenCodex answered with, or null). What each command runs on the Child, the version floors and the Windows and `ocx-child` limits are in [Operating Children from the Home](/guides/remote-link/#operating-children-from-the-home). A restart names exactly one link; `update`, `restart-codex` and `--restart-codex` need `--yes`.
 
 | Exit | Meaning |
 |---|---|

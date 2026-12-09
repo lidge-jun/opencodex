@@ -4730,6 +4730,7 @@ export const tr: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex çalışmıyor",
   "remoteLink.child.ownerAction.legacy-ocx": "Bu Child üzerindeki OpenCodex’i elle güncelleyin",
   "remoteLink.child.ownerAction.desktop-app-owned": "Bu Child üzerindeki OpenCodex Desktop’ta “Güncellemeleri denetle”yi kullanın",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "Güncellenen sürümü çalıştırması için bu Child üzerinde OpenCodex Desktop'tan çıkıp yeniden açın",
   "remoteLink.child.ownerAction.goat": "GOAT bu Child’ı güncel tutar",
   "remoteLink.child.ownerAction.launcher-node-missing": "Bu Child üzerinde Node.js yok; kurup orada güncelleyin",
   "remoteLink.child.ownerAction.launcher-bypassed": "Bu Child’ın başlatıcısı OpenCodex güncelleyicisini atlıyor; elle güncelleyin",

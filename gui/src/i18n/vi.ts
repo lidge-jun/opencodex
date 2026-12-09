@@ -4699,6 +4699,7 @@ export const vi: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex không chạy",
   "remoteLink.child.ownerAction.legacy-ocx": "Cập nhật OpenCodex trên máy con này thủ công",
   "remoteLink.child.ownerAction.desktop-app-owned": "Dùng “Kiểm tra cập nhật” trong OpenCodex Desktop trên máy con này",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "Thoát rồi mở lại OpenCodex Desktop trên máy con này để chạy phiên bản đã cập nhật",
   "remoteLink.child.ownerAction.goat": "GOAT giữ máy con này luôn cập nhật",
   "remoteLink.child.ownerAction.launcher-node-missing": "Máy con này thiếu Node.js; hãy cài rồi cập nhật tại đó",
   "remoteLink.child.ownerAction.launcher-bypassed": "Trình khởi chạy của máy con này bỏ qua trình cập nhật của OpenCodex; hãy cập nhật thủ công",

@@ -1,4 +1,5 @@
 import { classifyUpdatePlanProbe, remoteUpdatePlanArgv, type SshResult } from "./child-gated-ocx";
+import { classifyDesktopCheck, DESKTOP_CHECK_TIMEOUT_MS, DESKTOP_OUTPUT_MAX_BYTES, DESKTOP_UNCHANGED, remoteDesktopCheckArgv } from "./child-desktop-update";
 import type { PlanClassification, UpdateRoute } from "./child-update-contract";
 import type { ChildObservation } from "./child-observations";
 import type { LinkPeerEntry } from "./peer-report";
@@ -70,6 +71,22 @@ function runnerFailure(error: unknown): ObserveOutcome {
 }
 
 /**
+ * #9395: a POSIX plan that says only "the Desktop app owns this install" is followed by the Child's own read-only
+ * `update --desktop --check --json --version <home>`, which says whether this install can take a Home-requested update.
+ * A failed or unreadable check leaves the plan's row (owner-action, desktop-app-owned).
+ */
+async function desktopRoute(record: LinkRecord, deps: ObserveDeps, classification: PlanClassification): Promise<PlanClassification> {
+  if (classification.updateRoute !== "owner-action" || classification.updateReason !== "desktop-app-owned") return classification;
+  let result: SshResult | null;
+  try {
+    const argv = buildExecArgv({ alias: record.alias, knownHostsFile: deps.knownHostsFile, argv: remoteDesktopCheckArgv(deps.homeVersion), route: record.explicitRoute ?? null });
+    result = await deps.runner.run(argv, { timeoutMs: DESKTOP_CHECK_TIMEOUT_MS, maxOutputBytes: DESKTOP_OUTPUT_MAX_BYTES });
+  } catch { result = null; }
+  const route = result ? classifyDesktopCheck(result, deps.homeVersion) : DESKTOP_UNCHANGED;
+  return { ...classification, ...route };
+}
+
+/**
  * The observe operation (D3): one gated `ocx update --plan` over the link's pinned SSH channel, reduced to closed
  * tokens. It never changes an install. Client-initiated and ocx-child links never reach SSH; a pre-2.97 POSIX Child
  * costs one more read-only SSH call to read its version. No remote text is returned.
@@ -96,12 +113,12 @@ export async function observeChild(record: LinkRecord, deps: ObserveDeps): Promi
   try {
     result = await deps.runner.run(argv, { timeoutMs: OBSERVE_TIMEOUT_MS, maxOutputBytes: OBSERVE_MAX_OUTPUT_BYTES });
   } catch (error) { return runnerFailure(error); }
-  const peerFeatures = deps.peer(record.id).observed?.features ?? [];
   // Always pass the platform: the Windows script prints no entry marker and only this lets the classifier infer binary.
-  const verdict = classifyUpdatePlanProbe(result, { homeVersion: deps.homeVersion, desktopUpdateRequest: peerFeatures.includes("desktop-update-request/1"), platform });
+  // desktop-request comes only from the Child's own Desktop check below, never from a peer feature (#9395).
+  const verdict = classifyUpdatePlanProbe(result, { homeVersion: deps.homeVersion, desktopUpdateRequest: false, platform });
   switch (verdict.kind) {
     case "plan": {
-      const { classification } = verdict;
+      const classification = platform === "posix" ? await desktopRoute(record, deps, verdict.classification) : verdict.classification;
       // The probe keeps the plan's own route for the runner; the observation the dashboard reads gets the local route.
       const route = windowsLocalUpdateRoute(platform, classification.updateRoute, classification.updateReason);
       return { state: "succeeded", reason: null, probe: { classification, childNowMs: verdict.childNowMs, startedAt, platform },

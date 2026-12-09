@@ -4702,6 +4702,7 @@ export const es = {
   "remoteLink.child.codex.notRunning": "Codex no está en ejecución",
   "remoteLink.child.ownerAction.legacy-ocx": "Actualiza OpenCodex manualmente en este Child",
   "remoteLink.child.ownerAction.desktop-app-owned": "Usa Buscar actualizaciones en OpenCodex Desktop en este Child",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "Cierra y vuelve a abrir OpenCodex Desktop en este Child para que ejecute la versión actualizada",
   "remoteLink.child.ownerAction.goat": "GOAT mantiene actualizado este Child",
   "remoteLink.child.ownerAction.launcher-node-missing": "Falta Node.js en este Child. Instálalo y actualiza OpenCodex allí.",
   "remoteLink.child.ownerAction.launcher-bypassed": "El iniciador de este Child omite el actualizador de OpenCodex. Actualízalo manualmente.",

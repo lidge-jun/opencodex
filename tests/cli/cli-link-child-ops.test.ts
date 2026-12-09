@@ -151,7 +151,8 @@ describe("ocx link child operation results", () => {
     expect(JSON.parse(result.stdout[0]!).items[0].desktop).toEqual(desktop);
     const nothingVerified = { outcome: "refused", artifactSha256: null, runtimeVersion: null };
     expect(validateChildJob(job("update", "done", [{ state: "refused", reason: "desktop-version-mismatch", desktop: nothingVerified }])).items[0]!.desktop).toEqual(nothingVerified);
-    for (const broken of [{ ...desktop, artifactSha256: "AB".repeat(32) }, { ...desktop, artifactSha256: 7 }, { ...desktop, outcome: null }, "updated"]) {
+    for (const broken of [{ ...desktop, artifactSha256: "AB".repeat(32) }, { ...desktop, artifactSha256: 7 }, { ...desktop, outcome: null },
+      { ...desktop, runtimeVersion: "the new one" }, "updated"]) {
       expect(() => validateChildJob(job("update", "done", [{ state: "succeeded", desktop: broken }]))).toThrow("desktop");
     }
   });

@@ -145,7 +145,11 @@ export function headlessEarlyResult(outcome: "usage" | "unsupported-installation
     artifact: null, capability: null, pendingRecovery: null, runtime: null, installer: null, backup: null, reason: null, message, ...fields };
 }
 
-export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps: HeadlessDeps): Promise<HeadlessResult> {
+/**
+ * expectedVersion (`--version`, #9395): the only published version this run may act on. A Home updating a linked
+ * Child passes its own version, so a release published between its check and its apply installs nothing.
+ */
+export async function runHeadlessDesktopUpdate(options: { check: boolean; expectedVersion?: string }, deps: HeadlessDeps): Promise<HeadlessResult> {
   const installed = deps.currentVersion;
   const applier = deps.applier ?? defaultApplier(deps);
   const target = applier.target;
@@ -201,6 +205,10 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps
     candidate = parseDesktopFeed(await deps.fetch(DESKTOP_UPDATE_FEED_URL, DESKTOP_ACQUIRE_LIMITS.maxFeedBytes), target);
   } catch (error) {
     return failure(error, null);
+  }
+  if (options.expectedVersion !== undefined && candidate.version !== options.expectedVersion) {
+    return finish({ outcome: "refused", exitCode: HEADLESS_EXIT.unchanged, targetVersion: candidate.version, reason: "version_mismatch",
+      message: `The published OpenCodex Desktop is ${candidate.version}, not the requested ${options.expectedVersion}; nothing was changed.` });
   }
   const relation = compareToInstalled(installed, candidate.version);
 

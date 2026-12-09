@@ -4696,6 +4696,7 @@ export const fr: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex n’est pas lancé",
   "remoteLink.child.ownerAction.legacy-ocx": "Mettre à jour OpenCodex à la main sur cet Enfant",
   "remoteLink.child.ownerAction.desktop-app-owned": "Utilisez « Rechercher les mises à jour » dans OpenCodex Desktop sur cet Enfant",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "Quittez puis rouvrez OpenCodex Desktop sur cet Enfant pour qu’il exécute la version mise à jour",
   "remoteLink.child.ownerAction.goat": "GOAT tient cet Enfant à jour",
   "remoteLink.child.ownerAction.launcher-node-missing": "Node.js manque sur cet Enfant ; installez-le, puis mettez à jour sur place",
   "remoteLink.child.ownerAction.launcher-bypassed": "Le lanceur de cet Enfant contourne le programme de mise à jour d’OpenCodex ; mettez-le à jour à la main",

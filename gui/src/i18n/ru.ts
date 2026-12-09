@@ -4730,6 +4730,7 @@ export const ru: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex не запущен",
   "remoteLink.child.ownerAction.legacy-ocx": "Обновите OpenCodex на этом Child вручную",
   "remoteLink.child.ownerAction.desktop-app-owned": "Используйте «Проверить обновления» в OpenCodex Desktop на этом Child",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "Закройте и снова откройте OpenCodex Desktop на этом Child, чтобы запустилась обновлённая версия",
   "remoteLink.child.ownerAction.goat": "GOAT поддерживает этот Child в актуальном состоянии",
   "remoteLink.child.ownerAction.launcher-node-missing": "На этом Child нет Node.js; установите его и обновите там",
   "remoteLink.child.ownerAction.launcher-bypassed": "Запуск этого Child обходит механизм обновления OpenCodex; обновите вручную",

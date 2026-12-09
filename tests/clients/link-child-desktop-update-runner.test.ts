@@ -172,6 +172,7 @@ describe("update: the pinned Desktop apply", () => {
     expect(unverified.writes).toContainEqual(expect.objectContaining({ pendingUpdateRecovery: expect.objectContaining({ target: HOME }) }));
     const stopped = await update(fakeSsh({ sync: [SYNCED], "desktop-apply": [headlessRun({ ...UPDATED, outcome: "installed-stopped", runtime: null })] }));
     expect(stopped.outcome).toMatchObject({ state: "owner-action", reason: "desktop-runtime-not-running", hint: expect.stringContaining("open OpenCodex Desktop") });
+    expect(stopped.outcome.toVersion).toBe(HOME);
     const stale = await update(fakeSsh({ sync: [SYNCED], "desktop-apply": [headlessRun({ ...UPDATED, outcome: "old-runtime-serving", exitCode: 2,
       runtime: { pid: 7, port: 10100, version: "2.99.0" }, reason: "restart-refused" })] }));
     expect(stale.outcome).toMatchObject({ state: "owner-action", reason: "desktop-runtime-stale", desktop: { outcome: "old-runtime-serving", runtimeVersion: "2.99.0" } });
@@ -209,6 +210,16 @@ describe("update: the pinned Desktop apply", () => {
       expect(outcome.state).toBe("uncertain");
       expect(writes).toContainEqual(expect.objectContaining({ pendingUpdateRecovery: expect.objectContaining({ target: HOME }) }));
       expect(ssh.kinds().filter(kind => kind === "desktop-apply")).toEqual(["desktop-apply"]);
+    }
+  });
+
+  posix("an owner action decided by the check carries the Home's hint and sends no apply", async () => {
+    for (const updateReason of ["desktop-headless-unsupported", "desktop-elevation-required", "desktop-runtime-stale"]) {
+      const ssh = fakeSsh({ sync: [SYNCED] });
+      const { outcome } = await update(ssh, { observe: async () => ({ ...observed, probe: { ...observed.probe!,
+        classification: { ...classification, updateRoute: "owner-action", updateReason } } }) });
+      expect(outcome).toMatchObject({ state: "owner-action", reason: updateReason, hint: expect.stringContaining("OpenCodex Desktop") });
+      expect(ssh.kinds()).toEqual(["sync"]);
     }
   });
 });
