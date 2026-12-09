@@ -157,7 +157,13 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     }
     return taskBudget.spent;
   };
-  const coolingDown = (parsed: OcxParsedRequest) => failureScope(parsed).paused(now()) || taskBudgetSpent(parsed);
+  const coolingDown = (parsed: OcxParsedRequest) => {
+    const paused = failureScope(parsed).paused(now()) || taskBudgetSpent(parsed);
+    // Continuations share this message array. A withdrawn tool must not leave its runtime
+    // instructions behind; application-owned guidance and paired advice remain intact.
+    if (paused) removeAdvisorWorkerNotice(parsed);
+    return paused;
+  };
   const unavailable = (parsed: OcxParsedRequest, content = ADVISOR_BACKOFF_NOTICE): AdvisorConsultOutcome => {
     removeAdvisorWorkerNotice(parsed);
     return { ok: false, isError: true, blocked: "cooldown", content };
@@ -270,6 +276,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       const id = activities.start({ trigger: reason, workerModel: deps.workerModelId, advisorModel: current.model, requestedEffort: current.effort }, now());
       const blocked = requestCapped ? "limit" : "budget";
       activities.finish(id, { status: "blocked", durationMs: 0, blockReason: blocked });
+      if (blocked === "budget") removeAdvisorWorkerNotice(parsed);
       return { ok: false, isError: true, blocked, content: formatAdvisorUnavailable(blocked, requestCapped
         ? "per-request consultation limit reached; no consultation sent"
         : "task budget exhausted or unavailable; no consultation sent") };

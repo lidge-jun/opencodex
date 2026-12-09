@@ -6,6 +6,7 @@ import { createAdvisorRuntimePlan } from "../../src/advisor/runtime";
 import { createAdvisorTaskBudget } from "../../src/advisor/budget";
 import { createAdvisorActivityStore } from "../../src/advisor/activity";
 import { createAdvisorPreflightLedger } from "../../src/advisor/state";
+import { ADVISOR_RUNTIME_NOTICE_START } from "../../src/advisor/context";
 import { parseAdvisorSettingsPatch } from "../../src/server/management/advisor-routes";
 import { resolveAdvisorSettings } from "../../src/advisor/settings";
 import { parseRequest } from "../../src/responses/parser";
@@ -117,6 +118,21 @@ test("a budget refusal inside one request withdraws the tool for the rest of tha
   }
 });
 
+test("a refused task budget removes only the runtime worker notice", async () => {
+  const f = fixture(); const calls = loopback(); const parsed = request();
+  const plan = f.plan({ budget: { reserve: () => ({ ok: false, reason: "unavailable" }) } });
+  expect(plan.injectWorkerNotice(parsed, "advisor")).toBe(true);
+  const applicationNotice = { role: "developer" as const, content: "## Advisor\nApplication-owned guidance.", timestamp: 0 };
+  parsed.context.messages.unshift(applicationNotice);
+  const step = createAdvisorSidecarStep(plan);
+  const result = await step.consultCall(parsed, { id: "refused-advice", name: "advisor", question: "q" });
+  expect(result.outcome.blocked).toBe("budget");
+  expect(step.exhausted()).toBe(true);
+  expect(JSON.stringify(parsed.context.messages)).not.toContain(ADVISOR_RUNTIME_NOTICE_START);
+  expect(parsed.context.messages).toContain(applicationNotice);
+  expect(calls).toHaveLength(0);
+});
+
 test("no stable identity means no adaptive automatic call, while manual remains request-bounded", async () => {
   const f = fixture(); const calls = loopback();
   const plan = f.plan(); const parsed = request(true, "", "");
@@ -210,6 +226,9 @@ for (const path of ["normal", "web-search"] as const) {
       if (scenario.raised) f.config.advisor = { ...f.config.advisor!, maxConsultationsPerTask: scenario.raised };
     });
     const plan = f.plan(); const parsed = request(); parsed.stream = true;
+    expect(plan.injectWorkerNotice(parsed, "advisor")).toBe(true);
+    const applicationNotice = { role: "developer" as const, content: "## Advisor\nApplication-owned guidance.", timestamp: 0 };
+    parsed.context.messages.unshift(applicationNotice);
     parsed.context.tools = [plan.tool, { name: "write", parameters: {} }, { name: "web_search", parameters: {} }];
     parsed.options.toolChoice = { allowedTools: ["advisor", "write", "web_search"], mode: "auto" };
     const first: AdapterEvent[] = [{ type: "tool_call_start", id: "final-advice", name: "advisor" },
@@ -244,6 +263,8 @@ for (const path of ["normal", "web-search"] as const) {
     expect(requests).toHaveLength(2);
     expect(calls).toHaveLength(1);
     const continued = requests[1]!;
+    expect(JSON.stringify(continued.context.messages).includes(ADVISOR_RUNTIME_NOTICE_START)).toBe(scenario.available);
+    expect(continued.context.messages).toContainEqual(applicationNotice);
     expect(continued.context.tools!.some(tool => tool.advisor)).toBe(scenario.available);
     expect(continued.options.toolChoice).toEqual({ allowedTools: scenario.available ? ["advisor", "write", "web_search"] : ["write", "web_search"], mode: "auto" });
     expect(continued.context.messages.at(-1)).toMatchObject({ role: "toolResult", toolCallId: "final-advice", isError: false, content: expect.stringContaining("private-advice") });

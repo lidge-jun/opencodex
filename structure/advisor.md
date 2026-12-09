@@ -413,7 +413,11 @@ the adaptive cap when the live policy changes to manual or preflight. Reservatio
 cached state. After every consultation, the normal and web-search sidecars check the live runtime
 state and withdraw the tool before continuing the worker when the last allowance was spent,
 including a successful final consultation whose advice is still delivered, or after a `budget`
-refusal. The worker therefore stops seeing an Advisor that can only refuse. Manual and preflight
+refusal. Reporting a paused or spent runtime also removes its tagged worker notice from the
+shared continuation messages; a budget refusal does the same. Final paired advice and
+application-owned guidance remain intact. If the live policy or allowance permits another
+consultation, the runtime notice stays available. The worker therefore stops seeing an Advisor
+that can only refuse. Manual and preflight
 policies retain request limits and the existing preflight ledger without the durable task cap.
 Activity and worker results distinguish a request consultation `limit` from a durable task `budget` refusal.
 
