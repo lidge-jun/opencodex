@@ -1630,16 +1630,6 @@
       ]
     },
     {
-      "path": "ops/desktop-service-runtime.md",
-      "tier": 6,
-      "title": "Windows Desktop Service Runtime",
-      "scope": "Which runtime a Windows Task Scheduler service bakes when OpenCodex Desktop is installed: InstallDir discovery, path/ACL/contract gates, admission fallback to the frozen package runtime, the wrapper's package-runtime fallback, and the Desktop updater's stop and resume of a service on its executable.",
-      "documents": [
-        "desktop/src-tauri/src/service_resume.rs",
-        "src/service/desktop-runtime.ts"
-      ]
-    },
-    {
       "path": "ops/service-logging.md",
       "tier": 6,
       "title": "Managed Service Logging",
