@@ -17,6 +17,7 @@ import {
   type HeldCursorRunOwner,
 } from "../../../src/adapters/cursor/held-run";
 import { isRetryableCursorError } from "../../../src/adapters/cursor/transport-retry";
+import { runCursorTurnWithRetry } from "../../../src/adapters/cursor/transport-retry";
 import { encodeConnectFrame } from "../../../src/adapters/cursor/framing";
 import { cursorToolWireName } from "../../../src/adapters/cursor/tool-naming";
 import { createTestTranslatorBudget } from "../../helpers/translator-budget";
@@ -298,5 +299,34 @@ describe("held Cursor run on the transport (#8986)", () => {
     expect(stream.closed).toBe(true);
     stream.emit("end");
     await next.catch(() => undefined);
+  });
+
+  test("an attempt the retry wrapper refuses before building its transport leaves the run parked", async () => {
+    await parkedRun();
+    const request = continuation([{ id: "call_1", content: "ok" }]);
+    let built = 0;
+    const factory = cursorHeldRunTransportFactory(input => { built++; return { run: async function* () {}, writeClient() {} }; }, request, provider as never, TOKEN, ON);
+    const controller = new AbortController();
+    controller.abort();
+    const input: CursorTransportFactoryInput = { provider: provider as never, translatorBudget: createTestTranslatorBudget(), headers: new Headers() };
+    await expect(runCursorTurnWithRetry(factory, input, request, controller.signal, () => {})).rejects.toBeInstanceOf(Error);
+    expect(built).toBe(0);
+    expect(heldCursorRunCountForTests()).toBe(1);
+  });
+
+  test("through the retry wrapper a resumed attempt reports committed once its tool result is written", async () => {
+    const { stream, transport } = await parkedRun();
+    const request = continuation([{ id: "call_1", content: "ok" }]);
+    const factory = cursorHeldRunTransportFactory(() => { throw new Error("no fresh transport expected"); }, request, provider as never, TOKEN, ON);
+    const input: CursorTransportFactoryInput = { provider: provider as never, translatorBudget: createTestTranslatorBudget(), headers: new Headers() };
+    const seen: CursorServerMessage[] = [];
+    const turn = runCursorTurnWithRetry(factory, input, request, undefined, message => { seen.push(message); });
+    await sleep(5);
+    expect(sentMcpResults(stream)).toHaveLength(1);
+    expect(transport.requestCommitted()).toBe(true);
+    stream.emit("data", bytes(textDelta("after")));
+    stream.emit("end");
+    await turn;
+    expect(seen.some(message => message.type === "text")).toBe(true);
   });
 });

@@ -1499,8 +1499,8 @@ Experimental: with `OPENCODEX_CURSOR_HELD_RUN=1` in the proxy's environment, a G
 run stays open while the client runs a requested tool, and the tool result is sent back on that same
 run. Without it, the next request opens a new run that the model can read as a new user turn. The
 held run is used only when the next request answers every pending tool call of the same account,
-conversation and model with text; anything else, an HTTP/1.1 transport, or a run idle for 10 minutes
-falls back to replaying the history. The switch is off by default.
+conversation and model with text; anything else, an HTTP/1.1 transport, a run idle for 10 minutes, or a
+run closed because more than 24 are held (oldest first) falls back to replaying the history. The switch is off by default.
 
 Cursor Router's optimization ladder is exposed as separate Codex ids because the picker cannot render
 Cursor-specific model parameters:

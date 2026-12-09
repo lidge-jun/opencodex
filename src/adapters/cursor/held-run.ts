@@ -130,16 +130,26 @@ export function cursorHeldRunTransportFactory(
 ): (input: CursorTransportFactoryInput) => CursorTransport {
   if (!token || !cursorHeldRunEnabled(request.modelId, env) || isPinnedHttp1(provider.upstreamHttpVersion)) return makeTransport;
   const key = cursorHeldRunKey(request._cursorIdentityScope?.trim() || "local", request.conversationId, token);
-  const entry = takeHeldCursorRun(key);
-  const results = entry && entry.modelId === request.modelId ? matchHeldRunResults(request, entry.pending) : undefined;
-  if (entry && !results) void entry.owner.closeHeld().catch(() => undefined);
-  let adoptable = results ? entry : undefined;
+  // The parked run is taken only when the first attempt actually builds its transport: an attempt the
+  // retry wrapper refuses first (abort, exhausted send budget) leaves it parked under its lease.
+  let firstAttempt = true;
   return input => {
-    if (adoptable && results) {
-      const owner = adoptable.owner;
-      adoptable = undefined;
-      owner.armHeldRun(key, request.modelId);
-      return owner.adoptHeldRun(input, { results });
+    if (firstAttempt) {
+      firstAttempt = false;
+      const entry = takeHeldCursorRun(key);
+      if (entry) {
+        let results: ReturnType<typeof matchHeldRunResults>;
+        try {
+          results = entry.modelId === request.modelId ? matchHeldRunResults(request, entry.pending) : undefined;
+        } catch {
+          results = undefined;
+        }
+        if (results) {
+          entry.owner.armHeldRun(key, request.modelId);
+          return entry.owner.adoptHeldRun(input, { results });
+        }
+        void entry.owner.closeHeld().catch(() => undefined);
+      }
     }
     const transport = makeTransport(input);
     if (isHeldRunCapable(transport)) transport.armHeldRun(key, request.modelId);

@@ -155,8 +155,20 @@ export function resumeHeldCursorRun(
       if (!host.resumeCommitted) throw new HeldCursorRunGoneError();
       throw new Error("The held Cursor stream closed while tool results were being sent");
     }
-    const carrier = create(ExecServerMessageSchema, { id: exec.id, execId: exec.execId });
-    host.writeConnectFrame(encodeConnectFrame(execBytes(carrier, "mcpResult", result)));
+    let frame: Uint8Array;
+    try {
+      frame = encodeConnectFrame(execBytes(create(ExecServerMessageSchema, { id: exec.id, execId: exec.execId }), "mcpResult", result));
+    } catch (error) {
+      if (!host.resumeCommitted) throw new HeldCursorRunGoneError();
+      throw error;
+    }
+    try {
+      host.writeConnectFrame(frame);
+    } catch (error) {
+      // A write that throws synchronously accepted nothing: before the first result the request replays.
+      if (!host.resumeCommitted) throw new HeldCursorRunGoneError();
+      throw error;
+    }
     host.resumeCommitted = true;
   }
   host.startHeartbeat();
