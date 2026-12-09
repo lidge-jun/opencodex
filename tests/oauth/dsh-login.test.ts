@@ -9,6 +9,7 @@ import {
   refreshDshAccountToken,
   resolveDshCredentialsPath,
   DSH_PROFILE_MAX_BYTES,
+  DshProfileUnavailableError,
 } from "../../src/oauth/dsh";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -369,6 +370,70 @@ describe("DSH Account Login Flow", () => {
 
     const ctrl = { signal: new AbortController().signal };
     await expect(loginDshAccount(ctrl)).rejects.toThrow("invalid or expired (ACCOUNT_TOKEN_INVALID)");
+  });
+});
+
+// A CDN in front of the profile endpoint can answer with an empty success status instead of a
+// profile (#9372). That is not a rejected grant, so it must not tell the user to sign in again.
+describe("DSH profile endpoint answers without a profile", () => {
+  const originalFetch = globalThis.fetch;
+  const emptyEdgeResponse = (status: number) => new Response(status === 204 ? null : "", {
+    status,
+    headers: { "content-type": "text/html; charset=UTF-8", "content-length": "0", server: "CloudFront", "x-cache": "Error from cloudfront" },
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  test.each([202, 204, 200])("an empty HTTP %d profile response is reported as unavailable, not invalid", async status => {
+    globalThis.fetch = async () => emptyEdgeResponse(status);
+    expect(await validateDshAccountToken("synthetic-dsh-token"))
+      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status });
+  });
+
+  test("a non-200 success status is unavailable even when it carries a profile body", async () => {
+    globalThis.fetch = async () => Response.json(
+      { code: 0, data: { biz_code: 0, biz_data: { id: "user-202" } } },
+      { status: 202 },
+    );
+    expect(await validateDshAccountToken("synthetic-dsh-token"))
+      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202 });
+  });
+
+  test("loginDshAccount reports an unverified account without calling the grant invalid", async () => {
+    const dir = join(tmp, "login-202");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".credentials.yaml"), `records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      token: synthetic_grant_token_202
+`);
+    process.env.DSH_HOME = dir;
+    globalThis.fetch = async () => emptyEdgeResponse(202);
+
+    const error = await loginDshAccount({ signal: new AbortController().signal }).then(
+      () => { throw new Error("login unexpectedly succeeded"); },
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(DshProfileUnavailableError);
+    const unavailable = error as DshProfileUnavailableError;
+    expect(unavailable.status).toBe(202);
+    expect(unavailable.message).toContain("HTTP 202");
+    expect(unavailable.message).toContain("was not rejected");
+    expect(unavailable.message).not.toMatch(/invalid|expired|re-login/i);
+    expect(unavailable.message).not.toContain("synthetic_grant_token_202");
+  });
+
+  test("every login surface keeps the fixed unavailable wording and status", async () => {
+    const { publicOAuthAuthenticationErrorMessage } = await import("../../src/oauth/index");
+    const { oauthLoginFailureDiagnostic } = await import("../../src/oauth/login-cli-errors");
+    const { classifyLoginCodeError } = await import("../../src/oauth/login-flow-state");
+    const error = new DshProfileUnavailableError(202);
+    expect(publicOAuthAuthenticationErrorMessage(error)).toBe(error.message);
+    expect(oauthLoginFailureDiagnostic(error)).toBe("HTTP 202");
+    expect(classifyLoginCodeError(error)).toBe("provider_unreachable");
   });
 });
 
