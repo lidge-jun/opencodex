@@ -526,6 +526,7 @@ function previewReusableAffinityAccount(
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
+  lane: "ordinary" | "model" = "ordinary",
 ): string | null {
   if (
     !entry
@@ -551,7 +552,8 @@ function previewReusableAffinityAccount(
       // Nowhere to detour still means the thread keeps its account, so preview says so too.
       return entry.accountId;
     }
-    if (config.codexPool?.creditsLast && isTransientHoldExpired(entry, now)
+    // Resolve drops an expired model detour and checks ordinary affinity next.
+    if (lane === "ordinary" && config.codexPool?.creditsLast && isTransientHoldExpired(entry, now)
       && isThreadAffinityGenerationLive(entry) && !hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) {
       const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);
       if (held !== null) return pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions);
@@ -752,6 +754,7 @@ export function previewCodexAccountForRequest(
       now,
       quotaScope,
       selectionOptions,
+      "model",
     );
     if (detourPreview) return detourPreview;
   }

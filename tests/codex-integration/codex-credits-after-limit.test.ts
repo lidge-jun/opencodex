@@ -259,6 +259,42 @@ describe("codex credits after the usage limit", () => {
     });
   });
 
+  test("expired model detours fall through to the ordinary binding when its account becomes eligible", () => {
+    const now = Date.now() - 11 * 60_000 + 1_000;
+    const late = now + 11 * 60_000;
+    const thread = "expired-model-detour";
+    const model = "fixture-model";
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 1, saver: 4, detour: 3, included: 2 }, creditCodexAccountIds: ["detour"] });
+    const ordinaryOnly = { ...config, codexAccounts: config.codexAccounts!.filter(account => account.id === "spender") };
+    recordWeekly("spender", 20, late + DAY_MS);
+    expect(resolveCodexAccountForThread(thread, ordinaryOnly, now, "shared")).toBe("spender");
+
+    for (const id of ["detour", "included"]) {
+      config.codexAccounts!.push({ id, email: `${id}@test`, isMain: false, plan: "pro" });
+      saveTestCredential(id);
+      recordWeekly(id, 30, late + DAY_MS);
+    }
+    recordWeekly("saver", 20, late + DAY_MS);
+    const narrow = { modelEligibleAccountIds: new Set(["saver", "detour", "included"]) };
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, "shared", narrow, model)).toMatchObject({
+      status: "selected", accountId: "saver",
+    });
+    for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "saver", 503, { now });
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, "shared", narrow, model)).toMatchObject({
+      status: "selected", accountId: "detour", affinity: { move: "detour", reason: "transient" },
+    });
+
+    recordWeekly("detour", 100, late + DAY_MS);
+    for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "saver", 503, { now: late });
+    const expanded = { modelEligibleAccountIds: new Set([...narrow.modelEligibleAccountIds, "spender"]) };
+    const preview = previewCodexAccountForRequest(thread, config, late, "shared", expanded, model);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, late, "shared", expanded, model)).toMatchObject({
+      status: "selected", accountId: "spender", affinity: { move: "reused", reason: "healthy" },
+    });
+    expect(preview).toBe("spender");
+  });
+
   test("priority failback cannot use a billing-only move to abandon an uploaded file's account", () => {
     const now = Date.now() + 1_000;
     const config = makeConfig({ accountPoolStrategy: "quota", codexPool: { creditsLast: true },
