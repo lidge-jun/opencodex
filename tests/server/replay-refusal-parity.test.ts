@@ -1644,20 +1644,22 @@ test("completed native JSON refusal wins before Combo tool validation", async ()
 });
 
 test.each([
-  ["completed with a vetoed error", { status: "completed", error: { message: "fixture diagnostic", cause: { retryable: false } } }],
-  ["incomplete with a vetoed reason", { status: "incomplete", incomplete_details: { reason: "content_filter", retryable: false, detail: "fixture diagnostic" } }],
-] as const)("native JSON %s and no refusal code stays on the first Combo target", async (_name, terminal) => {
+  ["completed with a vetoed error", { status: "completed", error: { message: "fixture diagnostic", cause: { retryable: false } } }, {}, true],
+  ["incomplete with a vetoed reason", { status: "incomplete", incomplete_details: { reason: "content_filter", retryable: false, detail: "fixture diagnostic" } }, {}, true],
+  // The veto arrives only as the upstream's no-retry header, and no tool is required.
+  ["failed with only a no-retry header", { status: "failed", error: { code: "server_error", message: "fixture diagnostic" } }, { "x-should-retry": "false" }, false],
+] as const)("native JSON %s and no refusal code stays on the first Combo target", async (_name, terminal, vetoHeaders, requireTool) => {
   const hosts: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     hosts.push(new URL(input instanceof Request ? input.url : input).hostname);
-    return Response.json({ id: "resp_vetoed_json", object: "response", output: [], ...terminal }, { headers: { "retry-after": "60" } });
+    return Response.json({ id: "resp_vetoed_json", object: "response", output: [], ...terminal }, { headers: { "retry-after": "60", ...vetoHeaders } });
   }) as typeof fetch;
   const release = acquireOwnedSpendHome();
   try {
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: "combo/pair", stream: false, ...RESPONSES_TURN,
-        tool_choice: "required", tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }] }),
+        ...(requireTool ? { tool_choice: "required", tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }] } : {}) }),
     }), comboReplayConfig(), { model: "", provider: "" });
     const body = await response.text();
     expect(hosts).toEqual([COMBO_FIRST_HOST]);

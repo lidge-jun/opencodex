@@ -769,6 +769,17 @@ describe("client link relay while the tunnel reconnects", () => {
     expect(isNonReplayableResponse(response)).toBe(false);
   });
 
+  test("a GET answer over the relay limit keeps its plain 502", async () => {
+    const response = await relayLinkDataRequest(new Request("http://127.0.0.1:10100/v1/models", { method: "GET" }), target, {
+      tunnel: { connected: () => ({ kind: "match" }), pending: () => false, waitForConnected: async () => true },
+      fetchImpl: (async () => new Response("{}", { headers: { "content-type": "application/json", "content-length": String(1024 ** 4) } })) as typeof fetch,
+    });
+    // A safe method carried no turn, so an oversized answer is not an already-run refusal.
+    expect(response.status).toBe(502);
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBeNull();
+    expect(isNonReplayableResponse(response)).toBe(false);
+  });
+
   test("marks the answer non-replayable when the caller vanishes after upstream resolved", async () => {
     const caller = new AbortController();
     let calls = 0;

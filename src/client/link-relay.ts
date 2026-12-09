@@ -693,16 +693,16 @@ export async function relayLinkDataRequest(
   if (!headersWithinLimit(responseHeaders)) {
     cleanup();
     try { await upstream.body?.cancel(); } catch { /* best effort */ }
-    // The Home answered, so the turn already ran: a retryable 5xx would send it again.
-    return relayResponseRefusal();
+    // The Home answered, so an unsafe turn already ran: a retryable 5xx would send it again.
+    return unsafeMethod ? relayResponseRefusal() : jsonError(502, "link relay response headers too large");
   }
   const responseLength = upstream.headers.get("content-length");
   if (!sse && responseLength !== null && (!/^\d+$/.test(responseLength)
     || Number(responseLength) > bodyLimit)) {
     cleanup();
     try { await upstream.body?.cancel(); } catch { /* best effort */ }
-    // The Home answered, so the turn already ran: a retryable 5xx would send it again.
-    return relayResponseRefusal();
+    // The Home answered, so an unsafe turn already ran: a retryable 5xx would send it again.
+    return unsafeMethod ? relayResponseRefusal() : jsonError(502, "link relay response body too large");
   }
   if (recoveryAttempts > 0 && upstream.ok) diagnostic("relay_recovered", "recovered");
   if (req.method === "HEAD" || !upstream.body) {

@@ -1510,21 +1510,23 @@ export async function deliverPassthroughResponse(
       // streaming terminal event is unreliable are deliberately answered with bounded JSON.
       // Oversize and stall deadlines both fail closed; a partial body is never parsed.
       const bounded = await readBoundedResponseBody(upstreamResponse, UPSTREAM_JSON_BODY_READ_OPTIONS);
+      // A failed bounded read still carries the upstream's own no-retry verdict.
       if (bounded.oversized) {
-        return formatErrorResponse(502, "upstream_error", "upstream JSON response exceeded the safe body limit");
+        return carryReplayRefusal(upstreamResponse, formatErrorResponse(502, "upstream_error", "upstream JSON response exceeded the safe body limit"));
       }
       if (bounded.truncated) {
-        return formatErrorResponse(502, "upstream_error", "upstream JSON response stalled before completing");
+        return carryReplayRefusal(upstreamResponse, formatErrorResponse(502, "upstream_error", "upstream JSON response stalled before completing"));
       }
       const text = bounded.text;
       inspectResponseLogJson(logCtx, text);
       const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(text);
       if (refusalCode) return carryReplayRefusal(upstreamResponse, projectReplayRefusal(refusalCode, explicitVeto || hasExplicitClientReplayVeto(upstreamResponse)));
-      // An explicit veto without a refusal code takes the buffered SSE terminal projection: fixed
-      // error text, no upstream detail, no-retry headers and a non-replayable mark. It returns before
-      // the required-tool guard, whose replayable 502 would hand the turn to the next Combo target,
-      // and before any continuation state is written.
-      if (explicitVeto) {
+      // An explicit veto without a refusal code, in the body or as the upstream's no-retry header,
+      // takes the buffered SSE terminal projection: fixed error text, no upstream detail, no-retry
+      // headers and a non-replayable mark. It returns before the required-tool guard, whose
+      // replayable 502 would hand the turn to the next Combo target, and before any continuation
+      // state is written.
+      if (explicitVeto || hasExplicitClientReplayVeto(upstreamResponse)) {
         let vetoHttp: NativeTerminalReplayHttpEdits | undefined;
         let vetoed: unknown;
         try {
