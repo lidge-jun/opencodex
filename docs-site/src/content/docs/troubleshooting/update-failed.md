@@ -281,3 +281,11 @@ terminal signed in as the account that runs OpenCodex, adjusting the folder to y
 silent install without the app window, then restarts the proxy into the new version. If you
 already ran an MSI by hand and `ocx status` warns that the installed version is newer than the
 running proxy, the same command restarts that old proxy without reinstalling.
+
+On macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` does the same by
+swapping the app bundle; on Linux, `/usr/bin/ocx update --desktop` installs the Debian package as
+root or through non-interactive `sudo` and prints the command that restarts the proxy. If it exits
+3 with `recovery-required`, an earlier macOS update was interrupted in a way it could not finish or
+undo on its own: the message names the hidden `.ocx-desktop-update-*` folder beside the app, which
+holds the other bundle. Exit 77 means the account cannot install (no write access to the app on
+macOS, or no root or `sudo -n` on Linux).
