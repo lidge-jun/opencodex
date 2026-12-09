@@ -74,7 +74,7 @@ Declining attaches as a guest; a failed claim does not pretend a stopped runtime
 During an in-app update, `exit::prepare_restart` (the updater's coordinated restart only, never the
 tray's Stop or Quit) asks `desktop/src-tauri/src/service_resume.rs` what to do once the drain reports
 `Drained`, whether this app never started a runtime or its recorded child has since given the port to
-another listener (the drain reads that listener as foreign and leaves it alone; `exit::drain_verdict`,
+another listener (the drain reads that listener as foreign and leaves it alone; `exit::drain_current`,
 `exit::with_service_stopped`): the bundled `ocx resolve --json` carries an additive
 `service` projection (`none`, `unknown`, or `registered` with the Windows `backend` and whether its
 recorded executable is this CLI's own, `runtime: "this-cli"`). A live Task Scheduler service on this
