@@ -35,7 +35,7 @@ import {
   relayWithAbort,
 } from "../relay";
 import { isUsageDebugEnabled } from "../../usage/debug";
-import { carryReplayRefusal, replayRefusalVerdict, isNonReplayableResponse, isReplayRefusalResponse, isTerminalResetReplacement, markResponseNonReplayable, projectReplayRefusal, replayRefusalBodyVerdict, hasExplicitClientReplayVeto } from "../../lib/upstream-retry";
+import { applyTerminalRefusalClientHeaders, carryReplayRefusal, replayRefusalVerdict, isNonReplayableResponse, isReplayRefusalResponse, isTerminalResetReplacement, markResponseNonReplayable, projectReplayRefusal, replayRefusalBodyVerdict, hasExplicitClientReplayVeto, requireClientReplayVeto } from "../../lib/upstream-retry";
 import { type NativeTerminalReplayHttpEdits, projectNativeTerminalReplayVeto } from "./native-terminal-replay";
 import { markProjectedNativeTerminalResponse, projectResponsesUpstreamRefusal, rewriteNonRetryableFailurePayload, sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { sliceChunks, teeWithBoundedInspection } from "../inspection-tee";
@@ -1526,7 +1526,17 @@ export async function deliverPassthroughResponse(
       // headers and a non-replayable mark. It returns before the required-tool guard, whose
       // replayable 502 would hand the turn to the next Combo target, and before any continuation
       // state is written.
-      if (explicitVeto || hasExplicitClientReplayVeto(upstreamResponse)) {
+      const sourceVeto = explicitVeto || hasExplicitClientReplayVeto(upstreamResponse);
+      // A clean completion keeps its body, but any error a local guard makes from it still
+      // carries the upstream's no-retry verdict, so a Combo cannot send the turn elsewhere.
+      const holdSourceVeto = (response: Response): Response => {
+        if (sourceVeto) {
+          requireClientReplayVeto(response);
+          applyTerminalRefusalClientHeaders(response.headers);
+        }
+        return response;
+      };
+      if (sourceVeto) {
         let vetoHttp: NativeTerminalReplayHttpEdits | undefined;
         let vetoed: unknown;
         try {
@@ -1602,15 +1612,15 @@ export async function deliverPassthroughResponse(
         return rewriteResponsesIncompleteReasonJson(modelRewritten);
       })();
       if (plaintextV2RestoreFailed) {
-        return formatErrorResponse(502, "upstream_error", PLAINTEXT_V2_AGENT_MESSAGE_RESTORE_OVERFLOW_MESSAGE);
+        return holdSourceVeto(formatErrorResponse(502, "upstream_error", PLAINTEXT_V2_AGENT_MESSAGE_RESTORE_OVERFLOW_MESSAGE));
       }
       if (grokUpstreamEchoEnabled) {
         try { clientJson = stripGrokUpstreamEnvelopeEchoFromResponsesJson(clientJson); }
         catch (error) {
           if (!isTranslatorBudgetExceededError(error)) throw error;
-          return markProxyError(formatErrorResponse(502, "upstream_error", "upstream translation buffer exceeded the safe limit", {
+          return holdSourceVeto(markProxyError(formatErrorResponse(502, "upstream_error", "upstream translation buffer exceeded the safe limit", {
             code: "translation_buffer_limit", classified: true,
-          }));
+          })));
         }
       }
       // Both response formats use this body, before a refused turn can enter continuation state.
@@ -1635,9 +1645,9 @@ export async function deliverPassthroughResponse(
           // a healthy combo target would take a cooldown it must not (#9163).
           markUndeclaredToolGuardRefusal(logCtx);
           rememberProxyErrorMessage(logCtx, undeclaredToolCallMessage(), { status: 502, type: "upstream_error", code: UNDECLARED_TOOL_CALL_ERROR_CODE });
-          return markProxyError(formatErrorResponse(502, "upstream_error", undeclaredToolCallMessage(), {
+          return holdSourceVeto(markProxyError(formatErrorResponse(502, "upstream_error", undeclaredToolCallMessage(), {
             code: UNDECLARED_TOOL_CALL_ERROR_CODE,
-          }));
+          })));
         }
       }
       // Same split as the SSE rewrite: normalization applies whenever a declared name exists,
@@ -1650,7 +1660,7 @@ export async function deliverPassthroughResponse(
         );
       }
       const requiredFailure = await requiredToolFailure(clientJson);
-      if (requiredFailure) return requiredFailure;
+      if (requiredFailure) return holdSourceVeto(requiredFailure);
       commitReasoningReplayServingRoute(nativeExchange.request.headers);
       try {
         rememberPassthroughResponseChecked(

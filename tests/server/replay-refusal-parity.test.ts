@@ -1673,6 +1673,28 @@ test.each([
   } finally { release(); }
 });
 
+test.each([
+  ["a no-retry header", {}, { "x-should-retry": "false" }],
+  ["a body veto", { retryable: false }, {}],
+] as const)("a clean completion with %s that misses a required tool stays on the first Combo target", async (_name, veto, vetoHeaders) => {
+  const hosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    hosts.push(new URL(input instanceof Request ? input.url : input).hostname);
+    return Response.json({ id: "resp_clean_veto", object: "response", status: "completed", output: [], ...veto }, { headers: vetoHeaders });
+  }) as typeof fetch;
+  const release = acquireOwnedSpendHome();
+  try {
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/pair", stream: false, ...RESPONSES_TURN,
+        tool_choice: "required", tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }] }),
+    }), comboReplayConfig(), { model: "", provider: "" });
+    await response.text();
+    expect(hosts).toEqual([COMBO_FIRST_HOST]);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+  } finally { release(); }
+});
+
 test("a vetoed bounded JSON answer reaches a streaming client as its terminal event", async () => {
   const req = new Request("http://127.0.0.1:10100/v1/responses");
   const vetoed = { id: "resp_vetoed_sse", object: "response", status: "incomplete", output: [],
