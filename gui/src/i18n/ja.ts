@@ -2805,7 +2805,7 @@ export const ja: Record<TKey, string> = {
   "codexAuth.creditsOverage": "超過利用上限に到達",
   "codexAuth.creditsApprox": "推定メッセージ数: ローカル {local} · クラウド {cloud}",
   "codexAuth.creditsToggle": "残高を表示",
-  "codexAuth.creditsToggleHint": "アカウントカードに残りの Codex クレジットを表示します。既定は非表示です。クレジットの使用は許可されません。",
+  "codexAuth.creditsToggleHint": "アカウントカードに残りの Codex クレジットを表示します。既定は非表示です。この設定を変更してもクレジット使用の許可は変更されません。",
   "codexAuth.creditsShown": "Codex クレジットを表示しました",
   "codexAuth.creditsHidden": "Codex クレジットを非表示にしました",
   "codexAuth.creditsToggleFailed": "Codex クレジットの設定を変更できませんでした",
