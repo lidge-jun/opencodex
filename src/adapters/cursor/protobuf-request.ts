@@ -1325,7 +1325,7 @@ function toolCallStep(
               providerIdentifier: OCX_RESPONSES_TOOL_PROVIDER,
               args,
             }),
-            ...(result ? { result: toolResultPart(result, codeMode, decodedResult, maxImages) } : {}),
+            ...(result ? { result: cursorToolResultPart(result, codeMode, decodedResult, maxImages) } : {}),
           }),
         },
       }),
@@ -1346,7 +1346,7 @@ function toolCallStep(
   return storeCursorBlob(encoded, requestScope);
 }
 
-function toolResultPart(message: OcxToolResultMessage, codeMode: boolean, decoded?: DecodedResultPart[], maxImages?: number) {
+export function cursorToolResultPart(message: OcxToolResultMessage, codeMode: boolean, decoded?: DecodedResultPart[], maxImages?: number) {
   const parts = decoded ?? decodeResultParts(message);
   const normalized = parts
     ? normalizedDecodedTextResult(message, parts, codeMode)

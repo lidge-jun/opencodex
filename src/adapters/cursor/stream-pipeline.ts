@@ -39,6 +39,8 @@ export interface CursorStreamBinding {
    * pipeline arms no first-frame timer, no stream-health watchdog and no abort listener.
    */
   onMessage?: (message: AgentServerMessage) => Promise<void>;
+  /** Ends the request's generator when its run is parked, without the finish closure's releases. */
+  parkComplete?: () => void;
 }
 
 export interface CursorStreamIo {

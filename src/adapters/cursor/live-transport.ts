@@ -95,7 +95,10 @@ import {
   finalizeAfterDrain,
   redactCursorForLog,
   type CursorStreamPipeline,
+  type CursorStreamBinding,
 } from "./stream-pipeline";
+import { heldCursorExecFrom, type HeldCursorExec } from "./held-run";
+import { closeHeldCursorRun, parkCursorRunForReuse, resumeHeldCursorRun, type HeldCursorResume } from "./held-run-transport";
 export { armTimeoutDestroyFallback, createTerminalSettler, finalizeAfterDrain, parseConnectEndStreamError } from "./stream-pipeline";
 const CURSOR_RUN_PATH = "/agent.v1.AgentService/Run";
 const HEARTBEAT_MS = 5_000;
@@ -419,10 +422,22 @@ export function clientToolFinalizeGraceMsForRequest(request: CursorRunRequest, b
 export class LiveCursorTransport implements CursorTransport {
   /** The pipeline reading the current turn (stream-pipeline.ts). */
   pipeline?: CursorStreamPipeline;
-  private session?: http2.ClientHttp2Session;
-  private stream?: http2.ClientHttp2Stream;
+  /** The binding of the turn reading this stream; a held run parks and resumes it (#8986). */
+  currentBinding?: CursorStreamBinding;
+  /** Set by the adapter when this run may be held; undefined keeps today's cancel-and-replay path. */
+  heldRunKey?: string;
+  heldModelId?: string;
+  heldPending: HeldCursorExec[] = [];
+  heldResume?: HeldCursorResume;
+  /** A parked run belongs to the held-run registry, so the retry wrapper's close() leaves it alone. */
+  parked = false;
+  /** During a resumed attempt: false until the first mcpResult frame was written. */
+  resumeCommitted?: boolean;
+  parkedBudget?: TranslatorBudget;
+  session?: http2.ClientHttp2Session;
+  stream?: http2.ClientHttp2Stream;
   http1Connection?: CursorHttp1BidiConnection;
-  private heartbeat?: ReturnType<typeof setInterval>;
+  heartbeat?: ReturnType<typeof setInterval>;
   firstFrameTimer?: ReturnType<typeof setTimeout>;
   private turnEndedCloseTimer?: ReturnType<typeof setTimeout>;
   /**
@@ -452,13 +467,13 @@ export class LiveCursorTransport implements CursorTransport {
   pendingFinalize?: ReturnType<typeof setTimeout>;
   /** The armed finalize body, so the checkpoint frame can run it early instead of waiting out the window. */
   private pendingFinalizeRun?: () => void;
-  private checkpointGraceExtended = false;
+  checkpointGraceExtended = false;
   private wantsCheckpointCapture = false;
   private readonly clientToolFinalizeGraceMs: number;
   private activeClientToolFinalizeGraceMs: number;
   readonly token: string;
   private readonly mcpManager?: CursorMcpManager;
-  readonly translatorBudget: TranslatorBudget;
+  translatorBudget: TranslatorBudget;
   pendingTransportFrames = 0;
   pendingCompressedDecodes = 0;
   private transportHighWaterPaused = false;
@@ -466,10 +481,10 @@ export class LiveCursorTransport implements CursorTransport {
   transportBacklogPartialOnly = true;
   transportBufferedBytes = 0;
   private readonly desktopDeps: CursorNativeToolDeps;
-  private execContext: CursorNativeExecContext = {};
+  execContext: CursorNativeExecContext = {};
   private mcpPrepared?: Promise<void>;
-  private releaseMcpObservation?: () => void;
-  private blobRequestScope?: CursorBlobRequestScopeToken;
+  releaseMcpObservation?: () => void;
+  blobRequestScope?: CursorBlobRequestScopeToken;
   private readonly foregroundShellOwner = new CursorForegroundShellOwner();
   private requestSignal?: AbortSignal;
   private shellCleanup?: Promise<BackgroundShellTerminationReport>;
@@ -484,9 +499,9 @@ export class LiveCursorTransport implements CursorTransport {
   readonly sessionId: string;
   /** Per-transport owner for native-exec / background shells. Must not share conversationId. */
   private readonly shellOwnerId = crypto.randomUUID();
-  private capturedCheckpointBytes?: Uint8Array;
+  capturedCheckpointBytes?: Uint8Array;
 
-  constructor(readonly input: CursorTransportFactoryInput) {
+  constructor(public input: CursorTransportFactoryInput) {
     this.sessionId = input.sessionId?.trim() || crypto.randomUUID();
     this.translatorBudget = input.translatorBudget;
     this.token = resolveCursorToken(input.provider, input.headers);
@@ -608,106 +623,26 @@ export class LiveCursorTransport implements CursorTransport {
       wake();
     };
 
-    // Advertise MCP tools before the stream opens — the server only calls tools it was told about.
-    await this.prepareMcp();
-    // JPEG soft-cap rewrite for active-turn data: images before encode. Rebuild text
-    // messages from the prepared raw channel so omission markers replace stale
-    // pre-rewrite content that activePromptText and the tool filter would otherwise see.
-    const externalToolImages = isCursorExternalWireModel(request.modelId)
-      && request.rawMessages?.at(-1)?.role === "toolResult";
-    const preparedRaw = await prepareCursorRawMessages(request.rawMessages, signal, {
-      trailingToolImages: externalToolImages,
-    });
-    const preparedRawMessages = preparedRaw.messages;
-    const selectedImages = externalToolImages ? preparedRaw.images : await resolveActiveCursorImages(
-      preparedRawMessages,
-      signal,
-      preparedRaw.images,
-    );
-    const preparedMessages = preparedRawMessages === request.rawMessages
-      ? request.messages
-      : cursorRequestMessagesFromRaw(preparedRawMessages);
-    const activeRequest: CursorRunRequest = {
-      ...request,
-      messages: preparedMessages,
-      rawMessages: preparedRawMessages,
-      selectedImages,
-    };
-    const activeText = activePromptText(activeRequest);
-    this.activeClientToolFinalizeGraceMs = clientToolFinalizeGraceMsForRequest(activeRequest, this.clientToolFinalizeGraceMs);
-    this.wantsCheckpointCapture = activeRequest.contextUsageStoreCheckpoints !== false;
-    const cursorVisibleTools = cursorToolsForActivePrompt(activeRequest.tools, activeText, activeRequest.toolChoice);
-    const clientToolDefs = buildCursorToolDefinitions(cursorVisibleTools, activeRequest.toolChoice);
-    // `request.tools` is the catalog already filtered and budgeted by request-builder. Derive
-    // conversion provenance only from tagged synthetic tools that also survive this final prompt
-    // filter; a client tool with the same wire name can never opt into conversion by collision.
-    const syntheticStructuredEditToolNames = new Set(
-      (cursorVisibleTools ?? [])
-        .filter(isCursorSyntheticStructuredEditTool)
-        .map(tool => cursorToolWireName(tool, cursorVisibleTools)),
-    );
-    const freeformToolNames = new Set(
-      (cursorVisibleTools ?? [])
-        .filter(tool => tool.freeform)
-        .map(tool => namespacedToolName(tool.namespace, tool.name)),
-    );
-    this.execContext = {
-      ...this.execContext,
-      clientToolDefs,
-      rejectNativeFileMutations: cursorRequestAdvertisesApplyPatch(request.tools, request.toolChoice),
-      structuredEditAvailable: syntheticStructuredEditToolNames.size > 0,
-      nativeExecRedirectHint: cursorNativeExecRedirectHint(cursorVisibleTools, this.execContext.mcpToolDefs ?? [], activeRequest.modelId),
-      plainToolWording: cursorUsesPlainToolWording(activeRequest.modelId),
-    };
-    const toolSchemas = new Map<string, unknown>();
-    const cursorToolNameMap = new Map<string, string>();
-    for (const tool of cursorVisibleTools ?? []) {
-      const cursorWireName = cursorToolWireName(tool, cursorVisibleTools);
-      // Normalize against Responses/Codex field names, not the Cursor advertisement schema.
-      // Advertising `cmd` while also storing that schema here left `cmd` unmapped and Codex
-      // rejected shell_command with "missing field `command`" (#399).
-      toolSchemas.set(cursorWireName, cursorToolArgNormalizeSchema(tool));
-      cursorToolNameMap.set(cursorWireName, namespacedToolName(tool.namespace, tool.name));
-    }
-    const contextUsage = cursorContextUsageTracker.controlsForConversation(request.conversationId, {
-      clearPrior: request.contextUsageReset === true,
-      storeCheckpoints: request.contextUsageStoreCheckpoints !== false,
-    });
-    // Build the payload once. The estimate is only worth deriving when there is no
-    // carry-forward to fall back on — with a carry present it would never be used (#373).
-    const prepared = prepareCursorRunRequest(activeRequest, {
-      estimateInputTokens: contextUsage.carryForwardTokens === undefined,
-    });
-    this.blobRequestScope = prepared.blobRequestScope;
-    try {
-      state = createCursorProtobufEventState({
-        clientToolNames: clientToolDefs.map(tool => tool.toolName || tool.name),
-        freeformToolNames,
-        parallelToolCalls: request.parallelToolCalls,
-        toolSchemas,
-        cursorToolNameMap,
-        syntheticStructuredEditToolNames,
-        translatorBudget: this.translatorBudget,
-        contextUsage,
-        wireModelId: request.modelId,
-        identityScope: request._cursorIdentityScope,
-        ...(prepared.estimatedInputTokens !== undefined
-          ? { estimatedInputTokens: prepared.estimatedInputTokens }
-          : {}),
-      });
-      this.open(prepared.bytes, signal, state, push, err => {
-        this.releaseBlobRequestScope();
-        failure = err;
-        wake();
-      }, () => {
-        this.releaseBlobRequestScope();
-        done = true;
-        wake();
-      });
-    } catch (error) {
+    const onTurnFail = (err: Error) => {
       this.releaseBlobRequestScope();
-      throw error;
-    }
+      failure = err;
+      wake();
+    };
+    const onTurnFinish = () => {
+      this.releaseBlobRequestScope();
+      done = true;
+      wake();
+    };
+    // A parked held run ends this request's generator without releasing what the held stream still uses.
+    const parkComplete = () => {
+      done = true;
+      wake();
+    };
+    const resume = this.heldResume;
+    this.heldResume = undefined;
+    state = resume
+      ? resumeHeldCursorRun(this, request, signal, resume, { push, fail: onTurnFail, finish: onTurnFinish, parkComplete })
+      : await this.startTurn(request, signal, push, onTurnFail, onTurnFinish, parkComplete);
 
     while (!done || queue.length > 0) {
       while (queue.length > 0) {
@@ -795,7 +730,7 @@ export class LiveCursorTransport implements CursorTransport {
     this.http1Connection?.resume();
   }
 
-  private writeConnectFrame(frame: Uint8Array): void {
+  writeConnectFrame(frame: Uint8Array): void {
     if (this.http1Connection) {
       this.http1Connection.write(frame);
       return;
@@ -804,7 +739,23 @@ export class LiveCursorTransport implements CursorTransport {
   }
 
   requestCommitted(): boolean {
-    return this.committed;
+    return this.resumeCommitted ?? this.committed;
+  }
+
+  armHeldRun(key: string | undefined, modelId?: string): void {
+    this.heldRunKey = key;
+    this.heldModelId = modelId;
+  }
+
+  /** Hand a parked run to the request that continues it (the retry wrapper's first attempt). */
+  adoptHeldRun(input: CursorTransportFactoryInput, resume: HeldCursorResume): this {
+    this.input = input;
+    this.heldResume = resume;
+    return this;
+  }
+
+  closeHeld(): Promise<void> {
+    return closeHeldCursorRun(this);
   }
 
   clearFirstFrameTimer(): void {
@@ -916,6 +867,7 @@ export class LiveCursorTransport implements CursorTransport {
   }
 
   async close(): Promise<void> {
+    if (this.parked) return;
     this.frameAbort?.abort();
     const shellCleanup = this.startShellCleanup();
     if (this.heartbeat) clearInterval(this.heartbeat);
@@ -933,7 +885,7 @@ export class LiveCursorTransport implements CursorTransport {
     await shellCleanup;
   }
 
-  private cancelCursorRun(): void {
+  cancelCursorRun(): void {
     this.frameAbort?.abort();
     void this.startShellCleanup();
     this.expectedClose = true;
@@ -999,14 +951,14 @@ export class LiveCursorTransport implements CursorTransport {
     }, TURN_ENDED_CLOSE_GRACE_MS);
   }
 
-  private releaseBlobRequestScope(): void {
+  releaseBlobRequestScope(): void {
     const scope = this.blobRequestScope;
     if (!scope) return;
     this.blobRequestScope = undefined;
     releaseCursorBlobRequestScope(scope);
   }
 
-  private clearPendingFinalize(): void {
+  clearPendingFinalize(): void {
     if (this.pendingFinalize) {
       clearTimeout(this.pendingFinalize);
       this.pendingFinalize = undefined;
@@ -1063,12 +1015,123 @@ export class LiveCursorTransport implements CursorTransport {
         graceMs: graceMsOverride ?? this.activeClientToolFinalizeGraceMs,
         checkpointGraceExtended: this.checkpointGraceExtended,
       });
-      this.cancelCursorRun();
+      if (!parkCursorRunForReuse(this)) this.cancelCursorRun();
     });
     this.pendingFinalizeRun = run;
     this.pendingFinalize = setTimeout(run, graceMsOverride ?? this.activeClientToolFinalizeGraceMs);
   }
 
+  /** Tool maps, exec context and context usage for one turn; a held-run resume builds them the same way. */
+  prepareTurnState(activeRequest: CursorRunRequest): {
+    contextUsage: ReturnType<typeof cursorContextUsageTracker.controlsForConversation>;
+    buildState: (estimatedInputTokens?: number) => ReturnType<typeof createCursorProtobufEventState>;
+  } {
+    const activeText = activePromptText(activeRequest);
+    this.activeClientToolFinalizeGraceMs = clientToolFinalizeGraceMsForRequest(activeRequest, this.clientToolFinalizeGraceMs);
+    this.wantsCheckpointCapture = activeRequest.contextUsageStoreCheckpoints !== false;
+    const cursorVisibleTools = cursorToolsForActivePrompt(activeRequest.tools, activeText, activeRequest.toolChoice);
+    const clientToolDefs = buildCursorToolDefinitions(cursorVisibleTools, activeRequest.toolChoice);
+    // `activeRequest.tools` is the catalog already filtered and budgeted by request-builder. Derive
+    // conversion provenance only from tagged synthetic tools that also survive this final prompt
+    // filter; a client tool with the same wire name can never opt into conversion by collision.
+    const syntheticStructuredEditToolNames = new Set(
+      (cursorVisibleTools ?? [])
+        .filter(isCursorSyntheticStructuredEditTool)
+        .map(tool => cursorToolWireName(tool, cursorVisibleTools)),
+    );
+    const freeformToolNames = new Set(
+      (cursorVisibleTools ?? [])
+        .filter(tool => tool.freeform)
+        .map(tool => namespacedToolName(tool.namespace, tool.name)),
+    );
+    this.execContext = {
+      ...this.execContext,
+      clientToolDefs,
+      rejectNativeFileMutations: cursorRequestAdvertisesApplyPatch(activeRequest.tools, activeRequest.toolChoice),
+      structuredEditAvailable: syntheticStructuredEditToolNames.size > 0,
+      nativeExecRedirectHint: cursorNativeExecRedirectHint(cursorVisibleTools, this.execContext.mcpToolDefs ?? [], activeRequest.modelId),
+      plainToolWording: cursorUsesPlainToolWording(activeRequest.modelId),
+    };
+    const toolSchemas = new Map<string, unknown>();
+    const cursorToolNameMap = new Map<string, string>();
+    for (const tool of cursorVisibleTools ?? []) {
+      const cursorWireName = cursorToolWireName(tool, cursorVisibleTools);
+      // Normalize against Responses/Codex field names, not the Cursor advertisement schema.
+      // Advertising `cmd` while also storing that schema here left `cmd` unmapped and Codex
+      // rejected shell_command with "missing field `command`" (#399).
+      toolSchemas.set(cursorWireName, cursorToolArgNormalizeSchema(tool));
+      cursorToolNameMap.set(cursorWireName, namespacedToolName(tool.namespace, tool.name));
+    }
+    const contextUsage = cursorContextUsageTracker.controlsForConversation(activeRequest.conversationId, {
+      clearPrior: activeRequest.contextUsageReset === true,
+      storeCheckpoints: activeRequest.contextUsageStoreCheckpoints !== false,
+    });
+    return {
+      contextUsage,
+      buildState: (estimatedInputTokens?: number) => createCursorProtobufEventState({
+        clientToolNames: clientToolDefs.map(tool => tool.toolName || tool.name),
+        freeformToolNames,
+        parallelToolCalls: activeRequest.parallelToolCalls,
+        toolSchemas,
+        cursorToolNameMap,
+        syntheticStructuredEditToolNames,
+        translatorBudget: this.translatorBudget,
+        contextUsage,
+        wireModelId: activeRequest.modelId,
+        identityScope: activeRequest._cursorIdentityScope,
+        ...(estimatedInputTokens !== undefined ? { estimatedInputTokens } : {}),
+      }),
+    };
+  }
+  private async startTurn(
+    request: CursorRunRequest,
+    signal: AbortSignal | undefined,
+    push: (message: CursorServerMessage) => void,
+    onFail: (error: Error) => void,
+    onFinish: () => void,
+    parkComplete: () => void,
+  ): Promise<ReturnType<typeof createCursorProtobufEventState>> {
+    // Advertise MCP tools before the stream opens — the server only calls tools it was told about.
+    await this.prepareMcp();
+    // JPEG soft-cap rewrite for active-turn data: images before encode. Rebuild text
+    // messages from the prepared raw channel so omission markers replace stale
+    // pre-rewrite content that activePromptText and the tool filter would otherwise see.
+    const externalToolImages = isCursorExternalWireModel(request.modelId)
+      && request.rawMessages?.at(-1)?.role === "toolResult";
+    const preparedRaw = await prepareCursorRawMessages(request.rawMessages, signal, {
+      trailingToolImages: externalToolImages,
+    });
+    const preparedRawMessages = preparedRaw.messages;
+    const selectedImages = externalToolImages ? preparedRaw.images : await resolveActiveCursorImages(
+      preparedRawMessages,
+      signal,
+      preparedRaw.images,
+    );
+    const preparedMessages = preparedRawMessages === request.rawMessages
+      ? request.messages
+      : cursorRequestMessagesFromRaw(preparedRawMessages);
+    const activeRequest: CursorRunRequest = {
+      ...request,
+      messages: preparedMessages,
+      rawMessages: preparedRawMessages,
+      selectedImages,
+    };
+    const turn = this.prepareTurnState(activeRequest);
+    // Build the payload once. The estimate is only worth deriving when there is no
+    // carry-forward to fall back on — with a carry present it would never be used (#373).
+    const prepared = prepareCursorRunRequest(activeRequest, {
+      estimateInputTokens: turn.contextUsage.carryForwardTokens === undefined,
+    });
+    this.blobRequestScope = prepared.blobRequestScope;
+    try {
+      const state = turn.buildState(prepared.estimatedInputTokens);
+      this.open(prepared.bytes, signal, state, push, onFail, onFinish, parkComplete);
+      return state;
+    } catch (error) {
+      this.releaseBlobRequestScope();
+      throw error;
+    }
+  }
   private open(
     encodedRequest: Uint8Array,
     signal: AbortSignal | undefined,
@@ -1076,6 +1139,7 @@ export class LiveCursorTransport implements CursorTransport {
     push: (message: CursorServerMessage) => void,
     fail: (error: Error) => void,
     finish: () => void,
+    parkComplete: () => void,
   ): void {
     if (signal?.aborted) {
       fail(signal.reason instanceof Error ? signal.reason : new Error("Cursor request was aborted"));
@@ -1129,10 +1193,16 @@ export class LiveCursorTransport implements CursorTransport {
       this.stream = stream;
     }
 
-    const pipeline = attachCursorStreamPipeline(this, { useHttp1, baseUrl, requestId, session, stream }, { state, push, fail, finish, signal });
+    const binding: CursorStreamBinding = { state, push, fail, finish, signal, parkComplete };
+    this.currentBinding = binding;
+    const pipeline = attachCursorStreamPipeline(this, { useHttp1, baseUrl, requestId, session, stream }, binding);
     this.pipeline = pipeline;
     if (pipeline.aborted) return;
     this.writeConnectFrame(encodeConnectFrame(encodedRequest));
+    this.startHeartbeat();
+  }
+
+  startHeartbeat(): void {
     const heartbeatFrame = () => encodeClientMessage({
       message: { case: "clientHeartbeat", value: create(ClientHeartbeatSchema, {}) },
     });
@@ -1183,6 +1253,7 @@ export class LiveCursorTransport implements CursorTransport {
         if (plan.handledByResponsesBridge) {
           this.noteClientToolActivity();
           for (const event of plan.events) push(event);
+          if (this.heldRunKey && !plan.cancelCursorRun) this.heldPending.push(heldCursorExecFrom(execMsg));
           if (plan.cancelCursorRun) this.cancelCursorRun();
           else if (plan.finalizeWhenDrained) this.scheduleClientToolFinalize(state, push);
           return;

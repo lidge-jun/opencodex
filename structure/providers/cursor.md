@@ -527,3 +527,19 @@ that reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions 
 `frameError`, letting accepted streams (`id <= lastStreamID`) finish on graceful `NO_ERROR`
 `GOAWAY` while immediately destroying rejected or errored streams. Coverage lives in
 `tests/providers/cursor/cursor-transport-hardening.test.ts`.
+
+### Held runs (#8986)
+
+Each turn reads its stream through its own pipeline: `src/adapters/cursor/stream-pipeline.ts`
+(`attachCursorStreamPipeline`) owns the listeners, Connect backlog, decompression, frame work, terminal
+settler, first-frame timer and abort listener for one binding, and `detach()` removes them, including
+the stream-health latch, without settling. `live-transport.ts` dials, attaches one pipeline and writes
+the run request. With `OPENCODEX_CURSOR_HELD_RUN=1` and a Grok 4.6/4.7 wire model
+(`src/adapters/cursor/held-run.ts`), a drained client-tool turn on HTTP/2 parks instead of cancelling
+(`held-run-transport.ts`): its pipeline is detached, a parked reader absorbs heartbeats and checkpoints
+and answers KV requests, and the run is registered by account, conversation and credential (10-minute
+idle lease, 24 runs, lazy shutdown hook). The next request resumes it only when its trailing tool results
+answer every pending call id with text: it gets a fresh event state and pipeline, one counted send,
+and one `mcpResult` per exec echoing both exec ids. A stream gone before the first result is
+`HeldCursorRunGoneError`, which the retry wrapper replays; every other case closes the held run and
+replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.
