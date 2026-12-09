@@ -592,6 +592,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   skills?: OcxSkillsConfig;
   /** Opt-in process-local aggregate request metrics on the authenticated management plane. */
   metricsExport?: { enabled?: boolean };
+  /** Opt-in operator CLI for OpenAI Batch jobs (`ocx batch`); off unless `enabled` is true. */
+  openaiBatch?: { enabled?: boolean };
   telemetry?: OcxTelemetryConfig;
   /**
    * Opt-in recovery of a managed service proxy that stays alive but stops answering /healthz:

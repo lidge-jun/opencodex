@@ -9,6 +9,11 @@ type Obj = Record<string, unknown>;
 function obj(x: unknown): Obj { return x !== null && typeof x === "object" && !Array.isArray(x) ? x as Obj : {}; }
 const array = (x: unknown): unknown[] => Array.isArray(x) ? x : [];
 function fail(message: string): never { throw new Error(message); }
+class BatchHttpError extends Error { constructor(readonly status: number) { super("OpenAI returned HTTP " + status + "."); } }
+/** The upload succeeded but creation was not confirmed; possibleSpend is false only for a 4xx refusal. */
+export class BatchCreationUnconfirmedError extends Error {
+  constructor(message: string, readonly inputFileId: string, readonly possibleSpend: boolean, readonly status?: number) { super(message); }
+}
 const code = (v: unknown) => typeof v === "string" && /^[a-z0-9_.-]{1,90}$/i.test(v) ? v : "unknown";
 const nat = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
 const terminal = new Set(["completed", "expired", "failed", "cancelled"]);
@@ -42,9 +47,10 @@ export function createBatchClient(key: string, send: typeof fetch = fetch) {
     const signal = AbortSignal.timeout(60000);
     const headers = new Headers(init.headers); headers.set("authorization", "Bearer " + key);
     let res: Response;
-    try { res = await send(api + path, { ...init, headers, redirect: "error", signal }); }
+    // proxy: false comes last on every call, so the bearer key never takes an environment proxy route.
+    try { res = await send(api + path, { ...init, headers, redirect: "error", signal, proxy: false } as RequestInit); }
     catch { return fail("OpenAI did not return a usable HTTP response."); }
-    if (!res.ok) { void res.body?.cancel().catch(() => {}); return fail("OpenAI returned HTTP " + res.status + "."); }
+    if (!res.ok) { void res.body?.cancel().catch(() => {}); throw new BatchHttpError(res.status); }
     const result = await readBoundedResponseBytes(res, { maxBytes: limit, signal });
     if (result.oversized) fail("Response exceeds the CLI read limit; use the OpenAI project dashboard to retrieve the file.");
     return new TextDecoder("utf-8", { fatal: true }).decode(result.bytes);
@@ -69,7 +75,12 @@ export function createBatchClient(key: string, send: typeof fetch = fetch) {
           body: JSON.stringify({ input_file_id: id, endpoint, completion_window: "24h", metadata: { source: tag } }) }));
         if (result.input_file_id !== id) fail("Mismatched input file receipt.");
         return result;
-      } catch (e) { return fail((e instanceof Error ? e.message : "No creation receipt.") + " Creation unconfirmed. Use ocx batch list and match input_file_id " + id + " before considering another submission."); }
+      } catch (e) {
+        // A 4xx answer is a refusal, so no job exists. Anything else may have created one.
+        const status = e instanceof BatchHttpError ? e.status : undefined;
+        throw new BatchCreationUnconfirmedError((e instanceof Error ? e.message : "No creation receipt.") + " Creation unconfirmed. Use ocx batch list and match input_file_id " + id + " before considering another submission.",
+          id, !(status !== undefined && status >= 400 && status < 500), status);
+      }
     },
     async list(after?: string) {
       if (after !== undefined && !batchId(after)) fail("Invalid --after batch ID.");
