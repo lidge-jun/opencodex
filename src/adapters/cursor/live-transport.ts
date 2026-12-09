@@ -516,6 +516,7 @@ class LiveCursorTransport implements CursorTransport {
   private expectedClose = false;
   private frameAbort?: AbortController;
   private afterReceivedFrames?: (run: () => void) => void;
+  private finishSuspendedRun?: () => void;
   /**
    * True once a terminal (`done` or `error`) has been admitted to the outbound queue. Read only
    * by the EOF branch below: after a mapper error the bridge has already failed the turn, so
@@ -832,6 +833,7 @@ class LiveCursorTransport implements CursorTransport {
     this.transportBufferedBytes = Math.max(0, this.transportBufferedBytes - bytes);
     this.translatorBudget.releaseRetained(bytes, { kind: "cursor_transport" });
     this.updateTransportFlowControl();
+    this.http1Connection?.flushPendingHeartbeat();
   }
 
   private updateTransportFlowControl(): void {
@@ -995,6 +997,7 @@ class LiveCursorTransport implements CursorTransport {
     this.frameAbort?.abort();
     void this.startShellCleanup();
     this.expectedClose = true;
+    this.finishSuspendedRun?.();
     this.clearPendingFinalize();
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.clearFirstFrameTimer();
@@ -1201,7 +1204,10 @@ class LiveCursorTransport implements CursorTransport {
       finish,
       clearTimer: () => {
         frameAbort.abort();
-        if (this.frameAbort === frameAbort) this.afterReceivedFrames = undefined;
+        if (this.frameAbort === frameAbort) {
+          this.afterReceivedFrames = undefined;
+          this.finishSuspendedRun = undefined;
+        }
         detachAbortListener?.();
         detachAbortListener = undefined;
         void this.startShellCleanup();
@@ -1292,6 +1298,12 @@ class LiveCursorTransport implements CursorTransport {
       backlog = new Uint8Array();
       backlogStart = 0;
       backlogEnd = 0;
+    };
+    // Tool suspension already emitted its terminal event. A failed HTTP/1 body may
+    // suppress later close callbacks, so finish here without waiting for transport EOF.
+    this.finishSuspendedRun = () => {
+      releaseBacklogLease();
+      settler.settleFinish();
     };
     const dispatchFrame = async (flags: number, framePayload: Uint8Array) => {
       this.framesReceived++;
@@ -1637,10 +1649,12 @@ class LiveCursorTransport implements CursorTransport {
     }
 
     this.writeConnectFrame(encodeConnectFrame(encodedRequest));
+    const heartbeatFrame = () => encodeClientMessage({
+      message: { case: "clientHeartbeat", value: create(ClientHeartbeatSchema, {}) },
+    });
     this.heartbeat = setInterval(() => {
-      this.writeConnectFrame(encodeClientMessage({
-        message: { case: "clientHeartbeat", value: create(ClientHeartbeatSchema, {}) },
-      }));
+      if (this.http1Connection) this.http1Connection.writeHeartbeat(heartbeatFrame);
+      else this.writeConnectFrame(heartbeatFrame());
     }, HEARTBEAT_MS);
   }
 

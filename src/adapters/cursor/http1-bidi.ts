@@ -42,6 +42,17 @@ interface PendingAppend {
   payload: Uint8Array;
   seqno: bigint;
   rawBytesCharged: boolean;
+  encodedReservation?: TranslatorTransientReservation;
+}
+
+function appendPayload(frameBytes: Uint8Array): Uint8Array {
+  const decoded = consumeConnectFrames(frameBytes, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, 2);
+  if (decoded.frames.length !== 1 || decoded.consumedBytes !== frameBytes.byteLength) {
+    throw new Error("Cursor HTTP/1.1 append requires exactly one complete Connect frame");
+  }
+  const frame = decoded.frames[0]!;
+  if (frame.flags !== 0) throw new Error(`Cursor HTTP/1.1 append does not support Connect flags ${frame.flags}`);
+  return frame.payload;
 }
 
 function varintLength(value: bigint): number {
@@ -156,6 +167,8 @@ export class CursorHttp1BidiConnection {
   private resolveRunSseReady!: () => void;
   private rejectRunSseReady!: (reason?: unknown) => void;
   private appendChain: Promise<void> = Promise.resolve();
+  private pendingAppends = 0;
+  private pendingHeartbeat?: () => Uint8Array;
   private decodeReservationBytes = 0;
   private wakePendingAppend?: () => void;
   private nextAppendSeqno = 0n;
@@ -186,32 +199,59 @@ export class CursorHttp1BidiConnection {
 
   write(frameBytes: Uint8Array): boolean {
     if (this.closed || this.terminal) return false;
-    let frame;
+    try { return this.enqueueAppend(appendPayload(frameBytes)); }
+    catch (error) { this.fail(asError(error)); return false; }
+  }
+
+  /** Keep one deferred heartbeat intent, without retaining an uncharged payload. */
+  writeHeartbeat(buildFrame: () => Uint8Array): void {
+    if (this.closed || this.terminal) return;
+    this.pendingHeartbeat = buildFrame;
+    this.flushPendingHeartbeat();
+  }
+
+  flushPendingHeartbeat(): void {
+    if (!this.pendingHeartbeat || this.closed || this.terminal || this.pendingAppends || this.decodeReservationBytes) return;
     try {
-      const decoded = consumeConnectFrames(frameBytes, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, 2);
-      if (decoded.frames.length !== 1 || decoded.consumedBytes !== frameBytes.byteLength) {
-        throw new Error("Cursor HTTP/1.1 append requires exactly one complete Connect frame");
-      }
-      frame = decoded.frames[0]!;
-      if (frame.flags !== 0) throw new Error(`Cursor HTTP/1.1 append does not support Connect flags ${frame.flags}`);
-      this.options.translatorBudget.chargeRetained(frame.payload.byteLength, { kind: "request_copies" });
+      const payload = appendPayload(this.pendingHeartbeat());
+      const encodedBytes = cursorBidiAppendRequestSize(payload.byteLength, this.options.requestId, this.nextAppendSeqno);
+      const budget = this.options.translatorBudget;
+      if (payload.byteLength + encodedBytes > budget.availableTurnBytes()) return;
+      // Admit both copies before queueing: later native writes must not steal the
+      // encoded headroom, and an optional heartbeat must not block an earlier append.
+      const reservation = budget.reserveTransient(encodedBytes, { kind: "request_copies" });
+      this.pendingHeartbeat = undefined;
+      this.enqueueAppend(payload, reservation);
+    } catch (error) { this.fail(asError(error)); }
+  }
+
+  private enqueueAppend(payload: Uint8Array, encodedReservation?: TranslatorTransientReservation): boolean {
+    try {
+      this.options.translatorBudget.chargeRetained(payload.byteLength, { kind: "request_copies" });
     } catch (error) {
+      encodedReservation?.release();
       this.fail(asError(error));
       return false;
     }
 
     const pending: PendingAppend = {
-      payload: frame.payload,
+      payload,
       seqno: this.nextAppendSeqno++,
       rawBytesCharged: true,
+      encodedReservation,
     };
+    this.pendingAppends++;
     this.appendChain = this.appendChain
       .then(() => this.postAppend(pending))
       .catch(error => this.fail(asError(error)))
       .finally(() => {
-        if (!pending.rawBytesCharged) return;
-        pending.rawBytesCharged = false;
-        this.options.translatorBudget.releaseRetained(pending.payload.byteLength, { kind: "request_copies" });
+        if (pending.rawBytesCharged) {
+          pending.rawBytesCharged = false;
+          this.options.translatorBudget.releaseRetained(pending.payload.byteLength, { kind: "request_copies" });
+        }
+        pending.encodedReservation?.release();
+        this.pendingAppends--;
+        this.flushPendingHeartbeat();
       });
     return true;
   }
@@ -223,7 +263,10 @@ export class CursorHttp1BidiConnection {
   /** One serial decode owns the ceiling until the transport has charged the actual output. */
   setDecodeReservation(bytes: number): void {
     this.decodeReservationBytes = bytes;
-    if (bytes === 0) this.wakePendingAppend?.();
+    if (bytes === 0) {
+      this.wakePendingAppend?.();
+      this.flushPendingHeartbeat();
+    }
   }
 
   resume(): void {
@@ -237,6 +280,7 @@ export class CursorHttp1BidiConnection {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.pendingHeartbeat = undefined;
     this.destroyed = true;
     this.resume();
     const reason = new DOMException("Cursor HTTP/1.1 connection closed", "AbortError");
@@ -336,9 +380,10 @@ export class CursorHttp1BidiConnection {
     const signal = AbortSignal.any([this.abortController.signal, AbortSignal.timeout(CURSOR_HTTP1_APPEND_TIMEOUT_MS)]);
     const budget = this.options.translatorBudget;
     const available = budget.availableTurnBytes();
-    const reservation = encodedBytes > available && encodedBytes <= available + this.decodeReservationBytes
+    const reservation = pending.encodedReservation ?? (encodedBytes > available && encodedBytes <= available + this.decodeReservationBytes
       ? await this.reserveAfterDecode(encodedBytes, signal)
-      : budget.reserveTransient(encodedBytes, { kind: "request_copies" });
+      : budget.reserveTransient(encodedBytes, { kind: "request_copies" }));
+    pending.encodedReservation = undefined;
     if (!reservation) return;
     try {
       if (this.closed || this.terminal) return;
@@ -407,6 +452,7 @@ export class CursorHttp1BidiConnection {
   private fail(error: Error, fromReceive = false): void {
     if (this.terminal) return;
     this.terminal = true;
+    this.pendingHeartbeat = undefined;
     this.destroyed = true;
     this.resume();
     this.rejectRunSseReady(error);
@@ -418,6 +464,7 @@ export class CursorHttp1BidiConnection {
   private finish(): void {
     if (this.terminal) return;
     this.terminal = true;
+    this.pendingHeartbeat = undefined;
     this.destroyed = true;
     this.wakePendingAppend?.();
     this.resume();

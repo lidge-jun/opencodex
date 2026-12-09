@@ -23,6 +23,7 @@ import {
   ToolCallCompletedUpdateSchema,
   ToolCallStartedUpdateSchema,
   InteractionUpdateSchema,
+  TextDeltaUpdateSchema,
 } from "../../../src/adapters/cursor/gen/agent_pb";
 
 const PROVIDER = "opencodex-responses";
@@ -197,6 +198,85 @@ describe("client-tool finalize grace selection", () => {
 });
 
 describe("transport finalize race (hidden parallel sibling)", () => {
+  test("tool suspension settles after a body-read error while grace waits for decoding", async () => {
+    const startedDecode = Promise.withResolvers<void>();
+    const resumeDecode = Promise.withResolvers<void>();
+    const queuedGrace = Promise.withResolvers<void>();
+    const suspended = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const decoder = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      startedDecode.resolve();
+      await resumeDecode.promise;
+      return original(...args);
+    });
+    const wire = (message: ReturnType<typeof startedFrame>) => encodeConnectFrame(toBinary(AgentServerMessageSchema, message));
+    const tools = [{ name: "echo_a", description: "echo", parameters: {} }];
+    const name = cursorToolWireName(tools[0]!, tools);
+    const text = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: {
+      case: "interactionUpdate", value: create(InteractionUpdateSchema, { message: {
+        case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "after tool" }),
+      } }),
+    } }));
+    let response!: ReadableStreamDefaultController<Uint8Array>;
+    let sent = false;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { response = controller; } }), {
+          headers: { "content-type": "application/connect+proto", "connect-content-encoding": "gzip" },
+        });
+      }
+      if (!sent) {
+        sent = true;
+        const afterReceived = internals.afterReceivedFrames;
+        internals.afterReceivedFrames = run => { afterReceived(run); queuedGrace.resolve(); };
+        response.enqueue(Buffer.concat([
+          wire(startedFrame("a", name)), wire(execFrame(1, "a", name, "A")),
+          encodeConnectFrame(gzipSync(text), { compressed: true }),
+          new Uint8Array([0, 0]), // An incomplete suffix must release its backlog reservation.
+        ]));
+      }
+      return new Response();
+    }) as typeof fetch;
+    const budget = createTestTranslatorBudget();
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", upstreamHttpVersion: "http1.1", baseUrl: "https://cursor.example", apiKey: "test" },
+      fetch: fetchImpl, translatorBudget: budget, clientToolFinalizeGraceMs: 5,
+    });
+    const internals = transport as unknown as { afterReceivedFrames: (run: () => void) => void };
+    const events: CursorServerMessage[] = [];
+    const controller = new AbortController();
+    let settled = false;
+    const run = (async () => {
+      try {
+        for await (const event of transport.run({ ...requestForGrace("hello"), tools, contextUsageStoreCheckpoints: false }, controller.signal)) {
+          events.push(event);
+          if (event.type === "done") suspended.resolve();
+        }
+      } finally { settled = true; }
+    })();
+    const earlyExit = run.then(() => { throw new Error("turn ended before tool suspension"); });
+    try {
+      await Promise.race([startedDecode.promise, earlyExit]);
+      await Promise.race([queuedGrace.promise, earlyExit]);
+      response.error(new Error("body failed after grace was queued"));
+      await new Promise<void>(resolve => setImmediate(resolve));
+      resumeDecode.resolve();
+      await Promise.race([suspended.promise, earlyExit]);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(settled).toBe(true);
+      await run;
+      await transport.close?.();
+      expect(events.filter(event => event.type === "done")).toHaveLength(1);
+      expect(events.filter(event => event.type === "tool_call_end")).toHaveLength(1);
+      expect(events).toContainEqual({ type: "text", text: "after tool" });
+      expect(budget.snapshot().currentBytes).toBe(0);
+    } finally {
+      resumeDecode.resolve(); controller.abort();
+      await transport.close?.(); await run.catch(() => {});
+      decoder.mockRestore();
+    }
+  });
+
   test("a complete compressed sibling in the live transport survives a tool grace deadline", async () => {
     const startedDecode = Promise.withResolvers<void>();
     const resumeDecode = Promise.withResolvers<void>();

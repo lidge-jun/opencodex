@@ -90,7 +90,7 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
           const data = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: { case: "interactionUpdate", value } }));
           stream.emit("data", encodeConnectFrame(zlib.gzipSync(data), { compressed: true }));
         }
-        await entered.promise;
+        await Promise.race([entered.promise, run.then(error => { throw error; })]);
         expect(paused).toBe(true);
         stream.emit("trailers", { "grpc-status": "13", "grpc-message": "fixture trailer" });
         if (terminal === "remote trailer") {

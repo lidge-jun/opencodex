@@ -12,17 +12,22 @@ Cursor's direct adapter does not enter the OpenAI Chat serializer's
 
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
 Cursor processes compressed Connect frames sequentially with asynchronous codecs and a 16 MiB
-output ceiling per frame. A complete compressed frame pauses further reads until its output space
-is reserved and decoded. The wire bytes and the actual retained output share the same turn budget.
+output ceiling per frame. Frames requiring native decoding pause further reads until their output
+space is reserved and decoded. Identity-encoded frames do not trigger this decoder-specific pause
+or a separate output reservation; normal buffer thresholds still apply. The wire bytes and the
+actual retained output share the same turn budget.
 An HTTP/1 BidiAppend at the head of the outbound queue keeps its raw charge while waiting for
 a decoder reservation to shrink. It reserves its encoded bytes before the decoded frame's native
 handler runs. This wait and the subsequent HTTP request share the existing 30-second append deadline.
+HTTP/1 heartbeats coalesce into one deferred intent while decoding or earlier appends hold capacity.
+They reserve both raw and encoded bytes when space returns; terminal settlement discards the intent.
 If bytes already delivered in one read leave insufficient space for the active frame, the turn
 returns a buffer-limit error and releases its reservations.
 The client-tool grace timer and remote stream errors wait for complete frames already received,
 so an accepted Connect terminal keeps its verdict during asynchronous decoding. Caller cancellation
 and fatal session errors settle immediately, as do HTTP/1 outbound append failures and deadlines.
-Settlement cancels queued decoding.
+Settlement cancels queued decoding. Intentional client-tool suspension releases the backlog and
+finishes the iterator after its terminal event, independently of later transport close callbacks.
 
 ## Cursor Native Exec
 
