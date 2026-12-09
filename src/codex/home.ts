@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, posix, resolve, win32 } from "node:path";
 import { expandUserPath } from "../config/paths";
 import { redactUserPath } from "../lib/redact";
+import { isWslRuntime } from "../lib/wsl-runtime";
 
 export type CodexHomeDeps = {
   env?: NodeJS.ProcessEnv;
@@ -71,21 +72,8 @@ export function wslAutomountRoot(deps: CodexHomeDeps = {}): string {
   return DEFAULT_WSL_AUTOMOUNT_ROOT;
 }
 
-function readProcVersion(): string | null {
-  try {
-    return readFileSync("/proc/version", "utf8");
-  } catch {
-    return null;
-  }
-}
-
-export function isWslRuntime(deps: CodexHomeDeps = {}): boolean {
-  if ((deps.platform ?? process.platform) !== "linux") return false;
-  const env = deps.env ?? process.env;
-  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
-  const version = `${deps.release ?? ""}\n${deps.procVersion ?? readProcVersion() ?? ""}`;
-  return /microsoft|wsl/i.test(version);
-}
+// Detection lives in a leaf module so the startup liveness probe can use it without this module's imports.
+export { isWslRuntime };
 
 /** All Windows-profile `.codex` homes (with config.toml) visible from WSL, resolved real paths. */
 export function listWslWindowsCodexHomes(deps: CodexHomeDeps = {}): string[] {

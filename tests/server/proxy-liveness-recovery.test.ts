@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { findLiveProxy, observeProxyLiveness, probeEndpointLiveness, START_OWNERSHIP_LIVENESS, type LivenessIo } from "../../src/server/proxy-liveness";
 import { localConnectTimeoutFetch } from "../helpers/local-connect-timeout";
 import { decideStartWithLiveOwner } from "../../src/cli/dispatch";
+import { createServer, type Server } from "node:net";
+import { resetWslNetworkingModeForTests, wslNetworkingMode } from "../../src/lib/wsl-runtime";
 
 const refused = () => Object.assign(new Error("connect refused"), { code: "ECONNREFUSED" });
 const timeout = () => Object.assign(new Error("timeout"), { code: "ETIMEDOUT" });
@@ -237,29 +239,69 @@ test("probeEndpointLiveness honors Windows loopback bind proof for connect timeo
   expect(await probeEndpointLiveness({ port: 10100 }, { ...io, bindProofFn: async address => address !== "0.0.0.0" })).toBe("unknown");
 });
 
-// WSL2 with mirrored networking reports "linux" yet can time out a connect to a vacant IPv4 loopback port (#9416).
-function wslStartup(hostname: string, overrides: LivenessIo = {}): LivenessIo {
-  return windowsStartup(hostname, { platform: "linux", wslRuntimeFn: () => true, ...overrides });
+// WSL2 reports "linux". With mirrored networking a connect to a vacant IPv4 loopback port can time out,
+// and Linux shares its port space with Windows, so the Windows bind proof applies (#9416).
+function wslStartup(hostname: string, mode: string | undefined, overrides: LivenessIo = {}): LivenessIo {
+  return windowsStartup(hostname, {
+    platform: "linux", wslRuntimeFn: () => true, wslNetworkingModeFn: async () => mode, ...overrides,
+  });
 }
 
 test.each([["127.0.0.1", "0.0.0.0"], ["::1", "::"]])(
-  "WSL startup can prove a timed-out %s endpoint absent with the same exclusive binds as Windows (#9416)",
+  "mirrored WSL startup can prove a timed-out %s endpoint absent with literal and wildcard binds (#9416)",
   async (host, wildcard) => {
     const binds: Array<[string, number]> = [];
-    const opts = wslStartup(host, {
+    const opts = wslStartup(host, "mirrored", {
       bindProofFn: async (address, port) => { binds.push([address, port]); return true; },
     });
     expect(await observeProxyLiveness(opts)).toEqual({ kind: "absent", live: null, loopbackBindProven: true });
     expect(binds).toEqual([[host, 10100], [wildcard, 10100]]);
-    // Plain Linux keeps the refusal-only rule and never binds.
-    expect(await observeProxyLiveness({ ...opts, wslRuntimeFn: () => false })).toEqual({ kind: "unknown", live: null });
-    expect(binds).toHaveLength(2);
   },
 );
 
-test.each(["127.0.0.1", "0.0.0.0", "error"])("WSL startup refuses when the bind at %s is unprovable (#9416)", async blocked => {
+test("mirrored WSL startup accepts the reporter's split: ::1 refused, 127.0.0.1 connect timeout (#9416)", async () => {
   const binds: string[] = [];
-  const opts = wslStartup("127.0.0.1", { bindProofFn: async address => {
+  const opts = wslStartup("127.0.0.1", "mirrored", {
+    fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused"),
+    bindProofFn: async address => { binds.push(address); return true; },
+  });
+  expect(await observeProxyLiveness(opts)).toEqual({ kind: "absent", live: null, loopbackBindProven: true });
+  expect(binds).toEqual(["127.0.0.1", "0.0.0.0"]);
+});
+
+test("mirrored WSL startup treats a connect EACCES like a timeout (#9416)", async () => {
+  const binds: string[] = [];
+  const opts = wslStartup("::1", "mirrored", { fetchFn: deniedConnect(), bindProofFn: async address => { binds.push(address); return true; } });
+  expect(await observeProxyLiveness(opts)).toEqual({ kind: "absent", live: null, loopbackBindProven: true });
+  expect(binds).toEqual(["::1", "::"]);
+});
+
+test.each([["nat"], ["none"], [undefined]])(
+  "WSL with networking mode %s keeps the refusal-only rule and never binds (#9416)",
+  async mode => {
+    let binds = 0;
+    const opts = wslStartup("127.0.0.1", mode, { bindProofFn: async () => { binds++; return true; } });
+    expect(await observeProxyLiveness(opts)).toEqual({ kind: "unknown", live: null });
+    expect(binds).toBe(0);
+  },
+);
+
+test("plain Linux never asks for a WSL networking mode and never binds (#9416)", async () => {
+  let binds = 0;
+  let lookups = 0;
+  const opts = wslStartup("127.0.0.1", "mirrored", {
+    wslRuntimeFn: () => false,
+    wslNetworkingModeFn: async () => { lookups++; return "mirrored"; },
+    bindProofFn: async () => { binds++; return true; },
+  });
+  expect(await observeProxyLiveness(opts)).toEqual({ kind: "unknown", live: null });
+  expect(await observeProxyLiveness({ ...opts, platform: "darwin", wslRuntimeFn: () => true })).toEqual({ kind: "unknown", live: null });
+  expect({ binds, lookups }).toEqual({ binds: 0, lookups: 0 });
+});
+
+test.each(["127.0.0.1", "0.0.0.0", "error"])("mirrored WSL startup refuses when the bind at %s is unprovable (#9416)", async blocked => {
+  const binds: string[] = [];
+  const opts = wslStartup("127.0.0.1", "mirrored", { bindProofFn: async address => {
     binds.push(address);
     if (blocked === "error") throw new Error("unavailable");
     return address !== blocked;
@@ -268,19 +310,73 @@ test.each(["127.0.0.1", "0.0.0.0", "error"])("WSL startup refuses when the bind 
   expect(binds).toEqual(blocked === "0.0.0.0" ? ["127.0.0.1", "0.0.0.0"] : ["127.0.0.1"]);
 });
 
-test("probeEndpointLiveness applies the loopback bind proof under WSL only (#9416)", async () => {
+test("mirrored WSL startup stays unknown while a real wildcard listener holds the port (#9416)", async () => {
+  const holder: Server = createServer(socket => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    holder.once("error", reject);
+    holder.listen({ host: "0.0.0.0", port: 0, exclusive: true }, () => resolve());
+  });
+  try {
+    const port = (holder.address() as { port: number }).port;
+    // No bindProofFn: the real exclusive bind decides, and the held wildcard must fail it.
+    const opts = wslStartup("127.0.0.1", "mirrored", {
+      configFn: () => ({ port, hostname: "127.0.0.1" }),
+      fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused"),
+    });
+    expect(await observeProxyLiveness(opts)).toEqual({ kind: "unknown", live: null });
+  } finally {
+    await new Promise<void>(resolve => holder.close(() => resolve()));
+  }
+});
+
+test("probeEndpointLiveness applies the loopback bind proof only under mirrored WSL (#9416)", async () => {
   const binds: string[] = [];
   const io = {
     ...START_OWNERSHIP_LIVENESS,
     timeoutMs: 10,
     platform: "linux" as NodeJS.Platform,
     wslRuntimeFn: () => true,
+    wslNetworkingModeFn: async () => "mirrored",
     fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused"),
     bindProofFn: async (address: string) => { binds.push(address); return true; },
   };
   expect(await probeEndpointLiveness({ port: 10100 }, io)).toBe("dead");
   expect(binds).toEqual(["127.0.0.1", "0.0.0.0"]);
+  expect(await probeEndpointLiveness({ port: 10100 }, { ...io, wslNetworkingModeFn: async () => "nat" })).toBe("unknown");
   expect(await probeEndpointLiveness({ port: 10100 }, { ...io, wslRuntimeFn: () => false })).toBe("unknown");
   expect(await probeEndpointLiveness({ port: 10100 }, { ...io, windowsLoopbackBindProof: false })).toBe("unknown");
   expect(binds).toHaveLength(2);
+});
+
+test("the WSL networking mode lookup is shared, budgeted, and caches only conclusive answers (#9416)", async () => {
+  resetWslNetworkingModeForTests();
+  try {
+    // Concurrent callers share one wslinfo run, and its printed mode is cached.
+    let runs = 0;
+    let finish!: (stdout: string) => void;
+    const run = () => { runs++; return new Promise<string>(resolve => { finish = resolve; }); };
+    const first = wslNetworkingMode(1_000, run);
+    const second = wslNetworkingMode(1_000, run);
+    finish("Mirrored\n");
+    expect(await Promise.all([first, second])).toEqual(["mirrored", "mirrored"]);
+    expect(await wslNetworkingMode(1_000, async () => { runs++; return "nat"; })).toBe("mirrored");
+    expect(runs).toBe(1);
+
+    // A lookup that outlives the caller's budget reads as unknown and is not cached.
+    resetWslNetworkingModeForTests();
+    let late!: (stdout: string) => void;
+    expect(await wslNetworkingMode(5, () => new Promise<string>(resolve => { late = resolve; }))).toBeUndefined();
+    late("mirrored");
+    await Bun.sleep(0);
+    expect(await wslNetworkingMode(1_000, async () => "nat")).toBe("mirrored");
+
+    // A failed run is retried; a missing wslinfo is a conclusive "no mode".
+    resetWslNetworkingModeForTests();
+    expect(await wslNetworkingMode(1_000, async () => { throw Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }); })).toBeUndefined();
+    expect(await wslNetworkingMode(1_000, async () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); })).toBeUndefined();
+    expect(await wslNetworkingMode(1_000, async () => "mirrored")).toBeUndefined();
+    expect(await wslNetworkingMode(0, async () => "mirrored")).toBeUndefined();
+  } finally {
+    resetWslNetworkingModeForTests();
+  }
 });
