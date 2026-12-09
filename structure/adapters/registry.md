@@ -65,6 +65,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   scope for ACP continuation only. Revoking either proof retires the affected generation.
   A reconnect, HTTP request, unowned turn, or explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
+  A frame whose metadata names another thread, or forks away from the handshake thread, also retires the generation and
+  starts fresh; frames of the handshake thread itself, including a forked thread's own follow-ups, keep it.
   Within that scope, tool continuations match a proxy-minted random call ID; end-turn continuations match the model,
   system text and canonical visible history. A claim consumes the entry synchronously, so only one concurrent request claims it.
   A follow-up turn reuses the session only when it continues the same conversation with the same model, selected Antigravity

@@ -1151,7 +1151,8 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   A follow-up on the same local WebSocket, under the same admission and conversation, with the same model, selected Antigravity account, and system text
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
   or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
-  the turn falls back to `session/new` with full replay. HTTP requests, reconnects, and explicit branches start fresh.
+  the turn falls back to `session/new` with full replay. HTTP requests, reconnects, explicit branches, and frames whose
+  metadata names another thread or forks away from the socket's thread start fresh.
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
   `agy-acp:prompt-budget` diagnostic reports byte and block counts, image count, and whether the latest user block was
   preserved or clipped. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
