@@ -4729,6 +4729,7 @@ export const ko: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex 실행 안 함",
   "remoteLink.child.ownerAction.legacy-ocx": "이 Child의 OpenCodex를 직접 업데이트하세요",
   "remoteLink.child.ownerAction.desktop-app-owned": "이 Child의 OpenCodex Desktop에서 업데이트 확인을 사용하세요",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "업데이트된 버전으로 실행되도록 이 Child에서 OpenCodex Desktop을 종료한 뒤 다시 여세요",
   "remoteLink.child.ownerAction.goat": "GOAT가 이 Child를 업데이트합니다",
   "remoteLink.child.ownerAction.launcher-node-missing": "이 Child에 Node.js가 없습니다. 설치한 뒤 그곳에서 업데이트하세요",
   "remoteLink.child.ownerAction.launcher-bypassed": "이 Child의 실행 경로가 OpenCodex 업데이트를 거치지 않습니다. 직접 업데이트하세요",

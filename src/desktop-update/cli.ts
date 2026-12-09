@@ -25,8 +25,9 @@ import { debApplier } from "./linux";
 import type { PayloadApplier } from "./apply";
 import type { RuntimeReplaceDeps } from "./runtime";
 import { captureMacRuntime, debSystemDeps, macSystemDeps, posixProcessImage, revalidateMacRuntime } from "./posix-system";
+import { parseStrictSemver } from "../lib/strict-semver";
 
-export const HEADLESS_USAGE = "Usage: ocx update --desktop [--check] [--json]";
+export const HEADLESS_USAGE = "Usage: ocx update --desktop [--check] [--json] [--version <version>]";
 /**
  * The deadline handed to the bound restart request. A connected client refuses to ask for a
  * restart it could not finish (and roll back) inside this window, so it must cover that budget.
@@ -35,15 +36,22 @@ export const RESTART_REQUEST_WINDOW_MS = CLIENT_RESTART_REQUEST_MIN_REMAINING_MS
 const SERVICE_RESTART_TIMEOUT_MS = 150_000;
 const VERSION_PROBE_TIMEOUT_MS = 20_000;
 
-export function parseHeadlessArgs(args: readonly string[]): { ok: true; check: boolean; json: boolean } | { ok: false } {
+/** --version pins the published version this run may install (#9395); without it the newest published one is used. */
+export function parseHeadlessArgs(args: readonly string[]): { ok: true; check: boolean; json: boolean; version?: string } | { ok: false } {
   let desktop = false, check = false, json = false;
-  for (const arg of args) {
+  let version: string | undefined;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
     if (arg === "--desktop" && !desktop) desktop = true;
     else if (arg === "--check" && !check) check = true;
     else if (arg === "--json" && !json) json = true;
-    else return { ok: false };
+    else if (arg === "--version" && version === undefined) {
+      const value = args[++index];
+      if (value === undefined || value.length > 128 || parseStrictSemver(value) === null) return { ok: false };
+      version = value;
+    } else return { ok: false };
   }
-  return desktop ? { ok: true, check, json } : { ok: false };
+  return desktop ? { ok: true, check, json, ...(version === undefined ? {} : { version }) } : { ok: false };
 }
 
 /** `opencodex <version>` from a bounded `--version` run of the installed executable. */
@@ -206,7 +214,7 @@ async function runCommand(args: readonly string[], version: string): Promise<num
       } satisfies Partial<HeadlessDeps>);
     }
     let result: HeadlessResult;
-    try { result = await runHeadlessDesktopUpdate({ check: parsed.check }, deps); }
+    try { result = await runHeadlessDesktopUpdate({ check: parsed.check, ...(parsed.version === undefined ? {} : { expectedVersion: parsed.version }) }, deps); }
     catch (error) {
       result = headlessEarlyResult("failed", HEADLESS_EXIT.uncertain, version,
         `The update stopped unexpectedly (${error instanceof Error ? error.message : String(error)}). Run 'ocx update --desktop --check' to see the current state.`,

@@ -4702,6 +4702,7 @@ export const pt: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex não está em execução",
   "remoteLink.child.ownerAction.legacy-ocx": "Atualize o OpenCodex neste Child manualmente",
   "remoteLink.child.ownerAction.desktop-app-owned": "Use “Verificar atualizações” no OpenCodex Desktop deste Child",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "Feche e abra novamente o OpenCodex Desktop neste Child para que ele execute a versão atualizada",
   "remoteLink.child.ownerAction.goat": "O GOAT mantém este Child atualizado",
   "remoteLink.child.ownerAction.launcher-node-missing": "Falta o Node.js neste Child; instale-o e atualize lá",
   "remoteLink.child.ownerAction.launcher-bypassed": "O iniciador deste Child ignora o atualizador do OpenCodex; atualize manualmente",

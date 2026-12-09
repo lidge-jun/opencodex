@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { DESKTOP_UPDATE_FEED_URL, desktopAssetUrl } from "../../src/desktop-update/trust";
 import { HEADLESS_EXIT, runHeadlessDesktopUpdate, type HeadlessDeps } from "../../src/desktop-update/headless";
+import { parseHeadlessArgs } from "../../src/desktop-update/cli";
 import type { ApplyOutcome, Capability, PayloadApplier, PendingRecovery } from "../../src/desktop-update/apply";
 import { macosTarget } from "../../src/desktop-update/targets";
 import type { MacDesktopInstall } from "../../src/desktop-update/macos";
@@ -206,5 +207,47 @@ describe("runtime handoff after a POSIX install", () => {
     expect(earlier.events.some(event => event.startsWith("restart"))).toBe(false);
     const none = harness({ handoff: "report", runtime: [null] });
     expect(await runHeadlessDesktopUpdate({ check: false }, none.deps)).toMatchObject({ outcome: "installed-stopped", exitCode: 0 });
+  });
+});
+
+// #9395: a Home updating a linked Child pins the published version to its own.
+describe("--version pins the published version", () => {
+  test("a different published version is refused before any artifact is fetched, on check and on apply", async () => {
+    const apply = harness();
+    expect(await runHeadlessDesktopUpdate({ check: false, expectedVersion: "2.100.19" }, apply.deps)).toMatchObject({
+      outcome: "refused", exitCode: HEADLESS_EXIT.unchanged, reason: "version_mismatch", targetVersion: "2.100.18", artifact: null });
+    expect(apply.events).toEqual(["lease", "recover", "fetch latest.json 262144", "release"]);
+    const check = harness();
+    expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.16" }, check.deps)).toMatchObject({
+      outcome: "refused", exitCode: HEADLESS_EXIT.unchanged, reason: "version_mismatch", targetVersion: "2.100.18" });
+    expect(check.events).toEqual(["fetch latest.json 262144"]);
+  });
+
+  test("the pinned version itself installs as without the pin", async () => {
+    const h = harness();
+    expect(await runHeadlessDesktopUpdate({ check: false, expectedVersion: "2.100.18" }, h.deps)).toMatchObject({
+      outcome: "updated", exitCode: 0, targetVersion: "2.100.18", runtime: { version: "2.100.18" } });
+    expect(h.events.some(event => event.startsWith("apply"))).toBe(true);
+  });
+
+  test("an install already at the pinned version is up to date (or names its stale runtime) even when the feed is newer", async () => {
+    const current = harness({ installed: "2.100.17", runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: false, expectedVersion: "2.100.17" }, current.deps)).toMatchObject({
+      outcome: "up-to-date", exitCode: 0, installedVersion: "2.100.17", targetVersion: "2.100.17", artifact: null });
+    expect(current.events.some(event => event.startsWith("apply") || event.includes(ASSET))).toBe(false);
+    const checked = harness({ installed: "2.100.17", runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.17" }, checked.deps)).toMatchObject({ outcome: "up-to-date", targetVersion: "2.100.17" });
+    const stale = harness({ installed: "2.100.17", runtime: [live(7, "2.100.16")] });
+    expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.17" }, stale.deps)).toMatchObject({
+      outcome: "old-runtime-serving", exitCode: HEADLESS_EXIT.runtimeStale, targetVersion: "2.100.17", runtime: { version: "2.100.16" } });
+  });
+
+  test("--version takes exactly one strict version", () => {
+    expect(parseHeadlessArgs(["--desktop", "--check", "--json", "--version", "2.100.18"])).toEqual({ ok: true, check: true, json: true, version: "2.100.18" });
+    expect(parseHeadlessArgs(["--version", "2.100.18-preview.1", "--desktop"])).toEqual({ ok: true, check: false, json: false, version: "2.100.18-preview.1" });
+    for (const args of [["--desktop", "--version"], ["--desktop", "--version", "v2.100.18"], ["--desktop", "--version", "--json"],
+      ["--desktop", "--version", "2.100.18", "--version", "2.100.18"], ["--desktop", "--version", "2.100"]]) {
+      expect(parseHeadlessArgs(args)).toEqual({ ok: false });
+    }
   });
 });

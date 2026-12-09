@@ -145,7 +145,11 @@ export function headlessEarlyResult(outcome: "usage" | "unsupported-installation
     artifact: null, capability: null, pendingRecovery: null, runtime: null, installer: null, backup: null, reason: null, message, ...fields };
 }
 
-export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps: HeadlessDeps): Promise<HeadlessResult> {
+/**
+ * expectedVersion (`--version`, #9395): the only published version this run may act on. A Home updating a linked
+ * Child passes its own version, so a release published between its check and its apply installs nothing.
+ */
+export async function runHeadlessDesktopUpdate(options: { check: boolean; expectedVersion?: string }, deps: HeadlessDeps): Promise<HeadlessResult> {
   const installed = deps.currentVersion;
   const applier = deps.applier ?? defaultApplier(deps);
   const target = applier.target;
@@ -202,6 +206,14 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean }, deps
   } catch (error) {
     return failure(error, null);
   }
+  // An install already at the pinned version has nothing to take from a newer feed: it is up to date against the pin,
+  // and the not-newer branch below still reports an old runtime that is serving.
+  const atPin = options.expectedVersion !== undefined && installed === options.expectedVersion;
+  if (options.expectedVersion !== undefined && candidate.version !== options.expectedVersion && !atPin) {
+    return finish({ outcome: "refused", exitCode: HEADLESS_EXIT.unchanged, targetVersion: candidate.version, reason: "version_mismatch",
+      message: `The published OpenCodex Desktop is ${candidate.version}, not the requested ${options.expectedVersion}; nothing was changed.` });
+  }
+  if (atPin) candidate = { ...candidate, version: installed };
   const relation = compareToInstalled(installed, candidate.version);
 
   // 2. Nothing newer: an earlier install may still have an old runtime serving.

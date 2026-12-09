@@ -4728,6 +4728,7 @@ export const zh: Record<TKey, string> = {
   "remoteLink.child.codex.notRunning": "Codex 未运行",
   "remoteLink.child.ownerAction.legacy-ocx": "请在此子设备上手动更新 OpenCodex",
   "remoteLink.child.ownerAction.desktop-app-owned": "请在此子设备的 OpenCodex Desktop 中使用“检查更新”",
+  "remoteLink.child.ownerAction.desktop-runtime-stale": "请在此子设备上退出并重新打开 OpenCodex Desktop，使其运行更新后的版本",
   "remoteLink.child.ownerAction.goat": "GOAT 会保持此子设备为最新",
   "remoteLink.child.ownerAction.launcher-node-missing": "此子设备缺少 Node.js；请安装后在该设备上更新",
   "remoteLink.child.ownerAction.launcher-bypassed": "此子设备的启动器绕过了 OpenCodex 的更新程序；请手动更新",

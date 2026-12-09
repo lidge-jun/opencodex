@@ -793,7 +793,7 @@ obtiene `reason: "latest_unavailable"` y el panel permite reintentar la consulta
 #### Actualización de Desktop sin interfaz
 
 ```bash
-ocx update --desktop [--check] [--json]
+ocx update --desktop [--check] [--json] [--version <version>]
 ```
 
 Actualiza una instalación de OpenCodex Desktop sin su ventana, por ejemplo por SSH o desde un host de
@@ -875,7 +875,9 @@ y las instalaciones no compatibles, con `outcome`, `exitCode`, `platform`, `inst
 `elevation`, `reason`), `pendingRecovery`, `runtime`, `installer`, `backup`, `reason` y
 `message`; el progreso va a stderr. `ocx update --plan --json` sigue informando esas instalaciones como
 `reason: "desktop-app-owned"`; un orquestador ejecuta entonces `ocx update --desktop --check --json` para
-saber si este host puede actualizar sin interfaz.
+saber si este host puede actualizar sin interfaz. `--version <version>` actúa solo sobre esa versión publicada: si el
+feed anuncia otra, el comando termina `refused` con el motivo `version_mismatch` (salida 1) antes de descargar nada, con
+`--check` y al actualizar. Un Home que actualiza un Child de Desktop enlazado pasa así su propia versión.
 
 Cuando `ocx status` en una instalación de Desktop para Windows detecta una versión instalada más reciente que
 el proxy en ejecución, su aviso de versión nombra ambas versiones y muestra este comando.
@@ -948,7 +950,7 @@ ocx link sync --link-id <id> (--restart-app-server-only | --restart-codex --yes)
 ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wait] [--json]
 ```
 
-Estos comandos crean un trabajo para enlaces iniciados en Home y devuelven `ocx.link.child-job/1`: `{schema, jobId, op, trigger, restart, state, createdAt, finishedAt, items}`. Cada elemento incluye `linkId`, `alias`, `state`, `reason`, `startedAt`, `finishedAt` y, cuando procede, `hint`, `fromVersion`, `toVersion`, `sync` con `{state, reason}` y `restart` con `{requested, outcome}`. `outcome` es `requested`, `unsupported`, `not-run` o `skipped`. Consulta [Operar Children desde Home](/es/guides/remote-link/#operating-children-from-the-home) para acciones, versiones y restricciones Windows/ligeras. Reiniciar nombra un solo enlace; `update`, `restart-codex` y `--restart-codex` requieren `--yes`.
+Estos comandos crean un trabajo para enlaces iniciados en Home y devuelven `ocx.link.child-job/1`: `{schema, jobId, op, trigger, restart, state, createdAt, finishedAt, items}`. Cada elemento incluye `linkId`, `alias`, `state`, `reason`, `startedAt`, `finishedAt` y, cuando procede, `hint`, `fromVersion`, `toVersion`, `sync` con `{state, reason}` y `restart` con `{requested, outcome}`. `outcome` es `requested`, `unsupported`, `not-run` o `skipped`. La actualización de un Child de Desktop incluye además `desktop` (`{outcome, artifactSha256, runtimeVersion}`: el resultado sin interfaz, el SHA-256 de la carga que verificó el Child, o null, y la versión con la que respondió su OpenCodex reiniciado, o null). Consulta [Operar Children desde Home](/es/guides/remote-link/#operating-children-from-the-home) para acciones, versiones y restricciones Windows/ligeras. Reiniciar nombra un solo enlace; `update`, `restart-codex` y `--restart-codex` requieren `--yes`.
 
 | Salida | Significado |
 |---|---|
