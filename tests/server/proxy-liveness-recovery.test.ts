@@ -236,3 +236,51 @@ test("probeEndpointLiveness honors Windows loopback bind proof for connect timeo
   // When any exclusive bind fails, duplicate-runtime safeguard keeps verdict unknown.
   expect(await probeEndpointLiveness({ port: 10100 }, { ...io, bindProofFn: async address => address !== "0.0.0.0" })).toBe("unknown");
 });
+
+// WSL2 with mirrored networking reports "linux" yet can time out a connect to a vacant IPv4 loopback port (#9416).
+function wslStartup(hostname: string, overrides: LivenessIo = {}): LivenessIo {
+  return windowsStartup(hostname, { platform: "linux", wslRuntimeFn: () => true, ...overrides });
+}
+
+test.each([["127.0.0.1", "0.0.0.0"], ["::1", "::"]])(
+  "WSL startup can prove a timed-out %s endpoint absent with the same exclusive binds as Windows (#9416)",
+  async (host, wildcard) => {
+    const binds: Array<[string, number]> = [];
+    const opts = wslStartup(host, {
+      bindProofFn: async (address, port) => { binds.push([address, port]); return true; },
+    });
+    expect(await observeProxyLiveness(opts)).toEqual({ kind: "absent", live: null, loopbackBindProven: true });
+    expect(binds).toEqual([[host, 10100], [wildcard, 10100]]);
+    // Plain Linux keeps the refusal-only rule and never binds.
+    expect(await observeProxyLiveness({ ...opts, wslRuntimeFn: () => false })).toEqual({ kind: "unknown", live: null });
+    expect(binds).toHaveLength(2);
+  },
+);
+
+test.each(["127.0.0.1", "0.0.0.0", "error"])("WSL startup refuses when the bind at %s is unprovable (#9416)", async blocked => {
+  const binds: string[] = [];
+  const opts = wslStartup("127.0.0.1", { bindProofFn: async address => {
+    binds.push(address);
+    if (blocked === "error") throw new Error("unavailable");
+    return address !== blocked;
+  } });
+  expect(await observeProxyLiveness(opts)).toEqual({ kind: "unknown", live: null });
+  expect(binds).toEqual(blocked === "0.0.0.0" ? ["127.0.0.1", "0.0.0.0"] : ["127.0.0.1"]);
+});
+
+test("probeEndpointLiveness applies the loopback bind proof under WSL only (#9416)", async () => {
+  const binds: string[] = [];
+  const io = {
+    ...START_OWNERSHIP_LIVENESS,
+    timeoutMs: 10,
+    platform: "linux" as NodeJS.Platform,
+    wslRuntimeFn: () => true,
+    fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused"),
+    bindProofFn: async (address: string) => { binds.push(address); return true; },
+  };
+  expect(await probeEndpointLiveness({ port: 10100 }, io)).toBe("dead");
+  expect(binds).toEqual(["127.0.0.1", "0.0.0.0"]);
+  expect(await probeEndpointLiveness({ port: 10100 }, { ...io, wslRuntimeFn: () => false })).toBe("unknown");
+  expect(await probeEndpointLiveness({ port: 10100 }, { ...io, windowsLoopbackBindProof: false })).toBe("unknown");
+  expect(binds).toHaveLength(2);
+});
