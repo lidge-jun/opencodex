@@ -839,9 +839,12 @@ class LiveCursorTransport implements CursorTransport {
 
   private updateTransportFlowControl(): void {
     // High-water pauses keep their hysteresis; a decode pause ends as soon as no decode is pending,
-    // so an incomplete frame tail buffered between the two marks can still be read.
+    // so an incomplete frame tail buffered between the two marks can still be read. A decode's
+    // output ceiling is clipped to the free buffer space, so only buffered data outside a decode
+    // latches the byte high-water mark.
+    const decoding = this.pendingCompressedDecodes > 0;
     if (
-      this.transportBufferedBytes >= CURSOR_TRANSPORT_MAX_BUFFERED_BYTES
+      (!decoding && this.transportBufferedBytes >= CURSOR_TRANSPORT_MAX_BUFFERED_BYTES)
       || this.pendingTransportFrames >= CURSOR_MAX_PENDING_FRAMES
     ) {
       this.transportHighWaterPaused = true;
@@ -851,7 +854,7 @@ class LiveCursorTransport implements CursorTransport {
     ) {
       this.transportHighWaterPaused = false;
     }
-    if (this.transportHighWaterPaused || this.pendingCompressedDecodes > 0) {
+    if (this.transportHighWaterPaused || decoding) {
       this.stream?.pause();
       this.http1Connection?.pause();
       return;

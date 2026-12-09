@@ -50,10 +50,10 @@ function scriptedHttp1Fetch(
             runController.close();
           });
         } else {
-          // Deliver one frame at a time so earlier frames can drain before the next arrives.
+          // Deliver one frame at a time so earlier frames, and the opening append, settle first.
           void (async () => {
             try {
-              for (const frame of frames) { runController.enqueue(frame); await Bun.sleep(paceMs); }
+              for (const frame of frames) { await Bun.sleep(paceMs); runController.enqueue(frame); }
               runController.close();
             } catch { /* the transport already cancelled the body */ }
           })();
@@ -193,9 +193,9 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
   });
 
   test("reads resume after a compressed decode when a max-size frame tail is still in flight", async () => {
-    const textMsg = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
+    const textMsg = (text: string) => toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
       message: { case: "interactionUpdate", value: create(InteractionUpdateSchema, {
-        message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "first" }) },
+        message: { case: "textDelta", value: create(TextDeltaUpdateSchema, { text }) },
       }) },
     }));
     const endTurnMsg = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
@@ -212,32 +212,43 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     expect(header).toHaveLength(6);
     raw.set(header);
     const big = encodeConnectFrame(raw);
-    const compressed = encodeConnectFrame(zlib.gzipSync(textMsg), { compressed: true });
-    // The first read holds a compressed frame and all but the last byte of the max-size frame,
-    // which leaves more than the resume mark buffered when the decode finishes.
-    const first = Buffer.concat([compressed, big.subarray(0, big.byteLength - 1)]);
-    const second = Buffer.concat([
-      big.subarray(big.byteLength - 1),
-      encodeConnectFrame(endTurnMsg),
-      encodeConnectFrame(new TextEncoder().encode("{}"), { endStream: true }),
-    ]);
-    const transport = createLiveCursorTransport({
-      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
-      fetch: scriptedHttp1Fetch([first, second], {
-        "content-type": "application/connect+proto", "connect-content-encoding": "gzip",
-      }, 20),
-      translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000, streamSilenceFailMs: 1_000,
-    });
-    const messages: CursorServerMessage[] = [];
-    let failure: unknown;
-    try {
-      for await (const msg of transport.run({ modelId: "fixture", conversationId: "cursor_resume_after_decode",
-        system: [], messages: [{ role: "user", content: "hi" }] })) messages.push(msg);
-    } catch (error) { failure = error; }
-    finally { await transport.close?.(); }
-    expect(failure).toBeUndefined();
-    expect(messages.filter(m => m.type === "text").map(m => m.text)).toEqual(["first"]);
-    expect(messages.at(-1)).toMatchObject({ type: "done" });
+    // A small frame decodes under the 8 MiB floor; a large incompressible one gets the 16 MiB
+    // ceiling, which the transport clips to the remaining buffer space (exactly 32 MiB in total).
+    let seed = 0x2545f491;
+    const noisy = Array.from({ length: 160 * 1024 }, () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[seed >>> 26];
+    }).join("");
+    for (const text of ["first", noisy]) {
+      const gzipped = zlib.gzipSync(textMsg(text));
+      if (text === noisy) expect(gzipped.byteLength * 200).toBeGreaterThan(16 * 1024 * 1024);
+      const compressed = encodeConnectFrame(gzipped, { compressed: true });
+      // The first read holds a compressed frame and all but the last byte of the max-size frame,
+      // which leaves more than the resume mark buffered when the decode finishes.
+      const first = Buffer.concat([compressed, big.subarray(0, big.byteLength - 1)]);
+      const second = Buffer.concat([
+        big.subarray(big.byteLength - 1),
+        encodeConnectFrame(endTurnMsg),
+        encodeConnectFrame(new TextEncoder().encode("{}"), { endStream: true }),
+      ]);
+      const transport = createLiveCursorTransport({
+        provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+        fetch: scriptedHttp1Fetch([first, second], {
+          "content-type": "application/connect+proto", "connect-content-encoding": "gzip",
+        }, 50),
+        translatorBudget: createTestTranslatorBudget(), firstFrameTimeoutMs: 2_000, streamSilenceFailMs: 1_000,
+      });
+      const messages: CursorServerMessage[] = [];
+      let failure: unknown;
+      try {
+        for await (const msg of transport.run({ modelId: "fixture", conversationId: "cursor_resume_after_decode",
+          system: [], messages: [{ role: "user", content: "hi" }] })) messages.push(msg);
+      } catch (error) { failure = error; }
+      finally { await transport.close?.(); }
+      expect(failure).toBeUndefined();
+      expect(messages.filter(m => m.type === "text").map(m => m.text).join("")).toBe(text);
+      expect(messages.at(-1)).toMatchObject({ type: "done" });
+    }
   });
 
   test("decodes gzip-compressed Connect END_STREAM error payload instead of losing the error code", async () => {
