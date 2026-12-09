@@ -1,4 +1,5 @@
 {
+  "opencode-interrupted-stream.test.ts": "clients",
   "link-served-runtime-trust.test.ts": "clients",
   "claude-endpoint-lifetime.test.ts": "claude-integration",
   "claude-classifier-routing.test.ts": "claude-integration",
