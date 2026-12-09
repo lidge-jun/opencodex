@@ -123,6 +123,15 @@ clears by itself. When that is the cause, `ocx update` and `ocx sync` in a termi
 marker's path and the rename command after `update-in-flight`. The dashboard, Desktop and Remote
 Link only report `update-in-flight`, so run `ocx update` in a terminal to see the guidance.
 
+On Windows, OpenCodex 2.100.17 and earlier can also refuse because of the Node.js that runs `ocx`.
+Node builds that bundle libuv 1.49 or 1.50 (check with `node -p process.versions.uv`) report a
+different file identity for the marker than for the open file, so even the marker of a finished
+update reads as an update in flight, and no rename guidance is printed. Later releases accept that
+marker. On an affected release, update Node.js to a build with libuv 1.51 or later before you retry.
+Desktop and Remote Link updates need that Node.js update, because the same mismatch also stops them
+after the marker check. If you cannot update Node.js yet, renaming the marker as described below
+lets `ocx update` in a terminal or the dashboard update run.
+
 Before you rename the marker, make sure no update is running:
 
 1. No `ocx update` or dashboard update is in progress in another window.
