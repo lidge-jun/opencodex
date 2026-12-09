@@ -11,7 +11,7 @@ const WIN = {
   desktop: "E:\\APP\\opencodex\\opencodex-desktop.exe",
   platform: "win32" as const,
 };
-const OCX = '"E:\\APP\\opencodex\\ocx.exe"';
+const OCX = '& "E:\\APP\\opencodex\\ocx.exe"';
 const NPM_BUN = "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\bun\\bin\\bun.exe";
 const NPM_CLI = "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts";
 
@@ -45,9 +45,11 @@ describe("Desktop runtime skew remedy (#8938)", () => {
     expect(skew.warning).toContain("2.100.5");
     expect(skew.warning).toContain("2.100.3");
     expect(skew.warning).toContain("opencodex update --yes --json --version 2.100.5");
-    expect(skew.warning).toContain('"applied": false');
+    expect(skew.warning).toContain('"healthy":true');
     expect(skew.warning).toContain("run: opencodex service restart");
     expect(skew.warning).toContain("next sign-in");
+    // The shell's refusal detail says it did not attach; the warning also sits beside an offered takeover.
+    expect(skew.warning).not.toContain("did not attach");
     // PR1 never points the service at the Desktop's own executable.
     expect(skew.warning).not.toContain("service install");
   });

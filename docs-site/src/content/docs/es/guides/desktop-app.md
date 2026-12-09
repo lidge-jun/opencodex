@@ -182,23 +182,23 @@ También puedes actualizar sin la ventana de la aplicación, por ejemplo por SSH
 - macOS: `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop`;
 - Linux, paquete Debian, como root o con `sudo` no interactivo permitido: `/usr/bin/ocx update --desktop`.
 
-Un servicio, una tarea programada como SYSTEM u otra cuenta usan su propio directorio de OpenCodex, no encuentran este proxy y lo dejan con la versión anterior. El comando comprueba la misma versión publicada que la bandeja, verifica el paquete con la misma clave del actualizador y su SHA-256 publicado, lo rechaza ante cualquier discrepancia y lo instala: sin interfaz en Windows, intercambiando el paquete de la aplicación en un solo paso en macOS y mediante `dpkg` en Linux. En Windows y macOS reinicia después el proxy que sigue ejecutando la versión anterior para que responda la nueva; en Linux deja el proxy en ejecución y muestra el comando que lo reinicia. `--check` solo informa lo publicado, lo que está en ejecución y si esta cuenta puede instalar, y `--json` emite un resultado legible por máquinas. El código de salida 0 significa completado o ya actualizado; 1, que no se instaló nada; 2, que la actualización está instalada pero el proxy anterior sigue en ejecución (o Windows debe reiniciarse antes); 3, que el resultado necesita revisión (un instalador que no terminó a tiempo o una actualización interrumpida); 77, que esta cuenta no tiene permisos para instalar. Nunca se detiene un proxy iniciado desde otra instalación; el mensaje lo nombra e indica cómo reiniciarlo. La aplicación de la bandeja sigue ejecutando su versión anterior hasta que la cierres y la vuelvas a abrir. Un AppImage solo lo actualiza el actualizador de la propia aplicación. Si instalaste un MSI a mano, `ocx status` ejecutado con el `ocx` de la instalación indica que la versión instalada es más reciente que el proxy en ejecución y muestra el comando que lleva ese proxy a la versión de la aplicación. La aplicación de escritorio no se conecta a un proxy de otra versión: se detiene en el paso **Attaching**, muestra ambas versiones y ese mismo comando. Ejecútalo y elige **Retry**.R_EOF
+Un servicio, una tarea programada como SYSTEM u otra cuenta usan su propio directorio de OpenCodex, no encuentran este proxy y lo dejan con la versión anterior. El comando comprueba la misma versión publicada que la bandeja, verifica el paquete con la misma clave del actualizador y su SHA-256 publicado, lo rechaza ante cualquier discrepancia y lo instala: sin interfaz en Windows, intercambiando el paquete de la aplicación en un solo paso en macOS y mediante `dpkg` en Linux. En Windows y macOS reinicia después el proxy que sigue ejecutando la versión anterior para que responda la nueva; en Linux deja el proxy en ejecución y muestra el comando que lo reinicia. `--check` solo informa lo publicado, lo que está en ejecución y si esta cuenta puede instalar, y `--json` emite un resultado legible por máquinas. El código de salida 0 significa completado o ya actualizado; 1, que no se instaló nada; 2, que la actualización está instalada pero el proxy anterior sigue en ejecución (o Windows debe reiniciarse antes); 3, que el resultado necesita revisión (un instalador que no terminó a tiempo o una actualización interrumpida); 77, que esta cuenta no tiene permisos para instalar. Nunca se detiene un proxy iniciado desde otra instalación; el mensaje lo nombra e indica cómo reiniciarlo. La aplicación de la bandeja sigue ejecutando su versión anterior hasta que la cierres y la vuelvas a abrir. Un AppImage solo lo actualiza el actualizador de la propia aplicación. Si instalaste un MSI a mano, `ocx status` ejecutado con el `ocx` de la instalación indica que la versión instalada es más reciente que el proxy en ejecución y muestra el comando que lleva ese proxy a la versión de la aplicación. La aplicación de escritorio no se conecta a un proxy de otra versión: se detiene en el paso **Attaching**, muestra ambas versiones y ese mismo comando. Ejecútalo y elige **Retry**.
 
 ### Cuando la aplicación y el proxy ejecutan versiones distintas
 
 La aplicación de escritorio no se conecta a un proxy que ejecuta una versión de OpenCodex distinta de
 la que incluye, porque su panel controlaría entonces un runtime para el que no se compiló. En su
 lugar, la página de inicio se detiene en **Attaching**, muestra ambas versiones y nombra el comando
-que corrige este equipo. Ejecútalo y elige **Retry**:
+que corrige este equipo. Ejecútalo (los comandos de Windows están escritos para PowerShell) y elige **Retry**:
 
 - **El proxy es más antiguo y se ejecuta desde el paquete `opencodex` instalado por separado** (por
   ejemplo, un servicio en segundo plano instalado con npm): `opencodex update --yes --json --version <app version>`.
-  Si su resultado JSON muestra `"applied": false` porque el paquete ya tiene esa versión, ejecuta
+  Si su resultado JSON no muestra `"healthy":true`, ejecuta
   `opencodex service restart`. Tomar el control del proxy desde la aplicación no lo resuelve de forma
   duradera, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
 - **El proxy es más antiguo y es un servicio en segundo plano que ya ejecuta el `ocx` incluido en la
-  aplicación**: `"<install folder>\ocx.exe" service restart` (en macOS y Linux, la ruta del `ocx` incluido).
-- **El proxy es más antiguo y ningún servicio lo gestiona**: `"<install folder>\ocx.exe" stop`; después
+  aplicación**: `& "<install folder>\ocx.exe" service restart` (en macOS y Linux, la ruta del `ocx` incluido).
+- **El proxy es más antiguo y ningún servicio lo gestiona**: `& "<install folder>\ocx.exe" stop`; después
   la aplicación inicia su propio proxy.
 - **El proxy es más reciente que la aplicación**: actualiza la aplicación con **Check for Updates…** en
   el menú de la bandeja (en Windows también `ocx.exe update --desktop` desde una terminal con
@@ -208,10 +208,9 @@ Cuando la aplicación no puede saber quién ejecuta o supervisa el proxy, o ning
 nombrar funcionaría (por ejemplo, porque lo supervisa la aplicación de otra instalación), sigue
 conectándose como antes y muestra el aviso de versión en los detalles de inicio. Siempre se conecta a
 un proxy compartido con un Home de Remote Link (el runtime cliente de un Child).
-cat > /tmp/__es_tr.md <<'R_EOF'
 
 
-En macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` hace lo mismo intercambiando el paquete de la aplicación; en Linux, `/usr/bin/ocx update --desktop` instala el paquete Debian como root o mediante `sudo` no interactivo y muestra el comando que reinicia el proxy. Si sale con 3 y `recovery-required`, una actualización anterior de macOS se interrumpió de un modo que no pudo terminar ni deshacer por sí misma: el mensaje nombra la carpeta oculta `.ocx-desktop-update-*` junto a la aplicación, que contiene el otro paquete. La salida 77 significa que la cuenta no puede instalar (sin escritura en la aplicación en macOS, o sin root ni `sudo -n` en Linux).R_EOF
+En macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` hace lo mismo intercambiando el paquete de la aplicación; en Linux, `/usr/bin/ocx update --desktop` instala el paquete Debian como root o mediante `sudo` no interactivo y muestra el comando que reinicia el proxy. Si sale con 3 y `recovery-required`, una actualización anterior de macOS se interrumpió de un modo que no pudo terminar ni deshacer por sí misma: el mensaje nombra la carpeta oculta `.ocx-desktop-update-*` junto a la aplicación, que contiene el otro paquete. La salida 77 significa que la cuenta no puede instalar (sin escritura en la aplicación en macOS, o sin root ni `sudo -n` en Linux).
 
 ## Widget
 

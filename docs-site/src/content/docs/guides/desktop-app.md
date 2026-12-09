@@ -376,17 +376,17 @@ running proxy and prints the command that replaces it (see below).
 The desktop app does not attach to a proxy that runs a different OpenCodex version than the one
 it bundles, because its dashboard would then drive a runtime it was not built for. Instead the
 startup page stops at **Attaching**, shows both versions and names the command that fixes this
-machine. Run it, then choose **Retry**:
+machine. Run it (the Windows commands are written for PowerShell), then choose **Retry**:
 
 - **The proxy is older and runs from the separately installed `opencodex` package** (for example a
   background service installed with npm): `opencodex update --yes --json --version <app version>`.
-  If its JSON result shows `"applied": false` because the package already is that version, run
+  If its JSON result does not show `"healthy":true`, run
   `opencodex service restart`. Taking the
   proxy over from the app is not a lasting fix, because the service starts it again at the next
   sign-in.
 - **The proxy is older and is a background service already running the app's bundled `ocx`**:
-  `"<install folder>\ocx.exe" service restart` (on macOS and Linux, the bundled `ocx` path).
-- **The proxy is older and no service manages it**: `"<install folder>\ocx.exe" stop`; the app
+  `& "<install folder>\ocx.exe" service restart` (on macOS and Linux, the bundled `ocx` path).
+- **The proxy is older and no service manages it**: `& "<install folder>\ocx.exe" stop`; the app
   then starts its own proxy.
 - **The proxy is newer than the app**: update the app with **Check for Updates…** in the tray menu
   (on Windows also `ocx.exe update --desktop` from an elevated terminal).

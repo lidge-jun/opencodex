@@ -62,7 +62,7 @@ function defaultSamePath(platform: NodeJS.Platform): (left: string, right: strin
 
 function quoted(bundle: DesktopBundleCli): string {
   return bundle.platform === "win32"
-    ? `"${bundle.ocx}"`
+    ? `& "${bundle.ocx}"`
     : `'${bundle.ocx.replaceAll("'", "'\\''")}'`;
 }
 
@@ -81,11 +81,11 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
     const elevated = bundle.platform === "win32" ? `, or run ${ocx} update --desktop from an elevated terminal` : "";
     return {
       remedy: DESKTOP_UPDATE_ACTION,
-      warning: `OpenCodex Desktop ${cli} is older than the running proxy ${proxy}, so it did not attach to it. `
+      warning: `OpenCodex Desktop ${cli} is older than the running proxy ${proxy}. `
         + `Update OpenCodex Desktop to ${proxy} or later: choose ${DESKTOP_UPDATE_ACTION} in the OpenCodex tray menu${elevated}.`,
     };
   }
-  const head = `OpenCodex Desktop ${cli} is installed, but the running proxy still serves ${proxy}, so this app did not attach to it.`;
+  const head = `OpenCodex Desktop ${cli} is installed, but the running proxy still serves ${proxy}.`;
   const same = context.samePath ?? defaultSamePath(bundle.platform);
   const stop = `${ocx} stop`;
   const stopWarning = `${head} Stop it with: ${stop}, then choose Retry; OpenCodex Desktop then starts its own ${cli} runtime.`;
@@ -115,7 +115,7 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
     return {
       remedy: update,
       warning: `${head} The background service runs the separately installed opencodex package. `
-        + `Update it to ${cli} with: ${update} (if its result shows "applied": false because the package already is ${cli}, `
+        + `Update it to ${cli} with: ${update} (if its result does not show "healthy":true, `
         + "run: opencodex service restart), then choose Retry. "
         + "Taking the proxy over from this app does not last: the service starts it again at the next sign-in.",
     };
