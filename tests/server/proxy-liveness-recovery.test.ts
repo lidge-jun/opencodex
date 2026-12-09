@@ -243,7 +243,7 @@ test("probeEndpointLiveness honors Windows loopback bind proof for connect timeo
 // and Linux shares its port space with Windows, so the Windows bind proof applies (#9416).
 function wslStartup(hostname: string, mode: string | undefined, overrides: LivenessIo = {}): LivenessIo {
   return windowsStartup(hostname, {
-    platform: "linux", wslRuntimeFn: () => true, wslNetworkingModeFn: async () => mode, wslIgnoredPortsFn: () => "clear",
+    platform: "linux", wslRuntimeFn: () => true, wslNetworkingModeFn: async () => mode, wslIgnoredPortsFn: async () => "clear",
     ...overrides,
   });
 }
@@ -306,7 +306,7 @@ test.each(["listed", "unknown"] as const)(
     let binds = 0;
     const ports: number[] = [];
     const opts = wslStartup("127.0.0.1", "mirrored", {
-      wslIgnoredPortsFn: port => { ports.push(port); return state; },
+      wslIgnoredPortsFn: async port => { ports.push(port); return state; },
       bindProofFn: async () => { binds++; return true; },
     });
     expect(await observeProxyLiveness(opts)).toEqual({ kind: "unknown", live: null });
@@ -323,7 +323,7 @@ test("a .wslconfig ignoredPorts entry is matched by port, and an unparsable one 
   expect(wslconfigIgnoredPortsState("", 10100)).toBe("clear");
 });
 
-test("ignoredPorts is read from every readable Windows profile under the drive mount root (#9416)", () => {
+test("ignoredPorts is read from every readable Windows profile under the drive mount root (#9416)", async () => {
   const files: Record<string, string> = {
     "/win/c/Users/example/.wslconfig": "[experimental]\nignoredPorts=8080\n",
     "/win/c/Users/test/.wslconfig": "[experimental]\nignoredPorts=10100\n",
@@ -332,12 +332,12 @@ test("ignoredPorts is read from every readable Windows profile under the drive m
   const deps = (users: string[] | null, broken = new Set<string>()) => ({
     wslConf: "[automount]\nroot = /win/\n",
     env: {},
-    readdirSync: (path: string) => {
+    readdir: async (path: string) => {
       expect(path).toBe("/win/c/Users");
       if (!users) throw Object.assign(new Error("not mounted"), { code: "ENOENT" });
       return users;
     },
-    readFileSync: (path: string) => {
+    readFile: async (path: string) => {
       if (denied.has(path)) throw Object.assign(new Error("denied"), { code: "EACCES" });
       if (broken.has(path)) throw Object.assign(new Error("io"), { code: "EIO" });
       const content = files[path];
@@ -345,13 +345,19 @@ test("ignoredPorts is read from every readable Windows profile under the drive m
       return content;
     },
   });
-  expect(wslIgnoredPortsState(10100, deps(["example", "Public", "x"]))).toBe("clear");
-  expect(wslIgnoredPortsState(10100, deps(["example", "test"]))).toBe("listed");
-  expect(wslIgnoredPortsState(10100, deps(null))).toBe("unknown");
-  expect(wslIgnoredPortsState(10100, deps(["example"], new Set(["/win/c/Users/example/.wslconfig"])))).toBe("unknown");
+  expect(await wslIgnoredPortsState(10100, 1_000, deps(["example", "Public", "x"]))).toBe("clear");
+  expect(await wslIgnoredPortsState(10100, 1_000, deps(["example", "test"]))).toBe("listed");
+  expect(await wslIgnoredPortsState(10100, 1_000, deps(null))).toBe("unknown");
+  expect(await wslIgnoredPortsState(10100, 1_000, deps(["example"], new Set(["/win/c/Users/example/.wslconfig"])))).toBe("unknown");
   // USERPROFILE adds a profile the folder listing did not show.
   const withProfile = { ...deps(["example"]), env: { USERPROFILE: "C:\\Users\\test" } };
-  expect(wslIgnoredPortsState(10100, withProfile)).toBe("listed");
+  expect(await wslIgnoredPortsState(10100, 1_000, withProfile)).toBe("listed");
+  // A stalled DrvFS read cannot hold startup past its budget, and an exhausted budget never reads.
+  const stalled = { ...deps(["example"]), readFile: () => new Promise<string>(() => {}) };
+  const started = Date.now();
+  expect(await wslIgnoredPortsState(10100, 20, stalled)).toBe("unknown");
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(await wslIgnoredPortsState(10100, 0, deps(["example"]))).toBe("unknown");
 });
 
 test.each(["127.0.0.1", "0.0.0.0", "error"])("mirrored WSL startup refuses when the bind at %s is unprovable (#9416)", async blocked => {
@@ -392,7 +398,7 @@ test("probeEndpointLiveness applies the loopback bind proof only under mirrored 
     platform: "linux" as NodeJS.Platform,
     wslRuntimeFn: () => true,
     wslNetworkingModeFn: async () => "mirrored",
-    wslIgnoredPortsFn: () => "clear" as const,
+    wslIgnoredPortsFn: async () => "clear" as const,
     fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused"),
     bindProofFn: async (address: string) => { binds.push(address); return true; },
   };

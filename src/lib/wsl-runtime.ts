@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { open, readdir as readdirAsync } from "node:fs/promises";
 import { posix } from "node:path";
 
 /** Inputs for WSL detection; every field is a test seam that defaults to this process. */
@@ -76,9 +77,24 @@ export function wslAutomountRoot(deps: WslRuntimeDeps = {}): string {
 export type WslIgnoredPortsState = "clear" | "listed" | "unknown";
 
 export type WslIgnoredPortsDeps = WslRuntimeDeps & {
-  readdirSync?: (path: string) => string[];
-  readFileSync?: (path: string) => string;
+  readdir?: (path: string) => Promise<string[]>;
+  readFile?: (path: string) => Promise<string>;
 };
+
+/** A real `.wslconfig` is a few lines; anything larger is not inspected. */
+const WSLCONFIG_MAX_BYTES = 64 * 1024;
+
+async function readSmallFile(path: string): Promise<string> {
+  const handle = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(WSLCONFIG_MAX_BYTES + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    if (bytesRead > WSLCONFIG_MAX_BYTES) throw Object.assign(new Error(".wslconfig is too large"), { code: "EFBIG" });
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
 
 /** Classify one `.wslconfig`: any `ignoredPorts` entry naming the port, or one that does not parse, is not clear. */
 export function wslconfigIgnoredPortsState(content: string, port: number): WslIgnoredPortsState {
@@ -102,38 +118,52 @@ export function wslconfigIgnoredPortsState(content: string, port: number): WslIg
  * user who started it, and processes inside WSL act as that user, so that file is readable. Every
  * readable `.wslconfig` under the C: drive's Users folder (and `USERPROFILE` when it maps there) is
  * checked; a profile this user cannot read is another user's, which WSL does not apply. An unreadable
- * Users folder or a value that does not parse is "unknown", which callers treat as not clear.
+ * Users folder, a value that does not parse, an oversized file, or I/O that does not finish within
+ * `budgetMs` (DrvFS can stall) is "unknown", which callers treat as not clear. The file is the
+ * configured state; WSL applies it when its VM starts, so an edit made since then is a residual.
  */
-export function wslIgnoredPortsState(port: number, deps: WslIgnoredPortsDeps = {}): WslIgnoredPortsState {
-  const readdir = deps.readdirSync ?? ((path: string) => readdirSync(path));
-  const read = deps.readFileSync ?? ((path: string) => readFileSync(path, "utf8"));
+export async function wslIgnoredPortsState(
+  port: number,
+  budgetMs: number,
+  deps: WslIgnoredPortsDeps = {},
+): Promise<WslIgnoredPortsState> {
+  if (!(budgetMs > 0)) return "unknown";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<WslIgnoredPortsState>(resolve => {
+    timer = setTimeout(() => resolve("unknown"), budgetMs);
+    (timer as { unref?: () => void }).unref?.();
+  });
+  try {
+    return await Promise.race([inspectIgnoredPorts(port, deps).catch((): WslIgnoredPortsState => "unknown"), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function inspectIgnoredPorts(port: number, deps: WslIgnoredPortsDeps): Promise<WslIgnoredPortsState> {
+  const readdir = deps.readdir ?? ((path: string) => readdirAsync(path));
+  const read = deps.readFile ?? readSmallFile;
   const root = wslAutomountRoot(deps);
   const usersRoot = posix.join(root, "c", "Users");
   let entries: string[];
   try {
-    entries = readdir(usersRoot);
+    entries = await readdir(usersRoot);
   } catch {
     return "unknown";
   }
   const profiles = new Set(entries.map(entry => posix.join(usersRoot, entry)));
   const profile = (deps.env ?? process.env).USERPROFILE?.replaceAll("\\", "/").match(/^([A-Za-z]):\/Users\/([^/]+)$/);
   if (profile) profiles.add(posix.join(root, profile[1]!.toLowerCase(), "Users", profile[2]!));
-  let state: WslIgnoredPortsState = "clear";
-  for (const dir of profiles) {
-    let content: string;
+  const states = await Promise.all([...profiles].map(async (dir): Promise<WslIgnoredPortsState> => {
     try {
-      content = read(posix.join(dir, ".wslconfig"));
+      return wslconfigIgnoredPortsState(await read(posix.join(dir, ".wslconfig")), port);
     } catch (error) {
       // Missing, not a profile folder, or another user's profile: WSL does not apply it.
       const code = (error as { code?: unknown } | null)?.code;
-      if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES" && code !== "EPERM") state = "unknown";
-      continue;
+      return code === "ENOENT" || code === "ENOTDIR" || code === "EACCES" || code === "EPERM" ? "clear" : "unknown";
     }
-    const found = wslconfigIgnoredPortsState(content, port);
-    if (found === "listed") return "listed";
-    if (found === "unknown") state = "unknown";
-  }
-  return state;
+  }));
+  return states.includes("listed") ? "listed" : states.includes("unknown") ? "unknown" : "clear";
 }
 
 /** Runs `wslinfo --networking-mode` and resolves its stdout; rejects with the spawn or exit error. */

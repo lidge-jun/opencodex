@@ -139,8 +139,8 @@ export interface LivenessIo {
   wslRuntimeFn?: () => boolean;
   /** Test seam for the WSL networking mode lookup, bounded by the remaining budget. */
   wslNetworkingModeFn?: (budgetMs: number) => Promise<string | undefined>;
-  /** Test seam for the `.wslconfig` `ignoredPorts` check (see `wslIgnoredPortsState`). */
-  wslIgnoredPortsFn?: (port: number) => WslIgnoredPortsState;
+  /** Test seam for the `.wslconfig` `ignoredPorts` check, bounded by the remaining budget (see `wslIgnoredPortsState`). */
+  wslIgnoredPortsFn?: (port: number, budgetMs: number) => Promise<WslIgnoredPortsState>;
   /**
    * Also accept a proxy whose `/healthz` is fenced by the package-tree guard (#5496).
    *
@@ -642,14 +642,14 @@ export async function observeStartupEndpoint(port: number, opts: { hostname: str
 async function loopbackBindProofApplies(
   io: Pick<LivenessIo, "platform" | "wslRuntimeFn" | "wslNetworkingModeFn" | "wslIgnoredPortsFn">,
   port: number,
-  budgetMs: number,
+  remainingMs: () => number,
 ): Promise<boolean> {
   const platform = io.platform ?? process.platform;
   if (platform === "win32") return true;
   if (platform !== "linux" || !(io.wslRuntimeFn ?? (() => isWslRuntime({ platform })))()) return false;
   try {
-    if (await (io.wslNetworkingModeFn ?? wslNetworkingMode)(budgetMs) !== "mirrored") return false;
-    return (io.wslIgnoredPortsFn ?? wslIgnoredPortsState)(port) === "clear";
+    if (await (io.wslNetworkingModeFn ?? wslNetworkingMode)(remainingMs()) !== "mirrored") return false;
+    return await (io.wslIgnoredPortsFn ?? wslIgnoredPortsState)(port, remainingMs()) === "clear";
   } catch {
     return false;
   }
@@ -663,7 +663,7 @@ async function proveWindowsLoopbackVacant(hostname: string, port: number, io: Li
   if (!family || recoveryLoopbackFamily(address) !== family) return undefined;
   const now = io.nowFn ?? Date.now;
   const deadline = Math.min(io.deadlineAt ?? Infinity, now() + BIND_PROOF_TIMEOUT_MS);
-  if (!await loopbackBindProofApplies(io, port, deadline - now())) return undefined;
+  if (!await loopbackBindProofApplies(io, port, () => deadline - now())) return undefined;
   const bind = io.bindProofFn ?? canBindAddress;
   // Winsock can allow a specific exclusive bind beside an earlier nonexclusive wildcard listener
   // under the same user, and a BSD-style stack can too. Require the exact bind and rule out that wildcard.
