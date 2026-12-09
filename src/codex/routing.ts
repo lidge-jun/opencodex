@@ -334,17 +334,12 @@ function isTransientHoldSpentForAccount(threadId: string, accountId: string, now
   return matched;
 }
 
-/**
- * Who serves this thread while its own account is held. Prefers the account already doing so,
- * because a detour that moves every turn is just the original defect wearing a different name.
- */
-function transientDetourAccount(
+function healthyTransientDetourAccount(
   config: OcxConfig,
   entry: ThreadAffinityEntry,
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
-  mode: "commit" | "peek" = "commit",
 ): string | null {
   const held = entry.transientDetourAccountId;
   if (
@@ -354,10 +349,23 @@ function transientDetourAccount(
     && !hasUnrecoveredCodexQuotaRefusal(held, quotaScope)
     && !shouldFailover(config, held, now)
     && !isCodexAccountSoftAvoided(held, now)
-    && !pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions)
   ) {
     return held;
   }
+  return null;
+}
+
+/** Prefer the current detour while it can still serve without an included-usage replacement. */
+function transientDetourAccount(
+  config: OcxConfig,
+  entry: ThreadAffinityEntry,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+  mode: "commit" | "peek" = "commit",
+): string | null {
+  const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);
+  if (held !== null) return pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions) ?? held;
   // Preview must name the same account resolve would, including before any detour has been
   // recorded -- but without advancing the round-robin ring, which is the one side effect in
   // the selection path.
@@ -542,6 +550,11 @@ function previewReusableAffinityAccount(
       if (detour !== null && detour !== entry.accountId) return detour;
       // Nowhere to detour still means the thread keeps its account, so preview says so too.
       return entry.accountId;
+    }
+    if (config.codexPool?.creditsLast && isTransientHoldExpired(entry, now)
+      && isThreadAffinityGenerationLive(entry) && !hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) {
+      const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);
+      if (held !== null) return pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions);
     }
     return null;
   }
@@ -1012,26 +1025,17 @@ export function resolveCodexAccountForThreadDetailed(
       // piece of evidence the request had -- that B works -- and handed the thread back to a
       // fresh strategy choice, which is the cold-prefix cost #4546 is about. A timer expiring
       // restores the right to re-decide; it is not itself a recovery.
-      const expiredDetour = entry.transientDetourAccountId;
-      if (
-        isTransientHoldExpired(entry, now)
-        && generationLive
-        && !quotaRefused
-        && expiredDetour !== undefined
-        && expiredDetour !== entry.accountId
-        && isCodexAccountSelectable(config, expiredDetour, now, quotaScope, selectionOptions)
-        && !hasUnrecoveredCodexQuotaRefusal(expiredDetour, quotaScope)
-        && !shouldFailover(config, expiredDetour, now)
-        && !isCodexAccountSoftAvoided(expiredDetour, now)
-        && !pickIncludedUsageReplacement(config, expiredDetour, now, quotaScope, selectionOptions)
-      ) {
-        if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(expiredDetour, selectionOptions)) {
-          promoteActiveCodexAccount(config, expiredDetour);
+      const expiredDetour = isTransientHoldExpired(entry, now) && generationLive && !quotaRefused
+        ? healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions) : null;
+      if (expiredDetour !== null) {
+        const accountId = pickIncludedUsageReplacement(config, expiredDetour, now, quotaScope, selectionOptions) ?? expiredDetour;
+        if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(accountId, selectionOptions)) {
+          promoteActiveCodexAccount(config, accountId);
         }
-        bindThreadAffinity(threadId, expiredDetour, now, quotaScope);
+        bindThreadAffinity(threadId, accountId, now, quotaScope);
         return {
           status: "selected",
-          accountId: expiredDetour,
+          accountId,
           affinity: { move: "rebound", reason: "transient_hold_expired" },
         };
       }

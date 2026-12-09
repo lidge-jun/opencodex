@@ -865,6 +865,7 @@ export function pickPriorityPreemption(
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
+  allowBillingPreemption = true,
 ): string | null {
   const eligible = getEligiblePoolAccounts(config, undefined, now, quotaScope, selectionOptions);
   if (eligible.length === 0 || eligible.includes(active)) return null;
@@ -879,7 +880,9 @@ export function pickPriorityPreemption(
   ) return null;
   const activeNeedsCredits = codexPoolAccountNeedsCredits(config, active, now, selectionOptions);
   const tierNeedsCredits = codexPoolAccountNeedsCredits(config, eligible[0]!, now, selectionOptions);
-  if (activeNeedsCredits && !tierNeedsCredits) return pickLowestUsageAmong(config, eligible, selectionOptions, now);
+  if (allowBillingPreemption && activeNeedsCredits && !tierNeedsCredits) {
+    return pickLowestUsageAmong(config, eligible, selectionOptions, now);
+  }
   if (!activeNeedsCredits && tierNeedsCredits) return null;
   const priorityOf = codexSelectionPriorityLookup(config);
   if (priorityOf(eligible[0]!) <= priorityOf(active)) return null;
@@ -903,7 +906,8 @@ export function pickAffinityPriorityFailback(
 ): string | null {
   if (!codexAccountPriorityFailbackEnabled(config, accountId)
     || accountPoolStrategyForScope(config, quotaScope) !== "quota") return null;
-  if (!pickPriorityPreemption(config, accountId, now, quotaScope, selectionOptions)) return null;
+  // Billing-only moves go through pickIncludedUsageReplacement, which respects file ownership.
+  if (!pickPriorityPreemption(config, accountId, now, quotaScope, selectionOptions, false)) return null;
   // The selected tier can contain a stale cooler account beside a fresh one.
   // Check every member before the lowest-usage picker sees it.
   const candidates = getEligiblePoolAccounts(config, undefined, now, quotaScope, selectionOptions).filter(id => {

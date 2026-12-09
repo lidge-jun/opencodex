@@ -226,6 +226,58 @@ describe("codex credits after the usage limit", () => {
     expect(resolveCodexAccountForThread("past-refusal", config, now)).toBe("healthy");
   });
 
+  test.each([0, 11 * 60_000])("a transient detour uses its included replacement after %i ms", elapsed => {
+    const now = Date.now() + 1_000;
+    const start = now - elapsed;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 4, saver: 3, refused: 2, healthy: 1 }, creditCodexAccountIds: ["saver"] });
+    for (const id of ["refused", "healthy"]) {
+      config.codexAccounts!.push({ id, email: `${id}@test`, isMain: false, plan: "pro" });
+      saveTestCredential(id);
+      recordWeekly(id, 30, now + DAY_MS);
+    }
+    recordWeekly("spender", 10, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+    expect(resolveCodexAccountForThread("billing-detour", config, start)).toBe("spender");
+    for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "spender", 503, { now: start });
+    expect(resolveCodexAccountForThreadDetailed("billing-detour", config, start)).toMatchObject({
+      status: "selected", accountId: "saver", affinity: { move: "detour", reason: "transient" },
+    });
+
+    recordWeekly("saver", 100, now + DAY_MS);
+    recordCodexUpstreamOutcome(config, "refused", 429, {
+      now: now - 2 * 60 * 60_000, retryAfter: "1", fixedAccount: true,
+    });
+    if (elapsed > 0) {
+      for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "spender", 503, { now });
+    }
+    expect(previewCodexAccountForRequest("billing-detour", config, now)).toBe("healthy");
+    expect(resolveCodexAccountForThreadDetailed("billing-detour", config, now)).toMatchObject({
+      status: "selected", accountId: "healthy", affinity: elapsed > 0
+        ? { move: "rebound", reason: "transient_hold_expired" }
+        : { move: "detour", reason: "transient" },
+    });
+  });
+
+  test("priority failback cannot use a billing-only move to abandon an uploaded file's account", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "quota", codexPool: { creditsLast: true },
+      codexAccountPriorityFailback: true, autoSwitchThreshold: 90,
+      codexAccountPriorities: { spender: 2, saver: 1 }, creditCodexAccountIds: ACCOUNT_IDS });
+    const options = { retainAccountForUploadedFiles: true };
+    recordWeekly("spender", 20, now + DAY_MS);
+    recordWeekly("saver", 40, now + DAY_MS);
+    expect(resolveCodexAccountForThreadDetailed("file-failback", config, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender",
+    });
+
+    recordWeekly("spender", 100, now + DAY_MS);
+    expect(previewCodexAccountForRequest("file-failback", config, now + 1, undefined, options)).toBe("spender");
+    expect(resolveCodexAccountForThreadDetailed("file-failback", config, now + 1, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender", affinity: { move: "reused", reason: "healthy" },
+    });
+  });
+
   test("a retry prefers included usage over a higher-priority credit account", () => {
     const now = Date.now() + 1_000;
     const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
