@@ -226,7 +226,7 @@ export function getEligiblePoolAccounts(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
   skipFailoverReadyCandidates = false,
-  includedOnly = false,
+  candidateOptions?: { includedOnly?: boolean; accept?: (accountId: string) => boolean },
 ): readonly string[] {
   const excludedPlans = excludedCodexPoolPlanKeys(config);
   const ids = (config.codexAccounts ?? [])
@@ -274,8 +274,10 @@ export function getEligiblePoolAccounts(
   // is selected. Both steps narrow an already-eligible list and neither can empty it.
   const pinned = pinnedCodexAccountId(config);
   const ranks = selectionOptions?.daybreakAccountRanks;
-  const ranked = ranks && ids.length > 1 ? newestDaybreakAccounts(ids, ranks, pinned) : ids;
+  const accepted = candidateOptions?.accept ? ids.filter(candidateOptions.accept) : ids;
+  const ranked = ranks && accepted.length > 1 ? newestDaybreakAccounts(accepted, ranks, pinned) : accepted;
   let candidates = withoutModelDeniedAccounts(ranked, selectionOptions?.deniedModelAccountIds, pinned);
+  const includedOnly = candidateOptions?.includedOnly === true;
   if (config.codexPool?.creditsLast === true && (includedOnly || pinned === undefined
     || !candidates.includes(pinned) || !hasCodexQuotaHeadroom(config, pinned, selectionOptions, now))) {
     const included = candidates.filter(id => !codexPoolAccountNeedsCredits(config, id, now, selectionOptions));
@@ -684,7 +686,7 @@ export function pickLowerUsageAccount(
     quotaScope,
     selectionOptions,
     skipFailoverReadyCandidates,
-    !codexPoolAccountNeedsCredits(config, active, now, selectionOptions),
+    { includedOnly: !codexPoolAccountNeedsCredits(config, active, now, selectionOptions) },
   )) {
     const usage = computeCodexUsageScore(
       getAccountQuota(id),
@@ -938,10 +940,14 @@ export function pickIncludedUsageReplacement(
       && hasCodexQuotaHeadroom(config, accountId, selectionOptions, now))) return null;
   const ranks = selectionOptions?.daybreakAccountRanks;
   const activeRank = ranks?.get(accountId) ?? Infinity;
-  const candidates = getEligiblePoolAccounts(config, accountId, now, quotaScope, selectionOptions, true, true)
-    .filter(id => !selectionOptions?.deniedModelAccountIds?.has(id)
+  // A refused account may still get an unbound recovery probe after cooldown, but must not pick
+  // the priority tier for an existing thread's optional move.
+  const candidates = getEligiblePoolAccounts(config, accountId, now, quotaScope, selectionOptions, true, {
+    includedOnly: true,
+    accept: id => !selectionOptions?.deniedModelAccountIds?.has(id)
       && !hasUnrecoveredCodexQuotaRefusal(id, quotaScope)
-      && (ranks?.get(id) ?? Infinity) <= activeRank);
+      && (ranks?.get(id) ?? Infinity) <= activeRank,
+  });
   return pickLowestUsageAmong(config, candidates, selectionOptions, now);
 }
 

@@ -7,6 +7,7 @@ import {
   clearThreadAccountMap,
   pickLowestUsageCodexAccount,
   previewCodexAccountForRequest,
+  recordCodexUpstreamOutcome,
   resolveCodexAccountForThread,
   resolveCodexAccountForThreadDetailed,
 } from "../../src/codex/routing";
@@ -203,6 +204,26 @@ describe("codex credits after the usage limit", () => {
     expect(resolveCodexAccountForThreadDetailed("ranked", config, now, undefined, options)).toMatchObject({
       status: "selected", accountId: "spender",
     });
+  });
+
+  test("a refused account cannot hide a healthy included-usage replacement in a lower tier", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 3, saver: 2, healthy: 1 }, creditCodexAccountIds: ACCOUNT_IDS });
+    config.codexAccounts!.push({ id: "healthy", email: "healthy@test", isMain: false, plan: "pro" });
+    saveTestCredential("healthy");
+    recordWeekly("spender", 40, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+    recordWeekly("healthy", 30, now + DAY_MS);
+    expect(resolveCodexAccountForThread("past-refusal", config, now)).toBe("spender");
+
+    recordWeekly("spender", 100, now + DAY_MS);
+    recordCodexUpstreamOutcome(config, "saver", 429, {
+      now: now - 2 * 60 * 60_000, retryAfter: "1", fixedAccount: true,
+    });
+    expect(pickAlternateCodexAccount(config, "spender", now)).toBe("saver");
+    expect(previewCodexAccountForRequest("past-refusal", config, now)).toBe("healthy");
+    expect(resolveCodexAccountForThread("past-refusal", config, now)).toBe("healthy");
   });
 
   test("a retry prefers included usage over a higher-priority credit account", () => {

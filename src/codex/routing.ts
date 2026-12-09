@@ -593,7 +593,7 @@ function resetFirstAffinityReplacement(
   const usage = computeCodexUsageScore(getAccountQuota(entry.accountId), getPoolAccountPlanForSelection(config, entry.accountId, selectionOptions), now, codexAccountUsesCreditsAfterLimit(config, entry.accountId));
   if (!mayRebindAffinityForQuota(config, entry.accountId, usage, threshold, selectionOptions)) return null;
   const candidates = getEligiblePoolAccounts(config, entry.accountId, now, quotaScope, selectionOptions, true,
-    !codexPoolAccountNeedsCredits(config, entry.accountId, now, selectionOptions))
+    { includedOnly: !codexPoolAccountNeedsCredits(config, entry.accountId, now, selectionOptions) })
     // Headroom alone answers true for an UNMEASURED account, which is the right default for an
     // unbound request and the wrong bet for a bound one. The quota strategy already excludes
     // those through the strictly-cooler compare; reset ordering has no such compare, so it has
@@ -647,7 +647,7 @@ function pickCacheSafeQuotaReplacement(
     quotaScope,
     selectionOptions,
     true,
-    !codexPoolAccountNeedsCredits(config, boundAccountId, now, selectionOptions),
+    { includedOnly: !codexPoolAccountNeedsCredits(config, boundAccountId, now, selectionOptions) },
   ).filter(id => hasCodexQuotaHeadroom(config, id, selectionOptions, now));
   const best = pickLowestUsageAmong(config, candidates, selectionOptions, now);
   if (best === null || best === boundAccountId) return null;
