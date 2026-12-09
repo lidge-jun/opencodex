@@ -1,0 +1,144 @@
+import { describe, expect, test } from "bun:test";
+import { computeVersionSkew } from "../../src/cli/version-skew";
+import {
+  desktopBundleCli,
+  withDesktopSkewRemedy,
+  type DesktopSkewContext,
+} from "../../src/cli/desktop-runtime-skew";
+
+const WIN = {
+  ocx: "E:\\APP\\opencodex\\ocx.exe",
+  desktop: "E:\\APP\\opencodex\\opencodex-desktop.exe",
+  platform: "win32" as const,
+};
+const OCX = '"E:\\APP\\opencodex\\ocx.exe"';
+const NPM_BUN = "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\bun\\bin\\bun.exe";
+const NPM_CLI = "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts";
+
+function state(overrides: Record<string, unknown> = {}) {
+  return {
+    kind: "state" as const,
+    revision: 3,
+    needsRepair: false,
+    state: { version: 2 as const, codexHome: "C:\\c", opencodexHome: "C:\\o", backend: "scheduler" as const, bunPath: NPM_BUN, cliPath: NPM_CLI, ...overrides },
+  };
+}
+
+function ctx(overrides: Partial<DesktopSkewContext> = {}): DesktopSkewContext {
+  return {
+    bundle: WIN,
+    liveSource: "runtime",
+    ownership: { kind: "none", revision: 3 },
+    service: state(),
+    ...overrides,
+  };
+}
+
+const cliNewer = () => computeVersionSkew("2.100.5", "2.100.3");
+
+describe("Desktop runtime skew remedy (#8938)", () => {
+  test("an npm-runtime service names the exact-version update of that package, then its restart", () => {
+    const skew = withDesktopSkewRemedy(cliNewer(), ctx());
+    expect(skew.relation).toBe("cli-newer");
+    expect(skew.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+    expect(skew.warning).toContain("2.100.5");
+    expect(skew.warning).toContain("2.100.3");
+    expect(skew.warning).toContain("opencodex update --yes --json --version 2.100.5");
+    expect(skew.warning).toContain("opencodex service restart");
+    expect(skew.warning).toContain("next sign-in");
+    // PR1 never points the service at the Desktop's own executable.
+    expect(skew.warning).not.toContain("service install");
+  });
+
+  test("a native (WinSW) npm service gets the same package remedy", () => {
+    const skew = withDesktopSkewRemedy(cliNewer(), ctx({ service: state({ backend: "native" }) }));
+    expect(skew.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+  });
+
+  test("a service already on this app's runtime only needs a restart", () => {
+    const skew = withDesktopSkewRemedy(cliNewer(), ctx({ service: state({ bunPath: "e:\\app\\OPENCODEX\\ocx.exe", cliPath: null }) }));
+    expect(skew.remedy).toBe(OCX + " service restart");
+    expect(skew.warning).toContain(OCX + " service restart");
+  });
+
+  test("a service on some other standalone executable has no command this app can name", () => {
+    const plain = cliNewer();
+    expect(withDesktopSkewRemedy(plain, ctx({ service: state({ bunPath: "D:\\tools\\ocx.exe", cliPath: null }) }))).toBe(plain);
+  });
+
+  test("no service: stop the runtime and let this app start its own", () => {
+    const skew = withDesktopSkewRemedy(cliNewer(), ctx({ service: { kind: "none", revision: 0, needsRepair: false } }));
+    expect(skew.remedy).toBe(OCX + " stop");
+    expect(skew.warning).toContain("Retry");
+  });
+
+  test("a runtime this installation supervises, or a desktop-owned runtime, is stopped first", () => {
+    const supervised = withDesktopSkewRemedy(cliNewer(), ctx({
+      supervision: { kind: "desktop", runtimePid: 7, supervisorPid: 6, app: "e:\\app\\opencodex\\OpenCodex-Desktop.exe", proxy: WIN.ocx },
+    }));
+    expect(supervised.remedy).toBe(OCX + " stop");
+    const owned = withDesktopSkewRemedy(cliNewer(), ctx({
+      ownership: { kind: "owned", revision: 4, ownership: { owner: "desktop", installId: "i", consentGeneration: 1 } },
+    }));
+    expect(owned.remedy).toBe(OCX + " stop");
+    // Another installation's Desktop is not this app.
+    const other = withDesktopSkewRemedy(cliNewer(), ctx({
+      supervision: { kind: "desktop", runtimePid: 7, supervisorPid: 6, app: "C:\\Other\\opencodex-desktop.exe", proxy: "C:\\Other\\ocx.exe" },
+    }));
+    expect(other.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+  });
+
+  test("a newer runtime asks for a Desktop update", () => {
+    const skew = withDesktopSkewRemedy(computeVersionSkew("2.100.3", "2.100.5"), ctx());
+    expect(skew.relation).toBe("proxy-newer");
+    expect(skew.remedy).toBe("Check for Updates");
+    expect(skew.warning).toContain("Check for Updates");
+    expect(skew.warning).toContain(OCX + " update --desktop");
+    const mac = withDesktopSkewRemedy(computeVersionSkew("2.100.3", "2.100.5"), ctx({
+      bundle: { ocx: "/Applications/OpenCodex.app/Contents/MacOS/ocx", desktop: "/Applications/OpenCodex.app/Contents/MacOS/opencodex-desktop", platform: "darwin" },
+    }));
+    expect(mac.remedy).toBe("Check for Updates");
+    expect(mac.warning).not.toContain("update --desktop");
+  });
+
+  test("POSIX bundles quote the command for a shell", () => {
+    const skew = withDesktopSkewRemedy(cliNewer(), ctx({
+      bundle: { ocx: "/opt/Open Codex/ocx", desktop: "/opt/Open Codex/opencodex-desktop", platform: "linux" },
+      service: { kind: "none", revision: 0, needsRepair: false },
+    }));
+    expect(skew.remedy).toBe("'/opt/Open Codex/ocx' stop");
+  });
+
+  test("nothing changes without a confirmed, actionable difference", () => {
+    for (const plain of [
+      computeVersionSkew("2.100.5", "2.100.5"),
+      computeVersionSkew("2.100.5", undefined),
+      computeVersionSkew("2.100.5", "0.0.0"),
+      computeVersionSkew("2.100.5", "dev-build"),
+    ]) {
+      expect(withDesktopSkewRemedy(plain, ctx())).toBe(plain);
+    }
+    const plain = cliNewer();
+    // Not a Desktop bundle, unknown ownership, unknown install state, or a proxy this home's record does not attest.
+    expect(withDesktopSkewRemedy(plain, ctx({ bundle: null }))).toBe(plain);
+    expect(withDesktopSkewRemedy(plain, ctx({ ownership: { kind: "unknown", reason: "unreadable" } }))).toBe(plain);
+    expect(withDesktopSkewRemedy(plain, ctx({ service: { kind: "unknown", reason: "unreadable" } }))).toBe(plain);
+    expect(withDesktopSkewRemedy(plain, ctx({ liveSource: "config" }))).toBe(plain);
+    expect(withDesktopSkewRemedy(plain, ctx({ liveSource: undefined }))).toBe(plain);
+  });
+});
+
+describe("desktopBundleCli", () => {
+  const exists = (paths: string[]) => (path: string) => paths.includes(path);
+  test("only a compiled ocx beside the Desktop executable is a Desktop bundle", () => {
+    expect(desktopBundleCli({ platform: "win32", standalone: true, execPath: WIN.ocx, exists: exists([WIN.desktop]) }))
+      .toEqual(WIN);
+    expect(desktopBundleCli({ platform: "win32", standalone: false, execPath: WIN.ocx, exists: exists([WIN.desktop]) })).toBeNull();
+    expect(desktopBundleCli({ platform: "win32", standalone: true, execPath: WIN.ocx, exists: exists([]) })).toBeNull();
+    const app = "/Applications/OpenCodex.app/Contents/MacOS";
+    expect(desktopBundleCli({ platform: "darwin", standalone: true, execPath: app + "/ocx", exists: exists([app + "/opencodex-desktop"]) }))
+      .toEqual({ ocx: app + "/ocx", desktop: app + "/opencodex-desktop", platform: "darwin" });
+    expect(desktopBundleCli({ platform: "linux", standalone: true, execPath: "/usr/bin/bun", exists: exists(["/usr/bin/opencodex-desktop"]) })).toBeNull();
+  });
+});
+

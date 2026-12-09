@@ -7,7 +7,6 @@
 import { win32 } from "node:path";
 import { existsSync } from "node:fs";
 import { isStandaloneBinary } from "../lib/standalone";
-import type { VersionSkew } from "../cli/version-skew";
 
 export interface WindowsDesktopInstall {
   dir: string;
@@ -36,18 +35,4 @@ export function windowsDesktopInstall(probe: DesktopInstallProbe = {}): WindowsD
 /** The command that finishes an installed update by replacing the runtime that still serves. */
 export function desktopUpdateCommand(install: WindowsDesktopInstall): string {
   return `"${install.ocxExe}" update --desktop`;
-}
-
-/**
- * On a Desktop installation, a CLI newer than the serving proxy means the MSI installed an update
- * the running runtime has not picked up. Say so, with the command that completes it, only for a
- * proxy this home's runtime record attests: the command never replaces any other.
- */
-export function withDesktopSkewAdvice(skew: VersionSkew, install: WindowsDesktopInstall | null, liveSource: string | undefined): VersionSkew {
-  if (!install || liveSource !== "runtime" || skew.relation !== "cli-newer" || !skew.proxyVersion) return skew;
-  return {
-    ...skew,
-    warning: `OpenCodex Desktop ${skew.cliVersion} is installed, but the running proxy still serves ${skew.proxyVersion}. `
-      + `Replace it with: ${desktopUpdateCommand(install)} (or quit and reopen OpenCodex Desktop).`,
-  };
 }

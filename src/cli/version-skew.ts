@@ -36,6 +36,11 @@ export interface VersionSkew {
   readonly relation: VersionRelation;
   /** Operator-facing explanation; null when there is nothing to report. */
   readonly warning: string | null;
+  /**
+   * The fix a Desktop bundle names for this machine (#8938), present only beside a warning that
+   * repeats it. The desktop shell refuses to attach to a skewed runtime only when it is set.
+   */
+  readonly remedy?: string;
 }
 
 /** Suppressed comparisons are not confirmed matches, even when both placeholders agree. */
