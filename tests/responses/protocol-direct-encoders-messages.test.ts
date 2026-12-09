@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { bridgeToResponsesSSE } from "../../src/bridge";
+import { kiroStructuredOutputFailure } from "../../src/adapters/kiro/structured-output";
 import {
   anthropicErrorResponse,
   collectAnthropicMessage,
@@ -30,10 +31,12 @@ async function* replay(events: AdapterEvent[]): AsyncGenerator<AdapterEvent> {
 
 function legacyMessagesStream(events: AdapterEvent[], options: ToolOptions = {}) {
   const translatorBudget = createTestTranslatorBudget();
+  const proxyErrorContext = {};
   const responses = bridgeToResponsesSSE(
     replay(events), "internal/model", undefined, undefined, undefined, undefined, 2_000,
     {
       translatorBudget,
+      proxyErrorContext,
       ...(options.hideThinkingSummary ? { hideThinkingSummary: true } : {}),
       ...(options.hideRawReasoning ? { hideRawReasoning: true } : {}),
       ...(options.toolParameterSchemas ? { toolParameterSchemas: options.toolParameterSchemas } : {}),
@@ -43,7 +46,7 @@ function legacyMessagesStream(events: AdapterEvent[], options: ToolOptions = {})
   );
   return {
     stream: responsesSseToAnthropicSse(responses, "client-model", {
-      translatorBudget, inputTokenFloor: INPUT_FLOOR, pingIntervalMs: 0,
+      translatorBudget, proxyErrorContext, inputTokenFloor: INPUT_FLOOR, pingIntervalMs: 0,
     }),
     translatorBudget,
   };
@@ -53,6 +56,7 @@ function directOptions(options: ToolOptions = {}) {
   return {
     model: "client-model",
     inputTokenFloor: INPUT_FLOOR,
+    proxyErrorContext: {},
     translatorBudget: createTestTranslatorBudget(),
     ...(options.hideThinkingSummary ? { hideThinkingSummary: true } : {}),
     ...(options.hideRawReasoning ? { hideRawReasoning: true } : {}),
@@ -332,6 +336,20 @@ describe("direct Messages encoder matches bridge + converter (stream)", () => {
     expect(frames.at(-1)!.event).toBe("message_stop");
   });
 
+  test("a Kiro structured-output error and identical remote fields keep distinct Messages presentations", async () => {
+    const local = kiroStructuredOutputFailure("private validator diagnostic", { inputTokens: 1, outputTokens: 2 });
+    const remote = structuredClone(local);
+    expect(remote).toEqual(local);
+    expect(await expectStreamParity([local])).toEqual([{ event: "error", data: {
+      type: "error", retryable: false,
+      error: { type: "overloaded_error", message: "The provider failed to complete the request." },
+    } }]);
+    expect(await expectStreamParity([remote])).toEqual([{ event: "error", data: {
+      type: "error", retryable: false,
+      error: { type: "api_error", message: "Provider error 502: upstream diagnostic withheld for a non-replayable failure" },
+    } }]);
+  });
+
   test("an initial failure is an error stream without message_start", async () => {
     const frames = await expectStreamParity(SCENARIOS["error before output has no message_start"]!.events);
     expect(frames.map(frame => frame.event)).toEqual(["error"]);
@@ -362,13 +380,14 @@ describe("direct Messages fold matches bridge + collector (non-stream)", () => {
     const events: AdapterEvent[] = [{ type: "error", status, errorType: "invalid_request_error",
       code: "context_length_exceeded", message: "Synthetic input limit", retryable: false }];
     const frames = await expectStreamParity(events);
-    expect(frames).toEqual([{ event: "error", data: { type: "error", error: {
+    expect(frames).toEqual([{ event: "error", data: { type: "error", retryable: false, error: {
       type: "invalid_request_error", code: "context_length_exceeded", message: "prompt is too long: The request exceeds the model's context window.",
     } } }]);
     const response = await foldAnthropicMessage(replay(events), directOptions());
     expect(response.status).toBe(400);
+    expect(response.headers.get("x-should-retry")).toBe("false");
     expect(response.headers.has("retry-after")).toBe(false);
-    expect(await response.json()).toEqual({ type: "error", error: {
+    expect(await response.json()).toEqual({ type: "error", retryable: false, error: {
       type: "invalid_request_error", code: "context_length_exceeded", message: "prompt is too long: The request exceeds the model's context window.",
     } });
   });

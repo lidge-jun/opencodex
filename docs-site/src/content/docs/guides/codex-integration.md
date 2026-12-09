@@ -696,6 +696,10 @@ this block through `PUT /api/settings`; send `compactionRecovery: null` to remov
 file edit should follow the normal stopped-proxy configuration workflow. This setting does not
 change sign-in, the conversation's ordinary model, Codex's provider ID, or the desktop composer.
 
+An explicit retry veto from the emergency model reaches the client as `x-should-retry: false`.
+A buffered `upstream_reset_replay_refused` also defaults to 429/false. With `replayRefusalRetryable` enabled,
+that code can return HTTP 502 and `x-should-retry: true` when no explicit veto was received. Provider diagnostics stay out of the client response.
+
 Recovery does not replay after cancellation, semantic output, tool side effects, an exhausted
 send budget, or an authentication, admission or policy refusal. Generic `400` errors do not
 enable fallback. Devin answers an oversized history with an opaque pre-output

@@ -1,3 +1,6 @@
+import { replayRefusalVerdict } from "./upstream-retry";
+import { recognizedUpstreamError } from "./recognized-upstream-error";
+export { recognizedUpstreamError } from "./recognized-upstream-error";
 import { formatRetryAfterAdvice, parseRetryAfterFromMessage } from "./retry-delay";
 import { isMetaMusePlanFailure, META_MUSE_PLAN_REFUSAL_MESSAGE } from "../providers/meta-muse-plan-refusal";
 
@@ -110,7 +113,10 @@ export function namesModelNotInPlanCode(code: string | null | undefined): boolea
 type CompletionError = { type?: string; code?: string; message?: string };
 
 /** Meaningful error evidence on either carrier overrides an SSE completion. */
-export function responsesCompletionError(payload: unknown): CompletionError | undefined {
+export function responsesCompletionError(
+  payload: unknown,
+  terminalType: "response.completed" | "response.incomplete" = "response.completed",
+): CompletionError | undefined {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
   const event = payload as {
     type?: unknown;
@@ -118,21 +124,24 @@ export function responsesCompletionError(payload: unknown): CompletionError | un
     last_error?: unknown;
     response?: { error?: unknown; last_error?: unknown };
   };
-  if (event.type !== "response.completed") return undefined;
+  if (event.type !== terminalType) return undefined;
+  const { refusalCode } = replayRefusalVerdict(event);
+  if (refusalCode !== undefined) return { code: refusalCode };
   const nonblank = (value: unknown): string | undefined =>
     typeof value === "string" && value.trim() ? value : undefined;
+  let firstError: CompletionError | undefined;
   for (const candidate of [event.error, event.last_error, event.response?.error, event.response?.last_error]) {
     if (typeof candidate === "string") {
-      if (nonblank(candidate)) return { message: candidate };
+      if (nonblank(candidate)) firstError ??= { message: candidate };
     } else if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
       const record = candidate as Record<string, unknown>;
       const type = nonblank(record.type);
       const code = nonblank(record.code);
       const message = nonblank(record.message);
-      if (type || code || message) return { type, code, message };
+      if (type || code || message) firstError ??= { type, code, message };
     }
   }
-  return undefined;
+  return firstError;
 }
 
 /** First nonblank string across the canonical upstream error paths, in priority order. */
@@ -773,36 +782,6 @@ export function adapterFailureFromMessage(message: string): { httpStatus: number
   return { httpStatus, error };
 }
 
-/** A declared client refusal: retrying the identical request cannot change the verdict. */
-const CLIENT_ERROR_STATUS: Record<string, 400 | 401 | 403 | 404> = {
-  invalid_request_error: 400,
-  authentication_error: 401,
-  permission_error: 403,
-  not_found_error: 404,
-};
-
-/** Narrow structured classes carried through a synthesized bare-error terminal. */
-export function recognizedUpstreamError(error: { type?: unknown; code?: unknown }):
-  { type: string; code: string; httpStatus: 400 | 401 | 403 | 404 | 429 | 503 } | undefined {
-  const code = typeof error.code === "string" ? error.code : undefined;
-  const clientClass = code ?? (typeof error.type === "string" ? error.type : undefined);
-  if (clientClass !== undefined && Object.hasOwn(CLIENT_ERROR_STATUS, clientClass)) {
-    return { type: clientClass, code: clientClass, httpStatus: CLIENT_ERROR_STATUS[clientClass] };
-  }
-  // An explicit unknown code must not gain a recognized class from its type or copy.
-  if (code !== undefined && !["rate_limit_exceeded", "rate_limit_error", "server_is_overloaded", "overloaded_error"].includes(code)) return undefined;
-  if (code === "rate_limit_exceeded" || code === "rate_limit_error"
-    || (code === undefined && error.type === "rate_limit_error")) {
-    return { type: "rate_limit_error", code: code ?? "rate_limit_exceeded", httpStatus: 429 };
-  }
-  if (code === "server_is_overloaded" || code === "overloaded_error"
-    || (code === undefined && error.type === "overloaded_error")) {
-    return { type: error.type === "overloaded_error" ? "overloaded_error" : "server_error",
-      code: code ?? "server_is_overloaded", httpStatus: 503 };
-  }
-  return undefined;
-}
-
 /** Map a terminal Responses error object to the HTTP status we record in /api/logs. */
 export function httpStatusFromTerminalError(error: {
   type?: string;
@@ -812,6 +791,8 @@ export function httpStatusFromTerminalError(error: {
   if (!error) return 502;
   if (error.code === SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE) return 503;
   if (error.code === "client_closed_request" || error.code === "client_cancelled") return 499;
+  // These fixed replay refusals retain their client HTTP policy across terminal-event decoding.
+  if (error.code === "upstream_response_refused" || error.code === "upstream_reset_replay_refused") return 429;
   if (isCyberPolicyCode(error.code) || (error.message ? isCyberPolicyMessage(error.message) : false)) {
     return 400;
   }

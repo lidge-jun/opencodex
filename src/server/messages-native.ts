@@ -62,13 +62,17 @@ import {
   SendBudgetExhaustedError,
   fetchWithResetRetry,
   fetchWithTransientRetry,
+  hasUpstreamReplayRefusal,
   isNonReplayableResponse,
+  carryReplayRefusalToClient, isAutomaticReplayBlocked,
   isReplayRefusalResponse,
+  hasExplicitClientReplayVeto,
+  observedReplayRefusalCode,
   isTransientUpstreamStatus,
   markResponseNonReplayable,
   prepareSameTarget429Wait,
+  replayRefusalBodyVerdict,
   replayRefusedStatus,
-  retainReplayRefusal,
   UpstreamRetryEvidenceError,
   TRANSIENT_RETRY_MAX_ATTEMPTS,
   type UpstreamSendRecovery,
@@ -778,7 +782,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     }
     const fetchWithPolicy = requestTransientPolicy ? fetchWithTransientRetry : fetchWithResetRetry;
     const request = activeRequest;
-    return await fetchWithPolicy(
+    const response = await fetchWithPolicy(
       (transportRecovery?: UpstreamSendRecovery) => fetchWithHeaderTimeout(
         request.url,
         applyUpstreamRecoveryInit({ method: "POST", headers: request.headers, body: request.body }, transportRecovery),
@@ -919,7 +923,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
             distributedResponseOwnsKey = ownsDistributedKey;
             const failureStatus = dispatched.status;
             pendingDistributedFailure = selection?.distributed && ownsDistributedKey && (failureStatus === 401 || failureStatus === 429)
-              && !isNonReplayableResponse(dispatched)
               ? () => { recordDistributedResponseFailure(dispatched, config, route.providerName, req.signal); }
               : undefined;
             if (!dispatched.ok) await recordKeyAttemptFailure(logCtx, dispatched, init.signal ?? upstream.signal);
@@ -938,6 +941,9 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           : {}),
       },
     );
+    // Reset-only sends and statuses outside the transient ladder can also reach rotation.
+    await hasUpstreamReplayRefusal(response, upstream.signal, { requireCompleteBody: true });
+    return response;
   };
   const discard = (response: Response) => {
     try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
@@ -955,7 +961,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     const recoveryPasses = activeProvider._apiKeyAttempt?.distributed ? activeProvider.apiKeyPool?.length ?? 1 : 1;
     for (let pass = 0; ; pass++) {
       const priorResponse = response;
-      for (; wasAccountAutoPaused(response) && !oauthBinding && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && keySendAvailable(); autoPauseMoves++) {
+      for (; !isAutomaticReplayBlocked(response) && wasAccountAutoPaused(response) && !oauthBinding && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && keySendAvailable(); autoPauseMoves++) {
         const fresh = resolveCurrentProviderApiKeyTransport(config, route.providerName, { ...activeProvider, _apiKeyAttempt: undefined });
         const next = fresh && (selectProactiveApiKeyTransport(config, route.providerName, fresh) ?? fresh);
         if (!next) break;
@@ -966,7 +972,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       }
 
       // A credential-scoped 401 on a static key pool says nothing about the sibling keys.
-      while (response.status === 401 && distributedResponseOwnsKey && hasKeyPoolFailover(activeProvider) && keySendAvailable()) {
+      while (response.status === 401 && !isAutomaticReplayBlocked(response) && distributedResponseOwnsKey && hasKeyPoolFailover(activeProvider) && keySendAvailable()) {
         const rotated = rotateProviderTransportOn401(config, route.providerName, activeProvider, {
           now: Date.now(),
           attemptedKey: activeProvider.apiKey,
@@ -979,7 +985,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
         rebuildFor(rotated);
         response = await send("key-401");
       }
-      while ((response.status === 400 || response.status === 402) && distributedResponseOwnsKey && hasKeyPoolFailover(activeProvider)) {
+      while ((response.status === 400 || response.status === 402) && !isAutomaticReplayBlocked(response) && distributedResponseOwnsKey && hasKeyPoolFailover(activeProvider)) {
         const rotated = await rotateAnthropicBillingKeyOnResponse(response, config, route.providerName, activeProvider, { signal: upstream.signal });
         if (!rotated) break;
         billingRecoveryActive = true;
@@ -994,7 +1000,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       while (
         response.status === 429
         && distributedResponseOwnsKey
-        && !isNonReplayableResponse(response)
+        && !isAutomaticReplayBlocked(response)
         && retryPolicy && providerAffinityGenerationIsCurrent(config, route.providerName, activeProvider)
         && retries < retryPolicy.attempts
         && keySendAvailable()
@@ -1008,7 +1014,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
         if (upstream.signal.aborted) throw upstream.signal.reason;
         response = await send("rate-limit-429");
       }
-      while (response.status === 429 && distributedResponseOwnsKey && !isNonReplayableResponse(response) && hasKeyPoolFailover(activeProvider)) {
+      while (response.status === 429 && distributedResponseOwnsKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
         const rotated = rotateProviderTransportOn429(config, route.providerName, activeProvider, {
           retryAfter: response.headers.get("retry-after"),
           now: Date.now(),
@@ -1024,7 +1030,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
         rebuildFor(rotated);
         response = await send("key-429");
       }
-      if (response === priorResponse || isNonReplayableResponse(response) || !keySendAvailable()) break;
+      if (response === priorResponse || isAutomaticReplayBlocked(response) || !keySendAvailable()) break;
       // Billing class transitions share the physical-send ceiling; distributed-only
       // transitions additionally retain their original bounded pool-pass allowance.
       if (wasAccountAutoPaused(response) && autoPauseMoves < 3) continue;
@@ -1114,7 +1120,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
 
   // The last pool account refused on spent quota and rotation found no replacement: answer the
   // usage limit with its reset (#6991), as the bridge lane does, not the upstream "try again later".
-  const poolUsageLimit = response.status === 429 && oauthBinding
+  const poolUsageLimit = response.status === 429 && oauthBinding && !isAutomaticReplayBlocked(response)
     ? anthropicRoutingFor(nativeInstance!).anthropicPoolUsageLimitAfterRefusal(Date.now(), oauthBinding.routeDecision, route.modelId)
     : null;
   if (poolUsageLimit) {
@@ -1401,20 +1407,24 @@ function nativeMessagesErrorResponse(response: Response, bodyText: string, finis
     message,
   );
   const safeMessage = redactSecretString(classified.message);
-  const replayRefusal = isReplayRefusalResponse(response);
+  const verdict = replayRefusalBodyVerdict(bodyText);
+  const replayCode = observedReplayRefusalCode(response) ?? verdict.refusalCode
+    ?? (isReplayRefusalResponse(response) ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined);
+  const replayRefusal = replayCode !== undefined;
+  const explicitVeto = hasExplicitClientReplayVeto(response) || verdict.explicitVeto;
   const transient = !replayRefusal && isTransientUpstreamStatus(response.status);
-  const status = replayRefusal ? replayRefusedStatus() : transient ? 529 : response.status;
+  const status = replayRefusal ? replayRefusedStatus(replayCode, explicitVeto) : transient ? 529 : response.status;
   const upstreamRetryAfter = response.headers.get("retry-after");
-  const retryAfter = replayRefusal
+  const retryAfter = replayRefusal || explicitVeto
     ? undefined
     : resolveClientRetryAfter({ status: response.status, message: safeMessage, upstreamRetryAfter })
       ?? (upstreamRetryAfter?.trim() === "0" ? "0" : undefined);
-  finishLog(response.status, safeMessage);
+  finishLog(replayRefusal ? status : response.status, safeMessage);
   const headers = new Headers({ "Content-Type": "application/json" });
   const clientRetryAfter = formatClientRetryAfter(retryAfter);
   if (clientRetryAfter) headers.set("Retry-After", clientRetryAfter);
   else if (transient) headers.set("Retry-After", "2");
-  if (replayRefusal) applyReplayRefusalClientHeaders(headers);
+  if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(headers, replayCode, explicitVeto);
   // The native envelope keeps its shape (no added code); only an overflow's wording changes, so
   // Claude Code recognizes it and compacts (010).
   // Only a 400/413 refusal: the shared classifier also files a 429 "too many tokens per minute"
@@ -1426,18 +1436,18 @@ function nativeMessagesErrorResponse(response: Response, bodyText: string, finis
   const legacy = anthropicErrorBody(status,
     legacyOverflow ? claudePromptTooLongMessage(safeMessage) : safeMessage,
     transient ? "overloaded_error" : upstreamType,
-    replayRefusal ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined,
+    replayCode,
   );
-  const overflow = messagesOverflowPresentation((legacy.error as Rec).message);
+  const overflow = !replayRefusal && messagesOverflowPresentation((legacy.error as Rec).message);
   const out = new Response(JSON.stringify(ownedAnthropicErrorPayload({
     status, type: transient ? "overloaded_error" : upstreamType,
-    code: replayRefusal ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : undefined,
+    code: replayCode,
     evidence: { status: response.status, type: upstreamType, code: upstreamCode, message: safeMessage }, overflow,
     ...(replayRefusal ? { contract: "replay_refused" as const } : {}),
     ...(clientZenMessage === undefined ? {} : { localError: markProxyError({ message: clientZenMessage }) }),
   })), { status, headers });
   attachComboFailureEvidence(out, JSON.stringify(legacy));
-  return replayRefusal ? retainReplayRefusal(out) : out;
+  return carryReplayRefusalToClient(response, out);
 }
 
 /**

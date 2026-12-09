@@ -35,8 +35,9 @@ import {
   relayWithAbort,
 } from "../relay";
 import { isUsageDebugEnabled } from "../../usage/debug";
-import { isNonReplayableResponse, isReplayRefusalResponse, markResponseNonReplayable } from "../../lib/upstream-retry";
-import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
+import { applyTerminalRefusalClientHeaders, carryReplayRefusal, replayRefusalVerdict, isNonReplayableResponse, isReplayRefusalResponse, isTerminalResetReplacement, markResponseNonReplayable, projectReplayRefusal, replayRefusalBodyVerdict, hasExplicitClientReplayVeto, requireClientReplayVeto } from "../../lib/upstream-retry";
+import { type NativeTerminalReplayHttpEdits, projectNativeTerminalReplayVeto } from "./native-terminal-replay";
+import { markProjectedNativeTerminalResponse, projectResponsesUpstreamRefusal, rewriteNonRetryableFailurePayload, sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { sliceChunks, teeWithBoundedInspection } from "../inspection-tee";
 import { markPacedStream } from "../../lib/paced-stream";
 import { LINK_PACED_SLICE_BYTES, linkTurnPacesReads } from "../link-turn";
@@ -118,7 +119,7 @@ import {
   createGrokResponsesTimestampBlockRewrite,
 } from "../grok-responses-control-frame";
 import { createGrokResponsesSparseTerminalBlockRewrite } from "../grok-responses-snapshot-repair";
-import { isXaiGrokOAuth, isXaiLegacyPrivacyError, xaiPrivacyModeRefusal } from "../../providers/xai-privacy-mode";
+import { isXaiGrokOAuth } from "../../providers/xai-privacy-mode";
 import { isXaiGrokCliResponsesDestination, isXaiResponsesDestination } from "../../providers/xai-transport";
 import {
   createGrokUpstreamEnvelopeEchoBlockRewrite,
@@ -523,6 +524,16 @@ export async function deliverPassthroughResponse(
     };
     const headers = sanitizePassthroughHeaders(upstreamResponse.headers, passthroughHeaderOptions);
     if (!upstreamResponse.ok) noteUpstreamRequestId(logCtx, headers);
+    // Once the upstream has vetoed replay, by its no-retry header or a body veto, any error that a
+    // local guard or fold makes from that answer carries the veto. A bare 502 would let a Combo or
+    // the client send a turn the upstream may already have run.
+    const holdReplayVeto = (response: Response, bodyVeto = false): Response => {
+      if (bodyVeto || hasExplicitClientReplayVeto(upstreamResponse)) {
+        requireClientReplayVeto(response);
+        applyTerminalRefusalClientHeaders(response.headers);
+      }
+      return response;
+    };
     const resolvedModel = headers.get("openai-model") ?? undefined;
     if (resolvedModel) {
       logCtx.servedModel = resolvedModel;
@@ -646,9 +657,24 @@ export async function deliverPassthroughResponse(
     // through sanitizePassthroughHeaders) so a redirect to a dead host can never
     // masquerade as a pre-connection failure after the credential was seen.
     // The numeric outcome above already classified it neutral — no streak.
-    if (isNonReplayableResponse(upstreamResponse) && !isReplayRefusalResponse(upstreamResponse) && !wasPermanentAccountRefusal(upstreamResponse)) {
-      return await sanitizeNonReplayableUpstreamError(upstreamResponse, upstream.signal,
-        isXaiGrokOAuth(route.providerName, route.provider) ? logCtx : undefined);
+    const terminalReplacement = isTerminalResetReplacement(upstreamResponse);
+    const grokOAuth = isXaiGrokOAuth(route.providerName, route.provider);
+    if (terminalReplacement || (isNonReplayableResponse(upstreamResponse) && !isReplayRefusalResponse(upstreamResponse) && !wasPermanentAccountRefusal(upstreamResponse))) {
+      if (options.comboAttempt) {
+        // Consume the original body once for usage and passive evidence before
+        // sanitizing the client envelope; projected bodies carry no raw counters.
+        const comboCause: Pick<typeof logCtx, "causeHint"> = {};
+        const failure = await consumeComboFailure(upstreamResponse, options.abortSignal, undefined, comboCause, false, grokOAuth);
+        if (comboCause.causeHint) logCtx.causeHint = comboCause.causeHint;
+        const response = await sanitizeNonReplayableUpstreamError(failure.response, upstream.signal, {
+          terminalReplacement, grokOAuthLogCtx: grokOAuth ? logCtx : undefined,
+        });
+        options.onConsumedComboFailure?.({ ...failure, response });
+        return response;
+      }
+      return await sanitizeNonReplayableUpstreamError(upstreamResponse, upstream.signal, {
+        terminalReplacement, grokOAuthLogCtx: grokOAuth ? logCtx : undefined,
+      });
     }
     if (upstreamResponse.status >= 300 && upstreamResponse.status < 400) {
       return new Response(upstreamResponse.body, {
@@ -658,7 +684,6 @@ export async function deliverPassthroughResponse(
       });
     }
     if (!upstreamResponse.ok) {
-      const grokOAuth = isXaiGrokOAuth(route.providerName, route.provider);
       if (options.comboAttempt) {
         // No pre-read guard here: `consumeComboFailure` -> `readBoundedResponseBody` reads
         // `response.body` itself and already threads the abort signal through its own read,
@@ -677,7 +702,8 @@ export async function deliverPassthroughResponse(
       // The bounded reader owns the original body, deadline, abort settlement, and lock.
       // Unsafe partial data falls back to #452's non-empty status-only JSON.
       const errorText = await readDisplaySafeErrorText(upstreamResponse, upstream.signal, "");
-      if (grokOAuth && isXaiLegacyPrivacyError(upstreamResponse.status, errorText)) return xaiPrivacyModeRefusal(logCtx);
+      const refusal = projectResponsesUpstreamRefusal(upstreamResponse, errorText, grokOAuth ? logCtx : undefined);
+      if (refusal) return refusal;
       if (upstreamResponse.status === 413) {
         if (options.clientModelLabel) projectLocalModelRefusalLog(logCtx, options.clientModelLabel);
         return clientRequestedStream
@@ -867,8 +893,17 @@ export async function deliverPassthroughResponse(
         && parsed._responseModelId !== parsed.modelId
         ? createResponsesModelPayloadRewrite(parsed._responseModelId)
         : undefined;
-      // Compose opt-in payload rewrites into one parse/stringify pass (image-gen restore first).
+      // Copy a boundary synthesizes from upstream evidence, and the row's copy, also refuse any value
+      // this request sent, decided from its own headers.
+      const repeatsSentValue = createSentValueGuard(nativeExchange.request.headers);
+      noteRequestSentValueGuard(logCtx, repeatsSentValue);
+      const synthesizedCopyMask = createSynthesizedCopyMask(nativeExchange.request.headers, repeatsSentValue);
+      // Compose payload rewrites into one pass.
+      let terminalReplayHttp: NativeTerminalReplayHttpEdits | undefined;
       const payloadRewrites = [
+        (payload: string) => rewriteNonRetryableFailurePayload(payload, options.comboAttempt === true, synthesizedCopyMask,
+          canonicalBufferedJson ? { status: upstreamResponse.status, onProjection: edits => { terminalReplayHttp = edits; } } : undefined,
+          nativeExchange.upstreamResponse, options.inboundWire === "anthropic"),
         rewriteResponsesIncompleteReasonJson,
         createImageGenCallRestoreRewrite(imageGenCallAliases),
         // #3217: a call whose namespace repeats its own name is unroutable in codex-rs.
@@ -906,11 +941,6 @@ export async function deliverPassthroughResponse(
         }, { dispose: () => plaintextInspector.dispose() })
         : undefined;
       const maskCredential = createOutboundCredentialMask(nativeExchange.request.headers);
-      // Copy a boundary synthesizes from upstream evidence, and the row's copy, also refuse any value
-      // this request sent, decided from its own headers.
-      const repeatsSentValue = createSentValueGuard(nativeExchange.request.headers);
-      noteRequestSentValueGuard(logCtx, repeatsSentValue);
-      const synthesizedCopyMask = createSynthesizedCopyMask(nativeExchange.request.headers, repeatsSentValue);
       const forwardedEvidenceRedaction = createForwardedEvidenceRedaction(nativeExchange.request.headers, maskCredential);
       const requiredStreamEvidence = { replayUnsafe: !!webSearchBridgePlan };
       const normalizeRequiredToolItem = (item: unknown) => {
@@ -1062,11 +1092,12 @@ export async function deliverPassthroughResponse(
             options.onNativePassthroughTerminal?.(status);
           }
           : undefined;
-        const deliverFailedCompletion = ({ payload, error }: BufferedFailedCompletion): Response => {
+        const deliverFailedCompletion = ({ payload, error, bare }: BufferedFailedCompletion): Response => {
           if (signal.aborted) return cancelAfterValidation();
           if (Date.now() >= bufferedRead.deadlineAt) {
             return failBufferedTurn("buffered Responses turn exceeded the safe total deadline");
           }
+          if (bare) logCtx.terminalHttpStatus = bare.terminalStatus;
           noteInspectedPayload(payload);
           inspectResponseLogSsePayloadParsed(logCtx, JSON.stringify(payload), payload);
           const status = logCtx.terminalHttpStatus ?? httpStatusFromTerminalError(error);
@@ -1074,6 +1105,14 @@ export async function deliverPassthroughResponse(
           logCtx.terminalSource = "upstream";
           reportNativeTerminal?.("failed", status);
           const defaults = bufferedErrorDefaults(status);
+          const frame = payload as { incomplete_details?: unknown; response?: { incomplete_details?: unknown } };
+          const sourceVeto = hasExplicitClientReplayVeto(upstreamResponse);
+          const verdict = replayRefusalVerdict(bare?.replayProjection?.fields ?? payload);
+          const projection = (!sourceVeto ? bare?.replayProjection : undefined) ?? projectNativeTerminalReplayVeto(
+            { ...verdict, explicitVeto: verdict.explicitVeto || sourceVeto }, "buffered", error,
+            { root: frame.incomplete_details, response: frame.response?.incomplete_details },
+            status, synthesizedCopyMask,
+          );
           const clientError = {
             type: synthesizedCopyMask(error.type ?? defaults.type),
             code: synthesizedCopyMask(logCtx.terminalErrorCode ?? error.code ?? defaults.code),
@@ -1081,9 +1120,10 @@ export async function deliverPassthroughResponse(
           };
           const failureHeaders = sanitizePassthroughHeaders(headers, passthroughHeaderOptions);
           failureHeaders.set("content-type", "application/json");
-          const response = markPreinspectedJsonResponse(formatPassthroughUpstreamError(
-            status, JSON.stringify({ error: clientError }), { headers: failureHeaders },
-          ));
+          projection?.http?.applyHeaders(failureHeaders);
+          const response = markPreinspectedJsonResponse(projection?.http
+            ? markProjectedNativeTerminalResponse(Response.json(projection.fields, { status: projection.http.status, headers: failureHeaders }), projection.http.coded)
+            : formatPassthroughUpstreamError(status, JSON.stringify({ error: clientError }), { headers: failureHeaders }));
           // The provider already ended the turn before this JSON projection chose an HTTP status.
           markResponseNonReplayable(response);
           return response;
@@ -1141,16 +1181,16 @@ export async function deliverPassthroughResponse(
             failureHeaders.delete("content-encoding");
             if (upstreamRefusalCode !== undefined) failureHeaders.delete("retry-after");
             const error = presentation!.error;
-            return formatPassthroughUpstreamError(
+            return holdReplayVeto(formatPassthroughUpstreamError(
               failureStatus,
               JSON.stringify({ error, ...(upstreamRefusalCode === undefined ? {} : { retryable: false }) }),
               {
                 headers: failureHeaders,
                 suppressRetryAfter: upstreamRefusalCode !== undefined,
               },
-            );
+            ));
           }
-          return formatErrorResponse(502, "upstream_error", message);
+          return holdReplayVeto(formatErrorResponse(502, "upstream_error", message));
         };
         let raw: BufferedResponsesSseResult | undefined = await collectBufferedResponsesSse(
           passthroughSseBody,
@@ -1213,7 +1253,9 @@ export async function deliverPassthroughResponse(
 
         if (signal.aborted) return cancelAfterValidation();
 
-        const requiredFailure = await requiredToolFailure(JSON.stringify(client.terminal.response));
+        // A clean completion can still carry a body veto; errors made from it below keep that verdict.
+        const terminalBodyVeto = replayRefusalVerdict(client.terminal.response).explicitVeto;
+        const requiredFailure = terminalReplayHttp ? undefined : await requiredToolFailure(JSON.stringify(client.terminal.response));
         if (requiredFailure) {
           const usage = usageFromResponsesPayload(client.terminal.response.usage);
           if (usage && !logCtx.usageFromBridge) {
@@ -1223,7 +1265,7 @@ export async function deliverPassthroughResponse(
             }
             logCtx.usageWireParsed = true;
           }
-          return requiredFailure;
+          return holdReplayVeto(requiredFailure, terminalBodyVeto);
         }
         if (signal.aborted) return cancelAfterValidation();
         let clientJson = JSON.stringify(client.terminal.response);
@@ -1231,7 +1273,9 @@ export async function deliverPassthroughResponse(
           const display = createHostedImageDisplayRewrite();
           try { clientJson = display.json(clientJson); }
           catch (error) {
-            if (error instanceof RangeError) return formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits");
+            if (error instanceof RangeError) {
+              return holdReplayVeto(formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits"), terminalBodyVeto);
+            }
             throw error;
           } finally { display.dispose?.(); }
         }
@@ -1264,19 +1308,22 @@ export async function deliverPassthroughResponse(
           effectInspector.dispose();
         }
         if (signal.aborted) return cancelAfterValidation();
-        commitReasoningReplayServingRoute(nativeExchange.request.headers);
+        if (!terminalReplayHttp) commitReasoningReplayServingRoute(nativeExchange.request.headers);
         rawBytes = undefined;
-        if (client.terminal.status === "completed") {
+        if (!terminalReplayHttp && client.terminal.status === "completed") {
           rememberPassthroughResponseChecked(client.terminal.response);
         }
 
         const jsonHeaders = sanitizePassthroughHeaders(headers, passthroughHeaderOptions);
         jsonHeaders.set("content-type", "application/json");
-        return markPreinspectedJsonResponse(new Response(clientJson, {
-          status: upstreamResponse.status,
-          statusText: upstreamResponse.statusText,
+        terminalReplayHttp?.applyHeaders(jsonHeaders);
+        const snapshot = new Response(clientJson, {
+          status: terminalReplayHttp?.status ?? upstreamResponse.status,
+          statusText: terminalReplayHttp === undefined ? upstreamResponse.statusText : undefined,
           headers: jsonHeaders,
-        }));
+        });
+        if (terminalReplayHttp) markProjectedNativeTerminalResponse(snapshot, terminalReplayHttp.coded);
+        return markPreinspectedJsonResponse(snapshot);
       }
 
       const relayPlatform = relayPlatformForTests ?? process.platform;
@@ -1477,14 +1524,64 @@ export async function deliverPassthroughResponse(
       // streaming terminal event is unreliable are deliberately answered with bounded JSON.
       // Oversize and stall deadlines both fail closed; a partial body is never parsed.
       const bounded = await readBoundedResponseBody(upstreamResponse, UPSTREAM_JSON_BODY_READ_OPTIONS);
+      // A failed bounded read still carries the upstream's own no-retry verdict.
       if (bounded.oversized) {
-        return formatErrorResponse(502, "upstream_error", "upstream JSON response exceeded the safe body limit");
+        return carryReplayRefusal(upstreamResponse, formatErrorResponse(502, "upstream_error", "upstream JSON response exceeded the safe body limit"));
       }
       if (bounded.truncated) {
-        return formatErrorResponse(502, "upstream_error", "upstream JSON response stalled before completing");
+        return carryReplayRefusal(upstreamResponse, formatErrorResponse(502, "upstream_error", "upstream JSON response stalled before completing"));
       }
       const text = bounded.text;
       inspectResponseLogJson(logCtx, text);
+      const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(text);
+      if (refusalCode) return carryReplayRefusal(upstreamResponse, projectReplayRefusal(refusalCode, explicitVeto || hasExplicitClientReplayVeto(upstreamResponse)));
+      // An explicit veto without a refusal code, in the body or as the upstream's no-retry header,
+      // takes the buffered SSE terminal projection: fixed error text, no upstream detail, no-retry
+      // headers and a non-replayable mark. It returns before the required-tool guard, whose
+      // replayable 502 would hand the turn to the next Combo target, and before any continuation
+      // state is written.
+      const sourceVeto = explicitVeto || hasExplicitClientReplayVeto(upstreamResponse);
+      // A clean completion keeps its body, but any error a local guard makes from it still
+      // carries the upstream's no-retry verdict, so a Combo cannot send the turn elsewhere.
+      const holdSourceVeto = (response: Response): Response => holdReplayVeto(response, explicitVeto);
+      if (sourceVeto) {
+        let vetoHttp: NativeTerminalReplayHttpEdits | undefined;
+        let vetoed: unknown;
+        try {
+          const terminal = JSON.parse(text) as { status?: unknown };
+          const terminalType = terminal.status === "failed" ? "response.failed"
+            : terminal.status === "incomplete" ? "response.incomplete" : "response.completed";
+          const projected = rewriteNonRetryableFailurePayload(
+            JSON.stringify({ type: terminalType, response: terminal }), options.comboAttempt === true,
+            createSynthesizedCopyMask(nativeExchange.request.headers, createSentValueGuard(nativeExchange.request.headers)),
+            { status: upstreamResponse.status, onProjection: edits => { vetoHttp = edits; } },
+            nativeExchange.upstreamResponse, options.inboundWire === "anthropic",
+          );
+          if (vetoHttp) vetoed = (JSON.parse(projected) as { response?: unknown }).response;
+        } catch { /* non-JSON despite content-type: the ordinary path below answers it */ }
+        if (vetoHttp && vetoed !== undefined) {
+          const vetoHeaders = new Headers(headers);
+          // #875: a client that asked for SSE behind a bounded JSON upstream needs a terminal
+          // event, not a 2xx JSON body. An HTTP error status already ends its turn as JSON.
+          if (vetoHttp.status < 400 && clientRequestedStream === true
+            && options.inboundTransport !== "websocket"
+            && route.staticPolicy.model.responsesUpstreamStreaming === false
+            && route.provider.adapter === "openai-responses"
+            && vetoed !== null && typeof vetoed === "object" && !Array.isArray(vetoed)) {
+            vetoHeaders.set("content-type", "text/event-stream");
+            vetoHeaders.set("cache-control", "no-store");
+            vetoHttp.applyHeaders(vetoHeaders);
+            return markProjectedNativeTerminalResponse(new Response(
+              responsesJsonToSseStream(vetoed as Record<string, unknown>), { status: vetoHttp.status, headers: vetoHeaders },
+            ), vetoHttp.coded);
+          }
+          vetoHeaders.set("content-type", "application/json");
+          vetoHttp.applyHeaders(vetoHeaders);
+          return markPreinspectedJsonResponse(markProjectedNativeTerminalResponse(
+            new Response(JSON.stringify(vetoed), { status: vetoHttp.status, headers: vetoHeaders }), vetoHttp.coded,
+          ));
+        }
+      }
       let plaintextV2RestoreFailed = false;
       let clientJson = (() => {
         const restoredNamespace = restoreRoutedNamespaceCallsInJson(
@@ -1523,15 +1620,15 @@ export async function deliverPassthroughResponse(
         return rewriteResponsesIncompleteReasonJson(modelRewritten);
       })();
       if (plaintextV2RestoreFailed) {
-        return formatErrorResponse(502, "upstream_error", PLAINTEXT_V2_AGENT_MESSAGE_RESTORE_OVERFLOW_MESSAGE);
+        return holdSourceVeto(formatErrorResponse(502, "upstream_error", PLAINTEXT_V2_AGENT_MESSAGE_RESTORE_OVERFLOW_MESSAGE));
       }
       if (grokUpstreamEchoEnabled) {
         try { clientJson = stripGrokUpstreamEnvelopeEchoFromResponsesJson(clientJson); }
         catch (error) {
           if (!isTranslatorBudgetExceededError(error)) throw error;
-          return markProxyError(formatErrorResponse(502, "upstream_error", "upstream translation buffer exceeded the safe limit", {
+          return holdSourceVeto(markProxyError(formatErrorResponse(502, "upstream_error", "upstream translation buffer exceeded the safe limit", {
             code: "translation_buffer_limit", classified: true,
-          }));
+          })));
         }
       }
       // Both response formats use this body, before a refused turn can enter continuation state.
@@ -1556,9 +1653,9 @@ export async function deliverPassthroughResponse(
           // a healthy combo target would take a cooldown it must not (#9163).
           markUndeclaredToolGuardRefusal(logCtx);
           rememberProxyErrorMessage(logCtx, undeclaredToolCallMessage(), { status: 502, type: "upstream_error", code: UNDECLARED_TOOL_CALL_ERROR_CODE });
-          return markProxyError(formatErrorResponse(502, "upstream_error", undeclaredToolCallMessage(), {
+          return holdSourceVeto(markProxyError(formatErrorResponse(502, "upstream_error", undeclaredToolCallMessage(), {
             code: UNDECLARED_TOOL_CALL_ERROR_CODE,
-          }));
+          })));
         }
       }
       // Same split as the SSE rewrite: normalization applies whenever a declared name exists,
@@ -1571,7 +1668,7 @@ export async function deliverPassthroughResponse(
         );
       }
       const requiredFailure = await requiredToolFailure(clientJson);
-      if (requiredFailure) return requiredFailure;
+      if (requiredFailure) return holdSourceVeto(requiredFailure);
       commitReasoningReplayServingRoute(nativeExchange.request.headers);
       try {
         rememberPassthroughResponseChecked(
@@ -1584,7 +1681,7 @@ export async function deliverPassthroughResponse(
           clientJson = imageDisplay.json(clientJson);
         } catch (error) {
           if (error instanceof RangeError) {
-            return formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits");
+            return holdSourceVeto(formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits"));
           }
           throw error;
         } finally { imageDisplay.dispose?.(); }
@@ -1631,11 +1728,11 @@ export async function deliverPassthroughResponse(
             stream = responsesJsonToSseStream(completed);
           } catch (error) {
             if (error instanceof RangeError) {
-              return formatErrorResponse(
+              return holdSourceVeto(formatErrorResponse(
                 502,
                 "upstream_error",
                 "upstream JSON response exceeded the synthesized SSE item limit",
-              );
+              ));
             }
             throw error;
           }
@@ -1674,7 +1771,7 @@ export async function deliverPassthroughResponse(
     }
     if (responseEffects.plaintextV2AgentMessageToolNames.size > 0) {
       try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already closed */ }
-      return formatErrorResponse(502, "upstream_error", "plaintext V2 agent-message response used an unsupported content type");
+      return holdReplayVeto(formatErrorResponse(502, "upstream_error", "plaintext V2 agent-message response used an unsupported content type"));
     }
     // An unclassified passthrough body is relayed directly and has no bounded completion observer;
     // use the same non-error-status success boundary as SSE instead of retaining per-stream state.
