@@ -524,6 +524,16 @@ describe("the gate fires on the live handleResponses path", () => {
     }
   });
 
+  test("explicit quota evidence beside a capacity label is not treated as shared Flex capacity", async () => {
+    const capacity = (error: Record<string, unknown>) => isOpenAiFlexCapacityResponse(
+      Response.json({ error: { message: "Resource unavailable", ...error } }, { status: 429 }), new AbortController().signal);
+    // Contradictory fields keep the account-specific key failover path.
+    for (const error of [{ code: "resource_unavailable", type: "insufficient_quota" }, { code: "resource_unavailable", type: "rate_limit_exceeded" },
+      { code: "insufficient_quota", type: "resource_unavailable" }]) expect(await capacity(error)).toBe(false);
+    expect(await capacity({ code: "resource_unavailable" })).toBe(true);
+    expect(await capacity({ type: "resource_unavailable" })).toBe(true);
+  });
+
   const deepseekProvider = (): OcxProviderConfig =>
     ({ ...providerConfigSeed(getProviderRegistryEntry("deepseek")!), apiKey: "sk-test" });
   const openAiKeyProvider = (): OcxProviderConfig =>

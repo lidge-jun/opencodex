@@ -20,8 +20,10 @@ export async function isOpenAiFlexCapacityResponse(response: Response, signal: A
     if (label(result.text)) return true;
     const error = JSON.parse(result.text)?.error;
     if (!error || typeof error !== "object") return false;
+    // Account quota or rate-limit evidence in either field wins over a capacity label.
+    const accountLimit = (v: unknown) => v === "insufficient_quota" || v === "rate_limit_exceeded";
+    if (accountLimit(error.code) || accountLimit(error.type)) return false;
     if (error.code != null && error.code !== "") return label(error.code);
-    if (error.type === "insufficient_quota" || error.type === "rate_limit_exceeded") return false;
     return label(error.type) || label(error.message);
   } catch { return false; }
 }
