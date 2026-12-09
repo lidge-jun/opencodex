@@ -1541,6 +1541,20 @@ export async function deliverPassthroughResponse(
         } catch { /* non-JSON despite content-type: the ordinary path below answers it */ }
         if (vetoHttp && vetoed !== undefined) {
           const vetoHeaders = new Headers(headers);
+          // #875: a client that asked for SSE behind a bounded JSON upstream needs a terminal
+          // event, not a 2xx JSON body. An HTTP error status already ends its turn as JSON.
+          if (vetoHttp.status < 400 && clientRequestedStream === true
+            && options.inboundTransport !== "websocket"
+            && route.staticPolicy.model.responsesUpstreamStreaming === false
+            && route.provider.adapter === "openai-responses"
+            && vetoed !== null && typeof vetoed === "object" && !Array.isArray(vetoed)) {
+            vetoHeaders.set("content-type", "text/event-stream");
+            vetoHeaders.set("cache-control", "no-store");
+            vetoHttp.applyHeaders(vetoHeaders);
+            return markProjectedNativeTerminalResponse(new Response(
+              responsesJsonToSseStream(vetoed as Record<string, unknown>), { status: vetoHttp.status, headers: vetoHeaders },
+            ), vetoHttp.coded);
+          }
           vetoHeaders.set("content-type", "application/json");
           vetoHttp.applyHeaders(vetoHeaders);
           return markPreinspectedJsonResponse(markProjectedNativeTerminalResponse(

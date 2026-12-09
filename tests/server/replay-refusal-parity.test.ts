@@ -15,6 +15,7 @@ import {
   REPLAY_REFUSAL_MESSAGE,
   REPLAY_REFUSED_STATUS,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+  isNonReplayableResponse,
   isReplayRefusalResponse,
   replayRefusalResponse,
   requireClientReplayVeto,
@@ -25,6 +26,8 @@ import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } fr
 import { OPENAI_PROVIDER_TIER_VERSION, type OcxConfig } from "../../src/types";
 import { HOME_INITIATED_LINK_TUNNEL, relayLinkDataRequest } from "../../src/client/link-relay";
 import { handleResponses } from "../../src/server/responses";
+import { deliverPassthroughResponse } from "../../src/server/responses/passthrough-delivery";
+import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { expandPreviousResponseInput, previousResponseReplayFailure } from "../../src/responses/state";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
@@ -1666,6 +1669,44 @@ test.each([
     expandPreviousResponseInput(followUp, undefined, null);
     expect(previousResponseReplayFailure(followUp)?.reason).toBe("missing");
   } finally { release(); }
+});
+
+test("a vetoed bounded JSON answer reaches a streaming client as its terminal event", async () => {
+  const req = new Request("http://127.0.0.1:10100/v1/responses");
+  const vetoed = { id: "resp_vetoed_sse", object: "response", status: "incomplete", output: [],
+    incomplete_details: { reason: "content_filter", retryable: false, detail: "fixture diagnostic" } };
+  const remembered: unknown[] = [];
+  const native = {
+    upstreamResponse: Response.json(vetoed, { headers: { "retry-after": "60" } }), upstream: new AbortController(), request: req, connectMs: 1,
+    imageGenCallAliases: new Map(), selfNamedNamespaceScrubAuthorization: new Set(), authorizedBareNamespaceToolAliases: new Map(),
+    routedCustomToolNames: new Set(), routedCustomToolRepairNames: new Set(), declaredWireToolNames: new Set(),
+    routedToolSearchNames: new Set(), functionRepairSchemas: new Map(), declaredNamelessClientCallTypes: new Set(),
+    providerExecutedCallTypes: new Set(), declaredBareWireToolNames: new Set(), undeclaredToolGuardActive: false,
+    rememberPassthroughResponse: true, rememberPassthroughResponseChecked: (value: unknown) => { remembered.push(value); },
+    normalizeFunctionCompletionJson: (value: string) => value, outboundRequestBody: "{}",
+  };
+  const result = await deliverPassthroughResponse(
+    { req, config: { providers: {}, streamMode: "auto" }, logCtx: {}, options: {} } as any,
+    { authCtx: { kind: "none" } } as any,
+    { parsed: { stream: false, modelId: "fixture", _rawBody: {} }, clientRequestedStream: true, translatorBudget: createTranslatorBudget(),
+      route: { provider: { adapter: "openai-responses" }, providerName: "fixture", modelId: "fixture", staticPolicy: { model: { responsesUpstreamStreaming: false } } } } as any,
+    { requestBindings: new Map() } as any,
+    {} as any,
+    { plaintextV2AgentMessageToolNames: new Set(), plaintextV2AgentMessageAliasedToolNames: new Set(), routedMuseToolNameAliases: new Map(),
+      routedNamespaceToolAliases: new Map(), commitReasoningReplayServingRoute: () => {}, recordTerminalOutcomes: false } as any,
+    native as any,
+  );
+  expect(result.headers.get("content-type")).toContain("text/event-stream");
+  expect(result.headers.get("x-should-retry")).toBe("false");
+  expect(result.headers.get("retry-after")).toBeNull();
+  expect(isNonReplayableResponse(result)).toBe(true);
+  const body = await result.text();
+  expect(body).not.toContain("fixture diagnostic");
+  const terminal = body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)))
+    .find(event => event.type === "response.incomplete");
+  expect(terminal?.response).toMatchObject({ status: "incomplete", retryable: false,
+    error: { message: "Upstream reported a non-replayable failed completion." } });
+  expect(remembered).toEqual([]);
 });
 
 const sparseReplayCases = ["bare code", "bare veto", "flat incomplete", "nested incomplete"].flatMap(kind =>
