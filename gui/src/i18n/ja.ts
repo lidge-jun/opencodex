@@ -903,7 +903,7 @@ export const ja: Record<TKey, string> = {
   "oauthTos.antigravityTitle": "Google がこの Google アカウントの Gemini と Antigravity を永久に停止する可能性があります",
   "oauthTos.antigravityBody": "{provider} は、Google 純正の Antigravity アプリ向けの Google ログインでサインインします。OpenCodex はサードパーティのプロキシであり、サードパーティ製ツールの利用者から、次のエラーで Google アカウントが停止されたという報告があります: “This service has been disabled in this account for violation of Terms of Service.”",
   "oauthTos.antigravityConditions": "停止は OpenCodex だけでなく Google アカウント単位で適用されます。そのアカウントの Gemini Code Assist と Antigravity へのアクセスは、Google 自身のツールを含むすべての場所で使えなくなる可能性があります。\nアクセスの回復は Google の異議申し立て手続き次第で、保証されません。\n失っても構わない別の Google アカウントだけを使ってください。メイン、個人、学校、仕事のアカウントは絶対に使わないでください。\nここで追加、再認証、インポートするすべてのアカウントに同じリスクがあります。",
-  "oauthTos.antigravitySaferPath": "より安全な方法: Gemini API キー（Google AI Studio または Vertex AI）を使ってください。API キーは、他のツールから Gemini を使うために Google が公式にサポートしている方法です。",
+  "oauthTos.antigravitySaferPath": "より安全な方法: Gemini API キー（Google AI Studio または Gemini Enterprise Agent Platform）を使ってください。API キーは、他のツールから Gemini を使うために Google が公式にサポートしている方法です。",
   "oauthTos.antigravityAcknowledge": "Google がこの Google アカウントの Gemini と Antigravity を永久に停止する可能性があることを理解し、失っても構わないアカウントを使用します。",
   "oauthTos.antigravityContinue": "リスクを受け入れて続行",
   "subagentSurface.selectionTitle": "サブエージェントサーフェスを {mode} に切り替えますか?",

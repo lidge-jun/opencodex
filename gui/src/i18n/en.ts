@@ -921,7 +921,7 @@ export const en = {
   "oauthTos.antigravityTitle": "Google may permanently disable Gemini and Antigravity on this Google account",
   "oauthTos.antigravityBody": "{provider} signs in with a Google login meant for Google's own Antigravity app. OpenCodex is a third-party proxy, and users of third-party tools have reported Gemini and Antigravity access on their Google accounts being disabled with this error: “This service has been disabled in this account for violation of Terms of Service.”",
   "oauthTos.antigravityConditions": "The ban applies to the Google account, not only to OpenCodex: its Gemini Code Assist and Antigravity access can stop everywhere, including in Google's own tools.\nGetting access back depends on Google's appeal process and is not guaranteed.\nUse only a separate Google account you can afford to lose. Never use your main, personal, school, or work account.\nEvery account you add, reauthenticate, or import here carries the same risk.",
-  "oauthTos.antigravitySaferPath": "Safer option: use a Gemini API key (Google AI Studio or Vertex AI). API keys are Google's supported way to use Gemini from other tools.",
+  "oauthTos.antigravitySaferPath": "Safer option: use a Gemini API key (Google AI Studio or Gemini Enterprise Agent Platform). API keys are Google's supported way to use Gemini from other tools.",
   "oauthTos.antigravityAcknowledge": "I understand Google may permanently disable Gemini and Antigravity access on this Google account, and I am using an account I can afford to lose.",
   "oauthTos.antigravityContinue": "Accept the risk and continue",
   "subagentSurface.selectionTitle": "Switch the sub-agent surface to {mode}?",

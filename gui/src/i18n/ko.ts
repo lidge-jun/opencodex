@@ -907,7 +907,7 @@ export const ko: Record<TKey, string> = {
   "oauthTos.antigravityTitle": "Google이 이 Google 계정의 Gemini·Antigravity 이용을 영구 정지할 수 있습니다",
   "oauthTos.antigravityBody": "{provider}는 Google의 자체 Antigravity 앱용 Google 로그인으로 로그인합니다. OpenCodex는 타사 프록시이며, 타사 도구 사용자들이 Google 계정의 Gemini·Antigravity 이용이 다음 오류와 함께 정지되었다고 보고했습니다: “This service has been disabled in this account for violation of Terms of Service.”",
   "oauthTos.antigravityConditions": "정지는 OpenCodex만이 아니라 Google 계정 단위로 적용됩니다. 그 계정의 Gemini Code Assist와 Antigravity 접근이 Google 자체 도구를 포함해 모든 곳에서 막힐 수 있습니다.\n접근 복구는 Google의 이의 제기 절차에 달려 있으며 보장되지 않습니다.\n잃어도 괜찮은 별도 Google 계정만 사용하세요. 주 계정, 개인 계정, 학교 계정, 회사 계정은 절대 사용하지 마세요.\n여기서 추가, 재인증, 가져오기하는 모든 계정이 같은 위험을 집니다.",
-  "oauthTos.antigravitySaferPath": "더 안전한 방법: Gemini API 키(Google AI Studio 또는 Vertex AI)를 사용하세요. API 키는 다른 도구에서 Gemini를 쓰도록 Google이 공식 지원하는 방식입니다.",
+  "oauthTos.antigravitySaferPath": "더 안전한 방법: Gemini API 키(Google AI Studio 또는 Gemini Enterprise Agent Platform)를 사용하세요. API 키는 다른 도구에서 Gemini를 쓰도록 Google이 공식 지원하는 방식입니다.",
   "oauthTos.antigravityAcknowledge": "Google이 이 Google 계정의 Gemini·Antigravity 이용을 영구 정지할 수 있다는 것을 이해했으며, 잃어도 괜찮은 계정을 사용합니다.",
   "oauthTos.antigravityContinue": "위험을 감수하고 계속",
   "subagentSurface.selectionTitle": "서브에이전트 서피스를 {mode}로 바꿀까요?",
