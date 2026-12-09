@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startConnectProxy } from "../../src/claude/intercept/connect-proxy";
 import { createLocalInterceptCa, ensureLocalInterceptCa } from "../../src/claude/intercept/local-ca";
 import { ensureClaudeInterceptProxyToken } from "../../src/claude/intercept/proxy-auth";
 import {
@@ -162,6 +163,60 @@ test("remote tunnels get a separate exact-target proxy while local Claude keeps 
   }
   expect(getClaudeRemoteProxyPort()).toBeNull();
   expect(closed).toEqual([41001, 41000]);
+});
+
+/** First response line of one CONNECT exchange; the socket is closed as soon as it answers. */
+function connectStatus(port: number, payload: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host: "127.0.0.1", port }, () => socket.write(payload));
+    let out = "";
+    socket.on("data", chunk => {
+      out += chunk.toString("latin1");
+      if (out.includes("\r\n")) {
+        resolve(out.slice(0, out.indexOf("\r\n")));
+        socket.destroy();
+      }
+    });
+    socket.on("close", () => resolve(out));
+    socket.on("error", reject);
+  });
+}
+
+test("the restricted remote listener refuses loopback, link-local, metadata, private and off-target CONNECTs", async () => {
+  let blindDials = 0;
+  const handle = await startClaudeIntercept({
+    config: loadConfig(),
+    configDir: root,
+    publicPort: 10100,
+    pickerPlatform: "linux",
+    dispatch: async () => new Response("ok"),
+    // The ordinary proxy is stubbed; the remote listener is the real primitive with the
+    // exact options the runtime builds, plus a dial counter that must never fire.
+    startProxy: async (port, options) => options.allowedTargets
+      ? startConnectProxy(port, { ...options, dialUpstream: (host, targetPort) => { blindDials++; return connect({ host, port: targetPort }); } })
+      : { port: 1, close: async () => {} },
+  });
+  expect(handle).not.toBeNull();
+  try {
+    const port = await ensureClaudeRemoteProxy();
+    expect(port).not.toBeNull();
+    const auth = `Proxy-Authorization: Basic ${Buffer.from(`opencodex:${ensureClaudeInterceptProxyToken(root)}`).toString("base64")}\r\n`;
+    for (const authority of [
+      "127.0.0.1:443", "localhost:443", "[::1]:443", "0.0.0.0:443", "127.1:443",
+      "169.254.169.254:80", "169.254.169.254:443", "[fd00:ec2::254]:80", "metadata.google.internal:80",
+      "[fe80::1]:443", "10.0.0.1:443", "172.16.0.1:443", "192.168.1.1:443", "[fc00::1]:443",
+      "api.anthropic.com:80", "api.anthropic.com:8443", "console.anthropic.com:443",
+      "api.anthropic.com.evil.example:443", "example.com:443",
+    ]) {
+      expect(await connectStatus(port!, `CONNECT ${authority} HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 403 Forbidden");
+    }
+    expect(await connectStatus(port!, "CONNECT api.anthropic.com:443 HTTP/1.1\r\n\r\n")).toBe("HTTP/1.1 407 Proxy Authentication Required");
+    // The one admitted authority is spliced onto the local TLS intercept, never dialed upstream.
+    expect(await connectStatus(port!, `CONNECT API.Anthropic.com.:443 HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 200 Connection Established");
+    expect(blindDials).toBe(0);
+  } finally {
+    await handle?.stop();
+  }
 });
 
 test("a failed restricted remote bind degrades to unavailable instead of throwing", async () => {
