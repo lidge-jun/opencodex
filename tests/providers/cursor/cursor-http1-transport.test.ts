@@ -184,6 +184,80 @@ async function runHttp1Turn(
 }
 
 describe("Cursor HTTP/1.1 compatibility transport", () => {
+  for (const outcome of ["resume", "abort"] as const) test(`heartbeats coalesce while a decoder owns the remaining budget: ${outcome}`, async () => {
+    const initial = Promise.withResolvers<void>();
+    const decoding = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const heartbeatSent = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const codec = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      decoding.resolve(); await resume.promise;
+      return original(...args);
+    });
+    let tick!: () => void;
+    const originalInterval = globalThis.setInterval.bind(globalThis);
+    const interval = spyOn(globalThis, "setInterval").mockImplementation((callback, delay, ...args) => {
+      if (delay === 5_000) tick = () => callback(...args);
+      return originalInterval(callback, delay, ...args);
+    });
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let heartbeats = 0;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }), {
+          headers: { "connect-content-encoding": "gzip" },
+        });
+      }
+      const message = fromBinary(AgentClientMessageSchema, hexBytes(decodeAppend(bodyBytes(init?.body)).data)).message;
+      if (message.case === "clientHeartbeat") { heartbeats++; heartbeatSent.resolve(); }
+      else initial.resolve();
+      return new Response(new Uint8Array());
+    }) as typeof fetch;
+    const budget = createTestTranslatorBudget({ maxTurnBytes: 4096 });
+    const controller = new AbortController();
+    const transport = createLiveCursorTransport({ provider: cursorProvider(fetchImpl), translatorBudget: budget });
+    const events: CursorServerMessage[] = [];
+    const run = (async () => {
+      for await (const event of transport.run({ modelId: "claude-opus-5", conversationId: "heartbeat-headroom",
+        system: [], messages: [{ role: "user", content: "hi" }] }, controller.signal)) events.push(event);
+    })().then(() => undefined, error => error as Error);
+    try {
+      await Promise.race([initial.promise, run.then(error => { throw error ?? new Error("missing request"); })]);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const text = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: {
+        case: "interactionUpdate", value: create(InteractionUpdateSchema, { message: {
+          case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "decoded" }),
+        } }),
+      } }));
+      body.enqueue(encodeConnectFrame(gzipSync(text), { compressed: true }));
+      await Promise.race([decoding.promise, run.then(error => { throw error ?? new Error("missing decode"); })]);
+      expect(budget.availableTurnBytes()).toBe(0);
+      tick(); tick(); tick();
+      expect(budget.snapshot().overflows).toBe(0);
+      expect(heartbeats).toBe(0);
+      if (outcome === "abort") {
+        controller.abort();
+        expect(String(await run)).toMatch(/abort/i);
+        resume.resolve();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(heartbeats).toBe(0);
+      } else {
+        resume.resolve();
+        await Promise.race([heartbeatSent.promise, run.then(error => { throw error ?? new Error("missing heartbeat"); })]);
+        expect(heartbeats).toBe(1);
+        body.enqueue(connectEndFrame()); body.close();
+        expect(await run).toBeUndefined();
+        expect(events).toContainEqual({ type: "text", text: "decoded" });
+      }
+    } finally {
+      resume.resolve(); controller.abort();
+      await transport.close?.(); await run;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      interval.mockRestore(); codec.mockRestore();
+    }
+    expect(budget.snapshot().currentBytes).toBe(0);
+  });
+
   for (const outcome of ["deliver", "abort", "timeout", "capacity", "impossible", "codec-error"] as const) {
     test(`queued native BidiAppend during a compressed frame: ${outcome}`, async () => {
       const budget = createTestTranslatorBudget({ maxTurnBytes: 4096 });

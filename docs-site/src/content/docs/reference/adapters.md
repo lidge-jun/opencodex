@@ -918,7 +918,7 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
   `cursor/gen/agent_pb.ts` and framed as Connect messages.
 - Decodes compressed replies asynchronously with a 16 MiB per-frame ceiling, a 200× expansion
   limit with an 8 MiB floor, and a 32 MiB total decoded allowance per turn. Exceeding a compression
-  limit ends the turn with `payload_too_large`. Releasing earlier frames does not replenish the total allowance.
+  limit fails the turn. Releasing earlier frames does not replenish the total allowance.
 - Replays conversation state through content-addressed blobs, maps server tool calls back to Codex,
   discovers live Cursor models through the protobuf `GetUsableModels` RPC, and retries only before a
   run request is committed to the wire.
