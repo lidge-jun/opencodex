@@ -75,7 +75,7 @@ describe("macOS bundle install", () => {
     expect(h.world.bundles.get(APP)?.version).toBe("2.100.18");
     expect(h.world.bundles.get(STAGED)?.version).toBe("2.100.17");
     const order = h.world.events.map(event => event.split(" ")[0]);
-    expect(order).toEqual(["mkdir", "journal", "mkdir", "extract", "codesign", "codesign", "codesign", "xattr", "journal", "swap", "journal", "journal"]);
+    expect(order).toEqual(["codesign", "mkdir", "journal", "mkdir", "extract", "codesign", "codesign", "codesign", "xattr", "journal", "swap", "journal", "journal"]);
     expect(h.world.journals.get(STAGE)?.state).toBe("committed");
     if (result.kind === "installed") result.finalize(false);
     expect(h.world.dirs.has(STAGE)).toBe(false);
@@ -163,6 +163,20 @@ describe("macOS interrupted-update recovery", () => {
     const undo = harness({ codesignOk: false, installed: "2.100.18", leftovers: [[STAGE, journal("swapped"), bundle("2.100.17")]] });
     expect((await undo.applier.recover(() => {})).unresolved).toHaveLength(1);
     expect(undo.world.events).not.toContain("swap");
+  });
+
+  test("an unlistable folder is never read as nothing to recover", async () => {
+    const h = harness();
+    h.deps.list = () => { throw new Error("EACCES: permission denied"); };
+    const applier = macApplier(INSTALL, h.deps);
+    expect(applier.pendingRecovery()).toMatchObject([{ stage: "/Applications", state: "uninspectable" }]);
+    expect((await applier.recover(() => {})).unresolved).toMatchObject([{ state: "uninspectable" }]);
+  });
+
+  test("an installation that was unsigned before the update is cleaned up without a signature", async () => {
+    const h = harness({ codesignOk: false, leftovers: [[STAGE, { ...journal("staging"), previousVerified: false }, bundle("2.100.18")]] });
+    expect(await h.applier.recover(() => {})).toEqual({ unresolved: [], restored: [] });
+    expect(h.world.dirs.has(STAGE)).toBe(false);
   });
 
   test("anything unproven is kept and reported; unjournaled or foreign directories are never touched", async () => {

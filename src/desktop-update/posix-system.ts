@@ -64,7 +64,8 @@ function fsyncDirectory(path: string): void {
 function validJournal(value: unknown): value is Journal {
   const j = value as Record<string, unknown> | null;
   return !!j && j.schema === JOURNAL_SCHEMA && ["staging", "swapping", "swapped", "committed"].includes(String(j.state))
-    && typeof j.appPath === "string" && typeof j.target === "string" && typeof j.previousVersion === "string";
+    && typeof j.appPath === "string" && typeof j.target === "string" && typeof j.previousVersion === "string"
+    && (j.previousVerified === undefined || typeof j.previousVerified === "boolean");
 }
 
 const RENAME_SWAP = 0x2;

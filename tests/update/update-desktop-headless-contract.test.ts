@@ -149,6 +149,9 @@ describe("headless result contract", () => {
     expect(await runHeadlessDesktopUpdate({ check: false }, stuck.deps)).toMatchObject({ outcome: "recovery-required", exitCode: 3 });
     expect(stuck.events.filter(event => event.startsWith("fetch"))).toHaveLength(0);
     expect(stuck.events.at(-1)).toBe("release");
+    const blind = harness({ recovered: [{ stage: "/Applications", state: "uninspectable", detail: "EACCES" }] });
+    expect(await runHeadlessDesktopUpdate({ check: false }, blind.deps)).toMatchObject({ outcome: "recovery-required", exitCode: 3 });
+    expect(blind.events.some(event => event.startsWith("fetch"))).toBe(false);
     const unknown = harness({ recovered: [{ stage: "/Applications/.ocx-desktop-update-z", state: "unrecognized", detail: "left untouched" }] });
     expect(await runHeadlessDesktopUpdate({ check: false }, unknown.deps)).toMatchObject({ outcome: "updated" });
   });

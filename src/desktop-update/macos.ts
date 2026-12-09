@@ -94,6 +94,8 @@ export interface Journal {
   appPath: string;
   target: string;
   previousVersion: string;
+  /** Whether `codesign --verify` accepted the installed bundle before the update (absent: assume it did). */
+  previousVerified?: boolean;
 }
 
 const CODESIGN = "/usr/bin/codesign";
@@ -120,9 +122,9 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
   const parent = dirname(install.appPath);
   const lockPath = join(parent, ".ocx-desktop-update.lock");
 
+  /** Leftover stages; throws when the folder cannot be listed (never read as "none"). */
   function stages(): string[] {
-    let names: string[] = [];
-    try { names = deps.list(parent); } catch { return []; }
+    const names = deps.list(parent);
     return names.filter(name => name.startsWith(STAGE_PREFIX) && name !== ".ocx-desktop-update.lock").map(name => join(parent, name));
   }
 
@@ -137,6 +139,10 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
     return { journal, state: journal.state, detail: `update to ${journal.target} from ${journal.previousVersion}` };
   }
 
+  function uninspectable(error: unknown): PendingRecovery {
+    return { stage: parent, state: "uninspectable", detail: `interrupted updates beside ${install.appPath} could not be checked (${error instanceof Error ? error.message : String(error)})` };
+  }
+
   return {
     target: macosTarget(deps.arch),
     runtimeHandoff: "restart",
@@ -149,14 +155,18 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
     },
 
     pendingRecovery(): PendingRecovery[] {
-      return stages().map(stage => { const c = classify(stage); return { stage, state: c.state, detail: c.detail }; });
+      let found: string[];
+      try { found = stages(); } catch (error) { return [uninspectable(error)]; }
+      return found.map(stage => { const c = classify(stage); return { stage, state: c.state, detail: c.detail }; });
     },
 
     async recover(log): Promise<RecoveryResult> {
       const unresolved: PendingRecovery[] = [];
       const restored: string[] = [];
       const signatureHolds = async (app: string) => (await deps.run(CODESIGN, ["--verify", "--deep", "--strict", app], TOOL_TIMEOUT_MS)).code === 0;
-      for (const stage of stages()) {
+      let found: string[];
+      try { found = stages(); } catch (error) { return { unresolved: [uninspectable(error)], restored }; }
+      for (const stage of found) {
         const c = classify(stage);
         const journal = c.journal;
         if (!journal) { unresolved.push({ stage, state: c.state, detail: c.detail }); continue; }
@@ -172,7 +182,7 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
         try {
           if (installedPrevious && !stagedPrevious) {
             // Never replaced, or already put back: the stage holds only the new bundle.
-            if (!(await signatureHolds(install.appPath))) { keep("the installed bundle's signature does not hold"); continue; }
+            if (journal.previousVerified !== false && !(await signatureHolds(install.appPath))) { keep("the installed bundle's signature does not hold"); continue; }
             deps.remove(stage);
             log(`Removed an unfinished update stage (${stage}); ${install.appPath} is still ${journal.previousVersion}.`);
           } else if (installedTarget && stagedPrevious && journal.state === "committed") {
@@ -181,7 +191,7 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
             log(`Removed the previous bundle kept by a completed update (${stage}).`);
           } else if (installedTarget && stagedPrevious) {
             // Swapped but never confirmed: undo it; the next run installs again from scratch.
-            if (!(await signatureHolds(staged))) { keep("the previous bundle's signature does not hold"); continue; }
+            if (journal.previousVerified !== false && !(await signatureHolds(staged))) { keep("the previous bundle's signature does not hold"); continue; }
             deps.swap(staged, install.appPath);
             deps.writeJournal(stage, { ...journal, state: "staging" });
             deps.remove(stage);
@@ -205,8 +215,9 @@ export function macApplier(install: MacDesktopInstall, deps: MacApplierDeps): Pa
       if (installed?.id !== MAC_BUNDLE_ID || !installed.version) {
         return stopped("failed", 1, "installed_bundle", `${install.appPath} no longer reads as an OpenCodex Desktop bundle. Nothing was changed.`);
       }
+      const previousVerified = (await deps.run(CODESIGN, ["--verify", "--deep", "--strict", install.appPath], TOOL_TIMEOUT_MS)).code === 0;
       const stage = join(parent, `${STAGE_PREFIX}${deps.randomHex()}`);
-      const journal: Journal = { schema: JOURNAL_SCHEMA, state: "staging", appPath: install.appPath, target, previousVersion: installed.version };
+      const journal: Journal = { schema: JOURNAL_SCHEMA, state: "staging", appPath: install.appPath, target, previousVersion: installed.version, previousVerified };
       const discard = () => { try { deps.remove(stage); } catch { /* reported by the next run's recovery */ } };
       try {
         deps.createStage(parent, basename(stage));
