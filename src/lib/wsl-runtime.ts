@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
 
 /** Inputs for WSL detection; every field is a test seam that defaults to this process. */
 export type WslRuntimeDeps = {
@@ -7,6 +8,8 @@ export type WslRuntimeDeps = {
   platform?: NodeJS.Platform | string;
   release?: string;
   procVersion?: string | null;
+  /** Raw /etc/wsl.conf content override (tests); null means "no file". */
+  wslConf?: string | null;
 };
 
 function readProcVersion(): string | null {
@@ -24,6 +27,113 @@ export function isWslRuntime(deps: WslRuntimeDeps = {}): boolean {
   if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
   const version = `${deps.release ?? ""}\n${deps.procVersion ?? readProcVersion() ?? ""}`;
   return /microsoft|wsl/i.test(version);
+}
+
+export const DEFAULT_WSL_AUTOMOUNT_ROOT = "/mnt";
+
+export function normalizeAutomountRoot(value: string): string {
+  const trimmed = value.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
+}
+
+function readWslConf(): string | null {
+  try {
+    return readFileSync("/etc/wsl.conf", "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Windows drive mount root inside WSL: `[automount] root` from /etc/wsl.conf,
+ * default `/mnt` (https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
+ * Returns a path without a trailing slash (or `/` itself).
+ */
+export function wslAutomountRoot(deps: WslRuntimeDeps = {}): string {
+  const content = deps.wslConf !== undefined ? deps.wslConf : readWslConf();
+  if (!content) return DEFAULT_WSL_AUTOMOUNT_ROOT;
+  let section = "";
+  for (const rawLine of content.split("\n")) {
+    const line = rawLine.replace(/[#;].*$/, "").trim();
+    if (!line) continue;
+    const sect = line.match(/^\[(.+)\]$/);
+    if (sect) {
+      section = sect[1]!.trim().toLowerCase();
+      continue;
+    }
+    if (section !== "automount") continue;
+    const kv = line.match(/^root\s*=\s*(.+)$/i);
+    if (kv) {
+      const value = kv[1]!.trim().replace(/^["']|["']$/g, "");
+      if (!value.startsWith("/")) return DEFAULT_WSL_AUTOMOUNT_ROOT;
+      return normalizeAutomountRoot(value);
+    }
+  }
+  return DEFAULT_WSL_AUTOMOUNT_ROOT;
+}
+
+/** "listed": some readable `.wslconfig` lets Linux bind this port beside Windows; "unknown": could not tell. */
+export type WslIgnoredPortsState = "clear" | "listed" | "unknown";
+
+export type WslIgnoredPortsDeps = WslRuntimeDeps & {
+  readdirSync?: (path: string) => string[];
+  readFileSync?: (path: string) => string;
+};
+
+/** Classify one `.wslconfig`: any `ignoredPorts` entry naming the port, or one that does not parse, is not clear. */
+export function wslconfigIgnoredPortsState(content: string, port: number): WslIgnoredPortsState {
+  let state: WslIgnoredPortsState = "clear";
+  for (const rawLine of content.split(/\r?\n/)) {
+    const kv = rawLine.replace(/[#;].*$/, "").trim().match(/^ignoredports\s*=\s*(.*)$/i);
+    if (!kv) continue;
+    for (const token of kv[1]!.trim().replace(/^["']|["']$/g, "").split(",")) {
+      const value = token.trim();
+      if (value === "") continue;
+      if (!/^\d{1,5}$/.test(value)) state = "unknown";
+      else if (Number(value) === port) return "listed";
+    }
+  }
+  return state;
+}
+
+/**
+ * Whether `[experimental] ignoredPorts` in a Windows user's `.wslconfig` can let a Linux bind on this
+ * port succeed while a Windows process holds it (#9416). WSL applies the `.wslconfig` of the Windows
+ * user who started it, and processes inside WSL act as that user, so that file is readable. Every
+ * readable `.wslconfig` under the C: drive's Users folder (and `USERPROFILE` when it maps there) is
+ * checked; a profile this user cannot read is another user's, which WSL does not apply. An unreadable
+ * Users folder or a value that does not parse is "unknown", which callers treat as not clear.
+ */
+export function wslIgnoredPortsState(port: number, deps: WslIgnoredPortsDeps = {}): WslIgnoredPortsState {
+  const readdir = deps.readdirSync ?? ((path: string) => readdirSync(path));
+  const read = deps.readFileSync ?? ((path: string) => readFileSync(path, "utf8"));
+  const root = wslAutomountRoot(deps);
+  const usersRoot = posix.join(root, "c", "Users");
+  let entries: string[];
+  try {
+    entries = readdir(usersRoot);
+  } catch {
+    return "unknown";
+  }
+  const profiles = new Set(entries.map(entry => posix.join(usersRoot, entry)));
+  const profile = (deps.env ?? process.env).USERPROFILE?.replaceAll("\\", "/").match(/^([A-Za-z]):\/Users\/([^/]+)$/);
+  if (profile) profiles.add(posix.join(root, profile[1]!.toLowerCase(), "Users", profile[2]!));
+  let state: WslIgnoredPortsState = "clear";
+  for (const dir of profiles) {
+    let content: string;
+    try {
+      content = read(posix.join(dir, ".wslconfig"));
+    } catch (error) {
+      // Missing, not a profile folder, or another user's profile: WSL does not apply it.
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES" && code !== "EPERM") state = "unknown";
+      continue;
+    }
+    const found = wslconfigIgnoredPortsState(content, port);
+    if (found === "listed") return "listed";
+    if (found === "unknown") state = "unknown";
+  }
+  return state;
 }
 
 /** Runs `wslinfo --networking-mode` and resolves its stdout; rejects with the spawn or exit error. */
@@ -54,8 +164,10 @@ export async function wslNetworkingMode(budgetMs: number, run: WslinfoRunner = r
     const lookup = run(WSLINFO_TIMEOUT_MS).then(
       stdout => {
         const mode = stdout.trim().toLowerCase();
-        conclusive = { mode: /^[a-z0-9-]{1,32}$/.test(mode) ? mode : undefined };
-        return conclusive.mode;
+        // Only a well-formed mode is conclusive; empty or garbled output is asked again next time.
+        if (!/^[a-z0-9-]{1,32}$/.test(mode)) return undefined;
+        conclusive = { mode };
+        return mode;
       },
       (error: unknown) => {
         if ((error as { code?: unknown } | null)?.code === "ENOENT") conclusive = { mode: undefined };

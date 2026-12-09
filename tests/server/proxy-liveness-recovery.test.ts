@@ -3,7 +3,7 @@ import { findLiveProxy, observeProxyLiveness, probeEndpointLiveness, START_OWNER
 import { localConnectTimeoutFetch } from "../helpers/local-connect-timeout";
 import { decideStartWithLiveOwner } from "../../src/cli/dispatch";
 import { createServer, type Server } from "node:net";
-import { resetWslNetworkingModeForTests, wslNetworkingMode } from "../../src/lib/wsl-runtime";
+import { resetWslNetworkingModeForTests, wslconfigIgnoredPortsState, wslIgnoredPortsState, wslNetworkingMode } from "../../src/lib/wsl-runtime";
 
 const refused = () => Object.assign(new Error("connect refused"), { code: "ECONNREFUSED" });
 const timeout = () => Object.assign(new Error("timeout"), { code: "ETIMEDOUT" });
@@ -243,7 +243,8 @@ test("probeEndpointLiveness honors Windows loopback bind proof for connect timeo
 // and Linux shares its port space with Windows, so the Windows bind proof applies (#9416).
 function wslStartup(hostname: string, mode: string | undefined, overrides: LivenessIo = {}): LivenessIo {
   return windowsStartup(hostname, {
-    platform: "linux", wslRuntimeFn: () => true, wslNetworkingModeFn: async () => mode, ...overrides,
+    platform: "linux", wslRuntimeFn: () => true, wslNetworkingModeFn: async () => mode, wslIgnoredPortsFn: () => "clear",
+    ...overrides,
   });
 }
 
@@ -299,6 +300,60 @@ test("plain Linux never asks for a WSL networking mode and never binds (#9416)",
   expect({ binds, lookups }).toEqual({ binds: 0, lookups: 0 });
 });
 
+test.each(["listed", "unknown"] as const)(
+  "mirrored WSL keeps the refusal when .wslconfig ignoredPorts is %s for the port (#9416)",
+  async state => {
+    let binds = 0;
+    const ports: number[] = [];
+    const opts = wslStartup("127.0.0.1", "mirrored", {
+      wslIgnoredPortsFn: port => { ports.push(port); return state; },
+      bindProofFn: async () => { binds++; return true; },
+    });
+    expect(await observeProxyLiveness(opts)).toEqual({ kind: "unknown", live: null });
+    expect(binds).toBe(0);
+    expect(ports).toContain(10100);
+  },
+);
+
+test("a .wslconfig ignoredPorts entry is matched by port, and an unparsable one is not clear (#9416)", () => {
+  expect(wslconfigIgnoredPortsState("[wsl2]\nnetworkingMode=mirrored\n[experimental]\nignoredPorts=3000, 10100\n", 10100)).toBe("listed");
+  expect(wslconfigIgnoredPortsState("[experimental]\r\nIgnoredPorts = \"8080,9000\"\r\n", 10100)).toBe("clear");
+  expect(wslconfigIgnoredPortsState("[experimental]\n# ignoredPorts=10100\nhostAddressLoopback=true\n", 10100)).toBe("clear");
+  expect(wslconfigIgnoredPortsState("[experimental]\nignoredPorts=10000-10200\n", 10100)).toBe("unknown");
+  expect(wslconfigIgnoredPortsState("", 10100)).toBe("clear");
+});
+
+test("ignoredPorts is read from every readable Windows profile under the drive mount root (#9416)", () => {
+  const files: Record<string, string> = {
+    "/win/c/Users/example/.wslconfig": "[experimental]\nignoredPorts=8080\n",
+    "/win/c/Users/test/.wslconfig": "[experimental]\nignoredPorts=10100\n",
+  };
+  const denied = new Set(["/win/c/Users/x/.wslconfig"]);
+  const deps = (users: string[] | null, broken = new Set<string>()) => ({
+    wslConf: "[automount]\nroot = /win/\n",
+    env: {},
+    readdirSync: (path: string) => {
+      expect(path).toBe("/win/c/Users");
+      if (!users) throw Object.assign(new Error("not mounted"), { code: "ENOENT" });
+      return users;
+    },
+    readFileSync: (path: string) => {
+      if (denied.has(path)) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      if (broken.has(path)) throw Object.assign(new Error("io"), { code: "EIO" });
+      const content = files[path];
+      if (content === undefined) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      return content;
+    },
+  });
+  expect(wslIgnoredPortsState(10100, deps(["example", "Public", "x"]))).toBe("clear");
+  expect(wslIgnoredPortsState(10100, deps(["example", "test"]))).toBe("listed");
+  expect(wslIgnoredPortsState(10100, deps(null))).toBe("unknown");
+  expect(wslIgnoredPortsState(10100, deps(["example"], new Set(["/win/c/Users/example/.wslconfig"])))).toBe("unknown");
+  // USERPROFILE adds a profile the folder listing did not show.
+  const withProfile = { ...deps(["example"]), env: { USERPROFILE: "C:\\Users\\test" } };
+  expect(wslIgnoredPortsState(10100, withProfile)).toBe("listed");
+});
+
 test.each(["127.0.0.1", "0.0.0.0", "error"])("mirrored WSL startup refuses when the bind at %s is unprovable (#9416)", async blocked => {
   const binds: string[] = [];
   const opts = wslStartup("127.0.0.1", "mirrored", { bindProofFn: async address => {
@@ -337,6 +392,7 @@ test("probeEndpointLiveness applies the loopback bind proof only under mirrored 
     platform: "linux" as NodeJS.Platform,
     wslRuntimeFn: () => true,
     wslNetworkingModeFn: async () => "mirrored",
+    wslIgnoredPortsFn: () => "clear" as const,
     fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused"),
     bindProofFn: async (address: string) => { binds.push(address); return true; },
   };
@@ -376,6 +432,12 @@ test("the WSL networking mode lookup is shared, budgeted, and caches only conclu
     expect(await wslNetworkingMode(1_000, async () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); })).toBeUndefined();
     expect(await wslNetworkingMode(1_000, async () => "mirrored")).toBeUndefined();
     expect(await wslNetworkingMode(0, async () => "mirrored")).toBeUndefined();
+
+    // Empty or garbled output is not conclusive and is asked again.
+    resetWslNetworkingModeForTests();
+    expect(await wslNetworkingMode(1_000, async () => "")).toBeUndefined();
+    expect(await wslNetworkingMode(1_000, async () => "mir\u0000rored")).toBeUndefined();
+    expect(await wslNetworkingMode(1_000, async () => "mirrored\n")).toBe("mirrored");
   } finally {
     resetWslNetworkingModeForTests();
   }

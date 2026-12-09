@@ -19,7 +19,7 @@ import {
 import { createServer, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { loopbackFamilyAvailability } from "../lib/loopback-family";
-import { isWslRuntime, wslNetworkingMode } from "../lib/wsl-runtime";
+import { isWslRuntime, wslIgnoredPortsState, wslNetworkingMode, type WslIgnoredPortsState } from "../lib/wsl-runtime";
 import {
   LOCAL_ATTESTATION_CHALLENGE_HEADER,
   LOCAL_ATTESTATION_PROOF_HEADER,
@@ -139,6 +139,8 @@ export interface LivenessIo {
   wslRuntimeFn?: () => boolean;
   /** Test seam for the WSL networking mode lookup, bounded by the remaining budget. */
   wslNetworkingModeFn?: (budgetMs: number) => Promise<string | undefined>;
+  /** Test seam for the `.wslconfig` `ignoredPorts` check (see `wslIgnoredPortsState`). */
+  wslIgnoredPortsFn?: (port: number) => WslIgnoredPortsState;
   /**
    * Also accept a proxy whose `/healthz` is fenced by the package-tree guard (#5496).
    *
@@ -483,7 +485,7 @@ export function isLocalInterfaceAddress(address: string): boolean {
 export async function probeEndpointLiveness(
   endpoint: { port: number; hostname?: string },
   io: Pick<LivenessIo, "fetchFn" | "timeoutMs" | "bindProofFn" | "windowsLoopbackBindProof" | "platform" | "wslRuntimeFn"
-    | "wslNetworkingModeFn" | "signal" | "nowFn" | "deadlineAt"> & {
+    | "wslNetworkingModeFn" | "wslIgnoredPortsFn" | "signal" | "nowFn" | "deadlineAt"> & {
     /** Test seam for {@link isLocalInterfaceAddress}. */
     localAddressFn?: (address: string) => boolean;
   } = {},
@@ -632,19 +634,25 @@ export async function observeStartupEndpoint(port: number, opts: { hostname: str
 /**
  * Where a bind can prove a loopback port vacant: Windows, and WSL with mirrored networking (#9416).
  * Mirrored WSL shares one port space with Windows, so a Windows listener also fails the Linux bind;
- * the only documented exception is a port the user listed in `[experimental] ignoredPorts`. NAT WSL
- * has a separate port space a Windows proxy can hide behind, so it stays refusal-only, as do other
- * Linux hosts, macOS, and a WSL whose mode cannot be read within the budget.
+ * the only documented exception is a port listed in `[experimental] ignoredPorts`, so the proof
+ * also needs `.wslconfig` to be readable and clear of this port. NAT WSL has a separate port space a
+ * Windows proxy can hide behind, so it stays refusal-only, as do other Linux hosts, macOS, and a WSL
+ * whose mode or `ignoredPorts` cannot be read.
  */
 async function loopbackBindProofApplies(
-  io: Pick<LivenessIo, "platform" | "wslRuntimeFn" | "wslNetworkingModeFn">,
+  io: Pick<LivenessIo, "platform" | "wslRuntimeFn" | "wslNetworkingModeFn" | "wslIgnoredPortsFn">,
+  port: number,
   budgetMs: number,
 ): Promise<boolean> {
   const platform = io.platform ?? process.platform;
   if (platform === "win32") return true;
   if (platform !== "linux" || !(io.wslRuntimeFn ?? (() => isWslRuntime({ platform })))()) return false;
-  try { return await (io.wslNetworkingModeFn ?? wslNetworkingMode)(budgetMs) === "mirrored"; }
-  catch { return false; }
+  try {
+    if (await (io.wslNetworkingModeFn ?? wslNetworkingMode)(budgetMs) !== "mirrored") return false;
+    return (io.wslIgnoredPortsFn ?? wslIgnoredPortsState)(port) === "clear";
+  } catch {
+    return false;
+  }
 }
 
 /** Undefined means the endpoint is outside the loopback proof policy ({@link loopbackBindProofApplies}). */
@@ -655,7 +663,7 @@ async function proveWindowsLoopbackVacant(hostname: string, port: number, io: Li
   if (!family || recoveryLoopbackFamily(address) !== family) return undefined;
   const now = io.nowFn ?? Date.now;
   const deadline = Math.min(io.deadlineAt ?? Infinity, now() + BIND_PROOF_TIMEOUT_MS);
-  if (!await loopbackBindProofApplies(io, deadline - now())) return undefined;
+  if (!await loopbackBindProofApplies(io, port, deadline - now())) return undefined;
   const bind = io.bindProofFn ?? canBindAddress;
   // Winsock can allow a specific exclusive bind beside an earlier nonexclusive wildcard listener
   // under the same user, and a BSD-style stack can too. Require the exact bind and rule out that wildcard.

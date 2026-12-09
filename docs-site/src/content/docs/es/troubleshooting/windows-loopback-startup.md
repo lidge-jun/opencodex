@@ -34,7 +34,9 @@ comprobación de socket dentro de WSL. Lee el modo con
 tienen puertos separados y desde WSL no se puede descartar un proxy de Windows,
 así que un tiempo de espera agotado sigue impidiendo el inicio. Un puerto
 incluido en `[experimental] ignoredPorts` de `.wslconfig` se puede abrir en WSL
-aunque Windows lo use; no incluya ahí el puerto de OpenCodex.
+aunque Windows lo use, así que la comprobación se omite y el inicio se sigue
+rechazando si el puerto de OpenCodex aparece ahí o si `.wslconfig` no se puede
+leer desde WSL.
 
 Un cliente conectado puede iniciarse con otro `--port` explícito si su propio
 `OPENCODEX_HOME` no tiene registros de PID ni de ejecución y OpenCodex verifica
