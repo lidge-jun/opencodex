@@ -1,3 +1,5 @@
+import { createTurnReplayState, runInTurnReplayScope } from '../../src/lib/turn-replay-gate';
+import { TurnReplaySealedError } from '../../src/server/responses/send-admission';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from '../../src/lib/upstream-retry';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
@@ -252,3 +254,20 @@ test.each([{ error: { ...missing.error, cause: { code: 'upstream_response_refuse
     expect(body).not.toContain('expired');
   },
 );
+
+test('an in-frame veto seals the turn, and a later send of that turn never leaves', async () => {
+  await seed();
+  respond = (socket, frame) => frame.previous_response_id
+    ? socket.emit({ ...missing, status: 400, incomplete_details: { retryable: false } }) : socket.complete();
+  const state = createTurnReplayState();
+  await runInTurnReplayScope(state, async () => {
+    let sends = 0;
+    await (await run(follow, 'principal:alice', {}, () => sends++)).text();
+    expect(state.seal).toBe('body-veto');
+    const frames = () => Socket.all.reduce((count, socket) => count + socket.frames.length, 0);
+    const before = frames();
+    await expect(run(follow, 'principal:alice', {}, () => sends++)).rejects.toBeInstanceOf(TurnReplaySealedError);
+    expect({ sends, frames: frames() }).toEqual({ sends: 1, frames: before });
+  });
+});
+

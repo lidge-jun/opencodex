@@ -1,5 +1,30 @@
 # Replay Refusals
 
+## Turn replay gate
+
+`src/lib/turn-replay-gate.ts` holds one replay seal per logical request, on the send ledger that
+every Combo child and derived budget shares. Once the seal is set, this process sends none of the
+turn's content again: no Combo hop, key or account rotation, transient or reset retry, operator
+replacement, prepaid hop permit, WebSocket successor or cache-miss frame, or later web-search or
+image-loop iteration. The seal records facts when they are observed, never from the error a later
+step builds:
+
+- an upstream answer with `x-should-retry: false`, read when the answer arrives in `providerFetch`;
+- an upstream body record that the envelope walker reads as an explicit veto or a refusal code,
+  read by a pass-through tap on the same Response before any parser or guard sees the bytes
+  (`src/lib/turn-replay-receipt.ts`), or by the WebSocket exchange on each frame;
+- any response that code in the turn settles as non-replayable after a dispatch.
+
+Every replay site asks `turnReplayRefusal`: `isAutomaticReplayBlocked`, `reserveDispatch` (every
+class but auxiliary and prewarm), the ambiguous-resend grant, key rotation, the required-tool
+rewrite and both loops. The physical send boundary (`sendWithConnectionPolicy`, the WebSocket
+send and captured WebSocket admission) asks again and refuses with the fixed no-retry refusal.
+Local refusals answered before any dispatch, and helper requests that are not the turn (search,
+image and vision sidecars, the advisor, JEV decision calls), never seal it. The managed native
+Messages relay keeps its exact upstream read pacing and records only the header verdict at receipt.
+`tests/routing/combo-turn-replay-gate.test.ts` drives vetoed and allowed failovers through
+`handleResponses`; `tests/lib/turn-replay-gate.test.ts` covers the state, tap and send boundary.
+
 ## Client projection
 
 `src/lib/upstream-retry.ts` defines two codes that stop automatic resends by the proxy. The historical

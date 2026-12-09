@@ -154,6 +154,7 @@ import { sseFieldValue } from "../lib/sse-decoder";
 import { admissionModelDeniedResponse, projectAdmissionModelDeniedLog, type AdmissionModelScope } from "./admission-model-scope";
 import { nativeMessagesToolScopeDenial } from "./messages-native-scope";
 import { retainUpstreamMessagesRequestId } from "./messages-response-headers";
+import { runInTurnReplayIngress } from "../lib/turn-replay-gate";
 
 export {
   isNativeMessagesRouteEligible,
@@ -480,6 +481,12 @@ async function prepareNativeBody(body: Rec, signal: AbortSignal): Promise<void> 
  * Deliberately not `async`: an extra await turn changes when the relayed stream is first pulled.
  */
 export function handleNativeMessages(options: HandleNativeMessagesOptions): Promise<Response> {
+  // One replay seal for every send of this logical request (src/lib/turn-replay-gate.ts).
+  // run() is synchronous, so the first pull of the relayed stream is unchanged.
+  return runInTurnReplayIngress(() => handleNativeMessagesInTurn(options));
+}
+
+function handleNativeMessagesInTurn(options: HandleNativeMessagesOptions): Promise<Response> {
   const { logCtx, logIds, route } = options;
   const attemptHandle = beginInferenceAttempt(logCtx, { provider: route.providerName, model: route.modelId, adapter: "anthropic" });
   const finalLog = createFinalRequestLog(logIds, logCtx);
@@ -792,6 +799,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
         providerFetch(activeProvider, undefined, {
           providerName: route.providerName,
           modelId: route.modelId,
+          turnReplayBodyTap: false,
           onPhysicalDispatch: options.sendBudget && options.comboDispatchPermit ? () => {
             if (!physicalBudget.spendEnforced) {
               // As native Chat: an observe-only start was already claimed before the send.

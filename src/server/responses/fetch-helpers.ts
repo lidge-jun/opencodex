@@ -43,7 +43,9 @@ import { replayRefusalResponse } from "../../lib/upstream-retry";
 import { compressUpstreamRequestBody, isCanonicalCodexResponsesUrl } from "./request-compression";
 import { redeemOutboundTurnState, TURN_STATE_BINDING_INIT, turnStateBinding } from "../turn-state-handles";
 import { EXECUTOR_PHYSICAL_SEND_RECEIPT, inheritAdapterSupportExecutor, markPhysicalSendReceiptExecutor, registerAdapterSupportExecutor } from "../../lib/executor-physical-send-receipt";
-import { assertSendAdmission } from "./send-admission";
+import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
+import { currentTurnReplayState } from "../../lib/turn-replay-gate";
+import { observeTurnReplayReceipt } from "../../lib/turn-replay-receipt";
 
 export { withUpstreamHttpVersion };
 
@@ -281,6 +283,8 @@ export function sendWithConnectionPolicy(
     ...{ [UPSTREAM_REWRITTEN]: true },
   };
   assertSendAdmission();
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  if (method !== "GET" && method !== "HEAD") assertTurnReplayAdmission();
   (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_GUARD]?.(target, headers);
   // Final headers, after plugin rewrites: an upstream can only echo what it received here, so the
   // request log refuses any diagnostic that repeats one of these values (see request-log-terminal-status).
@@ -320,6 +324,12 @@ export function codexWsAdmittedCaller(
 }
 
 export interface ProviderFetchOptions {
+  /**
+   * False keeps the turn-replay receipt to its header verdict. The managed native Messages relay
+   * paces upstream reads exactly (its SSE parity goldens count them) and records body vetoes
+   * where it parses them, so it opts out of the pass-through body tap.
+   */
+  turnReplayBodyTap?: boolean;
   /** Shared request-owner admission for another physical send after a proxy delta refusal. */
   captureCodexWsRecovery?: () => PhysicalSendRecovery | undefined;
   /**
@@ -546,12 +556,15 @@ export function providerFetch(
   };
   const unpaced = async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit,
     reacquirePacing?: (provider: OcxProviderConfig, modelId?: string) => Promise<void>) => {
+    // Captured before the send: the receipt records its veto on the turn that dispatched it.
+    const turnReplay = currentTurnReplayState();
     const observe = options.accountAutoPause?.(providerName, provider,
       new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)));
     const observedInit = observe?.physical
       ? { ...init, ...physicalSendObserverInit(observe, input instanceof Request ? input.url : String(input)) } : init;
     const response = await unobserved(input, observedInit, reacquirePacing);
-    return observe ? observe(response) : response;
+    // The tap goes on the Response the caller receives, after the auto-pause observer.
+    return observeTurnReplayReceipt(observe ? await observe(response) : response, turnReplay, options.turnReplayBodyTap !== false);
   };
   let pacingSlotAcquired = options.pacingSlotAcquired === true;
   const waitForPacing = async (signal?: AbortSignal): Promise<ProviderRequestSlot | undefined> => {

@@ -252,6 +252,7 @@ import { recallComboForLane } from "./combo-session-recall";
 import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffRoute } from "./compact-handoff-route";
+import { runInTurnReplayIngress } from "../../lib/turn-replay-gate";
 
 export { bufferCompactResponse, COMPACT_RESPONSE_MAX_BYTES, compactResponseTooLargeError } from "./compact-response-body";
 export {
@@ -524,7 +525,19 @@ async function resolveAlternateCompactContext(args: {
  * proxy-owned retained envelopes before routing or credential resolution), select the
  * compact target, and dispatch through the adapter pipeline.
  */
-export async function handleResponsesCompact(
+export function handleResponsesCompact(
+  req: Request,
+  config: OcxConfig,
+  logCtx: RequestLogContext,
+  turnAdmissionLease?: AdmissionLease,
+  admission?: DataPlaneAdmission,
+  options: HandleResponsesCompactOptions = {},
+): Promise<Response> {
+  // One replay seal for every send of this logical compact (src/lib/turn-replay-gate.ts).
+  return runInTurnReplayIngress(() => handleResponsesCompactInTurn(req, config, logCtx, turnAdmissionLease, admission, options));
+}
+
+async function handleResponsesCompactInTurn(
   req: Request,
   config: OcxConfig,
   logCtx: RequestLogContext,

@@ -1,3 +1,4 @@
+import { currentTurnReplayState, turnReplayRefusal } from "../lib/turn-replay-gate";
 import type { AnthropicImageRecovery } from "../server/responses/image-context-recovery";
 import { messagesCarryThinkingReplay } from "../responses/reasoning-envelope";
 import { bindAnthropicRejectionResponse } from "../adapters/anthropic-rejection-memo";
@@ -30,7 +31,7 @@ import { pacingHeaderDeadline } from "./header-deadline";
 import { redactSecretString } from "../lib/redact";
 import { recordLocalFailureDetail, type FailureDetail } from "../server/request-log-failure-detail";
 import { readBoundedResponseBody } from "../lib/bounded-body";
-import { applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
+import { REPLAY_REFUSAL_MESSAGE, UPSTREAM_RESET_REPLAY_REFUSED_CODE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
 import { rateLimitRetryDelayMs } from "../providers/key-failover";
@@ -508,6 +509,8 @@ export interface WebSearchLoopDeps {
  * inject the answer as a tool_result, and loop (bounded by `maxSearches`).
  */
 export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Response> {
+  // Captured here: the live iterations run in stream callbacks after this returns.
+  const turnReplay = currentTurnReplayState();
   const translatorBudget = deps.incomingMeta.translatorBudget;
   const routedProviderFetch = deps.incomingMeta.providerFetch ?? globalThis.fetch;
   const { parsed, selectedForwardHeaders, forwardProvider, hostedTool, settings, maxSearches, abortSignal, recordSidecarOutcome } = deps;
@@ -1334,6 +1337,11 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
         try {
           // First loop turn reuses the eager HEADERS. Subsequent header acquisitions run here.
           if (i > 0) {
+            // A sealed turn sends no further iteration, continuation or retry (#7148).
+            if (turnReplayRefusal(turnReplay) !== undefined) {
+              throw new LoopError(429, REPLAY_REFUSAL_MESSAGE, replayRefusalEvent(UPSTREAM_RESET_REPLAY_REFUSED_CODE, true),
+                { upstreamCode: UPSTREAM_RESET_REPLAY_REFUSED_CODE, nonReplayable: true });
+            }
             yield { type: "heartbeat" };
             prepared = yield* prepareIterationEvents(forceAnswer);
           }

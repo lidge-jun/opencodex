@@ -23,6 +23,7 @@ import { recognizedUpstreamError } from "./recognized-upstream-error";
 export { errorDestinationLabel, providerErrorDestinationLabel, errorDestinationText } from "./error-destination";
 import { redactSecretString } from "./redact";
 import { sseFieldValue } from "./sse-fields";
+import { sealTurnReplay, turnReplayRefusal } from "./turn-replay-gate";
 
 /**
  * Responses the origin may already be executing. RFC 9110 §9.2.2 forbids an intermediary
@@ -36,7 +37,18 @@ import { sseFieldValue } from "./sse-fields";
  */
 const nonReplayableResponses = new WeakSet<Response>();
 
+/** Settling one response as non-replayable also seals its turn (src/lib/turn-replay-gate.ts). */
 export function markResponseNonReplayable(response: Response): void {
+  nonReplayableResponses.add(response);
+  sealTurnReplay("non-replayable");
+}
+
+/**
+ * A local refusal answered before any upstream dispatch: the response must not be resent, but
+ * nothing reached an upstream, so the turn itself is not sealed (a helper request refused here,
+ * such as a JEV decision call outside the caller's scope, leaves the turn free to dispatch).
+ */
+export function markLocalRefusalNonReplayable(response: Response): void {
   nonReplayableResponses.add(response);
 }
 
@@ -93,9 +105,19 @@ export function isTerminalResetReplacement(response: Response): boolean {
 /** A bounded body read can establish the wire verdict without marking the response synthetic. */
 const wireReplayRefusals = new WeakMap<Response, NonNullable<ReturnType<typeof replayRefusalBodyCode>>>();
 
-/** Send decisions honor either wire verdict; quota ownership still uses the narrower markers. */
+function recordWireReplayRefusal(response: Response, code: NonNullable<ReturnType<typeof replayRefusalBodyCode>>): void {
+  wireReplayRefusals.set(response, code);
+  sealTurnReplay("body-veto");
+}
+
+/**
+ * Send decisions honor either wire verdict and the turn's own replay seal, so a response that a
+ * later step rebuilt without its markers still cannot be sent again. Quota ownership still uses
+ * the narrower markers.
+ */
 export function isAutomaticReplayBlocked(response: Response): boolean {
-  return isNonReplayableResponse(response) || hasNoRetryDirective(response) || wireReplayRefusals.has(response);
+  return isNonReplayableResponse(response) || hasNoRetryDirective(response) || wireReplayRefusals.has(response)
+    || turnReplayRefusal() !== undefined;
 }
 
 /**
@@ -334,7 +356,7 @@ export function retainReplayRefusal<T extends Response>(response: T): T {
 /** Keep the bounded wire observation across wrappers that still need the raw upstream headers. */
 export function carryObservedReplayRefusal(source: Response, rewrapped: Response): void {
   const wireCode = wireReplayRefusals.get(source);
-  if (wireCode !== undefined) wireReplayRefusals.set(rewrapped, wireCode);
+  if (wireCode !== undefined) recordWireReplayRefusal(rewrapped, wireCode);
 }
 
 /** Carry the verdict from a response onto the one that replaces it. */
@@ -1004,7 +1026,8 @@ export async function fetchWithResetRetry(
         // the post-header protocol gate spends the same counter for the same logical request.
         // Return evidence rather than throwing a generic transport error: outer catches
         // otherwise turn it into a replayable 502 and a combo/account recovery resends it.
-        if (attempt + 1 >= attempts || (remainingSends && remainingSends() <= 0) || opts.claimAmbiguousResend?.() !== true) {
+        if (attempt + 1 >= attempts || (remainingSends && remainingSends() <= 0) || turnReplayRefusal() !== undefined
+          || opts.claimAmbiguousResend?.() !== true) {
           return replayRefusalResponse();
         }
         spentOperatorReplacement = true;
@@ -1100,7 +1123,7 @@ async function observeRetryBody(res: Response, signal?: AbortSignal, checkOverfl
     const { text, complete } = await withPausedResponseHeaderDeadline(signal,
       () => peekBodyText(res, CONTEXT_OVERFLOW_PEEK_BYTES, CONTEXT_OVERFLOW_PEEK_MS, signal));
     const { refusalCode, explicitVeto } = replayRefusalBodyVerdict(text);
-    if (refusalCode !== undefined) wireReplayRefusals.set(res, refusalCode);
+    if (refusalCode !== undefined) recordWireReplayRefusal(res, refusalCode);
     if (explicitVeto) requireClientReplayVeto(res);
     if (refusalCode !== undefined || explicitVeto) return "refusal";
     if (!complete) return "inconclusive";

@@ -105,6 +105,7 @@ import type { ProtocolEnvelope } from "../protocols/envelope";
 import { protocolTraceSuppressed } from "../protocols/trace";
 import { nativeChatReplayScope, bindNativeChatReplayScope, nativeChatReasoningCapture } from "./chat-native-reasoning";
 import { resolveMistralTransport } from "../providers/mistral-transport";
+import { runInTurnReplayIngress } from "../lib/turn-replay-gate";
 
 export { isNativeChatRouteEligible, nativeChatDeclineReason } from "./chat-native-eligibility";
 
@@ -243,7 +244,12 @@ export interface NativeChatExecution extends HandleNativeChatOptions {
  * The native Chat ingress: opens the attempt on the request's log context and owns the
  * request's final log row, then runs the attempt.
  */
-export async function handleNativeChatCompletions(options: HandleNativeChatOptions): Promise<Response> {
+export function handleNativeChatCompletions(options: HandleNativeChatOptions): Promise<Response> {
+  // One replay seal for every send of this logical request (src/lib/turn-replay-gate.ts).
+  return runInTurnReplayIngress(() => handleNativeChatCompletionsInTurn(options));
+}
+
+async function handleNativeChatCompletionsInTurn(options: HandleNativeChatOptions): Promise<Response> {
   const { logCtx, logIds, route } = options;
   if (!protocolTraceSuppressed(logCtx)) logCtx.inboundProtocol = "chat";
   const attemptHandle = beginInferenceAttempt(logCtx, {

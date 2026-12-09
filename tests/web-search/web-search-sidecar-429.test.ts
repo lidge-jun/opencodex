@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
+import { createTurnReplayState, runInTurnReplayScope } from "../../src/lib/turn-replay-gate";
 import * as retry from "../../src/lib/upstream-retry";
 import { runWebSearch as runOpenAiWebSearch } from "../../src/web-search/executor";
 import { listOpenAiForwardSidecarCandidates } from "../../src/providers/openai-sidecar";
@@ -300,3 +301,23 @@ test.each([
   expect(sent!.get("chatgpt-account-id")).toBe("test-account");
   expect(sent!.get("x-custom-test")).toBe("forwarded");
 });
+
+describe("a search sidecar never seals the turn that called it", () => {
+  test("a vetoed, coded or inconclusive sidecar 429 leaves the parent turn free to fail over", async () => {
+    const provider = listOpenAiForwardSidecarCandidates({ port: 10100, defaultProvider: "routed", providers: { openai: {
+      adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", codexAccountMode: "direct" } } } as OcxConfig)[0]!.provider;
+    const answers = [
+      () => new Response("provider-private-detail", { status: 429, headers: { "x-should-retry": "false" } }),
+      () => Response.json({ error: { code: "upstream_response_refused", message: "detail" } }, { status: 429 }),
+      () => Response.json({ padding: "x".repeat(70_000), error: { message: "detail" } }, { status: 429 }),
+    ];
+    for (const answer of answers) {
+      const turn = createTurnReplayState();
+      globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
+      await runInTurnReplayScope(turn, () => runOpenAiWebSearch("current docs", { type: "web_search" }, provider,
+        new Headers({ authorization: "Bearer selected-token" }), { model: "gpt-5.6-luna", reasoning: "low", timeoutMs: 30_000 }));
+      expect(turn.seal).toBeUndefined();
+    }
+  });
+});
+

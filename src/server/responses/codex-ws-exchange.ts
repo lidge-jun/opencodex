@@ -2,6 +2,7 @@ import {
   replayRefusalVerdict, projectReplayRefusal, REPLAY_REFUSAL_NO_RETRY_HEADER,
   REPLAY_REFUSAL_NO_RETRY_VALUE, retainReplayRefusal, UPSTREAM_RESPONSE_REFUSED_CODE,
 } from "../../lib/upstream-retry";
+import { sealTurnReplay } from "../../lib/turn-replay-gate";
 import { completeIncrementalFrame, recordIncrementalDispatch, type IncrementalPlan } from "./codex-ws-incremental";
 import { NativeSteeringError } from "./native-steering";
 import { NativeContinuationRefusalError } from "./native-continuation-refusal";
@@ -718,6 +719,12 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       const normalized = normalizeResponsesWsRelayEvent(text, (refusalEligible || incrementalPlan?.delta) && sent && !responseCommitted
         ? payload => { replayUnsafe = responsesFrameIsReplayUnsafe(payload); }
         : undefined);
+      // Seal the turn on an in-frame veto before any successor or cache-miss resend is considered.
+      if (normalized) {
+        const verdict = replayRefusalVerdict(normalized.payload);
+        if (verdict.explicitVeto || verdict.refusalCode !== undefined) sealTurnReplay("body-veto", admission.turn);
+        else if (declaredReplayVeto(normalized.payload.headers)) sealTurnReplay("header-veto", admission.turn);
+      }
       if (!normalized) {
         if (replayUnsafe) commitResponse();
         return;

@@ -22,6 +22,7 @@ import { internalCallCapability } from "./local-internal-call-capability";
 import { registerAdvisorAdmissionPolicy, SIDECAR_ADMISSION_POLICY_HEADER, SIDECAR_INTERNAL_CAPABILITY_HEADER } from "../server/advisor-admission-scope";
 import { configuredPort } from "../server/auth-cors";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
+import { runOutsideTurnReplay } from "./turn-replay-gate";
 
 export type LocalChatConfig = Pick<OcxConfig, "port" | "hostname" | "apiKeys" | "unauthenticatedLoopbackListener">;
 
@@ -66,7 +67,7 @@ export function localChatCompletionBaseUrl(
   return localChatCompletionDestination(config).origin;
 }
 
-export async function postLocalChatCompletion(request: LocalChatCompletionRequest): Promise<LocalChatCompletionOutcome> {
+async function postLocalChatCompletionInHelperScope(request: LocalChatCompletionRequest): Promise<LocalChatCompletionOutcome> {
   const { config, label, logTag } = request;
   const headers: Record<string, string> = { "Content-Type": "application/json", ...request.headers };
   const target = localChatCompletionDestination(config);
@@ -153,4 +154,9 @@ function extractChatContent(payload: unknown): string | undefined {
     if (joined.trim().length > 0) return joined;
   }
   return undefined;
+}
+
+/** A helper request, not the caller's turn: its refusals never seal that turn (src/lib/turn-replay-gate.ts). */
+export function postLocalChatCompletion(...args: Parameters<typeof postLocalChatCompletionInHelperScope>): ReturnType<typeof postLocalChatCompletionInHelperScope> {
+  return runOutsideTurnReplay(() => postLocalChatCompletionInHelperScope(...args));
 }

@@ -352,6 +352,9 @@ export async function consumeComboFailure(
   // Read before the body: the marker lives on this Response object, and the failure below is
   // rebuilt as a new one that would otherwise lose it.
   const projectedTerminal = isProjectedNativeTerminalResponse(response);
+  // A sealed turn (src/lib/turn-replay-gate.ts) may not hop, whatever this response looks like:
+  // the seal was recorded when the upstream answered, before any local step reshaped the error.
+  // isAutomaticReplayBlocked asks that gate; the client presentation below is unchanged.
   let nonReplayable = isAutomaticReplayBlocked(response);
   const vetoIncompleteBody = () => {
     if (!rawUpstream || nonReplayable) return;

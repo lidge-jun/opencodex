@@ -1,3 +1,4 @@
+import { currentTurnReplayState, runOutsideTurnReplay, turnReplayRefusal } from "../lib/turn-replay-gate";
 import { getProviderRegistryEntry } from "../providers/registry";
 import { resolveVideoImageInput } from "./video-image-input";
 import type { AnthropicImageRecovery } from "../server/responses/image-context-recovery";
@@ -31,7 +32,7 @@ import { bridgeToResponsesSSE } from "../bridge";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
 import { readBoundedResponseBody } from "../lib/bounded-body";
-import { applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, UPSTREAM_RESET_REPLAY_REFUSED_CODE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
+import { REPLAY_REFUSAL_MESSAGE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, UPSTREAM_RESET_REPLAY_REFUSED_CODE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
 import { rateLimitRetryDelayMs } from "../providers/key-failover";
@@ -414,6 +415,8 @@ export interface ImageBridgeDeps {
  * inject the answer as a tool_result, and loop (bounded by `maxRounds`).
  */
 export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Response> {
+  // Captured here: the live iterations run in stream callbacks after this returns.
+  const turnReplay = currentTurnReplayState();
   const translatorBudget = deps.incomingMeta.translatorBudget;
   const { parsed, plan, videoPlan, videoTimeoutMs, abortSignal } = deps;
   let adapter = deps.adapter;
@@ -1043,6 +1046,11 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           // First loop turn reuses the eager HEADERS when present. runTurn (and later iterations)
           // acquire headers inside the live SSE stream so clients already have the response open.
           if (!prepared || i > 0) {
+            // A sealed turn sends no further iteration, continuation or retry (#7148).
+            if (i > 0 && turnReplayRefusal(turnReplay) !== undefined) {
+              throw new LoopError(429, REPLAY_REFUSAL_MESSAGE, replayRefusalEvent(UPSTREAM_RESET_REPLAY_REFUSED_CODE, true),
+                { upstreamCode: UPSTREAM_RESET_REPLAY_REFUSED_CODE, nonReplayable: true });
+            }
             yield { type: "heartbeat" };
             prepared = yield* prepareIterationEvents(forceFinal);
           }
@@ -1118,7 +1126,8 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
                   const referenceImages = vArgs.referenceImages?.map(resolveInput);
                   const wire = videoWireFor(videoAuth);
                   paidVideoCalls += 1;
-                  const { requestId } = await wire.submit(
+                  // Media sidecars are separate requests: their refusals never seal this turn.
+                  const { requestId } = await runOutsideTurnReplay(() => wire.submit(
                     {
                       prompt: vArgs.prompt, model: videoPlan!.model,
                       ...(image !== undefined ? { image } : {}),
@@ -1130,7 +1139,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
                       ...(vArgs.aspectRatio != null ? { aspectRatio: vArgs.aspectRatio } : {}),
                     },
                     videoAuth, linkedDeadline,
-                  );
+                  ));
                   const remainingMs = videoDeadline - Date.now();
                   if (remainingMs <= 0) {
                     vResult = { ok: false, model: videoPlan!.model, prompt: vArgs.prompt, files: [], count: 0, error: `video generation timed out after ${Math.floor(videoTimeout / 1000)}s` };
@@ -1187,10 +1196,10 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
                 };
               } else {
                 paidImageCalls += 1;
-                result = await fulfillImageCall(
+                result = await runOutsideTurnReplay(() => fulfillImageCall(
                   { id: call.id, name: call.name, arguments: call.args },
                   plan, budget, signal,
-                );
+                ));
               }
               if (signal.aborted) throw new LoopError(499, "client closed request during image-bridge");
               let parsedArgs: Record<string, unknown> = {};

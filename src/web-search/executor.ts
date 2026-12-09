@@ -1,3 +1,4 @@
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 import type { OcxProviderConfig } from "../types";
 import { CODEX_RESPONSES_LITE_HEADER, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { signalWithTimeout, cancelBodyOnAbort } from "../lib/abort";
@@ -73,7 +74,7 @@ export type SidecarOutcomeRecorder = (outcome: CodexUpstreamOutcome) => void;
  * has no key of its own), replays the hosted web_search tool config verbatim, and runs the mini at
  * minimal reasoning. Never throws — returns `{error}` so the caller injects a graceful tool result.
  */
-export async function runWebSearch(
+async function runWebSearchInHelperScope(
   query: string,
   hostedTool: Record<string, unknown>,
   forwardProvider: OcxProviderConfig,
@@ -206,4 +207,9 @@ export async function runWebSearch(
     sidecarExit();
     linkedSignal.cleanup();
   }
+}
+
+/** A search sidecar is a separate request: its refusals never seal the caller's turn (src/lib/turn-replay-gate.ts). */
+export function runWebSearch(...args: Parameters<typeof runWebSearchInHelperScope>): ReturnType<typeof runWebSearchInHelperScope> {
+  return runOutsideTurnReplay(() => runWebSearchInHelperScope(...args));
 }
