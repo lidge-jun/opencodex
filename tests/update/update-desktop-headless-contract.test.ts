@@ -218,7 +218,7 @@ describe("--version pins the published version", () => {
       outcome: "refused", exitCode: HEADLESS_EXIT.unchanged, reason: "version_mismatch", targetVersion: "2.100.18", artifact: null });
     expect(apply.events).toEqual(["lease", "recover", "fetch latest.json 262144", "release"]);
     const check = harness();
-    expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.17" }, check.deps)).toMatchObject({
+    expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.16" }, check.deps)).toMatchObject({
       outcome: "refused", exitCode: HEADLESS_EXIT.unchanged, reason: "version_mismatch", targetVersion: "2.100.18" });
     expect(check.events).toEqual(["fetch latest.json 262144"]);
   });
@@ -228,6 +228,18 @@ describe("--version pins the published version", () => {
     expect(await runHeadlessDesktopUpdate({ check: false, expectedVersion: "2.100.18" }, h.deps)).toMatchObject({
       outcome: "updated", exitCode: 0, targetVersion: "2.100.18", runtime: { version: "2.100.18" } });
     expect(h.events.some(event => event.startsWith("apply"))).toBe(true);
+  });
+
+  test("an install already at the pinned version is up to date (or names its stale runtime) even when the feed is newer", async () => {
+    const current = harness({ installed: "2.100.17", runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: false, expectedVersion: "2.100.17" }, current.deps)).toMatchObject({
+      outcome: "up-to-date", exitCode: 0, installedVersion: "2.100.17", targetVersion: "2.100.17", artifact: null });
+    expect(current.events.some(event => event.startsWith("apply") || event.includes(ASSET))).toBe(false);
+    const checked = harness({ installed: "2.100.17", runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.17" }, checked.deps)).toMatchObject({ outcome: "up-to-date", targetVersion: "2.100.17" });
+    const stale = harness({ installed: "2.100.17", runtime: [live(7, "2.100.16")] });
+    expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.17" }, stale.deps)).toMatchObject({
+      outcome: "old-runtime-serving", exitCode: HEADLESS_EXIT.runtimeStale, targetVersion: "2.100.17", runtime: { version: "2.100.16" } });
   });
 
   test("--version takes exactly one strict version", () => {

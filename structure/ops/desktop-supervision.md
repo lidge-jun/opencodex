@@ -361,7 +361,7 @@ app. `ocx update --plan --json` is unchanged (its key set is exact-match in
 `src/link/child-update-contract.ts`); `desktop-app-owned`'s stderr line names
 `ocx update --desktop --check --json`, whose `capability` tells an orchestrator whether this host
 can update headlessly. `--version <v>` (#9395) pins the published version: right after the feed is parsed, any other
-version ends `refused`/`version_mismatch` (exit 1) before a download, on `--check` and on an apply; a Home updating a linked
+version ends `refused`/`version_mismatch` (exit 1) before a download, on `--check` and on an apply, unless the install is already at that version, which takes the not-newer path (`up-to-date` or `old-runtime-serving`); a Home updating a linked
 Child passes its own version (`src/link/child-desktop-update.ts`). `cli.ts` prints exactly one result document under `--json` for every exit,
 usage, unsupported installation, a busy home and an unexpected throw included; `posix-system.ts` keeps a bounded tail of tool output while draining it. Tests: `tests/update/update-desktop-headless-{targets,archive,macos,linux,contract}.test.ts`.
 

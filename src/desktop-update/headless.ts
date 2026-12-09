@@ -206,10 +206,14 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean; expect
   } catch (error) {
     return failure(error, null);
   }
-  if (options.expectedVersion !== undefined && candidate.version !== options.expectedVersion) {
+  // An install already at the pinned version has nothing to take from a newer feed: it is up to date against the pin,
+  // and the not-newer branch below still reports an old runtime that is serving.
+  const atPin = options.expectedVersion !== undefined && installed === options.expectedVersion;
+  if (options.expectedVersion !== undefined && candidate.version !== options.expectedVersion && !atPin) {
     return finish({ outcome: "refused", exitCode: HEADLESS_EXIT.unchanged, targetVersion: candidate.version, reason: "version_mismatch",
       message: `The published OpenCodex Desktop is ${candidate.version}, not the requested ${options.expectedVersion}; nothing was changed.` });
   }
+  if (atPin) candidate = { ...candidate, version: installed };
   const relation = compareToInstalled(installed, candidate.version);
 
   // 2. Nothing newer: an earlier install may still have an old runtime serving.
