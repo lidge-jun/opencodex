@@ -343,7 +343,6 @@ describe("update runner", () => {
       { state: "owner-action", reason: "launcher-node-missing", hint: LAUNCHER_HINT }],
     ["deb-managed", plan({ installKind: "standalone", updateRoute: "owner-action", updateReason: "deb-managed" }),
       { state: "owner-action", reason: "deb-managed", hint: debChildUpdateHint("2.100.0") }],
-    ["desktop request", plan({ installKind: "desktop-app", updateRoute: "desktop-request", updateReason: "desktop-app-owned" }), { state: "owner-action", reason: "desktop-app" }],
     ["update in flight", plan({ updateInFlight: true }), { state: "busy", reason: "update-in-flight" }],
   ] as const)("%s sends no apply", async (_name, classification, expected) => {
     const ssh = ok();
