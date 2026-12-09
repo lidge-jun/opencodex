@@ -35,6 +35,7 @@
  * Lives outside cli/index.ts (which dispatches argv at module top level) so tests can
  * import it, the same split as ready.ts.
  */
+import { realpathSync } from "node:fs";
 import { readConfigDiagnostics, type ConfigDiagnostics } from "../config";
 import { getConfigDir } from "../config/paths";
 import { readRuntimePort } from "../config/process-state";
@@ -137,6 +138,43 @@ export interface ResolveJson {
     runtimePid?: number;
     app?: string;
   };
+  /**
+   * The registered background service, when something is live (#8938). `runtime: "this-cli"`
+   * means its recorded executable is this CLI's own, which is what a Desktop updater must stop
+   * before replacing that file; `backend` is the Windows backend and is absent elsewhere.
+   * Additive within ocx-resolve/1; older shells ignore it.
+   */
+  service?: ResolveServiceJson;
+}
+
+export type ResolveServiceJson =
+  | { state: "none" }
+  | { state: "unknown" }
+  | { state: "registered"; backend?: "scheduler" | "native"; runtime: "this-cli" | "other" };
+
+function sameExecutable(left: string, right: string, platform: NodeJS.Platform): boolean {
+  const canonical = (value: string): string => {
+    let resolved = value;
+    try { resolved = realpathSync.native(value); } catch { /* compare the recorded spelling */ }
+    return platform === "win32" ? resolved.replaceAll("/", "\\").toLowerCase() : resolved;
+  };
+  return canonical(left) === canonical(right);
+}
+
+/** Project the install state onto the wire; the recorded paths themselves are not published. */
+export function resolveServiceJson(
+  service: ServiceStateResolution,
+  execPath: string,
+  platform: NodeJS.Platform = process.platform,
+): ResolveServiceJson {
+  if (service.kind === "none") return { state: "none" };
+  if (service.kind === "unknown") return { state: "unknown" };
+  const bun = service.state.bunPath;
+  return {
+    state: "registered",
+    ...(platform === "win32" ? { backend: service.state.backend ?? "scheduler" } : {}),
+    runtime: bun && service.state.cliPath == null && sameExecutable(bun, execPath, platform) ? "this-cli" : "other",
+  };
 }
 
 export type ResolveTakeover =
@@ -194,6 +232,8 @@ export interface ResolveIo {
   inspectSupervision?: typeof inspectDesktopSupervision;
   /** This CLI as a Desktop bundle, or null; production default is desktopBundleCli. */
   desktopBundle?: () => DesktopBundleCli | null;
+  /** This CLI's executable; production default is process.execPath. */
+  execPath?: () => string;
   stdout?: { log: (s: string) => void };
   stderr?: { error: (s: string) => void };
 }
@@ -223,6 +263,7 @@ export function buildResolveJson(
   takeover: ResolveTakeover,
   supervision?: ReturnType<typeof inspectDesktopSupervision>,
   desktop?: { bundle: DesktopBundleCli; service: ServiceStateResolution },
+  service?: ResolveServiceJson,
 ): ResolveJson {
   const configured = config.port ?? RESOLVE_DEFAULT_PORT;
   return {
@@ -240,6 +281,7 @@ export function buildResolveJson(
       : { kind: supervision.kind } } : {}),
     ownership,
     takeover,
+    ...(live && service ? { service } : {}),
     // A proven absence has nothing to skew against; the field is omitted there rather
     // than emitted as an "unknown" row, matching the liveness identity fields.
     // On a Desktop bundle the warning names the command that fixes this machine and `remedy`
@@ -438,6 +480,16 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
       supervision = { kind: "unknown", reason: "probe-failed", desktopSeen: false };
     }
   }
+  // One read of the install state serves the service projection and the Desktop remedy.
+  let serviceState: ServiceStateResolution | undefined;
+  if (live) {
+    try {
+      serviceState = resolveState();
+    } catch (error) {
+      // Unknown install state keeps today's warning; it never names a command.
+      serviceState = { kind: "unknown", reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
   let desktop: { bundle: DesktopBundleCli; service: ServiceStateResolution } | undefined;
   // Recognizing the installation can spawn the platform's package tools, so it runs only for an
   // ordered difference, the only case a remedy is named for.
@@ -445,17 +497,9 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     ? ["cli-newer", "proxy-newer"].includes(computeVersionSkew(cliVersion(), live.version).relation)
     : false;
   const bundle = ordered ? (io.desktopBundle ?? desktopBundleCli)() : null;
-  if (bundle) {
-    let service: ServiceStateResolution;
-    try {
-      service = resolveState();
-    } catch (error) {
-      // Unknown install state keeps today's warning; it never names a command.
-      service = { kind: "unknown", reason: error instanceof Error ? error.message : String(error) };
-    }
-    desktop = { bundle, service };
-  }
-  const json = buildResolveJson(diagnostics.config, live, configHome, cliVersion(), ownership, takeover, supervision, desktop);
+  if (bundle && serviceState) desktop = { bundle, service: serviceState };
+  const service = serviceState ? resolveServiceJson(serviceState, (io.execPath ?? (() => process.execPath))()) : undefined;
+  const json = buildResolveJson(diagnostics.config, live, configHome, cliVersion(), ownership, takeover, supervision, desktop, service);
   if (args.json) stdout.log(JSON.stringify(json));
   else reportHuman(json, stdout);
   return 0;

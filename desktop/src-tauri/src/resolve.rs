@@ -135,6 +135,35 @@ pub struct Resolved {
     /// proven absence. Absent reads as unknown, never as a match.
     #[serde(default)]
     pub version_skew: Option<VersionSkew>,
+    /// The registered background service, as the CLI read it (#8938). Absent on every CLI older
+    /// than the field and when nothing is live; absent never means "no service".
+    #[serde(default)]
+    pub service: Option<ServiceRecord>,
+}
+
+/// Whether a registered service's recorded executable is this app's bundled CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServiceRuntime {
+    ThisCli,
+    Other,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The CLI's projection of the background service install state.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum ServiceRecord {
+    None,
+    Registered {
+        /// The Windows backend (`scheduler` or `native`); absent elsewhere.
+        #[serde(default)]
+        backend: Option<String>,
+        runtime: ServiceRuntime,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 impl Resolved {
@@ -177,6 +206,19 @@ impl Resolved {
         }
         skew.remedy.as_ref()?;
         skew.warning.as_deref()
+    }
+
+    /// A live runtime served by a Task Scheduler service that runs this app's own bundled CLI: the
+    /// file a Desktop update replaces is held by a process this app did not start (#8938).
+    pub fn scheduler_service_runs_this_cli(&self) -> bool {
+        self.liveness.status == Status::Live
+            && matches!(
+                &self.service,
+                Some(ServiceRecord::Registered {
+                    backend: Some(backend),
+                    runtime: ServiceRuntime::ThisCli,
+                }) if backend == "scheduler"
+            )
     }
 }
 

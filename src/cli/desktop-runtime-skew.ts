@@ -109,6 +109,19 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
     };
   }
   if (typeof state.cliPath === "string" && state.cliPath) {
+    // A Windows scheduler service moves onto this app's runtime: this build stops and resumes such
+    // a service around its own updates (service.desktop-runtime/1), so the next Desktop update
+    // updates the service too. The native (WinSW) backend keeps its package runtime.
+    if (bundle.platform === "win32" && state.backend !== "native") {
+      const install = `${ocx} service install`;
+      return {
+        remedy: install,
+        warning: `${head} The background service runs the separately installed opencodex package. `
+          + `Move it onto this app's runtime with: ${install}, then choose Retry; Desktop updates then also update the service, `
+          + "and it falls back to the package runtime if OpenCodex Desktop is uninstalled. "
+          + "Taking the proxy over from this app does not last: the service starts it again at the next sign-in.",
+      };
+    }
     // The npm bin name: the Desktop's own PATH entry provides only ocx, so this reaches the
     // package the service runs. An exact version, so the service lands on this app's version.
     const update = `opencodex update --yes --json --version ${cli}`;

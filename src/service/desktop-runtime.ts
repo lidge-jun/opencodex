@@ -18,10 +18,13 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import { win32 } from "node:path";
 import { durableBunRuntime, type DurableBunRuntime } from "../lib/bun-runtime";
+import { packageVersion } from "../lib/package-version";
 import { isStandaloneBinary } from "../lib/standalone";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
 import { resolveTrustedWindowsPowerShellExe } from "../lib/windows-elevation";
 import { verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS, type WindowsAclEntry } from "../lib/windows-owner-acl";
+import { windowsDesktopInstall, type WindowsDesktopInstall } from "../desktop-update/install";
+import { readServiceInstallState, type ServiceInstallState } from "./state";
 
 /** Listed by a Desktop build whose updater stops and resumes a service running its ocx.exe. */
 export const DESKTOP_SERVICE_RUNTIME_CONTRACT = "service.desktop-runtime/1";
@@ -65,6 +68,10 @@ export interface DesktopRuntimeDeps {
   aclTrusted?: (entries: WindowsAclEntry[]) => boolean;
   run?: (file: string, args: string[]) => { status: number | null; stdout: string; timedOut: boolean };
   log?: (line: string) => void;
+  /** For a compiled CLI: the Desktop installation it belongs to, the recorded service, its version. */
+  desktopInstall?: () => WindowsDesktopInstall | null;
+  readState?: () => ServiceInstallState | null;
+  version?: () => string;
 }
 
 // Constant script; the hive names and values travel back as data. Values are base64 UTF-8 so a
@@ -182,15 +189,46 @@ function inspectCandidate(value: string, fallback: DurableBunRuntime, deps: Desk
 }
 
 /**
+ * When this CLI is a Desktop installation's own ocx.exe, the package runtime the service already
+ * records becomes the wrapper's fallback, so moving a service onto the Desktop runtime from the
+ * Desktop's command keeps the same rollback as moving it from the package.
+ */
+function withRecordedPackageFallback(durable: DurableBunRuntime, deps: DesktopRuntimeDeps): DurableBunRuntime {
+  const install = (deps.desktopInstall ?? windowsDesktopInstall)();
+  if (!install || durable.path.toLowerCase() !== install.ocxExe.toLowerCase()) return durable;
+  let state: ServiceInstallState | null;
+  try { state = (deps.readState ?? readServiceInstallState)(); } catch { return durable; }
+  const bun = state?.bunPath;
+  const cli = state?.cliPath;
+  if (!bun || !cli || state?.launcherPath) return durable;
+  const inside = (path: string) => win32.relative(install.dir.toLowerCase(), path.toLowerCase()).split("\\")[0] !== "..";
+  if (!/^[A-Za-z]:\\/.test(bun) || !/^[A-Za-z]:\\/.test(cli) || inside(bun) || inside(cli)) return durable;
+  const lstat = deps.lstat ?? ((path: string) => lstatSync(path));
+  try {
+    for (const file of [bun, cli]) {
+      const info = lstat(file);
+      if (info.isSymbolicLink() || !info.isFile()) return durable;
+    }
+  } catch { return durable; }
+  return {
+    ...durable,
+    desktop: { dir: install.dir, version: (deps.version ?? packageVersion)() },
+    fallback: { path: bun, source: "bundled", overrideEnv: durable.overrideEnv, cli },
+  };
+}
+
+/**
  * The runtime a service install or refresh bakes. Off Windows, for the native (WinSW) backend, for
- * a compiled CLI, with the opt-out set or with an explicit OPENCODEX_BUN_PATH override, this is
- * exactly durableBunRuntime() and does no I/O.
+ * a compiled CLI other than a Desktop's own, with the opt-out set or with an explicit
+ * OPENCODEX_BUN_PATH override, this is exactly durableBunRuntime() and does no other I/O.
  */
 export function selectServiceRuntime(backend: DesktopRuntimeBackend, deps: DesktopRuntimeDeps = {}): DurableBunRuntime {
   const durable = (deps.durable ?? durableBunRuntime)();
   const env = deps.env ?? process.env;
   if ((deps.platform ?? process.platform) !== "win32" || backend !== "scheduler") return durable;
-  if (deps.standalone ?? isStandaloneBinary()) return durable;
+  if (deps.standalone ?? isStandaloneBinary()) {
+    return env[DESKTOP_RUNTIME_OPT_OUT_ENV] === "1" ? durable : withRecordedPackageFallback(durable, deps);
+  }
   if (env[DESKTOP_RUNTIME_OPT_OUT_ENV] === "1" || durable.source === "override" || durable.source === "standalone") return durable;
   if (!deps.readInstallDirs && (deps.testGuardArmed ?? isTestHomeGuardArmed())) return durable;
   const log = deps.log ?? ((line: string) => console.log(line));

@@ -160,7 +160,10 @@ export function admitServiceRuntime(
     assert(runtime, configDir, options);
     return runtime;
   } catch (error) {
-    if (!(error instanceof RuntimePreflightError) || !runtime.desktop || !runtime.fallback) throw error;
+    // Only a foreign Desktop executable falls back. When this CLI is the Desktop's own ocx.exe, its
+    // in-process probe failing says the config directory refuses this account, not this executable.
+    if (!(error instanceof RuntimePreflightError) || !runtime.desktop || !runtime.fallback
+      || runtime.path === process.execPath) throw error;
     log(`OpenCodex Desktop's runtime could not create and remove a directory in the OpenCodex config directory `
       + `(preflight: ${error.reason}); the background service keeps this installation's runtime.`);
     const fallback = Object.freeze({ ...runtime.fallback });

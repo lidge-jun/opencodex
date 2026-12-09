@@ -37,7 +37,9 @@ supervises is stopped with the bundled `ocx stop`; an unreadable install state n
 registered service means `ocx stop`; a registered service whose recorded owner is not the CLI names
 nothing, because the service verbs refuse a foreign owner and the package updater refuses a
 Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` needs
-`ocx service restart`; a service on the separately installed package is updated to this app's exact
+`ocx service restart`; a Windows Task Scheduler service on the separately installed package moves onto the
+bundled runtime with `ocx service install`; elsewhere, and for the native backend, a package service is
+updated to this app's exact
 version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` when its
 result shows `"applied": false` because the package already is that version), and the warning says a
 takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
@@ -63,6 +65,22 @@ terminal before its own silence wait or claim. Only parsed `stopped` or validate
 `history-incomplete` proceeds to the refused-probe receipt and `ocx service claim`
 (`desktop/src-tauri/src/claim.rs`), which rechecks the approved subject and compatibility.
 Declining attaches as a guest; a failed claim does not pretend a stopped runtime was restored.
+
+During an in-app update, `exit::prepare_restart` (the updater's coordinated restart only, never the
+tray's Stop or Quit) asks `desktop/src-tauri/src/service_resume.rs` what to do once the drain reports
+`Drained` for an app that started no runtime: the bundled `ocx resolve --json` carries an additive
+`service` projection (`none`, `unknown`, or `registered` with the Windows `backend` and whether its
+recorded executable is this CLI's own, `runtime: "this-cli"`). A live Task Scheduler service on this
+app's `ocx.exe` would hold the file the installer replaces, so the shell writes a one-shot
+`service-resume.json` (the configuration home) into its config directory and runs the bundled
+`ocx service stop`; a failed or timed-out stop, or an unanswered resolve, turns the verdict into
+`DrainFailed`, which keeps `msiexec` from starting. The next run that proves nothing listens on that
+home (a relaunch, or the recovery after a failed install) runs the bundled `ocx service start` instead
+of spawning its own runtime, removes the marker once that start returns, and attaches to the service;
+a failed start is reported and the run starts its own runtime. This is what the
+`service.desktop-runtime/1` contract promises. On Windows a Task Scheduler service on the package moves onto
+the bundled runtime with `"<ocx>" service install` (the remedy the warning names); the native backend
+and other platforms keep the exact-version package update.
 
 Both `ocx stop` children Desktop runs — this guarded takeover and the exit/restart drain — receive
 their deadline as `OCX_STOP_DEADLINE_MS` (decimal milliseconds from the child's start), computed in

@@ -561,7 +561,25 @@ pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
         drain_now(app, reason);
         return RestartReadiness::Busy;
     }
-    let verdict = drain_current(app).await;
+    // Whether this app had started a runtime, read before the drain clears it.
+    let had_child = app
+        .try_state::<AppState>()
+        .and_then(|state| state.child_pid())
+        .is_some();
+    let mut verdict = drain_current(app).await;
+    // A service running this app's own executable is not this app's child, so the drain left it
+    // serving; the installer would meet that file in use. Stop it and record it for the next run.
+    // Only for an update, only after a drain that found no child of ours (#8938).
+    if verdict == DrainVerdict::Drained && !had_child {
+        let deadline = Instant::now() + runtime_stop::DEADLINE;
+        if let Err(reason) = crate::service_resume::stop_for_update(app, deadline).await {
+            crate::logging::log_once(
+                "the background service could not be stopped for the update",
+                &reason,
+            );
+            verdict = DrainVerdict::Failed;
+        }
+    }
     if let Some(coordinator) = app.try_state::<ExitCoordinator>() {
         coordinator.finish_drain(verdict);
     }

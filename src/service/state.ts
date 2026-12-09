@@ -63,9 +63,9 @@ export function cliEntry(runtime: DurableBunRuntime = durableBunRuntime()): {
   //
   // Path and provenance come from ONE resolution so the marker can never describe a
   // different binary than the one actually baked.
-  const fallback = runtime.desktop && runtime.fallback && runtime.fallback.source !== "standalone" && !isStandaloneBinary()
-    ? { bun: runtime.fallback.path, cli: join(serviceSourceDir, "cli", "index.ts") }
-    : undefined;
+  const recorded = runtime.desktop && runtime.fallback?.source !== "standalone" ? runtime.fallback : undefined;
+  const fallbackCli = recorded ? recorded.cli ?? (isStandaloneBinary() ? undefined : join(serviceSourceDir, "cli", "index.ts")) : undefined;
+  const fallback = recorded && fallbackCli ? { bun: recorded.path, cli: fallbackCli } : undefined;
   return {
     bun: runtime.path,
     bunRuntimeSource: runtime.source,

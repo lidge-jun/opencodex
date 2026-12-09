@@ -38,8 +38,20 @@ function ctx(overrides: Partial<DesktopSkewContext> = {}): DesktopSkewContext {
 const cliNewer = () => computeVersionSkew("2.100.5", "2.100.3");
 
 describe("Desktop runtime skew remedy (#8938)", () => {
-  test("an npm-runtime service names the exact-version update of that package, then its restart", () => {
+  test("a Windows scheduler service on the npm runtime is moved onto this app's runtime", () => {
     const skew = withDesktopSkewRemedy(cliNewer(), ctx());
+    expect(skew.relation).toBe("cli-newer");
+    expect(skew.remedy).toBe(OCX + " service install");
+    expect(skew.warning).toContain(OCX + " service install");
+    expect(skew.warning).toContain("falls back to the package runtime");
+    expect(skew.warning).toContain("next sign-in");
+  });
+
+  test("elsewhere an npm-runtime service names the exact-version update of that package, then its restart", () => {
+    const skew = withDesktopSkewRemedy(cliNewer(), ctx({
+      bundle: { ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" },
+      service: state({ backend: undefined }),
+    }));
     expect(skew.relation).toBe("cli-newer");
     expect(skew.remedy).toBe("opencodex update --yes --json --version 2.100.5");
     expect(skew.warning).toContain("2.100.5");
@@ -48,7 +60,6 @@ describe("Desktop runtime skew remedy (#8938)", () => {
     expect(skew.warning).toContain('"applied": false');
     expect(skew.warning).toContain("run: opencodex service restart");
     expect(skew.warning).toContain("next sign-in");
-    // PR1 never points the service at the Desktop's own executable.
     expect(skew.warning).not.toContain("service install");
   });
 

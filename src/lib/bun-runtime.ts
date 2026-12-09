@@ -55,7 +55,8 @@ export type DurableBunRuntime = {
    * frozen beside it, which admission and the service wrapper fall back to.
    */
   desktop?: { dir: string; version: string };
-  fallback?: DurableBunRuntime;
+  /** `cli` names the package entry when the selecting CLI is not that package (a compiled ocx). */
+  fallback?: DurableBunRuntime & { cli?: string };
 };
 
 /**

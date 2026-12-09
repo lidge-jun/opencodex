@@ -1080,6 +1080,10 @@ async fn run(app: &AppHandle, started: Instant) {
             Phase::Starting,
             Some("the runtime this app started has not exited; waiting on it again".to_owned()),
         );
+    } else if !took_over && resume_service(app, started, &answer.config_home, deadline).await {
+        // The service an update stopped is starting again under its own manager; the wait below
+        // attaches to it, and this app starts no runtime of its own beside it (#8938).
+        watch.reset();
     } else {
         report(app, started, Phase::Starting, None);
         watch.reset();
@@ -1150,6 +1154,39 @@ async fn run(app: &AppHandle, started: Instant) {
             DEADLINE.as_secs()
         ),
     );
+}
+
+/// Start the background service an update stopped, when this run is the one recorded for it.
+/// True when the start succeeded and the run should wait for that service instead of spawning.
+async fn resume_service(
+    app: &AppHandle,
+    started: Instant,
+    config_home: &str,
+    deadline: Instant,
+) -> bool {
+    match crate::service_resume::resume_if_requested(app, config_home, deadline).await {
+        None => false,
+        Some(Ok(())) => {
+            report(
+                app,
+                started,
+                Phase::Starting,
+                Some("starting the background service this app stopped for its update".to_owned()),
+            );
+            true
+        }
+        Some(Err(reason)) => {
+            report(
+                app,
+                started,
+                Phase::Starting,
+                Some(format!(
+                    "the background service this app stopped for its update did not start ({reason}); starting this app's own runtime"
+                )),
+            );
+            false
+        }
+    }
 }
 
 /// What an attach turns into once the recorded owner and the CLI's compatibility answer are
@@ -1975,6 +2012,7 @@ mod tests {
             },
             takeover,
             version_skew: None,
+            service: None,
         }
     }
 

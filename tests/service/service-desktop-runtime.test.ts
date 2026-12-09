@@ -7,6 +7,8 @@ import {
 } from "../../src/service/desktop-runtime";
 import type { DurableBunRuntime } from "../../src/lib/bun-runtime";
 import type { WindowsAclEntry } from "../../src/lib/windows-owner-acl";
+import { cliEntry, serviceSourceDir } from "../../src/service/state";
+import { join } from "node:path";
 
 const NPM: DurableBunRuntime = {
   path: "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\bun\\bin\\bun.exe",
@@ -131,6 +133,54 @@ describe("Windows service runtime selection (#8938)", () => {
     const silent = deps({ run: (file, args) => args[0] === "capabilities" ? { status: 0, stdout: DESKTOP_SERVICE_RUNTIME_CONTRACT, timedOut: false } : { status: null, stdout: "", timedOut: true } });
     expect(selectServiceRuntime("scheduler", silent)).toBe(NPM);
     expect(silent.lines.join("\n")).toMatch(/version/);
+  });
+});
+
+describe("the Desktop's own ocx (#8938)", () => {
+  const NPM_CLI = "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts";
+  const SELF: DurableBunRuntime = { path: OCX, source: "standalone", overrideEnv: "OPENCODEX_BUN_PATH" };
+  const record = { version: 2 as const, codexHome: "C:\\c", opencodexHome: "C:\\o", backend: "scheduler" as const, bunPath: NPM.path, cliPath: NPM_CLI };
+  const file = { isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
+  const base: Partial<DesktopRuntimeDeps> = {
+    standalone: true, durable: () => SELF, version: () => "2.100.5", readState: () => record,
+    desktopInstall: () => ({ dir: DIR, ocxExe: OCX, desktopExe: APP }),
+    lstat: path => (path === NPM.path || path === NPM_CLI ? file : fakeStat(path)),
+  };
+
+  test("it carries the recorded package runtime as the wrapper fallback without running anything", () => {
+    const d = deps(base);
+    expect(selectServiceRuntime("scheduler", d)).toEqual({
+      ...SELF, desktop: { dir: DIR, version: "2.100.5" },
+      fallback: { path: NPM.path, source: "bundled", overrideEnv: "OPENCODEX_BUN_PATH", cli: NPM_CLI },
+    });
+    expect(d.runs).toEqual([]);
+    expect(d.lines).toEqual([]);
+  });
+
+  test("without a recorded package runtime, or for another compiled ocx, it is the plain selection", () => {
+    for (const overrides of [
+      { readState: () => ({ ...record, bunPath: OCX, cliPath: null }) },
+      { readState: () => ({ ...record, launcherPath: "C:\\npm\\ocx.cmd" }) },
+      { readState: () => null },
+      { readState: () => { throw new Error("unreadable"); } },
+      { lstat: fakeStat },
+      { readState: () => ({ ...record, bunPath: DIR + "\\bun.exe" }) },
+      { desktopInstall: () => null },
+      { env: { OCX_NO_DESKTOP_HANDOFF: "1" } },
+    ] as Partial<DesktopRuntimeDeps>[]) {
+      expect(selectServiceRuntime("scheduler", deps({ ...base, ...overrides }))).toEqual(SELF);
+    }
+    expect(selectServiceRuntime("native", deps(base))).toEqual(SELF);
+  });
+
+  test("cliEntry renders the fallback pair, using the recorded entry when there is one", () => {
+    const desktop = { dir: DIR, version: "2.100.5" };
+    expect(cliEntry({ ...SELF, desktop, fallback: { ...NPM, cli: NPM_CLI } })).toEqual({
+      bun: OCX, bunRuntimeSource: "standalone", cli: null, fallback: { bun: NPM.path, cli: NPM_CLI },
+    });
+    // From the package itself, the fallback entry is this package's.
+    expect(cliEntry({ ...SELF, desktop, fallback: NPM }).fallback).toEqual({ bun: NPM.path, cli: join(serviceSourceDir, "cli", "index.ts") });
+    expect("fallback" in cliEntry(NPM)).toBe(false);
   });
 });
 

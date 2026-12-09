@@ -190,3 +190,21 @@ describe("desktop CLI contracts", () => {
     expect(stopRs).not.toContain('== "stopped"');
   });
 });
+
+test("an update stops a service that runs this app's executable and the next run resumes it (#8938)", () => {
+  const exit = code(repoPath(`${SHELL}/exit.rs`));
+  const prepare = exit.slice(exit.indexOf("pub async fn prepare_restart"), exit.indexOf("pub fn complete_restart"));
+  // Only for an update, only after a drain that found no child of this app, and a failed stop is a failed drain.
+  expect(prepare).toContain("verdict == DrainVerdict::Drained && !had_child");
+  expect(prepare).toContain("crate::service_resume::stop_for_update(app, deadline)");
+  expect(prepare).toContain("verdict = DrainVerdict::Failed;");
+  expect(exit.slice(0, exit.indexOf("pub async fn prepare_restart"))).not.toContain("stop_for_update");
+  // The next run that proves absence starts the recorded service instead of a runtime of its own.
+  const startup = code(STARTUP);
+  const resume = startup.indexOf("resume_service(app, started, &answer.config_home, deadline)");
+  expect(resume).toBeGreaterThan(startup.indexOf("if !took_over && !resolve::may_start(&resolution)"));
+  expect(resume).toBeLessThan(startup.indexOf("spawn_runtime(app, endpoint, &watch)"));
+  expect(code(RESOLVE_RS)).toContain("pub service: Option<ServiceRecord>");
+  expect(readFileSync(RESOLVE_TS, "utf8")).toContain("...(live && service ? { service } : {})");
+});
+
