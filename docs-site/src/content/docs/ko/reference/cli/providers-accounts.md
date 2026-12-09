@@ -15,7 +15,17 @@ ocx batch submit --model gpt-4.1-mini --prompt "세 줄로 요약" --file one.tx
 
 `--dry-run`은 전송 없이 파일과 건수를 보여줍니다. 빼고 실행하면 한 번 제출하고 `batch_…` 접수 번호를 돌려줍니다. 파일이 없으면 지시문 하나를 제출합니다. 지정한 UTF-8 텍스트 파일마다 내용과 짧은 파일명, 공통 지시문만 전송합니다. 접수 후 PC를 꺼도 되며, 24시간 처리 기한에 일부만 완료될 수도 있습니다. 대화 기록이나 폴더 전체는 보내지 않으며 대화형 도구 작업은 대상이 아닙니다.
 
-나중에 같은 API 프로젝트로 `ocx batch results BATCH_ID --json`을 실행하면 성공·실패를 파일별로 볼 수 있습니다. 번호를 잊었다면 `ocx batch list`로 찾으세요. 제출 응답이 끊겼을 때는 목록의 입력 파일 ID부터 대조하고 재전송하지 마세요.
+지시문 내용이 실제로 `--`로 시작하면 `--prompt=TEXT` 형식을 사용하세요.
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt="-- 세 줄로 요약" --file one.txt --dry-run
+```
+
+제출 출력을 보관하세요. 일반 성공 출력에는 접수 번호와 상태가 있지만 입력 파일 ID는 없습니다. 미리보기를 확인한 뒤 실제 제출할 때 `--json > batch-receipt.json`을 붙이면 `job.id`와 `job.input_file_id`가 담긴 JSON 접수증을 파일로 저장할 수 있습니다.
+
+나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID` 또는 `ocx batch results BATCH_ID --json`을 실행하면 상태와 항목별 성공·실패 결과를 볼 수 있습니다. `ocx batch list`는 해당 프로젝트의 OpenCodex 작업 목록을 보여주며, `--after BATCH_ID`로 다음 페이지를 읽습니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
+
+작업 생성 오류가 `input_file_id`를 알려준 경우에는 그 ID를 `ocx batch list`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 목록만으로 자신의 작업을 식별할 수 없습니다. 후보 접수 번호를 `status`와 `results`로 조회하고 세부 정보와 출력이 원래 작업에 맞는지 확인하세요. 여전히 구분이 어렵다면 같은 작업을 자동으로 다시 제출하지 마세요.
 
 ## 제공자
 

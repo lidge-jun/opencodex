@@ -15,7 +15,17 @@ ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file
 
 The preview reports names and count without uploading. Remove `--dry-run` to submit once; the CLI returns a `batch_…` ID. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
 
-Use `ocx batch status BATCH_ID` or `ocx batch results BATCH_ID --json` later with the same API project. Results are matched to numbered items, including failures. If the submission receipt was lost, use `ocx batch list` and match the input file ID before any retry; `--after` reads the next page. Job files remain subject to the project’s retention policy.
+For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` form:
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
+```
+
+Save the submission output. The normal success output includes the batch ID and status but no input file ID. When submitting after the preview, add `--json > batch-receipt.json` to save a JSON receipt containing `job.id` and `job.input_file_id`.
+
+Use `ocx batch status BATCH_ID` or `ocx batch results BATCH_ID --json` later with the same API project. Results are matched to numbered items, including failures. `ocx batch list` lists that project's OpenCodex jobs; `--after BATCH_ID` reads the next page. Job files remain subject to the project's retention policy.
+
+If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, the list alone cannot identify which job was yours. Inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not submit the same work again automatically.
 
 Leftover-argument errors from `account list`, `account current`, native main profiles,
 and provider commands redact values of credential options, including `--code`, `--token`,

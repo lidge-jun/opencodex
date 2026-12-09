@@ -1,6 +1,8 @@
 import type { OcxConfig } from "../types";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { isDeniedModel } from "../lib/denied-models";
+import { resolveBlockedModelRedirect } from "../lib/shadow-call";
+import { crossProviderRedirectTarget } from "../router";
 import { normalizedBaseUrl } from "../providers/openai-forward-destination";
 import { resolveProviderApiKeyPassively, keychainReferenceBelongsToProvider } from "../providers/api-key-resolve";
 import { prepareBatch, batchId } from "./openai-batch-input";
@@ -8,13 +10,15 @@ import { createBatchClient } from "./openai-batch-wire";
 import { CliUsageError, printData, runCliAction } from "./runtime-api";
 
 const providerName = "openai-apikey";
-const usage = "ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] | list [--after BATCH_ID] | status BATCH_ID | results BATCH_ID [--json]";
+const usage = "ocx batch submit --model MODEL (--prompt TEXT | --prompt=TEXT) [--file FILE ...] [--dry-run] | list [--after BATCH_ID] | status BATCH_ID | results BATCH_ID [--json]";
 function bad(): never { throw new CliUsageError(usage); }
 export function batchCredential(config: OcxConfig, model?: string, resolveKey = resolveProviderApiKeyPassively) {
   const p = config.providers[providerName];
   if (!p || p.disabled || (p.authMode ?? "key") !== "key" || p.adapter !== "openai-responses" || normalizedBaseUrl(p.baseUrl) !== "https://api.openai.com/v1" || (p.responsesPath !== undefined && p.responsesPath !== "/responses")) throw new Error("Batch requires the enabled official OpenAI API provider. Configure it with ocx login openai-apikey.");
   if (config.runtimeRole === "client" || (p.proxy === undefined ? config.proxy : p.proxy) || Object.keys(p.headers ?? {}).length || p.tlsProfile || p.forwardClientHeaders?.length) throw new Error("Batch requires a local official API project with no custom transport or headers.");
-  if (model && (isDeniedModel(config.deniedModels, { providerName, modelId: model }) || config.blockedModelRedirects?.[model])) throw new Error("This model is blocked or redirected. Choose an allowed native Batch model explicitly.");
+  if (model && (isDeniedModel(config.deniedModels, { providerName, modelId: model })
+    || resolveBlockedModelRedirect(config, model)
+    || crossProviderRedirectTarget(config, providerName, resolveBlockedModelRedirect(config, `${providerName}/${model}`)))) throw new Error("This model is blocked or redirected. Choose an allowed native Batch model explicitly.");
   const ref = p.apiKey;
   if (!ref || (ref.startsWith("keychain:") && !keychainReferenceBelongsToProvider(ref, providerName)) || (p.apiKeyPool?.length && !p.apiKeyPool.some(e => e.key === ref && !e.disabled))) throw new Error("No eligible active OpenAI API key. Select the same project in OpenCodex; Batch never rotates keys.");
   const key = resolveKey(ref);
@@ -37,6 +41,9 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
       const a = args[i];
       if (a === "--json" && !json) json = true;
       else if (verb === "submit" && a === "--dry-run" && !dry) dry = true;
+      else if (verb === "submit" && a.startsWith("--prompt=") && prompt === undefined) {
+        prompt = a.slice("--prompt=".length); if (!prompt) bad();
+      }
       else if ((verb === "submit" && ["--model", "--prompt", "--file"].includes(a)) || (verb === "list" && a === "--after")) {
         const value = args[++i]; if (!value || value.startsWith("--")) bad();
         if (a === "--file") files.push(value);

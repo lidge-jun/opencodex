@@ -17,7 +17,17 @@ ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file
 
 La vista previa muestra los nombres y el número de solicitudes sin subir archivos. Para enviar una sola vez, quita `--dry-run`: el comando devuelve un identificador `batch_…`. Sin archivos se envía una sola instrucción. Cada archivo de texto UTF-8 indicado se procesa por separado: se envían su contenido, el nombre abreviado y la instrucción común. No se incluyen el historial del chat ni el directorio. OpenAI dispone de 24 horas para procesar el lote; si caduca, puede haber resultados parciales. Después del envío puedes cerrar Codex o apagar el equipo. El lote no ejecuta herramientas interactivas ni turnos de seguimiento.
 
-Más tarde usa `ocx batch status BATCH_ID` u `ocx batch results BATCH_ID --json` en el mismo proyecto de la API. Los resultados, incluidos los errores, se asocian con cada entrada numerada. Si perdiste el comprobante, usa `ocx batch list` y comprueba el identificador del archivo de entrada antes de volver a enviar nada. La opción `--after` muestra la página siguiente. Los archivos del lote están sujetos a la política de conservación del proyecto.
+Si el texto de la instrucción empieza literalmente por `--`, usa la forma `--prompt=TEXT`:
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
+```
+
+Conserva la salida del envío. La salida normal de un envío correcto incluye el identificador y el estado del lote, pero no el identificador del archivo de entrada. Al enviar después de la vista previa, añade `--json > batch-receipt.json` para guardar un comprobante JSON con `job.id` y `job.input_file_id`.
+
+Más tarde usa `ocx batch status BATCH_ID` u `ocx batch results BATCH_ID --json` en el mismo proyecto de la API. Los resultados, incluidos los errores, se asocian con cada entrada numerada. `ocx batch list` muestra los lotes de OpenCodex de ese proyecto; `--after BATCH_ID` muestra la página siguiente. Los archivos del lote están sujetos a la política de conservación del proyecto.
+
+Si un error al crear el lote proporcionó un `input_file_id`, compara ese identificador conocido con `ocx batch list` antes de considerar otro envío. Si perdiste un comprobante de éxito y no conservas ni el identificador del lote ni el del archivo de entrada, la lista por sí sola no permite identificar tu trabajo. Consulta los posibles identificadores con `status` y `results` y compara sus detalles y resultados con la tarea original. Si la coincidencia sigue siendo incierta, no vuelvas a enviar automáticamente el mismo trabajo.
 
 Los errores de argumento sobrante de `account list`, `account current`, perfiles principales nativos y comandos de proveedor redactan valores de opciones de credenciales, incluidos `--code`, `--token`, `--api-key`, `--key`, `--secret`, `--password` y `--admin-token`, en ambos formularios `--option value` y `--option=value`. El registro de proveedores locales utiliza `ocx provider add <name> --api-key <key>`; se rechaza un `--api-key=<key>` en línea con su valor editado. `ocx provider edit` no acepta `--api-key`.
 
