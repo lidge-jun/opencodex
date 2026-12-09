@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   DESKTOP_SERVICE_RUNTIME_CONTRACT,
   parseInstallDirReadings,
@@ -6,7 +6,7 @@ import {
   type DesktopRuntimeDeps,
 } from "../../src/service/desktop-runtime";
 import type { DurableBunRuntime } from "../../src/lib/bun-runtime";
-import type { WindowsAclEntry } from "../../src/lib/windows-owner-acl";
+import { setWindowsOwnerAclRunnerForTests, type WindowsAclEntry, type WindowsPrivateEntry } from "../../src/lib/windows-owner-acl";
 import { cliEntry, serviceSourceDir } from "../../src/service/state";
 import { join } from "node:path";
 
@@ -94,18 +94,24 @@ describe("Windows service runtime selection (#8938)", () => {
     expect(read).toBe(false);
   });
 
-  test("HKCU failing any check falls through to HKLM before keeping npm", () => {
+  test("HKLM is tried first; failing any check falls through to HKCU before keeping npm", () => {
     const e = "E:\\APP\\opencodex";
     const d = deps({
-      readInstallDirs: () => [{ root: "HKCU", value: "D:\\Gone\\OpenCodex\\" }, { root: "HKLM", value: e }],
+      readInstallDirs: () => [{ root: "HKCU", value: e }, { root: "HKLM", value: "D:\\Gone\\OpenCodex\\" }],
     });
     const runtime = selectServiceRuntime("scheduler", d);
     expect(runtime.path).toBe(e + "\\ocx.exe");
+    expect(d.lines.join("\n")).not.toContain("Gone");
     const both = deps({ readInstallDirs: () => [{ root: "HKCU", value: "D:\\Gone" }, { root: "HKLM", value: "\\\\server\\share\\OpenCodex" }] });
     expect(selectServiceRuntime("scheduler", both)).toBe(NPM);
-    expect(both.lines.join("\n")).toContain("HKCU");
-    expect(both.lines.join("\n")).toContain("HKLM");
+    expect(both.lines.join("\n")).toMatch(/HKLM .*; HKCU /);
     expect(both.runs).toEqual([]);
+  });
+
+  test("an HKLM installation wins over a usable HKCU one", () => {
+    const d = deps({ readInstallDirs: () => [{ root: "HKCU", value: "E:\\APP\\opencodex" }, { root: "HKLM", value: DIR }] });
+    expect(selectServiceRuntime("scheduler", d).path).toBe(OCX);
+    expect(d.runs.every(run => run[0] === OCX)).toBe(true);
   });
 
   test("unsafe locations are refused before the executable runs", () => {
@@ -141,13 +147,19 @@ describe("the Desktop's own ocx (#8938)", () => {
   const SELF: DurableBunRuntime = { path: OCX, source: "standalone", overrideEnv: "OPENCODEX_BUN_PATH" };
   const record = { version: 2 as const, codexHome: "C:\\c", opencodexHome: "C:\\o", backend: "scheduler" as const, bunPath: NPM.path, cliPath: NPM_CLI };
   const file = { isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
+  const folder = { isDirectory: () => true, isFile: () => false, isSymbolicLink: () => false };
+  const packageStat = (path: string) => {
+    if (path === NPM.path || path === NPM_CLI) return file;
+    if ([NPM.path, NPM_CLI].some(f => f.startsWith(path + "\\"))) return folder;
+    return fakeStat(path);
+  };
   const base: Partial<DesktopRuntimeDeps> = {
     standalone: true, durable: () => SELF, version: () => "2.100.5", readState: () => record,
     desktopInstall: () => ({ dir: DIR, ocxExe: OCX, desktopExe: APP }),
-    lstat: path => (path === NPM.path || path === NPM_CLI ? file : fakeStat(path)),
+    lstat: packageStat,
   };
 
-  test("it carries the recorded package runtime as the wrapper fallback without running anything", () => {
+  test("it carries the recorded package runtime as the wrapper fallback, after the same path and ACL checks", () => {
     const d = deps(base);
     expect(selectServiceRuntime("scheduler", d)).toEqual({
       ...SELF, desktop: { dir: DIR, version: "2.100.5" },
@@ -155,9 +167,27 @@ describe("the Desktop's own ocx (#8938)", () => {
     });
     expect(d.runs).toEqual([]);
     expect(d.lines).toEqual([]);
+    const entries = d.acl[0]!;
+    const bunDir = NPM.path.slice(0, NPM.path.lastIndexOf("\\"));
+    const cliDir = NPM_CLI.slice(0, NPM_CLI.lastIndexOf("\\"));
+    expect(entries).toContainEqual({ path: "C:\\", directory: true, policy: "trusted-ancestry" });
+    expect(entries).toContainEqual({ path: "C:\\Users\\u\\AppData\\Roaming\\npm", directory: true, policy: "trusted-ancestry" });
+    expect(entries).toContainEqual({ path: bunDir, directory: true, policy: "write-private" });
+    expect(entries).toContainEqual({ path: cliDir, directory: true, policy: "write-private" });
+    expect(entries).toContainEqual({ path: NPM.path, directory: false, policy: "write-private" });
+    expect(entries).toContainEqual({ path: NPM_CLI, directory: false, policy: "write-private" });
+    expect(new Set(entries.map(entry => entry.path.toLowerCase())).size).toBe(entries.length);
+  });
+
+  test("a recorded package on another drive than the Desktop is outside it and kept as the fallback", () => {
+    const e = { dir: "E:\\APP\\opencodex", ocxExe: "E:\\APP\\opencodex\\ocx.exe", desktopExe: "E:\\APP\\opencodex\\opencodex-desktop.exe" };
+    const self = { ...SELF, path: e.ocxExe };
+    const runtime = selectServiceRuntime("scheduler", deps({ ...base, durable: () => self, desktopInstall: () => e }));
+    expect(runtime).toMatchObject({ path: e.ocxExe, fallback: { path: NPM.path, cli: NPM_CLI } });
   });
 
   test("without a recorded package runtime, or for another compiled ocx, it is the plain selection", () => {
+    const link = { isDirectory: () => true, isFile: () => false, isSymbolicLink: () => true };
     for (const overrides of [
       { readState: () => ({ ...record, bunPath: OCX, cliPath: null }) },
       { readState: () => ({ ...record, launcherPath: "C:\\npm\\ocx.cmd" }) },
@@ -165,10 +195,15 @@ describe("the Desktop's own ocx (#8938)", () => {
       { readState: () => { throw new Error("unreadable"); } },
       { lstat: fakeStat },
       { readState: () => ({ ...record, bunPath: DIR + "\\bun.exe" }) },
+      { readState: () => ({ ...record, bunPath: "C:\\Users\\u\\AppData\\..\\bun.exe" }) },
+      { readState: () => ({ ...record, cliPath: "\\\\server\\share\\index.ts" }) },
+      { lstat: (path: string) => (path === "C:\\Users\\u\\AppData" ? link : packageStat(path)) },
+      { realpath: (path: string) => (path === NPM.path ? "D:\\elsewhere\\bun.exe" : path) },
+      { aclTrusted: () => false },
       { desktopInstall: () => null },
       { env: { OCX_NO_DESKTOP_HANDOFF: "1" } },
     ] as Partial<DesktopRuntimeDeps>[]) {
-      expect(selectServiceRuntime("scheduler", deps({ ...base, ...overrides }))).toEqual(SELF);
+      expect(selectServiceRuntime("scheduler", deps({ ...base, ...overrides })), JSON.stringify(overrides)).toEqual(SELF);
     }
     expect(selectServiceRuntime("native", deps(base))).toEqual(SELF);
   });
@@ -181,6 +216,60 @@ describe("the Desktop's own ocx (#8938)", () => {
     // From the package itself, the fallback entry is this package's.
     expect(cliEntry({ ...SELF, desktop, fallback: NPM }).fallback).toEqual({ bun: NPM.path, cli: join(serviceSourceDir, "cli", "index.ts") });
     expect("fallback" in cliEntry(NPM)).toBe(false);
+  });
+});
+
+describe("the real Windows ACL policy for a Desktop candidate (#8938)", () => {
+  const USER = "S-1-5-21-9-9-9-1001";
+  const TI = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+  const ace = (flags: number, mask: number, sid: string) => ({ flags, mask, sid });
+  // The stock C:\Program Files\<app> folder ACL, as read on Windows 11: TrustedInstaller, SYSTEM and
+  // Administrators full, Users read/execute, inherit-only GENERIC_ALL for CREATOR OWNER, app packages read.
+  const programFilesApp = { owner: "S-1-5-32-544", aces: [
+    ace(16, 2032127, TI), ace(26, 268435456, TI), ace(16, 2032127, "S-1-5-18"), ace(27, 268435456, "S-1-5-18"),
+    ace(16, 2032127, "S-1-5-32-544"), ace(27, 268435456, "S-1-5-32-544"), ace(16, 1179817, "S-1-5-32-545"),
+    ace(27, -1610612736, "S-1-5-32-545"), ace(27, 268435456, "S-1-3-0"), ace(16, 1179817, "S-1-15-2-1"),
+    ace(27, -1610612736, "S-1-15-2-1"), ace(16, 1179817, "S-1-15-2-2"), ace(27, -1610612736, "S-1-15-2-2"),
+  ] };
+  const systemRoot = { owner: TI, aces: [ace(0, 2032127, TI), ace(3, 2032127, "S-1-5-18"), ace(3, 2032127, "S-1-5-32-544"), ace(3, 1179817, "S-1-5-32-545")] };
+  const installedFile = { owner: "S-1-5-32-544", aces: [ace(16, 2032127, "S-1-5-18"), ace(16, 2032127, "S-1-5-32-544"), ace(16, 1179817, "S-1-5-32-545")] };
+  // A custom data-drive folder that Authenticated Users may modify (the common default on a second drive).
+  const sharedWrite = { owner: USER, aces: [ace(3, 2032127, USER), ace(3, 1245631, "S-1-5-11")] };
+  type Acl = { owner: string; aces: { flags: number; mask: number; sid: string }[] };
+
+  function runner(acls: (path: string) => Acl) {
+    return (entries: readonly WindowsPrivateEntry[]) => {
+      const lines = [`U|${USER}|${USER}|False`];
+      entries.forEach((entry, i) => {
+        const acl = acls(entry.path);
+        lines.push(`E|${i}|${acl.owner}|33796|${acl.aces.length}`);
+        for (const a of acl.aces) lines.push(`A|${i}|0|${a.flags}|${a.mask}|${a.sid}|False`);
+      });
+      return { success: true, timedOut: false, stdout: lines.join("\n") + "\nEND\n" };
+    };
+  }
+  const realAcl = { aclTrusted: undefined } as Partial<DesktopRuntimeDeps>;
+  afterEach(() => setWindowsOwnerAclRunnerForTests(null));
+
+  test("a Program Files installation with the stock inherited ACL is admitted", () => {
+    setWindowsOwnerAclRunnerForTests(runner(path => (path === DIR ? programFilesApp : path === OCX || path === APP ? installedFile : systemRoot)));
+    const d = deps({ ...realAcl, readInstallDirs: () => [{ root: "HKLM", value: DIR }] });
+    expect(selectServiceRuntime("scheduler", d).path).toBe(OCX);
+  });
+
+  test("a folder other users can modify, or that hands them write on new files, is refused before anything runs", () => {
+    const e = "E:\\APP\\opencodex";
+    setWindowsOwnerAclRunnerForTests(runner(path => (path === e ? sharedWrite : path.startsWith(e) ? installedFile : systemRoot)));
+    const shared = deps({ ...realAcl, readInstallDirs: () => [{ root: "HKCU", value: e }] });
+    expect(selectServiceRuntime("scheduler", shared)).toBe(NPM);
+    expect(shared.runs).toEqual([]);
+    expect(shared.lines.join("\n")).toMatch(/other users/);
+
+    const template = { ...programFilesApp, aces: programFilesApp.aces.map(a => (a.sid === "S-1-3-0" ? { ...a, sid: "S-1-5-11" } : a)) };
+    setWindowsOwnerAclRunnerForTests(runner(path => (path === DIR ? template : path === OCX || path === APP ? installedFile : systemRoot)));
+    const inherited = deps({ ...realAcl, readInstallDirs: () => [{ root: "HKLM", value: DIR }] });
+    expect(selectServiceRuntime("scheduler", inherited)).toBe(NPM);
+    expect(inherited.runs).toEqual([]);
   });
 });
 

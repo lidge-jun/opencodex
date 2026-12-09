@@ -63,7 +63,71 @@ describe("Desktop-runtime service wrapper (#8938)", () => {
     expect(seen).toEqual({ argv: ["start", "--port", "10199"], source: "bundled", path: process.execPath, service: "1" });
     const log = readFileSync(serviceLogPath(), "utf8");
     expect(log).toContain("the OpenCodex Desktop runtime is missing");
-    expect(log).toContain("starting the opencodex package runtime instead");
+    expect(log).toContain("starting the opencodex package runtime instead of the OpenCodex Desktop runtime");
+  }, 90_000);
+});
+
+
+describe("Desktop-runtime service wrapper rollback (#8938)", () => {
+  // A fake package CLI: records each start, exits 1 on the runs listed in failRuns, otherwise stays out.
+  function fakeCli(dir: string, failRuns: number[] = []) {
+    const marker = join(dir, "runs.json");
+    const cli = join(dir, "fake-cli.ts");
+    writeFileSync(cli, [
+      'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+      `const path = ${JSON.stringify(marker)};`,
+      "const runs = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : [];",
+      "runs.push({ source: process.env.OCX_BUN_RUNTIME_SOURCE, path: process.env.OCX_BUN_RUNTIME_PATH });",
+      "writeFileSync(path, JSON.stringify(runs));",
+      `process.exit(${JSON.stringify(failRuns)}.includes(runs.length) ? 1 : ${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE});`,
+    ].join("\n"));
+    return { cli, runs: () => JSON.parse(readFileSync(marker, "utf8")) as { source: string; path: string }[] };
+  }
+  // The service log is shared by every test here; each run reads only what it appended.
+  function run(wrapper: string) {
+    const before = existsSync(serviceLogPath()) ? readFileSync(serviceLogPath(), "utf8").length : 0;
+    const result = spawnSync("cmd.exe", ["/d", "/c", wrapper], { timeout: 80_000, encoding: "utf8", env: { ...process.env } });
+    return { status: result.status, log: readFileSync(serviceLogPath(), "utf8").slice(before) };
+  }
+  const occurrences = (text: string, needle: string) => text.split(needle).length - 1;
+
+  test.skipIf(process.platform !== "win32")("a cut-short Desktop image counts as missing, and the package runtime stays in charge while it is", () => {
+    const dir = tempRoot();
+    const bogus = join(dir, "ocx.exe");
+    writeFileSync(bogus, "not an executable");
+    const fake = fakeCli(dir, [1]);
+    const wrapper = join(dir, "opencodex-service.cmd");
+    writeFileSync(wrapper, buildWindowsServiceScript({
+      bun: bogus, bunRuntimeSource: "standalone", cli: null, fallback: { bun: process.execPath, cli: fake.cli },
+    }, 10198, [], { desktopRuntimeWaits: 1 }));
+    const first = run(wrapper);
+    expect(first.status).toBe(0);
+    // Started twice: the first package run exited 1, and the next loop went straight back to it.
+    expect(fake.runs()).toEqual([
+      { source: "bundled", path: process.execPath },
+      { source: "bundled", path: process.execPath },
+    ]);
+    const log = first.log;
+    expect(occurrences(log, "the OpenCodex Desktop runtime is missing")).toBe(1);
+    expect(occurrences(log, "starting the opencodex package runtime instead of the OpenCodex Desktop runtime")).toBe(2);
+    expect(log).not.toContain("bundled Bun is not ready");
+  }, 90_000);
+
+  test.skipIf(process.platform !== "win32")("a Desktop runtime that keeps exiting right after it starts hands over to the package runtime", () => {
+    const dir = tempRoot();
+    const entry = join(dir, "crash.ts");
+    writeFileSync(entry, "process.exit(1);\n");
+    const crash = join(dir, "ocx.exe");
+    expect(spawnSync(process.execPath, ["build", "--compile", entry, "--outfile", crash], { encoding: "utf8" }).status).toBe(0);
+    const fake = fakeCli(dir);
+    const wrapper = join(dir, "opencodex-service.cmd");
+    writeFileSync(wrapper, buildWindowsServiceScript({
+      bun: crash, bunRuntimeSource: "standalone", cli: null, fallback: { bun: process.execPath, cli: fake.cli },
+    }, 10197, [], { desktopRuntimeQuickExits: 1 }));
+    const crashed = run(wrapper);
+    expect(crashed.status).toBe(0);
+    expect(fake.runs()).toEqual([{ source: "bundled", path: process.execPath }]);
+    expect(crashed.log).toContain("the OpenCodex Desktop runtime keeps exiting right after it starts");
   }, 90_000);
 });
 

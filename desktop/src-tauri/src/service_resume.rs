@@ -141,19 +141,16 @@ pub async fn stop_for_update(app: &AppHandle, deadline: Instant) -> Result<(), S
             write_marker(&directory, &config_home).map_err(|error| {
                 format!("the service resume marker could not be written ({error})")
             })?;
-            if let Err(reason) = run_bundled(app, ["service", "stop"], deadline).await {
-                // The service may still be serving; nothing is waiting to resume it.
-                clear_marker(&directory);
-                return Err(reason);
-            }
-            Ok(())
+            // A failed stop keeps the marker: the task may have ended before its proof failed, and
+            // resuming a service that is still running is only an attach.
+            run_bundled(app, ["service", "stop"], deadline).await
         }
     }
 }
 
 /// On a run that proved nothing listens on `config_home`: start the service an update stopped,
-/// if this run is the one it was recorded for. None when there is nothing to resume. The marker is
-/// removed only once the start has returned.
+/// if this run is the one it was recorded for. None when there is nothing to resume. The marker
+/// stays until [`finish_resume`] sees the service answer, so a failed start is tried again.
 pub async fn resume_if_requested(
     app: &AppHandle,
     config_home: &str,
@@ -163,9 +160,14 @@ pub async fn resume_if_requested(
     if !resume_requested(&directory, config_home) {
         return None;
     }
-    let result = run_bundled(app, ["service", "start"], deadline).await;
-    clear_marker(&directory);
-    Some(result)
+    Some(run_bundled(app, ["service", "start"], deadline).await)
+}
+
+/// The resumed service answered: the marker has done its job.
+pub fn finish_resume(app: &AppHandle) {
+    if let Some(directory) = app_directory(app) {
+        clear_marker(&directory);
+    }
 }
 
 #[cfg(test)]

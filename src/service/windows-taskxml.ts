@@ -34,6 +34,9 @@ type WindowsBatchValueKind = "raw" | "path" | "pathList";
  */
 export const DESKTOP_RUNTIME_WAITS = 24;
 
+/** Consecutive Desktop-runtime exits within the minute they started before the package runtime takes over. */
+export const DESKTOP_RUNTIME_QUICK_EXITS = 5;
+
 function windowsBatchSet(name: string, value: string | undefined, kind: WindowsBatchValueKind = "raw"): string | null {
   if (!value) return null;
   const rendered =
@@ -81,7 +84,7 @@ export function buildWindowsServiceScript(
   entry = cliEntry(),
   port = resolveServiceListenPort(),
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
-  options: { desktopRuntimeWaits?: number } = {},
+  options: { desktopRuntimeWaits?: number; desktopRuntimeQuickExits?: number } = {},
 ): string {
   // Provenance rides along with the entry: a second durableBunRuntime() call here could
   // resolve differently from the binary the caller actually baked.
@@ -89,6 +92,7 @@ export function buildWindowsServiceScript(
   // Only the standalone (Desktop) form carries a fallback; the package form already is one.
   const fallback = !cli ? entry.fallback : undefined;
   const waits = options.desktopRuntimeWaits ?? DESKTOP_RUNTIME_WAITS;
+  const quickExits = options.desktopRuntimeQuickExits ?? DESKTOP_RUNTIME_QUICK_EXITS;
   const path = filterTransientServicePath(process.env.PATH ?? "", ";", "win32");
   const lines = [
     "@echo off",
@@ -129,12 +133,12 @@ export function buildWindowsServiceScript(
     '>>"%OCX_SERVICE_LOG%" echo opencodex_home="%OPENCODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo codex_home="%CODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo token_file="%OCX_API_TOKEN_FILE%"',
-    'if not exist "%OCX_BUN%" (',
-    "  call :restore_backup",
-    ")",
+    // The package backup restore needs OCX_PKG_DIR, which a Desktop-runtime wrapper never has.
+    fallback ? null : 'if not exist "%OCX_BUN%" (',
+    fallback ? null : "  call :restore_backup",
+    fallback ? null : ")",
     // Locale dates can contain parentheses. Keep timestamp expansion outside blocks.
     fallback ? 'if not exist "%OCX_BUN%" goto desktop_missing' : 'if not exist "%OCX_BUN%" goto bun_missing',
-    fallback ? 'set "OCX_DESKTOP_WAITS=0"' : null,
     // An in-place npm install extracts the bun package's tiny placeholder before its postinstall
     // swaps in the real binary. Executing it fails with exit 216 and, in an interactive session,
     // a modal "Unsupported 16-Bit Application" dialog that blocks this loop until dismissed.
@@ -142,8 +146,12 @@ export function buildWindowsServiceScript(
     // would turn the comparison into a syntax error that ends the wrapper.
     'set "OCX_BUN_BYTES="',
     'for %%F in ("%OCX_BUN%") do set "OCX_BUN_BYTES=%%~zF"',
-    'if not defined OCX_BUN_BYTES goto bun_not_ready',
-    `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto bun_not_ready`,
+    // A Desktop image that cannot be read or is cut short (an installer mid-write) counts as missing.
+    fallback ? 'if not defined OCX_BUN_BYTES goto desktop_missing' : 'if not defined OCX_BUN_BYTES goto bun_not_ready',
+    fallback ? `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto desktop_missing` : `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto bun_not_ready`,
+    fallback ? 'set "OCX_DESKTOP_WAITS=0"' : null,
+    fallback ? 'set "OCX_FALLBACK_ACTIVE="' : null,
+    fallback ? 'set "OCX_LAUNCH_MINUTE=%TIME:~0,5%"' : null,
     cli ? 'if not exist "%OCX_CLI%" (' : null,
     cli ? "  call :restore_backup" : null,
     cli ? ")" : null,
@@ -152,6 +160,11 @@ export function buildWindowsServiceScript(
     // Stop commands kill the wrapper; a zero child exit alone is not a stop request.
     `if "%ERRORLEVEL%"=="${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE}" goto stopped`,
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] child exited with code %ERRORLEVEL%; restarting in 5s',
+    // A Desktop runtime that keeps exiting within the minute it started is treated as broken.
+    fallback ? 'if not defined OCX_DESKTOP_EXITS set "OCX_DESKTOP_EXITS=0"' : null,
+    fallback ? 'if not "%OCX_LAUNCH_MINUTE%"=="%TIME:~0,5%" set "OCX_DESKTOP_EXITS=0"' : null,
+    fallback ? 'if "%OCX_LAUNCH_MINUTE%"=="%TIME:~0,5%" set /a OCX_DESKTOP_EXITS+=1' : null,
+    fallback ? `if %OCX_DESKTOP_EXITS% GEQ ${quickExits} goto desktop_failing` : null,
     // `timeout` needs console stdin and dies with "Input redirection is not supported"
     // under Task Scheduler, turning the 5s cooldown into a hot restart loop; ping doesn't.
     "ping -n 6 127.0.0.1 >nul",
@@ -167,14 +180,20 @@ export function buildWindowsServiceScript(
     // wait first; after the waits run the package runtime with its own provenance, in a setlocal so
     // the next loop starts the Desktop executable with the wrapper's original markers.
     fallback ? ":desktop_missing" : null,
+    // Once the package runtime has taken over it keeps serving until the Desktop executable is back.
+    fallback ? "if defined OCX_FALLBACK_ACTIVE goto fallback_run" : null,
     fallback ? "set /a OCX_DESKTOP_WAITS+=1" : null,
     fallback ? `if %OCX_DESKTOP_WAITS% GTR ${waits} goto fallback_run` : null,
     fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] the OpenCodex Desktop runtime is missing (for example during a Desktop update); retrying in 5s' : null,
     fallback ? "ping -n 6 127.0.0.1 >nul" : null,
     fallback ? "goto loop" : null,
+    fallback ? ":desktop_failing" : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] the OpenCodex Desktop runtime keeps exiting right after it starts' : null,
     fallback ? ":fallback_run" : null,
     fallback ? 'set "OCX_DESKTOP_WAITS=0"' : null,
-    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] the OpenCodex Desktop runtime is still missing; starting the opencodex package runtime instead' : null,
+    fallback ? 'set "OCX_DESKTOP_EXITS=0"' : null,
+    fallback ? 'set "OCX_FALLBACK_ACTIVE=1"' : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] starting the opencodex package runtime instead of the OpenCodex Desktop runtime' : null,
     fallback ? 'if not exist "%OCX_FALLBACK_BUN%" goto bun_missing' : null,
     fallback ? 'if not exist "%OCX_FALLBACK_CLI%" goto bun_missing' : null,
     fallback ? 'set "OCX_BUN_BYTES="' : null,

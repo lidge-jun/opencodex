@@ -9,7 +9,7 @@
  * such a service around its installer. Everything else keeps the package runtime exactly as before.
  *
  * Nothing here can be nominated by an environment variable or a project file. The location comes
- * from the installer's InstallDir value (HKCU, then HKLM), and is used only when the folder, its
+ * from the installer's InstallDir value (HKLM, then HKCU), and is used only when the folder, its
  * ancestors and both executables are a real, canonical path that only this account or the system
  * can change. The executable runs only after those checks, with a hidden window, no shell and a
  * short timeout. A failed check on one hive moves on to the other, then keeps the package runtime.
@@ -79,7 +79,7 @@ export interface DesktopRuntimeDeps {
 const REGISTRY_SCRIPT = String.raw`
 $ErrorActionPreference='Stop'
 try { [Console]::OutputEncoding=[System.Text.Encoding]::ASCII } catch { }
-foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
+foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)) {
   try {
     $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Registry64)
     $key=$base.OpenSubKey('${INSTALL_KEY}')
@@ -109,7 +109,7 @@ export function parseInstallDirReadings(stdout: string): InstallDirReading[] {
   return readings;
 }
 
-/** The installer's InstallDir from HKCU and HKLM (64-bit view); [] when PowerShell could not run. */
+/** The installer's InstallDir from HKLM and HKCU (64-bit view); [] when PowerShell could not run. */
 export function readDesktopInstallDirs(): InstallDirReading[] {
   const encoded = Buffer.from(REGISTRY_SCRIPT, "utf16le").toString("base64");
   const result = spawnSync(resolveTrustedWindowsPowerShellExe(), [
@@ -130,6 +130,18 @@ function runDesktopOcx(file: string, args: string[]): { status: number | null; s
 
 type Candidate = { usable: true; runtime: DesktopServiceRuntime } | { usable: false; reason: string };
 
+/** A drive-letter path below a drive root: no UNC, device or relative form, no dot segments. */
+function isCanonicalDrivePath(path: string): boolean {
+  return /^[A-Za-z]:\\[^\\]/.test(path) && !path.split("\\").some(part => part === "." || part === ".." || part === "")
+    && win32.normalize(path) === path;
+}
+
+/** True when `path` is `dir` or below it; a path on another drive is outside. */
+function isInside(dir: string, path: string): boolean {
+  const rel = win32.relative(dir.toLowerCase(), path.toLowerCase());
+  return rel === "" || (!win32.isAbsolute(rel) && rel.split("\\")[0] !== "..");
+}
+
 /** Every directory from the drive root down to (excluding) `dir`. */
 function ancestors(dir: string): string[] {
   const list: string[] = [];
@@ -144,9 +156,7 @@ function inspectCandidate(value: string, fallback: DurableBunRuntime, deps: Desk
   const realpath = deps.realpath ?? ((path: string) => realpathSync.native(path));
   const raw = value.trim().replaceAll("/", "\\");
   const dir = raw.length > 3 ? raw.replace(/\\+$/, "") : raw;
-  // A drive-letter path below a drive root: no UNC, device or relative form, no dot segments.
-  if (!/^[A-Za-z]:\\[^\\]/.test(dir) || dir.split("\\").some(part => part === "." || part === ".." || part === "")
-    || win32.normalize(dir) !== dir) {
+  if (!isCanonicalDrivePath(dir)) {
     return { usable: false, reason: "the folder is not an absolute local path" };
   }
   try {
@@ -192,6 +202,11 @@ function inspectCandidate(value: string, fallback: DurableBunRuntime, deps: Desk
  * When this CLI is a Desktop installation's own ocx.exe, the package runtime the service already
  * records becomes the wrapper's fallback, so moving a service onto the Desktop runtime from the
  * Desktop's command keeps the same rollback as moving it from the package.
+ *
+ * The recorded pair is baked into a wrapper that may run it later, so it passes the same checks
+ * as a Desktop candidate: canonical local paths outside the Desktop folder, no links in the path,
+ * regular files, and folders and files only this account or the system can change. Anything else
+ * keeps the plain selection, which has no package fallback.
  */
 function withRecordedPackageFallback(durable: DurableBunRuntime, deps: DesktopRuntimeDeps): DurableBunRuntime {
   const install = (deps.desktopInstall ?? windowsDesktopInstall)();
@@ -201,15 +216,31 @@ function withRecordedPackageFallback(durable: DurableBunRuntime, deps: DesktopRu
   const bun = state?.bunPath;
   const cli = state?.cliPath;
   if (!bun || !cli || state?.launcherPath) return durable;
-  const inside = (path: string) => win32.relative(install.dir.toLowerCase(), path.toLowerCase()).split("\\")[0] !== "..";
-  if (!/^[A-Za-z]:\\/.test(bun) || !/^[A-Za-z]:\\/.test(cli) || inside(bun) || inside(cli)) return durable;
+  for (const file of [bun, cli]) {
+    if (!isCanonicalDrivePath(file) || isInside(install.dir, file)) return durable;
+  }
   const lstat = deps.lstat ?? ((path: string) => lstatSync(path));
+  const realpath = deps.realpath ?? ((path: string) => realpathSync.native(path));
+  const entries = new Map<string, WindowsAclEntry>();
   try {
     for (const file of [bun, cli]) {
+      const parent = win32.dirname(file);
+      for (const path of [...ancestors(parent).slice(1), parent]) {
+        const info = lstat(path);
+        if (info.isSymbolicLink() || !info.isDirectory()) return durable;
+      }
       const info = lstat(file);
       if (info.isSymbolicLink() || !info.isFile()) return durable;
+      if (realpath(file).toLowerCase() !== file.toLowerCase()) return durable;
+      for (const path of ancestors(parent)) {
+        if (!entries.has(path.toLowerCase())) entries.set(path.toLowerCase(), { path, directory: true, policy: "trusted-ancestry" });
+      }
+      entries.set(parent.toLowerCase(), { path: parent, directory: true, policy: "write-private" });
+      entries.set(file.toLowerCase(), { path: file, directory: false, policy: "write-private" });
     }
   } catch { return durable; }
+  const aclTrusted = deps.aclTrusted ?? ((list: WindowsAclEntry[]) => verifyWindowsEntriesAcl(list, WINDOWS_OWNER_ACL_TIMEOUT_MS));
+  if (!aclTrusted([...entries.values()])) return durable;
   return {
     ...durable,
     desktop: { dir: install.dir, version: (deps.version ?? packageVersion)() },
@@ -233,7 +264,11 @@ export function selectServiceRuntime(backend: DesktopRuntimeBackend, deps: Deskt
   if (!deps.readInstallDirs && (deps.testGuardArmed ?? isTestHomeGuardArmed())) return durable;
   const log = deps.log ?? ((line: string) => console.log(line));
   const refused: string[] = [];
-  for (const reading of (deps.readInstallDirs ?? readDesktopInstallDirs)()) {
+  // HKLM first: a machine-wide installation's folder is normally owned by Administrators, while an
+  // HKCU value can be written by anything running as this account.
+  const readings = [...(deps.readInstallDirs ?? readDesktopInstallDirs)()]
+    .sort((a, b) => (a.root === b.root ? 0 : a.root === "HKLM" ? -1 : 1));
+  for (const reading of readings) {
     if (!reading.value) continue;
     const candidate = inspectCandidate(reading.value, durable, deps);
     if (candidate.usable) {
