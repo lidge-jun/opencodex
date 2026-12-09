@@ -1,3 +1,4 @@
+import { recordUpstreamReplayVerdict } from "../lib/turn-replay-receipt";
 import { sealCredentialRefusal } from "./credential-recovery-attempt";
 import { MessagesSseFrameContext, messagesSseEchoRenamedError, messagesSseFrameHooks } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
@@ -1326,6 +1327,8 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   } catch {
     return fail(502, "upstream returned malformed Messages JSON", "api_error");
   }
+  // Without the body tap, this read is where the turn learns of a body veto.
+  recordUpstreamReplayVerdict(parsedMessage);
   if (!isRec(parsedMessage) || parsedMessage.type !== "message") {
     return fail(502, "upstream response was not a Messages result", "api_error");
   }

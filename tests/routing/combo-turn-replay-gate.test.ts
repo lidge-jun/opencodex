@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -191,6 +192,46 @@ describe("failovers that never started the turn keep working", () => {
         if (row.keys !== undefined) expect(new Set(result.keys).size).toBe(row.keys);
       });
     }
+  }
+});
+
+
+describe("native Messages Combo", () => {
+  const messagesError = (retryable: boolean) => new Response("event: error\ndata: " + JSON.stringify({ type: "error",
+    error: { type: "rate_limit_error", message: "rate limited", ...(retryable ? {} : { retryable: false }) } }) + "\n\n",
+  { headers: { "content-type": "text/event-stream" } });
+  const messagesSuccess = () => new Response([
+    { type: "message_start", message: { id: "msg_gate", type: "message", role: "assistant", model: "model", content: [], usage: { input_tokens: 2, output_tokens: 0 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "second answer" } },
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+    { type: "message_stop" },
+  ].map(event => "event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n").join(""), { headers: { "content-type": "text/event-stream" } });
+
+  for (const retryable of [false, true]) {
+    test(retryable ? "a pre-output rate-limit error frame without a veto hops" : "an HTTP 200 error frame with a body veto stays on the first target", async () => {
+      const sends = { first: 0, second: 0 };
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
+        if (host === FIRST) { sends.first += 1; return messagesError(retryable); }
+        if (host === SECOND) { sends.second += 1; return messagesSuccess(); }
+        return originalFetch(input, init);
+      }) as typeof fetch;
+      const release = acquireOwnedSpendHome();
+      try {
+        const config = comboConfig();
+        for (const name of ["first", "second"]) Object.assign(config.providers[name]!, { adapter: "anthropic", baseUrl: "https://" + (name === "first" ? FIRST : SECOND) });
+        config.protocols = { rollout: { managedMessagesNative: true } };
+        saveConfig(config);
+        const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "combo/pair", max_tokens: 16, stream: true, messages: [{ role: "user", content: "ping" }] }),
+        }), config, { model: "", provider: "" });
+        await response.text();
+        expect(sends).toEqual({ first: 1, second: retryable ? 1 : 0 });
+      } finally { release(); }
+    });
   }
 });
 

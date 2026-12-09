@@ -37,6 +37,19 @@ export function observeTurnReplayReceipt(
 
 const hinted = (text: string): boolean => HINTS.some(hint => text.includes(hint));
 
+/**
+ * The one body recorder: a parsed upstream record that the envelope walker reads as an explicit
+ * veto or a replay-refusal code seals its turn. The tap uses it for every byte stream it sees; a
+ * relay that reads the upstream itself without the tap (native Messages, Codex WebSocket frames)
+ * calls it on each record it parses, before acting on that record.
+ */
+export function recordUpstreamReplayVerdict(payload: unknown, state: TurnReplayState | undefined = currentTurnReplayState()): boolean {
+  const verdict = replayRefusalProviderErrorVerdict(payload);
+  const vetoed = verdict.explicitVeto || verdict.refusalCode !== undefined;
+  if (vetoed) sealTurnReplay("body-veto", state);
+  return vetoed;
+}
+
 /** Incremental SSE and JSON veto scanner. Exported for unit tests. */
 export function createReplayVetoScanner(onVeto: () => void) {
   const decoder = new TextDecoder();
