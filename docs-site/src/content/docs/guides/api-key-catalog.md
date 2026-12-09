@@ -924,7 +924,8 @@ CLI headlessly (`claude -p`, `stream-json`) once per turn:
 
 OpenCodex can use a Google Antigravity subscription through Google's own CLI instead of replaying an
 Antigravity credential. The `antigravity-acp` preset starts the official Antigravity CLI as `agy acp --sandbox`
-once per turn and talks to it over the Agent Client Protocol on stdin and stdout:
+for a new session and talks to it over the Agent Client Protocol on stdin and stdout. Eligible follow-up
+turns on the same live WebSocket can reuse the retained CLI process:
 
 ```json
 {
@@ -1004,23 +1005,29 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   `gemini-pro-orchestrator-argon`, `claude-opus-5-5` and `claude-sonnet-5-5`. At each turn the model must also be a
   Gemini or Claude model the CLI offers, confirmed before the prompt is sent; other model families are refused. Codex reasoning effort selects the CLI's thinking level (`xhigh` selects Extra). OpenCodex masks
   recognized credentials in answer and reasoning text from the CLI.
-- **Workspace and permissions:** each turn runs in a new empty private directory outside the OpenCodex home. The CLI's
+- **Workspace and permissions:** a new session starts in an empty private directory outside the OpenCodex home.
+  A resumed session reuses its directory, including any tool catalog staged for an earlier turn. The CLI can remain active after `end_turn`. The CLI's
   permission engine asks before every command and before file access outside that directory, and OpenCodex refuses
   every such request. `--sandbox` asks the CLI to run its terminal commands in its OS sandbox; Google documents that it
   has no effect where that sandbox is unavailable (for example Windows 10 or some Linux containers), so it is extra
   hardening, not a guarantee. Allow rules you set in your own agy settings still apply without asking.
-  On Windows, OpenCodex requires a private directory ACL before launching the CLI. The version probe and each
-  turn use separate workspaces under the system temporary directory. After the CLI starts, OpenCodex waits
+  On Windows, OpenCodex requires a private directory ACL before launching the CLI. The version probe uses
+  its own workspace under the system temporary directory. When a session is retired, OpenCodex waits
   for its leader and process group on POSIX, or for tree termination and leader closure on Windows, before
-  removing the workspace. If cleanup cannot be confirmed, OpenCodex logs a warning, retains
-  the workspace and fails any affected turn. Retained workspaces can accumulate after repeated failures.
+  removing the workspace. If OpenCodex cannot confirm that the process has stopped, it logs a warning
+  and keeps the workspace. If a follow-up encounters that failure before choosing its workspace,
+  it tries a fresh session in a new workspace. Once a workspace has been chosen, cleanup failure
+  can end the turn. For example, if a change of CLI profile or proxy requires stopping the previous
+  process and that stop fails, the follow-up returns an error. Repeated failures can leave multiple workspaces.
 - **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
   with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
-  Because each ACP turn opens a fresh CLI session, `agy` stores per-turn conversation databases under its own CLI data
+  A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active.
+  HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
+  subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
   `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex does not
-  automatically prune the CLI's per-turn conversation databases; preview candidates with
+  automatically prune the CLI's conversation databases; preview candidates with
   `agy conversations clean --older-than 7d --dry-run`, then review the list and rerun
   `agy conversations clean --older-than 7d` without `--dry-run` and confirm to delete them (prefix
   `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` for a named account).
