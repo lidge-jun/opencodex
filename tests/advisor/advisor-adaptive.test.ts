@@ -272,38 +272,60 @@ for (const path of ["normal", "web-search"] as const) {
   });
 }
 
-test("a continuation replaying signed thinking keeps the notice and tool after the last allowance", async () => {
-  const f = fixture(1); const calls = loopback();
-  const plan = f.plan(); const parsed = request(); parsed.stream = true;
-  expect(plan.injectWorkerNotice(parsed, "advisor")).toBe(true);
-  parsed.context.tools = [plan.tool, { name: "write", parameters: {} }];
-  parsed.options.toolChoice = { allowedTools: ["advisor", "write"], mode: "auto" };
-  const signature = "EqQBCkgIBRABGAIiQ".padEnd(96, "A");
-  const advisorLeg = (id: string): AdapterEvent[] => [
-    { type: "text_delta", text: "Checking the plan.", anthropicThinkingSignature: signature },
-    { type: "tool_call_start", id, name: "advisor" },
-    { type: "tool_call_delta", arguments: JSON.stringify({ question: `what next after ${id}?` }) }, { type: "tool_call_end" }, { type: "done" }];
-  const legs = [advisorLeg("repeat-advice"), [{ type: "text_delta", text: "Worker finished" }, { type: "done" }] as AdapterEvent[]];
-  const requests: OcxParsedRequest[] = [parsed];
-  plan.attachGuard(parsed);
-  const events: AdapterEvent[] = [];
-  for await (const event of parsed._advisorGuard!({ parsed,
-    firstEvents: (async function* () { yield* advisorLeg("final-advice"); })(),
-    continuation: next => { requests.push(next); const leg = legs.shift()!; return (async function* () { yield* leg; })(); },
-  })) events.push(event);
-  expect(JSON.stringify(events)).toContain("Worker finished");
-  expect(calls).toHaveLength(1);
-  // The signed turn was produced after the notice and with the advisor declared: both stay in place.
-  for (const continued of requests.slice(1)) {
-    expect(JSON.stringify(continued.context.messages)).toContain(ADVISOR_RUNTIME_NOTICE_START);
-    expect(continued.context.tools!.some(tool => tool.advisor)).toBe(true);
-    expect(continued.options.toolChoice).toEqual({ allowedTools: ["advisor", "write"], mode: "auto" });
-  }
-  // The repeated call is refused by the spent budget without another consultation.
-  expect(requests.at(-1)!.context.messages.at(-1)).toMatchObject({ role: "toolResult", toolCallId: "repeat-advice", isError: true,
-    content: expect.stringContaining("consultation kind: budget") });
-  expect(f.activities.snapshot().map(entry => entry.status)).toEqual(["blocked", "ok"]);
-});
+for (const path of ["normal", "web-search"] as const) {
+  test(`${path} continuation replaying signed thinking keeps the notice and tool through the request limit`, async () => {
+    const f = fixture(1); const calls = loopback();
+    const plan = f.plan(); const parsed = request(); parsed.stream = true;
+    expect(plan.injectWorkerNotice(parsed, "advisor")).toBe(true);
+    parsed.context.tools = [plan.tool, { name: "write", parameters: {} }, { name: "web_search", parameters: {} }];
+    parsed.options.toolChoice = { allowedTools: ["advisor", "write", "web_search"], mode: "auto" };
+    const signature = "EqQBCkgIBRABGAIiQ".padEnd(96, "A");
+    const advisorLeg = (id: string): AdapterEvent[] => [
+      { type: "text_delta", text: "Checking the plan.", anthropicThinkingSignature: signature },
+      { type: "tool_call_start", id, name: "advisor" },
+      { type: "tool_call_delta", arguments: JSON.stringify({ question: `what next after ${id}?` }) }, { type: "tool_call_end" }, { type: "done" }];
+    // One allowed consultation, then two refused calls reach the three-call request limit.
+    const legs: AdapterEvent[][] = [advisorLeg("advice-1"), advisorLeg("advice-2"), advisorLeg("advice-3"),
+      [{ type: "text_delta", text: "Worker finished" }, { type: "done" }]];
+    const requests: OcxParsedRequest[] = [];
+    let output: string;
+    if (path === "normal") {
+      plan.attachGuard(parsed);
+      requests.push(parsed);
+      const events: AdapterEvent[] = [];
+      const first = legs.shift()!;
+      for await (const event of parsed._advisorGuard!({ parsed,
+        firstEvents: (async function* () { yield* first; })(),
+        continuation: next => { requests.push(next); const leg = legs.shift()!; return (async function* () { yield* leg; })(); },
+      })) events.push(event);
+      output = JSON.stringify(events);
+    } else {
+      const adapter: ProviderAdapter = {
+        name: "fixture",
+        buildRequest(next) { requests.push(structuredClone(next)); return { url: "https://worker.test", method: "POST", headers: {}, body: "{}" }; },
+        fetchResponse: async (_request, ctx) => { ctx?.onPhysicalSend?.({ ordinal: 1 }); return new Response("fixture"); },
+        async *parseStream() { yield* legs[requests.length - 1]!; },
+      };
+      const response = await runWithWebSearch({ parsed, adapter, advisor: createAdvisorSidecarStep(plan),
+        backend: "exa", exaApiKey: "fixture", hostedTool: { type: "web_search" }, maxSearches: 1,
+        settings: { model: "worker", reasoning: "low", timeoutMs: 1000 },
+        incomingMeta: { headers: new Headers(), translatorBudget: createTestTranslatorBudget() },
+      });
+      output = await response.text();
+    }
+    expect(output).toContain("Worker finished");
+    expect(requests).toHaveLength(4);
+    expect(calls).toHaveLength(1);
+    // Every send after the signed turn keeps the notice and the declared tool that produced it.
+    for (const continued of requests.slice(1)) {
+      expect(JSON.stringify(continued.context.messages)).toContain(ADVISOR_RUNTIME_NOTICE_START);
+      expect(continued.context.tools!.some(tool => tool.advisor)).toBe(true);
+      expect(continued.options.toolChoice).toEqual({ allowedTools: ["advisor", "write", "web_search"], mode: "auto" });
+    }
+    expect(requests.at(-1)!.context.messages.at(-1)).toMatchObject({ role: "toolResult", toolCallId: "advice-3", isError: true });
+    expect(f.activities.snapshot().map(entry => entry.status)).toEqual(["blocked", "blocked", "ok"]);
+  });
+}
 
 test("unavailable budget fails open for the worker without an expert call", async () => {
   const f = fixture(); const calls = loopback(); const parsed = request(true);

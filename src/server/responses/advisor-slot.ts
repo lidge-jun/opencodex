@@ -233,10 +233,9 @@ export function createAdvisorSidecarStep(plan: AdvisorPlan, initiallyCoolingDown
       }
       // A successful call may spend the final allowance. Preserve its advice, but withdraw
       // the tool before the worker continuation using the policy that is live after the await.
-      // A continuation replaying signed thinking keeps its declared catalog; later calls there
-      // receive the budget refusal without reserving another consultation.
+      // A continuation replaying signed thinking keeps its declared catalog (see below).
       const spent = outcome.blocked === "budget" || plan.coolingDown?.(parsed) === true;
-      coolingDown ||= outcome.blocked === "cooldown" || (spent && !messagesCarryThinkingReplay(parsed.context.messages));
+      coolingDown ||= (outcome.blocked === "cooldown" || spent) && !messagesCarryThinkingReplay(parsed.context.messages);
       return { outcome, message: advisorToolResult(call.id, outcome) };
     },
     unavailableCallResult(id: string): OcxToolResultMessage {
@@ -563,7 +562,9 @@ export function createAdvisorGuard(
         messages.push(retention.history(jsonUtf8Bytes(consulted.outcome) + jsonUtf8Bytes(call.id) + 256, () => consulted.message)!);
       }
 
-      const exhausted = sidecar.exhausted();
+      // Signed or redacted thinking binds the declared catalog: keep the tool, and let further
+      // calls receive refusals without a consultation; beginLeg still bounds the continuations.
+      const exhausted = sidecar.exhausted() && !messagesCarryThinkingReplay(messages);
       const tools = exhausted
         ? parsed.context.tools?.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME)
         : parsed.context.tools;
