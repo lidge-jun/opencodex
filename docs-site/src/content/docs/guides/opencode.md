@@ -125,6 +125,19 @@ If a global or project config also defines the provider under `provider.opencode
 `providers.opencodex`, the launcher prints an informational note: the runtime layer from
 `ocx opencode` overrides it for that launch.
 
+### When an opencode background service is running
+
+An opencode v2 client normally attaches to a background service that is already running. That
+service loaded its config when it started, so it never sees the runtime layer. Before launching,
+`ocx opencode` asks `opencode service status`. If a service is running and you started an
+interactive session, `run`, `mini`, `debug config` or `debug agents`, the launcher adds
+`--standalone` (a private server that reads the runtime layer) and prints one line saying so.
+A launch you already pointed somewhere with `--standalone` or `--server` is left as you wrote it.
+For any other command, or with `--server`, the launcher keeps your arguments and prints a
+warning in place of the "wired" line, because the running service will not load the provider.
+Use `ocx export --client opencode` for a block the service reads. If the status check fails or
+times out (opencode v1 has no service), the launch is unchanged.
+
 ## Putting the block into your own config
 
 `ocx opencode` injects the provider block for one launch only, which means plain `opencode` still
