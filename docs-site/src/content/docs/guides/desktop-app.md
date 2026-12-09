@@ -381,7 +381,8 @@ machine. Run it (the Windows commands are written for PowerShell), then choose *
 - **The proxy is older and runs from the separately installed `opencodex` package** (for example a
   background service installed with npm): `opencodex update --yes --json --version <app version>`.
   If its JSON result does not show `"healthy":true`, run
-  `opencodex service restart`. Taking the
+  `opencodex service restart` (on macOS and Linux, `OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart`,
+  so the command reaches the package rather than the app's `ocx`). Taking the
   proxy over from the app is not a lasting fix, because the service starts it again at the next
   sign-in.
 - **The proxy is older and is a background service already running the app's bundled `ocx`**:

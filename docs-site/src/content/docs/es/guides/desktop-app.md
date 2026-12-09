@@ -194,7 +194,8 @@ que corrige este equipo. Ejecútalo (los comandos de Windows están escritos par
 - **El proxy es más antiguo y se ejecuta desde el paquete `opencodex` instalado por separado** (por
   ejemplo, un servicio en segundo plano instalado con npm): `opencodex update --yes --json --version <app version>`.
   Si su resultado JSON no muestra `"healthy":true`, ejecuta
-  `opencodex service restart`. Tomar el control del proxy desde la aplicación no lo resuelve de forma
+  `opencodex service restart` (en macOS y Linux, `OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart`,
+  para que el comando llegue al paquete y no al `ocx` de la aplicación). Tomar el control del proxy desde la aplicación no lo resuelve de forma
   duradera, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
 - **El proxy es más antiguo y es un servicio en segundo plano que ya ejecuta el `ocx` incluido en la
   aplicación**: `& "<install folder>\ocx.exe" service restart` (en macOS y Linux, la ruta del `ocx` incluido).

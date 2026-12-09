@@ -40,7 +40,8 @@ registered service means `ocx stop`; a registered service whose recorded owner i
 nothing, because the service verbs refuse a foreign owner and the package updater refuses a
 Desktop-owned runtime; a service whose recorded runtime is the bundled `ocx` needs
 `ocx service restart`; a service on the separately installed package is updated to this app's exact
-version with `opencodex update --yes --json --version <v>` (then `opencodex service restart` when its
+version with `opencodex update --yes --json --version <v>` (then `opencodex service restart`, prefixed with `OCX_NO_DESKTOP_HANDOFF=1` on macOS and Linux where the
+package launcher would otherwise hand the verb to the Desktop's `ocx`, when its
 result does not show `"healthy":true`), and the warning says a
 takeover would not last past the next sign-in. Any other runtime, and `match`, `unknown` and
 `incomparable` relations, get no remedy. `ocx status` probes the same supervision evidence.

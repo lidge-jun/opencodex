@@ -112,11 +112,16 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
     // The npm bin name: the Desktop's own PATH entry provides only ocx, so this reaches the
     // package the service runs. An exact version, so the service lands on this app's version.
     const update = `opencodex update --yes --json --version ${cli}`;
+    // On macOS and Linux the package launcher hands every other verb to this Desktop's ocx when its
+    // terminal command is enabled, and a service verb run there would move the service onto it.
+    // `update` is never handed off; the restart opts out explicitly. Windows hands off by PATH only,
+    // and `opencodex` is never the Desktop's command there.
+    const restart = bundle.platform === "win32" ? "opencodex service restart" : "OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart";
     return {
       remedy: update,
       warning: `${head} The background service runs the separately installed opencodex package. `
         + `Update it to ${cli} with: ${update} (if its result does not show "healthy":true, `
-        + "run: opencodex service restart), then choose Retry. "
+        + `run: ${restart}), then choose Retry. `
         + "Taking the proxy over from this app does not last: the service starts it again at the next sign-in.",
     };
   }

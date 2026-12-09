@@ -46,7 +46,12 @@ describe("Desktop runtime skew remedy (#8938)", () => {
     expect(skew.warning).toContain("2.100.3");
     expect(skew.warning).toContain("opencodex update --yes --json --version 2.100.5");
     expect(skew.warning).toContain('"healthy":true');
-    expect(skew.warning).toContain("run: opencodex service restart");
+    expect(skew.warning).toContain("run: opencodex service restart)");
+    expect(skew.warning).not.toContain("OCX_NO_DESKTOP_HANDOFF");
+    // macOS and Linux hand service verbs to the Desktop's ocx; the restart has to stay with the package.
+    const linux = withDesktopSkewRemedy(cliNewer(), ctx({ bundle: { ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" } }));
+    expect(linux.remedy).toBe("opencodex update --yes --json --version 2.100.5");
+    expect(linux.warning).toContain("run: OCX_NO_DESKTOP_HANDOFF=1 opencodex service restart)");
     expect(skew.warning).toContain("next sign-in");
     // The shell's refusal detail says it did not attach; the warning also sits beside an offered takeover.
     expect(skew.warning).not.toContain("did not attach");
