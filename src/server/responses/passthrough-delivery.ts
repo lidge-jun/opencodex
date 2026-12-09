@@ -524,6 +524,16 @@ export async function deliverPassthroughResponse(
     };
     const headers = sanitizePassthroughHeaders(upstreamResponse.headers, passthroughHeaderOptions);
     if (!upstreamResponse.ok) noteUpstreamRequestId(logCtx, headers);
+    // Once the upstream has vetoed replay, by its no-retry header or a body veto, any error that a
+    // local guard or fold makes from that answer carries the veto. A bare 502 would let a Combo or
+    // the client send a turn the upstream may already have run.
+    const holdReplayVeto = (response: Response, bodyVeto = false): Response => {
+      if (bodyVeto || hasExplicitClientReplayVeto(upstreamResponse)) {
+        requireClientReplayVeto(response);
+        applyTerminalRefusalClientHeaders(response.headers);
+      }
+      return response;
+    };
     const resolvedModel = headers.get("openai-model") ?? undefined;
     if (resolvedModel) {
       logCtx.servedModel = resolvedModel;
@@ -1171,16 +1181,16 @@ export async function deliverPassthroughResponse(
             failureHeaders.delete("content-encoding");
             if (upstreamRefusalCode !== undefined) failureHeaders.delete("retry-after");
             const error = presentation!.error;
-            return formatPassthroughUpstreamError(
+            return holdReplayVeto(formatPassthroughUpstreamError(
               failureStatus,
               JSON.stringify({ error, ...(upstreamRefusalCode === undefined ? {} : { retryable: false }) }),
               {
                 headers: failureHeaders,
                 suppressRetryAfter: upstreamRefusalCode !== undefined,
               },
-            );
+            ));
           }
-          return formatErrorResponse(502, "upstream_error", message);
+          return holdReplayVeto(formatErrorResponse(502, "upstream_error", message));
         };
         let raw: BufferedResponsesSseResult | undefined = await collectBufferedResponsesSse(
           passthroughSseBody,
@@ -1243,6 +1253,8 @@ export async function deliverPassthroughResponse(
 
         if (signal.aborted) return cancelAfterValidation();
 
+        // A clean completion can still carry a body veto; errors made from it below keep that verdict.
+        const terminalBodyVeto = replayRefusalVerdict(client.terminal.response).explicitVeto;
         const requiredFailure = terminalReplayHttp ? undefined : await requiredToolFailure(JSON.stringify(client.terminal.response));
         if (requiredFailure) {
           const usage = usageFromResponsesPayload(client.terminal.response.usage);
@@ -1253,7 +1265,7 @@ export async function deliverPassthroughResponse(
             }
             logCtx.usageWireParsed = true;
           }
-          return requiredFailure;
+          return holdReplayVeto(requiredFailure, terminalBodyVeto);
         }
         if (signal.aborted) return cancelAfterValidation();
         let clientJson = JSON.stringify(client.terminal.response);
@@ -1261,7 +1273,9 @@ export async function deliverPassthroughResponse(
           const display = createHostedImageDisplayRewrite();
           try { clientJson = display.json(clientJson); }
           catch (error) {
-            if (error instanceof RangeError) return formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits");
+            if (error instanceof RangeError) {
+              return holdReplayVeto(formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits"), terminalBodyVeto);
+            }
             throw error;
           } finally { display.dispose?.(); }
         }
@@ -1529,13 +1543,7 @@ export async function deliverPassthroughResponse(
       const sourceVeto = explicitVeto || hasExplicitClientReplayVeto(upstreamResponse);
       // A clean completion keeps its body, but any error a local guard makes from it still
       // carries the upstream's no-retry verdict, so a Combo cannot send the turn elsewhere.
-      const holdSourceVeto = (response: Response): Response => {
-        if (sourceVeto) {
-          requireClientReplayVeto(response);
-          applyTerminalRefusalClientHeaders(response.headers);
-        }
-        return response;
-      };
+      const holdSourceVeto = (response: Response): Response => holdReplayVeto(response, explicitVeto);
       if (sourceVeto) {
         let vetoHttp: NativeTerminalReplayHttpEdits | undefined;
         let vetoed: unknown;
@@ -1673,7 +1681,7 @@ export async function deliverPassthroughResponse(
           clientJson = imageDisplay.json(clientJson);
         } catch (error) {
           if (error instanceof RangeError) {
-            return formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits");
+            return holdSourceVeto(formatErrorResponse(502, "upstream_error", "hosted image result exceeds local display limits"));
           }
           throw error;
         } finally { imageDisplay.dispose?.(); }
@@ -1720,11 +1728,11 @@ export async function deliverPassthroughResponse(
             stream = responsesJsonToSseStream(completed);
           } catch (error) {
             if (error instanceof RangeError) {
-              return formatErrorResponse(
+              return holdSourceVeto(formatErrorResponse(
                 502,
                 "upstream_error",
                 "upstream JSON response exceeded the synthesized SSE item limit",
-              );
+              ));
             }
             throw error;
           }
@@ -1763,7 +1771,7 @@ export async function deliverPassthroughResponse(
     }
     if (responseEffects.plaintextV2AgentMessageToolNames.size > 0) {
       try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already closed */ }
-      return formatErrorResponse(502, "upstream_error", "plaintext V2 agent-message response used an unsupported content type");
+      return holdReplayVeto(formatErrorResponse(502, "upstream_error", "plaintext V2 agent-message response used an unsupported content type"));
     }
     // An unclassified passthrough body is relayed directly and has no bounded completion observer;
     // use the same non-error-status success boundary as SSE instead of retaining per-stream state.

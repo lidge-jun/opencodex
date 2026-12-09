@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1731,6 +1731,91 @@ test("a vetoed bounded JSON answer reaches a streaming client as its terminal ev
   expect(terminal?.response).toMatchObject({ status: "incomplete", retryable: false,
     error: { message: "Upstream reported a non-replayable failed completion." } });
   expect(remembered).toEqual([]);
+});
+
+const IMAGE_ITEM = { id: "ig_veto", type: "image_generation_call", status: "failed", result: null };
+const CODEX_FORWARD = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" };
+const sseFrames = (...events: unknown[]) => events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n";
+
+/** Deliver one upstream answer the way the passthrough does, then judge it as a Combo would. */
+async function deliverVetoed(input: {
+  body: string; contentType: string; vetoHeader?: boolean; clientRequestedStream?: boolean; comboAttempt?: boolean;
+  provider?: Record<string, unknown>; localImageClient?: boolean; staticModel?: Record<string, unknown>;
+  plaintextV2?: boolean; rawBody?: Record<string, unknown>;
+}) {
+  const req = new Request("http://127.0.0.1:10100/v1/responses", { headers: input.localImageClient ? { originator: "Codex Desktop" } : {} });
+  const native = {
+    upstreamResponse: new Response(input.body, { headers: { "content-type": input.contentType, ...(input.vetoHeader ? { "x-should-retry": "false" } : {}) } }),
+    upstream: new AbortController(), request: req, connectMs: 1,
+    imageGenCallAliases: new Map(), selfNamedNamespaceScrubAuthorization: new Set(), authorizedBareNamespaceToolAliases: new Map(),
+    routedCustomToolNames: new Set(), routedCustomToolRepairNames: new Set(), declaredWireToolNames: new Set(),
+    routedToolSearchNames: new Set(), functionRepairSchemas: new Map(), declaredNamelessClientCallTypes: new Set(),
+    providerExecutedCallTypes: new Set(), declaredBareWireToolNames: new Set(), undeclaredToolGuardActive: false,
+    rememberPassthroughResponse: true, rememberPassthroughResponseChecked: () => {},
+    normalizeFunctionCompletionJson: (value: string) => value, outboundRequestBody: "{}",
+  };
+  const response = await deliverPassthroughResponse(
+    { req, config: { providers: {}, streamMode: "auto" }, logCtx: {},
+      options: { comboAttempt: input.comboAttempt === true, admission: { kind: "loopback", source: "loopback" } } } as any,
+    { authCtx: { kind: "none" } } as any,
+    { parsed: { stream: false, modelId: "fixture", _rawBody: input.rawBody ?? {} }, clientRequestedStream: input.clientRequestedStream === true,
+      translatorBudget: createTranslatorBudget(),
+      route: { provider: input.provider ?? { adapter: "openai-responses" }, providerName: "fixture", modelId: "fixture",
+        staticPolicy: { model: input.staticModel ?? {} } } } as any,
+    { requestBindings: new Map() } as any,
+    {} as any,
+    { plaintextV2AgentMessageToolNames: new Set(input.plaintextV2 ? ["synthetic_agent"] : []), plaintextV2AgentMessageAliasedToolNames: new Set(),
+      routedMuseToolNameAliases: new Map(), routedNamespaceToolAliases: new Map(), commitReasoningReplayServingRoute: () => {},
+      recordTerminalOutcomes: false } as any,
+    native as any,
+  );
+  const status = response.status;
+  const retry = response.headers.get("x-should-retry");
+  const failure = await consumeComboFailure(response);
+  return { status, retry, nonReplayable: failure.nonReplayable };
+}
+
+describe("a vetoed answer stays non-replayable through every local delivery error", () => {
+  const created = { type: "response.created", response: { id: "resp_veto", object: "response", status: "in_progress", output: [] } };
+  const completed = (output: unknown[], extra: Record<string, unknown> = {}) =>
+    ({ type: "response.completed", response: { id: "resp_veto", object: "response", status: "completed", output, ...extra } });
+  const requiredTool = { tool_choice: "required", tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }] };
+
+  test("buffered SSE without a terminal keeps a header veto", async () => {
+    expect(await deliverVetoed({ provider: CODEX_FORWARD, contentType: "text/event-stream", vetoHeader: true, body: sseFrames(created) }))
+      .toMatchObject({ status: 502, retry: "false", nonReplayable: true });
+  });
+
+  test("buffered SSE clean completion that misses a required tool keeps a body veto", async () => {
+    expect(await deliverVetoed({ provider: CODEX_FORWARD, contentType: "text/event-stream", comboAttempt: true, rawBody: requiredTool,
+      body: sseFrames(created, completed([], { retryable: false })) }))
+      .toMatchObject({ retry: "false", nonReplayable: true });
+  });
+
+  test("buffered SSE hosted-image display overflow keeps a header veto", async () => {
+    expect(await deliverVetoed({ provider: CODEX_FORWARD, contentType: "text/event-stream", comboAttempt: true, localImageClient: true, vetoHeader: true,
+      body: sseFrames(created, completed(Array.from({ length: 129 }, (_, i) => ({ ...IMAGE_ITEM, id: "ig_veto_" + i })))) }))
+      .toMatchObject({ status: 502, retry: "false", nonReplayable: true });
+  });
+
+  test("native JSON hosted-image display overflow keeps a header veto", async () => {
+    expect(await deliverVetoed({ contentType: "application/json", localImageClient: true, vetoHeader: true,
+      body: JSON.stringify(completed(Array.from({ length: 129 }, (_, i) => ({ ...IMAGE_ITEM, id: "ig_veto_" + i }))).response) }))
+      .toMatchObject({ status: 502, retry: "false", nonReplayable: true });
+  });
+
+  test("native JSON over the synthesized SSE item limit keeps a header veto", async () => {
+    const message = (i: number) => ({ id: "msg_veto_" + i, type: "message", role: "assistant", status: "completed", content: [] });
+    expect(await deliverVetoed({ contentType: "application/json", vetoHeader: true, clientRequestedStream: true,
+      staticModel: { responsesUpstreamStreaming: false },
+      body: JSON.stringify(completed(Array.from({ length: 10_001 }, (_, i) => message(i))).response) }))
+      .toMatchObject({ status: 502, retry: "false", nonReplayable: true });
+  });
+
+  test("plaintext V2 answer with an unsupported content type keeps a header veto", async () => {
+    expect(await deliverVetoed({ contentType: "text/plain", vetoHeader: true, plaintextV2: true, body: "plain text" }))
+      .toMatchObject({ status: 502, retry: "false", nonReplayable: true });
+  });
 });
 
 const sparseReplayCases = ["bare code", "bare veto", "flat incomplete", "nested incomplete"].flatMap(kind =>
