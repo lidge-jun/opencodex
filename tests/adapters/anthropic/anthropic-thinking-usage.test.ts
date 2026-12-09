@@ -49,6 +49,17 @@ async function streaming(usage: Record<string, unknown>, stop = "end_turn", eof 
 }
 
 describe("Anthropic reported thinking usage (#6719)", () => {
+  test("a refusal merges terminal usage with the counts already observed", async () => {
+    const frames = [
+      { type: "message_start", message: { usage: { input_tokens: 100, output_tokens: 0 } } },
+      { type: "error", error: { code: "upstream_response_refused" }, usage: { output_tokens: 3 } },
+    ];
+    const body = frames.map(frame => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join("");
+    const events: AdapterEvent[] = [];
+    for await (const event of adapter().parseStream(new Response(body, { headers: { "content-type": "text/event-stream" } }))) events.push(event);
+    expect(terminalUsage(events)).toMatchObject({ inputTokens: 100, outputTokens: 3 });
+  });
+
   test("buffered usage reaches Responses and Chat without double-counting output", async () => {
     const events = await buffered({ ...counts, output_tokens_details: details });
     expect(terminalUsage(events)).toEqual({

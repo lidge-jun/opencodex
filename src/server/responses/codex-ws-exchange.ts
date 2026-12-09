@@ -1,3 +1,9 @@
+import {
+  replayRefusalVerdict, projectReplayRefusal, REPLAY_REFUSAL_NO_RETRY_HEADER,
+  REPLAY_REFUSAL_NO_RETRY_VALUE, retainReplayRefusal, UPSTREAM_RESPONSE_REFUSED_CODE,
+} from "../../lib/upstream-retry";
+import { sealTurnReplay } from "../../lib/turn-replay-gate";
+import { recordUpstreamReplayVerdict } from "../../lib/turn-replay-receipt";
 import { completeIncrementalFrame, recordIncrementalDispatch, type IncrementalPlan } from "./codex-ws-incremental";
 import { NativeSteeringError } from "./native-steering";
 import { NativeContinuationRefusalError } from "./native-continuation-refusal";
@@ -119,6 +125,20 @@ function wrappedRejectionResponse(payload: Record<string, unknown>, prelude: Hea
   }), { status, headers });
 }
 
+function declaredReplayVeto(headers: unknown): boolean {
+  return record(headers) && Object.entries(headers).some(([name, value]) =>
+    name.toLowerCase() === REPLAY_REFUSAL_NO_RETRY_HEADER
+    && (value === false || value === REPLAY_REFUSAL_NO_RETRY_VALUE));
+}
+
+/** Inspect the original cache-miss envelope before dropping fields in HTTP projection. */
+function cacheMissReplayRefusal(payload: Record<string, unknown>, preludeVeto: boolean) {
+  const { refusalCode, explicitVeto } = replayRefusalVerdict(payload);
+  const veto = explicitVeto || preludeVeto || declaredReplayVeto(payload.headers);
+  const code = refusalCode ?? (veto ? UPSTREAM_RESPONSE_REFUSED_CODE : undefined);
+  return code && { code, explicitVeto: veto };
+}
+
 /** The client-facing error of a pre-output refusal projection, from the refusal's own error object. */
 function refusalErrorBody(source: unknown): Record<string, string> {
   const error = record(source) ? source : {};
@@ -173,6 +193,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
     const encoder = new TextEncoder();
     const metadata = url === CODEX_RESPONSES_HTTP_URL ? new CodexWsMetadata(onQuota, metadataContext) : null;
+    let preludeReplayVeto = false;
     const correlation = session.retainable ? new CodexWsCorrelation(session.reused, id => session.hasCompleted(id)) : null;
     let detachOwner = () => {};
     let detachSteering = () => {};
@@ -699,6 +720,11 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       const normalized = normalizeResponsesWsRelayEvent(text, (refusalEligible || incrementalPlan?.delta) && sent && !responseCommitted
         ? payload => { replayUnsafe = responsesFrameIsReplayUnsafe(payload); }
         : undefined);
+      // Seal the turn on an in-frame veto before any successor or cache-miss resend is considered.
+      if (normalized) {
+        if (!recordUpstreamReplayVerdict(normalized.payload, admission.turn)
+          && declaredReplayVeto(normalized.payload.headers)) sealTurnReplay("header-veto", admission.turn);
+      }
       if (!normalized) {
         if (replayUnsafe) commitResponse();
         return;
@@ -710,6 +736,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         try {
           const sanitized = metadata.consume(normalized.payload, rawEncodedText.byteLength);
           if (sanitized !== null) {
+            // Retry policy is per exchange and is not part of public response metadata.
+            if (type === "codex.response.metadata") preludeReplayVeto ||= declaredReplayVeto(normalized.payload.headers);
             relayText = sanitized;
             controlFrame = true;
             controlFrames += 1;
@@ -745,12 +773,33 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         // not accepted. The retained full create belongs to this exchange's admitted caller.
         // Never replay caller-owned IDs, committed output, foreign identities or unknown sends.
         const cacheMissStatus = codexWsWrapperStatus(normalized.payload);
-        if (incrementalPlan?.delta && sent && !responseCommitted && !deferredCommit && relayedEvents === 0
+        const cacheMiss = incrementalPlan?.delta && sent && !responseCommitted && !deferredCommit && relayedEvents === 0
           && type === "error" && normalized.payload.stream_id === undefined
-          && normalized.payload.response_id === undefined && normalized.payload.response === undefined
+          && normalized.payload.response_id === undefined
           && record(normalized.payload.error) && normalized.payload.error.code === "previous_response_not_found"
           && ((!Object.hasOwn(normalized.payload, "status") && !Object.hasOwn(normalized.payload, "status_code"))
-            || (cacheMissStatus !== undefined && cacheMissStatus >= 400 && cacheMissStatus < 500))) {
+            || (cacheMissStatus !== undefined && cacheMissStatus >= 400 && cacheMissStatus < 500));
+        if (cacheMiss) {
+          const refusal = cacheMissReplayRefusal(normalized.payload, preludeReplayVeto);
+          if (refusal) {
+            terminal = true;
+            cleanup();
+            controller.close();
+            session.dispose();
+            const projection = projectReplayRefusal(refusal.code, refusal.explicitVeto);
+            const declared = normalized.payload.headers;
+            const rejection = cacheMissStatus === 429
+              ? new Response(projection.body, { status: 429, headers: rejectionHeaders(
+                record(declared) ? declared : {}, metadata?.snapshot() ?? new Headers(), metadataContext,
+              ) })
+              : retainReplayRefusal(projection);
+            if (cacheMissStatus === 429) rejection.headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE);
+            markCodexWsPreludeProjection(rejection);
+            resolve(rejection);
+            return;
+          }
+        }
+        if (cacheMiss && incrementalPlan && normalized.payload.response === undefined) {
           frameText = incrementalPlan.fullFrameText;
           incrementalPlan = { ...incrementalPlan, frameText, delta: false, sentBytes: incrementalPlan.fullBytes };
           if (signal?.aborted) { onAbort(); return; }

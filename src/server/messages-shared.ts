@@ -1,3 +1,5 @@
+import { currentTurnReplayState } from "../lib/turn-replay-gate";
+import { recordUpstreamReplayVerdict } from "../lib/turn-replay-receipt";
 import type { MessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { MessagesSseFrameContext, messagesSseLocalFrame, type MessagesSseLocalOrigin } from "../lib/messages-sse-error-presentation";
 import { markProxyError } from "../lib/client-error-body";
@@ -119,6 +121,10 @@ export function tapAnthropicSseForLog(
   frames?: MessagesSseFrameContext,
   clientFilter?: MessagesSseErrorFilter,
 ): ReadableStream<Uint8Array> {
+  // This relay is the first reader of a native Messages upstream body (it keeps exact read
+  // pacing, so the generic body tap stays off): it records each event's replay verdict on the
+  // turn before any frame is sanitized for the client (src/lib/turn-replay-gate.ts).
+  const turnReplay = currentTurnReplayState();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let frameParts: string[] = [];
@@ -169,6 +175,7 @@ export function tapAnthropicSseForLog(
     if (!dataLine) return;
     let data: unknown;
     try { data = JSON.parse(dataLine); } catch { data = null; }
+    recordUpstreamReplayVerdict(data, turnReplay);
     if (errorSeen && !(isRec(data) && named(event, data, "ping"))) logCtx.streamErrorFollowed = true;
     if (!isRec(data)) {
       // A malformed event after a stop reason means the turn kept going and was cut.

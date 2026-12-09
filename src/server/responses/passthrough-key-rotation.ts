@@ -1,4 +1,4 @@
-import { isNonReplayableResponse } from "../../lib/upstream-retry";
+import { isAutomaticReplayBlocked, isNonReplayableResponse } from "../../lib/upstream-retry";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { hasKeyPoolFailover, rotateProviderTransportOn429 } from "../../providers/key-failover";
 import type { RouteResult } from "../../router";
@@ -46,7 +46,7 @@ export async function rotatePassthroughKeyOn429<T>(options: {
   refetch: () => Promise<T>;
 }): Promise<T | undefined> {
   const { config, route, parsed, response, adapterName, refetch } = options;
-  if (response.status !== 429 || isNonReplayableResponse(response) || !hasKeyPoolFailover(route.provider)
+  if (response.status !== 429 || isAutomaticReplayBlocked(response) || !hasKeyPoolFailover(route.provider)
     || route.provider._apiKeyAttempt?.distributed || options.budgetSpent()) return;
   const rotated = rotateProviderTransportOn429(config, route.providerName, route.provider, {
     retryAfter: response.headers.get("retry-after"),

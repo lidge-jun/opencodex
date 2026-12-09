@@ -9,6 +9,7 @@ import { parseSidecarSSE } from "../web-search/parse";
 import type { SidecarOutcomeRecorder } from "../web-search/executor";
 import { NATIVE_RESERVE_MODEL } from "../codex/catalog/native-models";
 import { openAiSidecarCreditRefusal } from "../providers/openai-sidecar-credit";
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 
 export interface VisionSettings {
   model: string;
@@ -52,7 +53,7 @@ function validateImageUrl(url: string): string | null {
  * native image input. Reuses selected forwarded OAuth headers. The user's own request text is
  * passed as context so the description is focused. Never throws — returns `{error}` on failure.
  */
-export async function describeImage(
+async function describeImageInHelperScope(
   imageUrl: string,
   detail: string | undefined,
   contextText: string,
@@ -145,4 +146,9 @@ export async function describeImage(
     sidecarExit();
     linkedSignal.cleanup();
   }
+}
+
+/** A helper request, not the caller's turn: its refusals never seal that turn (src/lib/turn-replay-gate.ts). */
+export function describeImage(...args: Parameters<typeof describeImageInHelperScope>): ReturnType<typeof describeImageInHelperScope> {
+  return runOutsideTurnReplay(() => describeImageInHelperScope(...args));
 }
