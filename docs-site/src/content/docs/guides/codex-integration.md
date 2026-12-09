@@ -1466,7 +1466,7 @@ Refresh the main account's quota in Codex Auth after changing your ChatGPT plan.
 authenticated usage response confirms a long window has replaced the five-hour window,
 opencodex removes the old five-hour reading from both request admission and account selection.
 An allowed response with primary and secondary windows can omit the optional tertiary window.
-This recovery uses your included plan allowance and does not require enabling **Use credits**.
+This recovery uses your included plan allowance and does not require enabling **Allow overage**.
 
 For stored ChatGPT Team accounts, OpenCodex checks the workspace balance when the usage API reports credits but leaves the balance blank. This check does not enable spending or redeem a reset.
 Partial or invalid usage data retains the previous block until recovery is confirmed.

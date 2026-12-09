@@ -3049,7 +3049,7 @@ export const en = {
   "codexAuth.creditsAfterLimitAria": "Use credits after the usage limit for {email}",
   "codexAuth.creditsAfterLimitMainHint": "The main account's hard lock (on by default) still stops it first. Turn the lock off to let the main account spend credits.",
   "codexAuth.creditSpend": "Allow overage",
-  "codexAuth.creditSpendAria": "Allow all accounts to spend credits after the usage limit",
+  "codexAuth.creditSpendAria": "Allow overage for all accounts",
   "codexAuth.creditsOn": "Overage allowed",
   "codexAuth.creditsOnSucceeded": "{email} may use credits after its usage limit.",
   "codexAuth.creditsOffSucceeded": "{email} will be switched out at its usage limit, so its credits are kept.",
