@@ -12,7 +12,7 @@ MiniMax publica dos productos de línea de comandos diferentes. OpenCodex integr
 
 ## MiniMax Code
 
-En la página Modelos de OpenCodex, las dos regiones del plan de programación de MiniMax anuncian la entrada de imágenes para `MiniMax-M3` y `MiniMax-M3.1-Flash`. El interruptor **Imagen / multimodal** de un Combo solo está disponible cuando todos los modelos seleccionados admiten la entrada de imágenes. Este interruptor controla las imágenes adjuntas; no habilita la carga de vídeos.
+En la página Modelos de OpenCodex, las dos regiones del plan de programación de MiniMax anuncian la entrada de imágenes para `MiniMax-M4`, `MiniMax-M3` y `MiniMax-M3.1-Flash`. El interruptor **Imagen / multimodal** de un Combo solo está disponible cuando todos los modelos seleccionados admiten la entrada de imágenes. Este interruptor controla las imágenes adjuntas; no habilita la carga de vídeos.
 
 Primero instala MiniMax Code e inicia sesión siguiendo las instrucciones de MiniMax. Después, inicia OpenCodex y conecta la integración reversible mediante archivos:
 
