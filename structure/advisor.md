@@ -203,22 +203,17 @@ gap is visible rather than assumed absent.
 
 ### Same-model workers
 
-An Advisor never consults the routed worker model about its own work. `createAdvisorRuntimePlan`
-(`src/advisor/runtime.ts`) receives the route's `workerProviderName` and `workerModelId` from
-`src/server/responses/sidecar-execution.ts` and resolves the effective Advisor model with
-`resolveAdvisorModelForRoute` (`src/server/advisor-destination.ts`), shared with native eligibility.
-Router preview takes precedence: a reference names the worker only at the same concrete provider and model.
-Combo and policy selectors stay eligible even when named like the worker. If preview or the worker provider is unavailable,
-`advisorModelMatchesWorker` (`src/lib/advisor-model.ts`, re-exported by `src/advisor/settings.ts`)
-falls back to trimmed, case-insensitive comparison of the model id or `provider/model`. When
-`advisor.model` names the worker, `advisor.fallbackModel` is used if it is set and does not name
-the worker; otherwise the plan is null for that request (no synthetic tool, no preflight, no worker
-notice) and one `[advisor] skipped same-model worker=<id>` line is logged. Each consultation
-re-resolves the effective model from live settings: a mid-request change that makes it the worker
-returns the `blocked: "settings"` outcome without dispatch. The consult call, dedup fingerprint,
-activity record, failure retry window and consultation log all carry the effective model. The external MCP / CLI consult
-path (`src/advisor/external-consult.ts`) does not apply this rule: its worker model is a
-client-reported string, not a route.
+`createAdvisorRuntimePlan` (`src/advisor/runtime.ts`) receives `workerProviderName` and `workerModelId`
+from `src/server/responses/sidecar-execution.ts`. It shares `resolveAdvisorModelForRoute`
+(`src/server/advisor-destination.ts`) with native eligibility. Router preview determines whether
+the selector names the same concrete provider/model; combo and policy selectors remain eligible.
+If preview or provider is unavailable, `advisorModelMatchesWorker` (`src/lib/advisor-model.ts`,
+re-exported by `src/advisor/settings.ts`) compares trimmed, case-insensitive model or `provider/model`.
+When `advisor.model` names the worker, a distinct `advisor.fallbackModel` replaces it. Without one,
+the runtime omits the plan, tool, preflight and notice, logging one `[advisor] skipped same-model worker=<id>` line.
+Each consultation resolves live settings; a new same-model conflict yields `blocked: "settings"`
+without dispatch. Consultation, dedup, activity, cooldown and logs use the effective model. External
+MCP/CLI (`src/advisor/external-consult.ts`) is exempt because its worker string is client-reported, not routed.
 
 The loopback call re-enters the normal data plane, so model resolution, provider auth, effort
 mapping, and usage accounting are the routing authority's job. Any model string the router
@@ -350,11 +345,6 @@ FULL latest user text (no truncation) together with the user-turn count. Task id
 correctness boundary, so a 32-bit hash is not acceptable there, and storing only the digest means
 a captured key reveals nothing about the conversation.
 
-Automatic-preflight dedup is ledger-authoritative. The fixed developer policy labels the
-separate user-role payload for the worker. Developer messages are never inspected for suppression. Manual advice
-remains a paired tool result whose `toolName` is the synthetic advisor tool and whose JSON
-`status` is the runtime-owned value `advice`.
-
 The preflight ledger is an atomic CLAIM table, not a has-then-mark pair: `claim` returns
 `claimed` / `inflight` / `complete` / `cooldown` with an ownership token, and a settlement whose
 token no longer matches is a no-op.
@@ -464,9 +454,6 @@ Activity and worker results distinguish a request consultation `limit` from a du
      `complete` (already advised), `cooldown` (recent provider failure), or `saturated` (the
      table is full of live claims). Identity-less clients skip the ledger and fail open.
 
-  Developer-message Advisor text and markers are informational transport and are not used as
-  suppression authority.
-
   An automatic attempt that starts the task retry window adds no message to worker history.
   Other dispatched failures such as timeouts produce an `<opencodex_advisor_unavailable>`
   notice and settle the failure in the claim ledger. No semantic stagnation detection exists. Both policies require current
@@ -554,9 +541,6 @@ that starts a retry window ends the read immediately, without waiting for `[DONE
 Caller cancellation during cleanup takes precedence over the rejection. Ordinary streams end at
 `[DONE]` or EOF. Data fields reset `createInactivitySignal` before EOF (ignoring `: ` heartbeat
 comments; default `timeoutMs` is `600_000` ms / 10 min, max `1_800_000` ms / 30 min).
-`src/server/advisor-destination.ts` shares primary/fallback selection across native Chat, Messages and the Advisor runtime.
-Combo and policy selectors remain eligible for consultation on the bridge;
-unresolved selectors use only the literal fallback described under cross-provider consultation.
 
 For harnesses whose built-in models bypass the OpenCodex proxy,
 `src/server/management/advisor-routes.ts` exposes `POST /api/advisor/consult`, backed by `src/advisor/external-consult.ts` with uniform consent checks
