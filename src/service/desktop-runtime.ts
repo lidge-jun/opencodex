@@ -78,7 +78,8 @@ export interface DesktopRuntimeDeps {
 // non-ASCII folder survives the console code page.
 const REGISTRY_SCRIPT = String.raw`
 $ErrorActionPreference='Stop'
-try { [Console]::OutputEncoding=[System.Text.Encoding]::ASCII } catch { }
+# Base64 values are ASCII either way; a console that refuses the switch keeps its own encoding.
+try { [Console]::OutputEncoding=[System.Text.Encoding]::ASCII } catch { $encodingUnchanged=$true }
 foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)) {
   try {
     $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Registry64)

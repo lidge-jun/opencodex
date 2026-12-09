@@ -161,7 +161,12 @@ function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: st
  */
 export function withDesktopSkewRemedy(skew: VersionSkew, context: DesktopSkewContext): VersionSkew {
   const found = remedyFor(skew, context);
-  return found ? { ...skew, warning: found.warning, remedy: found.remedy } : skew;
+  if (!found) return skew;
+  // The call-operator form is PowerShell's; cmd.exe rejects it, and the app's page names no shell.
+  const shell = context.bundle?.platform === "win32" && found.warning.includes('& "')
+    ? " Run that command in PowerShell."
+    : "";
+  return { ...skew, warning: found.warning + shell, remedy: found.remedy };
 }
 
 /** Injectable readers for {@link liveDesktopSkew}; production reads this home's service records. */

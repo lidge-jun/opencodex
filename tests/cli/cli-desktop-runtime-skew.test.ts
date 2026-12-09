@@ -82,6 +82,13 @@ describe("Desktop runtime skew remedy (#8938)", () => {
     const skew = withDesktopSkewRemedy(cliNewer(), ctx({ service: state({ bunPath: "e:\\app\\OPENCODEX\\ocx.exe", cliPath: null }) }));
     expect(skew.remedy).toBe(OCX + " service restart");
     expect(skew.warning).toContain(OCX + " service restart");
+    // The call operator is PowerShell syntax; cmd.exe rejects it.
+    expect(skew.warning.endsWith(" Run that command in PowerShell.")).toBe(true);
+    const posix = withDesktopSkewRemedy(cliNewer(), ctx({
+      bundle: { ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" },
+      service: state({ bunPath: "/usr/bin/ocx", cliPath: null }),
+    }));
+    expect(posix.warning).not.toContain("PowerShell");
   });
 
   test("a service on some other standalone executable has no command this app can name", () => {
