@@ -510,6 +510,16 @@ describe("advisor declarations on the translated Messages lane", () => {
     expect(betas(wires[0]!)).toContain(BETA);
   });
 
+  test("Claude Code's deferred advisor reaches api.anthropic.com without defer_loading", async () => {
+    const { wires, status } = await claudeTurn({ tools: [{ ...READ, defer_loading: true }, { ...ADVISOR, defer_loading: true }] });
+    expect(status).toBe(200);
+    const tools = wires[0]!.body.tools as Rec[];
+    expect(tools.map(tool => tool.name)).toEqual(["Read", "advisor"]);
+    expect(tools[1]).toMatchObject(ADVISOR);
+    expect(tools.some(tool => "defer_loading" in tool)).toBe(false);
+    expect(betas(wires[0]!)).toContain(BETA);
+  });
+
   test("an Anthropic-compatible gateway does not receive it by default", async () => {
     const { wires } = await claudeTurn({ baseUrl: GATEWAY });
     expect(toolTypes(wires[0]!)).toEqual(["function"]);

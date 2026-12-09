@@ -1179,7 +1179,8 @@ request and returns a `server_tool_use` block named `advisor` followed by an
 `advisor_tool_result`. On the translated path OpenCodex handles it this way:
 
 - A destination whose selected adapter is `anthropic` on first-party `https://api.anthropic.com` receives the
-  declaration as sent and the beta header. An Anthropic-compatible gateway receives them only when
+  declaration as sent and the beta header, minus its `cache_control` and `defer_loading` (this
+  path sends every tool eagerly). An Anthropic-compatible gateway receives them only when
   its provider sets [`forwardAdvisorTool: true`](/reference/configuration/providers/), because a
   gateway without the Advisor would reject every Claude Code request that declares it.
   `forwardAdvisorTool: false` turns it off for first-party Anthropic too. This uses the model's
