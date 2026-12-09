@@ -917,8 +917,14 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
   usage checkpoints, and client replies are encoded with `@bufbuild/protobuf` schemas in
   `cursor/gen/agent_pb.ts` and framed as Connect messages.
 - Decodes compressed replies asynchronously with a 16 MiB per-frame ceiling, a 200× expansion
-  limit with an 8 MiB floor, and a 32 MiB total decoded allowance per turn. Exceeding a compression
-  limit fails the turn. Releasing earlier frames does not replenish the total allowance.
+  limit with an 8 MiB floor, and a 32 MiB cumulative allowance per turn. The allowance applies to
+  frames carrying the compressed flag and counts both decompressed output and unchanged `identity`
+  payload bytes. Identity frames do not reserve additional decoder output capacity. Exceeding a
+  compression limit fails the turn. Releasing earlier frames does not replenish the allowance.
+- Compression-limit failures use the internal transport code `payload_too_large`; unsupported
+  encodings and decoding failures use `invalid_flags`. The adapter reports a sanitized error message
+  without forwarding these codes to clients. Translator-buffer budget failures are reported
+  separately with the public error code `translation_buffer_limit`.
 - Replays conversation state through content-addressed blobs, maps server tool calls back to Codex,
   discovers live Cursor models through the protobuf `GetUsableModels` RPC, and retries only before a
   run request is committed to the wire.
