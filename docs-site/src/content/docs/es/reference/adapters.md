@@ -358,6 +358,9 @@ El `ultra` del cliente se reduce a `max` durante el análisis. Los valores fijad
 
 ## `cursor`
 
+- Descomprime las respuestas de forma asíncrona con un límite de 16 MiB por trama, un límite de expansión de 200× con un mínimo de 8 MiB y un máximo acumulado de 32 MiB por turno. Este máximo se aplica a las tramas con la bandera de compresión y cuenta tanto la salida descomprimida como los bytes sin modificar de la carga `identity`. Las tramas `identity` no reservan capacidad adicional para la salida del decodificador. El turno falla si se supera un límite de compresión. Liberar las tramas anteriores no repone el máximo acumulado.
+- Los fallos por límites de compresión usan el código interno del transporte `payload_too_large`; las codificaciones no admitidas y los fallos de decodificación usan `invalid_flags`. El adaptador informa un mensaje de error saneado sin reenviar estos códigos a los clientes. Los fallos del presupuesto del búfer de traducción se informan por separado con el código de error público `translation_buffer_limit`.
+
 **Objetivos:** `agent.v1.AgentService/Run` de Cursor sobre HTTP/2 Connect streaming en `api2.cursor.sh` por defecto. Con `upstreamHttpVersion: "http1.1"` (o `"h1"`), utiliza el par de compatibilidad HTTP/1.1 de Cursor: `agent.v1.AgentService/RunSSE` para la salida del servidor y `aiserver.v1.BidiService/BidiAppend` para mensajes de cliente. **Auth:** Cursor OAuth /token de acceso desde `provider.apiKey` o la cabecera de autorización reenviada.
 
 - Utiliza `runTurn` en lugar de la ruta ordinaria de extracción / análisis. Las solicitudes, los eventos del servidor, los argumentos de la herramienta, los puntos de control de uso y las respuestas del cliente se codifican con `@bufbuild/protobuf` esquemas en `cursor/gen/agent_pb.ts` y se enmarcan como mensajes de conexión.

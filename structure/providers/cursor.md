@@ -506,11 +506,18 @@ JSON errors and `ErrorDetails`, and `live-transport.ts` decodes numeric gRPC tra
 plus percent-encoded `grpc-message` values. Coverage lives in
 `tests/providers/cursor/cursor-error-details.test.ts`.
 
-`src/adapters/cursor/connect-decompress.ts` handles `CONNECT_FLAG_COMPRESSED` (`0x01`) frames
-bounded by `CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES` (rejecting decompression bombs with
-`payload_too_large` and failing closed on unknown encodings). `src/adapters/cursor/live-transport.ts`
-detaches its `AbortSignal` listener upon settlement and fails fast on HTTP/2 `GOAWAY` frames that
-reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions on `GOAWAY` and
+`src/adapters/cursor/connect-decompress.ts` handles `CONNECT_FLAG_COMPRESSED` (`0x01`) frames with
+asynchronous zlib callbacks. Each decode is bounded by `CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES`,
+a 200x compression ratio with an 8 MiB compatibility floor, and the remaining 32 MiB cumulative
+decompressed allowance for that turn; excess expansion fails with the internal transport code
+`payload_too_large`, and unknown encodings fail closed. Compressed-flag frames using `identity`
+count toward the cumulative allowance without a decoder-specific pause or output reservation.
+`src/adapters/cursor/live-transport.ts` charges each decoded payload as an
+overlapping `cursor_transport` owner before protobuf or END_STREAM parsing and releases it after the
+frame. Its serialized worker checks terminal settlement before starting each queued frame and after
+each asynchronous decode, so a failed turn cannot continue decompressing or parsing its backlog.
+It also detaches its `AbortSignal` listener upon settlement and fails fast on HTTP/2 `GOAWAY` frames
+that reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions on `GOAWAY` and
 `frameError`, letting accepted streams (`id <= lastStreamID`) finish on graceful `NO_ERROR`
 `GOAWAY` while immediately destroying rejected or errored streams. Coverage lives in
 `tests/providers/cursor/cursor-transport-hardening.test.ts`.

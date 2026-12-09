@@ -11,8 +11,14 @@ import {
   TokenDeltaUpdateSchema,
   TurnEndedUpdateSchema,
 } from "../../../src/adapters/cursor/gen/agent_pb";
-import { encodeConnectFrame } from "../../../src/adapters/cursor/framing";
-import { decompressConnectFramePayload } from "../../../src/adapters/cursor/connect-decompress";
+import { ConnectFrameError, encodeConnectFrame } from "../../../src/adapters/cursor/framing";
+import {
+  CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES,
+  CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT,
+  CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES,
+  connectFrameDecompressionLimit,
+  decompressConnectFramePayload,
+} from "../../../src/adapters/cursor/connect-decompress";
 import * as compression from "../../../src/adapters/cursor/connect-decompress";
 import { CursorH2SessionPool } from "../../../src/adapters/cursor/h2-pool";
 import { CursorHttp1BidiConnection } from "../../../src/adapters/cursor/http1-bidi";
@@ -535,5 +541,92 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     const deadline = performance.now() + 2_000;
     while (budget.snapshot().currentBytes > 0 && performance.now() < deadline) await Bun.sleep(1);
     expect(budget.snapshot().currentBytes).toBe(0);
+  });
+
+  test("decompressConnectFramePayload asynchronously preserves supported codecs and rejects ratio bombs", async () => {
+    const ordinary = new TextEncoder().encode("ordinary compressed Cursor frame");
+    const codecs = [
+      { encoding: "gzip", async: "gunzip", sync: "gunzipSync", payload: zlib.gzipSync(ordinary) },
+      { encoding: "deflate", async: "inflate", sync: "inflateSync", payload: zlib.deflateSync(ordinary) },
+      { encoding: "br", async: "brotliDecompress", sync: "brotliDecompressSync", payload: zlib.brotliCompressSync(ordinary) },
+      { encoding: "zstd", async: "zstdDecompress", sync: "zstdDecompressSync", payload: zlib.zstdCompressSync(ordinary) },
+    ] as const;
+    for (const codec of codecs) {
+      const asyncCodec = spyOn(zlib, codec.async);
+      const syncCodec = spyOn(zlib, codec.sync);
+      try {
+        expect(await decompressConnectFramePayload(codec.payload, codec.encoding, CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES)).toEqual(ordinary);
+        expect(asyncCodec).toHaveBeenCalledTimes(1);
+        expect(syncCodec).not.toHaveBeenCalled();
+      } finally {
+        asyncCodec.mockRestore(); syncCodec.mockRestore();
+      }
+    }
+
+    const bomb = new Uint8Array(zlib.gzipSync(Buffer.alloc(16 * 1024 * 1024, 0x41)));
+    const bombLimit = connectFrameDecompressionLimit(
+      bomb.byteLength,
+      16 * 1024 * 1024,
+      CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES,
+    );
+    expect(bombLimit).toBe(CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES);
+    let bombError: unknown;
+    try {
+      await decompressConnectFramePayload(bomb, "gzip", bombLimit);
+    } catch (err) {
+      bombError = err;
+    }
+    expect(bombError).toBeInstanceOf(ConnectFrameError);
+    expect((bombError as ConnectFrameError).code).toBe("payload_too_large");
+    await expect(decompressConnectFramePayload(Uint8Array.of(1, 2, 3), "lz4-unknown", 4096)).rejects.toThrow(
+      /Unsupported Connect frame compression encoding/,
+    );
+  });
+
+  test("Connect decompression limit applies ratio, frame, and cumulative turn ceilings", () => {
+    expect(connectFrameDecompressionLimit(1, 16 * 1024 * 1024, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES))
+      .toBe(CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES);
+    expect(connectFrameDecompressionLimit(64 * 1024, 16 * 1024 * 1024, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES))
+      .toBe(64 * 1024 * CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT);
+    expect(connectFrameDecompressionLimit(64 * 1024, 16 * 1024 * 1024, 4 * 1024 * 1024))
+      .toBe(4 * 1024 * 1024);
+    expect(() => connectFrameDecompressionLimit(1, 16 * 1024 * 1024, 0))
+      .toThrow(expect.objectContaining({ code: "payload_too_large" }));
+  });
+
+  test("the live transport stops decoding valid unknown-field frames after its cumulative allowance", async () => {
+    const raw = Buffer.alloc(CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES, 0x41);
+    // Unknown field 100, length-delimited: protobuf accepts and ignores the ordinary payload.
+    let length = raw.byteLength - 6;
+    const header = [0xa2, 0x06];
+    while (length >= 0x80) { header.push((length & 0x7f) | 0x80); length >>>= 7; }
+    header.push(length);
+    expect(header).toHaveLength(6);
+    raw.set(header);
+    const frame = encodeConnectFrame(zlib.gzipSync(raw), { compressed: true });
+    const decode = spyOn(compression, "decompressConnectFramePayload");
+    const budget = createTestTranslatorBudget();
+    const transport = createLiveCursorTransport({
+      provider: { adapter: "cursor", baseUrl: "https://cursor.example", apiKey: "fixture", upstreamHttpVersion: "http1.1" },
+      fetch: scriptedHttp1Fetch(Array(5).fill(frame), {
+        "content-type": "application/connect+proto", "connect-content-encoding": "gzip",
+      }), translatorBudget: budget, firstFrameTimeoutMs: 2_000,
+    });
+    const events: CursorServerMessage[] = [];
+    let failure: unknown;
+    try {
+      for await (const event of transport.run({ modelId: "fixture", conversationId: "cursor_cumulative_limit",
+        system: [], messages: [{ role: "user", content: "hi" }] })) events.push(event);
+    } catch (error) { failure = error; }
+    finally { await transport.close?.(); }
+    try {
+      expect(failure).toMatchObject({ code: "payload_too_large" });
+      expect(String(failure)).toContain("33554432 bytes per turn");
+      expect(decode).toHaveBeenCalledTimes(4);
+      expect(events.some(event => event.type === "done")).toBe(false);
+      const deadline = performance.now() + 2_000;
+      while (budget.snapshot().currentBytes > 0 && performance.now() < deadline) await Bun.sleep(1);
+      expect(budget.snapshot().currentBytes).toBe(0);
+    } finally { decode.mockRestore(); }
   });
 });

@@ -1,12 +1,33 @@
 import zlib from "node:zlib";
-import { promisify } from "node:util";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { ConnectFrameError } from "./framing";
 
-const gunzip = promisify(zlib.gunzip);
-const inflate = promisify(zlib.inflate);
-const brotliDecompress = promisify(zlib.brotliDecompress);
-const zstdDecompress = promisify(zlib.zstdDecompress);
+/** Match the established inbound compression-bomb policy while preserving small valid frames. */
+export const CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT = 200;
+export const CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES = 8 * 1024 * 1024;
+export const CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES = 32 * 1024 * 1024;
+
+/** Bound one decode by its ratio, the Connect frame cap, and the turn's remaining allowance. */
+export function connectFrameDecompressionLimit(
+  compressedBytes: number,
+  maxFrameBytes: number,
+  remainingTurnBytes: number,
+): number {
+  if (remainingTurnBytes <= 0) {
+    throw new ConnectFrameError(
+      "payload_too_large",
+      `Decompressed Connect frames exceed ${CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES} bytes per turn`,
+    );
+  }
+  return Math.min(
+    maxFrameBytes,
+    remainingTurnBytes,
+    Math.max(
+      CURSOR_CONNECT_COMPRESSION_RATIO_FLOOR_BYTES,
+      compressedBytes * CURSOR_CONNECT_COMPRESSION_RATIO_LIMIT,
+    ),
+  );
+}
 
 export function connectFrameEncoding(payload: Uint8Array, encoding: string | undefined): string {
   return encoding?.trim().toLowerCase()
@@ -15,8 +36,8 @@ export function connectFrameEncoding(payload: Uint8Array, encoding: string | und
 
 /**
  * Bounded decompression for Connect frames carrying `CONNECT_FLAG_COMPRESSED` (`0x01`).
- * Uses `maxOutputLength` so a small compressed payload cannot expand past the Connect
- * frame budget (gzip-bomb defense). Unknown encodings fail closed.
+ * Uses asynchronous zlib work and `maxOutputLength`; the caller derives that limit from the
+ * frame, ratio, and cumulative turn budgets. Unknown encodings fail closed.
  */
 export async function decompressConnectFramePayload(
   payload: Uint8Array,
@@ -28,29 +49,42 @@ export async function decompressConnectFramePayload(
   const normalized = connectFrameEncoding(payload, encoding);
   if (normalized === "identity") {
     if (payload.byteLength > maxOutputBytes) throw outputLimit(maxOutputBytes);
-    // The other codecs yield through their native callbacks. An identity run also lets
-    // timers, transport cancellation and unrelated requests run between framed messages.
     await yieldTurn(undefined, { signal });
     return payload;
   }
 
   try {
-    // zlib requires a positive native ceiling even when only an empty output is allowed.
     const options = { maxOutputLength: Math.max(1, maxOutputBytes), signal };
     let out: Buffer;
     switch (normalized) {
       case "gzip":
       case "x-gzip":
-        out = await gunzip(payload, options);
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.gunzip(payload, options, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       case "deflate":
-        out = await inflate(payload, options);
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.inflate(payload, options, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       case "br":
-        out = await brotliDecompress(payload, options);
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.brotliDecompress(payload, options, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       case "zstd":
-        out = await zstdDecompress(payload, options);
+        out = await new Promise<Buffer>((resolve, reject) => {
+          zlib.zstdDecompress(payload, options, (error, result) => {
+            if (error) reject(error); else resolve(result);
+          });
+        });
         break;
       default:
         throw new ConnectFrameError(
@@ -58,14 +92,24 @@ export async function decompressConnectFramePayload(
           `Unsupported Connect frame compression encoding: ${normalized}`,
         );
     }
-    if (out.byteLength > maxOutputBytes) throw outputLimit(maxOutputBytes);
+    if (out.byteLength > maxOutputBytes) {
+      throw new ConnectFrameError(
+        "payload_too_large",
+        `Decompressed Connect frame exceeds ${maxOutputBytes} bytes`,
+      );
+    }
     signal?.throwIfAborted();
     return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof ConnectFrameError) throw error;
     const code = (error as { code?: unknown })?.code;
-    if (code === "ERR_BUFFER_TOO_LARGE") throw outputLimit(maxOutputBytes);
+    if (code === "ERR_BUFFER_TOO_LARGE") {
+      throw new ConnectFrameError(
+        "payload_too_large",
+        `Decompressed Connect frame exceeds ${maxOutputBytes} bytes`,
+      );
+    }
     throw new ConnectFrameError(
       "invalid_flags",
       `Failed to decompress ${normalized} Connect frame: ${error instanceof Error ? error.message : String(error)}`,

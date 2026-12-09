@@ -3,7 +3,7 @@ import http2 from "node:http2";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { namespacedToolName, type OcxProviderConfig, type OcxUsage } from "../../types";
 import { CONNECT_FLAG_END_STREAM, CONNECT_FRAME_HEADER_BYTES, ConnectFrameError, consumeConnectFrames, encodeConnectFrame } from "./framing";
-import { connectFrameEncoding, decompressConnectFramePayload } from "./connect-decompress";
+import { connectFrameDecompressionLimit, connectFrameEncoding, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES, decompressConnectFramePayload } from "./connect-decompress";
 import { CursorFrameWork } from "./frame-work";
 import {
   CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
@@ -1265,6 +1265,7 @@ class LiveCursorTransport implements CursorTransport {
     let backlog = new Uint8Array();
     let backlogStart = 0;
     let backlogEnd = 0;
+    let decompressedTurnBytes = 0;
     const BACKLOG_COMPACT_MIN_SAVINGS = 64 * 1024;
     const appendBacklog = (chunk: Uint8Array): void => {
       const used = backlogEnd - backlogStart;
@@ -1370,14 +1371,20 @@ class LiveCursorTransport implements CursorTransport {
       if (encoding === undefined || encoding === "identity") {
         if (frameAbort.signal.aborted) return;
         const payload = encoding === undefined ? frame.payload
-          : await decompressConnectFramePayload(frame.payload, encoding, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, frameAbort.signal);
-        if (!frameAbort.signal.aborted) await dispatchFrame(frame.flags, payload);
+          : await decompressConnectFramePayload(frame.payload, encoding, connectFrameDecompressionLimit(frame.payload.byteLength,
+            CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES - decompressedTurnBytes), frameAbort.signal);
+        if (!frameAbort.signal.aborted) {
+          if (encoding === "identity") decompressedTurnBytes += payload.byteLength;
+          await dispatchFrame(frame.flags, payload);
+        }
         return;
       }
       let payload: Uint8Array;
       try {
         if (frameAbort.signal.aborted) return;
-        const ceiling = Math.min(CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, this.translatorBudget.availableTurnBytes(),
+        const frameCeiling = connectFrameDecompressionLimit(frame.payload.byteLength,
+          CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, CURSOR_CONNECT_MAX_DECOMPRESSED_TURN_BYTES - decompressedTurnBytes);
+        const ceiling = Math.min(frameCeiling, this.translatorBudget.availableTurnBytes(),
           CURSOR_TRANSPORT_MAX_BUFFERED_BYTES - this.transportBufferedBytes);
         // Reserve before starting the asynchronous codec. Its native minimum output allowance is one byte.
         const transportAllowance = this.transportBufferedBytes + ceiling;
@@ -1388,13 +1395,15 @@ class LiveCursorTransport implements CursorTransport {
         try {
           payload = await decompressConnectFramePayload(frame.payload, encoding, ceiling, frameAbort.signal);
         } catch (error) {
-          if (ceiling < CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES && error instanceof ConnectFrameError && error.code === "payload_too_large") {
+          if (ceiling < frameCeiling && error instanceof ConnectFrameError && error.code === "payload_too_large") {
             throw new TranslatorBudgetExceededError("cursor_transport", transportAllowance);
           }
           throw error;
         } finally { this.releaseTransportBytes(ceiling); }
         // Replace the ceiling with actual retained output in the same synchronous turn.
         if (frameAbort.signal.aborted) return;
+        // CPU allowance is cumulative even when decoded buffers are released after mapping.
+        decompressedTurnBytes += payload.byteLength;
         this.reserveTransportBytes(payload.byteLength);
         bidi?.setDecodeReservation(0);
       } finally {

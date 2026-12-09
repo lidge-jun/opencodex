@@ -153,7 +153,7 @@ envelopes, and real HTTP streams; `tests/server/inbound-body-budget.test.ts` cov
 ## Stream-buffer accounting
 
 The translator budget's `availableTurnBytes()` reports remaining hard capacity and excludes observation-only copies.
-The high-water counter includes reservations such as a Cursor decoder's output ceiling and can differ from actual process memory usage.
+The high-water counter includes reservations such as a Cursor decoder's output ceiling and can differ from actual process memory usage. The [Cursor compression contract](../providers/cursor.md#structured-errordetails-compressed-connect-frames-and-h2-goaway) separately bounds cumulative decode work; releasing live-memory reservations does not replenish that allowance.
 
 Responses terminal repair in `src/server/responses-terminal-repair.ts` measures each new decoded fragment in the shared incremental SSE block buffer.
 Draining subtracts consumed bytes and retains the suffix count. Delimiter searches resume at the scan cursor, and consumed prefixes are compacted before yielding.
