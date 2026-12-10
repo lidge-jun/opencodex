@@ -688,6 +688,26 @@ Las cuentas guardadas con **Usar créditos tras el límite** activado renuevan l
 
 <a id="cancelling-main-account-device-reauthentication"></a>
 
+### Usar créditos al final en todo el grupo
+
+Si todavía no tienes una sección `codexPool`, créala con
+`ocx config set codexPool '{"creditsLast":true}'`. Si ya existe, usa
+`ocx config set codexPool.creditsLast true` para conservar los demás ajustes del grupo.
+
+Este ajuste opcional está desactivado de forma predeterminada. Al activarlo, el enrutamiento automático de Pool prefiere
+las cuentas que no han alcanzado un límite de uso incluido conocido dentro de la cohorte de modelos aplicable.
+En la selección automática de Daybreak se elige primero el modelo apto más reciente. Si esa cohorte solo
+contiene cuentas que gastarían créditos, un modelo anterior con uso incluido no pasa delante.
+Dentro de una cohorte, una cuenta con uso incluido se prefiere a una cuenta de mayor prioridad que está en su límite y
+permite gastar créditos. El orden y la estrategia configurados siguen aplicándose dentro de cada grupo de uso. Las cuentas
+sin medición no se consideran agotadas.
+
+Una conversación existente puede cambiar de cuenta en su siguiente turno si su cuenta actual gastaría créditos
+y otra cuenta apta puede atenderla sin hacerlo ni rebajar el modelo. Esto puede costar una caché de prompt ya caliente.
+Las respuestas activas no se interrumpen. Las rutas exactas de cuenta, una selección manual efectiva,
+el modo Direct y los adjuntos propiedad de una cuenta mantienen su comportamiento actual. El ajuste no
+activa el gasto de créditos en ninguna cuenta ni canjea restablecimientos de uso.
+
 ### Cancelación de la reautenticación del dispositivo de la cuenta principal
 
 Cuando se cancela la reautenticación del dispositivo de la cuenta principal, un fallo temporal de la red o una respuesta con un estado desconocido o no terminal, mantiene el flujo activo y la indicación de fallo de cancelación para que se pueda volver a intentar la cancelación. El sondeo de estado normalmente continúa, por lo que aún se puede detectar un inicio de sesión que se complete. Si un fallo de cancelación reintentable se superpone a una respuesta de estado GET no 2xx mientras el flujo es `pending` o `committing`, cualquier orden de respuesta conserva el reintento de cancelación en ese mismo flujo, con su último código de dispositivo proporcionado por el servidor, URL de verificación y fase. El fallo GET HTTP aún deja de ser consultado, pero la cancelación puede ser reintentada sin iniciar un segundo POST de inicio de sesión. Una respuesta del terminal `failed` libera el flujo y muestra la razón normalizada del fallo; solo `succeeded` informa del éxito del inicio de sesión. Una respuesta confirmada `cancelled` libera el flujo para que se pueda iniciar un nuevo inicio de sesión del dispositivo. Una respuesta definitiva HTTP 404 con el código `unknown_flow` también libera el ID de flujo caducado para que se pueda iniciar un nuevo inicio de sesión del dispositivo, pero no informa un inicio de sesión exitoso o una cancelación confirmada. Las respuestas POST, GET o DELETE tardías de un flujo anterior no pueden cambiar el nuevo flujo o informar el éxito de inicio de sesión para él.
