@@ -29,7 +29,7 @@ export {
   type AtomicWriteAsyncTestSeam,
   type AtomicWriteIO,
 } from "./config/atomic-write";
-export { expandUserPath, getConfigDir, getConfigPath, hardenConfigDir } from "./config/paths";
+export { chmodIfDrifted, expandUserPath, getConfigDir, getConfigPath, hardenConfigDir } from "./config/paths";
 export {
   getPidPath,
   getRuntimePortPath,

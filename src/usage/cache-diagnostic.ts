@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { codexConversationIdentity } from "../codex/lineage";
-import { getConfigDir } from "../config";
+import { chmodIfDrifted, getConfigDir } from "../config";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import type { CacheTelemetryProvenance } from "./log";
 
@@ -347,7 +347,7 @@ function ensureDir(): void {
   const dir = getConfigDir();
   recordOwnedConfigPath(dir, cacheDiagnosticPath());
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { chmodSync(dir, 0o700); } catch { /* best-effort */ }
+  try { chmodIfDrifted(dir, 0o700); } catch { /* best-effort */ }
 }
 
 function trimRollingFile(path: string): void {
