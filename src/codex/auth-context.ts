@@ -65,7 +65,7 @@ import {
   type CodexThreadLineage,
 } from "./lineage";
 import {
-  cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE,
+  cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE, ULTRA_FAST_UNAVAILABLE_MESSAGE,
   modelGrantRefusalMessage,
   entitledCodexAccountIdsForModel,
   isDirectCallerEntitledToCodexModel,
@@ -1148,9 +1148,7 @@ async function resolveCodexAuthContextUnannotated(
   // selectors (fixed account, Reserve) and Direct mode are operator choices outside the policy.
   // Read from the routing config, the same object the shared usability decision reads.
   const ultraFastPool = mode === "pool" && options.serviceTier === "ultrafast";
-  const unavailableUltraFast = () => new CodexModelAvailabilityError(
-    "temporarily_unavailable", "No eligible Codex account is available for Ultra Fast. Check the account roster grant, ultraFastAccountIds allowlist, and exhausted usage windows.",
-  );
+  const unavailableUltraFast = () => new CodexModelAvailabilityError("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE);
   if (ultraFastPool && (!options.modelId || config.ultraFastAccountIds?.length === 0)) throw unavailableUltraFast();
   const poolOnlyApplies = mode === "pool" && fixedAccountId === undefined && codexPoolOnlyExcludesMain(config);
   const quotaScope = codexQuotaScopeForModel(options.modelId);
@@ -1379,12 +1377,8 @@ async function resolveCodexAuthContextUnannotated(
     const entitledAccountIds = entitlementSnapshot
       ? daybreakRanks ? new Set(daybreakRanks.keys()) : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
       : undefined;
-    let modelEligibleAccountIds = eligibleCodexPoolAccountIdsForModel(config, {
-      entitledAccountIds,
-      ultraFastModelId: ultraFastPool ? options.modelId : undefined,
-      ultraFastModelsByAccount: entitlementSnapshot?.ultraFastModelsByAccount,
-      excludeAccountIds,
-    });
+    let modelEligibleAccountIds = eligibleCodexPoolAccountIdsForModel(config, { entitledAccountIds, excludeAccountIds,
+      ultraFastModelId: ultraFastPool ? options.modelId : undefined, ultraFastModelsByAccount: entitlementSnapshot?.ultraFastModelsByAccount });
     if (ultraFastPool && !poolOnlyApplies && await callerUltraFastEligible()) {
       modelEligibleAccountIds = new Set([...(modelEligibleAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]);
     }

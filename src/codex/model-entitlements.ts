@@ -1957,3 +1957,6 @@ export function repeatsObservedModelRefusal(
   return fixedAccountId === undefined && pinnedAccountId !== accountId
     && deniedModelAccountIds?.has(accountId) === true && observedDeniedModelAccountIds?.has(accountId) === true;
 }
+
+/** Refusal when an Ultra Fast turn has no eligible Pool account; names every remedy. */
+export const ULTRA_FAST_UNAVAILABLE_MESSAGE = "No eligible Codex account is available for Ultra Fast. Check the account roster grant, ultraFastAccountIds allowlist, and exhausted usage windows.";
