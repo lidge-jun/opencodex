@@ -124,19 +124,29 @@ function readRun(result: SshResult): DesktopDocument | null {
 export interface DesktopRoute { updateRoute: UpdateRoute; updateReason: string }
 /** No answer, an older Child, or a document the Home cannot read: the plan's own row stands. */
 export const DESKTOP_UNCHANGED: DesktopRoute = { updateRoute: "owner-action", updateReason: "desktop-app-owned" };
+/** The same for a Debian-package install: its apt guidance (debChildUpdateHint) stands. */
+export const DEB_UNCHANGED: DesktopRoute = { updateRoute: "owner-action", updateReason: "deb-managed" };
+/** Root the Child's own ocx update --desktop can use without a prompt: it runs as root or sudo -n works. */
+const DEB_ELEVATIONS: ReadonlySet<string> = new Set(["elevated", "available", "not-required"]);
 
 /**
- * The route a Desktop Child's check supports. desktop-request only for the macOS bundle whose account can replace it,
- * whose published version is exactly the Home's and newer than the install.
+ * The route a Desktop Child's check supports. desktop-request only for a macOS bundle whose account can replace it, or a
+ * Debian package the account can install as root without a prompt, whose published version is exactly the Home's and
+ * newer than the install. unchanged is the plan's own row, kept for no answer, an older Child or an unreadable document.
  */
-export function classifyDesktopCheck(result: SshResult | null, homeVersion: string): DesktopRoute {
+export function classifyDesktopCheck(result: SshResult | null, homeVersion: string, unchanged: DesktopRoute = DESKTOP_UNCHANGED): DesktopRoute {
   const doc = result ? readRun(result) : null;
   // usage: a headless CLI that predates --version. The owner updates the app once; later updates can come from the Home.
-  if (!doc || doc.outcome === "usage") return DESKTOP_UNCHANGED;
-  if (doc.outcome === "unsupported-installation" || doc.platform !== "macos" || doc.installKind !== "app-bundle" || !doc.capability?.supported) {
+  if (!doc || doc.outcome === "usage") return unchanged;
+  const deb = doc.platform === "linux" && doc.installKind === "deb";
+  if (deb) {
+    // No prompt-free root: a Home update could only stop at elevation-required, so the owner action stays.
+    if (doc.outcome === "unsupported-installation" || !doc.capability?.supported || !DEB_ELEVATIONS.has(doc.capability.elevation ?? "")) {
+      return unchanged.updateReason === "deb-managed" ? unchanged : { updateRoute: "owner-action", updateReason: "desktop-headless-unsupported" };
+    }
+  } else if (doc.outcome === "unsupported-installation" || doc.platform !== "macos" || doc.installKind !== "app-bundle" || !doc.capability?.supported) {
     return { updateRoute: "owner-action", updateReason: "desktop-headless-unsupported" };
-  }
-  if (doc.capability.elevation !== "not-required") return { updateRoute: "owner-action", updateReason: "desktop-elevation-required" };
+  } else if (doc.capability.elevation !== "not-required") return { updateRoute: "owner-action", updateReason: "desktop-elevation-required" };
   if (doc.outcome === "refused" && doc.reason === "version_mismatch") return { updateRoute: "none", updateReason: "target-mismatch" };
   if (doc.outcome === "old-runtime-serving") return { updateRoute: "owner-action", updateReason: "desktop-runtime-stale" };
   if (doc.outcome === "up-to-date" && doc.installedVersion === homeVersion) return { updateRoute: "none", updateReason: "up-to-date" };

@@ -18,6 +18,7 @@ import { codexSettingsDigest, projectHomeCodexSettings } from "./codex-settings"
 import { packageVersion } from "../lib/package-version";
 import { setCatalogAutoRefreshLinkFanout } from "../codex/catalog-auto-refresh";
 import type { OcxConfig } from "../types";
+import { resolveChildBinarySource } from "./child-binary-source";
 
 /**
  * The running Home's Child-ops host (050): builds the engine env and the catalog fan-out scheduler. Loaded only by a
@@ -103,6 +104,7 @@ export function hostChildOpsEnv(binding: ChildOpsHostBinding, runner: Pick<SshRu
       catch (error) { console.warn(`[link] child observation write failed linkId=${linkId} error=${errorName(error)}`); }
     },
     catalogEtag: () => { try { return binding.catalogRevision().current()?.etag ?? null; } catch { return null; } },
+    resolveChildBinary: triple => resolveChildBinarySource(triple),
   };
   if (digests) env.autoSyncAllowed = linkId => {
     if (env.activity(linkId)?.idle === true) return true;
