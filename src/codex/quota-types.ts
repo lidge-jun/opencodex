@@ -5,6 +5,18 @@ export const MAIN_ACCOUNT_HARD_LOCK_SHORT_PERCENT = 98;
 export const MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT = 80;
 
 /**
+ * Effective per-window hard-lock thresholds from raw values: integers 80..100 or the default, with
+ * short clamped to long. Pure, so config diagnostics and the lock share one rule without a cycle.
+ */
+export function resolveMainAccountHardLockThresholdValues(value: { short?: unknown; long?: unknown } | undefined): { short: number; long: number } {
+  const valid = (percent: unknown, fallback: number): number => typeof percent === "number"
+    && Number.isInteger(percent) && percent >= MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT && percent <= 100 ? percent : fallback;
+  const long = valid(value?.long, MAIN_ACCOUNT_HARD_LOCK_PERCENT);
+  const short = valid(value?.short, MAIN_ACCOUNT_HARD_LOCK_SHORT_PERCENT);
+  return { short: Math.min(short, long), long };
+}
+
+/**
  * How recently a 100% burst reading must have been observed to exclude an account when it
  * carries no reset timestamp (#3425). This is deliberately far tighter than the disk-hydration
  * horizon so a persisted reading cannot strand a recovered account. Routing and UI share this

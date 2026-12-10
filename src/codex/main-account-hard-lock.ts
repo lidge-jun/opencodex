@@ -6,7 +6,7 @@ import { isDeclaredReasoningEffort } from "../reasoning-effort";
 import { getObservedMainQuotaIdentityKey } from "./main-account-cache";
 import { mainHardLockOverrideApplies, type MainHardLockWindowKind, type MainHardLockWindowPeriod } from "./main-account-hard-lock-override";
 import { getMainPolicyQuota } from "./quota";
-import { hasSpendableCodexCredits, MAIN_ACCOUNT_HARD_LOCK_PERCENT, MAIN_ACCOUNT_HARD_LOCK_SHORT_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "./quota-types";
+import { hasSpendableCodexCredits, MAIN_ACCOUNT_HARD_LOCK_PERCENT, resolveMainAccountHardLockThresholdValues } from "./quota-types";
 
 export { MAIN_ACCOUNT_HARD_LOCK_PERCENT };
 
@@ -66,11 +66,7 @@ export function resolveMainAccountHardLockFallback(config: PolicyConfig | undefi
 }
 
 export function resolveMainAccountHardLockThresholds(config: PolicyConfig | undefined): { short: number; long: number } {
-  const valid = (value: unknown, fallback: number): number => typeof value === "number"
-    && Number.isInteger(value) && value >= MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT && value <= 100 ? value : fallback;
-  const long = valid(config?.codexMainAccountHardLockThresholds?.long, MAIN_ACCOUNT_HARD_LOCK_PERCENT);
-  const short = valid(config?.codexMainAccountHardLockThresholds?.short, MAIN_ACCOUNT_HARD_LOCK_SHORT_PERCENT);
-  return { short: Math.min(short, long), long };
+  return resolveMainAccountHardLockThresholdValues(config?.codexMainAccountHardLockThresholds);
 }
 
 /**
