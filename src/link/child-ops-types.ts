@@ -89,6 +89,8 @@ export interface ChildOpsEnv {
   catalogEtag(): string | null;
   /** Revision 4: 050's host sets it for automatic jobs; a sync item re-asks it when the item starts. Absent ⇒ allowed. */
   autoSyncAllowed?(linkId: string): boolean;
+  /** The verified ocx-child build for a target (replant); absent ⇒ the reader, then one on-demand fetch. */
+  resolveChildBuild?(triple: import("./child-binary-source").ChildTargetTriple): Promise<import("./child-binary-source").ChildBinaryResolution>;
 }
 
 export type ItemRunner = (record: LinkRecord, job: Readonly<Pick<ChildJob, "op" | "trigger" | "restart" | "ignoreActivity">>,

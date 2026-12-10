@@ -37,6 +37,7 @@
     "native/ocx-child/Cargo.toml",
     "native/ocx-child/Cargo.lock",
     "native/ocx-child/src",
+    "native/ocx-child/SHA256SUMS",
     "LICENSE"
   ],
   "engines": {

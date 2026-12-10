@@ -75,6 +75,17 @@ that carries an uploaded file, is held to one account, or has no send left for
 an account move still gets that account's model error, and a quota refusal from
 the other account is returned as before.
 
+## Local account recovery admission
+
+When every candidate account is held after upstream failures and no recovery probe is available,
+OCX refuses the request before sending inference. The Responses endpoint reports HTTP 503 with
+`server_is_overloaded` and the recovery limiter's `Retry-After` delay. This is temporary
+availability loss, not an exhausted plan window; actual quota cooldowns remain HTTP 429.
+
+The delay is rounded up to whole seconds and is at least one second. A later client request
+still has to pass the same recovery gate. The status does not clear an account hold, spend an
+extra probe, change the client's retry limit, or replay an answer that already started.
+
 ## Stored-account credit metadata retries
 
 An explicitly selected stored account can reach its included usage limit while its last
