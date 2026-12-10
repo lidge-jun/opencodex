@@ -6,6 +6,11 @@ export function markPhysicalSendReceiptExecutor<T extends typeof globalThis.fetc
   return executor;
 }
 
+/** True when the executor reports its physical send through `EXECUTOR_PHYSICAL_SEND_RECEIPT`. */
+export function isPhysicalSendReceiptExecutor(executor: typeof globalThis.fetch): boolean {
+  return receiptExecutors.has(executor);
+}
+
 /** Use the executor's final admission when it owns the transport's remaining guards. */
 export function fetchWithPhysicalSendReceipt(
   executor: typeof globalThis.fetch,

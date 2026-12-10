@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Notice } from "../ui";
 import { useDataSurface } from "../data-surface";
 import { useT, type TKey } from "../i18n/shared";
+import { useAdvisorModelCatalog } from "../use-advisor-model-catalog";
 import { AdvisorModelSelect } from "../components/AdvisorModelSelect";
 import AdvisorActivity from "./advisor/AdvisorActivity";
 import "./advisor/advisor.css";
@@ -33,6 +34,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
 
 export function AdvisorEditor({ apiBase, initial }: { apiBase: string; initial: AdvisorSettings }) {
   const t = useT();
+  const modelCatalog = useAdvisorModelCatalog(apiBase);
   // Mount-time snapshot. The parent remounts this editor when the first load settles
   // (`key` flips cold → ready), so later parent dto changes do not need to be copied here.
   // After mount, `saved` only advances from a successful PUT.
@@ -130,7 +132,7 @@ export function AdvisorEditor({ apiBase, initial }: { apiBase: string; initial: 
         <div className="advisor-editor-row">
           <label htmlFor="advisor-model" className="advisor-editor-label">{t("advisor.model")}</label>
           <AdvisorModelSelect
-            apiBase={apiBase}
+            resource={modelCatalog}
             value={draft.model}
             disabled={saving}
             onChange={model => edit({ model })}

@@ -25,13 +25,24 @@ El mensaje es el resumen del presupuesto de reintento del cliente, no un diagnó
 
 Una respuesta `upstream_reset_replay_refused` generada por el proxy usa HTTP 429 por defecto. Con [`replayRefusalRetryable`](/es/reference/configuration/server/) activado, un restablecimiento ambiguo sin veto explícito devuelve HTTP 502 y permite que el cliente reintente. OCX detiene sus propios reenvíos automáticos. Su causa en el registro es `transport-ambiguous`, no un límite de cuota del proveedor. Se aplica a rutas directas y fallos de destinos de combo en entradas HTTP y WebSocket, con independencia de `upstreamWebsocket`. Estos rechazos sintéticos no enfrían destinos ni cuentan como límites de cuentas; los 429 reales mantienen su tratamiento. Las versiones antiguas pueden registrar un rechazo WebSocket o de combo como `rate-limit` / `rate_limit_exceeded`; esa combinación no demuestra que se haya agotado la cuota. `headers-only` es una etapa de progreso, no prueba de haber recibido encabezados del proveedor. Atribuir correctamente el rechazo no diagnostica ni repara el reinicio de conexión original.
 
-El nombre histórico `upstream_reset_replay_refused` también cubre un POST de inferencia cuyo plazo propio para recibir encabezados vence antes de que llegue una respuesta. La solicitud puede haberse procesado: el rechazo detiene los reenvíos automáticos, la rotación de claves y los saltos de combo, sin atribuirlo a la cuota. La cancelación del cliente tiene prioridad; los tiempos de espera de GET/HEAD conservan su comportamiento.
+El nombre histórico `upstream_reset_replay_refused` también cubre un POST de inferencia cuyo plazo propio para recibir encabezados vence antes de que llegue una respuesta. La solicitud puede haberse procesado: el rechazo detiene los reenvíos automáticos, la rotación de claves y los saltos de combo, sin atribuirlo a la cuota. La cancelación del cliente tiene prioridad; los tiempos de espera de GET/HEAD conservan su comportamiento. Cuando el transporte informa el momento en que sale la solicitud (un envío HTTP o un frame WebSocket de Codex), un plazo que vence antes de ese momento es un tiempo de espera normal: no se envió nada, así que los reenvíos y los saltos de combo siguen disponibles cuando la política de repetición lo permite. Un transporte que no puede informarlo se sigue tratando como enviado.
 
 Una credencial principal bloqueada cierra la solicitud de admisión; no reserva la cuota restante de la cuenta, y un restablecimiento predicho nunca libera el bloque por sí solo. Los umbrales (por defecto `short` 90, `long` 98) son visibles en la carga útil de estado y configurables a través de `codexMainAccountHardLockThresholds`.
 
 Un rechazo de bloqueo duro se informa como `usage_limit_reached`, por lo que Codex termina el turno y marca un objetivo activo como limitado al uso en lugar de esperar días en un reintento. El tiempo de reintento sugerido es el restablecimiento de la cuenta principal o, para una solicitud de que el grupo de cuentas enrutado a la cuenta principal, el primer momento conocido en que se recupera otra cuenta del grupo, lo que ocurra primero (el momento de otra cuenta del grupo nunca es antes de un minuto; el restablecimiento de la cuenta principal se usa tal cual). Reanudar el objetivo después de ese tiempo; enrutamiento a continuación, recoge una cuenta de estado fresco.
 
 El mismo rechazo se devuelve cuando otra cuenta del grupo se probó primero, respondió que no admite el modelo solicitado y la solicitud podía pasar a otra cuenta. El cliente ve el límite de la cuenta principal, con el tiempo de reintento sugerido descrito arriba, en lugar del error de modelo de esa cuenta. Una solicitud que lleva un archivo subido, está fijada a una cuenta o no tiene envíos disponibles para cambiar de cuenta sigue recibiendo el error de modelo de esa cuenta, y un rechazo de cuota de la otra cuenta se devuelve como antes.
+
+## Admisión de recuperación de cuentas local
+
+Cuando todas las cuentas candidatas están retenidas tras fallos del upstream y no queda ninguna prueba de recuperación disponible,
+OCX rechaza la solicitud antes de enviar la inferencia. El endpoint de Responses informa HTTP 503 con
+`server_is_overloaded` y el retraso `Retry-After` del limitador de recuperación. Es una pérdida temporal de
+disponibilidad, no una ventana del plan agotada; los enfriamientos de cuota reales siguen siendo HTTP 429.
+
+El retraso se redondea hacia arriba a segundos completos y es de al menos un segundo. Una solicitud posterior del cliente
+tiene que pasar la misma puerta de recuperación. El estado no libera la retención de una cuenta, no gasta una prueba
+adicional, no cambia el límite de reintentos del cliente ni reproduce una respuesta que ya había empezado.
 
 <a id="stored-account-credit-metadata-retries"></a>
 

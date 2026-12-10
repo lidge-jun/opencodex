@@ -12,15 +12,23 @@
  * (src/responses/bridge-search-replay-cache.ts) under a separate scope. Unlike a bridged
  * destination call, the sidecar result does not belong to the serving model: the proxy ran it with
  * its own backend. So the scope is the caller principal and conversation, which lets a model switch
- * inside the same conversation keep the result, and fails closed without either.
+ * inside the same conversation keep the result.
+ *
+ * A keyless loopback caller, which is how Codex reaches a local proxy by default, has no principal
+ * (#9455). It gets a separate keyless namespace keyed by conversation, as the skills catalog snapshot
+ * and the serving-identity memo already do: loopback admission exists only on a loopback bind, whose
+ * callers share one trust domain. A keyed caller and a keyless one never read each other's entries.
+ * Any other request without a principal, or without a conversation, fails closed.
  */
 import type { OcxMessage, OcxParsedRequest, OcxReasoningReplayScopeRef } from "../types";
 import { peekBridgeSearchReplay, rememberBridgeSearchReplay } from "../responses/bridge-search-replay-cache";
 import { isReplayedSearchResult, WEB_SEARCH_TOOL_NAME } from "./synthetic-tool";
 
 export function sidecarSearchReplayScope(scope: OcxReasoningReplayScopeRef | undefined): string | undefined {
-  if (!scope?.clientPrincipalId || !scope.clientThreadId) return undefined;
-  return JSON.stringify(["web-search-sidecar", scope.clientPrincipalId, scope.clientThreadId]);
+  if (!scope?.clientThreadId) return undefined;
+  if (scope.clientPrincipalId) return JSON.stringify(["web-search-sidecar", scope.clientPrincipalId, scope.clientThreadId]);
+  if (scope.keylessLoopback === true) return JSON.stringify(["web-search-sidecar", null, scope.clientThreadId]);
+  return undefined;
 }
 
 /** A fresh client-visible cell id the loop hands the bridge, so it can key the recorded result. */

@@ -447,18 +447,17 @@ describe("link management routes", () => {
       started(); await gate; throw new Error("fixture scan failed");
     });
     try {
-      if (kind === "report") {
-        // The candidate index ingests a non-empty ledger, which is the scan this case fails.
-        writeFileSync(join(temp, "usage.jsonl"), `${JSON.stringify({
-          requestId: "fixture",
-          timestamp: Date.now(),
-          provider: "openai",
-          model: "gpt-5.5",
-          status: 200,
-          durationMs: 1,
-          usageStatus: "reported",
-        })}\n`);
-      }
+      // The candidate index ingests a non-empty ledger, which is the scan this case fails;
+      // facets read their counts from the same index.
+      writeFileSync(join(temp, "usage.jsonl"), `${JSON.stringify({
+        requestId: "fixture",
+        timestamp: Date.now(),
+        provider: "openai",
+        model: "gpt-5.5",
+        status: 200,
+        durationMs: 1,
+        usageStatus: "reported",
+      })}\n`);
       const path = kind === "facets" ? "/api/usage/source-facets?client=all&device=all" : "/api/usage?client=all&device=unconfigured";
       const url = new URL(`http://127.0.0.1${path}`);
       const pending = handleManagementAPI(new Request(url, { headers: { host: "127.0.0.1" } }), url, h.config, h.deps, "gui-session",
@@ -536,6 +535,9 @@ describe("link management routes", () => {
       await gate;
       return original(options);
     });
+    // Facets come from the candidate index, whose ingest of a non-empty ledger is the gated scan.
+    writeFileSync(join(temp, "usage.jsonl"), `${JSON.stringify({ requestId: "fixture", timestamp: Date.now(), provider: "openai",
+      model: "gpt-5.5", status: 200, durationMs: 1, usageStatus: "reported" })}\n`);
     try {
       const url = new URL("http://127.0.0.1/api/usage/source-facets?client=all&device=all");
       const pending = handleManagementAPI(new Request(url, { headers: { host: "127.0.0.1", "content-type": "application/json" } }), url, h.config, h.deps, "gui-session",
@@ -609,10 +611,34 @@ describe("link management routes", () => {
     expect((await handleManagementAPI(new Request(unauthUrl), unauthUrl, h.config, h.deps))?.status).toBe(403);
     const allowed = await call("/api/usage/devices", "GET", undefined, h.deps, "gui-session", true, "pairing", true, h.config);
     expect(allowed?.status).toBe(200);
-    expect(await allowed?.json()).toEqual({ devices: [{ apiKeyId: "key-one", alias: "fixture-device" }] });
+    // A link whose key is not configured cannot be selected, so it is not listed.
+    expect(await allowed?.json()).toEqual({ devices: [] });
+    h.config.apiKeys = [{ id: "key-one", name: "", key: "fixture-key", createdAt: "2026-01-01T00:00:00Z" }];
+    const linked = await call("/api/usage/devices", "GET", undefined, h.deps, "gui-session", true, "pairing", true, h.config);
+    expect(await linked?.json()).toEqual({ devices: [{ apiKeyId: "key-one", alias: "fixture-device", linked: true, configured: true }] });
     h.deps.readLinkStore = () => ({ version: 1, listenerPort: null, links: [record, { ...record, id: "lnk_fedcba9876543210", alias: "other" }] });
     const duplicate = await call("/api/usage/devices", "GET", undefined, h.deps, "gui-session", true, "pairing", true, h.config);
-    expect(await duplicate?.json()).toEqual({ devices: [{ apiKeyId: "key-one", alias: null }] });
+    expect(await duplicate?.json()).toEqual({ devices: [{ apiKeyId: "key-one", alias: null, linked: true, configured: true }] });
+    h.config.apiKeys = [
+      { id: "key-one", name: "configured-name", key: "fixture-key", createdAt: "2026-01-01T00:00:00Z" },
+      { id: "key-two", name: " hub-client ", key: "fixture-key", createdAt: "2026-01-01T00:00:00Z" },
+      { id: "key-three", name: " ", key: "fixture-key", createdAt: "2026-01-01T00:00:00Z" },
+    ];
+    h.deps.readLinkStore = () => ({ version: 1, listenerPort: null, links: [record] });
+    h.deps.readLinkStore = () => ({ version: 1, listenerPort: null, links: [record, { ...record, id: "lnk_fedcba9876543210", apiKeyId: "revoked-key", alias: "old laptop" }] });
+    // Every configured key is listed and selectable, named or not; a key without a Remote Link is
+    // labelled by its configured name, a link alias still wins, and a link whose key is no longer
+    // configured is not selectable.
+    const named = await call("/api/usage/devices", "GET", undefined, h.deps, "gui-session", true, "pairing", true, h.config);
+    expect(await named?.json()).toEqual({ devices: [
+      { apiKeyId: "key-one", alias: "fixture-device", linked: true, configured: true },
+      { apiKeyId: "key-three", alias: null, linked: false, configured: true },
+      { apiKeyId: "key-two", alias: "hub-client", linked: false, configured: true },
+    ] });
+    // A full configured roster stays within the picker's bound however many stale links remain.
+    h.config.apiKeys = Array.from({ length: 1024 }, (_, index) => ({ id: `key-${index}`, name: "", key: "fixture-key", createdAt: "2026-01-01T00:00:00Z" }));
+    const full = await call("/api/usage/devices", "GET", undefined, h.deps, "gui-session", true, "pairing", true, h.config);
+    expect(((await full?.json()) as { devices: unknown[] }).devices).toHaveLength(1024);
     h.deps.readLinkStore = () => { throw new Error("damaged store"); };
     expect((await call("/api/usage/devices", "GET", undefined, h.deps, "gui-session", true, "pairing", true, h.config))?.status).toBe(503);
   });

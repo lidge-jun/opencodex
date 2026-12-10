@@ -1432,6 +1432,8 @@ package registry or install an update.
 
 #### Orchestrated update
 
+Before downgrading to a release without selected redemption, resolve any uncertain selected redemption by retrying its original operation ID until it settles: older releases do not consult the ledger for generic redemptions.
+
 Automation can discover support with `ocx capabilities --contracts --json`; the
 `contracts` array contains `update.orchestrated/1`. The contracts-only option
 cannot be combined with `--route` or `--mutating-only`.
