@@ -11,6 +11,7 @@
 import type { OcxConfig } from "../../types";
 import { previewRouteModel, type RouteResult } from "../../router";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import { getMainAccountHardLockStatus } from "../../codex/main-account-hard-lock";
 import { getEligiblePoolAccounts } from "../../codex/routing/selection";
 import { OPENAI_CODEX_PROVIDER_ID, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
@@ -32,14 +33,15 @@ export function hardLockRosterGuidance(config: OcxConfig, route: Pick<RouteResul
   if (isCanonicalOpenAiForwardProvider(route.provider)) return full;
   if (getMainAccountHardLockStatus(config, now).state !== "blocked") return full;
   const pool = providerCodexAccountMode(OPENAI_CODEX_PROVIDER_ID, config.providers?.[OPENAI_CODEX_PROVIDER_ID]) !== "direct";
-  // A native row stays only when a Pool account can serve that model under its own quota scope
-  // (and, for an account-qualified row, that very account).
+  // A native row pinned to a non-main account routes to that account in Pool and Direct mode alike,
+  // under that account's own rules, so the lock on the main account does not speak for it and the
+  // row stays. An unqualified native row stays only while Pool selection can serve that model
+  // under its own quota scope.
   const poolServes = (model: string): boolean => {
-    if (!pool) return false;
     try {
       const route = previewRouteModel(config, model);
-      const eligible = getEligiblePoolAccounts(config, undefined, now, codexQuotaScopeForModel(route.modelId));
-      return route.codexAccountId ? eligible.includes(route.codexAccountId) : eligible.length > 0;
+      if (route.codexAccountId) return route.codexAccountId !== MAIN_CODEX_ACCOUNT_ID;
+      return pool && getEligiblePoolAccounts(config, undefined, now, codexQuotaScopeForModel(route.modelId)).length > 0;
     } catch {
       return false;
     }

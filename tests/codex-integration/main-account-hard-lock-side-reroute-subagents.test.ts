@@ -231,6 +231,20 @@ describe("hard lock: subagent roster guidance", () => {
     }
   });
 
+  test("a native row pinned to a non-main account stays, in Direct mode and under excluded Pool plans", () => {
+    saveCodexAccountCredential("pool-b", { accessToken: "access-pool-b", refreshToken: "refresh-pool-b",
+      expiresAt: Date.now() + 5 * 60_000, chatgptAccountId: "acct-pool-b" });
+    const base = config({
+      subagentModels: ["gpt-5.3", "work/gpt-5.3", "gateway/routed-a"],
+      codexAccountNamespaces: { work: "pool-b" },
+      codexAccounts: [{ id: "pool-b", email: "work@example.test", isMain: false, plan: "plus" }],
+    } as Partial<OcxConfig>);
+    const direct = { ...base, providers: { ...base.providers, openai: { ...base.providers.openai!, codexAccountMode: "direct" as const } } } as OcxConfig;
+    expect(hardLockRosterGuidance(direct, routed).subagentModels).toEqual(["work/gpt-5.3", "gateway/routed-a"]);
+    const excluded = { ...base, codexPool: { excludedPlans: ["plus"] } } as unknown as OcxConfig;
+    expect(hardLockRosterGuidance(excluded, routed).subagentModels).toEqual(["work/gpt-5.3", "gateway/routed-a"]);
+  });
+
   test("an open lock, a native request or a serving Pool keeps the configured roster", () => {
     const full = { injectionModel: "gpt-5.3", subagentModels: roster.subagentModels, subagentModelFallback: roster.subagentModelFallback };
     expect(hardLockRosterGuidance(config(roster as Partial<OcxConfig>), native)).toEqual(full);

@@ -156,8 +156,8 @@ and missing, malformed or unknown metadata is no marker, so neither is rerouted.
 a native model is never rewritten: its wire cannot show whether the model came from the roster or from
 an explicit request. Instead, `src/server/responses/hard-lock-roster-guidance.ts` leaves native rows out
 of the injected subagent roster guidance (`subagentModels`, `subagentModelFallback`, a native
-`injectionModel`) that no Pool account can serve under that model's quota scope (or, for an
-account-qualified row, that account) for a routed request while the lock blocks, so agents pick
+`injectionModel`) that Pool selection cannot serve under that model's quota scope (rows pinned to a
+non-main account always stay) for a routed request while the lock blocks, so agents pick
 routed children; a routed child's own turns record `routed` for its thread. A native
 `default_subagent_model` the operator configured stays unchanged. Coverage:
 `tests/codex-integration/main-account-hard-lock-side-reroute-subagents.test.ts`.
