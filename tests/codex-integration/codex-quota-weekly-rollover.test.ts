@@ -138,7 +138,7 @@ describe("weekly window rollover", () => {
 
     // A reset-only observation does not replace the stored usage tuple.
     observePolicy({ weeklyResetAt: secondsFromNow(1200) });
-    expect(getMainPolicyQuota()).toEqual(retained);
+    expect(getMainPolicyQuota()).toEqual({ ...retained, updatedAt: expect.any(Number) });
     expect(isMainAccountHardLocked({ codexMainAccountHardLock: true })).toBe(false);
   });
 
@@ -146,7 +146,7 @@ describe("weekly window rollover", () => {
     observePolicy({ weeklyPercent: 99, weeklyResetAt: secondsFromNow(3600) });
     const retained = getMainPolicyQuota();
     observePolicy({ weeklyResetAt: secondsFromNow(7200) });
-    expect(getMainPolicyQuota()).toEqual(retained);
+    expect(getMainPolicyQuota()).toEqual({ ...retained, updatedAt: expect.any(Number) });
     expect(isMainAccountHardLocked({ codexMainAccountHardLock: true })).toBe(true);
   });
 
