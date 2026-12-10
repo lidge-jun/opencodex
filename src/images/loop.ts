@@ -1035,6 +1035,10 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
     if (t.toolSearch) toolSearch.add(t.name);
   }
 
+  const sealedTurnError = () => new LoopError(429, REPLAY_REFUSAL_MESSAGE,
+    replayRefusalEvent(UPSTREAM_RESET_REPLAY_REFUSED_CODE, true),
+    { upstreamCode: UPSTREAM_RESET_REPLAY_REFUSED_CODE, nonReplayable: true });
+
   // Drive the remaining iterations live. Image generation runs interleaved with the real sidecar
   // timing; the final answer's passthrough events come last.
   async function* produce(): AsyncGenerator<AdapterEvent> {
@@ -1047,10 +1051,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           // acquire headers inside the live SSE stream so clients already have the response open.
           if (!prepared || i > 0) {
             // A sealed turn sends no further iteration, continuation or retry (#7148).
-            if (i > 0 && turnReplayRefusal(turnReplay) !== undefined) {
-              throw new LoopError(429, REPLAY_REFUSAL_MESSAGE, replayRefusalEvent(UPSTREAM_RESET_REPLAY_REFUSED_CODE, true),
-                { upstreamCode: UPSTREAM_RESET_REPLAY_REFUSED_CODE, nonReplayable: true });
-            }
+            if (i > 0 && turnReplayRefusal(turnReplay) !== undefined) throw sealedTurnError();
             yield { type: "heartbeat" };
             prepared = yield* prepareIterationEvents(forceFinal);
           }
@@ -1078,6 +1079,10 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
             yield* replay(split.passthrough);
             return;
           }
+
+          // A sealed turn can never send the next iteration, so a media result could not reach the
+          // model. End the turn here, before paying for image or video generation.
+          if (turnReplayRefusal(turnReplay) !== undefined) throw sealedTurnError();
 
           for (const event of split.passthrough) {
             if (event.type === "text_delta" && event.anthropicThinkingSignature) yield event;
