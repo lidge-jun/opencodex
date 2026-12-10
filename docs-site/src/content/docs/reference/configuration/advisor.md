@@ -69,6 +69,8 @@ consent is missing: it prints this disclosure and stops. `ocx advisor set` does 
 
 ## Same-model workers
 
+On the **Advisor** page, use **Fallback model** to choose a second expert for proxy-routed workers and save the settings. Clear this field to skip those self-consultations. The fallback works independently of MCP auto-connect. External MCP consultations use the primary Advisor model.
+
 An advisor that is the worker model gives no independent second opinion, so OpenCodex does not
 consult the worker model about its own work. When `model` names the routed worker, OpenCodex
 consults `fallbackModel` instead. If no fallback is set, or the fallback is also the worker, the

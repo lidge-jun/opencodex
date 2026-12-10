@@ -100,7 +100,7 @@ injection chains (`isNativeControlResponse`) stay unguarded: between responses t
 which a byte-silence clock cannot tell from upstream silence, and they keep their own timeliness checks. `tests/responses/responses-native-sse-stall.test.ts` covers explicit
 local and public expiry and the unset and `0` cases.
 
-The dispatched-POST refusal rule also applies to Kiro's owned attempt deadline and the image loop's physical-send deadline. Before dispatch, an image deadline remains an ordinary timeout; after dispatch, the exact owned deadline cause returns a fixed replay refusal. Caller cancellation wins in both cases. The HTTP response-header timer ends when headers arrive and never governs consumption of a healthy slow body. See the [wire error contract](../data-planes/error-detail.md#client-error-bodies-chat).
+The dispatched-POST refusal rule also applies to Kiro's owned attempt deadline and the image loop's physical-send deadline. The shared `fetchWithHeaderTimeout` follows the same split when its executor reports a physical-send receipt; with any other executor a POST deadline is still refused. Before dispatch, an image deadline remains an ordinary timeout; after dispatch, the exact owned deadline cause returns a fixed replay refusal. Caller cancellation wins in both cases. The HTTP response-header timer ends when headers arrive and never governs consumption of a healthy slow body. See the [wire error contract](../data-planes/error-detail.md#client-error-bodies-chat).
 
 ## Offline wait and resend
 

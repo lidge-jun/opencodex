@@ -268,7 +268,7 @@ describe("session resume", () => {
       if (frame.method !== "session/prompt") return;
       prompts++;
       if (prompts === 1) {
-        api.notify({ sessionUpdate: "usage_update", used: 9600, usage: { inputTokens: 9500, outputTokens: 100, cachedReadTokens: 4000 } });
+        api.notify({ sessionUpdate: "usage_update", used: 9600, usage: { inputTokens: 5500, outputTokens: 100, cachedReadTokens: 4000 } });
       }
       api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
       api.reply(frame.id, { stopReason: "end_turn" });

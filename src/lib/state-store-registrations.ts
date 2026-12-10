@@ -91,7 +91,7 @@ export function setLiveStateStoreConfig(config: OcxConfig): void {
   bindUpstreamHistorySlimConfig(config);
   bindCodexWsIncrementalConfig(config);
   bindWorkflowBudgetConfig(config);
-  // Copied when the server installs its config, so a change to the refusal status applies on restart.
+  // Bind the persisted refusal policy on startup; live Settings writes also update it.
   setReplayRefusalRetryable(config.replayRefusalRetryable === true);
   notifyLiveConfigObservers(config);
 }

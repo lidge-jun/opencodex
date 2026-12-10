@@ -9,6 +9,10 @@ import type { DurableBunRuntime } from "../../src/lib/bun-runtime";
 import { setWindowsOwnerAclRunnerForTests, type WindowsAclEntry, type WindowsPrivateEntry } from "../../src/lib/windows-owner-acl";
 import { cliEntry, serviceSourceDir } from "../../src/service/state";
 import { join } from "node:path";
+import { mkdtempSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import type { spawnSync } from "node:child_process";
+import { admitServiceRuntime } from "../../src/lib/bun-runtime-preflight";
 
 const NPM: DurableBunRuntime = {
   path: "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\bun\\bin\\bun.exe",
@@ -36,6 +40,7 @@ function deps(overrides: Partial<DesktopRuntimeDeps> = {}): DesktopRuntimeDeps &
     standalone: false,
     env: {},
     testGuardArmed: false,
+    ordinaryUser: () => true,
     durable: () => NPM,
     readInstallDirs: () => [{ root: "HKCU", value: DIR + "\\" }, { root: "HKLM", value: null }],
     lstat: fakeStat,
@@ -114,6 +119,64 @@ describe("Windows service runtime selection (#8938)", () => {
     expect(d.runs.every(run => run[0] === OCX)).toBe(true);
   });
 
+  test("machine-scope selection checks every path and keeps the Desktop without a package fallback", () => {
+    const d = deps({
+      ordinaryUser: () => false,
+      readInstallDirs: () => [{ root: "HKLM", value: DIR }],
+    });
+    const selected = selectServiceRuntime("scheduler", d);
+    expect(selected.path).toBe(OCX);
+    expect(selected.fallback).toBeUndefined();
+    expect(cliEntry(selected).fallback).toBeUndefined();
+    expect(d.acl).toEqual([[
+      ...["C:\\", "C:\\Program Files"].map(path => ({ path, directory: true, policy: "machine-trusted-ancestry" })),
+      { path: DIR, directory: true, policy: "machine-write-private" },
+      { path: OCX, directory: false, policy: "machine-write-private" },
+      { path: APP, directory: false, policy: "machine-write-private" },
+    ]]);
+    expect(d.runs).toEqual([[OCX, "capabilities", "--contracts"], [OCX, "--version"]]);
+  });
+
+  test("a machine-scope lookup keeps the invoking installation if HKLM is absent or untrusted", () => {
+    for (const machineDir of [null, DIR]) {
+      const d = deps({
+        ordinaryUser: () => false,
+        readInstallDirs: includeCurrentUser => {
+          expect(includeCurrentUser).toBe(false);
+          return [{ root: "HKCU", value: DIR }, { root: "HKLM", value: machineDir }];
+        },
+        aclTrusted: () => false,
+      });
+      expect(selectServiceRuntime("scheduler", d)).toBe(NPM);
+      expect(d.runs).toEqual([]);
+    }
+  });
+
+  test("machine Desktop admission preserves its checked path across the install copy and refuses a failed preflight", () => {
+    const d = deps({ ordinaryUser: () => false, readInstallDirs: () => [{ root: "HKLM", value: DIR }] });
+    const runtime = Object.freeze({ ...selectServiceRuntime("scheduler", d) });
+    const root = mkdtempSync(join(tmpdir(), "ocx-machine-admission-"));
+    const paths: string[] = [];
+    let writable = true;
+    const spawn = ((file: string) => {
+      paths.push(file);
+      return { status: writable ? 0 : 1, stdout: writable ? "nonce:ok" : "nonce:create" };
+    }) as typeof spawnSync;
+    const options = { platform: "win32" as const, nonce: () => "nonce", spawnSync: spawn };
+    try {
+      expect(admitServiceRuntime(runtime, root, options)).toBe(runtime);
+      for (const other of [JSON.parse(JSON.stringify(runtime)), { ...runtime, path: APP }]) {
+        expect(() => admitServiceRuntime(other, root, options)).toThrow("preflight: protocol");
+      }
+      expect(paths).toEqual([OCX]);
+      writable = false;
+      expect(() => admitServiceRuntime(runtime, root, options)).toThrow("preflight: create");
+      expect(paths).toEqual([OCX, OCX]);
+    } finally {
+      rmdirSync(root);
+    }
+  });
+
   test("unsafe locations are refused before the executable runs", () => {
     const cases: [string, Partial<DesktopRuntimeDeps>, RegExp][] = [
       ["relative", { readInstallDirs: () => [{ root: "HKCU", value: "OpenCodex" }] }, /absolute/],
@@ -177,6 +240,14 @@ describe("the Desktop's own ocx (#8938)", () => {
     expect(entries).toContainEqual({ path: NPM.path, directory: false, policy: "write-private" });
     expect(entries).toContainEqual({ path: NPM_CLI, directory: false, policy: "write-private" });
     expect(new Set(entries.map(entry => entry.path.toLowerCase())).size).toBe(entries.length);
+  });
+
+  test("a machine-scope standalone invocation leaves per-user fallback state unread", () => {
+    let reads = 0;
+    const d = deps({ ...base, ordinaryUser: () => false, readState: () => { reads++; return record; } });
+    expect(selectServiceRuntime("scheduler", d)).toEqual(SELF);
+    expect(reads).toBe(0);
+    expect(d.acl).toEqual([]);
   });
 
   test("a recorded package on another drive than the Desktop is outside it and kept as the fallback", () => {

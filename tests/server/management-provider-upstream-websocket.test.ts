@@ -96,6 +96,25 @@ async function providerRow(request: RequestFn, name: string): Promise<ProviderRo
   return row!;
 }
 
+test("provider list marks rows that use native compaction for both protocols", async () => {
+  const responses = { adapter: "openai-responses", baseUrl: "https://relay.example/v1" } as const;
+  const v1 = { supportsNativeCompactEndpoint: true };
+  const v2 = { supportsNativeCompactionTrigger: true };
+  const config = makeConfig();
+  config.providers["native-both"] = { ...responses, ...v1, ...v2 };
+  config.providers["native-v1"] = { ...responses, ...v1 };
+  config.providers["native-v2"] = { ...responses, ...v2 };
+  config.providers["native-oauth"] = { ...responses, ...v1, ...v2, authMode: "oauth" };
+
+  await withRequest(config, async request => {
+    const list = await request("/api/providers");
+    expect(list?.status).toBe(200);
+    const rows = await list!.json() as ProviderRow[];
+    expect(rows.filter(row => Object.hasOwn(row, "nativeOnlyCompaction"))
+      .map(row => [row.name, row.nativeOnlyCompaction])).toEqual([["native-both", true]]);
+  });
+});
+
 /**
  * Repost a GET /api/providers row through POST /api/providers.
  *

@@ -80,7 +80,7 @@ type CachedOverview = {
 
 type MaMode = SubagentSurfaceMode;
 
-type CodexPreference = "codexAutoStart" | "codexDesktopAuthless" | "codexClientCompaction";
+type CodexPreference = "codexAutoStart" | "codexDesktopAuthless" | "codexClientCompaction" | "replayRefusalRetryable";
 type DashboardSettingsState = {
   settings: SettingsData | null;
   beforeSave: SettingsData | null;
@@ -835,7 +835,16 @@ const [maBusy, setMaBusy] = useState(false);
       dispatchSettings({ type: "save-succeeded", key, settings: data });
       if (key === "codexDesktopAuthless" || key === "codexClientCompaction") await runSync();
     } catch {
-      dispatchSettings({ type: "save-failed" });
+      // A settings write can publish before its bookkeeping fails. Reconcile this
+      // live policy with the server, while retaining the failed-save notification.
+      const committed = key === "replayRefusalRetryable"
+        ? await fetch(`${apiBase}/api/settings`, { cache: "no-store" })
+          .then(res => requireJson<SettingsData>(res)).catch(() => undefined)
+        : undefined;
+      if (typeof committed?.replayRefusalRetryable === "boolean") {
+        settingsMutationEpochRef.current += 1;
+        dispatchSettings({ type: "save-succeeded", key, settings: committed });
+      } else dispatchSettings({ type: "save-failed" });
       setError(true);
     } finally {
       settingsMutationInFlightRef.current = false;
@@ -846,6 +855,7 @@ const [maBusy, setMaBusy] = useState(false);
   const toggleCodexAutoStart = () => toggleCodexSetting("codexAutoStart");
   const toggleCodexDesktopAuthless = () => toggleCodexSetting("codexDesktopAuthless");
   const toggleCodexClientCompaction = () => toggleCodexSetting("codexClientCompaction");
+  const toggleReplayRefusalRetryable = () => toggleCodexSetting("replayRefusalRetryable");
 
   // Clears the sync result/error in this hook. The dashboard toast owns its own dismissal
   // timer but must publish the dismissal here: syncResult/syncError live above the dashboard
@@ -1017,7 +1027,7 @@ maMode, maModeResolved, maBusy, setMaHelpOpen, maHelpOpen,
     filteredGroups, sidecarModels, visionModels,
     sidecarCodexApply,
     saveSidecar, saveShadowCall, switchMaMode, toggleCodexAutoStart, toggleCodexDesktopAuthless,
-    toggleCodexClientCompaction, runSync, clearSyncFeedback,
+    toggleCodexClientCompaction, toggleReplayRefusalRetryable, runSync, clearSyncFeedback,
     fetchUpdateCheck, closeUpdateDialog, openUpdateDialog, changeUpdateChannel, runUpdate,
   };
 }

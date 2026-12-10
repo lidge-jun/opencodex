@@ -752,6 +752,8 @@ Abra el [panel web](/es/guides/web-dashboard/) en `http://127.0.0.1:<port>` - o 
 
 #### Actualización orquestada
 
+Antes de volver a una versión sin canje seleccionado, resuelve cualquier canje seleccionado incierto reintentándolo con su `operationId` original hasta que termine: las versiones anteriores no consultan el ledger para canjes genéricos.
+
 La automatización puede comprobar la compatibilidad mediante `ocx capabilities --contracts --json`: el array `contracts` incluye `update.orchestrated/1`. La opción de solo contratos no puede combinarse con `--route` ni `--mutating-only`.
 
 ```bash
