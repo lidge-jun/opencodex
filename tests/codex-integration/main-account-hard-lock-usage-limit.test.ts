@@ -118,16 +118,16 @@ describe("hard-lock refusal contract", () => {
     const error = await body(response);
     expect(error).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached",
       resets_at: Math.ceil((now + 446_329_000) / 1000) });
-    expect(String(error.message)).toContain("main-account quota policy");
+    expect(String(error.message)).toContain("OpenCodex paused the ChatGPT main account");
     expect(error).not.toHaveProperty("plan_type");
   });
 
-  test("an unknown, past or non-finite reset carries neither Retry-After nor resets_at", async () => {
+  test("an unknown, past or non-finite reset carries a retry hint but no resets_at", async () => {
     const now = 1_800_000_000_000;
     for (const resetAt of [undefined, now - 1, Number.NaN, Number.POSITIVE_INFINITY]) {
       const response = cooldownErrorResponse(new CodexMainAccountHardLockError(resetAt), now);
       expect(response.status).toBe(429);
-      expect(response.headers.has("retry-after")).toBe(false);
+      expect(response.headers.get("retry-after")).toBe("60");
       const error = await body(response);
       expect(error.type).toBe("usage_limit_reached");
       expect(error).not.toHaveProperty("resets_at");

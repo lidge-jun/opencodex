@@ -178,7 +178,7 @@ if (kind.startsWith("native-pacing")) {
   const until = Date.now() + 100000;
   const error = kind === "hard-lock" ? new CodexMainAccountHardLockError(until, { short: 71, long: 93 }) : kind === "recovery" ? new CodexRecoveryWithheldError(KEY, until) : new CodexAccountCooldownError(KEY, until);
   produced = mapCodexAuthContextErrorToResponse(error, { accountSelector: kind === "cooldown" ? KEY : undefined, now: Date.now() })!;
-  if (kind === "hard-lock") absent = "71%";
+  if (kind === "hard-lock") absent = KEY;
   else if (kind !== "cooldown") absent = new Date(until).toISOString();
 } else if (kind === "pool-refresh") {
   const { poolCredentialRefreshIncompleteResponse } = await import("../../src/server/responses/core-auth");

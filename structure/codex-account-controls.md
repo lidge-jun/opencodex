@@ -210,3 +210,7 @@ observations can still reach the limit.
 Coverage: `tests/codex-integration/main-account-hard-lock-release.test.ts`, `main-account-hard-lock-override.test.ts`,
 `main-account-hard-lock-release-recovery.test.ts`, `main-account-hard-lock-fallback-fresh-read.test.ts` and
 `tests/config/main-account-hard-lock-config-issues.test.ts`.
+## Hard-lock refusal presentation
+
+The main-account hard-lock refusal reports the blocking windows and their observed usage, thresholds and reset times without account identifiers. A missing reset receives a 60-second retry hint without a predicted reset. The request mode determines the available remedies, and a fresh refusal-time usage read updates the reported windows.
+

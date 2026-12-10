@@ -75,21 +75,35 @@ export async function refreshMainHardLockBeforeRefusal(
   caller?: MainHardLockRefusalCaller | null,
   now: () => number = Date.now,
 ): Promise<boolean> {
+  return (await readMainHardLockBeforeRefusal(config, policy, signal, caller, now)) === "released";
+}
+
+export async function readMainHardLockBeforeRefusal(
+  config: OcxConfig,
+  policy: Parameters<typeof getMainAccountHardLockStatus>[0] = config,
+  signal?: AbortSignal,
+  caller?: MainHardLockRefusalCaller | null,
+  now: () => number = Date.now,
+): Promise<"released" | "still-blocked" | "fresh-enough" | "skipped" | "failed"> {
   const blocked = () => getMainAccountHardLockStatus(policy, now()).state === "blocked";
-  if (!blocked()) return true;
-  if (caller === null) return false;
+  if (!blocked()) return "released";
+  if (caller === null) return "skipped";
   // A read already in flight answers this refusal too, even when the cached reading still looks
   // fresh: a passed window's recheck may be about to publish lower usage.
   const joined = joinMainUsageReadFlight({ identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() });
   if (joined) {
+    const before = getMainPolicyUsageObservedAt();
     await abortable(joined, signal);
-    if (!blocked()) return true;
+    if (!blocked()) return "released";
+    if (getMainPolicyUsageObservedAt() !== before) return "still-blocked";
   }
   // The usage measurement's age, not the snapshot's write time: credits-only merges rewrite the latter.
   const observedAt = getMainPolicyUsageObservedAt();
-  if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return false;
-  await readMainUsageOnce(config, signal, caller, now);
-  return !blocked();
+  if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return "fresh-enough";
+  const attempted = await readMainUsageOnce(config, signal, caller, now);
+  if (!blocked()) return "released";
+  if (getMainPolicyUsageObservedAt() !== observedAt) return "still-blocked";
+  return attempted ? "failed" : "skipped";
 }
 
 /**
@@ -106,33 +120,33 @@ export async function forceMainUsageRead(
 
 async function readMainUsageOnce(
   config: OcxConfig, signal: AbortSignal | undefined, caller: MainHardLockRefusalCaller | undefined, now: () => number,
-): Promise<void> {
+): Promise<boolean> {
   const key = { identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() };
   // Join first: a read already in flight for this identity and credential answers this decision too.
   const joined = joinMainUsageReadFlight(key);
-  if (joined) return abortable(joined, signal);
+  if (joined) { await abortable(joined, signal); return true; }
   const claim = claimMainUsageReadFlight(key);
-  if (!claim) return abortable(joinMainUsageReadFlight(key) ?? Promise.resolve(), signal);
+  if (!claim) { await abortable(joinMainUsageReadFlight(key) ?? Promise.resolve(), signal); return true; }
   let read: Promise<void> | undefined;
   try {
     if (!caller && (isNativeMainTrafficBlocked() || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)
-      || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return;
+      || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return false;
     const identity = getObservedMainQuotaIdentityKey() ?? "";
     for (const [entry, at] of lastReadAt) {
       if (now() - at >= MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS) lastReadAt.delete(entry);
     }
-    if (lastReadAt.has(identity)) return;
+    if (lastReadAt.has(identity)) return false;
     const queryAfter = nextCodexUsageQueryAt(`main:${captureConfigGeneration()}:${getMainQuotaCredentialGeneration()}`);
-    if (queryAfter !== undefined && queryAfter > now()) return;
+    if (queryAfter !== undefined && queryAfter > now()) return false;
     if (caller) {
       // Without a live proof for the caller's credential there is nothing to read; keep the minute.
       const dispatch = captureMainQuotaDispatch(caller.bearer, caller.accountId, captureConfigGeneration());
-      if (!dispatch) return;
+      if (!dispatch) return false;
       lastReadAt.set(identity, now());
       read = readCallerMainUsage(caller, dispatch);
     } else {
       const lease = tryAcquireNativeMainProfileClaim();
-      if (!lease) return;
+      if (!lease) return false;
       lastReadAt.set(identity, now());
       read = readMainUsage(config, lease).finally(() => lease.release());
     }
@@ -143,6 +157,7 @@ async function readMainUsageOnce(
     .catch(() => { /* the refusal stands on the existing observation */ })
     .finally(() => claim.finish());
   await abortable(settled, signal);
+  return true;
 }
 
 async function readMainUsage(config: OcxConfig, lease: AdmissionLease): Promise<void> {

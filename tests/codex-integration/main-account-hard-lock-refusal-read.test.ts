@@ -12,7 +12,7 @@ import {
 } from "../../src/codex/auth-api/main-hard-lock-refusal-read";
 import { advanceCodexCredentialMutationEpoch } from "../../src/codex/credential-mutation-epoch";
 import { nextQuotaDispatchSequence, publishQuotaDispatch } from "../../src/codex/auth-api/pool-quota-probe";
-import { CodexMainAccountHardLockError, resolveCodexAuthContext } from "../../src/codex/auth-context";
+import { CodexMainAccountHardLockError, cooldownErrorResponse, resolveCodexAuthContext } from "../../src/codex/auth-context";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { setMainAccountPlan } from "../../src/codex/main-account";
@@ -170,7 +170,11 @@ test("a stale reading is re-read once before refusing, and a reset redeemed else
 test("a fresh read that still blocks keeps the refusal", async () => {
   const calls = wham(() => usage(99));
   age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
-  await expect(resolveCodexAuthContext(new Headers(), config(), "pool")).rejects.toBeInstanceOf(CodexMainAccountHardLockError);
+  const error = await resolveCodexAuthContext(new Headers(), config(), "pool").catch(cause => cause);
+  expect(error).toBeInstanceOf(CodexMainAccountHardLockError);
+  expect(error.details.recheck).toBe("still-blocked");
+  expect(error.details.windows[0].resetAt).toBeGreaterThan(clock);
+  expect(cooldownErrorResponse(error, clock).headers.get("retry-after")).toBe("3600");
   expect(calls).toEqual([whamUrl]);
 });
 

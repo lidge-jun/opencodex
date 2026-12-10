@@ -55,6 +55,12 @@ for (const kind of ["kiro-continuation", "config", "workflow-unbound", "pool-ref
     else { expect(result.text).not.toContain(result.absent); expect(result.status).toBeGreaterThanOrEqual(400); }
     if (kind === "copilot") { expect(result.copilotCalls).toEqual(["/models", "/models/session"]); expect(result.text).not.toContain("zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e"); }
     if (kind === "roster") { expect(result.status).toBe(403); expect(result.code).toBeNull(); }
+    if (kind === "hard-lock") {
+      const payload = JSON.parse(result.text);
+      expect(payload.type).toBe("error");
+      expect(payload.error.type).toBe("rate_limit_error");
+      expect(payload.error.message).toContain("OpenCodex paused the ChatGPT main account");
+    }
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 30000);
 
