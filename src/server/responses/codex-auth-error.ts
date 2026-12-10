@@ -76,6 +76,19 @@ export function nativeMainRefreshFailureResponse(error: unknown): Response {
   return markProxyError(formatErrorResponse(401, "authentication_error", "No usable Codex main credential to serve this request"));
 }
 
+/**
+ * The recovery hold's overload verdict, stated rather than inferred. `formatErrorResponse` derives
+ * the code from message text, and this message names a masked account label: a label ending in
+ * "ntfs" reads as a local ACL failure and turned the overload into `upstream_server_error`, which
+ * Codex does not back off on. The code is fixed here; the message is carried unchanged.
+ */
+function recoveryWithheldResponse(message: string, retryAfter: string): Response {
+  return new Response(JSON.stringify({ error: { message, type: "server_error", code: "server_is_overloaded" } }), {
+    status: 503,
+    headers: { "Content-Type": "application/json", "Retry-After": retryAfter },
+  });
+}
+
 /** Shared HTTP contract for Codex auth-context failures on Responses surfaces. */
 export function mapCodexAuthContextErrorToResponse(
   error: unknown,
@@ -91,7 +104,7 @@ export function mapCodexAuthContextErrorToResponse(
   // Preserve the limiter's deadline; this response does not admit an early recovery probe.
   if (error instanceof CodexRecoveryWithheldError) {
     const retryAfter = String(Math.max(1, Math.ceil((error.cooldownUntil - options.now) / 1000)));
-    return markProxyError(formatErrorResponse(503, "server_busy", error.message, { retryAfter }), "recovery");
+    return markProxyError(recoveryWithheldResponse(error.message, retryAfter), "recovery");
   }
   if (error instanceof CodexAccountCooldownError) {
     const response = cooldownErrorResponse(error, options.now, options.accountSelector);
