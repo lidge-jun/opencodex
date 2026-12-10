@@ -109,7 +109,7 @@ switches require this explicit refresh. Each prompt still checks its model again
 
 User setup: [TRAE CN guide](../../docs-site/src/content/docs/guides/trae-cn.md).
 
-The adapter regression file includes a sanitized session/model response captured from CLI 0.120.19.
+The adapter regression file includes a sanitized session/model response captured from an installed CLI.
 Its installed-CLI discovery check runs only with `OCX_TRAE_CN_LIVE_TEST=1`, an absolute
 `OCX_TRAE_CN_LIVE_BINARY` and an explicit absolute `TRAE_HOME` containing an existing sign-in.
 Test HOME isolation stays enabled. The check opens and closes a session without sending a model

@@ -457,9 +457,9 @@ describe("TRAE CN ACP regression contract", () => {
     });
   }
 
-  // Captured from traecli --version 0.120.19 on 2026-11-08T16:22:30Z.
+  // Captured from an installed traecli on 2026-11-08.
   // Session/model strings are replaced and unrelated fields omitted; the opt-in test below checks the installed CLI.
-  test("recorded CLI 0.120.19 session/new keeps the reported model shape", () => {
+  test("recorded CLI session/new keeps the reported model shape", () => {
     const frame = parseTraeAcpMessage({ jsonrpc: "2.0", id: 2, result: {
       sessionId: "recorded-session", models: {
         currentModelId: "recorded-model-1", availableModels: [
