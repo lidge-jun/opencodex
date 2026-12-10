@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as nodeFs from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../../src/config";
@@ -130,3 +131,77 @@ test("POSIX config reads still apply private directory and file permissions", ()
   }
   expect(calls).toEqual([]);
 });
+
+test("POSIX config reads skip chmodSync when directory and secret modes are already private", () => {
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  acl.setPlatformForTests("darwin");
+  const path = join(home, "auth.json");
+  const realStatSync = nodeFs.statSync;
+  let dirMode = 0o040700;
+  let fileMode = 0o100600;
+  const statSpy = spyOn(nodeFs, "statSync").mockImplementation(((target: nodeFs.PathLike, options?: nodeFs.StatSyncOptions) => {
+    const stat = realStatSync(target, options as never);
+    if (String(target) === home) return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { mode: dirMode });
+    if (String(target) === path) return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { mode: fileMode });
+    return stat;
+  }) as typeof nodeFs.statSync);
+  const chmodSpy = spyOn(nodeFs, "chmodSync").mockImplementation(() => undefined);
+  try {
+    hardenConfigDir();
+    hardenExistingSecret(path);
+    expect(chmodSpy).not.toHaveBeenCalled();
+
+    // Widened modes and drifted special bits (setgid/setuid/sticky) still trigger repair.
+    for (const [nextDirMode, nextFileMode] of [
+      [0o040755, 0o100644],
+      [0o042700, 0o104600],
+    ] as const) {
+      chmodSpy.mockClear();
+      dirMode = nextDirMode;
+      fileMode = nextFileMode;
+      hardenConfigDir();
+      hardenExistingSecret(path);
+      expect(chmodSpy.mock.calls).toEqual([
+        [home, 0o700],
+        [path, 0o600],
+      ]);
+    }
+  } finally {
+    chmodSpy.mockRestore();
+    statSpy.mockRestore();
+  }
+  expect(calls).toEqual([]);
+});
+
+test.skipIf(originalPlatform === "win32")(
+  "POSIX config reads keep already-private secret ctime steady without waking directory watchers",
+  async () => {
+    Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
+    acl.setPlatformForTests(originalPlatform);
+    const path = join(home, "auth.json");
+    chmodSync(home, 0o700);
+    chmodSync(path, 0o600);
+    await Bun.sleep(150);
+
+    const beforeDirCtime = statSync(home, { bigint: true }).ctimeNs;
+    const beforeFileCtime = statSync(path, { bigint: true }).ctimeNs;
+    const events: string[] = [];
+    const watcher = watch(home, { persistent: false }, (event, name) => {
+      events.push(`${event}:${name ?? ""}`);
+    });
+    try {
+      await Bun.sleep(100);
+      for (let i = 0; i < 3; i++) {
+        hardenConfigDir();
+        hardenExistingSecret(path);
+      }
+      await Bun.sleep(100);
+    } finally {
+      watcher.close();
+    }
+
+    expect(statSync(home, { bigint: true }).ctimeNs).toBe(beforeDirCtime);
+    expect(statSync(path, { bigint: true }).ctimeNs).toBe(beforeFileCtime);
+    expect(events).toEqual([]);
+  },
+);
