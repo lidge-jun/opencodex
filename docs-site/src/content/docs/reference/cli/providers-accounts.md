@@ -609,6 +609,7 @@ latest turn you sent to a native model keeps the lock's refusal. The first compa
 switching from a native model, before any routed turn, is refused; current Codex versions then retry it
 on the newly selected model.
 The same applies to the automatic review Codex runs on a routed conversation, to review and helper threads it starts from that conversation (for example the thread title), and to subagents: while the lock is in force and no Pool account can serve native models (or the main account is used in Direct mode), OpenCodex's subagent roster suggestions for a routed conversation leave out the native models nothing can serve, keeping routed models and models pinned to another account. A subagent that is explicitly started on a native model is not redirected: it is served wherever the lock allows and otherwise receives the lock's refusal.
+Codex's built-in web search follows the same rule: in a routed conversation, a search the lock refuses is served by the web-search backend you configured for OpenCodex, when that backend is not OpenAI and is ready; otherwise the search is refused as before.
 
 The dashboard and `ocx status` show **possible usage outside opencodex** when fresh readings rise
 by at least one point in the same reset episode without recent main-account activity through this

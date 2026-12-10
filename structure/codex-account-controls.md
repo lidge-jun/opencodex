@@ -162,6 +162,16 @@ routed children; a routed child's own turns record `routed` for its thread. A na
 `default_subagent_model` the operator configured stays unchanged. Coverage:
 `tests/codex-integration/main-account-hard-lock-side-reroute-subagents.test.ts`.
 
+Codex's built-in web search (`/v1/alpha/search`) copies bytes to the ChatGPT search endpoint whenever a
+forward provider exists, so the lock refuses it too. `src/server/hard-lock-search.ts` runs when that relay
+is refused with `CodexMainAccountHardLockError`: if the search's own thread (from the turn metadata the
+request carries) has a `routed` record, the search model is not account-qualified, and the operator named
+a ready non-OpenAI `webSearchSidecar` backend, the search is served by that backend through the existing
+alpha-search fallback (never a backend the operator did not name). Otherwise the refusal stays. The search
+request carries a copy of its turn's user metadata, so this path only reads provenance and never records a
+selection. The vision sidecar's backend is explicit as well and has no named alternative when `openai` is
+chosen, so it keeps the lock behavior. Coverage: `tests/codex-integration/main-account-hard-lock-side-reroute-search.test.ts`.
+
 The dashboard row mirrors the shadow-call row: the model pick, the effort and the switch each
 save immediately, and the switch writes `enabled: false` — a remembered pause that keeps the
 model — rather than clearing it. Settings projection and writes live beside the hard-lock keys in
