@@ -31,6 +31,7 @@ import { handleContextHistory } from "../../src/server/context-history";
 import { recordContextSessionOwner, clearContextSessionOwnersForTests } from "../../src/codex/context-owner";
 import { resetContextRelayActivationForTests } from "../../src/codex/context-compat";
 import { saveConfig } from "../../src/config";
+import { requestPolicyView, resolveApiAuth, resolveContextPrincipal } from "../../src/server/auth-cors";
 
 const MAIN = mainAccount.MAIN_CODEX_ACCOUNT_ID;
 const accountId = "hard-lock-usage-main-fixture";
@@ -155,6 +156,10 @@ describe("hard-lock refusal contract", () => {
     const cfg = config();
     cfg.websockets = true;
     cfg.codexAutoStart = false;
+    const apiKey = "ocx_data_" + "b".repeat(40);
+    cfg.apiKeys = [{ id: "context-fixture", name: "context-fixture", key: apiKey, createdAt: "2026-01-01T00:00:00Z" }];
+    writeFileSync(join(home, "config.toml"), "[features]\ncontext_management.experimental_mode = true\n");
+    resetContextRelayActivationForTests();
     saveConfig(cfg);
     const { startServer } = await import("../../src/server");
     const server = startServer(0, { inspectNativeCodexOwnership: () => ({ ownership: "owned" as const }) });
@@ -182,6 +187,21 @@ describe("hard-lock refusal contract", () => {
       const messagesBody = await messages.json() as { type: string; error: { type: string; message: string } };
       expect(messagesBody).toMatchObject({ type: "error", error: { type: "rate_limit_error" } });
       expect(messagesBody.error.message).toContain("OpenCodex paused the ChatGPT main account");
+      const contextHeaders = new Headers({ "content-type": "application/json", "x-opencodex-api-key": apiKey, "session-id": "listener-context" });
+      const contextRequest = new Request(new URL("/v1/alpha/notes/v2/read_file", server.url), { method: "POST", headers: contextHeaders,
+        body: JSON.stringify({ context: { session_id: "listener-context" } }) });
+      const admission = resolveApiAuth(contextRequest, requestPolicyView(cfg, "127.0.0.1"));
+      const principal = resolveContextPrincipal(contextRequest, cfg, admission ?? undefined);
+      expect(principal).toBeDefined();
+      recordContextSessionOwner(principal, contextHeaders, cfg.providers.openai!.baseUrl!, { kind: "main" } as never,
+        new Headers({ authorization: `Bearer ${bearer()}`, "chatgpt-account-id": accountId }), true);
+      const context = await fetch(contextRequest);
+      expect(context.status).toBe(429);
+      expect(context.headers.get("retry-after")).toBe("60");
+      const contextError = await body(context);
+      expect(contextError).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached" });
+      expect(String(contextError.message)).toContain("OpenCodex paused the ChatGPT main account");
+      expect(contextError).not.toHaveProperty("resets_at");
       ws = new WebSocket(new URL("/v1/responses", server.url).href.replace("http:", "ws:"));
       const socket = ws;
       const frame = await new Promise<any>((resolve, reject) => {
@@ -197,9 +217,9 @@ describe("hard-lock refusal contract", () => {
       expect(frame.headers["retry-after"]).toBe("60");
       const rows = readFileSync(join(home, "usage.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(rows.filter(row => row.status === 429).map(row => row.errorCode)).toEqual([
-        "usage_limit_reached", "usage_limit_reached", "usage_limit_reached", "usage_limit_reached",
+        "usage_limit_reached", "usage_limit_reached", "usage_limit_reached", "usage_limit_reached", "usage_limit_reached",
       ]);
-    } finally { ws?.close(); await server.stop(true); }
+    } finally { ws?.close(); await server.stop(true); clearContextSessionOwnersForTests(); resetContextRelayActivationForTests(); }
   });
   test("the reported incident: a weekly reset becomes a terminal usage limit with the same deadline", async () => {
     const now = 1_800_000_000_000;
