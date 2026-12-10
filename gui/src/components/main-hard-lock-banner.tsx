@@ -42,6 +42,8 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
   const readGeneration = useRef(0);
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // The post-await write checks effect disposal, the read generation and the render target.
+  // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect
   useEffect(() => {
     let live = true;
     const generation = ++readGeneration.current;

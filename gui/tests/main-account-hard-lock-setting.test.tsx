@@ -534,7 +534,7 @@ describe("main account hard-lock fallback setting", () => {
   }
 
   test("an absent section renders the switch off and the model picker ready", async () => {
-    const host = await mount((async (_input, init) => {
+    const host = await mount((async (_input) => {
       if (String(_input).endsWith("/api/models")) return response([]);
       return response(settings(true));
     }) as typeof fetch);
