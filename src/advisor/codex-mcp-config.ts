@@ -6,7 +6,7 @@ import { defaultCodexHome } from "../codex/home";
 import { findAdvisorTableBlocks } from "../codex/injected-marker";
 import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import {
-  assertNativeConfigWriteDestination,
+  assertConfigWriteDestination,
   configWriteLockFailureMessage,
   ConfigWriteContentChanged,
   publishConfigWrite,
@@ -133,15 +133,15 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
   let published = false;
   try {
     const locked = withConfigWriteLock(configPath, (held): EditResult => {
-      const canonical = assertNativeConfigWriteDestination(configPath, held);
+      const canonical = assertConfigWriteDestination(configPath, held);
       const original = readConfig(canonical);
       const content = original ?? "";
       const before = parse(content);
       const current = serverEntry(before, name);
       const owned = current === undefined ? undefined : ownedBlock(content, canonical, owner, name, current);
-      // The locked destination has an existing canonical parent. Keep the helper's
-      // launch independent of the active project and its local environment files.
-      const registration = launcher && { ...launcher, cwd: dirname(canonical) };
+      // Dotfiles-managed configs may live outside the client home. Bind the edit
+      // to the canonical file, but launch the helper in the canonical Codex home.
+      const registration = launcher && { ...launcher, cwd: realpathSync.native(dirname(configPath)) };
       if (!registration && !owned) return { ok: true, changed: false };
       if (registration && current !== undefined && !owned) {
         return isDeepStrictEqual(current, registration) || isDeepStrictEqual(current, launcher)

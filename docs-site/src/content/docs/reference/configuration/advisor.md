@@ -28,11 +28,13 @@ To register the tool, enable Advisor, choose an expert model, and grant current 
 
 **Registered** confirms that the server entry exists. Check in Codex that the server is enabled and exposes `consult_advisor`, including for entries you set up yourself. When the tool is available, Codex can call it in a native Responses chat while keeping its worker model. Codex decides when to call the tool and enforces its own permissions. A blocked call never reaches the expert. Registration alone sends no model request and leaves native turns without proxy-side preflight.
 
-The managed Advisor helper starts in the directory containing the active Codex `config.toml` for every project. Save the Codex selection again to update an older OpenCodex-managed entry.
+The managed Advisor helper starts in the active Codex home for every project, even when `config.toml` links to a file elsewhere. Save the Codex selection again to update an older OpenCodex-managed entry.
 
 To check that the connection works, ask Codex for an independent opinion on a specific decision. With the adaptive policy, each new consultation must include a stable `taskId` or `sessionId`. Without either, the API returns `advisor_budget_identity_required` before contacting the expert. Polls use `consultationId`. The expert receives the question alone in `question-only` mode and receives any supplied context with the question in `context` and `full` modes. A completed consultation appears in Advisor activity.
 
 For an operator-managed setup, use `codex mcp add opencodex-advisor -- ocx advisor mcp` when both commands are on the client’s path. Inspect the entry with `codex mcp get opencodex-advisor`. An existing entry can be disabled or point to a different command. OpenCodex preserves operator-owned entries when you select or deselect the managed connection. If an entry conflicts, OpenCodex saves the Advisor settings, reports the MCP sync error separately, and leaves `config.toml` unchanged. To switch to OpenCodex management, remove the operator-owned entry with `codex mcp remove opencodex-advisor`, then retry MCP sync with **Codex** selected.
+
+If the proxy uses a custom home that Codex does not inherit, add `--env "OPENCODEX_HOME=<absolute-proxy-home>"` before `--` in the registration command. Replace the placeholder with the running proxy's OpenCodex directory so the MCP process can find it.
 
 If your config defines `mcp_servers` as an inline table, convert it to standard `[mcp_servers]` table syntax before adding a managed server. Keep the existing server entries when converting.
 

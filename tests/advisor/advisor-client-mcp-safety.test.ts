@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -40,6 +40,37 @@ function tempHome(prefix: string): string {
 }
 
 describe("Advisor client MCP safety", () => {
+  test("Codex edits a linked config under its target lock and launches in the client home", () => {
+    const home = tempHome("ocx-advisor-codex-link-");
+    const codexHome = join(home, ".codex");
+    const dotfiles = join(home, "dotfiles");
+    mkdirSync(codexHome);
+    mkdirSync(dotfiles);
+    const target = join(dotfiles, "codex-settings.toml");
+    const config = join(codexHome, "config.toml");
+    const original = '\ufeff# operator settings\r\nmodel = "fixture"';
+    writeFileSync(target, original);
+    symlinkSync(target, config, "file");
+    const link = readlinkSync(config);
+    const options = { homeDir: home, execPath: "fixture", isStandaloneExecutable: true };
+
+    expect(withConfigWriteLock(target, () => mountAdvisorMcpForClient("codex", options))).toMatchObject({
+      ok: true, value: { ok: false, changed: false },
+    });
+    expect(readFileSync(target, "utf8")).toBe(original);
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({
+      ok: true, changed: true, status: { registrationOwner: "opencodex" },
+    });
+    expect(readlinkSync(config)).toBe(link);
+    expect(Bun.TOML.parse(readFileSync(target, "utf8").slice(1))).toMatchObject({
+      model: "fixture", mcp_servers: { [ADVISOR_MCP_SERVER_NAME]: { cwd: realpathSync.native(codexHome) } },
+    });
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: false });
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
+    expect(readlinkSync(config)).toBe(link);
+    expect(readFileSync(target, "utf8")).toBe(original);
+  });
+
   test("Codex preserves literal replacement characters and rejects malformed UTF-8 bytes", () => {
     const home = tempHome("ocx-advisor-codex-utf8-");
     const codexHome = join(home, ".codex");
