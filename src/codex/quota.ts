@@ -12,6 +12,7 @@ import { stampCodexQuotaUsageObservation } from "./quota-observation-freshness";
 import { observeCodexLowQuota } from "./low-quota-observer";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { getObservedMainQuotaIdentityKey, mainDecisionQuotaWriterGeneration, isMainQuotaWriterLive, type MainQuotaWriter } from "./main-account-cache";
+import { observeMainHardLockOverrideReading, type MainHardLockResetEvidence } from "./main-account-hard-lock-override";
 
 import { CodexQuotaHistory, QUOTA_HISTORY_LIMITS, type QuotaHistoryWindow } from "./quota-history";
 import { isPoolQuotaWriterLive, poolQuotaHistoryIdentity, poolQuotaHistoryIdentityOf } from "./account-store";
@@ -777,6 +778,74 @@ export function parseUpstreamQuotaHeaders(headers: Headers, options?: { modelId?
   return hasKnownQuotaValue(quota) ? quota : null;
 }
 
+type ResetEvidenceItem = { period?: "short" | "weekly" | "monthly"; resetAt: number };
+
+/**
+ * Attribute resets to the main account's governing windows by DECLARED window duration, never by
+ * which usage percentages happened to be present: a reset-only observation still says which window
+ * instance is current. Monthly governs only when no short or weekly window is present, matching the
+ * lock's own topology. A reset whose window declares no duration stays unclassified.
+ */
+function toResetEvidence(items: readonly ResetEvidenceItem[]): MainHardLockResetEvidence[] {
+  const monthlyGoverns = !items.some(item => item.period === "short" || item.period === "weekly");
+  return items.flatMap((item): MainHardLockResetEvidence[] => {
+    if (item.period === undefined) return [{ resetAt: item.resetAt }];
+    if (item.period === "monthly") return monthlyGoverns ? [{ kind: "long", resetAt: item.resetAt }] : [];
+    return [{ kind: item.period === "short" ? "short" : "long", resetAt: item.resetAt }];
+  });
+}
+
+/** Per-window reset evidence from a WHAM usage payload, including the Business group spend limit. */
+export function mainPolicyResetEvidenceFromWham(data: WhamUsageResponse): MainHardLockResetEvidence[] {
+  const items: ResetEvidenceItem[] = [];
+  for (const window of [data.rate_limit?.primary_window, data.rate_limit?.secondary_window, data.rate_limit?.tertiary_window]) {
+    if (!window || typeof window !== "object") continue;
+    const resetAt = normalizeResetAt(window.reset_at);
+    if (resetAt === undefined) continue;
+    const period = isExplicitShortWindow(window) ? "short" as const
+      : isExplicitMonthlyWindow(window) ? "monthly" as const
+        : isExplicitLongWindow(window) ? "weekly" as const : undefined;
+    items.push(period ? { period, resetAt } : { resetAt });
+  }
+  const group = extractGroupBasedSpendControlLimit(data);
+  const groupResetAt = group ? normalizeResetAt(group.reset_at) : undefined;
+  if (groupResetAt !== undefined) items.push({ period: "monthly", resetAt: groupResetAt });
+  return toResetEvidence(items);
+}
+
+/** Per-window reset evidence from `x-codex-*` headers; the tertiary window is monthly by the header contract. */
+export function mainPolicyResetEvidenceFromHeaders(headers: Headers): MainHardLockResetEvidence[] {
+  const items: ResetEvidenceItem[] = [];
+  const add = (resetName: string, minutesName: string | undefined) => {
+    const resetAt = normalizeResetAt(headers.get(resetName));
+    if (resetAt === undefined) return;
+    if (minutesName === undefined) { items.push({ period: "monthly", resetAt }); return; }
+    const raw = headers.get(minutesName);
+    const minutes = windowMinutes_(raw);
+    const period = isExplicitShortWindowMinutes(raw) ? "short" as const
+      : isExplicitMonthlyWindowMinutes(raw) ? "monthly" as const
+        : minutes !== undefined && minutes >= WEEKLY_WINDOW_MIN_MINUTES ? "weekly" as const : undefined;
+    items.push(period ? { period, resetAt } : { resetAt });
+  };
+  add("x-codex-primary-reset-at", "x-codex-primary-window-minutes");
+  add("x-codex-secondary-reset-at", "x-codex-secondary-window-minutes");
+  add("x-codex-tertiary-reset-at", undefined);
+  return toResetEvidence(items);
+}
+
+/**
+ * Hand one main observation's reset evidence to the unlock store, under the same writer fence a
+ * policy write uses and before any merge can retain an older tuple. Runs even when the observation
+ * carries no usage at all.
+ */
+export function observeMainPolicyResetEvidence(
+  evidence: readonly MainHardLockResetEvidence[], writer: MainQuotaWriter | undefined, writerGeneration = captureConfigGeneration(),
+): void {
+  if (!writer || evidence.length === 0) return;
+  if (!mayCommitAccountQuota(MAIN_CODEX_ACCOUNT_ID, writerGeneration) || !isMainQuotaWriterLive(writer)) return;
+  observeMainHardLockOverrideReading(writer.identityKey, evidence, Date.now());
+}
+
 /** Apply upstream rate-limit headers for an account: publish display and policy quota and, only for a valid observation, the advisory decision evidence. */
 export function applyAccountQuotaFromUpstreamHeaders(
   accountId: string,
@@ -785,6 +854,7 @@ export function applyAccountQuotaFromUpstreamHeaders(
   mainWriter?: MainQuotaWriter,
   options?: { modelId?: string; poolWriter?: PoolQuotaWriter; poolResponse?: boolean },
 ): void {
+  if (accountId === MAIN_CODEX_ACCOUNT_ID) observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromHeaders(headers), mainWriter, writerGeneration);
   const quota = parseUpstreamQuotaHeaders(headers, options);
   if (!quota) return;
   const policyQuota = [
@@ -1003,6 +1073,14 @@ export function getMainPolicyUsageObservedAt(): number | undefined {
   return oldest;
 }
 
+/** When the current main identity's policy reading last measured one window, if it ever did. */
+export function getMainPolicyWindowObservedAt(period: "short" | "weekly" | "monthly"): number | undefined {
+  hydrateAccountQuotasFromDisk();
+  if (!mainPolicyQuota || mainPolicyQuota.identityKey !== getObservedMainQuotaIdentityKey()) return undefined;
+  if (mainPolicyUsageObservation?.identityKey !== mainPolicyQuota.identityKey) return undefined;
+  return mainPolicyUsageObservation.at[(period + "Percent") as PolicyUsageWindow];
+}
+
 /** An owned identity observation may retire legacy main quota only when its retained policy tag proves replacement. */
 export function discardMismatchedMainQuota(): void {
   hydrateAccountQuotasFromDisk();
@@ -1121,6 +1199,9 @@ export function parseMainPolicyUsageQuota(data: WhamUsageResponse): MainPolicyQu
 export function withWhamShortWindowAbsence(
   data: WhamUsageResponse, quota: Omit<StoredAccountQuota, "updatedAt">,
 ): MainPolicyQuotaObservation {
+  if (!data.rate_limit && extractGroupBasedSpendControlLimit(data) && quota.monthlyIsPrimaryWindow === true
+    && typeof quota.monthlyPercent === "number" && Number.isFinite(quota.monthlyPercent)
+    && quota.monthlyPercent >= 0 && quota.monthlyPercent <= 100) return { ...quota, shortWindowAbsent: true };
   const [primary, secondary, tertiary] = [data.rate_limit?.primary_window, data.rate_limit?.secondary_window, data.rate_limit?.tertiary_window];
   // Primary and secondary must explicitly report their topology. WHAM also sends
   // two-window responses without tertiary; an explicit allowed verdict disambiguates those
@@ -1202,7 +1283,8 @@ function spendControlAllowsCredits(control: unknown): boolean | undefined {
 
 /** Extract group-based individual spend limit for Business/Enterprise plans when rate_limit is absent. */
 function extractGroupBasedSpendControlLimit(data: WhamUsageResponse): Record<string, unknown> | null {
-  if (data.rate_limit || codexPlanKey(data.plan_type) !== "business") return null;
+  const plan = codexPlanKey(data.plan_type);
+  if (data.rate_limit || (plan !== "business" && plan !== "enterprise")) return null;
   const control = data.spend_control;
   if (!control || typeof control !== "object" || Array.isArray(control)) return null;
   const individualLimit = (control as Record<string, unknown>).individual_limit;

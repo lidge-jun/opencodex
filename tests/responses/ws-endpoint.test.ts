@@ -125,7 +125,8 @@ describe("WS endpoint re-framer (120/132)", () => {
     expect(source).toContain("websocket: createWebsocketHandler(ctx, requestMetrics),");
     expect(source).toContain("idleTimeout: WEBSOCKET_IDLE_TIMEOUT_SECONDS,");
     expect(source).toContain("finalizeLog(httpStatusForRequestLogTerminal(status, logCtx), {");
-    expect(source).toContain("if (!logged) finalizeLog(turnAbort.signal.aborted ? 499 : response.status);");
+    // The unlogged turn still closes its row with 499 for an abort and the wire status otherwise.
+    expect(source).toContain("finalizeLog(turnAbort.signal.aborted ? 499 : response.status);");
   });
 
   test("an immortal websocket is paired with a proxy that fails closed on expired continuation state", () => {

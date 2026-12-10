@@ -474,6 +474,7 @@
   "agy-acp-stderr.test.ts": "adapters",
   "agy-acp-lifecycle-hardening.test.ts": "adapters",
   "agy-acp-adapter.test.ts": "adapters",
+  "agy-acp-catalog-images.test.ts": "adapters",
   "agy-acp-error-envelope.test.ts": "adapters",
   "agy-acp-session-meta.test.ts": "adapters",
   "agy-acp-protocol.test.ts": "adapters",
@@ -1147,10 +1148,12 @@
   "loop-reasoning-replay.test.ts": "images", "loop.test.ts": "images",
   "loopback-companion-client-targets.test.ts": "server", "loopback-listener-admission.test.ts": "server",
   "local-control-socket.test.ts": "server", "local-control-socket-windows.test.ts": "server", "loopback-listener-integration.test.ts": "server", "macos-serial-lanes.test.ts": "ci-workflows",
-  "main-account-hard-lock-auth.test.ts": "codex-integration", "main-account-hard-lock-fallback-routing.test.ts": "codex-integration", "main-account-hard-lock-usage-limit.test.ts": "codex-integration", "main-account-hard-lock-model-refusal.test.ts": "codex-integration",
+  "main-account-hard-lock-auth.test.ts": "codex-integration", "main-account-hard-lock-fallback-routing.test.ts": "codex-integration", "main-account-hard-lock-side-reroute.test.ts": "codex-integration", "main-account-hard-lock-side-reroute-subagents.test.ts": "codex-integration", "main-account-hard-lock-side-reroute-search.test.ts": "codex-integration", "main-account-hard-lock-usage-limit.test.ts": "codex-integration", "main-account-hard-lock-model-refusal.test.ts": "codex-integration", "main-account-hard-lock-message.test.ts": "codex-integration",
   "main-account-hard-lock-default.test.ts": "codex-integration",
   "main-account-hard-lock-policy.test.ts": "codex-integration",
   "main-account-hard-lock-refusal-read.test.ts": "codex-integration", "main-account-hard-lock-recovery.test.ts": "codex-integration", "main-account-credit-renewal.test.ts": "codex-integration",
+  "main-account-hard-lock-release.test.ts": "codex-integration", "main-account-hard-lock-override.test.ts": "codex-integration",
+  "main-account-hard-lock-release-recovery.test.ts": "codex-integration", "main-account-hard-lock-fallback-fresh-read.test.ts": "codex-integration",
   "main-account-policy-binding-wait.test.ts": "codex-integration",
   "main-device-reauth-api.test.ts": "codex-integration", "main-device-reauth-ui.test.ts": "gui",
   "main-device-reauth.test.ts": "codex-integration", "main-quota-evidence-validation.test.ts": "codex-integration",
@@ -1514,7 +1517,7 @@
   "server-background-lifecycle.test.ts": "server", "server-clickjacking-headers.test.ts": "server",
   "server-combo-cooldown-fallback.test.ts": "server", "server-combo-failover-e2e.test.ts": "server",
   "server-combo-held-response.test.ts": "server", "server-combo-reasoning-replay-eligibility.test.ts": "server", "server-combo-tool-loop-continuation.test.ts": "server",
-  "server-combo-zero-output-failover.test.ts": "server", "server-combo-opaque-error-failover.test.ts": "server", "server-google-antigravity-oauth-401-replay.test.ts": "server",
+  "server-combo-zero-output-failover.test.ts": "server", "server-combo-opaque-error-failover.test.ts": "server", "server-google-antigravity-oauth-401-replay.test.ts": "server", "main-account-hard-lock-usage-log.test.ts": "server",
   "server-antigravity-web-search-validation.test.ts": "server", "server-google-antigravity-oauth-429-budget.test.ts": "server", "server-gui-bundle-freshness.test.ts": "server",
   "server-images-bodyless-content-length.test.ts": "server", "server-images-pool-admission.test.ts": "server",
   "server-images.test.ts": "server", "server-key-failover-e2e.test.ts": "server", "distributed-key-401.test.ts": "server",
@@ -1553,6 +1556,7 @@
   "service-multishell-path.test.ts": "service", "serving-runtimes.test.ts": "config",
   "session-affinity.test.ts": "server", "session-lane-recall-harness.test.ts": "server",
   "settings-desktop-switch-apply.test.ts": "config", "settings-fast-rows.test.ts": "config",
+  "main-account-hard-lock-config-issues.test.ts": "config",
   "settings-main-account-hard-lock.test.ts": "config", "settings-memory-models.test.ts": "config",
   "settings-reasoning-retention.test.ts": "config",
   "settings-oauth-open-browser.test.ts": "config", "settings-startup-health-seam.test.ts": "config",
@@ -1814,7 +1818,7 @@
   "link-apply-restart.test.ts": "cli", "disconnect-runtime.test.ts": "cli", "link-child-parity.test.ts": "server", "restart-replacement-not-ready.test.ts": "server",
   "hermes-profiles.test.ts": "clients", "hermes-profile-routes.test.ts": "clients"
   ,"cli-sync-expect-link.test.ts": "cli"
-  ,"local-credentials.test.ts": "cli", "local-credential-generation.test.ts": "config", "local-credential-fence.test.ts": "config", "link-connection-generation.test.ts": "clients"
+  ,"local-credentials.test.ts": "cli", "local-credential-generation.test.ts": "config", "config-credential-read-hardening.test.ts": "config", "local-credential-fence.test.ts": "config", "link-connection-generation.test.ts": "clients"
   ,"request-log-error-detail.test.ts": "usage", "provider-failure-detail.test.ts": "usage", "upstream-condition.test.ts": "lib", "client-retry-after.test.ts": "lib", "client-retry-after-sites.test.ts": "server", "upstream-error-detail-boundaries.test.ts": "server", "request-log-identity-bounds.test.ts": "usage", "safe-response-headers.test.ts": "server", "turn-state-handles.test.ts": "server", "turn-state-handles-e2e.test.ts": "server", "client-error-body.test.ts": "lib", "chat-error-body-normalization.test.ts": "responses", "chat-error-collector-verdicts.test.ts": "responses", "server-chat-error-body-evidence.test.ts": "server"
 ,"messages-error-normalization.test.ts": "claude-integration", "messages-header-normalization.test.ts": "claude-integration", "messages-lane-errors.test.ts": "claude-integration"
 ,"messages-error-contracts.test.ts": "claude-integration", "messages-replay-refusal-fold.test.ts": "claude-integration", "messages-overflow-verdicts.test.ts": "claude-integration", "messages-review-regressions.test.ts": "claude-integration", "messages-proxy-refusals.test.ts": "claude-integration", "messages-overflow-native.test.ts": "claude-integration", "messages-overflow-builtin.test.ts": "claude-integration", "messages-overflow-translated.test.ts": "claude-integration", "messages-overflow-stream.test.ts": "claude-integration", "messages-overflow-collectors.test.ts": "claude-integration", "messages-success-media-types.test.ts": "claude-integration", "messages-native-stream-parity.test.ts": "claude-integration", "messages-overflow-baseline-contract.test.ts": "claude-integration",

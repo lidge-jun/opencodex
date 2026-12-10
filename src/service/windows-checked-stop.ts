@@ -293,9 +293,19 @@ export async function stopWindowsServiceChecked(
     if (taskRegistered || winswRegistered) {
       let processes = options.bindSnapshot ?? null;
       if (processes === null) {
-        const bindMs = bindDeadline === undefined ? C.enumeration
+        const bindCap = () => bindDeadline === undefined ? C.enumeration
           : Math.min(C.coldEvidenceCeiling, Math.floor(bindDeadline - clock.now()));
-        const snapshot = await runCapped(clock, bindMs, deps.enumerate);
+        let bindMs = bindCap();
+        let snapshot = await runCapped(clock, bindMs, deps.enumerate);
+        // #9270: inside a package update, a read that finished without a usable process list (not
+        // a timeout, not a denial) is read once more, and only while a whole enumeration cap still
+        // fits before the time reserved for every later step. The stop binds to that second read
+        // alone; a second failure of any kind refuses as before, with nothing changed.
+        const unreadable = (!snapshot.ok && !snapshot.timedOut && !snapshot.denied) || (snapshot.ok && snapshot.value === null);
+        if (unreadable && options.admission?.preUpdate && bindDeadline !== undefined && bindCap() >= C.enumeration) {
+          bindMs = bindCap();
+          snapshot = await runCapped(clock, bindMs, deps.enumerate);
+        }
         if (!snapshot.ok || snapshot.value === null) {
           if (!snapshot.ok && snapshot.denied) return finish("denied", "access-denied", "Windows denied access to the process list");
           if (!snapshot.ok && snapshot.timedOut) return finish("unknown", "evidence-unreadable", `the process list query timed out (${Math.max(0, bindMs)} ms budget)`);

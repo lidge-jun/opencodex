@@ -117,7 +117,8 @@ export function mapCodexAuthContextErrorToResponse(
     const presentation = error instanceof CodexMainAccountHardLockError ? "hard_lock"
       : error instanceof CodexReserveUnavailableError ? undefined
       : options.accountSelector ? "cooldown_pinned" : "cooldown";
-    return markProxyError(error.constructor === CodexAccountCooldownError ? markCodexAccountCooldownResponse(response) : response, presentation);
+    return markProxyError(error.constructor === CodexAccountCooldownError ? markCodexAccountCooldownResponse(response) : response, presentation,
+      error instanceof CodexMainAccountHardLockError ? "usage_limit_reached" : undefined);
   }
   if (error instanceof CodexMainProfileDrainingError) {
     return markProxyError(codexMainProfileDrainingResponse());
