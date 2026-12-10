@@ -1,5 +1,5 @@
 import { OPENVIKING_USAGE_CLIENTS } from "../../../../src/usage/client";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { LaptopIcon } from "@hugeicons/core-free-icons";
 import type { Locale, TFn } from "../../i18n/shared";
@@ -82,7 +82,7 @@ type RosterState = { identity: string; devices: SourceDevice[] };
 // belongs to this one subscription and is cancelled when it is disposed.
 function subscribeToFacets({ apiBase, requested, generation, identity, resultKey, setResult, setKnownInventory, setRoster }: {
   apiBase: string; requested: SourceFilter; generation: number; identity: string; resultKey: string;
-  setResult: (value: FacetResult) => void; setKnownInventory: (value: InventoryState) => void; setRoster: (value: RosterState) => void;
+  setResult: (value: FacetResult) => void; setKnownInventory: (value: InventoryState) => void; setRoster: Dispatch<SetStateAction<RosterState>>;
 }) {
   let disposed = false;
   let sequence = 0;
@@ -131,9 +131,10 @@ function subscribeToFacets({ apiBase, requested, generation, identity, resultKey
       const selectableInventory = await inventoryWork;
       if (current()) {
         setKnownInventory({ identity, items: selectableInventory });
-        // Until counts arrive the roster is the configured keys, the same set facets would list.
-        const keys = selectableInventory.filter(item => item.configured).map(item => ({ kind: "key" as const, id: item.apiKeyId }));
-        setRoster({ identity, devices: [defaultDevices[0]!, defaultDevices[1]!, ...keys, defaultDevices[2]!] });
+        // Seed the first roster from inventory, including legacy entries without a configured flag.
+        // Once established, only a valid facet response may replace this identity's roster.
+        const keys = selectableInventory.filter(item => item.configured !== false).map(item => ({ kind: "key" as const, id: item.apiKeyId }));
+        setRoster(previous => previous.identity === identity ? previous : { identity, devices: [defaultDevices[0]!, defaultDevices[1]!, ...keys, defaultDevices[2]!] });
         setResult({ key: resultKey, inventory: selectableInventory });
       }
       let facets: Facets;
@@ -174,6 +175,9 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
   const filterKey = JSON.stringify(filter);
   const clientLabel = (client: SourceClient) => clientNames[client] || t(client === "all" ? "usageV2.allApps" : client === "other" ? "usageV2.otherApps" : "usageV2.unknown");
   const resultKey = JSON.stringify([filterKey, identity]);
+  useEffect(() => () => {
+    setRoster(previous => previous.identity === identity ? { identity: "", devices: [] } : previous);
+  }, [identity]);
   const data = !session.blocked && result.key === resultKey ? result : { key: resultKey };
   const deviceLabel = (device: SourceDevice) => {
     if (device.kind === "all") return t("usageV2.allDevices");

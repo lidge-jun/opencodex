@@ -385,6 +385,55 @@ const hubKeys = [
   { apiKeyId: "unnamed-key", alias: null, linked: false, configured: true },
 ];
 
+test("legacy inventory seeds the roster while facets fail on first load", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("source-facets")) return new Response(null, { status: 503 });
+    if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
+    return response(report(url));
+  }) as typeof fetch;
+  await mount(); await click(trigger());
+  expect(radio("Laptop")).toBeTruthy();
+  expect(document.body.textContent).toContain("Counts unavailable or incomplete");
+});
+
+test("legacy refresh retains the facet roster when counts fail", async () => {
+  let reads = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("source-facets")) return ++reads === 1 ? response(facets(url)) : new Response(null, { status: 503 });
+    if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
+    return response(report(url));
+  }) as typeof fetch;
+  await mount(); await click(trigger());
+  expect(radio("Laptop")).toBeTruthy();
+  await act(async () => window.dispatchEvent(new win.Event("focus")));
+  expect(radio("Laptop")).toBeTruthy();
+  expect(document.body.textContent).toContain("Counts unavailable or incomplete");
+});
+
+test("switching identity hides a stalled roster and ignores its late facets", async () => {
+  let release!: (value: Response) => void;
+  let oldUrl = "";
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("source-facets") && url.includes("old-picker")) {
+      oldUrl = url;
+      return new Promise<Response>(resolve => { release = resolve; });
+    }
+    if (url.includes("source-facets")) return new Promise<Response>(() => {});
+    if (url.includes("/devices")) return Promise.resolve(response({ devices: url.includes("old-picker") ? [{ apiKeyId: "key-a", alias: "Laptop" }] : [] }));
+    return Promise.resolve(response(report(url)));
+  }) as typeof fetch;
+  await mount({}, "http://old-picker"); await click(trigger());
+  expect(radio("Laptop")).toBeTruthy();
+  await act(async () => root.render(<LanguageProvider><Usage apiBase="http://new-picker" /></LanguageProvider>));
+  expect(radio("Laptop")).toBeUndefined();
+  await act(async () => release(response(facets(oldUrl))));
+  expect(radio("Laptop")).toBeUndefined();
+  expect(radio("Unknown device 1")).toBeUndefined();
+});
+
 test.each(["pending", "failed"])("configured keys are selectable while counts are %s, and a key name is not a Remote Link", async state => {
   let release!: () => void;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
