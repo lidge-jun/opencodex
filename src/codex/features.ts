@@ -41,6 +41,7 @@ import { ConfigWriteDestinationChanged, assertNativeConfigWriteDestination, runC
 import { codexHomeIsAbsent } from "./codex-home-owner";
 import { forgetEphemeralSecretPath } from "../lib/windows-secret-acl";
 import { resolveCodexHomeDir } from "./home";
+import { preserveAdvisorTableEol } from "./injected-marker";
 import { resolveAndPersistCodexRuntime } from "./runtime";
 import { decodeOverlayState } from "./shim-state-file";
 import { canonicalizeOpenCodexModeHint } from "./multi-agent-mode-policy";
@@ -1507,8 +1508,9 @@ function applyConfigEditsAtomically(path: string, held: LockHandle, edit: (tempP
     if (!result.ok) return result;
     const edited = readConfigText(tempPath);
     if (edited === null) return { ok: false, error: "temporary config migration output is unreadable" };
-    if (edited === content) return { ok: true, changed: false };
-    publishConfigWrite(path, held, (destination, hooks) => atomicWriteFile(destination, edited, undefined, hooks));
+    const next = preserveAdvisorTableEol(edited, content);
+    if (next === content) return { ok: true, changed: false };
+    publishConfigWrite(path, held, (destination, hooks) => atomicWriteFile(destination, next, undefined, hooks));
     return { ok: true, changed: true };
   } catch (error) {
     if (isAtomicResidualError(error)) innerResidual = true;

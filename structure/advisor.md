@@ -559,8 +559,8 @@ API, CLI (`ocx advisor consult`), and stdio MCP (`src/advisor/mcp-server.ts`, `o
 annotated `readOnlyHint: false, openWorldHint: true`)
 to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consultationId, afterElapsedMs }`)
 accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
-The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
-those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
+For a new adaptive consultation, the MCP server asks the worker for a stable `taskId` or `sessionId`. The bridge maps that value to the budget-only `budgetId` field. Polls use the returned consultation ID.
+Explicit `context` remains available. Only the operator-facing CLI/API takes identifiers for transcript selection.
 The MCP client bounds the local HTTP request and body read to `waitMs` plus one second, combines caller cancellation, and advises polling the same ID after a transport deadline.
 Advisor CLI settings output reports MCP reconciliation errors separately from mounted-client trust status; JSON retains the management response.
 The dashboard keeps a failed MCP reconciliation retry available across edits and failed saves, until a response confirms successful reconciliation.
@@ -594,4 +594,4 @@ mutations or Home route-intent recording). `gui/src/pages/Advisor.tsx`,
 `gui/src/pages/advisor/AdvisorClientMcpPanel.tsx`, and `gui/src/pages/integrations/FileIntegrationPage.tsx`
 surface draft-derived auto selection, `runnable`-gated mount notices, partial MCP sync errors with
 retry, mounted config paths, and client-specific trust steps.
-Native Codex is an explicitly selected MCP client. `src/advisor/codex-mcp-config.ts` manages its registration under the active Codex home using the Codex config lock. The managed entry launches from the canonical directory containing `config.toml` across projects. Reconciliation upgrades a verified managed block that predates `cwd`, and deselection removes only an unchanged OpenCodex-owned entry. The client controls tool approval, and native Responses retains its existing transport.
+Native Codex is an explicitly selected MCP client. `src/advisor/codex-mcp-config.ts` uses the shared Codex home resolver for the default location and honors explicit home overrides. It edits under the Codex config lock. A managed entry launches from the canonical directory containing `config.toml` across projects. Reconciliation upgrades a verified block that predates `cwd`. Deselection removes only an unchanged OpenCodex-owned entry. Conflicting operator entries and root inline tables that cannot accept a new server are preserved. A readback failure after publication reports the write and refreshes the observed registration status. The client controls tool approval. Native Responses retains its existing transport.

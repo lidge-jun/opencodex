@@ -374,7 +374,7 @@ export const vi: Record<TKey, string> = {
   "advisor.mcp.note.cline": "Đã ghi vào cline_mcp_settings.json (timeout: 900s); hãy chấp thuận consult_advisor khi Cline hỏi lần đầu (hoặc tự bật autoApprove trong cài đặt Cline).",
   "advisor.mcp.note.opencode": "Đã ghi vào opencode.json mục mcp.opencodex-advisor (enabled: true, timeout: 900000ms) kèm Skill nhắc nhở.",
   "advisor.mcp.note.claude": "Claude Code qua proxy OpenCodex đã có sẵn công cụ cố vấn; bật thêm MCP ngoài cần xác nhận tin cậy ở lần chạy tới.",
-  "advisor.mcp.note.codex": "Codex có thể gọi consult_advisor khi cần. Nếu Codex yêu cầu xác nhận tin cậy hoặc cấp quyền, hãy phê duyệt trong Codex.",
+  "advisor.mcp.note.codex": "Sau khi máy chủ được đăng ký, Codex có thể gọi consult_advisor khi cần. Nếu Codex yêu cầu xác nhận tin cậy hoặc cấp quyền, hãy phê duyệt trong Codex.",
   "advisor.mcp.note.codexOperator": "Đăng ký hiện có vẫn được giữ lại nếu bạn bỏ chọn Codex.",
   "nav.logs": "Logs & Gỡ lỗi",
   "nav.usage": "Mức sử dụng",

@@ -9,6 +9,8 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 <a id="question-only-mode"></a>
 
+<a id="external-clients-and-full-context"></a>
+
 ## Clientes externos y contexto completo
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
@@ -19,11 +21,17 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 ### Codex nativo
 
-En el equipo donde se ejecuta el proxy, abre **Advisor → Clientes compatibles**, selecciona **Codex** expresamente y guarda los cambios. Un chat nativo de Responses podrá usar la herramienta MCP `consult_advisor` y conservar su modelo de trabajo. Codex decide cuándo utilizar la herramienta y aplica sus propios permisos. **Registrado** confirma que existe la entrada del servidor. Si Codex bloquea una llamada, la consulta no llega al experto.
+Para registrar la herramienta, habilita el asesor, elige un modelo experto y concede el [consentimiento vigente para compartir contexto](#external-clients-and-full-context). En el equipo donde se ejecuta el proxy, abre **Asesor → Conexiones de clientes (MCP y recordatorios anti-olvido)**, selecciona **Codex** expresamente y guarda los cambios.
 
-Para comprobarlo, pide a Codex una segunda opinión sobre una decisión concreta. Con la política adaptativa, la herramienta necesita un identificador estable de tarea o sesión. El experto recibe la pregunta y el contexto proporcionado con la llamada. Las consultas completadas aparecen en la actividad del asesor. El registro por sí solo no envía solicitudes al modelo ni activa la consulta previa del proxy en los turnos nativos.
+**Registrado** confirma que existe la entrada del servidor. Codex puede usar la herramienta MCP `consult_advisor` en un chat nativo de Responses y conservar su modelo de trabajo. Codex decide cuándo usar la herramienta y aplica sus propios permisos. Si bloquea una llamada, la consulta no llega al experto. El registro por sí solo no envía solicitudes al modelo ni activa la consulta previa del proxy en los turnos nativos.
 
-También puedes gestionar el registro con `codex mcp add opencodex-advisor -- ocx advisor mcp` si ambos comandos están en la ruta del cliente. Para inspeccionarlo, usa `codex mcp get opencodex-advisor`. OpenCodex conserva un registro del operador al desmarcar la conexión gestionada.
+El proceso auxiliar gestionado por OpenCodex se inicia en el directorio que contiene el `config.toml` activo de Codex, sea cual sea el proyecto. Guarda de nuevo la selección de Codex para actualizar una entrada anterior gestionada por OpenCodex.
+
+Para comprobar la conexión, pide a Codex una segunda opinión sobre una decisión concreta. Con la política adaptativa, cada nueva consulta debe incluir un `taskId` o `sessionId` estable. Si faltan ambos, la API devuelve `advisor_budget_identity_required` antes de contactar con el experto. Para consultar el estado, se usa `consultationId`. El experto recibe solo la pregunta en el modo `question-only`. En los modos `context` y `full`, recibe la pregunta y el contexto que se incluya en la llamada. Las consultas completadas aparecen en la actividad del asesor.
+
+Si prefieres gestionar la entrada, usa `codex mcp add opencodex-advisor -- ocx advisor mcp` cuando ambos comandos estén en la ruta del cliente. Para inspeccionarla, usa `codex mcp get opencodex-advisor`. OpenCodex conserva las entradas del operador tanto al seleccionar como al desmarcar la conexión gestionada. Si la entrada entra en conflicto, se produce un error al guardar y `config.toml` queda intacto. Para pasar a la gestión de OpenCodex, ejecuta `codex mcp remove opencodex-advisor` antes de seleccionar **Codex** y guardar.
+
+Si la configuración define `mcp_servers` como tabla en línea, conviértela a la sintaxis estándar de tabla `[mcp_servers]` antes de añadir un servidor gestionado. Conserva las entradas de los servidores existentes al convertirla.
 
 ## Modo de solo pregunta
 

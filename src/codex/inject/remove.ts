@@ -6,6 +6,7 @@ import type { LockHandle } from "../config-write-lock";
 import {
   REALTIME_WS_BASE_URL_KEY,
   hasInjectedOpenaiBaseUrl,
+  preserveAdvisorTableEol,
   rootTomlString,
   stripJournaledOpenaiBaseUrl,
 } from "../injected-marker";
@@ -61,7 +62,9 @@ export function retainOcxProviderTableOnDisk(block: string, heldConfigWriteLock?
     const eol = dominantEol(rawContent);
     const content = applyEol(rawContent, "\n");
     const next = appendOcxProviderTableBlock(content, block);
-    if (next !== content) publishCodexConfigIfUnchanged(held, "retain", rawContent, applyEol(next, eol));
+    if (next !== content) {
+      publishCodexConfigIfUnchanged(held, "retain", rawContent, preserveAdvisorTableEol(applyEol(next, eol), rawContent));
+    }
     return block.replace(/\n+$/, "").split("\n");
   });
   if (!locked.ok) throw new ConfigWriteLockRefusal(locked);
@@ -236,7 +239,7 @@ export function removeCodexConfig(
   const content = applyEol(rawContent, "\n");
   const { had, stripped, retainedBlock, finalContent } = planCodexConfigRemoval(content, historyDisposition);
   if (had || finalContent !== content) {
-    publishCodexConfigIfUnchanged(held, "remove", rawContent, applyEol(finalContent, eol));
+    publishCodexConfigIfUnchanged(held, "remove", rawContent, preserveAdvisorTableEol(applyEol(finalContent, eol), rawContent));
   }
   if (!options.preserveProfile && existsSync(CODEX_PROFILE_PATH))
     removeCodexProfileEntry(held);
@@ -330,7 +333,7 @@ export function previewRemovedCodexConfig(
   const plan = planCodexConfigRemoval(content, historyDisposition);
   const published = plan.had || plan.finalContent !== content;
   return {
-    content: published ? applyEol(plan.finalContent, eol) : rawContent,
+    content: published ? preserveAdvisorTableEol(applyEol(plan.finalContent, eol), rawContent) : rawContent,
     managedDefaultsError: plan.stripped.managedDefaultsError,
   };
 }

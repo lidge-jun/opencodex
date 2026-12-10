@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { inspectCodexAdvisorRegistration, syncCodexAdvisorRegistration } from "../../src/advisor/codex-mcp-config";
 import { getAgentsMaxThreads, getLogicalMaxThreads, getMaxConcurrentThreads, hasAgentsMaxThreads, transitionMultiAgentV2 } from "../../src/codex/features";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 function fixtureConfig(content: string): string {
   const dir = mkdtempSync(join(tmpdir(), "ocx-canonical-limit-"));
@@ -85,6 +87,31 @@ describe("canonical [agents] thread-limit compatibility", () => {
     expect(transitionMultiAgentV2(false, flip, { configPath: path })).toMatchObject({ ok: true, threadLimit: 16 });
     expect(Bun.TOML.parse(readFileSync(path, "utf8")).agents).toEqual({ max_concurrent_threads_per_session: 16 });
     expect(readFileSync(path, "utf8")).toContain("# tuned");
+  });
+
+  test("native V2 thread-limit removal keeps the Advisor digest and the CLI edit", () => {
+    const initial = "[features.multi_agent_v2]\r\nenabled = true\r\nmax_concurrent_threads_per_session = 17\r\n";
+    const path = fixtureConfig(initial);
+    const owner = join(dirname(path), "opencodex");
+    const name = "opencodex-advisor";
+    const read = () => readFileSync(path, "utf8");
+    try {
+      expect(syncCodexAdvisorRegistration(path, name, owner, { command: "fixture", args: [], env: {} }))
+        .toEqual({ ok: true, changed: true });
+      const block = read().slice(initial.length);
+      writeFileSync(path, "# operator comment\n".repeat(16) + read());
+      const transitioned = transitionMultiAgentV2(false, (enabled, _env, validate) => {
+        validate();
+        const next = read().replace("enabled = true", `enabled = ${enabled}`);
+        writeFileSync(path, "# native CLI edit\n" + next);
+      }, { configPath: path });
+      expect(transitioned).toEqual({ ok: true, changed: true, threadLimit: 16 });
+      expect(getMaxConcurrentThreads(path)).toBe(null);
+      expect(getAgentsMaxThreads(path)).toBe(16);
+      expect(read()).toStartWith("# native CLI edit\n# operator comment\n");
+      expect(read()).toContain(block);
+      expect(inspectCodexAdvisorRegistration(path, name, owner).registrationOwner).toBe("opencodex");
+    } finally { removeTreeWithRetry(dirname(path)); }
   });
 
   test("canonical no-op preserves numeric formatting and whitespace; old trailing spaces remain valid", () => {

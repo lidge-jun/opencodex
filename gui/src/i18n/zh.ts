@@ -375,7 +375,7 @@ export const zh: Record<TKey, string> = {
   "advisor.mcp.note.cline": "已写入 cline_mcp_settings.json（超时 900 秒）；首次调用时请在 Cline 中确认允许 consult_advisor（如需自动放行可在 Cline 设置中自行开启）。",
   "advisor.mcp.note.opencode": "已写入 opencode.json 的 mcp.opencodex-advisor（enabled: true，超时 900000ms），并同步安装防遗忘 Skill。",
   "advisor.mcp.note.claude": "Claude Code 走 OpenCodex 代理时已内置顾问工具；如需额外接入外部 MCP，下次启动 CLI 时确认信任即可。",
-  "advisor.mcp.note.codex": "Codex 可在需要时调用 consult_advisor。如果 Codex 提示确认信任或授予权限，请在 Codex 中批准。",
+  "advisor.mcp.note.codex": "服务器注册后，Codex 可在需要时调用 consult_advisor。如果 Codex 提示确认信任或授予权限，请在 Codex 中批准。",
   "advisor.mcp.note.codexOperator": "取消选择 Codex 后，此现有注册仍会保留。",
   // routing intelligence
   "routing.title": "路由智能 (beta)",

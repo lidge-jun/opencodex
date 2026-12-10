@@ -375,7 +375,7 @@ export const tr: Record<TKey, string> = {
   "advisor.mcp.note.cline": "cline_mcp_settings.json dosyasına yazıldı (timeout: 900 sn); Cline ilk çağrıda sorduğunda consult_advisor aracını onaylayın (veya Cline ayarlarından otomatik onayı açın).",
   "advisor.mcp.note.opencode": "opencode.json altında mcp.opencodex-advisor (enabled: true, timeout: 900000ms) ve hatırlatıcı Skill kuruldu.",
   "advisor.mcp.note.claude": "Claude Code, OpenCodex üzerinden yönlendirildiğinde yerleşik danışman aracını zaten alır; harici MCP için sonraki başlatmada güven onayı gerekir.",
-  "advisor.mcp.note.codex": "Codex gerektiğinde consult_advisor aracını çağırabilir. Codex güven onayı veya izin isterse bunu Codex içinde onaylayın.",
+  "advisor.mcp.note.codex": "Sunucu kaydedildikten sonra Codex gerektiğinde consult_advisor aracını çağırabilir. Codex güven onayı veya izin isterse bunu Codex içinde onaylayın.",
   "advisor.mcp.note.codexOperator": "Codex seçimini kaldırsanız da mevcut kayıt korunur.",
   "nav.logs": "Günlükler & Hata Ayıklama",
   "nav.usage": "Kullanım",

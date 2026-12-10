@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { defaultCodexHome } from "../codex/home";
 import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import {
   assertNativeConfigWriteDestination,
@@ -12,23 +13,25 @@ import {
 } from "../codex/config-write-lock";
 import { encodeBasicString } from "../codex/prompt-layers/encoding";
 import { dominantEol } from "../codex/prompt-layers/toml-edit";
+import { rootAssignmentKey, rootSourceLines } from "../codex/toml-source-lines";
 import { atomicWriteFile } from "../config/atomic-write";
+import { isPlainObject } from "../lib/plain-data";
 
 type Toml = Record<string, unknown>;
 type Registration = { command: string; args: string[]; env: Record<string, string> };
 type ManagedRegistration = Registration & { cwd: string };
-type EditResult = { ok: true; changed: boolean } | { ok: false; changed: false; error: string };
+type EditResult = { ok: true; changed: boolean } | { ok: false; changed: boolean; error: string };
 
 const MARKER = "# ocx-managed:advisor-codex-mcp:v1";
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
-export function codexAdvisorPaths(home: string, env: NodeJS.ProcessEnv) {
+export function codexAdvisorPaths(home: string, env: NodeJS.ProcessEnv, explicitHome: boolean) {
   const customHome = env.CODEX_HOME?.trim();
   const rootDir = customHome === "~"
     ? resolve(home)
     : customHome?.match(/^~[/\\]/)
       ? resolve(home, customHome.slice(2))
-      : customHome ? resolve(customHome) : join(home, ".codex");
+      : customHome ? resolve(customHome) : explicitHome ? join(home, ".codex") : defaultCodexHome({ env });
   return { rootDir, mcpConfigPath: join(rootDir, "config.toml"), sharedWithRouting: false };
 }
 
@@ -44,11 +47,14 @@ function parse(content: string): Toml {
 }
 
 function table(value: unknown): Toml | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Toml : undefined;
+  return isPlainObject(value) ? value : undefined;
 }
 
 function serverEntry(doc: Toml, name: string) {
   const servers = table(doc.mcp_servers);
+  if (!servers && Object.hasOwn(doc, "mcp_servers")) {
+    throw new Error("Codex config.toml requires mcp_servers to be a table of named servers.");
+  }
   return servers && Object.hasOwn(servers, name) ? servers[name] : undefined;
 }
 
@@ -124,6 +130,7 @@ function makeBlock(name: string, registration: ManagedRegistration, eol: string,
 }
 
 export function syncCodexAdvisorRegistration(configPath: string, name: string, owner: string, launcher?: Registration): EditResult {
+  let published = false;
   try {
     const locked = withConfigWriteLock(configPath, (held): EditResult => {
       const canonical = assertNativeConfigWriteDestination(configPath, held);
@@ -142,6 +149,15 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
           : { ok: false, changed: false, error: "Codex already has an operator-owned opencodex-advisor registration. Review it with codex mcp get opencodex-advisor." };
       }
       if (registration && owned && isDeepStrictEqual(current, registration)) return { ok: true, changed: false };
+
+      // A root inline table is closed in TOML. Adding a separate child header
+      // would redefine it, and expanding it would rewrite operator-owned text.
+      if (registration && table(before.mcp_servers)) {
+        const { lines, rootEnd } = rootSourceLines(content);
+        if (lines.slice(0, rootEnd).some(line => line.structural && rootAssignmentKey(line.text) === "mcp_servers")) {
+          return { ok: false, changed: false, error: "Codex Advisor cannot add a server to an inline mcp_servers table. Use [mcp_servers] table syntax to enable managed registration." };
+        }
+      }
 
       const eol = dominantEol(content);
       const alreadyTerminated = content === "" || content === "\ufeff" || content.endsWith("\n");
@@ -164,9 +180,13 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
           hooks.validateBeforeRename?.(path);
           if (readBoundedCodexConfig(path) !== original) throw new ConfigWriteContentChanged();
         },
+        afterRename: (path) => {
+          published = true;
+          hooks.afterRename?.(path);
+        },
       }));
       if (readBoundedCodexConfig(canonical) !== next) {
-        throw new Error("The Codex Advisor registration could not be verified after writing");
+        throw new Error("Readback differs from the requested Advisor configuration");
       }
       return { ok: true, changed: true };
     });
@@ -176,6 +196,7 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
     }
     return locked.value;
   } catch (error) {
-    return { ok: false, changed: false, error: error instanceof Error ? error.message : String(error) };
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, changed: published, error: published ? `Codex config.toml was written, but verification failed. ${message}` : message };
   }
 }

@@ -375,7 +375,7 @@ export const ko: Record<TKey, string> = {
   "advisor.mcp.note.cline": "cline_mcp_settings.json에 기록했습니다(timeout: 900초). Cline에서 첫 호출 시 consult_advisor를 승인해 주세요(자동 승인이 필요하면 Cline 설정에서 켤 수 있습니다).",
   "advisor.mcp.note.opencode": "opencode.json의 mcp.opencodex-advisor(enabled: true, timeout: 900000ms)와 알림 Skill을 함께 설치했습니다.",
   "advisor.mcp.note.claude": "Claude Code가 OpenCodex 프록시를 거칠 때는 기본 어드바이저 도구가 자동 제공됩니다. 외부 MCP를 추가로 켜려면 다음 CLI 실행 시 신뢰를 승인하세요.",
-  "advisor.mcp.note.codex": "Codex는 필요할 때 consult_advisor를 호출할 수 있습니다. 신뢰 확인이나 권한 요청이 표시되면 Codex에서 승인하세요.",
+  "advisor.mcp.note.codex": "서버를 등록하면 Codex에서 필요할 때 consult_advisor를 호출할 수 있습니다. 신뢰 확인이나 권한 요청이 표시되면 Codex에서 승인하세요.",
   "advisor.mcp.note.codexOperator": "Codex 선택을 해제해도 기존 등록은 유지됩니다.",
   // routing intelligence
   "routing.title": "라우팅 인텔리전스 (beta)",

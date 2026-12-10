@@ -100,7 +100,7 @@ interface ClientSpec {
   entryFormat: "workbuddy" | "qoder" | "commandcode" | "cline" | "opencode" | "claude" | "codex";
   supportsHooks: boolean;
   supportsSkills: boolean;
-  resolvePaths: (home: string, env: NodeJS.ProcessEnv) => ResolvedClientPaths;
+  resolvePaths: (home: string, env: NodeJS.ProcessEnv, explicitHome: boolean) => ResolvedClientPaths;
   trustNoteZh: string;
   trustNoteEn: string;
 }
@@ -1138,7 +1138,7 @@ export function inspectAdvisorMcpClientStatus(
     };
   }
   const configDir = resolveOpencodeConfigDir(options);
-  const paths = spec.resolvePaths(home, env);
+  const paths = spec.resolvePaths(home, env, options?.homeDir !== undefined);
   const routed = (routedSet ?? readRoutedClientSet(configDir)).has(clientId);
   const codex = clientId === "codex" ? inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir) : undefined;
   const read = codex ? null : readJsonObject(paths.mcpConfigPath);
@@ -1253,11 +1253,14 @@ export function mountAdvisorMcpForClient(
   const spec = CLIENT_SPECS[clientId];
   const env = advisorClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);
-  const paths = spec.resolvePaths(home, env);
+  const explicitHome = options?.homeDir !== undefined;
+  const paths = spec.resolvePaths(home, env, explicitHome);
 
   if (clientId === "codex") {
     const result = syncCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options));
-    return result.ok ? { ...result, status: inspectAdvisorMcpClientStatus(clientId, {}, options) } : result;
+    return result.ok || result.changed
+      ? { ...result, status: inspectAdvisorMcpClientStatus(clientId, {}, options) }
+      : result;
   }
 
   const read = readJsonObject(paths.mcpConfigPath);
@@ -1341,7 +1344,7 @@ export function mountAdvisorMcpForClient(
 
   const hookSkillRes = mountHooksAndSkill(spec, paths, configDir, options);
   changed = changed || hookSkillRes.changed;
-  const cleanup = reconcilePendingCleanup(configDir, cleanupProtection ?? collectProtectedPaths(new Set([clientId]), home, env), clientId);
+  const cleanup = reconcilePendingCleanup(configDir, cleanupProtection ?? collectProtectedPaths(new Set([clientId]), home, env, explicitHome), clientId);
   changed = changed || cleanup.changed;
   return { ok: true, changed, status: inspectAdvisorMcpClientStatus(clientId, {}, options) };
 }
@@ -1356,7 +1359,7 @@ export function unmountAdvisorMcpForClient(
   const spec = CLIENT_SPECS[clientId];
   const env = advisorClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);
-  const paths = spec.resolvePaths(home, env);
+  const paths = spec.resolvePaths(home, env, options?.homeDir !== undefined);
 
   if (clientId === "codex") {
     if (protectedPaths?.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath))) return { ok: true, changed: false };
@@ -1397,6 +1400,7 @@ function collectProtectedPaths(
   targets: Iterable<AdvisorMcpClientId>,
   home: string,
   env: NodeJS.ProcessEnv,
+  explicitHome: boolean,
 ): ProtectedClientPaths {
   const protectedPaths: ProtectedClientPaths = {
     mcpPaths: new Set(),
@@ -1405,7 +1409,7 @@ function collectProtectedPaths(
     skillPaths: new Set(),
   };
   for (const id of targets) {
-    const paths = CLIENT_SPECS[id].resolvePaths(home, env);
+    const paths = CLIENT_SPECS[id].resolvePaths(home, env, explicitHome);
     protectedPaths.mcpPaths.add(canonicalClientPath(paths.mcpConfigPath));
     if (paths.hookConfigPath) protectedPaths.hookConfigPaths.add(canonicalClientPath(paths.hookConfigPath));
     if (paths.hookScriptPath) protectedPaths.hookScriptPaths.add(canonicalClientPath(paths.hookScriptPath));
@@ -1443,7 +1447,7 @@ export function reconcileAdvisorMcpForRoutedClient(
   const routedSet = readRoutedClientSet(configDir);
   routedSet.delete(clientId);
   const remainingTargets = computeDesiredAdvisorMcpTargets(config, routedSet);
-  const protectedPaths = collectProtectedPaths(remainingTargets, home, env);
+  const protectedPaths = collectProtectedPaths(remainingTargets, home, env, options?.homeDir !== undefined);
   return unmountAdvisorMcpForClient(clientId, options, protectedPaths);
 }
 
@@ -1468,7 +1472,8 @@ export function syncAdvisorMcpClients(
   const configDir = resolveOpencodeConfigDir(options);
   const routedSet = readRoutedClientSet(configDir);
   const desiredTargets = computeDesiredAdvisorMcpTargets(config, routedSet);
-  const protectedPaths = collectProtectedPaths(desiredTargets, home, env);
+  const explicitHome = options?.homeDir !== undefined;
+  const protectedPaths = collectProtectedPaths(desiredTargets, home, env, explicitHome);
 
   const mounted: AdvisorMcpClientId[] = [];
   const unmounted: AdvisorMcpClientId[] = [];
@@ -1491,7 +1496,7 @@ export function syncAdvisorMcpClients(
   for (const id of ADVISOR_MCP_CLIENT_IDS) {
     if (desiredTargets.has(id)) continue;
     try {
-      const paths = CLIENT_SPECS[id].resolvePaths(home, env);
+      const paths = CLIENT_SPECS[id].resolvePaths(home, env, explicitHome);
       const status = inspectAdvisorMcpClientStatus(id, config, options, routedSet);
       const recordedPath = readOwnedAdvisorEntries(configDir)[id]?.configPath;
       const artifactRecord = readOwnedArtifacts(configDir)[id] ?? {};

@@ -8,7 +8,7 @@
  * two public predicates, so external callers see no change.
  */
 import { parseTomlString } from "./paths";
-import { rootAssignmentKey, rootSourceLines, sourceText } from "./toml-source-lines";
+import { rootAssignmentKey, rootSourceLines, sourceText, type SourceLine } from "./toml-source-lines";
 
 export const OCX_SECTION_MARKER = "# Auto-injected by opencodex";
 
@@ -33,6 +33,49 @@ export const OCX_ROUTING_MARKER_LINE = `${OCX_SECTION_MARKER} (undo: ocx restore
 export function isOcxRoutingMarkerLine(line: string): boolean {
   const text = line.trim();
   return text === OCX_SECTION_MARKER || text === OCX_ROUTING_MARKER_LINE;
+}
+
+const ADVISOR_TABLE_MARKER = "# ocx-managed:advisor-codex-mcp:v1";
+const ADVISOR_TABLE_START = new RegExp(`^${ADVISOR_TABLE_MARKER} [01] [a-f0-9]{64}$`);
+const ADVISOR_TABLE_END = `${ADVISOR_TABLE_MARKER} end`;
+
+/** Keep the Advisor v1 ownership comment with its table without loading optional Advisor code. */
+export function isAdvisorTableLeader(lines: readonly SourceLine[], index: number): boolean {
+  const line = lines[index];
+  const header = lines[index + 1];
+  return line?.structural === true && header?.structural === true
+    && header.text === '[mcp_servers."opencodex-advisor"]'
+    && ADVISOR_TABLE_START.test(line.text);
+}
+
+/** Find the complete range for lossless preservation, leaving ownership checks to Advisor. */
+function findAdvisorTableBlock(content: string): { start: number; end: number } | undefined {
+  if (!content.includes(ADVISOR_TABLE_MARKER)) return undefined;
+  const { bom, lines } = rootSourceLines(content);
+  const first = lines.findIndex((_, index) => isAdvisorTableLeader(lines, index));
+  if (first === -1) return undefined;
+  for (let index = first + 2; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (!line.structural) continue;
+    if (/^\s*\[/.test(line.text)) return undefined;
+    if (line.text === ADVISOR_TABLE_END && line.eol) {
+      const start = bom.length + sourceText(lines.slice(0, first)).length;
+      return { start, end: start + sourceText(lines.slice(first, index + 1)).length };
+    }
+  }
+  return undefined;
+}
+
+/** Keep the Advisor digest valid when an OpenCodex edit only changed the block's line endings. */
+export function preserveAdvisorTableEol(content: string, source: string): string {
+  const original = findAdvisorTableBlock(source);
+  if (!original) return content;
+  const current = findAdvisorTableBlock(content);
+  if (!current) return content;
+  const previousBlock = source.slice(original.start, original.end);
+  const currentBlock = content.slice(current.start, current.end);
+  if (currentBlock === previousBlock || currentBlock.replaceAll("\r\n", "\n") !== previousBlock.replaceAll("\r\n", "\n")) return content;
+  return content.slice(0, current.start) + previousBlock + content.slice(current.end);
 }
 
 export function isRootOpenaiBaseUrlLine(line: string): boolean {
