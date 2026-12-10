@@ -160,4 +160,50 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(stats[0]!.ingressBytes).toBe(withoutPrefixStats[0]!.ingressBytes + prefixBytes);
     expect(stats[0]!.promptBytes).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
   });
+  test("keeps a real request that consists solely of a supported tag as a priority anchor", () => {
+    const filler = Array.from({ length: 6 }, (_, i) => [
+      { role: "assistant" as const, content: [{ type: "toolCall" as const, id: `f${i}`, name: "exec", arguments: { i } }] },
+      { role: "toolResult" as const, toolCallId: `f${i}`, content: `FILL_${i}_` + "f".repeat(24_000) },
+    ]).flat();
+    const parsed = {
+      context: {
+        messages: [
+          { role: "user", content: "OLDER_SUBSTANTIVE_REQUEST" },
+          ...filler,
+          // Content alone cannot prove provenance: this is the user's actual current request.
+          { role: "user", content: "<INSTRUCTIONS>EXACT_TAG_CURRENT_REQUEST</INSTRUCTIONS>" },
+          { role: "assistant", content: [{ type: "toolCall", id: "c_last", name: "exec", arguments: { cmd: "test" } }] },
+          { role: "toolResult", toolCallId: "c_last", content: "LAST_" + "r".repeat(MAX_ACP_PROMPT_BYTES + 10_000) },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+
+    const output = buildAcpPrompt(parsed, false);
+    expect(output.startsWith("[truncated]\n")).toBe(true);
+    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(output).toContain("EXACT_TAG_CURRENT_REQUEST");
+    expect(output).toContain("OLDER_SUBSTANTIVE_REQUEST");
+  });
+
+  test("a trailing metadata anchor does not starve a large substantive request among many tool results", () => {
+    const stats: AcpPromptStats[] = [];
+    const calls = Array.from({ length: 40 }, (_, i) => ({ type: "toolCall" as const, id: `p${i}`, name: "exec", arguments: { i } }));
+    const parsed = {
+      context: {
+        messages: [
+          { role: "user", content: "LARGE_SUBSTANTIVE_REQUEST " + "q".repeat(30_000) },
+          { role: "assistant", content: calls },
+          ...calls.map(call => ({ role: "toolResult", toolCallId: call.id, content: `R_${call.id}_` + "t".repeat(6_000) })),
+          { role: "user", content: "<environment_context><cwd>/repo</cwd></environment_context>" },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+
+    const output = buildAcpPrompt(parsed, false, undefined, MAX_ACP_PROMPT_BYTES, s => stats.push(s));
+    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(output).toContain("LARGE_SUBSTANTIVE_REQUEST");
+    expect(output).toContain("<cwd>/repo</cwd>");
+    expect(stats[0]!.latestUserPreserved).toBe(true);
+    expect(stats[0]!.latestUserClipped).toBe(false);
+  });
 });
