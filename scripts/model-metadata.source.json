@@ -42229,6 +42229,20 @@
 		}
 	},
 	"minimax": {
+		"MiniMax-M4": {
+			"id": "MiniMax-M4",
+			"name": "MiniMax-M4",
+			"api": "anthropic-messages",
+			"provider": "minimax",
+			"baseUrl": "https://api.minimax.io/anthropic",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 1000000,
+			"maxTokens": 262144
+		},
 		"MiniMax-M2": {
 			"id": "MiniMax-M2",
 			"name": "MiniMax-M2",
@@ -42471,6 +42485,20 @@
 		}
 	},
 	"minimax-cn": {
+		"MiniMax-M4": {
+			"id": "MiniMax-M4",
+			"name": "MiniMax-M4",
+			"api": "anthropic-messages",
+			"provider": "minimax-cn",
+			"baseUrl": "https://api.minimaxi.com/anthropic",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 1000000,
+			"maxTokens": 262144
+		},
 		"MiniMax-M2": {
 			"id": "MiniMax-M2",
 			"name": "MiniMax-M2",
