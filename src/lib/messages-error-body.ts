@@ -137,7 +137,6 @@ const FIXED_MESSAGES: ReadonlyMap<ProxyErrorPresentation, string> = new Map([
   ["send", "request send budget exhausted before dispatch"],
   ["cooldown", "The selected Codex account is cooling down. Run 'ocx account list openai' to find the id, then 'ocx account clear-cooldown openai <id>' to lift it, or switch accounts with 'ocx account use openai <id>'."],
   ["cooldown_pinned", "The selected Codex account is cooling down. This request is pinned to that selector and will not switch accounts; choose another account-qualified model or retry later."],
-  ["hard_lock", "Codex main account is blocked by the main-account quota policy. Choose another account, wait for quota to reset, or disable codexMainAccountHardLock in Settings."],
   ["recovery", "The selected Codex account is held after repeated upstream failures and the pool's recovery budget for this window is spent, so nothing was sent upstream. Retry later. This clears on its own as the account recovers; no cooldown to lift and no account to switch."],
   ["usage", "The configured account usage limit was reached. Wait for its reset or adjust the usage limits before retrying."],
   ["model_availability", "The requested model is unavailable for the selected account. Choose a supported model or retry when it becomes available."],
@@ -169,16 +168,17 @@ export async function normalizeMessagesProxyRefusal(req: Request, response: Resp
   if (!isMessagesRequest(req) || response.ok || !isProxyError(response)) return response;
   const kind = proxyErrorPresentation(response);
   if (kind === undefined) return response;
-  const message = FIXED_MESSAGES.get(kind);
-  if (message === undefined) throw new Error("Unknown local Messages presentation");
   const original = await response.clone().json() as Rec;
   const error = original.error as Rec;
+  const message = kind === "hard_lock" && typeof error.message === "string" ? error.message : FIXED_MESSAGES.get(kind);
+  if (message === undefined) throw new Error("Unknown local Messages presentation");
   // A combo refusal keeps the earliest recovery the Responses body names; the header is already clamped seconds.
   const presented = kind === "combo" ? appendClientRetryIn(message, response.headers.get("retry-after")) : message;
-  const next = { ...error, message: messagesOverflowPresentation(error.message) ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE : presented };
+  const next = kind === "hard_lock" ? { type: "rate_limit_error", message: presented }
+    : { ...error, message: messagesOverflowPresentation(error.message) ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE : presented };
   if (kind === "scope") delete (next as Rec).model;
   const headers = new Headers(response.headers); headers.delete("content-length");
-  const out = carryProxyError(response, carryReplayRefusal(response, new Response(JSON.stringify({ ...original, error: next }), { status: response.status, headers })));
+  const out = carryProxyError(response, carryReplayRefusal(response, new Response(JSON.stringify({ ...original, ...(kind === "hard_lock" ? { type: "error" } : {}), error: next }), { status: response.status, headers })));
   if (isNonReplayableResponse(response)) markResponseNonReplayable(out);
   const evidence = comboFailureEvidence(response);
   return evidence === undefined ? out : attachComboFailureEvidence(out, evidence);

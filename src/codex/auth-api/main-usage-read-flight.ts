@@ -16,8 +16,8 @@ export interface MainUsageReadFlightKey {
 
 interface Flight {
   key: MainUsageReadFlightKey;
-  done: Promise<void>;
-  finish: () => void;
+  done: Promise<boolean>;
+  finish: (published: boolean) => void;
 }
 
 let current: Flight | undefined;
@@ -27,7 +27,7 @@ function sameKey(a: MainUsageReadFlightKey, b: MainUsageReadFlightKey): boolean 
 }
 
 /** The read in flight for this key, if any. Joiners re-evaluate the lock once it settles. */
-export function joinMainUsageReadFlight(key: MainUsageReadFlightKey): Promise<void> | undefined {
+export function joinMainUsageReadFlight(key: MainUsageReadFlightKey): Promise<boolean> | undefined {
   return current && sameKey(current.key, key) ? current.done : undefined;
 }
 
@@ -35,13 +35,13 @@ export function joinMainUsageReadFlight(key: MainUsageReadFlightKey): Promise<vo
  * Claim the key synchronously. Undefined when a same-key read is already in flight (join it
  * instead). A claim under a new key supersedes an older key's flight for joiners of the new key.
  */
-export function claimMainUsageReadFlight(key: MainUsageReadFlightKey): { finish(): void } | undefined {
+export function claimMainUsageReadFlight(key: MainUsageReadFlightKey): { finish(published: boolean): void } | undefined {
   if (current && sameKey(current.key, key)) return undefined;
-  let resolve!: () => void;
-  const done = new Promise<void>(settle => { resolve = settle; });
-  const flight: Flight = { key: { ...key }, done, finish: () => {
+  let resolve!: (published: boolean) => void;
+  const done = new Promise<boolean>(settle => { resolve = settle; });
+  const flight: Flight = { key: { ...key }, done, finish: (published) => {
     if (current === flight) current = undefined;
-    resolve();
+    resolve(published);
   } };
   current = flight;
   return { finish: flight.finish };
@@ -51,5 +51,11 @@ export function claimMainUsageReadFlight(key: MainUsageReadFlightKey): { finish(
 export function resetMainUsageReadFlightForTests(): void {
   const flight = current;
   current = undefined;
-  flight?.finish();
+  flight?.finish(false);
+}
+
+/** True only for a measured policy window, not a credits or reset-only update. */
+export function hasMainUsageObservation(quota: { shortPercent?: number; weeklyPercent?: number; monthlyPercent?: number } | null): boolean {
+  return quota !== null && [quota.shortPercent, quota.weeklyPercent, quota.monthlyPercent]
+    .some(value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100);
 }

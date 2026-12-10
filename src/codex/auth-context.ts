@@ -73,11 +73,14 @@ import {
 } from "./model-entitlements";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./catalog/native-models";
 import { mainHardLockRetryAt } from "./main-hard-lock-retry";
+import { formatMainHardLockMessage, type MainHardLockRefusalDetails } from "./main-account-hard-lock-message";
+import { providerCodexAccountMode } from "../providers/registry";
 import type { MainHardLockRefusalCaller } from "./auth-api/main-hard-lock-refusal-read";
 import { daybreakAccountRanks } from "./daybreak-model-choice";
 import type { CodexCooldownSource, CodexQuotaScope } from "./routing";
 import { maskAccountId } from "../lib/privacy";
 import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
+import { markProxyError } from "../lib/client-error-body";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
 import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
@@ -481,19 +484,19 @@ export class CodexAccountCooldownError extends Error {
 }
 
 export class CodexMainAccountHardLockError extends CodexAccountCooldownError {
-  readonly resetAt?: number;
+  resetAt?: number;
   /**
    * Earliest known recovery of another stored pool account, set only when an unpinned pool
    * selection reached main (#7046). A hint for the client's retry time; never routing input.
    */
   poolRecoveryAt?: number;
-
-  constructor(resetAt?: number, thresholds = resolveMainAccountHardLockThresholds(undefined)) {
+  details: MainHardLockRefusalDetails;
+  constructor(resetAt?: number, thresholds = resolveMainAccountHardLockThresholds(undefined), details?: MainHardLockRefusalDetails) {
     super(MAIN_CODEX_ACCOUNT_ID, resetAt ?? 0);
     this.name = "CodexMainAccountHardLockError";
     this.resetAt = resetAt;
-    this.message = `Codex main account is blocked by the main-account quota policy (5h ≥ ${thresholds.short}%, weekly ≥ ${thresholds.long}%).`
-      + " Choose another account, wait for quota to reset, or disable codexMainAccountHardLock in Settings.";
+    this.details = details ?? { windows: [{ kind: "short", period: "short", threshold: thresholds.short, resetAt }], mode: "direct", recheck: "not-needed" };
+    this.message = formatMainHardLockMessage(this.details, Date.now());
   }
 }
 
@@ -748,7 +751,10 @@ function assertMainAccountPolicy(
   if (config) {
     const status = getMainAccountHardLockStatus(config);
     signalMainHardLockRecheck(status);
-    if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds);
+    if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds, {
+      windows: status.windows.filter(window => window.state === "blocked"),
+      mode: providerCodexAccountMode("openai", (config as Partial<OcxConfig>).providers?.openai) === "pool" ? "pool" : "direct", recheck: "not-needed",
+    });
     const creditsResetAt = mainCreditsHoldResetAt(config);
     if (creditsResetAt !== undefined) throw new CodexMainAccountCreditsOffError(creditsResetAt,
       codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID));
@@ -872,10 +878,10 @@ export function cooldownAccountLabel(accountId: string): string {
  * injected `openai_base_url` in config.toml.
  */
 export function cooldownErrorMessage(err: CodexAccountCooldownError, accountSelector?: string): string {
-  if (err instanceof CodexMainAccountHardLockError
+  if (err instanceof CodexMainAccountHardLockError) return formatMainHardLockMessage(err.details, Date.now());
     // A credits-off refusal is a configuration policy, not a cooldown: clearing a cooldown
     // cannot lift it, so its own wording (wait for the reset or allow credits) is the remedy.
-    || err instanceof CodexMainAccountCreditsOffError
+  if (err instanceof CodexMainAccountCreditsOffError
     || err instanceof CodexPoolAccountCreditsOffError
     || err instanceof CodexReserveUnavailableError
     // A transient-hold refusal is not a quota cooldown. Its own wording is the only accurate
@@ -911,8 +917,8 @@ export function cooldownErrorResponse(
     // a Goal active and sleeps through `rate_limit_exceeded` for the whole Retry-After, but
     // stops on `usage_limit_reached` and shows the reset. The guard itself is unchanged.
     const retryAt = mainHardLockRetryAt(err, now);
-    return formatUsageLimitReachedResponse(cooldownErrorMessage(err, accountSelector), retryAt,
-      retryAt === null ? null : Math.max(1, Math.ceil((retryAt - now) / 1000)));
+    return markProxyError(formatUsageLimitReachedResponse(cooldownErrorMessage(err, accountSelector), retryAt,
+      retryAt === null ? 60 : Math.max(1, Math.ceil((retryAt - now) / 1000))), "hard_lock", "usage_limit_reached");
   }
   const res = formatErrorResponse(429, "rate_limit_error", cooldownErrorMessage(err, accountSelector));
   const headers = new Headers(res.headers);
@@ -1067,9 +1073,15 @@ export async function resolveCodexAuthContext(
     // #8113: a refusal resting on a reading older than 60 s first gets one fresh WHAM read, so a
     // reset redeemed outside OpenCodex lifts the lock now instead of at the next paced recovery.
     if (!(error instanceof CodexMainAccountHardLockError)) throw error;
-    const { refreshMainHardLockBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
-    if (!await refreshMainHardLockBeforeRefusal(config, options.codexAuthPolicy ?? config, options.signal,
-      callerOwnedMainRefusal(headers, mode, options))) throw error;
+    const { readMainHardLockBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
+    const outcome = await readMainHardLockBeforeRefusal(config, options.codexAuthPolicy ?? config, options.signal,
+      callerOwnedMainRefusal(headers, mode, options));
+    error.details.mode = mode;
+    if (outcome !== "released") {
+      error.details.recheck = outcome === "fresh-enough" ? "not-needed" : outcome;
+      { const status = getMainAccountHardLockStatus(options.codexAuthPolicy ?? config), windows = status.windows.filter(window => window.state === "blocked"); if (windows.length > 0) { error.details.windows = windows; error.resetAt = status.resetAt; } } // the reading the refusal now stands on
+      throw error;
+    }
     return await resolveCodexAuthContextWithHint(headers, config, mode, options);
   }
 }
