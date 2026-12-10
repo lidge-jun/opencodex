@@ -2945,6 +2945,7 @@ export const ja: Record<TKey, string> = {
   "codexAuth.switchDesc": "すぐに反映されます。アカウントに紐付いた既存スレッドと処理中のリクエストは現在のアカウントを維持し、新規または未紐付けのリクエストは選択したアカウントの順序ティアを使います。同じ選択順序のアカウントは引き続き交代で使われます。",
   "codexAuth.cacheWarning": "アカウント切り替えでプロンプトキャッシュはリセットされます。新規セッションは空のキャッシュで開始します。",
   "codexAuth.autoSwitchMainProtectionNote": "メインアカウントは {short}%（5時間）と {long}%（週間）でも保護されています。",
+  "codexAuth.autoSwitchMainProtectionQualified": "メインアカウントは {short}%（5時間）と {long}%（週間）で保護されます。ただし、期間のロックを解除した場合を除きます。",
   "codexAuth.switchExceedsThresholdWarning": "このアカウントは切り替えしきい値（{threshold}%）に達しているか超えています。クォータの余白がない場合、ピン留めは解除されます。",
   "codexAuth.setAsNext": "このアカウントを次に使う",
   "codexAuth.cancel": "キャンセル",

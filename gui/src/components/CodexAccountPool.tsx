@@ -732,6 +732,7 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
             onCancel={autoSwitch.cancel}
             onToggle={autoSwitch.toggle}
             mainHardLockThresholds={main?.mainAccountHardLock?.enabled === true ? hardLockThresholds(main.mainAccountHardLock.thresholds) : null}
+            mainHardLockWindows={main?.mainAccountHardLock?.windows}
             onRetry={() => {
               autoSwitch.retry();
               void load();

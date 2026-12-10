@@ -244,7 +244,7 @@ function CodexSetMultiauthForProxy({ apiBase, targetKey }: { apiBase: string; ta
         targetKey={targetKey}
         controller={poolController}
         hasMainHardLockSetting
-        mainHardLockSetting={<MainAccountHardLockSetting apiBase={apiBase} onSaved={onHardLockSaved} />}
+        mainHardLockSetting={<MainAccountHardLockSetting apiBase={apiBase} targetKey={targetKey} onSaved={onHardLockSaved} />}
         accountModeState={accountModeState}
         banner={banner}
         advancedExtras={<>

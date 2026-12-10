@@ -1,17 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n/shared";
 import { createBoundedFetch } from "../bounded-fetch";
+import { isApiTargetCaptureCurrent, targetFetch } from "../api";
+import { useRenderTargetCapture } from "../use-render-target-capture";
 
-export default function MainHardLockThresholds({ apiBase, thresholds, issues, onSaved }: {
+export default function MainHardLockThresholds({ apiBase, targetKey, thresholds, issues, onSaved }: {
   apiBase: string;
+  targetKey?: string;
   thresholds: { short: number; long: number };
   issues: string[];
   onSaved: () => Promise<boolean>;
 }) {
   const t = useT();
+  const capture = useRenderTargetCapture(apiBase, targetKey);
+  const currentCapture = useRef(capture);
+  useLayoutEffect(() => { currentCapture.current = capture; }, [capture]);
   const [short, setShort] = useState(String(thresholds.short));
   const [long, setLong] = useState(String(thresholds.long));
-  const [pending, setPending] = useState(false);
+  const [pendingCapture, setPendingCapture] = useState<typeof capture | null>(null);
+  const pending = pendingCapture === capture;
   const [error, setError] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(false);
@@ -28,28 +35,32 @@ export default function MainHardLockThresholds({ apiBase, thresholds, issues, on
     && a >= 80 && b <= 100 && a <= b;
   const save = async () => {
     if (!valid || pending) return;
-    setPending(true);
+    setPendingCapture(capture);
     setError(false);
     const bounded = createBoundedFetch(15_000);
     requestRef.current = bounded.controller;
+    const current = () => mountedRef.current && currentCapture.current === capture && isApiTargetCaptureCurrent(capture);
     try {
-      const response = await fetch(`${apiBase}/api/settings`, {
+      const response = await targetFetch(capture, `${capture.apiBase}/api/settings`, {
         method: "PUT", headers: { "content-type": "application/json" },
         body: JSON.stringify({ codexMainAccountHardLockThresholds: { short: a, long: b } }),
         signal: bounded.signal,
       });
+      if (!current()) return;
       if (!response.ok) throw new Error("save");
-      const read = await fetch(`${apiBase}/api/settings`, { signal: bounded.signal });
+      const read = await targetFetch(capture, `${capture.apiBase}/api/settings`, { signal: bounded.signal });
+      if (!current()) return;
       if (!read.ok) throw new Error("read");
       const data = await read.json() as { mainAccountHardLock?: { thresholds?: { short?: unknown; long?: unknown } } };
+      if (!current()) return;
       const pair = data.mainAccountHardLock?.thresholds;
       if (pair?.short !== a || pair.long !== b) throw new Error("unconfirmed");
       if (bounded.signal.aborted) throw new Error("read timed out");
       setShort(String(pair.short));
       setLong(String(pair.long));
-      if (!await onSaved()) throw new Error("refresh");
-    } catch { if (mountedRef.current) setError(true); }
-    finally { bounded.clear(); if (requestRef.current === bounded.controller) requestRef.current = null; if (mountedRef.current) setPending(false); }
+      if (!await onSaved() && current()) throw new Error("refresh");
+    } catch { if (current()) setError(true); }
+    finally { bounded.clear(); if (requestRef.current === bounded.controller) requestRef.current = null; if (current()) setPendingCapture(null); }
   };
   return <div style={{ flexBasis: "100%" }}>
     <label>{t("codexAuth.hardLockShortLimit")} <input className="input" type="number" min={80} max={100} step={1}

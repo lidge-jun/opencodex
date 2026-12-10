@@ -3075,6 +3075,7 @@ export const tr: Record<TKey, string> = {
   "codexAuth.switchDesc": "Anında yürürlüğe girer. Mevcut hesaba bağlı iş parçacıkları ve işlenmekte olan istekler yakalanan hesaplarını korur; yeni veya bağımsız istekler seçilen hesabın sıra kademesini kullanır ve aynı seçim sırasındaki hesaplar sırayla görev almaya devam eder.",
   "codexAuth.cacheWarning": "Hesap değiştirildiğinde önbellek sıfırlanır.",
   "codexAuth.autoSwitchMainProtectionNote": "Ana hesap ayrıca %{short} (5 saat) ve %{long} (haftalık) seviyesinde korunur.",
+  "codexAuth.autoSwitchMainProtectionQualified": "Ana hesap, bir dönem kilidi açılmadıkça {short}% (5 saat) ve {long}% (haftalık) düzeyinde korunur.",
   "codexAuth.switchExceedsThresholdWarning": "Bu hesap geçiş eşiğine (%{threshold}) ulaştı veya aştı. Kalan kota yetersizse sabitlenen seçim serbest bırakılır.",
   "codexAuth.setAsNext": "Sonraki istekte bu hesabı kullan",
   "codexAuth.cancel": "İptal",

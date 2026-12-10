@@ -3053,6 +3053,7 @@ export const fr: Record<TKey, string> = {
   "codexAuth.switchDesc": "Prend effet immédiatement. Les fils liés à un compte et les requêtes déjà en cours conservent le compte capturé ; les requêtes nouvelles ou non liées utilisent le niveau d’ordre du compte sélectionné, et les comptes de même ordre continuent d’alterner.",
   "codexAuth.cacheWarning": "Le cache des prompts est réinitialisé lors d’un changement de compte. La nouvelle session démarre avec un cache vide.",
   "codexAuth.autoSwitchMainProtectionNote": "Le compte principal est aussi protégé à {short} % (5 heures) et {long} % (hebdomadaire).",
+  "codexAuth.autoSwitchMainProtectionQualified": "Le compte principal est protégé à {short}% (5 heures) et à {long}% (hebdomadaire), sauf si une période est déverrouillée.",
   "codexAuth.switchExceedsThresholdWarning": "Ce compte a atteint ou dépassé le seuil de basculement ({threshold} %). La sélection épinglée sera libérée si la marge de quota est insuffisante.",
   "codexAuth.setAsNext": "Utiliser ensuite ce compte",
   "codexAuth.cancel": "Annuler",

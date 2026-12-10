@@ -24,7 +24,7 @@ const long = { kind: "long" as const, period: "weekly" as const, state: "blocked
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 
-async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx: { host: HTMLElement; click: (label: string, index?: number) => Promise<void>; writes: Record<string, unknown>[]; finish: (r: Response) => void }) => Promise<void>, options: { pending?: boolean; overrides?: unknown[] } = {}) {
+async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx: { host: HTMLElement; click: (label: string, index?: number) => Promise<void>; writes: Record<string, unknown>[]; finish: (r: Response) => void; rerender: (windows: MainAccountHardLockStatus["windows"]) => Promise<void> }) => Promise<void>, options: { pending?: boolean; overrides?: unknown[] } = {}) {
   const previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
   const win = new Window({ url: "http://localhost/" });
   let root: Root | undefined;
@@ -50,7 +50,8 @@ async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx
       expect(button).toBeDefined();
       await act(async () => { button!.click(); await Promise.resolve(); });
     };
-    await run({ host, click, writes, finish: r => finish(r) });
+    const rerender = async (next: MainAccountHardLockStatus["windows"]) => { await act(async () => { root!.render(<LanguageProvider><MainHardLockBanner apiBase="" policy={{ enabled: true, state: "blocked", windows: next }} onChanged={async () => true} /></LanguageProvider>); }); };
+    await run({ host, click, writes, finish: r => finish(r), rerender });
   } finally {
     await act(async () => { root?.unmount(); });
     await win.happyDOM.close();
@@ -109,4 +110,46 @@ test("ready and unknown windows remain visible", async () => {
 
 test("monthly blocked windows use the monthly label", async () => {
   await interact([{ ...long, period: "monthly" }], async ({ host }) => { expect(host.textContent).toContain("Monthly 99% / limit 98%"); });
+});
+
+test("changing the window invalidates an unknown-reset confirmation", async () => {
+  await interact([{ ...short, resetAt: undefined }], async ({ host, click, writes, rerender }) => {
+    await click("Use until 100% for this window");
+    expect(host.textContent).toContain("Lasts until the next observed reset");
+    await rerender([{ ...short, resetAt: Date.now() + 12345 }]);
+    expect(host.textContent).not.toContain("Lasts until the next observed reset");
+    expect(writes).toEqual([]);
+  });
+});
+
+test("unknown-reset confirmation receives focus and cancel restores it", async () => {
+  await interact([{ ...short, resetAt: undefined }], async ({ host, click }) => {
+    const trigger = [...host.querySelectorAll("button")].find(b => b.textContent === "Use until 100% for this window")!;
+    trigger.focus();
+    await click("Use until 100% for this window");
+    const group = host.querySelector('[role="group"]')!;
+    expect(group.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(group.contains(host.ownerDocument.activeElement)).toBe(true);
+    await click("Cancel");
+    expect(host.ownerDocument.activeElement).toBe(trigger);
+  });
+});
+
+test("successful unknown-reset confirmation restores focus", async () => {
+  await interact([{ ...short, resetAt: undefined }], async ({ host, click, writes }) => {
+    const trigger = [...host.querySelectorAll("button")].find(b => b.textContent === "Use until 100% for this window")!;
+    await click("Use until 100% for this window");
+    await click("Confirm");
+    expect(writes).toEqual([{ codexMainAccountHardLockUnlock: "short" }]);
+    expect(host.ownerDocument.activeElement).toBe(trigger);
+  });
+});
+
+test("deadlines show dates only when outside today", () => {
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+  const render = (resetAt: number) => renderToStaticMarkup(<LanguageProvider><MainHardLockBanner policy={{ enabled: true, state: "blocked", windows: [{ ...short, resetAt }] }} apiBase="" onChanged={async () => true} /></LanguageProvider>);
+  const date = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(tomorrow);
+  expect(render(today.getTime())).not.toContain(date);
+  expect(render(tomorrow.getTime())).toContain(date);
 });

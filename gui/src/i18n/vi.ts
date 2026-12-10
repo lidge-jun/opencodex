@@ -3074,6 +3074,7 @@ export const vi: Record<TKey, string> = {
   "codexAuth.switchDesc": "Có hiệu lực ngay lập tức. Các luồng gắn kết với tài khoản đã có và các request đang thực thi sẽ tiếp tục sử dụng tài khoản cũ; các request mới hoặc chưa gán sẽ dùng theo mức ưu tiên của tài khoản mới được chọn, và các tài khoản ở cùng mức độ ưu tiên vẫn sẽ luân phiên.",
   "codexAuth.cacheWarning": "Prompt cache sẽ reset khi chuyển tài khoản. Session mới bắt đầu với cache rỗng.",
   "codexAuth.autoSwitchMainProtectionNote": "Tài khoản chính cũng được bảo vệ ở mức {short}% (5 giờ) và {long}% (hàng tuần).",
+  "codexAuth.autoSwitchMainProtectionQualified": "Tài khoản chính được bảo vệ ở mức {short}% (5 giờ) và {long}% (hàng tuần), trừ khi một khoảng thời gian được mở khóa.",
   "codexAuth.setAsNext": "Dùng tài khoản này tiếp theo",
   "codexAuth.cancel": "Hủy",
   "codexAuth.switchBack": "Chuyển lại sang Main?",

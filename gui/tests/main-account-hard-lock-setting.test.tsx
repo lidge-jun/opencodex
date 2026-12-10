@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import MainAccountHardLockSetting from "../src/components/MainAccountHardLockSetting";
+import MainHardLockThresholds from "../src/components/MainHardLockThresholds";
 import { CodexAccountPoolMainCard } from "../src/components/codex-account-pool-main-card";
 import CodexSetMultiauth from "../src/pages/codex-set-multiauth";
 import type { CodexAccountEntry, MainAccountHardLockStatus } from "../src/hooks/useCodexAccountPool";
@@ -79,6 +80,19 @@ afterEach(async () => {
 });
 
 describe("main account protection setting", () => {
+  test("threshold save completion cannot affect a changed target", async () => {
+    const pending = deferred<Response>();
+    let saved = 0;
+    let reads = 0;
+    const props = (targetKey: string) => ({ apiBase: "http://proxy", targetKey, thresholds: { short: 90, long: 95 }, issues: [], onSaved: async () => { saved++; return true; } });
+    const host = await mount((async (_input, init) => { if (init?.method === "PUT") return pending.promise; reads++; return response({ mainAccountHardLock: { thresholds: { short: 90, long: 95 } } }); }) as typeof fetch, <MainHardLockThresholds {...props("a")} />);
+    await click([...host.querySelectorAll("button")].find(b => b.textContent === "Save")!);
+    await act(async () => { root!.render(<LanguageProvider><MainHardLockThresholds {...props("b")} /></LanguageProvider>); await flush(); });
+    await act(async () => { pending.resolve(response({})); await flush(); });
+    expect(reads).toBe(0);
+    expect(saved).toBe(0);
+    expect(host.textContent).not.toContain("Could not");
+  });
   test("shows separate editable short and long thresholds", async () => {
     const host = await mount((async () => response({ ...settings(true), mainAccountHardLock: {
       enabled: true, state: "ready", thresholds: { short: 92, long: 97 }, windows: [], configIssues: [],
