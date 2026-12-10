@@ -562,6 +562,7 @@ accepts any nonnegative integer cursor alongside `notifications/progress` heartb
 The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
 those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
 The MCP client bounds the local HTTP request and body read to `waitMs` plus one second, combines caller cancellation, and advises polling the same ID after a transport deadline.
+The standalone executable dispatches an exact `advisor mcp` invocation through `src/cli/standalone-entry.ts`. The first consultation or poll runs the normal CLI preflight before authenticated runtime discovery. Other CLI commands and invocations marked as update-restart children use the normal CLI entrypoint.
 Advisor CLI settings output reports MCP reconciliation errors separately from mounted-client trust status; JSON retains the management response.
 The dashboard keeps a failed MCP reconciliation retry available across edits and failed saves, until a response confirms successful reconciliation.
 Choosing automatic client sync enables auto-mount and clears manual selection together; client checkboxes use their client names as accessible labels.

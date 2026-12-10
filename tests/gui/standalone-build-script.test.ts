@@ -26,7 +26,7 @@ test("standalone build script exposes supported targets and packaging contract",
   expect(script).toContain("SHA256SUMS");
 });
 
-test("standalone compilation embeds a working worker without touching the checkout on success or failure", async () => {
+test("standalone compilation preserves workers, dispatches Advisor stdio, and leaves the checkout untouched", async () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-standalone-workers-"));
   function put(path: string, contents: string): string {
     const file = join(root, path);
@@ -49,11 +49,84 @@ test("standalone compilation embeds a working worker without touching the checko
       put(`src/${worker}.ts`, `postMessage(${JSON.stringify(worker)});\n`);
     }
     copyFileSync(repoPath("src", "lib", "worker-embed.ts"), join(root, "src", "lib", "worker-embed.ts"));
+    for (const path of ["src/cli/standalone-entry.ts", "src/cli/launcher-context.ts", "src/update/codex-cli-update-launch-policy.mjs"]) {
+      put(path, readFileSync(repoPath(path), "utf8"));
+    }
+    put("src/observe-launch.ts", `
+      import { trustedNodeLauncherContext } from "./cli/launcher-context";
+
+      export function observeLaunch() {
+        return {
+          args: process.argv.slice(2),
+          managedRelease: trustedNodeLauncherContext()?.managedRelease ?? null,
+          launchContextPresent: process.env.OCX_NODE_LAUNCH_CONTEXT !== undefined,
+          managedMarkerPresent: process.env.OCX_MANAGED_RELEASE !== undefined,
+          preBunMarkerPresent: process.env.OCX_PRE_BUN_ANTHROPIC_ENV !== undefined,
+          configHome: process.env.OPENCODEX_HOME,
+        };
+      }
+    `);
+    put("src/preflight-events.ts", "export const preflightEvents = [];");
+    put("src/lib/process-holder-native.ts", `
+      import { preflightEvents } from "../preflight-events";
+      preflightEvents.push("load native readers");
+    `);
+    put("src/cli/root.ts", `
+      import { preflightEvents } from "../preflight-events";
+      preflightEvents.push("load CLI root");
+
+      export async function runCli(args) {
+        preflightEvents.push({ runCli: args });
+        await new Promise(resolve => setImmediate(resolve));
+        preflightEvents.push("preflight done");
+      }
+    `);
+    put("src/advisor/mcp-server.ts", `
+      import { observeLaunch } from "../observe-launch";
+      import { preflightEvents } from "../preflight-events";
+
+      export async function serveAdvisorMcp({ prepareRuntime }) {
+        if (process.env.OCX_FIXTURE_ADVISOR_FAIL === "1") throw new Error("fixture startup failure");
+        const startupEvents = [...preflightEvents];
+        let input = "";
+        process.stdin.setEncoding("utf8");
+        for await (const chunk of process.stdin) input += chunk;
+        const requests = input.trim().split("\\n").map(line => JSON.parse(line));
+        const toolRequests = requests.filter(request => request.method === "tools/call");
+        const readyRequests = await Promise.all(toolRequests.map(async request => {
+          await prepareRuntime();
+          return { id: request.id, events: [...preflightEvents] };
+        }));
+        console.log(JSON.stringify({ branch: "advisor", ...observeLaunch(), input, startupEvents, preflightEvents, readyRequests }));
+      }
+    `);
+    put("src/cli/runtime-api.ts", `
+      export async function runCliAction(action) {
+        try {
+          await action();
+          return 0;
+        } catch (error) {
+          console.error("Error: " + error.message);
+          return 1;
+        }
+      }
+    `);
     const main = put("src/cli/index.ts", `
+      import { initializeNodeLauncherContext } from "./launcher-context";
       import { spawnWorker } from "../lib/worker-embed";
-      const guard = setTimeout(() => process.exit(2), 5000);
-      const worker = spawnWorker("missing://source-must-not-be-used", "policy-worker");
-      worker.onmessage = event => { console.log(event.data); clearTimeout(guard); worker.terminate(); };
+      import { observeLaunch } from "../observe-launch";
+
+      if (process.argv.length > 2) {
+        const incomingArgs = process.argv.slice(2);
+        const incomingContextPresent = process.env.OCX_NODE_LAUNCH_CONTEXT !== undefined;
+        const restartMarker = process.env.OCX_UPDATE_RESTART_CHILD ?? null;
+        initializeNodeLauncherContext();
+        console.log(JSON.stringify({ branch: "main", incomingArgs, incomingContextPresent, restartMarker, ...observeLaunch() }));
+      } else {
+        const guard = setTimeout(() => process.exit(2), 5000);
+        const worker = spawnWorker("missing://source-must-not-be-used", "policy-worker");
+        worker.onmessage = event => { console.log(event.data); clearTimeout(guard); worker.terminate(); };
+      }
     `);
     const built = build("success");
     expect(built.exitCode, built.stderr.toString().slice(-2000)).toBe(0);
@@ -63,6 +136,57 @@ test("standalone compilation embeds a working worker without touching the checko
     const result = Bun.spawnSync([binary], { cwd: root, timeout: 10000 });
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString().trim()).toBe("storage/policy-worker");
+
+    const proof = "a".repeat(43);
+    const proofArg = `--ocx-internal-launch-proof=${proof}`;
+    const configHome = join(root, "selected-home");
+    const env = {
+      SystemRoot: process.env.SystemRoot,
+      OPENCODEX_HOME: configHome,
+      OCX_NODE_LAUNCH_CONTEXT: JSON.stringify({ version: 1, proof, anthropicEnvSlots: [], managedRelease: true }),
+      OCX_MANAGED_RELEASE: "1",
+      OCX_PRE_BUN_ANTHROPIC_ENV: "fixture",
+    };
+    const sanitized = { launchContextPresent: false, managedMarkerPresent: false, preBunMarkerPresent: false, configHome };
+    const input = '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n';
+    function runWithInput(args: string[], childEnv: Record<string, string | undefined> = env, stdin = input) {
+      const child = Bun.spawnSync([binary, ...args], { cwd: root, env: childEnv, stdin: Buffer.from(stdin), timeout: 10000 });
+      expect(child.exitCode, child.stderr.toString().slice(-2000)).toBe(0);
+      expect(child.stderr.toString()).toBe("");
+      return JSON.parse(child.stdout.toString());
+    }
+
+    const advisorArgs = ["advisor", "mcp"];
+    const discovery = { branch: "advisor", args: advisorArgs, input, startupEvents: [], preflightEvents: [], readyRequests: [], ...sanitized };
+    expect(runWithInput(advisorArgs)).toEqual({ ...discovery, managedRelease: null });
+    expect(runWithInput([proofArg, ...advisorArgs])).toEqual({ ...discovery, managedRelease: true });
+
+    const concurrentInput = input + [2, 3]
+      .map(id => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call" }) + "\n").join("");
+    const preflightEvents = ["load native readers", "load CLI root", { runCli: advisorArgs }, "preflight done"];
+    expect(runWithInput([proofArg, ...advisorArgs], env, concurrentInput)).toEqual({
+      ...discovery, managedRelease: true, input: concurrentInput, preflightEvents,
+      readyRequests: [{ id: 2, events: preflightEvents }, { id: 3, events: preflightEvents }],
+    });
+    const failedAdvisor = Bun.spawnSync([binary, ...advisorArgs], {
+      cwd: root, env: { ...env, OCX_FIXTURE_ADVISOR_FAIL: "1" }, stdin: "ignore", timeout: 10000,
+    });
+    expect(failedAdvisor.exitCode).toBe(1);
+    expect(failedAdvisor.stdout.toString()).toBe("");
+    expect(failedAdvisor.stderr.toString().trim()).toBe("Error: fixture startup failure");
+
+    for (const args of [[...advisorArgs, "--help"], [...advisorArgs, "extra"], ["advisor", "status"]]) {
+      const incomingArgs = [proofArg, ...args];
+      expect(runWithInput(incomingArgs)).toEqual({
+        branch: "main", incomingArgs, incomingContextPresent: true, restartMarker: null, args, managedRelease: true, ...sanitized,
+      });
+    }
+    const incomingArgs = [proofArg, ...advisorArgs];
+    const restartMarker = "fixture-update-restart-marker";
+    expect(runWithInput(incomingArgs, { ...env, OCX_UPDATE_RESTART_CHILD: restartMarker })).toEqual({
+      branch: "main", incomingArgs, incomingContextPresent: true, restartMarker, args: advisorArgs, managedRelease: true, ...sanitized,
+    });
+
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(binary)) hash.update(chunk);
     expect(readFileSync(join(root, "success", "SHA256SUMS"), "utf8")).toBe(`${hash.digest("hex")}  ${name}\n`);

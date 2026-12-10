@@ -70,6 +70,36 @@ describe("Advisor client MCP safety", () => {
     expect(cancelled.isError).toBe(true);
     expect(cancelled.content[0]?.text).not.toContain("timed out");
   });
+  test("a valid MCP request completes preflight before sending and respects cancellation during setup", async () => {
+    const events: string[] = [];
+    const caller = new AbortController();
+    const options = {
+      baseUrl: "http://proxy.test",
+      prepareRuntime: async () => { events.push("prepare"); },
+      fetchImpl: (async () => {
+        events.push("send");
+        return Response.json({ status: "completed", content: "done" });
+      }) as typeof fetch,
+    };
+    expect((await callAdvisorConsultApi({}, options)).isError).toBe(true);
+    expect(events).toEqual([]);
+    await callAdvisorConsultApi({ consultationId: "existing" }, options);
+    expect(events).toEqual(["prepare", "send"]);
+    const preparing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const pending = callAdvisorConsultApi({ question: "review" }, {
+      ...options,
+      prepareRuntime: () => { events.push("prepare"); preparing.resolve(); return release.promise; },
+    }, caller.signal);
+    await preparing.promise;
+    caller.abort();
+    try {
+      expect((await pending).isError).toBe(true);
+      expect(events).toEqual(["prepare", "send", "prepare"]);
+    } finally {
+      release.resolve();
+    }
+  });
   test("MCP identifiers scope budgets without selecting local transcripts", async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
