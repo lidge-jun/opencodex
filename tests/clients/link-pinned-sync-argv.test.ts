@@ -1,5 +1,5 @@
 ﻿import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { remotePinnedSyncArgv } from "../../src/link/ssh-argv";
@@ -121,8 +121,11 @@ describe.skipIf(process.platform !== "win32")("Windows bounds version probes and
   const RUN_LIMIT_MS = 45_000;
   const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
   const stopFixtures = (root: string) => {
-    const quoted = root.replaceAll("'", "''");
-    Bun.spawnSync(powershellArgv(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('${quoted}', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`), { stdout: "ignore", stderr: "ignore" });
+    // tmpdir() can be an 8.3 short path (C:\\Users\\RUNNER~1\\...) while ExecutablePath is the long one.
+    let long = root;
+    try { long = realpathSync.native(root); } catch { /* keep the given form */ }
+    const prefixes = [...new Set([root, long])].map(path => `'${(path.endsWith("\\") ? path : path + "\\").replaceAll("'", "''")}'`).join(",");
+    Bun.spawnSync(powershellArgv(`$p=@(${prefixes});Get-CimInstance Win32_Process | Where-Object { $e=$_.ExecutablePath; $e -and ($p | Where-Object { $e.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`), { stdout: "ignore", stderr: "ignore", timeout: 10_000 });
   };
   const selected = (version: string) => ({ actual: 0, err: `ocx-fanout:selected:${version}`, out: "ocx-fanout:stdout-begin\nsync|--expect-link|lnk_0123456789abcdef|--json" });
   let home = "", executable = "", managed = "";
@@ -150,18 +153,18 @@ describe.skipIf(process.platform !== "win32")("Windows bounds version probes and
       env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: home, ProgramFiles: home, PATH: join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0"), OPENCODEX_HOME: join(home, "ocx-home"), CODEX_HOME: join(home, "codex-home"), OCX_FIXTURE_VERSION: version, OCX_FIXTURE_MODE: mode, OCX_FIXTURE_LOG: log },
       stdout: "pipe", stderr: "pipe",
     });
+    const outText = new Response(child.stdout).text(), errText = new Response(child.stderr).text();
     let timedOut = false;
-    // taskkill /T walks the tree while PowerShell is still the parent of the probe it started.
+    // taskkill /T walks the tree while PowerShell is still the parent of the probe it started. The
+    // timer is cleared the moment PowerShell exits, so it never names a PID that may be reused.
     const limit = setTimeout(() => {
       timedOut = true;
-      Bun.spawnSync([join(system32, "taskkill.exe"), "/PID", String(child.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+      Bun.spawnSync([join(system32, "taskkill.exe"), "/PID", String(child.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", timeout: 10_000 });
     }, RUN_LIMIT_MS);
-    let actual: number, out: string, err: string;
-    try {
-      [actual, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    } finally {
-      clearTimeout(limit);
-    }
+    const actual = await child.exited.finally(() => clearTimeout(limit));
+    // A descendant that outlived PowerShell can still hold its pipes; stop the fixtures so they close.
+    const drain = setTimeout(() => stopFixtures(home), 5_000);
+    const [out, err] = await Promise.all([outText, errText]).finally(() => clearTimeout(drain));
     const elapsed = Date.now() - started;
     if (timedOut) throw new Error(`the pinned sync run (${mode || "normal"}, ${version}) did not finish within ${RUN_LIMIT_MS} ms`);
     return { actual, out: out.replaceAll("\r\n", "\n").trim(), err: err.trim(), calls: readFileSync(log, "utf8"), elapsed };
