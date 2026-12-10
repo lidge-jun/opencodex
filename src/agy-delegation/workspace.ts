@@ -1,0 +1,133 @@
+import { realpath, stat } from "node:fs/promises";
+import { basename, isAbsolute, posix, win32 } from "node:path";
+
+export type WorkspaceValidationResult =
+  | { ok: true; workspacePath: string; workspaceName: string }
+  | { ok: false; code: "invalid_workspace" | "workspace_not_authorized"; message: string };
+
+export interface WorkspaceFs {
+  realpath(path: string): Promise<string>;
+  isDirectory(path: string): Promise<boolean>;
+}
+
+const defaultWorkspaceFs: WorkspaceFs = {
+  realpath: target => realpath(target),
+  isDirectory: async target => {
+    try {
+      return (await stat(target)).isDirectory();
+    } catch {
+      return false;
+    }
+  },
+};
+
+function hasControlChars(value: string): boolean {
+  return /[\x00-\x1f\x7f]/.test(value);
+}
+
+/** Check whether a canonical path is a filesystem root (e.g. `/`, `C:\`, or `\\server\share\`). */
+export function isFilesystemRoot(resolvedPath: string, platform: NodeJS.Platform = process.platform): boolean {
+  const pathImpl = platform === "win32" ? win32 : posix;
+  const normalized = pathImpl.resolve(resolvedPath);
+  return pathImpl.parse(normalized).root === normalized;
+}
+
+/**
+ * Determine whether `target` equals or sits inside `root`.
+ * On Windows, comparisons are case-insensitive and reject cross-drive relative paths.
+ */
+export function isPathWithinRoot(
+  target: string,
+  root: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const pathImpl = platform === "win32" ? win32 : posix;
+  const normTarget = pathImpl.resolve(target);
+  const normRoot = pathImpl.resolve(root);
+  const cmpTarget = platform === "win32" ? normTarget.toLowerCase() : normTarget;
+  const cmpRoot = platform === "win32" ? normRoot.toLowerCase() : normRoot;
+  if (cmpTarget === cmpRoot) return true;
+  const rel = pathImpl.relative(cmpRoot, cmpTarget);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${pathImpl.sep}`) && !pathImpl.isAbsolute(rel);
+}
+
+export interface ValidateAuthorizedWorkspaceOptions {
+  configDir: string;
+  platform?: NodeJS.Platform;
+  fs?: WorkspaceFs;
+}
+
+/**
+ * Validate and canonicalize a requested workspace path against the explicit allowlist.
+ * Resolves symlinks and Windows NTFS junctions before checking containment, and refuses
+ * filesystem roots and anything inside OpenCodex's own configuration home.
+ */
+export async function validateAuthorizedWorkspace(
+  requestedPath: string,
+  allowedWorkspaces: readonly string[],
+  options: ValidateAuthorizedWorkspaceOptions,
+): Promise<WorkspaceValidationResult> {
+  const platform = options.platform ?? process.platform;
+  const fs = options.fs ?? defaultWorkspaceFs;
+  if (typeof requestedPath !== "string" || !requestedPath.trim() || hasControlChars(requestedPath)) {
+    return { ok: false, code: "invalid_workspace", message: "Workspace path must be a non-empty valid path." };
+  }
+  const trimmed = requestedPath.trim();
+  const pathImpl = platform === "win32" ? win32 : posix;
+  if (!pathImpl.isAbsolute(trimmed) && !isAbsolute(trimmed)) {
+    return { ok: false, code: "invalid_workspace", message: "Workspace path must be absolute." };
+  }
+  if (!allowedWorkspaces.length) {
+    return {
+      ok: false,
+      code: "workspace_not_authorized",
+      message: "No authorized workspaces are configured. Add an allowed workspace with `ocx agy-task enable --workspace <path>`.",
+    };
+  }
+
+  let resolvedTarget: string;
+  try {
+    resolvedTarget = await fs.realpath(trimmed);
+  } catch {
+    return { ok: false, code: "invalid_workspace", message: "The requested workspace directory does not exist or cannot be accessed." };
+  }
+  if (!(await fs.isDirectory(resolvedTarget))) {
+    return { ok: false, code: "invalid_workspace", message: "The requested workspace path is not a directory." };
+  }
+  if (isFilesystemRoot(resolvedTarget, platform)) {
+    return { ok: false, code: "workspace_not_authorized", message: "Delegating a filesystem root is not permitted." };
+  }
+
+  let resolvedConfigDir: string | undefined;
+  try {
+    resolvedConfigDir = await fs.realpath(options.configDir);
+  } catch {
+    resolvedConfigDir = pathImpl.resolve(options.configDir);
+  }
+  if (resolvedConfigDir && isPathWithinRoot(resolvedTarget, resolvedConfigDir, platform)) {
+    return { ok: false, code: "workspace_not_authorized", message: "Delegating inside the OpenCodex configuration directory is not permitted." };
+  }
+
+  for (const rawAllowed of allowedWorkspaces) {
+    if (!rawAllowed || hasControlChars(rawAllowed)) continue;
+    let resolvedAllowed: string;
+    try {
+      resolvedAllowed = await fs.realpath(rawAllowed);
+    } catch {
+      continue;
+    }
+    if (!(await fs.isDirectory(resolvedAllowed))) continue;
+    if (isFilesystemRoot(resolvedAllowed, platform)) continue;
+    if (resolvedConfigDir && isPathWithinRoot(resolvedAllowed, resolvedConfigDir, platform)) continue;
+    if (isPathWithinRoot(resolvedTarget, resolvedAllowed, platform)) {
+      const name = basename(resolvedTarget) || "workspace";
+      return { ok: true, workspacePath: resolvedTarget, workspaceName: name };
+    }
+  }
+
+  return {
+    ok: false,
+    code: "workspace_not_authorized",
+    message: "The requested workspace is outside the configured allowedWorkspaces list.",
+  };
+}

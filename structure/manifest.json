@@ -1895,7 +1895,8 @@
         "src/server/background-lifecycle.ts",
         "services/telemetry-collector/"
       ]
-    }
+    },
+    {"path":"agy-delegation.md","tier":4,"title":"Explicit Antigravity Task Delegation","scope":"Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing.","documents":["src/agy-delegation/","src/cli/agy-task-command.ts"]}
   ],
   "contracts": {
     "version": 1,

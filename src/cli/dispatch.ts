@@ -180,6 +180,7 @@ const commandRunners: Record<string, CommandRunner> = {
   },
   batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
+  "agy-task": async deps => (await import("./agy-task-command")).runAgyTaskCommand(deps.args.slice(1)),
   restore: async deps => {
     const restoreArgs = deps.args.slice(1);
     const restoreJson = takeFlag(restoreArgs, "--json");

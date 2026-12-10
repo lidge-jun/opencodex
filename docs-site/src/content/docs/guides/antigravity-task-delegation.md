@@ -1,0 +1,61 @@
+---
+title: Antigravity Task Delegation
+description: Opt-in local task delegation from Codex to the official Antigravity CLI (`agy acp --sandbox`) via MCP or `ocx agy-task`.
+---
+
+OpenCodex can delegate complete local engineering tasks from Codex to the unmodified official Antigravity CLI (`agy acp --sandbox`). Antigravity runs as an independent agent in an authorized workspace or worktree using its own reasoning, tools, sign-in, and permission engine, and returns a structured summary with independently observed git changes for Codex to review.
+
+This workflow is **separate from the `antigravity-acp` model-routing provider**. OpenCodex's existing `antigravity-acp` restrictions (`agy_acp_interactive_only` and `agy_acp_local_only`) remain unchanged.
+
+## Prerequisites and policy
+
+- **Antigravity CLI version:** `agy` **1.5.3 or newer** (`1.5.28` or newer recommended), signed in locally via `agy acp --login` or `agy`.
+- **Google terms and docs:** Google permits calling the unmodified Antigravity CLI as a tool or subagent through its supported interfaces, while prohibiting raw model proxying or credential reuse outside the official runtime. See [Antigravity terms](https://antigravity.google/terms/), [FAQ](https://antigravity.google/docs/faq/), [ACP docs](https://antigravity.google/docs/cli/acp/), [Headless mode](https://antigravity.google/docs/cli/headless/), [CLI sandbox](https://antigravity.google/docs/cli-sandbox/), and [Agent permissions](https://antigravity.google/docs/agent-permissions/).
+- **Opt-in and human-controlled:** Delegation is disabled by default (`config.agyDelegation.enabled` is `false`). `ocx agy-task enable`, `ocx agy-task disable`, and `ocx agy-task config` refuse agent-driven and CI runs (`agent_consent_required`) so coding agents cannot authorize new directories or change binary paths on your behalf.
+
+## Enable and authorize workspaces
+
+Run `ocx agy-task enable` in your own terminal to opt in and authorize one or more workspace directories:
+
+```bash
+ocx agy-task enable --workspace /path/to/your/worktree
+ocx agy-task status
+```
+
+On Windows, you can specify a custom `agy.exe` path during setup (or set `OPENCODEX_AGY_BIN` to an absolute `.exe` path):
+
+```powershell
+ocx agy-task enable --workspace D:\Worktrees\my-repo --agy-bin "C:\Users\you\AppData\Local\agy\bin\agy.exe"
+```
+
+## Connect Codex via stdio MCP
+
+Add the local stdio MCP server to your Codex `config.toml`:
+
+```toml
+[mcp_servers.opencodex_agy_task]
+command = "ocx"
+args = ["agy-task", "mcp"]
+```
+
+In a Codex chat, ask Codex to delegate a bounded task:
+
+> "Use `delegate_antigravity_task` in `/path/to/your/worktree` to fix the parser bug and run its unit tests, then review the changed files and test evidence."
+
+Codex invokes `delegate_antigravity_task` with `{ task, workspace, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs? }`. OpenCodex validates the request, launches `agy acp --sandbox` in that canonical workspace, and returns:
+
+- `status`: `completed`, `failed`, `cancelled`, `timed_out`, `permission_refused`, `unavailable`, `login_required`, `quota_exhausted`, `invalid_request`, or `busy`
+- `changedFiles` and `observed`: workspace-relative git status changes captured before and after the run (`verificationExecutedByOpenCodex: false`)
+- `agentReported`: redacted summary, claimed files, and verification claims from Antigravity
+- `diagnostics`: sanitized status code, message, CLI version, and truncation flag
+
+## Workspace boundaries, permissions, and cancellation
+
+- **Canonical workspace allowlist:** OpenCodex resolves symlinks and Windows NTFS junctions before checking `allowedWorkspaces`. Filesystem roots and `OPENCODEX_HOME` are always refused.
+- **Permission engine preserved:** OpenCodex never passes `--dangerously-skip-permissions`. Any `session/request_permission` prompt from `agy` is answered with `cancelled`, and turns that stop after a refusal return `permission_refused` rather than `completed`.
+- **Timeout and cancellation:** Tasks are bounded by `defaultTimeoutMs` (default `300000` ms, max `1800000` ms) and `maxConcurrentTasks` (default `2`, max `4`). Caller aborts or timeouts send `session/cancel` and clean up the child process tree.
+- **Direct CLI invocation:** You can also run a single task directly from a terminal:
+
+```bash
+ocx agy-task run --workspace /path/to/your/worktree --task "Fix the parser bug and run bun test" --json
+```

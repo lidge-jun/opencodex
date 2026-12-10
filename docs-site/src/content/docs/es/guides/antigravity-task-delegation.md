@@ -1,0 +1,61 @@
+---
+title: Delegación de tareas de Antigravity
+description: Delegación local opcional de tareas desde Codex hacia la CLI oficial de Antigravity (`agy acp --sandbox`) mediante MCP o `ocx agy-task`.
+---
+
+OpenCodex puede delegar tareas completas de ingeniería local desde Codex hacia la Antigravity CLI oficial sin modificar (`agy acp --sandbox`). Antigravity se ejecuta como un agente independiente dentro de un espacio de trabajo o worktree autorizado usando su propio razonamiento, herramientas, inicio de sesión y motor de permisos, y devuelve un resumen estructurado junto con cambios de git observados de forma independiente para que Codex los revise.
+
+Este flujo es **independiente del proveedor de enrutamiento de modelos `antigravity-acp`**. Las restricciones existentes de OpenCodex para `antigravity-acp` (`agy_acp_interactive_only` y `agy_acp_local_only`) permanecen sin cambios.
+
+## Requisitos previos y política
+
+- **Versión de Antigravity CLI:** `agy` **1.5.3 o posterior** (se recomienda `1.5.28` o superior), con sesión iniciada localmente mediante `agy acp --login` o `agy`.
+- **Términos y documentación de Google:** Google permite invocar la CLI oficial sin modificar como herramienta o subagente mediante sus interfaces compatibles, pero prohíbe usarla como proxy directo de modelos o reutilizar credenciales fuera del entorno oficial. Consulta [Términos de Antigravity](https://antigravity.google/terms/), [Preguntas frecuentes](https://antigravity.google/docs/faq/), [Documentación de ACP](https://antigravity.google/docs/cli/acp/), [Modo headless](https://antigravity.google/docs/cli/headless/), [Sandbox de CLI](https://antigravity.google/docs/cli-sandbox/) y [Permisos del agente](https://antigravity.google/docs/agent-permissions/).
+- **Opcional y controlado por la persona usuaria:** La delegación está desactivada de forma predeterminada (`config.agyDelegation.enabled` es `false`). `ocx agy-task enable`, `ocx agy-task disable` y `ocx agy-task config` rechazan ejecuciones iniciadas por agentes o CI (`agent_consent_required`) para que los agentes no puedan autorizar nuevos directorios ni cambiar rutas binarias en tu nombre.
+
+## Habilitar y autorizar espacios de trabajo
+
+Ejecuta `ocx agy-task enable` en tu propia terminal para activar la función y autorizar uno o más directorios de trabajo:
+
+```bash
+ocx agy-task enable --workspace /path/to/your/worktree
+ocx agy-task status
+```
+
+En Windows, puedes especificar una ruta personalizada de `agy.exe` durante la configuración (o definir `OPENCODEX_AGY_BIN` con una ruta absoluta a `.exe`):
+
+```powershell
+ocx agy-task enable --workspace D:\Worktrees\my-repo --agy-bin "C:\Users\you\AppData\Local\agy\bin\agy.exe"
+```
+
+## Conectar Codex mediante MCP por stdio
+
+Añade el servidor MCP local por stdio en tu archivo `config.toml` de Codex:
+
+```toml
+[mcp_servers.opencodex_agy_task]
+command = "ocx"
+args = ["agy-task", "mcp"]
+```
+
+En un chat de Codex, pide a Codex que delegue una tarea acotada:
+
+> "Usa `delegate_antigravity_task` en `/path/to/your/worktree` para corregir el error del parser y ejecutar sus pruebas unitarias, y luego revisa los archivos cambiados y la evidencia de pruebas."
+
+Codex invoca `delegate_antigravity_task` con `{ task, workspace, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs? }`. OpenCodex valida la solicitud, inicia `agy acp --sandbox` en ese espacio de trabajo canónico y devuelve:
+
+- `status`: `completed`, `failed`, `cancelled`, `timed_out`, `permission_refused`, `unavailable`, `login_required`, `quota_exhausted`, `invalid_request` o `busy`
+- `changedFiles` y `observed`: cambios en el estado de git relativos al espacio de trabajo capturados antes y después de la ejecución (`verificationExecutedByOpenCodex: false`)
+- `agentReported`: resumen redactado, archivos reportados y afirmaciones de verificación de Antigravity
+- `diagnostics`: código de estado sanitizado, mensaje, versión de la CLI e indicador de truncamiento
+
+## Límites de espacio de trabajo, permisos y cancelación
+
+- **Lista blanca canónica de espacios de trabajo:** OpenCodex resuelve enlaces simbólicos y uniones NTFS de Windows antes de comprobar `allowedWorkspaces`. Las raíces del sistema de archivos y `OPENCODEX_HOME` siempre se rechazan.
+- **Motor de permisos preservado:** OpenCodex nunca pasa `--dangerously-skip-permissions`. Cualquier solicitud `session/request_permission` de `agy` se responde con `cancelled`, y los turnos que terminan tras un rechazo devuelven `permission_refused` en lugar de `completed`.
+- **Tiempo límite y cancelación:** Las tareas están limitadas por `defaultTimeoutMs` (predeterminado `300000` ms, máximo `1800000` ms) y `maxConcurrentTasks` (predeterminado `2`, máximo `4`). Las cancelaciones o expiraciones envían `session/cancel` y limpian el árbol de procesos hijo.
+- **Invocación directa por CLI:** También puedes ejecutar una tarea directamente desde una terminal:
+
+```bash
+ocx agy-task run --workspace /path/to/your/worktree --task "Fix the parser bug and run bun test" --json
+```

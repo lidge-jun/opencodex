@@ -1,0 +1,60 @@
+import { describe, expect, test } from "bun:test";
+import { agyAcpPolicyRefusal } from "../../src/adapters/agy-acp/policy";
+import { resolveAgyDelegationConfig, validateAgyDelegationConfigCandidate } from "../../src/agy-delegation/config";
+import { configDiagnosticsFromRaw, validateConfigCandidate } from "../../src/config/diagnostics";
+
+describe("agyDelegation config schema, Windows path support, and agy-acp policy preservation", () => {
+  test("degrades malformed agyDelegation on load without dropping providers, and rejects invalid writes", () => {
+    const raw = JSON.stringify({
+      port: 10100,
+      defaultProvider: "openai",
+      providers: {
+        openai: { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1" },
+      },
+      agyDelegation: {
+        enabled: "yes",
+        allowedWorkspaces: ["relative/path"],
+      },
+    });
+    const diag = configDiagnosticsFromRaw(raw);
+    expect(diag.source).toBe("file");
+    expect(diag.error).toBeNull();
+    expect(resolveAgyDelegationConfig(diag.config.agyDelegation).enabled).toBe(false);
+
+    const candidate = validateConfigCandidate({
+      port: 10100,
+      defaultProvider: "openai",
+      providers: {
+        openai: { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1" },
+      },
+      agyDelegation: {
+        enabled: true,
+        binaryPath: "relative/agy.exe",
+      },
+    });
+    expect(candidate.ok).toBe(false);
+    if (!candidate.ok) expect(candidate.error).toContain("agyDelegation.binaryPath");
+  });
+
+  test("accepts valid Windows custom agy.exe path and workspace allowlist", () => {
+    const issues = validateAgyDelegationConfigCandidate({
+      enabled: true,
+      binaryPath: "C:\\Program Files\\Antigravity\\agy.exe",
+      allowedWorkspaces: ["D:\\Worktrees\\opencodex-fix"],
+      defaultTimeoutMs: 180_000,
+      maxConcurrentTasks: 2,
+    });
+    expect(issues).toEqual([]);
+  });
+
+  test("preserves existing agy-acp interactive-only and local-only routing guards regardless of delegation config", () => {
+    const subagentHeaders = new Headers({ "x-codex-parent-thread-id": "parent-1" });
+    const refusal = agyAcpPolicyRefusal({ headers: subagentHeaders, local: true });
+    expect(refusal?.status).toBe(403);
+    expect(refusal?.code).toBe("agy_acp_interactive_only");
+
+    const remoteRefusal = agyAcpPolicyRefusal({ headers: new Headers(), local: false });
+    expect(remoteRefusal?.status).toBe(403);
+    expect(remoteRefusal?.code).toBe("agy_acp_local_only");
+  });
+});

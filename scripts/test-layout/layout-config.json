@@ -6,5 +6,6 @@
   "atomic-write-exclusive.test.ts": "config",
   "config-removed-opencode-free-preserve-failure.test.ts": "config",
   "config-routed-catalog-defaults.test.ts": "config",
-  "config-credential-read-hardening.test.ts": "config"
+  "config-credential-read-hardening.test.ts": "config",
+  "agy-delegation-config.test.ts": "config"
 }

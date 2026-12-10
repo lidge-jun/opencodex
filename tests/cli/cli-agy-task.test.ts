@@ -1,0 +1,162 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
+import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
+import { parseAgyTaskArgs, runAgyTaskCommand } from "../../src/cli/agy-task-command";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("ocx agy-task CLI and MCP server", () => {
+  test("parses subcommands strictly and rejects --agy-bin on run", () => {
+    expect(parseAgyTaskArgs(["status", "--json"])).toEqual({ subcommand: "status", json: true });
+    expect(parseAgyTaskArgs(["run", "--workspace", "/tmp/repo", "--task", "fix", "--agy-bin", "/tmp/agy"])).toBeNull();
+    expect(parseAgyTaskArgs(["run", "--workspace", "relative/dir", "--task", "fix"])).toBeNull();
+    expect(parseAgyTaskArgs(["mcp", "--allow-workspace", "relative/dir"])).toBeNull();
+  });
+
+  test("refuses enable/disable/config when agent-driven environment markers are set", async () => {
+    const root = makeTempDir("ocx-agy-cli-");
+    const ws = join(root, "repo");
+    mkdirSync(ws, { recursive: true });
+
+    let saved = false;
+    const out: string[] = [];
+    const code = await runAgyTaskCommand(
+      ["enable", "--workspace", ws, "--json"],
+      {
+        env: { CODEX_THREAD_ID: "thread-123" },
+        configDir: join(root, "home"),
+        saveConfig: () => { saved = true; },
+        stdout: text => out.push(text),
+      },
+    );
+
+    expect(code).toBe(1);
+    expect(saved).toBe(false);
+    const payload = JSON.parse(out.join("\n")) as { ok: boolean; error: string; markers: string[] };
+    expect(payload.ok).toBe(false);
+    expect(payload.error).toBe("agent_consent_required");
+    expect(payload.markers).toContain("CODEX_THREAD_ID");
+  });
+
+  test("allows human terminal enable/config/disable and reports status with Codex MCP snippet", async () => {
+    const root = makeTempDir("ocx-agy-human-");
+    const configDir = join(root, "home");
+    const ws = join(root, "repo");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+
+    let storedConfig: Record<string, unknown> = { port: 10100, defaultProvider: "openai", providers: {} };
+    const readConfig = () => ({ config: storedConfig as never, source: "file" as const, error: null });
+    const saveConfig = (next: unknown) => { storedConfig = next as Record<string, unknown>; };
+
+    const enableOut: string[] = [];
+    const enableCode = await runAgyTaskCommand(
+      ["enable", "--workspace", ws, "--timeout-ms", "120000", "--max-concurrent", "2", "--json"],
+      { env: {}, configDir, readConfig, saveConfig, stdout: t => enableOut.push(t) },
+    );
+    expect(enableCode).toBe(0);
+    const enabledPayload = JSON.parse(enableOut.join("\n")) as { ok: boolean; agyDelegation: { enabled: boolean; allowedWorkspaces: string[] } };
+    expect(enabledPayload.ok).toBe(true);
+    expect(enabledPayload.agyDelegation.enabled).toBe(true);
+    expect(enabledPayload.agyDelegation.allowedWorkspaces.length).toBe(1);
+
+    const statusOut: string[] = [];
+    const statusCode = await runAgyTaskCommand(
+      ["status", "--json"],
+      { env: {}, configDir, readConfig, stdout: t => statusOut.push(t) },
+    );
+    expect(statusCode).toBe(0);
+    const statusPayload = JSON.parse(statusOut.join("\n")) as { enabled: boolean; codexMcpConfig: { command: string; args: string[] } };
+    expect(statusPayload.enabled).toBe(true);
+    expect(statusPayload.codexMcpConfig.command).toBe("ocx");
+    expect(statusPayload.codexMcpConfig.args).toEqual(["agy-task", "mcp"]);
+
+    const disableCode = await runAgyTaskCommand(
+      ["disable", "--json"],
+      { env: {}, configDir, readConfig, saveConfig, stdout: () => {} },
+    );
+    expect(disableCode).toBe(0);
+    expect((storedConfig.agyDelegation as { enabled?: boolean }).enabled).toBe(false);
+  });
+
+  test("serves delegate_antigravity_task over MCP and returns structured results", async () => {
+    const root = makeTempDir("ocx-agy-mcp-");
+    const ws = join(root, "repo");
+    mkdirSync(ws, { recursive: true });
+
+    let called = 0;
+    const host = createAgyDelegationMcpServer(
+      { configDir: join(root, "home") },
+      {
+        readConfig: () => resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }),
+        runTask: async req => {
+          called++;
+          return {
+            status: "completed",
+            summary: `Completed: ${req.task}`,
+            changedFiles: ["src/index.ts"],
+            observed: {
+              gitRepo: true,
+              changedFiles: ["src/index.ts"],
+              changedFilesStatus: "observed",
+              toolCallsObserved: 2,
+              permissionRefusals: 0,
+              verificationExecutedByOpenCodex: false,
+            },
+            agentReported: {
+              summary: `Completed: ${req.task}`,
+              changedFiles: ["src/index.ts"],
+              verificationClaims: ["bun test: 1 passed"],
+            },
+            diagnostics: { code: "ok", message: "Antigravity completed the delegated task.", outputTruncated: false },
+            durationMs: 42,
+          };
+        },
+      },
+    );
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "codex-test", version: "1.0.0" });
+    await Promise.all([
+      host.server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+
+    const tools = await client.listTools();
+    expect(tools.tools.some(t => t.name === "delegate_antigravity_task")).toBe(true);
+    expect(called).toBe(0);
+
+    const callRes = await client.callTool({
+      name: "delegate_antigravity_task",
+      arguments: { task: "Fix parser bug", workspace: ws },
+    });
+    expect(called).toBe(1);
+    expect(callRes.isError).toBe(false);
+    const content = callRes.content as Array<{ type: string; text: string }>;
+    const parsed = JSON.parse(content[0]!.text) as { status: string; changedFiles: string[] };
+    expect(parsed.status).toBe("completed");
+    expect(parsed.changedFiles).toEqual(["src/index.ts"]);
+
+    await client.close();
+    host.stop();
+    await host.waitForPending();
+    await host.server.close();
+  });
+});
