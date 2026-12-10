@@ -4,6 +4,7 @@ import { batchId, MAX_BATCH_ITEMS } from "./openai-batch-input";
 const api = "https://api.openai.com/v1";
 const endpoint = "/v1/responses";
 const tag = "ocx-responses-v1";
+export const batchCreationParameters = { endpoint, completion_window: "24h", metadata: { source: tag } } as const;
 const fileId = (s: unknown): s is string => typeof s === "string" && /^file[-_][A-Za-z0-9_-]{1,180}$/.test(s);
 type Obj = Record<string, unknown>;
 function obj(x: unknown): Obj { return x !== null && typeof x === "object" && !Array.isArray(x) ? x as Obj : {}; }
@@ -72,7 +73,7 @@ export function createBatchClient(key: string, send: typeof fetch = fetch) {
       if (!fileId(id)) fail("Upload receipt has no valid file ID; no batch creation attempted.");
       try {
         const result = batch(await json("/batches", { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ input_file_id: id, endpoint, completion_window: "24h", metadata: { source: tag } }) }));
+          body: JSON.stringify({ input_file_id: id, ...batchCreationParameters }) }));
         if (result.input_file_id !== id) fail("Mismatched input file receipt.");
         return result;
       } catch (e) {
