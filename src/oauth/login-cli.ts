@@ -359,6 +359,18 @@ export async function commitKeyLoginProvider(
   return mergedProvider;
 }
 
+/**
+ * The base URL of a saved row that a key login would move to another destination, or null.
+ * A same-named custom provider (for example a self-hosted gateway saved as `atlara`) must not be
+ * replaced by the preset's URL just because someone ran `ocx login <name>`.
+ */
+export function keyLoginDestinationConflict(existing: OcxProviderConfig | undefined, baseUrl: string): string | null {
+  const current = existing?.baseUrl;
+  if (typeof current !== "string" || current.trim() === "") return null;
+  const normalize = (url: string) => url.trim().replace(/\/+$/, "");
+  return normalize(current) === normalize(baseUrl) ? null : current;
+}
+
 export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Promise<void> {
   const def = KEY_LOGIN_PROVIDERS[name];
   const launch = deps.openUrl ?? openUrl;
@@ -396,6 +408,19 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
     console.error("No key entered.");
     process.exit(1);
   }
+  // An existing row on another destination is kept unless the person explicitly replaces it.
+  const confirmedDestination = preflightConfig.providers[name]?.baseUrl;
+  const conflict = keyLoginDestinationConflict(preflightConfig.providers[name], baseUrl);
+  if (conflict) {
+    const interactive = (deps.isInteractive ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))();
+    const answer = interactive
+      ? (await withPrompt(deps.ask, ask => ask(`A provider named "${name}" already sends requests to ${terminalSafeText(conflict)}. Replace it with ${terminalSafeText(baseUrl)}? [y/N] `))).trim().toLowerCase()
+      : "";
+    if (answer !== "y" && answer !== "yes") {
+      console.error(`Kept the existing "${name}" provider (${terminalSafeText(conflict)}). Nothing saved. Use another name with \`ocx provider add\` to keep both.`);
+      process.exit(1);
+    }
+  }
   process.stdout.write("   validating… ");
   const valid = await validateApiKey(name, { ...def, baseUrl }, key);
   console.log(valid === true ? "valid ✅" : valid === false ? "INVALID ❌" : "couldn't validate (may still work)");
@@ -405,6 +430,11 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
   }
   const provider = providerConfigFromKeyLoginProvider(def, key, baseUrl);
   const config = loadConfig();
+  // Re-check at the write: the row may have changed while the key was being validated.
+  if (config.providers[name]?.baseUrl !== confirmedDestination) {
+    console.error(`The "${name}" provider changed while the key was being checked. Nothing saved; run the login again.`);
+    process.exit(1);
+  }
   const commitCollision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, name);
   if (commitCollision) {
     console.error(`Error: ${commitCollision}.`);

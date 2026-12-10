@@ -305,8 +305,8 @@ vision sidecar. `reasoning_effort` is sent as `low`, `medium` or `high`; higher 
 business as Atlara: the [Atlara](https://atlara.ai) desktop app runs open models on your own computer,
 and `https://api.atlara.ai/v1` serves them in the cloud. Create an API key at
 [cloud.atlara.ai](https://cloud.atlara.ai), then select **Atlara** in `ocx init` or the dashboard's
-**Add provider** picker, or run `ocx provider add atlara`, and give it the key directly or as the
-reference `${ATLARA_API_KEY}`. The preset sends every client through
+**Add provider** picker, or run `ocx provider add atlara --api-key '${ATLARA_API_KEY}'` (single
+quotes keep the shell from expanding it, so the config stores the reference, not the key). The preset sends every client through
 [Chat Completions](https://cloud.atlara.ai/docs) and seeds Atlara's curated chat models, all with tool
 calling: `DeepSeek-V4.1-Flash` (the default), `NVIDIA-Nemotron-3-Ultra-550B-A55B`, `GLM-5.3`,
 `deepseek/deepseek-v4-pro`, `moonshotai/kimi-k3.1-pro`, `qwen3.5:122b`, `gemma4:26b` and

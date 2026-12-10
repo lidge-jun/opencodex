@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, saveConfig } from "../../src/config";
+import { handleKeyLogin, keyLoginDestinationConflict, type LoginCliDeps } from "../../src/oauth/login-cli";
+import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { gatherRoutedModels } from "../../src/codex/catalog";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { buildModelsRequest } from "../../src/oauth";
@@ -104,5 +111,91 @@ describe("atlara provider", () => {
       }) as typeof fetch;
       expect(await validateApiKey("atlara", KEY_LOGIN_PROVIDERS.atlara!, "test-key")).toBe(expected);
     }
+  });
+});
+
+describe("Atlara key login keeps a same-named custom destination", () => {
+  const custom = "https://gateway.example.test/v1";
+  let home: IsolatedCodexHome | null = null;
+  let dir = "";
+  let previousHome: string | undefined;
+  const spies: Array<{ mockRestore(): void }> = [];
+
+  function saveCustomRow(url = custom) {
+    saveConfig({
+      port: 0,
+      hostname: "127.0.0.1",
+      defaultProvider: "atlara",
+      providers: { atlara: { adapter: "openai-chat", baseUrl: url, apiKey: "sk-custom" } },
+    } as OcxConfig);
+  }
+
+  async function login(deps: LoginCliDeps): Promise<string | null> {
+    try {
+      await handleKeyLogin("atlara", { openUrl: async () => ({ status: "started" as const }), ...deps });
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }
+
+  beforeEach(() => {
+    previousHome = process.env.OPENCODEX_HOME;
+    home = installIsolatedCodexHome("ocx-atlara-login-codex-");
+    dir = mkdtempSync(join(tmpdir(), "ocx-atlara-login-"));
+    process.env.OPENCODEX_HOME = dir;
+    saveCustomRow();
+    spies.push(spyOn(console, "log").mockImplementation(() => {}));
+    spies.push(spyOn(console, "error").mockImplementation(() => {}));
+    spies.push(spyOn(process.stdout, "write").mockImplementation(() => true));
+    spies.push(spyOn(process, "exit").mockImplementation(((code?: number) => { throw new Error(`exit ${code}`); }) as never));
+  });
+
+  afterEach(async () => {
+    while (spies.length) spies.pop()?.mockRestore();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    home?.restore();
+    home = null;
+    await removeTreeWithRetry(dir);
+  });
+
+  test("the conflict helper ignores the preset URL and a trailing slash", () => {
+    expect(keyLoginDestinationConflict(undefined, baseUrl)).toBeNull();
+    expect(keyLoginDestinationConflict({ adapter: "openai-chat", baseUrl: `${baseUrl}/` }, baseUrl)).toBeNull();
+    expect(keyLoginDestinationConflict({ adapter: "openai-chat", baseUrl: custom }, baseUrl)).toBe(custom);
+  });
+
+  test("a non-interactive login refuses and keeps the custom row, without validating the key", async () => {
+    let fetched = false;
+    globalThis.fetch = (async () => { fetched = true; return new Response("{}"); }) as unknown as typeof fetch;
+    const exit = await login({ ask: async () => "sk-new", isInteractive: () => false });
+    expect(exit).toBe("exit 1");
+    expect(fetched).toBe(false);
+    expect(loadConfig().providers.atlara).toMatchObject({ baseUrl: custom, apiKey: "sk-custom" });
+  });
+
+  test("answering no keeps the custom row", async () => {
+    const answers = ["sk-new", "n"];
+    const exit = await login({ ask: async () => answers.shift() ?? "", isInteractive: () => true });
+    expect(exit).toBe("exit 1");
+    expect(loadConfig().providers.atlara).toMatchObject({ baseUrl: custom, apiKey: "sk-custom" });
+  });
+
+  test("answering yes replaces it with the preset destination", async () => {
+    globalThis.fetch = (async () => Response.json({ data: [] })) as unknown as typeof fetch;
+    const answers = ["sk-new", "y"];
+    const exit = await login({ ask: async () => answers.shift() ?? "", isInteractive: () => true });
+    expect(exit).toBeNull();
+    expect(loadConfig().providers.atlara).toMatchObject({ baseUrl, apiKey: "sk-new" });
+  });
+
+  test("a row that changes while the key is validated is not overwritten", async () => {
+    const moved = "https://other.example.test/v1";
+    globalThis.fetch = (async () => { saveCustomRow(moved); return Response.json({ data: [] }); }) as unknown as typeof fetch;
+    const answers = ["sk-new", "y"];
+    const exit = await login({ ask: async () => answers.shift() ?? "", isInteractive: () => true });
+    expect(exit).toBe("exit 1");
+    expect(loadConfig().providers.atlara).toMatchObject({ baseUrl: moved, apiKey: "sk-custom" });
   });
 });
