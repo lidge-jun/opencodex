@@ -30,7 +30,6 @@
   "aimlapi-provider.test.ts": "providers",
   "cc-switch-import.test.ts": "providers",
   "kiro-completion-with-real-tools.test.ts": "providers/kiro",
-  "chat-image-limit.test.ts": "providers",
   "passive-key-limits.test.ts": "providers",
   "meta-muse-plan-refusal.test.ts": "providers",
   "model-discovery-skip-invalid-rows.test.ts": "providers",

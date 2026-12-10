@@ -1,15 +1,15 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { chatMaxImages, MISTRAL_DEFAULT_MAX_IMAGES, prepareChatImages } from "../../src/adapters/openai-chat/image-limit";
-import { buildOpenAIChatPassthroughRequest } from "../../src/adapters/openai-chat/passthrough";
-import { handleResponses } from "../../src/server/responses/core";
-import { providerConfigSeed } from "../../src/providers/derive";
-import { getProviderRegistryEntry } from "../../src/providers/registry";
-import { resetProviderRequestPacingForTest } from "../../src/providers/request-pacing";
-import type { OcxConfig, OcxProviderConfig } from "../../src/types";
-import * as destinationPolicy from "../../src/lib/destination-policy";
-import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
-import { repoPath } from "../helpers/repo-root";
+import { chatMaxImages, MISTRAL_DEFAULT_MAX_IMAGES, prepareChatImages } from "../../../src/adapters/openai-chat/image-limit";
+import { buildOpenAIChatPassthroughRequest } from "../../../src/adapters/openai-chat/passthrough";
+import { handleResponses } from "../../../src/server/responses/core";
+import { providerConfigSeed } from "../../../src/providers/derive";
+import { getProviderRegistryEntry } from "../../../src/providers/registry";
+import { resetProviderRequestPacingForTest } from "../../../src/providers/request-pacing";
+import type { OcxConfig, OcxProviderConfig } from "../../../src/types";
+import * as destinationPolicy from "../../../src/lib/destination-policy";
+import { acquireOwnedSpendHome } from "../../helpers/owned-spend-home";
+import { repoPath } from "../../helpers/repo-root";
 
 const mistral = (overrides: Partial<OcxProviderConfig> = {}): OcxProviderConfig =>
   ({ ...providerConfigSeed(getProviderRegistryEntry("mistral")!), apiKey: "test-mistral-images", ...overrides });
