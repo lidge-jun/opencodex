@@ -49,6 +49,7 @@ export interface ProviderInfo { name: string; adapter: string; baseUrl: string; 
 export interface ModelInfo { id: string; provider: string; namespaced: string; owned_by?: string; reasoningEfforts?: string[]; native?: boolean; disabled?: boolean; compactionRecoveryRedirected?: true }
 export interface SettingsData {
   codexAutoStart: boolean;
+  replayRefusalRetryable?: boolean;
   codexDesktopAuthless?: boolean;
   codexClientCompaction?: boolean;
   catalogRefreshPending?: boolean;

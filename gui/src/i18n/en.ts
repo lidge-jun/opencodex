@@ -1102,6 +1102,8 @@ export const en = {
   "dash.codexDesktopAuthless": "Open Codex without signing in",
   "dash.codexDesktopAuthlessHint": "Off by default. Skip the separate Desktop sign-in for eligible local connections. Upstream credentials are still required. Restart Codex after changing this setting. Account-gated Desktop features may be unavailable.",
   "dash.codexClientCompaction": "Use client-side compaction",
+  "dash.replayRefusalRetryable": "Retry ambiguous connection failures",
+  "dash.replayRefusalRetryableHint": "Let clients retry a connection failure before output instead of stopping on HTTP 429. An upstream inference may already have run; retrying can duplicate compute and charges.",
   "dash.codexClientCompactionHint": "Off by default; authenticated loopback only. Future compactions store portable plaintext summaries while OpenCodeX and V2 provider routing stay active; the configured provider may process them and consume quota. History is left untouched, and existing threads keep routing through the proxy via the openai_base_url override OpenCodeX manages; if you set that line yourself it is kept, and those threads follow your destination instead. Existing ocx1 history stays recoverable; recover a thread separately only before replaying it in native Codex. Restart Codex after changing this setting.",
   "dash.codexRemoteHistoryHint": "Provider-table routing can hide existing openai-tagged threads in some mobile remote lists. History is not deleted. The remote client must list all providers; this switch does not repair that client filter.",
   "models.v2Conflict": "[agents] max_concurrent_threads_per_session / max_threads is set — codex will refuse to start; remove it from config.toml",

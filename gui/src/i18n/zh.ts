@@ -4165,6 +4165,8 @@ export const zh: Record<TKey, string> = {
   "dash.codexDesktopAuthless": "无需登录即可打开 Codex",
   "dash.codexDesktopAuthlessHint": "默认关闭。为符合条件的本地连接跳过单独的 Desktop 登录。仍需上游提供商凭据。更改后请重启 Codex。依赖账户的 Desktop 功能可能不可用。",
   "dash.codexClientCompaction": "使用客户端压缩",
+  "dash.replayRefusalRetryable": "重试结果不明确的连接故障",
+  "dash.replayRefusalRetryableHint": "允许客户端在输出前断开时重试，而不是因 HTTP 429 停止。推理和费用可能重复。",
   "dash.codexClientCompactionHint": "默认关闭，仅适用于已认证的 loopback 路由。未来压缩会保存可移植的明文摘要，同时保留 OpenCodeX 与 V2 提供方路由；已配置的提供方可能处理摘要并消耗其额度。已有 ocx1 历史仍需单独恢复。更改后请重启 Codex。",
   "dash.codexRemoteHistoryHint": "提供商表路由可能使已有的 openai 标签会话在部分移动端远程列表中隐藏。历史记录并未删除。远程客户端必须列出所有提供商；此开关不会修复客户端的列表过滤器。",
   "models.newPolicyGlobal": "新模型默认停用", "models.newPolicyProvider": "新模型策略",
