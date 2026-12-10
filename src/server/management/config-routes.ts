@@ -15,7 +15,7 @@ import { isAnthropicInstanceId } from "../../providers/anthropic-instance-id";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
 import { getReplayRefusalRetryable, setReplayRefusalRetryable } from "../../lib/upstream-retry";
 import { adoptReserveCapabilityMigration, isCodexReserveEnabled, RESERVE_CAPABILITY_MIGRATION_VERSION } from "../../config/reserve-capability";
-import { readConfigFileSnapshot } from "../../config/diagnostics";
+import { readConfigDiagnostics, readConfigFileSnapshot } from "../../config/diagnostics";
 import type { IntegrationClientId } from "../../integrations/registry";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -469,6 +469,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // the extended fields empty unless an explicit section exists.
       codexMainAccountHardLockFallback: config.codexMainAccountHardLockFallback ?? null,
       mainAccountHardLock: { ...getMainAccountHardLockStatus(config),
+        configIssues: (readConfigDiagnostics({ passive: true }).warnings ?? []).filter(w => w.startsWith("codexMainAccountHardLock")),
         externalUsage: getMainAccountExternalUsageWarning(getObservedMainQuotaIdentityKey()) },
       // Absent means the historical auto-open, so the GUI can render the toggle
       // without having to know that `undefined` and `true` mean the same thing.

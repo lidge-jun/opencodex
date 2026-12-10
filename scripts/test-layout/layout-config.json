@@ -1,4 +1,5 @@
 {
+  "main-account-hard-lock-config-issues.test.ts": "config",
   "routing-profile-types-reexport.test.ts": "config",
   "lmstudio-system-policy.test.ts": "config",
   "reserve-capability-migration.test.ts": "config",

@@ -173,6 +173,35 @@ describe("authoritative main 5h window retirement (#6244)", () => {
     expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
   });
 
+  test("business spend control retires carried short usage", () => {
+    setAccountQuotaFromParsed(MAIN, { shortPercent: 99, shortWindowSeconds: 18_000 }, undefined, captureMainQuotaWriter(account));
+    publish({ plan_type: "business", spend_control: { reached: false, individual_limit: {
+      source: "group_based_spend_controls", used_percent: 20, reset_at: Date.now() / 1000 + 3600,
+    } } });
+    expect(getMainPolicyQuota()?.shortPercent).toBeUndefined();
+    expect(getMainAccountHardLockStatus({}).state).toBe("ready");
+  });
+
+  test.each([{ source: "other", used_percent: 20 }, { source: "group_based_spend_controls" }])(
+    "unusable business spend control preserves short usage: %j", individual_limit => {
+      publish({ plan_type: "business", spend_control: { reached: false, individual_limit } });
+      expect(getMainPolicyQuota()?.shortPercent).toBe(100);
+      expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
+    });
+
+  test("stale writer cannot retire business short usage", () => {
+    const writer = captureMainQuotaWriter(account)!;
+    const before = getMainPolicyQuota();
+    clearMainAccountInfoCache();
+    observeMainQuotaIdentity(account);
+    const data = { plan_type: "business", spend_control: { reached: false, individual_limit: {
+      source: "group_based_spend_controls", used_percent: 20, reset_at: Date.now() / 1000 + 3600,
+    } } };
+    setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data));
+    expect(getMainPolicyQuota()).toEqual(before);
+    expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
+  });
+
   test("fresh lower short usage releases and the next blocking reading rearms", () => {
     publish({ rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 } } });
     expect(getMainAccountHardLockStatus({}).state).toBe("ready");

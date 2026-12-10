@@ -1121,6 +1121,9 @@ export function parseMainPolicyUsageQuota(data: WhamUsageResponse): MainPolicyQu
 export function withWhamShortWindowAbsence(
   data: WhamUsageResponse, quota: Omit<StoredAccountQuota, "updatedAt">,
 ): MainPolicyQuotaObservation {
+  if (!data.rate_limit && extractGroupBasedSpendControlLimit(data) && quota.monthlyIsPrimaryWindow === true
+    && typeof quota.monthlyPercent === "number" && Number.isFinite(quota.monthlyPercent)
+    && quota.monthlyPercent >= 0 && quota.monthlyPercent <= 100) return { ...quota, shortWindowAbsent: true };
   const [primary, secondary, tertiary] = [data.rate_limit?.primary_window, data.rate_limit?.secondary_window, data.rate_limit?.tertiary_window];
   // Primary and secondary must explicitly report their topology. WHAM also sends
   // two-window responses without tertiary; an explicit allowed verdict disambiguates those
