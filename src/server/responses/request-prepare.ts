@@ -679,7 +679,9 @@ export async function prepareResponsesRequest(
     // Clear any prior holder identity too: a shared capacity budget must never grant replay access.
     const clientPrincipalId = options.replayPrincipal
       ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
-    parsed._reasoningReplayScope = { ...parsed._reasoningReplayScope, clientPrincipalId };
+    // Recomputed rather than spread, so a prior holder's flag never outlives the admission it came from.
+    const keylessLoopback = !clientPrincipalId && options.admission?.kind === "loopback";
+    parsed._reasoningReplayScope = { ...parsed._reasoningReplayScope, clientPrincipalId, keylessLoopback };
   }
   // Prefer a pre-populated id (routed Claude) over Responses headers that may be
   // absent or synthetically injected (session_id from prompt_cache_key). A Hermes-only id
