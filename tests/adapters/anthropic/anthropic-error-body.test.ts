@@ -148,14 +148,28 @@ describe("anthropic adapter through the web-search bridge", () => {
   });
 
   test("a body-read failure still falls back to the bare status (no formatter, no leak)", async () => {
-    const errorBody = new ReadableStream<Uint8Array>();
-    Object.defineProperty(errorBody, "getReader", {
-      value: () => { throw new Error("reader-secret"); },
+    const errorBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.close(); },
     });
+    const upstream = new Response(errorBody, { status: 400 });
+    const clone = upstream.clone.bind(upstream);
+    let readerCalls = 0;
+    upstream.clone = () => {
+      const diagnostic = clone();
+      // Bun tees and replaces the original body when the replay probe clones it.
+      Object.defineProperty(upstream.body!, "getReader", {
+        value: () => {
+          readerCalls++;
+          throw new Error("reader-secret");
+        },
+      });
+      return diagnostic;
+    };
     const adapter = createAnthropicAdapter(anthropicProvider);
-    adapter.fetchResponse = async () => new Response(errorBody, { status: 400 });
+    adapter.fetchResponse = async () => upstream;
 
     const response = await runWithWebSearch(deps(adapter));
+    expect(readerCalls).toBe(1);
     expect(response.status).toBe(400);
     const body = await response.json() as { error: { message: string } };
     expect(body.error.message).toBe("Provider error 400");

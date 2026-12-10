@@ -724,6 +724,7 @@ function comboReplayConfig(): OcxConfig {
   } as unknown as OcxConfig;
 }
 
+// Six sequential HTTP routes include delayed bodies and async server teardown.
 test.each([
   { reason: "response limit", nativeMessages: true }, { reason: "caller abort", nativeMessages: true },
   { reason: "response limit", nativeMessages: false }, { reason: "caller abort", nativeMessages: false },
@@ -820,7 +821,7 @@ test.each([
     await delayedWire?.stop();
     for (const timer of delayedTimers) clearTimeout(timer);
   }
-});
+}, 60_000);
 
 test.each([undefined, "upstream_no_response", "upstream_closed_before_response"])("header-only no-retry keeps native Messages overflow normalization (%s)", async code => {
   const config = { ...parityConfig(), protocols: { rollout: { managedMessagesNative: true } } };

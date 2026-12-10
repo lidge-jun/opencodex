@@ -171,16 +171,29 @@ describe("web-search timeout runtime contracts", () => {
 
   test("a synchronous non-2xx body reader failure is also status-only", async () => {
     let formatterCalls = 0;
-    const errorBody = new ReadableStream<Uint8Array>();
-    Object.defineProperty(errorBody, "getReader", {
-      value: () => { throw new Error("synchronous-provider-secret"); },
+    const errorBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.close(); },
     });
+    const upstream = new Response(errorBody, { status: 418 });
+    const clone = upstream.clone.bind(upstream);
+    let readerCalls = 0;
+    upstream.clone = () => {
+      const diagnostic = clone();
+      // Bun tees and replaces the original body when the replay probe clones it.
+      Object.defineProperty(upstream.body!, "getReader", {
+        value: () => {
+          readerCalls++;
+          throw new Error("synchronous-provider-secret");
+        },
+      });
+      return diagnostic;
+    };
     const adapter: ProviderAdapter = {
       name: "throwing-error-body-reader",
       buildRequest: () => ({ url: "https://routed.test/v1", method: "POST", headers: {}, body: "{}" }),
       fetchResponse: async (_req, ctx) => {
         ctx?.onPhysicalSend?.({ ordinal: 1 });
-        return new Response(errorBody, { status: 418 });
+        return upstream;
       },
       formatErrorBody: () => {
         formatterCalls++;
@@ -191,6 +204,7 @@ describe("web-search timeout runtime contracts", () => {
     };
 
     const response = await runWithWebSearch(deps(adapter));
+    expect(readerCalls).toBe(1);
     expect(response.status).toBe(418);
     const body = await response.json();
     expect(body).toEqual({
