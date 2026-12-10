@@ -8,7 +8,7 @@ import { formatNamespacedModelId } from "../provider-icons";
 import { Select, Switch } from "../ui";
 
 type Setting = { enabled: boolean; model: string; allowDevinInvalidArgument?: boolean };
-type SaveAttempt = { setting: Setting; revision?: string; completed: boolean };
+type SaveAttempt = { setting: Setting; revision?: string; completed: boolean; maySend: boolean };
 type Props = { apiBase: string; models: ModelInfo[]; providers: ProviderInfo[]; readOnly?: boolean };
 const DEFAULT_DRAFT: Setting = { enabled: false, model: "" };
 type Status = "loading" | "ready" | "loadFailed" | "unsupported" | "saving" | "verifying"
@@ -51,7 +51,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
   const [comboLoadFailed, setComboLoadFailed] = useState(false);
   const comboRead = useRef<AbortController | null>(null);
   const pending = useRef<AbortController | null>(null);
-  const unconfirmed = useRef<SaveAttempt | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<SaveAttempt | null>(null);
   const savedRevision = useRef<string | undefined>(undefined);
 
   async function loadCombos() {
@@ -120,7 +120,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
           setStatus("verificationFailed");
           return;
         }
-        unconfirmed.current = null;
+        setUnconfirmed(null);
         // Compare against the server without overwriting edits made during readback.
         setSaved(value);
         savedRevision.current = revision;
@@ -131,7 +131,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
     };
     try {
       if (action === "verify") {
-        if (unconfirmed.current) await verify(unconfirmed.current);
+        if (unconfirmed) await verify(unconfirmed);
         return;
       }
       if (action === "load") {
@@ -143,7 +143,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
             setStatus("unsupported");
             return;
           }
-          unconfirmed.current = null;
+          setUnconfirmed(null);
           setSaved(value);
           savedRevision.current = revision;
           setDraft(value ?? DEFAULT_DRAFT);
@@ -155,12 +155,15 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
         return;
       }
       setStatus("saving");
-      const attempt: SaveAttempt = { setting: action, revision: savedRevision.current, completed: false };
+      const attempt: SaveAttempt = {
+        setting: action, revision: savedRevision.current, completed: false,
+        maySend: Boolean(unconfirmed?.maySend || showsDataNotice(action)),
+      };
       try {
         const { value, revision } = await getSetting(attempt);
         if (pending.current !== controller) return;
         if (value === undefined) throw new Error("missing compaction recovery save response");
-        unconfirmed.current = null;
+        setUnconfirmed(null);
         savedRevision.current = revision;
         setSaved(value);
         if (sameSetting(action, value)) {
@@ -171,8 +174,9 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
         }
       } catch {
         if (pending.current !== controller) return;
-        unconfirmed.current = attempt;
-        await verify(attempt);
+        const uncertain = { ...attempt };
+        setUnconfirmed(uncertain);
+        await verify(uncertain);
       }
     } finally {
       if (pending.current === controller) pending.current = null;
@@ -242,7 +246,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
       <button type="button" className="btn btn-primary btn-sm" disabled={disabled || busy || status === "verificationFailed" || (!changed && !retryable) || missingTarget}
         onClick={() => { void request(draft); }}>{status === "saving" ? t("common.saving") : t("common.save")}</button>
     </div>
-    {(showsDataNotice(saved) || showsDataNotice(draft)) && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}
+    {(unconfirmed?.maySend || showsDataNotice(saved) || showsDataNotice(draft)) && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}
     {(status === "loadFailed" || status === "verificationFailed" || retryable) && <div className="notice notice-err" role="alert">
       {t(retryable ? "compactionRecovery.saveRetryable" : status === "verificationFailed" ? "compactionRecovery.saveUnconfirmed" : "compactionRouting.loadFailed")}{" "}
       <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void request(status === "loadFailed" ? "load" : "verify"); }}>{t("common.retry")}</button>

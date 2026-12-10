@@ -1,4 +1,6 @@
 import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
+import { adoptPersistedCompactionRecovery } from "../../config/live-reconcile";
+import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
@@ -380,15 +382,19 @@ function publicVisionSidecarSettings(
 
 // Each server passes its live config object to every management request. A new
 // instance starts with a fresh revision, even if its recovery setting is identical.
-const recoveryRevisions = new WeakMap<OcxConfig, string>();
+type RecoverySnapshot = {
+  compactionRecovery: NonNullable<OcxConfig["compactionRecovery"]> | null;
+  compactionRecoveryRevision: string;
+};
+const recoverySnapshots = new WeakMap<OcxConfig, RecoverySnapshot>();
 
-function recoverySnapshot(config: OcxConfig) {
-  let revision = recoveryRevisions.get(config);
-  if (revision === undefined) {
-    revision = randomUUID();
-    recoveryRevisions.set(config, revision);
-  }
-  return { compactionRecovery: config.compactionRecovery ?? null, compactionRecoveryRevision: revision };
+function recoverySnapshot(config: OcxConfig, written = false): RecoverySnapshot {
+  const value = config.compactionRecovery ?? null;
+  const previous = recoverySnapshots.get(config);
+  if (!written && previous && isDeepStrictEqual(previous.compactionRecovery, value)) return previous;
+  const snapshot = { compactionRecovery: structuredClone(value), compactionRecoveryRevision: randomUUID() };
+  recoverySnapshots.set(config, snapshot);
+  return snapshot;
 }
 
 /** Serve validated settings and publish catalog-affecting changes after persistence. */
@@ -740,7 +746,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let pickerWasEnabled = false, pickerIsEnabled = false;
     let authlessIsEnabled = false, clientCompactionIsEnabled = false, fastRowsIsEnabled = false;
     let desktopSwitchesChanged = false, fastRowsChanged = false, reserveIsEnabled = false, reserveChanged = false;
-    const recovery = await settleConfigRoot(configRoot(), () => {
+    const applySettings = () => {
       if (expectedRevision !== undefined && expectedRevision !== recoverySnapshot(config).compactionRecoveryRevision) {
         return jsonResponse({ error: "Compaction recovery settings have changed", code: "compaction_recovery_conflict" }, 409);
       }
@@ -805,7 +811,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         codexClientCompaction: config.codexClientCompaction,
         hasCodexClientCompaction: Object.hasOwn(config, "codexClientCompaction"),
       };
-      const nextRecoveryRevision = body.compactionRecovery === undefined ? undefined : randomUUID();
+      const writesRecovery = body.compactionRecovery !== undefined;
       try {
         if (typeof body.codexAutoStart === "boolean") {
           config.codexAutoStart = body.codexAutoStart;
@@ -881,7 +887,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         }
         pickerIsEnabled = codexAccountPickerEnabled(config);
         (deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode)(config);
-        if (nextRecoveryRevision !== undefined) recoveryRevisions.set(config, nextRecoveryRevision);
+        if (writesRecovery) recoverySnapshot(config, true);
         authlessIsEnabled = config.codexDesktopAuthless === true;
         reserveIsEnabled = isCodexReserveEnabled(config);
         reserveChanged = reserveWasEnabled !== reserveIsEnabled;
@@ -893,7 +899,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         // Once the file was published it is the authority; rolling the live object back or recording
         // absent-field deletions would let the next save overwrite what disk already holds.
         if (error instanceof ConfigWritePublishedError) {
-          if (nextRecoveryRevision !== undefined) recoveryRevisions.set(config, nextRecoveryRevision);
+          if (writesRecovery) recoverySnapshot(config, true);
           const published = readConfigFileSnapshot();
           if (published.diagnostics.source === "file") adoptReserveCapabilityMigration(config, published.diagnostics.config);
         } else {
@@ -948,6 +954,17 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         throw error;
       }
       return recoverySnapshot(config);
+    };
+    const recovery = await settleConfigRoot(configRoot(), () => {
+      if (expectedRevision === undefined || deps.saveConfigPreservingClaudeCode) return applySettings();
+      // The CLI can commit after the last live reconcile. Keep the read,
+      // revision check and reentrant synchronous save in one writer transaction.
+      return withConfigMutationLockSync(() => {
+        const { diagnostics } = readConfigFileSnapshot({ passive: true });
+        if (diagnostics.source === "fallback") return jsonResponse({ error: "Could not read settings", code: "config_unavailable" }, 503);
+        adoptPersistedCompactionRecovery(config, diagnostics.config.compactionRecovery);
+        return applySettings();
+      });
     });
     if (recovery instanceof Response) return recovery;
     if (typeof body.appOwnedMemoryBudgetMb === "number") {

@@ -1,15 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { getDefaultConfig, validateConfigCandidate } from "../../src/config";
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { getDefaultConfig, loadConfig, validateConfigCandidate } from "../../src/config";
+import { armClaudeCodeBaseline, reconcileLiveConfigFromDisk } from "../../src/config/live-reconcile";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import { compactionRecoverySchema } from "../../src/config/schema/compaction-recovery";
 import { handleConfigRoutes } from "../../src/server/management/config-routes";
 import type { ManagementContext } from "../../src/server/management/context";
 import type { OcxConfig } from "../../src/types";
+import { getStartupHealthSnapshot } from "../../src/server/startup-health-cache";
+import { repoPath } from "../helpers/repo-root";
+import { createTempHome } from "../helpers/temp-home";
+import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 const enabled = { enabled: true, model: "emergency/model", allowDevinInvalidArgument: true };
-function harness(saveError?: Error) {
-  const config = getDefaultConfig();
+function harness(saveError?: Error, config = getDefaultConfig(), deps: ManagementContext["deps"] = {}) {
   let saves = 0;
   const call = async (body?: unknown) => {
     const url = new URL("http://localhost/api/settings");
@@ -20,7 +26,7 @@ function harness(saveError?: Error) {
       url, req,
       config, version: "test", deps: { saveConfigPreservingClaudeCode: (_c: OcxConfig) => {
         saves++; if (saveError) throw saveError;
-      } },
+      }, ...deps },
     } as unknown as ManagementContext);
   };
   const settings = async (body?: unknown) => {
@@ -113,6 +119,70 @@ describe("compaction failure recovery settings", () => {
     expect(set.compactionRecovery).toEqual(enabled);
     expect(cleared.compactionRecovery).toBeNull();
     expect(set.compactionRecoveryRevision).not.toBe(cleared.compactionRecoveryRevision);
+  });
+  test.each([
+    { initial: enabled, interveningSave: false },
+    { initial: enabled, interveningSave: true },
+    { initial: undefined, interveningSave: true },
+  ])("CLI changes survive stale conditional writes (intervening save: $interveningSave, initial: $initial)", async ({ initial, interveningSave }) => {
+    const home = createTempHome("ocx-conditional-recovery-");
+    try {
+      writeFileSync(home.path("config.json"), JSON.stringify({ ...getDefaultConfig(), compactionRecovery: initial }));
+      const live = loadConfig();
+      armClaudeCodeBaseline(live);
+      const h = harness(undefined, live, { saveConfigPreservingClaudeCode: undefined });
+      const old = await h.settings();
+      const cliValue = { enabled: false, model: "cli/recovery" };
+      const cli = spawnSync(process.execPath, [repoPath("src", "cli", "index.ts"), "config", "set", "compactionRecovery", JSON.stringify(cliValue)], {
+        encoding: "utf8", timeout: SPAWN_BUDGET_MS - 5000,
+      });
+      expect(cli.status, cli.stderr).toBe(0);
+      if (interveningSave) {
+        const reconciled = await h.settings({ streamMode: "auto" });
+        expect(reconciled.compactionRecovery).toEqual(cliValue);
+        expect(reconciled.compactionRecoveryRevision).not.toBe(old.compactionRecoveryRevision);
+      }
+      const stale = await h.call({ expectedCompactionRecoveryRevision: old.compactionRecoveryRevision, compactionRecovery: enabled, showCodexCredits: true });
+      expect(stale?.status).toBe(409);
+      const disk = loadConfig();
+      expect(disk.compactionRecovery).toEqual(cliValue);
+      expect(disk.showCodexCredits).not.toBe(true);
+      expect(live.showCodexCredits).not.toBe(true);
+      const fresh = await h.settings();
+      expect(fresh.compactionRecovery).toEqual(cliValue);
+      expect(fresh.compactionRecoveryRevision).not.toBe(old.compactionRecoveryRevision);
+      const saved = await h.settings({ expectedCompactionRecoveryRevision: fresh.compactionRecoveryRevision, compactionRecovery: enabled });
+      expect(saved.compactionRecovery).toEqual(enabled);
+      expect(loadConfig().compactionRecovery).toEqual(enabled);
+    } finally {
+      await home.removeAfterBackgroundWork();
+    }
+  }, SPAWN_BUDGET_MS);
+  test("in-place disk reconciliation during a response preserves its value and revision pair", async () => {
+    const home = createTempHome("ocx-recovery-response-");
+    try {
+      const config = getDefaultConfig();
+      const cliValue = { enabled: false, model: "cli/recovery" };
+      const h = harness(undefined, config, {
+        getCachedStartupHealth: async () => {
+          if (config.compactionRecovery?.enabled) {
+            const baseline = structuredClone(config);
+            writeFileSync(home.path("config.json"), JSON.stringify({ ...baseline, compactionRecovery: cliValue }));
+            const reference = config.compactionRecovery;
+            reconcileLiveConfigFromDisk(config, baseline);
+            expect(config.compactionRecovery).toBe(reference);
+          }
+          return getStartupHealthSnapshot(config);
+        },
+      });
+      const saved = await h.settings({ compactionRecovery: enabled });
+      expect(saved.compactionRecovery).toEqual(enabled);
+      const next = await h.settings();
+      expect(next.compactionRecovery).toEqual(cliValue);
+      expect(next.compactionRecoveryRevision).not.toBe(saved.compactionRecoveryRevision);
+    } finally {
+      await home.removeAfterBackgroundWork();
+    }
   });
   test("malformed recovery conditions cannot turn into unconditional settings writes", async () => {
     const h = harness();

@@ -263,7 +263,11 @@ for (const first of ["original", "correction"] as const) {
     await click(save);
     await click(enabled);
     // Saving the original off value must be allowed to supersede an unconfirmed enable.
+    expect(container.textContent).toContain(en["compactionRecovery.dataNotice"]);
     expect(button(save).disabled).toBe(false);
+    delayCommit = () => {};
+    await click(save);
+    expect(container.textContent).toContain(en["compactionRecovery.dataNotice"]);
     delayCommit = undefined;
     if (first === "original") finishOriginal();
     await click(save);
@@ -276,8 +280,9 @@ for (const first of ["original", "correction"] as const) {
       finishOriginal();
     }
     expect(setting.enabled).toBe(false);
+    expect(container.textContent).not.toContain(en["compactionRecovery.dataNotice"]);
     expect(button(save).disabled).toBe(true);
-    expect(writes).toHaveLength(first === "original" ? 3 : 2);
+    expect(writes).toHaveLength(first === "original" ? 4 : 3);
   });
 }
 
