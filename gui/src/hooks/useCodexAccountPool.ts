@@ -1,3 +1,4 @@
+import { parseHardLockOverrides, parseHardLockWindows } from "../main-hard-lock-parse";
 import { readUsageResponseJson, usageSummary30dResourceKey } from "../usage-summary-resource";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
@@ -445,6 +446,7 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
               const available = quotaAutoRefreshAvailability(account.quota);
               return {
                 ...account,
+                ...(account.mainAccountHardLock ? { mainAccountHardLock: { ...account.mainAccountHardLock, windows: parseHardLockWindows(account.mainAccountHardLock.windows), overrides: parseHardLockOverrides(account.mainAccountHardLock.overrides) } } : {}),
                 ...(logLabel ? { logLabel } : {}),
                 priority: normalizeAccountPriority(account.priority),
                 autoSwitchThresholdOverride: normalizeAccountAutoSwitchThreshold(

@@ -23,6 +23,28 @@ import type { TKey } from "./en";
  * Chinese i18n catalog; must match the `TKey` set (compile-checked).
  */
 export const zh: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "恢复两个周期的保护",
+  "hardLockBanner.short": "5小时",
+  "hardLockBanner.weekly": "每周",
+  "hardLockBanner.monthly": "每月",
+  "hardLockBanner.reading": "{window} {percent}% / 限额 {threshold}%，{reset}",
+  "hardLockBanner.reset": "{time}重置",
+  "hardLockBanner.unknownReset": "重置时间未知",
+  "hardLockBanner.unlock": "此周期使用至100%",
+  "hardLockBanner.both": "两个周期均使用至100%",
+  "hardLockBanner.warning": "达到100%后，Codex Desktop会禁用所有模型的发送功能，直至周期重置。",
+  "hardLockBanner.ends": "在重置或OpenCodex重启时结束。",
+  "hardLockBanner.unknownConfirm": "持续至下次观测到重置，最多一个周期。",
+  "hardLockBanner.confirm": "确认",
+  "hardLockBanner.resume": "恢复保护",
+  "hardLockBanner.override": "此周期使用至100%，持续到{time}",
+  "hardLockBanner.remaining": "已开启使用剩余额度",
+  "hardLockBanner.credits": "达到限额后使用积分",
+  "hardLockBanner.waiting": "等待使用量数据",
+  "hardLockBanner.rechecking": "正在重新检查使用量",
+  "hardLockBanner.off": "关闭保护",
+  "hardLockBanner.error": "无法更新保护设置。",
+
     "pws.firstResponse.title": "首次响应进度",
   "pws.firstResponse.stepProvider": "提供商",
   "pws.firstResponse.stepModels": "模型",

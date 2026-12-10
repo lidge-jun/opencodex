@@ -23,6 +23,28 @@ import type { TKey } from "./en";
  * Russian i18n catalog; must match the `TKey` set (compile-checked).
  */
 export const ru: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "Возобновить защиту обоих окон",
+  "hardLockBanner.short": "5 часов",
+  "hardLockBanner.weekly": "За неделю",
+  "hardLockBanner.monthly": "За месяц",
+  "hardLockBanner.reading": "{window} {percent}% / лимит {threshold}%, {reset}",
+  "hardLockBanner.reset": "сброс в {time}",
+  "hardLockBanner.unknownReset": "время сброса неизвестно",
+  "hardLockBanner.unlock": "Использовать это окно до 100%",
+  "hardLockBanner.both": "Использовать оба окна до 100%",
+  "hardLockBanner.warning": "При 100% Codex Desktop отключает отправку для всех моделей до сброса окна.",
+  "hardLockBanner.ends": "Заканчивается при сбросе или перезапуске OpenCodex.",
+  "hardLockBanner.unknownConfirm": "Действует до следующего обнаруженного сброса, не более одного периода.",
+  "hardLockBanner.confirm": "Подтвердить",
+  "hardLockBanner.resume": "Возобновить защиту",
+  "hardLockBanner.override": "Использование окна до 100% до {time}",
+  "hardLockBanner.remaining": "Использование остатка квоты включено",
+  "hardLockBanner.credits": "Расход кредитов после лимита",
+  "hardLockBanner.waiting": "Ожидание данных об использовании",
+  "hardLockBanner.rechecking": "Повторная проверка использования",
+  "hardLockBanner.off": "Отключить защиту",
+  "hardLockBanner.error": "Не удалось изменить защиту.",
+
     "pws.firstResponse.title": "Готовность к первому ответу",
   "pws.firstResponse.stepProvider": "Провайдер",
   "pws.firstResponse.stepModels": "Модели",

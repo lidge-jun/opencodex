@@ -24,6 +24,28 @@ import type { TKey } from "./en";
  * German i18n catalog, generated from en.ts. Must match the `TKey` set (compile-checked).
  */
 export const de: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "Schutz für beide Fenster fortsetzen",
+  "hardLockBanner.short": "5 Stunden",
+  "hardLockBanner.weekly": "Wöchentlich",
+  "hardLockBanner.monthly": "Monatlich",
+  "hardLockBanner.reading": "{window} {percent}% / Limit {threshold}%, {reset}",
+  "hardLockBanner.reset": "Zurücksetzung {time}",
+  "hardLockBanner.unknownReset": "Zeit der Zurücksetzung unbekannt",
+  "hardLockBanner.unlock": "Dieses Fenster bis 100 % nutzen",
+  "hardLockBanner.both": "Beide Fenster bis 100 % nutzen",
+  "hardLockBanner.warning": "Bei 100 % deaktiviert Codex Desktop Senden für alle Modelle bis zur Zurücksetzung.",
+  "hardLockBanner.ends": "Endet bei der Zurücksetzung oder beim Neustart von OpenCodex.",
+  "hardLockBanner.unknownConfirm": "Gilt bis zur nächsten beobachteten Zurücksetzung, höchstens eine Fensterdauer.",
+  "hardLockBanner.confirm": "Bestätigen",
+  "hardLockBanner.resume": "Schutz fortsetzen",
+  "hardLockBanner.override": "Dieses Fenster bis {time} zu 100 % nutzen",
+  "hardLockBanner.remaining": "Restkontingent nutzen ist aktiviert",
+  "hardLockBanner.credits": "Guthaben nach dem Limit verwenden",
+  "hardLockBanner.waiting": "Warten auf einen Nutzungswert",
+  "hardLockBanner.rechecking": "Nutzung wird erneut geprüft",
+  "hardLockBanner.off": "Schutz ausschalten",
+  "hardLockBanner.error": "Schutz konnte nicht aktualisiert werden.",
+
     "pws.firstResponse.title": "Fortschritt bis zur ersten Antwort",
   "pws.firstResponse.stepProvider": "Anbieter",
   "pws.firstResponse.stepModels": "Modelle",

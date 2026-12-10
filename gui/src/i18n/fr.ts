@@ -23,6 +23,28 @@ import type { TKey } from "./en";
  * French i18n catalog. Must match the `TKey` set.
  */
 export const fr: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "Reprendre la protection des deux fenêtres",
+  "hardLockBanner.short": "5 heures",
+  "hardLockBanner.weekly": "Hebdomadaire",
+  "hardLockBanner.monthly": "Mensuel",
+  "hardLockBanner.reading": "{window} {percent}% / limite {threshold} %, {reset}",
+  "hardLockBanner.reset": "réinitialisation à {time}",
+  "hardLockBanner.unknownReset": "heure de réinitialisation inconnue",
+  "hardLockBanner.unlock": "Utiliser cette fenêtre jusqu’à 100 %",
+  "hardLockBanner.both": "Utiliser les deux fenêtres jusqu’à 100 %",
+  "hardLockBanner.warning": "À 100 %, Codex Desktop désactive Envoyer pour tous les modèles jusqu’à la réinitialisation.",
+  "hardLockBanner.ends": "Prend fin à la réinitialisation ou au redémarrage d’OpenCodex.",
+  "hardLockBanner.unknownConfirm": "Dure jusqu’à la prochaine réinitialisation observée, au maximum une durée de fenêtre.",
+  "hardLockBanner.confirm": "Confirmer",
+  "hardLockBanner.resume": "Reprendre la protection",
+  "hardLockBanner.override": "Utilisation de cette fenêtre à 100 % jusqu’à {time}",
+  "hardLockBanner.remaining": "Utilisation du quota restant activée",
+  "hardLockBanner.credits": "Utilisation des crédits après la limite",
+  "hardLockBanner.waiting": "En attente d’une mesure d’utilisation",
+  "hardLockBanner.rechecking": "Nouvelle vérification de l’utilisation",
+  "hardLockBanner.off": "Désactiver la protection",
+  "hardLockBanner.error": "Impossible de modifier la protection.",
+
     "pws.firstResponse.title": "Progression vers la première réponse",
   "pws.firstResponse.stepProvider": "Fournisseur",
   "pws.firstResponse.stepModels": "Modèles",

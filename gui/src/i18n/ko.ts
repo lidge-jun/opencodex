@@ -23,6 +23,28 @@ import type { TKey } from "./en";
  * Korean i18n catalog; must match the `TKey` set (compile-checked).
  */
 export const ko: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "두 기간 모두 보호 재개",
+  "hardLockBanner.short": "5시간",
+  "hardLockBanner.weekly": "주간",
+  "hardLockBanner.monthly": "월간",
+  "hardLockBanner.reading": "{window} {percent}% / 한도 {threshold}%, {reset}",
+  "hardLockBanner.reset": "{time}에 초기화",
+  "hardLockBanner.unknownReset": "초기화 시간 알 수 없음",
+  "hardLockBanner.unlock": "이 기간을 100%까지 사용",
+  "hardLockBanner.both": "두 기간 모두 100%까지 사용",
+  "hardLockBanner.warning": "100%에 도달하면 초기화될 때까지 Codex Desktop에서 모든 모델의 보내기가 비활성화됩니다.",
+  "hardLockBanner.ends": "초기화되거나 OpenCodex가 재시작되면 종료됩니다.",
+  "hardLockBanner.unknownConfirm": "다음으로 관측되는 초기화까지, 최대 한 기간 동안 유지됩니다.",
+  "hardLockBanner.confirm": "확인",
+  "hardLockBanner.resume": "보호 재개",
+  "hardLockBanner.override": "{time}까지 이 기간을 100% 사용",
+  "hardLockBanner.remaining": "남은 할당량 사용이 켜져 있습니다",
+  "hardLockBanner.credits": "한도 이후 크레딧을 사용합니다",
+  "hardLockBanner.waiting": "사용량 정보를 기다리는 중",
+  "hardLockBanner.rechecking": "사용량 다시 확인 중",
+  "hardLockBanner.off": "보호 끄기",
+  "hardLockBanner.error": "보호 설정을 변경하지 못했습니다.",
+
     "pws.firstResponse.title": "첫 응답 진행 상태",
   "pws.firstResponse.stepProvider": "제공자",
   "pws.firstResponse.stepModels": "모델",

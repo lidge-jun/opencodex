@@ -21,6 +21,28 @@ import type { TKey } from "./en";
 
 /** Traditional Chinese (Taiwan) UI strings — keys must match `en.ts` 1:1. */
 export const zhTW: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "恢復兩個週期的保護",
+  "hardLockBanner.short": "5小時",
+  "hardLockBanner.weekly": "每週",
+  "hardLockBanner.monthly": "每月",
+  "hardLockBanner.reading": "{window} {percent}% / 限額 {threshold}%，{reset}",
+  "hardLockBanner.reset": "{time}重設",
+  "hardLockBanner.unknownReset": "重設時間未知",
+  "hardLockBanner.unlock": "此週期使用至100%",
+  "hardLockBanner.both": "兩個週期均使用至100%",
+  "hardLockBanner.warning": "達到100%後，Codex Desktop會停用所有模型的傳送功能，直到週期重設。",
+  "hardLockBanner.ends": "在重設或OpenCodex重新啟動時結束。",
+  "hardLockBanner.unknownConfirm": "持續至下次觀測到重設，最多一個週期。",
+  "hardLockBanner.confirm": "確認",
+  "hardLockBanner.resume": "恢復保護",
+  "hardLockBanner.override": "此週期使用至100%，持續到{time}",
+  "hardLockBanner.remaining": "已開啟使用剩餘額度",
+  "hardLockBanner.credits": "達到限額後使用點數",
+  "hardLockBanner.waiting": "等待用量資料",
+  "hardLockBanner.rechecking": "正在重新檢查用量",
+  "hardLockBanner.off": "關閉保護",
+  "hardLockBanner.error": "無法更新保護設定。",
+
     "pws.firstResponse.title": "首次回應進度",
   "pws.firstResponse.stepProvider": "供應商",
   "pws.firstResponse.stepModels": "模型",

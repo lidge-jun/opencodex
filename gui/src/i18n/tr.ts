@@ -24,6 +24,28 @@ import type { TKey } from "./en";
  * Turkish i18n catalog. Must match the `TKey` set (compile-checked).
  */
 export const tr: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "İki dönem için korumayı sürdür",
+  "hardLockBanner.short": "5 saat",
+  "hardLockBanner.weekly": "Haftalık",
+  "hardLockBanner.monthly": "Aylık",
+  "hardLockBanner.reading": "{window} %{percent} / sınır %{threshold}, {reset}",
+  "hardLockBanner.reset": "{time} saatinde sıfırlanır",
+  "hardLockBanner.unknownReset": "sıfırlanma zamanı bilinmiyor",
+  "hardLockBanner.unlock": "Bu dönemi %100’e kadar kullan",
+  "hardLockBanner.both": "İki dönemi de %100’e kadar kullan",
+  "hardLockBanner.warning": "%100’de Codex Desktop dönem sıfırlanana kadar tüm modellerde Gönder’i devre dışı bırakır.",
+  "hardLockBanner.ends": "Sıfırlamada veya OpenCodex yeniden başladığında sona erer.",
+  "hardLockBanner.unknownConfirm": "Gözlenen bir sonraki sıfırlamaya kadar, en fazla bir dönem sürer.",
+  "hardLockBanner.confirm": "Onayla",
+  "hardLockBanner.resume": "Korumayı sürdür",
+  "hardLockBanner.override": "Bu dönem {time} zamanına kadar %100 kullanılıyor",
+  "hardLockBanner.remaining": "Kalan kotayı kullan açık",
+  "hardLockBanner.credits": "Sınırdan sonra kredi kullanılıyor",
+  "hardLockBanner.waiting": "Kullanım verisi bekleniyor",
+  "hardLockBanner.rechecking": "Kullanım yeniden kontrol ediliyor",
+  "hardLockBanner.off": "Korumayı kapat",
+  "hardLockBanner.error": "Koruma güncellenemedi.",
+
     "pws.firstResponse.title": "İlk yanıt durumu",
   "pws.firstResponse.stepProvider": "Sağlayıcı",
   "pws.firstResponse.stepModels": "Modeller",

@@ -595,6 +595,9 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
         <>
           <Panel className="acc-accounts acc-accounts--main">
             <CodexAccountPoolMainCard
+              apiBase={apiBase}
+              targetKey={targetKey}
+              onHardLockChanged={load}
               t={t}
               main={main}
               creditsVisible={credits.visible}

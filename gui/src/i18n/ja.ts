@@ -23,6 +23,28 @@ import type { TKey } from "./en";
  * Japanese i18n catalog; must match the `TKey` set (compile-checked).
  */
 export const ja: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "両方の期間の保護を再開",
+  "hardLockBanner.short": "5時間",
+  "hardLockBanner.weekly": "週間",
+  "hardLockBanner.monthly": "月間",
+  "hardLockBanner.reading": "{window} {percent}% / 上限 {threshold}%、{reset}",
+  "hardLockBanner.reset": "{time}にリセット",
+  "hardLockBanner.unknownReset": "リセット時刻は不明",
+  "hardLockBanner.unlock": "この期間を100%まで使用",
+  "hardLockBanner.both": "両方の期間を100%まで使用",
+  "hardLockBanner.warning": "100%に達すると、リセットまでCodex Desktopの全モデルで送信が無効になります。",
+  "hardLockBanner.ends": "リセット時またはOpenCodexの再起動時に終了します。",
+  "hardLockBanner.unknownConfirm": "次に確認されたリセットまで、最大1期間続きます。",
+  "hardLockBanner.confirm": "確認",
+  "hardLockBanner.resume": "保護を再開",
+  "hardLockBanner.override": "{time}までこの期間を100%使用",
+  "hardLockBanner.remaining": "残りの割り当ての使用が有効",
+  "hardLockBanner.credits": "上限後にクレジットを使用",
+  "hardLockBanner.waiting": "使用量の取得を待機中",
+  "hardLockBanner.rechecking": "使用量を再確認中",
+  "hardLockBanner.off": "保護をオフ",
+  "hardLockBanner.error": "保護を更新できませんでした。",
+
     "pws.firstResponse.title": "初回応答の進行状況",
   "pws.firstResponse.stepProvider": "プロバイダー",
   "pws.firstResponse.stepModels": "モデル",

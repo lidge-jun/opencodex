@@ -25,6 +25,28 @@ import type { TKey } from "./en";
  * Technical terms and model identifiers intentionally remain English.
  */
 export const vi: Record<TKey, string> = {
+  "hardLockBanner.resumeBoth": "Bật lại bảo vệ cho cả hai khoảng",
+  "hardLockBanner.short": "5 giờ",
+  "hardLockBanner.weekly": "Hằng tuần",
+  "hardLockBanner.monthly": "Hằng tháng",
+  "hardLockBanner.reading": "{window} {percent}% / giới hạn {threshold}%, {reset}",
+  "hardLockBanner.reset": "đặt lại lúc {time}",
+  "hardLockBanner.unknownReset": "không rõ giờ đặt lại",
+  "hardLockBanner.unlock": "Dùng khoảng này đến 100%",
+  "hardLockBanner.both": "Dùng cả hai khoảng đến 100%",
+  "hardLockBanner.warning": "Khi đạt 100%, Codex Desktop tắt Gửi cho mọi mô hình đến khi khoảng được đặt lại.",
+  "hardLockBanner.ends": "Kết thúc khi đặt lại hoặc OpenCodex khởi động lại.",
+  "hardLockBanner.unknownConfirm": "Kéo dài đến lần đặt lại tiếp theo được ghi nhận, tối đa một khoảng.",
+  "hardLockBanner.confirm": "Xác nhận",
+  "hardLockBanner.resume": "Bật lại bảo vệ",
+  "hardLockBanner.override": "Dùng khoảng này đến 100% cho đến {time}",
+  "hardLockBanner.remaining": "Đang bật dùng hạn mức còn lại",
+  "hardLockBanner.credits": "Dùng tín dụng sau giới hạn",
+  "hardLockBanner.waiting": "Đang chờ dữ liệu sử dụng",
+  "hardLockBanner.rechecking": "Đang kiểm tra lại mức sử dụng",
+  "hardLockBanner.off": "Tắt bảo vệ",
+  "hardLockBanner.error": "Không thể cập nhật bảo vệ.",
+
     "pws.firstResponse.title": "Tiến trình phản hồi đầu tiên",
   "pws.firstResponse.stepProvider": "Nhà cung cấp",
   "pws.firstResponse.stepModels": "Mô hình",

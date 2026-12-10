@@ -21,6 +21,28 @@ import type { TKey } from "./en";
 
 // Neutral Spanish. Use the shared copy tables for the same namespaces as English.
 export const es = {
+  "hardLockBanner.resumeBoth": "Reanudar la protección de ambas ventanas",
+  "hardLockBanner.short": "5 horas",
+  "hardLockBanner.weekly": "Semanal",
+  "hardLockBanner.monthly": "Mensual",
+  "hardLockBanner.reading": "{window} {percent}% / límite {threshold}%, {reset}",
+  "hardLockBanner.reset": "se restablece a las {time}",
+  "hardLockBanner.unknownReset": "hora de restablecimiento desconocida",
+  "hardLockBanner.unlock": "Usar esta ventana hasta el 100%",
+  "hardLockBanner.both": "Usar ambas ventanas hasta el 100%",
+  "hardLockBanner.warning": "Al 100%, Codex Desktop desactiva Enviar para todos los modelos hasta el restablecimiento.",
+  "hardLockBanner.ends": "Finaliza al restablecerse o reiniciar OpenCodex.",
+  "hardLockBanner.unknownConfirm": "Dura hasta el próximo restablecimiento observado, como máximo una ventana.",
+  "hardLockBanner.confirm": "Confirmar",
+  "hardLockBanner.resume": "Reanudar protección",
+  "hardLockBanner.override": "Usando esta ventana hasta el 100% hasta {time}",
+  "hardLockBanner.remaining": "Uso de cuota restante activado",
+  "hardLockBanner.credits": "Usando créditos después del límite",
+  "hardLockBanner.waiting": "Esperando una lectura de uso",
+  "hardLockBanner.rechecking": "Comprobando el uso de nuevo",
+  "hardLockBanner.off": "Desactivar protección",
+  "hardLockBanner.error": "No se pudo actualizar la protección.",
+
   "pws.firstResponse.title": "Progreso hasta la primera respuesta",
   "pws.firstResponse.stepProvider": "Proveedor",
   "pws.firstResponse.stepModels": "Modelos",

@@ -25,6 +25,28 @@ import { telemetryProfileCopy } from "./v2-pages/telemetry-profile-copy";
  * `{var}` are plain interpolations.
  */
 export const en = {
+  "hardLockBanner.resumeBoth": "Resume protection for both windows",
+  "hardLockBanner.short": "5-hour",
+  "hardLockBanner.weekly": "Weekly",
+  "hardLockBanner.monthly": "Monthly",
+  "hardLockBanner.reading": "{window} {percent}% / limit {threshold}%, {reset}",
+  "hardLockBanner.reset": "resets {time}",
+  "hardLockBanner.unknownReset": "reset time unknown",
+  "hardLockBanner.unlock": "Use until 100% for this window",
+  "hardLockBanner.both": "Use until 100% for both windows",
+  "hardLockBanner.warning": "At 100% Codex Desktop disables Send for every model until the window resets.",
+  "hardLockBanner.ends": "Ends at the reset or when OpenCodex restarts.",
+  "hardLockBanner.unknownConfirm": "Lasts until the next observed reset, at most one window length.",
+  "hardLockBanner.confirm": "Confirm",
+  "hardLockBanner.resume": "Resume protection",
+  "hardLockBanner.override": "Using this window to 100% until {time}",
+  "hardLockBanner.remaining": "Use remaining quota is on",
+  "hardLockBanner.credits": "Spending credits after the limit",
+  "hardLockBanner.waiting": "Waiting for a usage reading",
+  "hardLockBanner.rechecking": "Rechecking usage",
+  "hardLockBanner.off": "Turn off protection",
+  "hardLockBanner.error": "Could not update protection.",
+
     "pws.firstResponse.title": "First-response progress",
   "pws.firstResponse.stepProvider": "Provider",
   "pws.firstResponse.stepModels": "Models",
