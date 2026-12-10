@@ -263,7 +263,7 @@ const FAKE_BUILD_PRELUDE = "if [ \"$1\" = install-plant ]; then mv \"$0\" \"$HOM
     }
     return dir;
   }
-  const PLANT_BASE_TOOLS = ["uname", "mkdir", "chmod", "cat", "wc", "awk", "rm", "mv", "ls", "id"] as const;
+  const PLANT_BASE_TOOLS = ["uname", "mkdir", "chmod", "cat", "wc", "awk", "rm", "mv", "ls", "id", "dirname"] as const;
 
   test("POSIX plant refuses to install or execute a binary when no SHA-256 tool can verify it", () => {
     if (process.platform === "win32") return;

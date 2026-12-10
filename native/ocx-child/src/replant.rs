@@ -181,21 +181,88 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// Old copies, this run's and any an interrupted replant left behind. Removed only after a replant
-/// proved the running relay serves the new build, so a crash between the swap and the proof never
-/// loses the image to roll back to.
-fn remove_old_copies(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_str().is_some_and(|n| n.starts_with(OLD_PREFIX))
-            && entry.file_type().is_ok_and(|t| t.is_file())
-        {
-            let _ = fs::remove_file(entry.path());
-        }
+/// The durable record of one replant's swap, beside the plant: written before the old plant is
+/// kept aside, removed once the transaction proved the new build or restored the old one. Only one
+/// can exist (the transaction lock serialises replants), and the next replant recovers it first.
+pub const TRANSACTION_RECORD: &str = ".ocx-child.replant-transaction";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Transaction {
+    old: String,
+    from: String,
+    to: String,
+}
+
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn read_transaction(dir: &Path) -> Option<Transaction> {
+    let path = dir.join(TRANSACTION_RECORD);
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file() && m.len() < 4096) {
+        return None;
     }
+    let text = fs::read_to_string(path).ok()?;
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(str::to_owned)
+    };
+    let txn = Transaction {
+        old: field("old=")?,
+        from: field("from=")?,
+        to: field("to=")?,
+    };
+    let old_ok = txn.old.strip_prefix(OLD_PREFIX).is_some_and(|id| {
+        !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    });
+    (old_ok && is_hex64(&txn.from) && is_hex64(&txn.to)).then_some(txn)
+}
+
+fn write_transaction(dir: &Path, txn: &Transaction) -> Result<(), String> {
+    use std::io::Write;
+    let temp = dir.join(format!("{TRANSACTION_RECORD}.{}.tmp", random_hex(6)?));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| format!("cannot record the replant: {e}"))?;
+    let body = format!("old={}\nfrom={}\nto={}\n", txn.old, txn.from, txn.to);
+    let written = file
+        .write_all(body.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written.and_then(|()| fs::rename(&temp, dir.join(TRANSACTION_RECORD))) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("cannot record the replant: {e}"));
+    }
+    sync_dir(dir);
+    Ok(())
+}
+
+fn clear_transaction(dir: &Path) {
+    let _ = fs::remove_file(dir.join(TRANSACTION_RECORD));
+    sync_dir(dir);
+}
+
+/// What an interrupted replant left: None when nothing (or nothing still worth keeping) is pending;
+/// else its old image and the build it swapped in, still recorded until this run settles them.
+fn pending_transaction(staged: &Staged) -> Option<(PathBuf, String)> {
+    let txn = read_transaction(&staged.dir)?;
+    let old = staged.dir.join(&txn.old);
+    let old_present = fs::symlink_metadata(&old).is_ok_and(|m| m.file_type().is_file());
+    let current = file_sha256(&staged.dest);
+    if current.as_deref() == Some(txn.from.as_str()) || !old_present {
+        // The swap never happened (the old copy is the plant itself) or there is nothing to restore.
+        if old_present {
+            let _ = fs::remove_file(&old);
+        }
+        clear_transaction(&staged.dir);
+        return None;
+    }
+    Some((old, txn.to))
 }
 
 #[cfg(debug_assertions)]
@@ -263,13 +330,30 @@ fn attached_state(paths: &crate::state::ChildPaths) -> Option<ChildStateV1> {
 
 /// POSIX: keep the old plant as a hard link (a copy where links are unsupported), then rename the
 /// staged build over the plant. Running relays keep the inode they mapped.
-fn swap_in(staged: &Staged) -> Result<PathBuf, String> {
+fn swap_in(staged: &Staged, from: &str, to: &str) -> Result<PathBuf, String> {
     let old = staged.dir.join(format!("{OLD_PREFIX}{}", random_hex(8)?));
-    if fs::hard_link(&staged.dest, &old).is_err() {
-        fs::copy(&staged.dest, &old).map_err(|e| format!("cannot keep the old plant: {e}"))?;
+    let name = old
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    write_transaction(
+        &staged.dir,
+        &Transaction {
+            old: name,
+            from: from.to_owned(),
+            to: to.to_owned(),
+        },
+    )?;
+    if fs::hard_link(&staged.dest, &old).is_err()
+        && let Err(e) = fs::copy(&staged.dest, &old)
+    {
+        clear_transaction(&staged.dir);
+        return Err(format!("cannot keep the old plant: {e}"));
     }
     if let Err(e) = fs::rename(&staged.path, &staged.dest) {
         let _ = fs::remove_file(&old);
+        clear_transaction(&staged.dir);
         return Err(format!("cannot move the staged build into place: {e}"));
     }
     sync_dir(&staged.dir);
@@ -312,7 +396,18 @@ fn replant(args: &Args) -> Report {
     if Some(state.link_id.as_str()) != args.expect_link.as_deref() {
         return Report::refused(EXIT_LINK, "child-link-mismatch");
     }
-    let from = file_sha256(&staged.dest);
+    let Some(from_sha) = file_sha256(&staged.dest) else {
+        return Report::failed("not-planted");
+    };
+    let from = Some(from_sha.clone());
+    // An interrupted replant is settled first: only the build it swapped in may be retried (which
+    // proves it or restores the recorded old image); anything else waits for that.
+    let pending = pending_transaction(&staged);
+    if let Some((_, to)) = &pending
+        && (to != expected || from_sha != *to)
+    {
+        return Report::refused(EXIT_BUSY, "replant-recovery-pending");
+    }
     let needs_swap = from.as_deref() != Some(expected);
     let mut report = Report {
         from: from.clone(),
@@ -323,6 +418,10 @@ fn replant(args: &Args) -> Report {
     // Up to date only when the running relay itself proves the expected build.
     if !needs_swap && let Some(pid) = runs_expected(&state, expected, None) {
         let _ = fs::remove_file(&staged.path);
+        if let Some((old, _)) = &pending {
+            let _ = fs::remove_file(old);
+            clear_transaction(&staged.dir);
+        }
         return Report {
             code: EXIT_OK,
             outcome: "up-to-date",
@@ -363,7 +462,7 @@ fn replant(args: &Args) -> Report {
         }
     }
 
-    let mut old_copy = None;
+    let mut old_copy = pending.map(|(old, _)| old);
     if needs_swap {
         // Exclusive, without waiting: another home's relay running from the plant keeps it.
         let in_use =
@@ -384,7 +483,7 @@ fn replant(args: &Args) -> Report {
                     return refuse_after_restart(&paths, &staged, refusal);
                 }
             };
-        match swap_in(&staged) {
+        match swap_in(&staged, &from_sha, expected) {
             Ok(old) => old_copy = Some(old),
             Err(m) => {
                 drop(in_use);
@@ -411,7 +510,11 @@ fn replant(args: &Args) -> Report {
         _ => None,
     };
     if let Some(pid) = verified {
-        remove_old_copies(&staged.dir);
+        // Only this transaction's old image, now that the new build is proven.
+        if let Some(old) = &old_copy {
+            let _ = fs::remove_file(old);
+        }
+        clear_transaction(&staged.dir);
         report.pid = Some(pid);
         report.outcome = if needs_swap { "replanted" } else { "restarted" };
         return report;
@@ -459,6 +562,7 @@ fn rollback(
         };
     }
     sync_dir(&staged.dir);
+    clear_transaction(&staged.dir);
     drop(in_use);
     match restart_relay(paths, &staged.dest) {
         Ok((pid, _)) => {
@@ -493,6 +597,10 @@ pub fn cmd_install_plant(args: &[String]) -> u8 {
         Ok(l) => l,
         Err(r) => return r.emit(),
     };
+    if read_transaction(&staged.dir).is_some() {
+        // A replant was interrupted mid-swap; only a replant can settle it (it restarts relays).
+        return Report::refused(EXIT_BUSY, "replant-recovery-pending").emit();
+    }
     let from = file_sha256(&staged.dest);
     if let Err(e) = fs::rename(&staged.path, &staged.dest) {
         return Report::failed(format!("cannot move the staged build into place: {e}")).emit();

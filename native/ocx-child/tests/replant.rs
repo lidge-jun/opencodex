@@ -665,11 +665,11 @@ fn a_relay_that_cannot_restart_after_a_refusal_is_reported_down_never_busy() {
 }
 
 #[test]
-fn old_copies_survive_until_a_replant_proves_the_new_build() {
+fn a_replant_removes_only_the_old_copy_its_own_transaction_recorded() {
     let old = built_bytes();
     let fx = setup("replant-old-copies", &old);
-    // What a replant interrupted between its swap and its proof leaves behind.
-    let stale = fx.bin_dir.join(".ocx-child.old-interrupted");
+    // An old copy no transaction record names (placed by hand): never this replant's to remove.
+    let stale = fx.bin_dir.join(".ocx-child.old-unrecorded");
     write_exec(&stale, &old);
     let new = variant_bytes("copies");
     let new_sha = sha256_hex(&new);
@@ -706,10 +706,10 @@ fn old_copies_survive_until_a_replant_proves_the_new_build() {
         None,
     );
     assert_eq!(code, 0, "{out} {err}");
-    assert!(
-        leftovers(&fx.bin_dir).is_empty(),
-        "removed once the new build is proven: {:?}",
-        leftovers(&fx.bin_dir)
+    assert_eq!(
+        leftovers(&fx.bin_dir),
+        vec![".ocx-child.old-unrecorded".to_owned()],
+        "only its own old copy went"
     );
 }
 
@@ -735,4 +735,100 @@ fn install_plant_creates_a_fresh_plant_under_the_transaction_lock() {
     );
     assert_eq!(fs::read(bin_dir.join("ocx-child")).unwrap(), bytes);
     assert!(!staged.exists());
+}
+
+/// The state a replant leaves when it dies between its swap and its proof: the record, the old
+/// image kept aside, and the new build in place while the relay still runs the old image.
+fn simulate_interrupted_replant(fx: &Fixture, old: &[u8], new: &[u8]) -> PathBuf {
+    let kept = fx.bin_dir.join(".ocx-child.old-interrupted");
+    write_exec(&kept, old);
+    fs::write(
+        fx.bin_dir.join(ocx_child::replant::TRANSACTION_RECORD),
+        format!(
+            "old=.ocx-child.old-interrupted\nfrom={}\nto={}\n",
+            sha256_hex(old),
+            sha256_hex(new)
+        ),
+    )
+    .unwrap();
+    let incoming = fx.bin_dir.join("incoming");
+    write_exec(&incoming, new);
+    fs::rename(&incoming, &fx.dest).unwrap();
+    kept
+}
+
+#[test]
+fn an_interrupted_replant_is_settled_first_and_rolls_back_to_its_recorded_image() {
+    let old = variant_bytes("txn-old");
+    let fx = setup("replant-interrupted", &old);
+    let new = variant_bytes("txn-new");
+    let kept = simulate_interrupted_replant(&fx, &old, &new);
+    let record = fx.bin_dir.join(ocx_child::replant::TRANSACTION_RECORD);
+
+    // Nothing else may change the plant until that transaction is settled.
+    let other = variant_bytes("txn-other");
+    let staged = stage(&fx, &other);
+    let (code, out, _) = run(
+        &staged,
+        &fx,
+        &["install-plant", "--sha256", &sha256_hex(&other), "--json"],
+        None,
+    );
+    assert_eq!(code, 6, "{out}");
+    assert_eq!(parse_outcome(&out)["reason"], "replant-recovery-pending");
+    let (code, out, _) = run(
+        &staged,
+        &fx,
+        &[
+            "replant",
+            "--sha256",
+            &sha256_hex(&other),
+            "--expect-link",
+            LINK_ID,
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(code, 6, "{out}");
+    assert_eq!(parse_outcome(&out)["reason"], "replant-recovery-pending");
+
+    // Retrying the recorded build that cannot prove itself restores the recorded old image.
+    let staged = stage(&fx, &new);
+    let (code, out, err) = run(
+        &staged,
+        &fx,
+        &[
+            "replant",
+            "--sha256",
+            &sha256_hex(&new),
+            "--expect-link",
+            LINK_ID,
+            "--json",
+        ],
+        Some(("OCX_CHILD_TEST_REPLANT_FAIL_VERIFY", "1")),
+    );
+    assert_eq!(code, 7, "{out} {err}");
+    assert_eq!(fs::read(&fx.dest).unwrap(), old);
+    assert!(!kept.exists() && !record.exists());
+    assert_eq!(healthz(fx.port)["binarySha256"], sha256_hex(&old));
+
+    // The same interruption retried with a build that proves itself completes and cleans up.
+    let kept = simulate_interrupted_replant(&fx, &old, &new);
+    let staged = stage(&fx, &new);
+    let (code, out, err) = run(
+        &staged,
+        &fx,
+        &[
+            "replant",
+            "--sha256",
+            &sha256_hex(&new),
+            "--expect-link",
+            LINK_ID,
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!kept.exists() && !record.exists());
+    assert_eq!(healthz(fx.port)["binarySha256"], sha256_hex(&new));
 }

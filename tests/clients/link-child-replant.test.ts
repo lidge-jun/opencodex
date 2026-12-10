@@ -56,6 +56,22 @@ describe("the replant staging script verifies before it executes", () => {
     expect(run(remoteReplantArgv(fake.byteLength, sha(fake), LINK, false), h, fake).stderr.toString()).not.toContain("not private to this user");
   });
 
+  posix("a home under a directory another user can write, or a symlinked home, is refused", () => {
+    const shared = join(scratch, "shared-" + n++);
+    mkdirSync(shared, { mode: 0o777 });
+    chmodSync(shared, 0o777);
+    const h = join(shared, "user");
+    mkdirSync(h, { mode: 0o700 });
+    const fake = Buffer.from("#!/bin/sh\nexit 0\n");
+    const res = run(remoteReplantArgv(fake.byteLength, sha(fake), LINK, false), h, fake);
+    expect(res.exitCode).not.toBe(0);
+    expect(res.stderr.toString()).toContain("not private to this user");
+    expect(existsSync(join(h, ".cache"))).toBe(false);
+    const linked = join(scratch, "linked-home-" + n++);
+    symlinkSync(home(), linked);
+    expect(run(remoteReplantArgv(fake.byteLength, sha(fake), LINK, false), linked, fake).stderr.toString()).toContain("not private to this user");
+  });
+
   posix("a symlinked managed directory or an existing staged name is refused before anything runs", () => {
     const h = home();
     const real = join(scratch, "real-" + n);

@@ -145,8 +145,8 @@ export const POSIX_STAGE_VERIFIED_BUILD = [
   "for p in \"$HOME/.cache\" \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\" \"$HOME/.cache/opencodex/bin/ocx-child\"; do",
   "  if [ -L \"$p\" ]; then printf 'Refusing symlink in managed plant path: %s\\n' \"$p\" >&2; exit 1; fi",
   "done",
-  // Nobody else may rename or replace anything on the way to the staged file: $HOME and ~/.cache must be owned by
-  // this user or root and writable by nobody else unless sticky (the cache fill's ancestor rule).
+  // Nobody else may rename or replace anything on the way to the staged file: every directory above it must be owned
+  // by this user or root and writable by nobody else unless sticky (the cache fill's ancestor rule).
   "private_dir() {",
   "  set -- $(ls -ldn \"$1\" 2>/dev/null)",
   "  case \"$1\" in d*) ;; *) return 1;; esac",
@@ -154,9 +154,17 @@ export const POSIX_STAGE_VERIFIED_BUILD = [
   "  case \"$1\" in ?????????[tT]*) return 0;; ?????w*|????????w*) return 1;; esac",
   "  return 0",
   "}",
-  "for d in \"$HOME\" \"$HOME/.cache\"; do",
-  "  if [ -e \"$d\" ] && ! private_dir \"$d\"; then printf 'Refusing managed plant path not private to this user: %s\\n' \"$d\" >&2; exit 1; fi",
+  // Every directory from / down to $HOME (its physical path; $HOME itself never a symlink), then ~/.cache.
+  "refuse_path() { printf 'Refusing managed plant path not private to this user: %s\\n' \"$1\" >&2; exit 1; }",
+  "[ -L \"$HOME\" ] && refuse_path \"$HOME\"",
+  "home_real=$(cd \"$HOME\" 2>/dev/null && pwd -P) || refuse_path \"$HOME\"",
+  "d=$home_real",
+  "while :; do",
+  "  private_dir \"$d\" || refuse_path \"$d\"",
+  "  [ \"$d\" = / ] && break",
+  "  d=$(dirname \"$d\")",
   "done",
+  "if [ -e \"$HOME/.cache\" ] && ! private_dir \"$HOME/.cache\"; then refuse_path \"$HOME/.cache\"; fi",
   "mkdir -p \"$HOME/.cache/opencodex/bin\" || exit 1",
   "for d in \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\"; do",
   "  if [ -L \"$d\" ] || [ ! -d \"$d\" ] || [ ! -O \"$d\" ] || ! chmod 0700 \"$d\"; then",
