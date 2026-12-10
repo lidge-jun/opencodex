@@ -356,15 +356,36 @@ describe("Home enrollment of a standalone Child", () => {
 
   for (const [name, before, version, versionCalls] of [
     ["a running version equal to the installed ocx", versioned("2.83.0"), result("opencodex 2.83.0\n"), 1],
+    ["a running build of the installed release", versioned("2.83.0+local.7"), result("opencodex 2.83.0\n"), 1],
     ["an installed version that cannot be read", versioned("2.43.0"), result("", 1), 1],
     ["an installed version line that is not OpenCodex", versioned("2.43.0"), result("something else\n"), 1],
+    ["an installed version read that times out", versioned("2.43.0"), new SshRunnerError("timeout", "version deadline"), 1],
+    ["an installed version read over the output cap", versioned("2.43.0"), new SshRunnerError("output_limit", "too much output"), 1],
     ["a /healthz version that is not a release version", versioned("2.43.0\nforged"), result("opencodex 2.83.0\n"), 0],
     ["a /healthz without a version", health("standalone"), result("opencodex 2.83.0\n"), 0],
   ] as const) test(`${name} enrolls as before`, async () => {
     const h = harness(); h.confirmed();
-    h.overrides.before = () => before; h.overrides.version = () => version;
+    h.overrides.before = () => before;
+    h.overrides.version = () => { if (version instanceof Error) throw version; return version; };
     expect((await h.call("apply", { alias: "child" })).status).toBe(202);
     expect(h.calls.filter(call => call.step === "version")).toHaveLength(versionCalls);
+  });
+
+  test("a running build of an older release still refuses, naming both versions", async () => {
+    const h = harness(); h.confirmed();
+    h.overrides.before = () => versioned("2.43.0+source");
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_runtime_version_mismatch", 409);
+    expect(payload.error.hint).toContain("runs OpenCodex 2.43.0+source but its installed ocx is 2.83.0");
+    noEnrollmentEffects(h);
+  });
+
+  test("versions too long for the hint leave the restart command intact", async () => {
+    const h = harness(); h.confirmed();
+    const long = "2.43.0-" + "p".repeat(64) + "+" + "b".repeat(64);
+    h.overrides.before = () => versioned(long);
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_runtime_version_mismatch", 409);
+    expect(payload.error.hint).toBe("The Child's running OpenCodex is not its installed ocx. On the Child run: ocx service restart (or ocx restart), then retry.");
+    noEnrollmentEffects(h);
   });
 
   test("measured 3400ms SSH latency allows 28600ms commands and separate restart/relay budgets", async () => {

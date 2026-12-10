@@ -42,8 +42,11 @@ export function childRoleRefusalHint(runtimeRole: unknown): string {
     : `The Child is a Hub (config runtimeRole ${runtimeRole === "hub" ? "hub" : "unknown"}). On the Child run: ocx hub disable, then retry.`;
 }
 
-/** A plain release or prerelease version, the only shape a reported version is repeated in. */
-const RELEASE_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?$/;
+/**
+ * A release version with optional prerelease and build parts, bounded like the installed
+ * `ocx --version` line enrollment parses: the only shape a reported version is repeated in.
+ */
+const RELEASE_VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
 
 /**
  * The version a Child's running proxy reports on /healthz, or null when it reports none or one
@@ -57,12 +60,25 @@ export function childHealthVersion(health: unknown): string | null {
 }
 
 /**
+ * Two builds of one release are the same release: build metadata does not take part in the
+ * comparison, so an install never refuses itself over how it was built.
+ */
+export function sameChildRelease(running: string, installed: string): boolean {
+  const release = (version: string) => version.split("+", 1)[0];
+  return release(running) === release(installed);
+}
+
+const CHILD_RUNTIME_MISMATCH_FALLBACK_HINT = "The Child's running OpenCodex is not its installed ocx. On the Child run: ocx service restart (or ocx restart), then retry.";
+
+/**
  * A Child proxy that is not the installed ocx is usually one another install left running (a
  * service from an older global install). Its restart after enrollment fails, so this is refused
- * before the Home issues a key or the Child is changed (#9359). Kept under the 160 code point cap.
+ * before the Home issues a key (#9359). Kept under the 160 code point cap: versions too long to
+ * fit beside the command are left out rather than letting a bound cut the command off.
  */
 export function childRuntimeMismatchHint(running: string, installed: string): string {
-  return `The Child runs OpenCodex ${running} but its installed ocx is ${installed}. On the Child run: ocx service restart (or ocx restart), then retry.`;
+  const hint = `The Child runs OpenCodex ${running} but its installed ocx is ${installed}. On the Child run: ocx service restart (or ocx restart), then retry.`;
+  return Array.from(hint).length <= 160 ? hint : CHILD_RUNTIME_MISMATCH_FALLBACK_HINT;
 }
 
 export function childHealthRefusalHint(health: unknown, port: number): string {
