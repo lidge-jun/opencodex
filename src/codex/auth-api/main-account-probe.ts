@@ -13,7 +13,8 @@ import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
 import { getMainChatgptAccountId, readCodexTokensResult } from "../auth-collision";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../account-runtime-state";
-import { decodeJwtPayload, extractAccountId } from "../../oauth/chatgpt";
+import { resolveNativeWorkspace } from "../native-workspace";
+import { decodeJwtPayload } from "../../oauth/chatgpt";
 import { getMainAccountPlan, getValidMainAccountToken, isMainAccountTokenVerifiablyLive, mainAccountTokenIsCurrent, mainAccountTokenQuotaWriter, MainAccountTokenRefreshError, MAIN_CODEX_ACCOUNT_ID, setMainAccountPlan, type MainAccountToken } from "../main-account";
 import { resolveCodexHomeDir } from "../home";
 import { captureConfigGeneration } from "../../lib/state-store-sweeper";
@@ -285,14 +286,15 @@ export async function fetchMainAccountInfoWhileOwned(
     const preserved = getMainAccountInfoCache();
     return { info: preserved ?? EMPTY_MAIN_ACCOUNT_INFO, credentialChecked: true, hasCredential: false };
   }
-  const requestAccountId = extractAccountId(tokens.id_token, tokens.access_token) ?? (tokens.account_id || null);
+  const workspace = resolveNativeWorkspace(tokens);
+  const requestAccountId = workspace.accountId ?? null;
   const cached = getMainAccountInfoCache();
   if (!forceRefresh && cached && Date.now() - cached.ts < MAIN_CACHE_TTL) {
     return { info: cached, credentialChecked: true, hasCredential: true };
   }
   // Bind quota to the owned credential and the account actually selected by WHAM's header.
   // A conflicting legacy token/account tuple is not evidence for the new policy.
-  const mainQuotaWriter = owned ? mainAccountTokenQuotaWriter(owned) : requestAccountId === tokens.account_id
+  const mainQuotaWriter = owned ? mainAccountTokenQuotaWriter(owned) : workspace.consistent && requestAccountId === tokens.account_id
     ? observeMainQuotaCredential(tokens.access_token, tokens.account_id)
     : undefined;
   const mainQuotaCredentialGeneration = getMainQuotaCredentialGeneration();
@@ -302,9 +304,8 @@ export async function fetchMainAccountInfoWhileOwned(
     if (owned) return current.status === "missing" && mainAccountTokenIsCurrent(owned)
       && mainQuotaCredentialGeneration === getMainQuotaCredentialGeneration();
     if (current.status !== "ok") return false;
-    const effectiveAccountId = extractAccountId(current.tokens.id_token, current.tokens.access_token)
-      ?? (current.tokens.account_id || null);
-    if (effectiveAccountId !== current.tokens.account_id || effectiveAccountId !== requestAccountId) return false;
+    const effective = resolveNativeWorkspace(current.tokens);
+    if (!effective.consistent || effective.accountId !== current.tokens.account_id || effective.accountId !== requestAccountId) return false;
     observeMainQuotaCredential(current.tokens.access_token, current.tokens.account_id);
     return mainQuotaWriter !== undefined
       && isMainQuotaWriterLive(mainQuotaWriter)

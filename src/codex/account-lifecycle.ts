@@ -21,7 +21,8 @@ import { clearThreadAccountMapForAccount } from "./routing/thread-affinity";
 import { clearCodexPoolRefreshFailure } from "./pool-refresh-backoff";
 import { invalidateCodexWebSocketsForAccount } from "./websocket-registry";
 import { clearMainAccountCredentialPresence, clearMainAccountInfoCache, observeMainQuotaCredential, observeMainQuotaIdentity, type MainQuotaWriter } from "./main-account-cache";
-import { extractAccountId, extractAccountIdClaims } from "../oauth/chatgpt";
+import { resolveNativeWorkspace } from "./native-workspace";
+import { extractAccountIdClaims } from "../oauth/chatgpt";
 import { forgetCodexAccountPause } from "./account-pause";
 import { forgetCodexAccountCreditUse } from "./account-credit-use";
 import { setCodexAccountUseRemainingQuota } from "./account-use-remaining";
@@ -107,7 +108,7 @@ export function reconcileMainCodexAccountRuntimeState(): boolean {
   const read = readMainAuth();
   if (read.status === "missing" || read.status === "api-key-only") observeMainCodexCollisionIdentity();
   const currentAccountId = read.status === "ok"
-    ? extractAccountId(read.tokens.id_token, read.tokens.access_token) ?? (read.tokens.account_id || null)
+    ? resolveNativeWorkspace(read.tokens).accountId ?? null
     : null;
   if (read.status === "ok") observeSignedInCodexIdentity(read.tokens);
   // A missing/malformed auth.json is an unknown identity, not a confirmed account switch. Keep the
@@ -134,16 +135,8 @@ export function initializeMainAccountPolicyBinding(authPath: string): boolean {
   if (typeof tokens.access_token !== "string" || !tokens.access_token
     || typeof tokens.account_id !== "string" || !tokens.account_id) return false;
   if (tokens.id_token != null && typeof tokens.id_token !== "string") return false;
-  const accountId = tokens.account_id;
-  // An owned file may contain an opaque bearer, but every decoded identity must agree —
-  // including the two account-id encodings within a single token.
-  const idTokenClaims = extractAccountIdClaims(tokens.id_token);
-  const accessTokenClaims = extractAccountIdClaims(tokens.access_token);
-  if (idTokenClaims.conflict || accessTokenClaims.conflict) return false;
-  const idTokenAccountId = idTokenClaims.accountId;
-  const accessTokenAccountId = accessTokenClaims.accountId;
-  if ((idTokenAccountId !== undefined && idTokenAccountId !== accountId)
-    || (accessTokenAccountId !== undefined && accessTokenAccountId !== accountId)) return false;
+  const { accountId, consistent } = resolveNativeWorkspace(tokens);
+  if (!consistent || !accountId || accountId !== tokens.account_id) return false;
   const previousAccountId = observedMainChatgptAccountId;
   observedMainChatgptAccountId = accountId;
   if (previousAccountId !== undefined && previousAccountId !== accountId) purgeMainCodexAccountRuntimeState();

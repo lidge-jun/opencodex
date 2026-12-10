@@ -1,23 +1,28 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
-import { mkdirSync, mkdtempSync, writeFileSync, unlinkSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveCodexAccountCredential, readCodexAccountRecord } from "../../src/codex/account-store";
 import { codexAccountUnusableReason } from "../../src/codex/account-usability";
-import { resolveCodexAuthContext, isCodexAuthContextUsable, CodexPoolAuthenticationError } from "../../src/codex/auth-context";
-import { isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
+import { materializeCodexUpstreamAuth, resolveCodexAuthContext, isCodexAuthContextUsable, CodexPoolAuthenticationError } from "../../src/codex/auth-context";
+import { clearAccountNeedsReauth, markAccountNeedsReauth, isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { poolAccountDto, listCodexAuthAccounts } from "../../src/codex/auth-api/account-list";
 import * as authCollision from "../../src/codex/auth-collision";
-import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests, applyConfirmedMainCodexAccountTransition } from "../../src/codex/account-lifecycle";
+import { initializeMainAccountPolicyBinding, reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests, applyConfirmedMainCodexAccountTransition } from "../../src/codex/account-lifecycle";
 import { runPassiveRead } from "../../src/lib/passive-read";
 import { clearThreadAccountMap, clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { clearAccountQuota } from "../../src/codex/quota";
-import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
-import { setMainAccountPlan } from "../../src/codex/main-account";
+import { captureMainAccountIdentityGeneration, captureMainQuotaWriter, isMainQuotaWriterLive, clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
+import { getMainAccountPlan, getMainAccountCredentialStatus, setMainAccountPlan } from "../../src/codex/main-account";
 import { getObservedMainCodexCollisionIdentity, observeMainCodexCollisionIdentity } from "../../src/codex/collision-identity";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+import { workspaceToken } from "../helpers/native-workspace-token";
+import { getSignedInCodexIdentity } from "../../src/codex/signed-in-identity";
+import { readNativeEnvelopeResult } from "../../src/codex/native-profile-store";
+import { registerCodexWebSocket, unregisterCodexWebSocket } from "../../src/codex/websocket-registry";
 
 let home: string;
 let previousCodexHome: string | undefined;
@@ -461,3 +466,55 @@ test("a verified same-user workspace rollover observes the current workspace, so
   expect(codexAccountUnusableReason(config, poolId)).toBe("duplicate_main");
 });
 
+
+test("startup, profiles, request headers and reconciliation agree across a native rollover", async () => {
+  const path = join(process.env.CODEX_HOME!, "auth.json");
+  const previous = workspaceToken("personal", "plus");
+  const access = workspaceToken("work", "team");
+  const envelope = (id: string, bearer: string, workspace: string) => JSON.stringify({ auth_mode: "chatgpt",
+    tokens: { id_token: id, access_token: bearer, account_id: workspace, refresh_token: "fixture-refresh" } });
+  const raw = envelope(previous, access, "work");
+  writeFileSync(path, raw);
+  expect(initializeMainAccountPolicyBinding(path)).toBe(true);
+  const writer = captureMainQuotaWriter("work");
+  expect(writer).toBeDefined();
+  expect(captureMainQuotaWriter("personal")).toBeUndefined();
+  expect(getSignedInCodexIdentity()).toEqual({ accountId: "work", email: "main@example.test" });
+  expect(authCollision.getMainChatgptAccountId()).toBe("work");
+  expect(getMainAccountPlan()).toBe("team");
+  expect(readNativeEnvelopeResult(path)).toMatchObject({ status: "ok", envelope: { accountId: "work" } });
+  const ctx = await resolveCodexAuthContext(new Headers(), config, "pool", { accountId: "__main__" });
+  expect(ctx.kind).toBe("main-pool");
+  expect(materializeCodexUpstreamAuth(new Headers(), ctx, { config }).get("chatgpt-account-id")).toBe("work");
+  const generation = captureMainAccountIdentityGeneration();
+  let closures = 0;
+  const socket = { data: { authContext: ctx }, close: () => { closures++; } } as unknown as Parameters<typeof registerCodexWebSocket>[0];
+  registerCodexWebSocket(socket);
+  markAccountNeedsReauth("__main__");
+  try {
+    for (let read = 0; read < 3; read++) {
+      getMainAccountCredentialStatus();
+      expect(reconcileMainCodexAccountRuntimeState()).toBe(false);
+      expect(captureMainAccountIdentityGeneration()).toBe(generation);
+      expect(isMainQuotaWriterLive(writer!)).toBe(true);
+      expect(isAccountNeedsReauth("__main__")).toBe(true);
+      expect(closures).toBe(0);
+    }
+    expect(readFileSync(path, "utf8")).toBe(raw);
+    const mismatch = workspaceToken("personal", "plus", "other-user");
+    writeFileSync(path, envelope(mismatch, access, "work"));
+    expect(initializeMainAccountPolicyBinding(path)).toBe(false);
+    expect(readNativeEnvelopeResult(path).status).toBe("invalid");
+    expect(authCollision.getMainChatgptAccountId()).toBe("personal");
+    expect(getSignedInCodexIdentity()?.accountId).toBe("work");
+    expect(isMainQuotaWriterLive(writer!)).toBe(true);
+    writeFileSync(path, envelope(previous, previous, "personal"));
+    expect(reconcileMainCodexAccountRuntimeState()).toBe(true);
+    expect(isMainQuotaWriterLive(writer!)).toBe(false);
+    expect(isAccountNeedsReauth("__main__")).toBe(false);
+    expect(closures).toBe(1);
+  } finally {
+    unregisterCodexWebSocket(socket);
+    clearAccountNeedsReauth("__main__");
+  }
+});

@@ -1,3 +1,4 @@
+import { workspaceToken } from "../helpers/native-workspace-token";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -229,14 +230,6 @@ test("conflicting native account claims are retryable rather than collision evid
   await expect(checkAccountIdCollision("candidate")).rejects.toBeInstanceOf(CodexCollisionReadBusyError);
 });
 
-/** Synthetic credentials reproduce Codex retaining an ID token across a workspace rollover. */
-function workspaceToken(account: string, plan: string, user = "same-user", subject = "same-subject", email = "main@example.test") {
-  return `header.${Buffer.from(JSON.stringify({ sub: subject,
-    "https://api.openai.com/auth": { chatgpt_account_id: account, chatgpt_user_id: user, user_id: user, chatgpt_plan_type: plan },
-    "https://api.openai.com/profile": { email },
-  })).toString("base64url")}.fake`;
-}
-
 test("same-user workspace rollover admits independent pool logins and still rejects the current native duplicate without changing auth", async () => {
   saveConfig({ port: 10100, providers: {}, defaultProvider: "openai", codexAccounts: [] } as OcxConfig);
   const path = join(TEST_CODEX_HOME, "auth.json");
@@ -296,4 +289,25 @@ test.each(["", "   "])("workspace rollover refuses an unproved current plan buck
   writeFileSync(path, raw);
   await expect(checkAccountIdCollision("current-workspace", "main@example.test", "team")).rejects.toBeInstanceOf(CodexCollisionReadBusyError);
   expect(readFileSync(path, "utf8")).toBe(raw);
+});
+
+test("trims account claims and treats a whitespace-only ID workspace as absent", async () => {
+  const path = join(TEST_CODEX_HOME, "auth.json");
+  const access = workspaceToken("  current  ", "team");
+  for (const id of [workspaceToken("   ", "team", "id-only-user"), workspaceToken("  old  ", "plus")]) {
+    writeFileSync(path, JSON.stringify({ tokens: { id_token: id, access_token: access, account_id: "current" } }));
+    expect(await checkAccountIdCollision("current", "main@example.test", "team")).toMatchObject({ collision: true });
+  }
+});
+
+test("an organization membership alone does not identify a rollover workspace", async () => {
+  const encoded = workspaceToken("current", "pro");
+  const payload = JSON.parse(Buffer.from(encoded.split(".")[1]!, "base64url").toString());
+  delete payload["https://api.openai.com/auth"].chatgpt_account_id;
+  payload.organizations = [{ id: "current" }];
+  const access = `header.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.fake`;
+  writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({ tokens: {
+    id_token: workspaceToken("old", "team"), access_token: access, account_id: "current",
+  } }));
+  await expect(checkAccountIdCollision("candidate")).rejects.toBeInstanceOf(CodexCollisionReadBusyError);
 });

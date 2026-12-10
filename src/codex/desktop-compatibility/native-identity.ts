@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { nativeAuthStatStamp, readNativeMainAuthBytesStable } from '../native-main-auth-file';
+import { resolveNativeWorkspace } from '../native-workspace';
 import type { UsageIdentity } from './usage-controller';
 
 type Credential = { identity: UsageIdentity; accessToken: string };
@@ -19,7 +20,10 @@ export function createNativeIdentityReader(authPath: string, upstreamFetch: type
       || typeof auth.tokens?.access_token !== 'string' || !auth.tokens.access_token
       || typeof auth.tokens?.account_id !== 'string') throw new Error('Native login required');
     // These local claims are only a binding hint. Activation additionally verifies upstream.
-    const claims = JSON.parse(Buffer.from(auth.tokens.id_token.split('.')[1], 'base64url').toString('utf8'))['https://api.openai.com/auth'];
+    const workspace = resolveNativeWorkspace(auth.tokens);
+    if (!workspace.consistent) throw new Error('Unsupported identity');
+    const token = workspace.rollover ? auth.tokens.access_token : auth.tokens.id_token;
+    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))['https://api.openai.com/auth'];
     if (!claims || claims.chatgpt_account_id !== auth.tokens.account_id
       || typeof claims.chatgpt_user_id !== 'string' || !claims.chatgpt_user_id
       || !['plus', 'pro'].includes(claims.chatgpt_plan_type)) throw new Error('Unsupported identity');

@@ -16,7 +16,7 @@ import {
   extractAccountId,
 } from "../oauth/chatgpt";
 import type { OAuthCredentials } from "../oauth/types";
-import { extractChatgptPlanType } from "./plan";
+import { resolveNativeWorkspace } from "./native-workspace";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import {
   refreshGrantFingerprintForToken,
@@ -260,7 +260,6 @@ function readMainAuthJsonCredential(options: MainAuthJsonReadOptions = {}): Main
     const { raw, root, tokens } = observation;
     const accessToken = nonEmptyString(tokens.access_token);
     const refreshToken = nonEmptyString(tokens.refresh_token);
-    const idToken = nonEmptyString(tokens.id_token);
     const credential: MainAuthJsonCredential = {
       path,
       rawSha256: sha256(raw),
@@ -270,7 +269,7 @@ function readMainAuthJsonCredential(options: MainAuthJsonReadOptions = {}): Main
       tokens,
       ...(accessToken ? { accessToken } : {}),
       ...(refreshToken ? { refreshToken } : {}),
-      chatgptAccountId: extractAccountId(idToken, accessToken) ?? nonEmptyString(tokens.account_id) ?? "",
+      chatgptAccountId: resolveNativeWorkspace(tokens).accountId ?? "",
     };
     // Finish the owned identity transition, including prior-account cleanup, before capturing
     // retention. Write guards and explicit pre-exchange tickets keep their existing authority.
@@ -876,7 +875,7 @@ export function getMainAccountPlan(): string | undefined {
   jwtPlanAttempted = true;
   const tokens = readCodexTokens();
   const jwtPlan = tokens
-    ? extractChatgptPlanType(tokens.id_token, tokens.access_token)
+    ? resolveNativeWorkspace(tokens).plan
     : undefined;
   if (jwtPlan) mainAccountPlan = jwtPlan;
   return jwtPlan;

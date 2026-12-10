@@ -1,10 +1,12 @@
-import { decodeJwtPayload, extractAccountIdClaims, extractEmail } from "../oauth/chatgpt";
+import { decodeJwtPayload, extractEmail } from "../oauth/chatgpt";
 import type { CodexAccount, OcxConfig } from "../types";
 import { getCodexAccountCredential } from "./account-store";
 import type { CodexTokens } from "./auth-collision";
 import { captureMainAccountIdentityGeneration, isMainAccountIdentityGenerationLive } from "./main-account-cache";
 import { codexPlanKey, extractChatgptPlanType } from "./plan";
-import { nativeUserIdClaims } from "./reserve-availability";
+import { nativeUserIdClaims } from "./native-user-claims";
+import { resolveNativeWorkspace } from "./native-workspace";
+export { sameNativeWorkspaceUser } from "./native-workspace";
 
 export interface CodexCollisionIdentity {
   accountId: string;
@@ -19,16 +21,6 @@ function normalizedEmail(email: string | null | undefined): string | undefined {
 
 function workspacePlan(plan: unknown): boolean {
   return /team|business|enterprise|workspace|edu/.test(codexPlanKey(plan) ?? "");
-}
-
-/** A workspace rollover may retain an older ID token, but never a different user or subject. */
-export function sameNativeWorkspaceUser(idToken: string, accessToken: string): boolean {
-  const id = nativeUserIdClaims(idToken), access = nativeUserIdClaims(accessToken);
-  const idSubject = decodeJwtPayload(idToken)?.sub, accessSubject = decodeJwtPayload(accessToken)?.sub;
-  const idEmail = extractEmail(idToken), accessEmail = extractEmail(undefined, accessToken);
-  return !id.conflict && !access.conflict && Boolean(id.userId?.trim()) && id.userId === access.userId
-    && typeof idSubject === "string" && idSubject.trim().length > 0 && idSubject === accessSubject
-    && Boolean(idEmail) && idEmail === accessEmail;
 }
 
 /** Missing member evidence cannot establish a distinct subscription within one plan bucket. */
@@ -60,17 +52,8 @@ export function observeMainCodexCollisionIdentity(tokens?: CodexTokens): void {
     suppressObservedUserId();
     return;
   }
-  const claims = [extractAccountIdClaims(tokens.id_token), extractAccountIdClaims(tokens.access_token)];
-  if (claims.some(claim => claim.conflict)) { suppressObservedUserId(); return; }
-  // The same resolution as pool-login admission (auth-api/login-collision.ts): the current access
-  // token and envelope name the workspace, and a retained ID token may name an earlier one only for
-  // the same verified user, with the plan read from the access token alone.
-  const accountId = claims[1]!.accountId ?? (tokens.account_id || claims[0]!.accountId);
-  const priorWorkspace = Boolean(accountId && claims[0]!.accountId && claims[0]!.accountId !== accountId);
-  const plan = extractChatgptPlanType(priorWorkspace ? undefined : tokens.id_token, tokens.access_token);
-  if (!accountId || (tokens.account_id && tokens.account_id !== accountId)
-    || (priorWorkspace && (!tokens.account_id.trim() || !claims[1]!.accountId || !tokens.id_token || !plan
-      || !sameNativeWorkspaceUser(tokens.id_token, tokens.access_token)))) {
+  const { accountId, consistent, plan, idAccount, accessAccount } = resolveNativeWorkspace(tokens);
+  if (!consistent || !accountId) {
     suppressObservedUserId();
     return;
   }
@@ -84,7 +67,7 @@ export function observeMainCodexCollisionIdentity(tokens?: CodexTokens): void {
   const userIds = new Set(users.flatMap(user => user?.userId ? [user.userId] : []));
   // A join key needs one token claiming both the account and the user, as a Pool access token does;
   // auth.json account_id alone, or claims split across a mixed token set, prove no pairing.
-  const bound = claims.some((claim, index) => claim.accountId === accountId && users[index]?.userId);
+  const bound = [idAccount, accessAccount].some((claim, index) => claim === accountId && users[index]?.userId);
   const userId = !idTokenMalformed && !users.some(user => user?.conflict) && bound && userIds.size === 1
     ? [...userIds][0] : undefined;
   observed = { identity: { accountId, email: [...emails][0],
