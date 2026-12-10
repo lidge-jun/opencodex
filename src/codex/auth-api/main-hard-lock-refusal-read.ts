@@ -12,14 +12,15 @@ import {
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { isNativeMainTrafficBlocked } from "../native-profile-startup";
 import {
-  getMainPolicyUsageObservedAt, isValidWhamHistoryObservation, parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed,
-  type WhamUsageResponse,
+  getMainPolicyUsageObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
+  parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
 } from "../quota";
 import { fetchCodexUsage, nextCodexUsageQueryAt } from "../quota-query-backoff";
 import { WHAM_REQUEST_TIMEOUT_MS } from "../quota-recovery-timing";
 import { captureConfigGeneration } from "../../lib/state-store-sweeper";
 import type { AdmissionLease } from "../../lib/admission";
 import { fetchMainAccountInfoAttempt } from "./main-account-probe";
+import { claimMainUsageReadFlight, joinMainUsageReadFlight, resetMainUsageReadFlightForTests } from "./main-usage-read-flight";
 import { isQuotaDispatchCurrent, nextQuotaDispatchSequence, publishQuotaDispatch } from "./pool-quota-probe";
 
 /** A hard-lock reading younger than this is current enough to refuse on (#8113). */
@@ -27,9 +28,8 @@ export const MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS = 60_000;
 /** At most one refusal-triggered WHAM read per main identity in this window. */
 export const MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS = 60_000;
 
-// Last refusal read per main identity, kept for the whole interval so an A→B→A switch cannot reset it.
+// Last read per main identity, kept for the whole interval so an A→B→A switch cannot reset it.
 const lastReadAt = new Map<string, number>();
-let inFlight: Promise<void> | undefined;
 
 /**
  * The caller's own credential when the refused request authenticates as the main login itself
@@ -42,10 +42,10 @@ export interface MainHardLockRefusalCaller {
   accountId: string;
 }
 
-/** Test-only: forget the per-identity pacing and any settled read. */
+/** Test-only: forget the per-identity pacing and any in-flight read claim. */
 export function resetMainHardLockRefusalReadForTests(): void {
   lastReadAt.clear();
-  inFlight = undefined;
+  resetMainUsageReadFlightForTests();
 }
 
 /**
@@ -56,11 +56,13 @@ export function resetMainHardLockRefusalReadForTests(): void {
  * cached reading is older than {@link MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS}, this reads usage once:
  * with the proxy-owned main credential and the native-main claim through the recovery probe, or,
  * for a caller-owned main request, with the caller's own bearer, published only while that bearer
- * still matches the observed main credential. Concurrent refusals share
- * one read, and each main identity gets at most one read per
- * {@link MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS}. Server-advised usage backoff, a paused main,
- * reauthentication quarantine and native-main maintenance all skip the read. The read is passive:
- * it never sets or clears the reauthentication quarantine.
+ * still matches the observed main credential. Every main usage read shares one flight per identity
+ * and credential (see main-usage-read-flight.ts), so a refusal joins a recovery read already in
+ * flight instead of deciding on the old reading. Each main identity gets at most one read per
+ * {@link MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS}. Server-advised usage backoff skips the read; a
+ * paused main, reauthentication quarantine and native-main maintenance skip only the proxy-owned
+ * read, because they describe the stored credential and a caller-owned read never uses it. The read
+ * is passive: it never sets or clears the reauthentication quarantine.
  *
  * Returns `true` when the lock no longer blocks, so the caller may resolve the request again;
  * `false` keeps the refusal. A failed read keeps the existing policy observation.
@@ -79,36 +81,61 @@ export async function refreshMainHardLockBeforeRefusal(
   // The usage measurement's age, not the snapshot's write time: credits-only merges rewrite the latter.
   const observedAt = getMainPolicyUsageObservedAt();
   if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return false;
-  if (isNativeMainTrafficBlocked() || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)
-    || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)) return false;
-  if (!inFlight) {
+  await readMainUsageOnce(config, signal, caller, now);
+  return !blocked();
+}
+
+/**
+ * One fresh usage read for a decision that needs current evidence even while the lock does not
+ * block or the reading is young (an unlock that must learn its window's reset). Same flight, pacing,
+ * backoff, pause, quarantine, maintenance and lease guards as the refusal read.
+ */
+export async function forceMainUsageRead(
+  config: OcxConfig,
+  options: { signal?: AbortSignal; caller?: MainHardLockRefusalCaller; now?: () => number } = {},
+): Promise<void> {
+  await readMainUsageOnce(config, options.signal, options.caller, options.now ?? Date.now);
+}
+
+async function readMainUsageOnce(
+  config: OcxConfig, signal: AbortSignal | undefined, caller: MainHardLockRefusalCaller | undefined, now: () => number,
+): Promise<void> {
+  const key = { identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() };
+  // Join first: a read already in flight for this identity and credential answers this decision too.
+  const joined = joinMainUsageReadFlight(key);
+  if (joined) return abortable(joined, signal);
+  const claim = claimMainUsageReadFlight(key);
+  if (!claim) return abortable(joinMainUsageReadFlight(key) ?? Promise.resolve(), signal);
+  let read: Promise<void> | undefined;
+  try {
+    if (!caller && (isNativeMainTrafficBlocked() || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)
+      || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return;
     const identity = getObservedMainQuotaIdentityKey() ?? "";
-    for (const [key, at] of lastReadAt) {
-      if (now() - at >= MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS) lastReadAt.delete(key);
+    for (const [entry, at] of lastReadAt) {
+      if (now() - at >= MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS) lastReadAt.delete(entry);
     }
-    if (lastReadAt.has(identity)) return false;
+    if (lastReadAt.has(identity)) return;
     const queryAfter = nextCodexUsageQueryAt(`main:${captureConfigGeneration()}:${getMainQuotaCredentialGeneration()}`);
-    if (queryAfter !== undefined && queryAfter > now()) return false;
-    let read: Promise<void>;
+    if (queryAfter !== undefined && queryAfter > now()) return;
     if (caller) {
       // Without a live proof for the caller's credential there is nothing to read; keep the minute.
       const dispatch = captureMainQuotaDispatch(caller.bearer, caller.accountId, captureConfigGeneration());
-      if (!dispatch) return false;
+      if (!dispatch) return;
       lastReadAt.set(identity, now());
       read = readCallerMainUsage(caller, dispatch);
     } else {
       const lease = tryAcquireNativeMainProfileClaim();
-      if (!lease) return false;
+      if (!lease) return;
       lastReadAt.set(identity, now());
       read = readMainUsage(config, lease).finally(() => lease.release());
     }
-    read = read
-      .catch(() => { /* the refusal stands on the existing observation */ })
-      .finally(() => { if (inFlight === read) inFlight = undefined; });
-    inFlight = read;
+  } finally {
+    if (!read) claim.finish();
   }
-  await abortable(inFlight, signal);
-  return !blocked();
+  const settled = read
+    .catch(() => { /* the refusal stands on the existing observation */ })
+    .finally(() => claim.finish());
+  await abortable(settled, signal);
 }
 
 async function readMainUsage(config: OcxConfig, lease: AdmissionLease): Promise<void> {
@@ -150,6 +177,7 @@ async function readCallerMainUsage(
     // The main login may have changed while the read was in flight; never publish across it.
     if (!isMainQuotaDispatchLive(dispatch) || !matchesMainQuotaCredential(caller.bearer, caller.accountId)
       || writerGeneration !== captureConfigGeneration() || !isQuotaDispatchCurrent(sequence)) return;
+    observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), dispatch.writer, writerGeneration);
     const quota = parseUsageQuota(data);
     if (!quota) return;
     setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, parseMainPolicyUsageQuota(data),

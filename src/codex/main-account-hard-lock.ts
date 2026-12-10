@@ -192,14 +192,14 @@ export function latestMainBlockingResetAt(config: PolicyConfig): number | undefi
   return resets.length > 0 && resets.every(r => r !== undefined) ? Math.max(...(resets as number[])) : undefined;
 }
 
-type RecheckHandler = (config: OcxConfig) => void;
+type RecheckHandler = () => void;
 let recheckHandler: RecheckHandler | undefined;
 const lastRecheckSignalAt = new Map<string, number>();
 const RECHECK_SIGNAL_LIMIT = 32;
 /** Matches the recovery's base interval: a skipped attempt is offered again after it. */
 export const MAIN_HARD_LOCK_RECHECK_SIGNAL_INTERVAL_MS = 60_000;
 
-/** Core-owned slot: the recovery worker registers the reader that serves passed-reset rechecks. */
+/** Core-owned slot: the recovery worker registers the reader (with its own config) that serves passed-reset rechecks. */
 export function registerMainHardLockRecheckHandler(handler: RecheckHandler): () => void {
   recheckHandler = handler;
   return () => { if (recheckHandler === handler) recheckHandler = undefined; };
@@ -209,7 +209,7 @@ export function registerMainHardLockRecheckHandler(handler: RecheckHandler): () 
  * Ask the recovery worker for a fresh read when a window's own reset has passed, at most once per
  * base interval for each passed reset. The recovery decides whether it may read now.
  */
-export function signalMainHardLockRecheck(config: OcxConfig, status: MainAccountHardLockStatus, now = Date.now()): void {
+export function signalMainHardLockRecheck(status: MainAccountHardLockStatus, now = Date.now()): void {
   if (!status.recheck || !recheckHandler) return;
   const identity = getObservedMainQuotaIdentityKey() ?? "";
   const keys = status.windows.filter(window => window.state === "reset-passed")
@@ -220,7 +220,7 @@ export function signalMainHardLockRecheck(config: OcxConfig, status: MainAccount
     lastRecheckSignalAt.set(key, now);
   }
   while (lastRecheckSignalAt.size > RECHECK_SIGNAL_LIMIT) lastRecheckSignalAt.delete(lastRecheckSignalAt.keys().next().value!);
-  recheckHandler(config);
+  recheckHandler();
 }
 
 /** Test-only: forget the recheck signal pacing. */

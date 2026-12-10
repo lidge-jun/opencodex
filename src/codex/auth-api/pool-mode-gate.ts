@@ -13,7 +13,10 @@ import { isAccountNeedsReauth } from "../account-runtime-state";
 import { getValidMainAccountToken, mainAccountTokenIsCurrent, mainAccountTokenQuotaWriter, MAIN_CODEX_ACCOUNT_ID, getMainAccountPlan } from "../main-account";
 import { captureConfigGeneration, registerStateSweepAfterTick } from "../../lib/state-store-sweeper";
 import { observeMainQuotaCredential, getMainQuotaCredentialGeneration, captureMainAccountIdentityGeneration, isMainAccountIdentityGenerationLive } from "../main-account-cache";
-import { getMainAccountHardLockStatus, latestMainBlockingResetAt } from "../main-account-hard-lock";
+import { getMainAccountHardLockStatus, latestMainBlockingResetAt, registerMainHardLockRecheckHandler } from "../main-account-hard-lock";
+import { waitForMainAccountPolicyBinding } from "../main-account-policy-wait";
+import { isNativeMainTrafficBlocked } from "../native-profile-startup";
+import { claimMainUsageReadFlight, joinMainUsageReadFlight } from "./main-usage-read-flight";
 import type { OcxConfig } from "../../types";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -135,9 +138,39 @@ function armMainResetHold(identity: number, credential: number, holdResetAt: num
 const mainHoldSeenFor = (identity: number, credential: number): boolean =>
   mainHardLockHoldSeen?.identity === identity && mainHardLockHoldSeen.credential === credential;
 
+/** Passed-reset instances that already used their one immediate read (insertion order = age). */
+const spentImmediateRechecks = new Set<string>();
+function recheckInstanceKey(status: ReturnType<typeof getMainAccountHardLockStatus>, identity: number, credential: number): string | undefined {
+  const passed = status.windows.filter(window => window.state === "reset-passed").map(window => `${window.kind}@${window.resetAt ?? ""}`);
+  return passed.length > 0 ? `${identity}:${credential}:${passed.join(",")}` : undefined;
+}
+function spendImmediateRecheck(key: string): void {
+  spentImmediateRechecks.add(key);
+  while (spentImmediateRechecks.size > 32) spentImmediateRechecks.delete(spentImmediateRechecks.values().next().value!);
+}
+
+export interface MainHardLockRecoveryOptions {
+  /**
+   * A passed-reset recheck or a startup kick: read now instead of waiting for the local backoff,
+   * once per passed reset, still honouring server backoff, identity fencing, pause, quarantine,
+   * maintenance and the native-main lease.
+   */
+  immediate?: boolean;
+}
+
 /** Metadata-only recovery on the existing sweep; failures retain the observed policy block. */
-export async function runMainAccountHardLockRecovery(config: OcxConfig): Promise<void> {
+export async function runMainAccountHardLockRecovery(config: OcxConfig, options: MainHardLockRecoveryOptions = {}): Promise<void> {
   if (mainHardLockRecoveryInFlight) return mainHardLockRecoveryInFlight;
+  if (options.immediate) {
+    // A startup or passed-reset kick can run before any sweep has bound the physical identity, and a
+    // hydrated policy reading stays hidden until it does. Check the stored-credential guards first,
+    // then reconcile the identity before reading the lock status.
+    if (isNativeMainTrafficBlocked() || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)
+      || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
+    reconcileMainCodexAccountRuntimeState();
+    const physical = readCodexTokens();
+    if (physical) observeMainQuotaCredential(physical.access_token, physical.account_id);
+  }
   /** Schedule a real credit observation while leaving actual-time admission unchanged. */
   const creditRecoveryNeeded = (): boolean => {
     const now = Date.now();
@@ -151,35 +184,47 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig): Promise
       && (!hasSpendableCodexCredits(quota, now)
         || (observedAt !== undefined && now - observedAt >= MAIN_CREDIT_RENEWAL_AGE_MS));
   };
+  /** A window's own reset passed: its old reading no longer blocks, and a fresh read is wanted. */
+  const recheckNeeded = (): boolean => getMainAccountHardLockStatus(config).recheck === true;
   const status = getMainAccountHardLockStatus(config);
+  const recheck = status.recheck === true;
   if (status.state !== "blocked") mainHardLockHoldSeen = undefined;
-  if (status.state !== "blocked" && !creditRecoveryNeeded()) { mainHardLockRecoveryAttempt = undefined; return; }
+  if (status.state !== "blocked" && !recheck && !creditRecoveryNeeded()) { mainHardLockRecoveryAttempt = undefined; return; }
   if (isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
   // A predicted reset is a scheduling hint, never proof that the hard lock can be lifted. The
   // hold is rechecked on the capped WHAM schedule so an early reset redeemed elsewhere is
   // learned from metadata (#7312); a paused main receives no hold rechecks.
   const holdResetAt = predictedMainResetHold(status);
-  if (holdResetAt !== undefined && isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)) return;
-  // Reconcile the owned physical credential before skipping work for an older one.
-  reconcileMainCodexAccountRuntimeState();
-  const physical = readCodexTokens();
-  if (physical) observeMainQuotaCredential(physical.access_token, physical.account_id);
+  if ((holdResetAt !== undefined || recheck) && isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)) return;
+  if (!options.immediate) {
+    // Reconcile the owned physical credential before skipping work for an older one.
+    reconcileMainCodexAccountRuntimeState();
+    const physical = readCodexTokens();
+    if (physical) observeMainQuotaCredential(physical.access_token, physical.account_id);
+  }
   const identity = captureMainAccountIdentityGeneration();
   const credential = getMainQuotaCredentialGeneration();
+  // Any main usage read already in flight for this identity and credential answers this sweep too.
+  const joined = joinMainUsageReadFlight({ identity, credential });
+  if (joined) return joined;
+  const immediateKey = recheckInstanceKey(status, identity, credential);
+  const immediate = options.immediate === true && immediateKey !== undefined && !spentImmediateRechecks.has(immediateKey);
   const previous = mainHardLockRecoveryAttempt;
-  if (holdResetAt !== undefined && !mainHoldSeenFor(identity, credential)) {
+  if (holdResetAt !== undefined && !immediate && !mainHoldSeenFor(identity, credential)) {
     armMainResetHold(identity, credential, holdResetAt);
     return;
   }
   const sameAttempt = previous?.identity === identity && previous.credential === credential;
   if (sameAttempt && holdResetAt !== undefined) previous.resetBound = holdResetAt;
   const queryAfter = nextCodexUsageQueryAt(`main:${captureConfigGeneration()}:${credential}`) ?? 0;
-  if ((sameAttempt && mainRecoveryDueAt(previous, holdResetAt, config) > Date.now()) || queryAfter > Date.now()) return;
+  if ((sameAttempt && !immediate && mainRecoveryDueAt(previous, holdResetAt, config) > Date.now()) || queryAfter > Date.now()) return;
+  const claim = claimMainUsageReadFlight({ identity, credential });
+  if (!claim) return;
   const lease = tryAcquireNativeMainProfileClaim();
-  if (!lease) return;
+  if (!lease) { claim.finish(); return; }
   mainHardLockRecoveryInFlight = (async () => {
     reconcileMainCodexAccountRuntimeState();
-    if ((getMainAccountHardLockStatus(config).state !== "blocked" && !creditRecoveryNeeded())
+    if ((getMainAccountHardLockStatus(config).state !== "blocked" && !recheckNeeded() && !creditRecoveryNeeded())
       || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
     const identityGeneration = captureMainAccountIdentityGeneration();
     const passive = getMainAccountHardLockStatus(config).state !== "blocked";
@@ -199,16 +244,16 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig): Promise
     const currentHold = predictedMainResetHold(getMainAccountHardLockStatus(config));
     if (isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)
       || !isMainAccountIdentityGenerationLive(identityGeneration)
-      || (passive && !creditRecoveryNeeded())
-      || (currentHold !== undefined && isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return;
+      || (passive && !recheckNeeded() && !creditRecoveryNeeded())
+      || ((currentHold !== undefined || recheckNeeded()) && isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return;
     const credential = getMainQuotaCredentialGeneration();
     // A hold that appeared during preparation is first seen now and waits its base interval.
-    if (currentHold !== undefined && !mainHoldSeenFor(identityGeneration, credential)) {
+    if (currentHold !== undefined && !immediate && !mainHoldSeenFor(identityGeneration, credential)) {
       armMainResetHold(identityGeneration, credential, currentHold);
       return;
     }
     // Reconcile the physical bearer before consulting the previous credential's delay.
-    if (previous?.identity === identityGeneration && previous.credential === credential
+    if (!immediate && previous?.identity === identityGeneration && previous.credential === credential
       && mainRecoveryDueAt(previous, currentHold, config) > Date.now()) return;
     const currentQueryAfter = nextCodexUsageQueryAt(`main:${captureConfigGeneration()}:${credential}`) ?? 0;
     if (currentQueryAfter > Date.now()) {
@@ -217,6 +262,8 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig): Promise
         after: currentQueryAfter };
       return;
     }
+    // The passed reset's one immediate read is spent only when a read actually dispatches.
+    if (immediate && immediateKey !== undefined) spendImmediateRecheck(immediateKey);
     const result = await fetchMainAccountInfoAttempt(true, 1, lease, false, false, false, config, { passive, preparedToken: prepared });
     // Never charge a replacement credential for a late result from its predecessor.
     if (isMainAccountIdentityGenerationLive(identityGeneration)
@@ -233,7 +280,7 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig): Promise
         else {
           const delay = nextQuotaQueryDelay(previousDelay || undefined);
           const hold = predictedMainResetHold(getMainAccountHardLockStatus(config));
-          mainHardLockRecoveryAttempt = getMainAccountHardLockStatus(config).state === "blocked" || creditRecoveryNeeded()
+          mainHardLockRecoveryAttempt = getMainAccountHardLockStatus(config).state === "blocked" || recheckNeeded() || creditRecoveryNeeded()
             ? { identity: identityGeneration, credential, delay, after: Math.max(Date.now() + delay, queryAfter),
               ...(hold !== undefined ? { floor: Date.now() + MAIN_HOLD_MIN_INTERVAL_MS, resetBound: hold } : {}) }
             : undefined;
@@ -247,6 +294,7 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig): Promise
     // Best-effort background metadata read; no cooldown/pause or policy clearing on failure.
   }).finally(() => {
     lease.release();
+    claim.finish();
     mainHardLockRecoveryInFlight = null;
   });
   return mainHardLockRecoveryInFlight;
@@ -261,6 +309,14 @@ export function registerCodexCooldownRecoveryProbeWorker(config: OcxConfig): voi
       void primeCodexPoolQuotas(config, "credit-renewal");
     },
   });
+  // A passed reset seen on the request path asks for its fresh read here instead of waiting a tick.
+  registerMainHardLockRecheckHandler(() => { void runMainAccountHardLockRecovery(config, { immediate: true }); });
+  // A reading restored from disk whose reset passed while OpenCodex was down gets its read now, and
+  // again once startup has bound the main policy identity (registration runs before that binding).
+  void runMainAccountHardLockRecovery(config, { immediate: true });
+  void waitForMainAccountPolicyBinding()
+    .then(settled => settled ? runMainAccountHardLockRecovery(config, { immediate: true }) : undefined)
+    .catch(() => { /* best-effort startup read; the sweep retries */ });
 }
 
 export interface PrimeCodexPoolQuotasOptions {

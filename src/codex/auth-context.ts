@@ -72,12 +72,14 @@ import {
   resolveCodexModelEntitlements,
 } from "./model-entitlements";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./catalog/native-models";
+import { mainHardLockRetryAt } from "./main-hard-lock-retry";
+import type { MainHardLockRefusalCaller } from "./auth-api/main-hard-lock-refusal-read";
 import { daybreakAccountRanks } from "./daybreak-model-choice";
 import type { CodexCooldownSource, CodexQuotaScope } from "./routing";
 import { maskAccountId } from "../lib/privacy";
 import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
-import { getAccountQuota, isValidWhamHistoryObservation, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
+import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
@@ -87,8 +89,7 @@ import { extractAccountId, extractEmail } from "../oauth/chatgpt";
 import {
   resolveMainAccountHardLockThresholds,
   getMainAccountHardLockStatus,
-  isMainAccountHardLockEnabled,
-} from "./main-account-hard-lock";
+  isMainAccountHardLockEnabled, signalMainHardLockRecheck } from "./main-account-hard-lock";
 import {
   captureMainAccountIdentityGeneration,
   captureMainQuotaWriter,
@@ -643,6 +644,7 @@ async function authorizeReserveCredential(
       token, writer, signal,
       /** Publish the ordinary usage observed during the reserve capability read: parse it once and reuse that observation as the advisory decision evidence when it is a valid history observation. */
       observeOrdinaryQuota(data, capturedWriter) {
+          observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), capturedWriter, writerGeneration);
         const parsed = parseUsageQuota(data);
         setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, parsed, writerGeneration,
           capturedWriter, parseMainPolicyUsageQuota(data), undefined, false, false, isValidWhamHistoryObservation(data) ? parsed : null);
@@ -745,6 +747,7 @@ function assertMainAccountPolicy(
 ): void {
   if (config) {
     const status = getMainAccountHardLockStatus(config);
+    signalMainHardLockRecheck(status);
     if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds);
     const creditsResetAt = mainCreditsHoldResetAt(config);
     if (creditsResetAt !== undefined) throw new CodexMainAccountCreditsOffError(creditsResetAt,
@@ -895,22 +898,7 @@ export function cooldownErrorMessage(err: CodexAccountCooldownError, accountSele
     + ` (source: ${err.cooldownSource ?? "default"}).${recovery}`;
 }
 
-/**
- * The soonest a main hard-lock refusal is worth retrying: a sibling pool account's known
- * recovery when it comes first, otherwise main's own reset (#7046). A pool hint is held to at
- * least {@link MAIN_HARD_LOCK_MIN_POOL_RETRY_MS} so a hold about to lapse cannot turn the refusal
- * into a tight retry loop. Null when neither time is known and still in the future.
- */
-export const MAIN_HARD_LOCK_MIN_POOL_RETRY_MS = 60_000;
-export function mainHardLockRetryAt(err: CodexMainAccountHardLockError, now: number): number | null {
-  const future = (value: number | undefined): number | null =>
-    typeof value === "number" && Number.isFinite(value) && value > now ? value : null;
-  const main = future(err.resetAt);
-  const pool = future(err.poolRecoveryAt);
-  const poolRetryAt = pool === null ? null : Math.max(pool, now + MAIN_HARD_LOCK_MIN_POOL_RETRY_MS);
-  if (poolRetryAt !== null && (main === null || poolRetryAt < main)) return poolRetryAt;
-  return main;
-}
+export { MAIN_HARD_LOCK_MIN_POOL_RETRY_MS, mainHardLockRetryAt } from "./main-hard-lock-retry";
 
 /** HTTP form of {@link cooldownErrorMessage}, carrying Retry-After for well-behaved clients. */
 export function cooldownErrorResponse(
@@ -1049,13 +1037,17 @@ export async function mainAccountHardLockAppliesToCaller(
  * can change across the await; the hard-lock reroute rechecks the proof with no await between it
  * and the body rewrite, so a replacement main's lock never reroutes the original caller.
  */
+/** Synchronous ownership plus what the reroute's fresh usage read needs. */
+export interface MainHardLockCallerProof { owns: () => boolean; refusalCaller: MainHardLockRefusalCaller | null | undefined; signal?: AbortSignal }
 export async function mainAccountHardLockCallerProof(
   headers: Headers,
   policy: CodexAuthPolicyConfig,
   options: Parameters<typeof mainAccountHardLockAppliesToCaller>[2] = {},
-): Promise<(() => boolean) | null> {
+): Promise<MainHardLockCallerProof | null> {
   if (!await mainAccountHardLockAppliesToCaller(headers, policy, options)) return null;
-  return options.substituteMainCredentialForDirect === true ? () => true : () => callerMatchesObservedMain(headers);
+  // The reroute's fresh read uses the same credential the refusal path would: the caller's own bearer.
+  return { owns: options.substituteMainCredentialForDirect === true ? () => true : () => callerMatchesObservedMain(headers),
+    refusalCaller: callerOwnedMainRefusal(headers, "direct", options), signal: options.signal };
 }
 
 /**
@@ -1088,7 +1080,8 @@ export async function resolveCodexAuthContext(
  * Any other refusal is about the proxy-owned main credential.
  */
 function callerOwnedMainRefusal(
-  headers: Headers, mode: CodexAccountMode, options: ResolveCodexAuthContextOptions,
+  headers: Headers, mode: CodexAccountMode,
+  options: Pick<ResolveCodexAuthContextOptions, "substituteMainCredentialForDirect" | "requestScopedMainCredential" | "accountId">,
 ): { bearer: string; accountId: string } | null | undefined {
   if (options.substituteMainCredentialForDirect === true || !hasCallerCodexBearer(headers)) return undefined;
   if (mode !== "direct" && options.requestScopedMainCredential !== true) return undefined;

@@ -4,6 +4,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { codexCredentialMutationEpoch } from "./credential-mutation-epoch";
 import type { StoredAccountQuota } from "./quota-types";
 import { truncateRetainedUtf8 } from "../lib/admission";
+import { observeMainHardLockOverrideIdentity } from "./main-account-hard-lock-override";
 
 const MAX_DIAGNOSTIC_VALUE_BYTES = 8 * 1024;
 
@@ -62,6 +63,8 @@ export function observeMainQuotaIdentity(accountId: string): void {
   const identityKey = mainQuotaIdentityKey(accountId);
   if (identityKey === observedMainQuotaIdentityKey) return;
   observedMainQuotaIdentityKey = identityKey;
+  // A different main login ends every unlock of the previous one, for good.
+  observeMainHardLockOverrideIdentity(identityKey);
   mainDecisionCredentialUsable = true;
   mainAccountIdentityGeneration += 1;
   mainQuotaCredential = undefined;
