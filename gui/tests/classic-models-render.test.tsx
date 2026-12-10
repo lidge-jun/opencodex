@@ -1,30 +1,29 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { resolveClassicOverlay } from "../classic-overlay";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 
-// Resolve classic imports the same way as the classic Vite overlay.
-const classicRoot = join(import.meta.dir, "../classic/src");
-const sharedRoot = join(import.meta.dir, "../src");
+// Apply the bundle's overlay to imports from both classic and shared modules.
 Bun.plugin({
   name: "classic-models-overlay-test",
   setup(build) {
-    build.onLoad({ filter: /gui[\\/]classic[\\/]src[\\/].*\.tsx$/ }, ({ path }) => {
-      const contents = readFileSync(path, "utf8").replace(/(from\s+["'])(\.[^"']+)(["'])/g, (_match, prefix: string, specifier: string, quote: string) => {
-        const shared = join(sharedRoot, path.slice(classicRoot.length + 1), "..", specifier);
-        for (const suffix of [".ts", ".tsx", "/index.ts", "/index.tsx"]) {
-          const candidate = shared + suffix;
-          const classic = join(classicRoot, candidate.slice(sharedRoot.length + 1));
-          if (existsSync(classic)) return prefix + classic.replaceAll("\\", "/") + quote;
-          if (existsSync(candidate)) return prefix + candidate.replaceAll("\\", "/") + quote;
-        }
-        throw new Error(`Cannot resolve classic import ${specifier} from ${path}`);
-      });
-      return { contents, loader: "tsx" };
+    build.onLoad({ filter: /gui[\\/](?:classic[\\/])?src[\\/].*\.tsx?$/ }, async ({ path }) => {
+      const source = readFileSync(path, "utf8");
+      const matches = [...source.matchAll(/(from\s+["'])(\.[^"']+)(["'])/g)];
+      const replacements = await Promise.all(matches.map(async match => {
+        const resolved = await resolveClassicOverlay(match[2]!, path, async (specifier, importer) =>
+          ({ id: Bun.resolveSync(specifier, dirname(importer)) }));
+        if (!resolved) throw new Error(`Cannot resolve classic import ${match[2]} from ${path}`);
+        return match[1] + resolved.id.replaceAll("\\", "/") + match[3];
+      }));
+      let index = 0;
+      const contents = source.replace(/(from\s+["'])(\.[^"']+)(["'])/g, () => replacements[index++]!);
+      return { contents, loader: path.endsWith(".tsx") ? "tsx" : "ts" };
     });
   },
 });
