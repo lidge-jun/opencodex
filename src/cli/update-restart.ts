@@ -20,7 +20,7 @@ import type { UpdateRestartCandidate } from "./update-restart-candidate";
 import { INCOMPLETE_INSTALL_RECOVERY } from "./restart-failure";
 import { computeVersionSkew } from "./version-skew";
 import { createSupervisionLatch, inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
-import { classifyUpdateRestartSystemdSupervision, probeUpdateRestartSupervision, resolveUpdateRestartSupervisor, runBoundedUpdateRestartSupervisor, UPDATE_RESTART_SYSTEMD_ARGS, type UpdateRestartSupervisionDeps } from "./update-restart-supervision";
+import { classifyUpdateRestartSystemdSupervision, linuxSystemdBooted, probeUpdateRestartSupervision, resolveUpdateRestartSupervisor, runBoundedUpdateRestartSupervisor, UPDATE_RESTART_SYSTEMD_ARGS, type UpdateRestartSupervisionDeps } from "./update-restart-supervision";
 
 export interface UpdateRestartChild { pid?: number; exitCode: number | null; signalCode: string | null }
 export interface UpdateRestartIo {
@@ -235,10 +235,13 @@ export function standalone(target: UpdateRestartCandidate["target"], deadlineAt:
   }
   catch { throw new UpdateRestartEligibilityError("service"); }
   const supervision = { ...deps.supervision, platform };
-  const managerCommand = resolveUpdateRestartSupervisor(supervision);
-  if (!managerCommand) throw new UpdateRestartEligibilityError("service");
-  if (probeUpdateRestartSupervision(deadlineAt, supervision, managerCommand) !== "inactive") throw new UpdateRestartEligibilityError("service");
-  const manager = inspectGuardedManagerTarget(target.pid, target.port, {
+  // Without systemd as init (a container under tini or a shell) no unit can own the proxy: there is no
+  // manager to resolve, probe or bind, and the parent-is-init check below still proves it is detached.
+  const noManager = platform === "linux" && !linuxSystemdBooted({ ...supervision, platform: deps.supervision?.platform ?? deps.platform });
+  const managerCommand = noManager ? null : resolveUpdateRestartSupervisor(supervision);
+  if (!noManager && !managerCommand) throw new UpdateRestartEligibilityError("service");
+  if (managerCommand && probeUpdateRestartSupervision(deadlineAt, supervision, managerCommand) !== "inactive") throw new UpdateRestartEligibilityError("service");
+  const manager = !managerCommand ? { kind: "absent" as const } : inspectGuardedManagerTarget(target.pid, target.port, {
     ...deps.manager, platform,
     launchctl: args => {
       const result = runBoundedUpdateRestartSupervisor(managerCommand, args, deadlineAt, supervision);

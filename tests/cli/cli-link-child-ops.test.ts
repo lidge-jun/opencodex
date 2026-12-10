@@ -200,7 +200,7 @@ describe("wait deadline (Revision 5, carried item b)", () => {
     expect((await run(["sync", "--link-id", LINK], d)).code).toBe(0);
   });
 
-  test("a running sync item gets its 420 s budget plus 30 s from the last queued poll, an update 2 100 s", async () => {
+  test("a running sync item gets its 540 s budget plus 30 s from the last queued poll, an update 2 100 s", async () => {
     for (const [verb, extra, budget] of [["sync", [], CHILD_ITEM_WAIT_MS.sync], ["update", ["--yes"], CHILD_ITEM_WAIT_MS.update]] as const) {
       let clock = 0;
       const d = deps(accepted(job(verb, "running", [{ state: "running" }])), [job(verb, "running", [{ state: "running" }])],

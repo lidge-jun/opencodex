@@ -229,7 +229,7 @@
   "cli-link-check.test.ts": "cli",
   "link-child-ops-engine.test.ts": "clients",
   "link-child-ops-runners.test.ts": "clients",
-  "link-child-update-launcher.test.ts": "clients", "link-child-desktop-update-runner.test.ts": "clients", "link-child-desktop-update-contract.test.ts": "clients",
+  "link-child-update-launcher.test.ts": "clients", "link-child-desktop-update-runner.test.ts": "clients", "link-child-desktop-update-contract.test.ts": "clients", "link-child-fleet-recognition.test.ts": "clients", "link-child-replant.test.ts": "clients",
   "cli-link-child-ops.test.ts": "cli",
   "sync-fanout-select-restart.test.ts": "cli",
   "sync-command-child-flags.test.ts": "cli",
