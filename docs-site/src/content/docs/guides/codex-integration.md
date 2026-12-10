@@ -688,7 +688,17 @@ from `codexClientCompaction`, which changes Codex's provider form.
 }
 ```
 
-Use an independently configured, authorized model with enough context for the failed input.
+In **Proxy details → Compaction and reasoning → Compaction recovery**, select a recovery model,
+enable recovery and save. The switch also lets you disable recovery while keeping the selected
+model. If a saved model is unavailable, you can still disable recovery. Select an available
+model before enabling it again. If a save times out, **Retry** reads the current setting and keeps
+your edits. If **Save** is available, use it to apply the selection on screen, even if the earlier
+request never arrived. If another save finishes first, review the current selection and save again.
+The picker excludes providers that handle both compaction
+protocols natively and selectors that resolve to a combo, including a combo alias matching
+a provider model ID. If a saved selector becomes a combo alias, the proxy skips recovery for
+that selector. Use an independently configured, authorized model with
+enough context for the failed input.
 Enabling recovery permits that model's provider to receive the compaction history and charge
 for the extra attempt when recovery runs; ordinary successful compactions incur no extra call.
 The option is off when absent or disabled. The existing authenticated management API accepts
