@@ -240,7 +240,9 @@ no new `outcome` value exists. `serviceStopReason` is omitted when there is noth
 changing anything the stop checks that the time left can hold its worst case (about 57 seconds for
 a registered Task Scheduler service with default settings) and otherwise refuses with
 `unverified-budget`. Without the flag the stop reads `OCX_STOP_DEADLINE_MS` (the desktop app sets
-it) and otherwise uses 60 seconds. macOS and Linux ignore both.
+it) and otherwise uses 60 seconds. The stop that `ocx update` and the dashboard update run before
+they replace package files uses 75 seconds instead, unless `OCX_STOP_DEADLINE_MS` is set; the
+dashboard's update timeout allows for it. macOS and Linux ignore both.
 
 The stop ends the running instance only. The task's logon and unlock triggers stay enabled, so the
 proxy comes back at the next logon or unlock; use `ocx service uninstall` to remove the service.

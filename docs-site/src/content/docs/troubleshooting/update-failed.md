@@ -43,10 +43,12 @@ in the same Windows account. Once it confirms the stop, run `ocx update`.
 For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
 installer output because it can contain local paths.
 
-When an npm or pnpm update needs a fresh process list for a registered Windows scheduled task,
-it reads the list once. The usual five-second allowance can grow to ten seconds if the stop
-deadline leaves enough time to stop the task and verify the result. An ordinary `ocx stop`
-keeps the five-second limit.
+When an npm, pnpm or Bun update needs a fresh process list for a registered Windows scheduled
+task, the usual five-second allowance can grow to ten seconds if the stop deadline leaves enough
+time to stop the task and verify the result. If that read finishes without a usable list, it is
+read once more while a whole five-second allowance still fits. An update's stop has 75 seconds
+unless `OCX_STOP_DEADLINE_MS` is set. An ordinary `ocx stop` keeps the five-second limit, a
+single read and 60 seconds.
 
 ## Finish the update
 
