@@ -1,0 +1,176 @@
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
+import {
+  assertNativeConfigWriteDestination,
+  configWriteLockFailureMessage,
+  ConfigWriteContentChanged,
+  publishConfigWrite,
+  withConfigWriteLock,
+} from "../codex/config-write-lock";
+import { encodeBasicString } from "../codex/prompt-layers/encoding";
+import { dominantEol } from "../codex/prompt-layers/toml-edit";
+import { atomicWriteFile } from "../config/atomic-write";
+
+type Toml = Record<string, unknown>;
+type Registration = { command: string; args: string[]; env: Record<string, string> };
+type EditResult = { ok: true; changed: boolean } | { ok: false; changed: false; error: string };
+
+const MARKER = "# ocx-managed:advisor-codex-mcp:v1";
+const MAX_CONFIG_BYTES = 1024 * 1024;
+
+export function codexAdvisorPaths(home: string, env: NodeJS.ProcessEnv) {
+  const customHome = env.CODEX_HOME?.trim();
+  const rootDir = customHome === "~"
+    ? resolve(home)
+    : customHome?.match(/^~[/\\]/)
+      ? resolve(home, customHome.slice(2))
+      : customHome ? resolve(customHome) : join(home, ".codex");
+  return { rootDir, mcpConfigPath: join(rootDir, "config.toml"), sharedWithRouting: false };
+}
+
+function parse(content: string): Toml {
+  // The bounded reader uses UTF-8 replacement on invalid bytes. Fail closed so a
+  // rewrite cannot replace undecodable source bytes with a different byte sequence.
+  if (content.includes("\ufffd")) throw new Error("Codex config.toml could not be decoded safely");
+  try {
+    return Bun.TOML.parse(content.replace(/^\ufeff/, "")) as Toml;
+  } catch {
+    throw new Error("Codex config.toml could not be parsed safely. Review the registration with codex mcp get opencodex-advisor.");
+  }
+}
+
+function table(value: unknown): Toml | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Toml : undefined;
+}
+
+function serverEntry(doc: Toml, name: string) {
+  const servers = table(doc.mcp_servers);
+  return servers && Object.hasOwn(servers, name) ? servers[name] : undefined;
+}
+
+export function inspectCodexAdvisorRegistration(configPath: string, name: string, owner: string): {
+  mounted: boolean;
+  unreadable: boolean;
+  registrationOwner?: "opencodex" | "operator";
+} {
+  try {
+    const content = readBoundedCodexConfig(configPath);
+    if (content === null) return { mounted: false, unreadable: false };
+    const entry = serverEntry(parse(content), name);
+    if (!table(entry)) return { mounted: false, unreadable: entry !== undefined };
+    const managed = ownedBlock(content, realpathSync.native(configPath), owner, name, entry);
+    return { mounted: true, unreadable: false, registrationOwner: managed ? "opencodex" : "operator" };
+  } catch {
+    return { mounted: false, unreadable: true };
+  }
+}
+
+function unrelatedConfig(doc: Toml, name: string): Toml {
+  const result = { ...doc };
+  const servers = table(doc.mcp_servers);
+  if (servers) {
+    const remaining = { ...servers };
+    delete remaining[name];
+    if (Object.keys(remaining).length) result.mcp_servers = remaining;
+    else delete result.mcp_servers;
+  }
+  return result;
+}
+
+function digest(configPath: string, owner: string, separator: string, body: string): string {
+  return createHash("sha256").update(JSON.stringify([configPath, owner, separator, body])).digest("hex");
+}
+
+function ownedBlock(content: string, configPath: string, owner: string, name: string, entry: unknown) {
+  const offset = content.startsWith("\ufeff") ? 1 : 0;
+  const blocks = [...content.slice(offset).matchAll(/^# ocx-managed:advisor-codex-mcp:v1 (0|1) ([a-f0-9]{64})\r?\n([\s\S]*?)^# ocx-managed:advisor-codex-mcp:v1 end\r?\n/gm)];
+  if (blocks.length !== 1) return undefined;
+  const [whole, separator, hash, body] = blocks[0]!;
+  const start = offset + blocks[0]!.index!;
+  if (hash !== digest(configPath, owner, separator!, body!)) return undefined;
+  if (!isDeepStrictEqual(serverEntry(parse(body!), name), entry)) return undefined;
+  const end = start + whole!.length;
+  const prefix = content.slice(0, start);
+  return {
+    start,
+    end,
+    separator: separator === "1",
+    // At EOF undo the extra line break needed to append to an unterminated line.
+    removalStart: separator === "1" && end === content.length
+      ? start - (prefix.endsWith("\r\n") ? 2 : 1) : start,
+  };
+}
+
+function makeBlock(name: string, registration: Registration, eol: string, configPath: string, owner: string, separator: string) {
+  // Windows paths and shell-looking argv remain individual TOML strings.
+  const string = (value: string) => {
+    if (/[\x00-\x1f\x7f]/.test(value)) throw new Error("Advisor launcher values contain unsupported control characters");
+    return encodeBasicString(value);
+  };
+  const env = Object.entries(registration.env).map(([key, value]) => `${string(key)} = ${string(value)}`);
+  const body = [
+    `[mcp_servers.${string(name)}]`,
+    `command = ${string(registration.command)}`,
+    `args = [${registration.args.map(string).join(", ")}]`,
+    `env = { ${env.join(", ")} }`,
+    "",
+  ].join(eol);
+  return `${MARKER} ${separator} ${digest(configPath, owner, separator, body)}${eol}${body}${MARKER} end${eol}`;
+}
+
+export function syncCodexAdvisorRegistration(configPath: string, name: string, owner: string, registration?: Registration): EditResult {
+  try {
+    const locked = withConfigWriteLock(configPath, (held): EditResult => {
+      const canonical = assertNativeConfigWriteDestination(configPath, held);
+      const original = readBoundedCodexConfig(canonical);
+      const content = original ?? "";
+      const before = parse(content);
+      const current = serverEntry(before, name);
+      const owned = current === undefined ? undefined : ownedBlock(content, canonical, owner, name, current);
+      if (!registration && !owned) return { ok: true, changed: false };
+      if (registration && current !== undefined && !owned) {
+        return isDeepStrictEqual(current, registration)
+          ? { ok: true, changed: false }
+          : { ok: false, changed: false, error: "Codex already has an operator-owned opencodex-advisor registration. Review it with codex mcp get opencodex-advisor." };
+      }
+      if (registration && owned && isDeepStrictEqual(current, registration)) return { ok: true, changed: false };
+
+      const eol = dominantEol(content);
+      const alreadyTerminated = content === "" || content === "\ufeff" || content.endsWith("\n");
+      const separator = owned?.separator ?? !alreadyTerminated;
+      const next = registration
+        ? content.slice(0, owned?.start ?? content.length)
+          + (!owned && separator ? eol : "")
+          + makeBlock(name, registration, eol, canonical, owner, separator ? "1" : "0")
+          + (owned ? content.slice(owned.end) : "")
+        : content.slice(0, owned!.removalStart) + content.slice(owned!.end);
+      if (Buffer.byteLength(next) > MAX_CONFIG_BYTES) throw new Error("Codex config.toml would exceed its safe size");
+      const after = parse(next);
+      if (!isDeepStrictEqual(unrelatedConfig(before, name), unrelatedConfig(after, name))
+        || !isDeepStrictEqual(serverEntry(after, name), registration)) {
+        throw new Error("The Codex Advisor edit would affect unrelated configuration");
+      }
+      publishConfigWrite(configPath, held, (destination, hooks) => atomicWriteFile(destination, next, undefined, {
+        ...hooks,
+        validateBeforeRename: (path) => {
+          hooks.validateBeforeRename?.(path);
+          if (readBoundedCodexConfig(path) !== original) throw new ConfigWriteContentChanged();
+        },
+      }));
+      if (readBoundedCodexConfig(canonical) !== next) {
+        throw new Error("The Codex Advisor registration could not be verified after writing");
+      }
+      return { ok: true, changed: true };
+    });
+    if (!locked.ok) {
+      if (!registration && locked.error === "missing-parent") return { ok: true, changed: false };
+      return { ok: false, changed: false, error: configWriteLockFailureMessage(locked) };
+    }
+    return locked.value;
+  } catch (error) {
+    return { ok: false, changed: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}

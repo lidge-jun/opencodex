@@ -18,6 +18,7 @@ import { createAdvisorTaskBudget } from "../../src/advisor/budget";
 import { callAdvisorConsultApi } from "../../src/advisor/mcp-server";
 import { loadWorkBuddySessionMessages, runExternalAdvisorConsult } from "../../src/advisor/external-consult";
 import { resolveAdvisorSettings } from "../../src/advisor/settings";
+import { withConfigWriteLock } from "../../src/codex/config-write-lock";
 import type { OcxConfig } from "../../src/types";
 import { parseRequest } from "../../src/responses/parser";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -31,6 +32,100 @@ function tempHome(prefix: string): string {
 }
 
 describe("Advisor client MCP safety", () => {
+  test("Codex registration is explicit, preserves unrelated TOML, and reports action required", () => {
+    const home = tempHome("ocx-advisor-codex-");
+    const codexHome = join(home, "custom Codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const original = '\ufeff# Windows config\r\napproval_policy = "never"\r\n[mcp_servers.user-fixture]\r\ncommand = "user-tool"';
+    writeFileSync(path, original);
+    const command = join(home, "packaged OpenCodex", "ocx.exe");
+    const options = { homeDir: home, env: { CODEX_HOME: "~/custom Codex" }, execPath: command, isStandaloneExecutable: true };
+    const advisor = { enabled: true, model: "expert/m", contextSharingConsent: "v1", autoMountMcp: true };
+    expect(syncAdvisorMcpClients({ advisor }, options).mounted).not.toContain("codex");
+    expect(readFileSync(path, "utf8")).toBe(original);
+
+    expect(syncAdvisorMcpClients({ advisor: { ...advisor, mcpClients: ["codex"] } }, options).mounted).toEqual(["codex"]);
+    const registered = readFileSync(path, "utf8");
+    expect(registered.startsWith(original + "\r\n")).toBe(true);
+    expect(Bun.TOML.parse(registered.slice(1))).toMatchObject({
+      approval_policy: "never",
+      mcp_servers: {
+        "user-fixture": { command: "user-tool" },
+        [ADVISOR_MCP_SERVER_NAME]: {
+          command,
+          args: ["advisor", "mcp"],
+          env: { OPENCODEX_HOME: join(home, ".opencodex") },
+        },
+      },
+    });
+    expect(inspectAdvisorMcpClientStatus("codex", { advisor }, options)).toMatchObject({
+      configPath: path,
+      mounted: true,
+      trustStatus: "action_required",
+      registrationOwner: "opencodex",
+      supportsHooks: false,
+      supportsSkills: false,
+      defaultAutoMount: false,
+    });
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: false });
+    expect(syncAdvisorMcpClients({ advisor: { ...advisor, mcpClients: [] } }, options).unmounted).toEqual(["codex"]);
+    expect(readFileSync(path, "utf8")).toBe(original);
+    expect(readdirSync(codexHome)).toEqual(["config.toml"]);
+  });
+
+  test("Codex preserves both operator-installed and operator-edited Advisor entries", () => {
+    const home = tempHome("ocx-advisor-codex-ownership-");
+    const codexHome = join(home, ".codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const options = { homeDir: home, env: { CODEX_HOME: codexHome }, execPath: "fixture", isStandaloneExecutable: true };
+    const operator = '[mcp_servers."opencodex-advisor"]\ncommand = "operator-launcher"\nenabled = false\n';
+    writeFileSync(path, operator);
+    expect(inspectAdvisorMcpClientStatus("codex", {}, options)).toMatchObject({
+      mounted: true, trustStatus: "action_required", registrationOwner: "operator",
+    });
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: false, changed: false, error: expect.stringContaining("operator-owned") });
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: false });
+    expect(readFileSync(path, "utf8")).toBe(operator);
+
+    writeFileSync(path, "\ufeff");
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
+    expect(readFileSync(path, "utf8")).toBe("\ufeff");
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
+    const managed = readFileSync(path, "utf8");
+    const operatorEquivalent = managed.replace(/^\ufeff?# ocx-managed:advisor-codex-mcp:v1 [^\n]+\n/gm, "");
+    writeFileSync(path, operatorEquivalent);
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: false });
+    expect(inspectAdvisorMcpClientStatus("codex", {}, options).registrationOwner).toBe("operator");
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: false });
+    expect(readFileSync(path, "utf8")).toBe(operatorEquivalent);
+
+    const edited = managed.replace('command = "fixture"', 'command = "operator-launcher"');
+    writeFileSync(path, edited);
+    expect(inspectAdvisorMcpClientStatus("codex", {}, options).registrationOwner).toBe("operator");
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: false });
+    expect(readFileSync(path, "utf8")).toBe(edited);
+  });
+
+  test("Codex refuses invalid TOML and respects the shared config writer lock", () => {
+    const home = tempHome("ocx-advisor-codex-lock-");
+    const codexHome = join(home, ".codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const options = { homeDir: home, env: { CODEX_HOME: codexHome } };
+    const malformed = "[mcp_servers.\n";
+    writeFileSync(path, malformed);
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: false, changed: false });
+    expect(readFileSync(path, "utf8")).toBe(malformed);
+    const original = 'model = "fixture"\n';
+    writeFileSync(path, original);
+    const locked = withConfigWriteLock(path, () => mountAdvisorMcpForClient("codex", options));
+    expect(locked).toMatchObject({ ok: true, value: { ok: false, changed: false } });
+    expect(readFileSync(path, "utf8")).toBe(original);
+  });
+
   test("transcript reading remains bounded when a file grows after discovery", async () => {
     const { readBoundedTranscriptFile } = await import("../../src/advisor/transcript-read");
     const home = tempHome("ocx-advisor-transcript-bound-");

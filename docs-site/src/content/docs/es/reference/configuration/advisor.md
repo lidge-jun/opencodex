@@ -17,6 +17,14 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 `timeoutMs` mide inactividad y los datos recibidos reinician el temporizador. El límite total es `max(4 × timeoutMs, 600000 ms)`; el valor predeterminado es 600000 ms y el máximo configurable es 1800000 ms.
 
+### Codex nativo
+
+En el equipo donde se ejecuta el proxy, abre **Advisor → Clientes compatibles**, selecciona **Codex** expresamente y guarda los cambios. Un chat nativo de Responses podrá usar la herramienta MCP `consult_advisor` y conservar su modelo de trabajo. Codex decide cuándo utilizar la herramienta y aplica sus propios permisos. **Registrado** confirma que existe la entrada del servidor. Si Codex bloquea una llamada, la consulta no llega al experto.
+
+Para comprobarlo, pide a Codex una segunda opinión sobre una decisión concreta. Con la política adaptativa, la herramienta necesita un identificador estable de tarea o sesión. El experto recibe la pregunta y el contexto proporcionado con la llamada. Las consultas completadas aparecen en la actividad del asesor. El registro por sí solo no envía solicitudes al modelo ni activa la consulta previa del proxy en los turnos nativos.
+
+También puedes gestionar el registro con `codex mcp add opencodex-advisor -- ocx advisor mcp` si ambos comandos están en la ruta del cliente. Para inspeccionarlo, usa `codex mcp get opencodex-advisor`. OpenCodex conserva un registro del operador al desmarcar la conexión gestionada.
+
 ## Modo de solo pregunta
 
 Para reducir entradas repetidas, selecciona **Enviar solo la pregunta del agente** en Advisor o ejecuta:
