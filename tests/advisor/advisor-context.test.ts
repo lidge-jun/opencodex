@@ -413,4 +413,45 @@ describe("full contextMode and system-reminder stripping", () => {
       tools: [{ type: "function", name: "mcp__opencodex-advisor__consult_advisor" }],
     }))).toBe(true);
   });
+
+  test("code-mode exec tells the worker to call advisor itself", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Fix the loop" }],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }],
+    });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    const notice = String(parsed.context.messages.find(message => message.role === "developer")?.content);
+    expect(notice).toContain("Call `advisor` as its own tool.");
+    expect(notice).toContain("Inside `exec`, `tools.advisor` is not defined");
+    expect(notice).not.toContain("URGENT:");
+  });
+
+  test("two exec lookups of tools.advisor stop another urgent notice until the next user turn", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }];
+    const misroute = (id: string) => ([
+      { type: "custom_tool_call", call_id: id, name: "exec", input: "await tools.advisor?.({ question: 'help' })" },
+      { type: "custom_tool_call_output", call_id: id, output: "undefined" },
+    ]);
+    const once = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Keep going" }, ...misroute("e1")],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(once)).toBe(true);
+
+    const twice = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Keep going" }, ...misroute("e1"), ...misroute("e2")],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(twice)).toBe(false);
+    expect(twice.context.messages.some(message => message.role === "developer")).toBe(false);
+    twice.context.messages.push({ role: "user", content: "New task", timestamp: Date.now() });
+    expect(injectAdvisorWorkerNotice(twice)).toBe(true);
+  });
+
 });

@@ -7,7 +7,7 @@
  * parts are deliberately skipped — hidden reasoning never leaves the worker conversation.
  */
 import type { OcxMessage, OcxParsedRequest } from "../types";
-import { createToolChoiceResolver, toolChoiceToolPredicate } from "../types";
+import { CODE_MODE_EXEC_TOOL_NAME, createToolChoiceResolver, toolChoiceToolPredicate } from "../types";
 import type { AdvisorTrigger } from "./activity";
 import type { AdvisorRepairEvidence } from "./evidence";
 import type { AdvisorContextMode } from "./settings";
@@ -192,7 +192,7 @@ const ADVISOR_NOTICE_FOOTER =
   "Skip it for simple lookups, single-file mechanical edits, and turns whose answer you already\n"
   + "know. Each consultation is a full extra model call that pauses your output while it runs.";
 
-export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = false): string {
+export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = false, codeModeExec = false): string {
   return [
     ADVISOR_RUNTIME_NOTICE_START,
     ADVISOR_WORKER_NOTICE_MARKER,
@@ -206,6 +206,13 @@ export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = fa
           "URGENT: Multiple recent tool steps or repair attempts have already run since your last",
           "consultation. Pause before repeating another failing fix and consult the advisor now",
           "with exact error details and full problem context.",
+        ]
+      : []),
+    ...(codeModeExec
+      ? [
+          "",
+          `Call \`${toolName}\` as its own tool. Inside \`exec\`, \`tools.${toolName}\` is not defined`,
+          "and that call is not a consultation.",
         ]
       : []),
     "",
@@ -306,19 +313,63 @@ export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
  * Inject or re-anchor the advisor notice close to the generation frontier without stacking
  * duplicate runtime developer notices or splitting assistant `tool_call` -> `toolResult` pairs.
  */
+
+const MISROUTED_ADVISOR_EXEC_LIMIT = 2;
+
+function catalogHasCodeModeExec(parsed: OcxParsedRequest): boolean {
+  return (parsed.context.tools ?? []).some(tool =>
+    tool.freeform === true && !tool.namespace && tool.name === CODE_MODE_EXEC_TOOL_NAME);
+}
+
+function advisorExecNeedles(toolName: string): string[] {
+  const names = toolName === "advisor" ? ["advisor"] : ["advisor", toolName];
+  const needles: string[] = [];
+  for (const name of names) {
+    needles.push(`tools.${name}`, `tools?.${name}`, `tools["${name}"]`, `tools['${name}']`);
+  }
+  return needles;
+}
+
+function execInputMentionsAdvisor(message: OcxMessage, toolName: string): boolean {
+  if (message.role !== "assistant") return false;
+  const needles = advisorExecNeedles(toolName);
+  for (const part of message.content) {
+    if (part.type !== "toolCall" || part.name !== CODE_MODE_EXEC_TOOL_NAME) continue;
+    const encoded = JSON.stringify(part.arguments);
+    if (needles.some(needle => encoded.includes(needle))) return true;
+  }
+  return false;
+}
+
+/** Two exec calls that look up the advisor inside code mode are not consultations. Stop re-anchoring. */
+function repeatedExecAdvisorMisroute(parsed: OcxParsedRequest, toolName: string): boolean {
+  const messages = parsed.context.messages;
+  const lastUser = messages.findLastIndex(message => message.role === "user");
+  const afterUser = lastUser >= 0 ? messages.slice(lastUser + 1) : messages;
+  let seen = 0;
+  for (const message of afterUser) {
+    if (!execInputMentionsAdvisor(message, toolName)) continue;
+    seen += 1;
+    if (seen >= MISROUTED_ADVISOR_EXEC_LIMIT) return true;
+  }
+  return false;
+}
+
 export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: string): boolean {
-  if (hasAdvisorWorkerNotice(parsed)) return false;
   const resolvedToolName = toolName ?? findExternalAdvisorMcpToolName(parsed) ?? "advisor";
+  if (repeatedExecAdvisorMisroute(parsed, resolvedToolName)) return false;
+  if (hasAdvisorWorkerNotice(parsed)) return false;
   const cleaned = parsed.context.messages.filter(message => !isRuntimeAdvisorWorkerNotice(message));
   const lastUser = cleaned.findLastIndex(message => message.role === "user");
   const afterUser = lastUser >= 0 ? cleaned.slice(lastUser + 1) : cleaned;
   const errorSteps = afterUser.filter(message => message.role === "toolResult" && message.isError).length;
   const urgentRepair = errorSteps >= 2 || afterUser.length >= ADVISOR_TAIL_NOTICE_WINDOW;
+  const codeModeExec = catalogHasCodeModeExec(parsed);
   const notice: OcxMessage = {
     role: "developer",
-    content: resolvedToolName === "advisor" && !urgentRepair
+    content: resolvedToolName === "advisor" && !urgentRepair && !codeModeExec
       ? ADVISOR_WORKER_NOTICE
-      : buildAdvisorWorkerNotice(resolvedToolName, urgentRepair),
+      : buildAdvisorWorkerNotice(resolvedToolName, urgentRepair, codeModeExec),
     timestamp: Date.now(),
   };
   if (urgentRepair && cleaned.length > 0 && cleaned[cleaned.length - 1]?.role !== "user") {

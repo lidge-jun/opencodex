@@ -525,6 +525,9 @@ When long tool loops or repeated errors push an older runtime notice beyond `ADV
 only validated runtime-marked copies are stripped and re-anchored at the tail (`urgentRepair` wording
 after `>= 2` errors or long loops) without touching application-owned `## Advisor` developer messages
 or splitting `tool_call`/`tool_result` pairs.
+When the callable catalog contains code-mode `exec`, that notice says to call the advisor tool directly:
+`tools.<name>` inside `exec` is not a consultation. After two such calls since the latest user message,
+re-anchoring stops until the next user turn, so the urgent wording cannot keep the loop going.
 `src/advisor/state.ts` keeps in-flight preflight ledger claims alive for the full duration of an
 active consultation (`isAlive` liveness predicate settled in `finally`) while retaining
 `ADVISOR_INFLIGHT_TTL_MS` for untracked/abandoned claims.
