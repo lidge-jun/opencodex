@@ -659,7 +659,8 @@ export function modelCapabilities(item: ProviderModelsApiItem): string[] | undef
     if (inspectedCapabilityFields > 256 || out.size >= 32) break;
     if (capabilityFields[key] === true) {
       const normalized = normalizedMetadataString(key, 64);
-      if (normalized) out.add(normalized);
+      // NanoGPT detailed rows use tool_calling for the canonical tools capability.
+      if (normalized) out.add(normalized === "tool_calling" ? "tools" : normalized);
     }
   }
   for (const field of ["supports_tools", "supports_tool_calling", "supports_function_calling"] as const) {
@@ -782,7 +783,12 @@ function discoveredPricingRate(value: unknown): number | undefined {
 export function discoveredPricingStatus(item: ProviderModelsApiItem): "free" | "paid" | "unknown" {
   const pricing = plainRecord(item.pricing) ?? plainRecord(plainRecord(item.metadata)?.pricing);
   if (!pricing) return "unknown";
-  const rates = Object.values(pricing).map(discoveredPricingRate);
+  const rates = Object.entries(pricing)
+    .filter(([key, value]) => !(
+      (key === "currency" && typeof value === "string" && /^[A-Z]{3}$/.test(value)) ||
+      (key === "unit" && typeof value === "string" && (value === "per_token" || value === "per_million_tokens"))
+    ))
+    .map(([, value]) => discoveredPricingRate(value));
   if (rates.some(rate => rate !== undefined && rate > 0)) return "paid";
   if (rates.some(rate => rate === undefined)) return "unknown";
   const prompt = discoveredPricingRate(pricing.prompt ?? pricing.input);
