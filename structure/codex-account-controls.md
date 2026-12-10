@@ -93,8 +93,8 @@ protects:
   rewriting. Other callers retain their native route; a missing caller bearer keeps its normal
   authentication refusal.
 - Only bare Codex-native selectors qualify. Provider-qualified rows, combos, account namespaces
-  (including `nativeAlias` combos), compaction triggers, shadow-intercepted helper calls and policy
-  routes name their own destination on purpose, and Luna Reserve keeps its own admission. A
+  (including `nativeAlias` combos), compaction triggers (except the routed-session side reroute
+  below), shadow-intercepted helper calls and policy routes name their own destination on purpose, and Luna Reserve keeps its own admission. A
   Codex-native fallback target (bare `gpt-*` or canonical `openai/gpt-*`) never applies — rerouting
   to the same blocked route would re-enter the refusal, so the honest behavior is the refusal.
 - Rewritten turns mark a credential-domain rewrite, strip foreign reasoning ciphertext, preserve
@@ -114,6 +114,36 @@ protects:
   after that await with no further await before the rewrite. For account-gated models the "Pool can serve
   it" answer counts only eligible accounts entitled to the model (the snapshot authentication uses, never
   reading main's own credential); unknown entitlement keeps every eligible account.
+
+### Native side requests of routed sessions
+
+While the lock reads `blocked`, Codex still sends native side requests during a session the user moved
+to a routed model: the pre-turn compaction on the previous model after a mid-thread switch, and a
+`compactionRouting` destination that is itself native. `src/server/responses/hard-lock-session-provenance.ts`
+records, per caller (admitted principal, or the loopback lineage scope of an unidentified local caller)
+and per own thread, the selection of the last turn with affirmative user or spawned-child provenance
+(turn metadata `request_kind: "turn"` with `thread_source: "user"`, or a `collab_spawn` child; per-frame
+metadata on WebSocket). A concrete selector routed off canonical OpenAI records `routed`; a bare native
+selection records `native`; combo and policy selections, helper turns, side requests and combo children
+record nothing. The record is process-local, bounded (2048 threads, 6 hours) and never persisted; a
+request whose metadata is malformed, disagrees between copies or names another thread than its headers
+is not captured.
+
+`src/server/responses/hard-lock-side-reroute.ts` runs in `request-prepare.ts` before the bare-model combo
+recall (#3891) and in `compact.ts` after `applyCompactionRoutingOverride`. A request with an affirmative
+compaction marker (`compaction_trigger`, turn metadata `request_kind: "compaction"`, or `/responses/compact`)
+whose own thread has a current `routed` record is rewritten to that selector through
+`applyMainHardLockFallbackOverride` with an explicit target, so every bound above still applies (blocked
+lock, Pool eligibility or Direct caller ownership, bare native selectors only, fallback-policy hop
+admission). The configured fallback applies only when the proven selector no longer resolves; a policy
+refusal is returned as is. A `native` record, a missing or foreign record, a request matched by an enabled
+shadow intercept, or a request without a marker keeps the refusal. The rewrite carries a compaction
+override built by `compactionRerouteOverride` (original source selector, recalled source combo, target
+combo), so identity, ciphertext stripping and the credential-domain rewrite follow the existing
+cross-provider compaction path, and `requestedModel` logs the conversation's own selector. A pre-turn
+compaction after a native-to-routed switch with no earlier routed turn on that thread is not inferred: it
+keeps the `usage_limit_reached` refusal, which current Codex clients retry on the newly selected model.
+Coverage: `tests/codex-integration/main-account-hard-lock-side-reroute.test.ts`.
 
 The dashboard row mirrors the shadow-call row: the model pick, the effort and the switch each
 save immediately, and the switch writes `enabled: false` — a remembered pause that keeps the

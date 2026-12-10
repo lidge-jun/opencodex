@@ -600,6 +600,15 @@ reroute while keeping the model. An absent section, an omitted model, or a malfo
 requests are refused as usual; `reasoningEffort` must be a declared effort. The settings API
 accepts the same object, rejects invalid writes before mutation, and `null` clears the section.
 
+**Routed sessions keep working while the lock blocks.** When you switch a conversation to a routed model
+(Claude, Gemini, any non-native provider model) while the lock is in force, Codex may still send a
+compaction on the previous native model, or a compaction routed to a native model by `compactionRouting`.
+OpenCodex sends that compaction to the conversation's routed model instead of refusing it, as long as an
+earlier turn of the same conversation thread, from the same client, was routed. A conversation whose
+latest turn you sent to a native model keeps the lock's refusal. The first compaction right after
+switching from a native model, before any routed turn, is refused; current Codex versions then retry it
+on the newly selected model.
+
 The dashboard and `ocx status` show **possible usage outside opencodex** when fresh readings rise
 by at least one point in the same reset episode without recent main-account activity through this
 proxy. This is an advisory observation, not proof: a long-running turn can also cause it. The lock

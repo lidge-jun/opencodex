@@ -1,0 +1,160 @@
+/**
+ * Hard-lock side-request reroute.
+ *
+ * While the main-account hard lock blocks native traffic, a native side request that Codex sends
+ * during a session PROVEN to be routed for the same caller (see hard-lock-session-provenance.ts)
+ * is moved to that session's routed model instead of receiving the lock's refusal. Only
+ * affirmative side markers qualify; a request without one, a session without a routed record, or
+ * a thread whose user chose a native model keeps today's behavior.
+ *
+ * Every guard of the existing fallback rewrite still applies, because the decision goes through
+ * applyMainHardLockFallbackOverride with the proven selector as its target: the lock must read
+ * blocked, the pool must have no eligible account (or the Direct caller must own the locked
+ * main), Reserve, provider-qualified, combo and policy selectors are never rewritten, and the
+ * fallback policy admits the hop. The configured lock fallback is used only when the proven
+ * target cannot be resolved at all; a policy refusal of the proven target is returned as is.
+ */
+import type { OcxConfig } from "../../types";
+import { previewRouteModel } from "../../router";
+import { formatErrorResponse } from "../../bridge";
+import { resolveMainAccountHardLockFallback } from "../../codex/main-account-hard-lock";
+import { FallbackRefusedError, type FallbackAdmission } from "../../routing/fallback-policy";
+import { isShadowSourceModel } from "../../lib/shadow-call";
+import { clientCancelledResponse } from "./core-errors";
+import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
+import { mainHardLockFallbackCallerCheck } from "./core-auth";
+import { compactionRerouteOverride, type CompactionRoutingOverride } from "./compaction-routing";
+import type { HandleResponsesOptions } from "./core-options";
+import { resolveChosenTarget } from "./shadow-target-availability";
+import {
+  applyMainHardLockFallbackOverride,
+  type MainHardLockCallerCheck,
+  type MainHardLockFallbackOverride,
+} from "./main-hard-lock-routing";
+import { captureSessionProvenance, sessionSelectionFor, type SessionProvenance } from "./hard-lock-session-provenance";
+
+export type HardLockSideKind = "compaction";
+
+function plainObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+/**
+ * Affirmative side markers only. A compaction is a remote `compaction_trigger` input, turn
+ * metadata `request_kind: "compaction"`, or the `/responses/compact` endpoint.
+ */
+export function hardLockSideKind(
+  body: unknown, provenance: SessionProvenance | undefined, endpoint: "responses" | "compact",
+): HardLockSideKind | undefined {
+  if (endpoint === "compact") return "compaction";
+  const input = plainObject(body)?.input;
+  if (Array.isArray(input) && input.some(item => plainObject(item)?.type === "compaction_trigger")) return "compaction";
+  return provenance?.metadata?.request_kind === "compaction" ? "compaction" : undefined;
+}
+
+function targetResolves(config: OcxConfig, model: string): boolean {
+  try {
+    return !("unavailable" in resolveChosenTarget(model, selector => previewRouteModel(config, selector)));
+  } catch {
+    return false;
+  }
+}
+
+export interface HardLockSideRerouteInput {
+  body: unknown;
+  config: OcxConfig;
+  provenance: SessionProvenance | undefined;
+  kind: HardLockSideKind | undefined;
+  /** An enabled shadow intercept matched this request: its operator destination keeps precedence. */
+  shadowMatched: boolean;
+  callerCheck?: MainHardLockCallerCheck;
+  admission?: FallbackAdmission;
+  now?: number;
+}
+
+/**
+ * Rewrite a proven routed session's native side request. Returns the rewrite, or null when the
+ * request keeps today's behavior. Throws FallbackRefusedError when the fallback policy refuses.
+ */
+export async function applyHardLockSideReroute(input: HardLockSideRerouteInput): Promise<MainHardLockFallbackOverride | null> {
+  const { body, config, provenance, kind, shadowMatched, callerCheck, admission, now } = input;
+  if (!kind || shadowMatched) return null;
+  const session = sessionSelectionFor(provenance, config, "own", now);
+  if (session.kind !== "routed") return null;
+  // The proven destination keeps the request's own effort; the configured fallback carries its own.
+  if (targetResolves(config, session.selector)) {
+    return applyMainHardLockFallbackOverride(body, config, now, callerCheck, admission, { model: session.selector });
+  }
+  return resolveMainAccountHardLockFallback(config)
+    ? applyMainHardLockFallbackOverride(body, config, now, callerCheck, admission)
+    : null;
+}
+
+/**
+ * The Responses ingress step, kept here so the hot request file only calls it. Runs before the
+ * #3891 combo recall so a proven routed session decides first; a rewrite carries a compaction
+ * override (identity, ciphertext and credential handling of the cross-provider path) and the
+ * hard-lock override (client selector in the log, fallback-policy guards on later hops).
+ * Returns a response only when the request must end here (refusal or cancellation).
+ */
+export async function hardLockSideRerouteForResponses(
+  req: Request,
+  config: OcxConfig,
+  options: HandleResponsesOptions,
+  body: unknown,
+  provenance: SessionProvenance | undefined,
+): Promise<Response | undefined> {
+  const model = plainObject(body)?.model;
+  const shadow = config.shadowCallIntercept;
+  try {
+    const reroute = await applyHardLockSideReroute({
+      body, config, provenance,
+      kind: hardLockSideKind(body, provenance, "responses"),
+      shadowMatched: Boolean(shadow?.enabled && typeof model === "string" && isShadowSourceModel(model, shadow.sourceModels)),
+      callerCheck: mainHardLockFallbackCallerCheck(req, config, options),
+      admission: options.admission,
+    });
+    if (!reroute) return undefined;
+    options.compactionRoutingOverride = compactionRerouteOverride(
+      config, req.headers, options.compactionRoutingOverride, reroute.sourceModel, reroute.targetModel);
+    options.mainHardLockFallbackOverride = reroute;
+    return undefined;
+  } catch (error) {
+    if (options.abortSignal?.aborted || req.signal.aborted) return clientCancelledResponse();
+    if (error instanceof FallbackRefusedError) return error.response;
+    const mapped = mapCodexAuthContextErrorToResponse(error, { now: Date.now() });
+    if (mapped) return mapped;
+    throw error;
+  }
+}
+
+/**
+ * The /responses/compact step: same decision, same guards. The endpoint has no WebSocket form,
+ * so provenance comes from its HTTP admission. Returns the override to carry, or a response when
+ * the request must end here.
+ */
+export async function hardLockSideRerouteForCompact(
+  req: Request,
+  config: OcxConfig,
+  admission: HandleResponsesOptions["admission"],
+  body: unknown,
+  prior: CompactionRoutingOverride | null | undefined,
+): Promise<{ response: Response } | { override: CompactionRoutingOverride } | undefined> {
+  const options = { ...(admission ? { admission } : {}) } as HandleResponsesOptions;
+  const provenance = captureSessionProvenance(req, config, options, body);
+  try {
+    const reroute = await applyHardLockSideReroute({
+      body, config, provenance, kind: "compaction", shadowMatched: false,
+      callerCheck: mainHardLockFallbackCallerCheck(req, config, options), admission,
+    });
+    return reroute
+      ? { override: compactionRerouteOverride(config, req.headers, prior, reroute.sourceModel, reroute.targetModel) }
+      : undefined;
+  } catch (error) {
+    if (req.signal.aborted) return { response: formatErrorResponse(499, "client_cancelled", "Client cancelled compact request") };
+    if (error instanceof FallbackRefusedError) return { response: error.response };
+    const mapped = mapCodexAuthContextErrorToResponse(error, { now: Date.now() });
+    if (mapped) return { response: mapped };
+    throw error;
+  }
+}
