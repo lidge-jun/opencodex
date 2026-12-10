@@ -8,6 +8,7 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import {
   getMainAccountHardLockStatus,
   resolveMainAccountHardLockFallback,
+  type MainAccountHardLockFallback,
 } from "../../codex/main-account-hard-lock";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
 import { getEligiblePoolAccounts } from "../../codex/routing/selection";
@@ -88,10 +89,12 @@ export async function applyMainHardLockFallbackOverride(
   now?: number,
   callerCheck?: MainHardLockCallerCheck,
   admission?: FallbackAdmission,
+  /** A proven session destination (hard-lock side reroute) instead of the configured fallback; every guard below still applies. */
+  target?: MainAccountHardLockFallback,
 ): Promise<MainHardLockFallbackOverride | null> {
   const parsed = rawModelOf(body);
   if (!parsed) return null;
-  const fallback = resolveMainAccountHardLockFallback(config);
+  const fallback = target ?? resolveMainAccountHardLockFallback(config);
   if (!fallback) return null;
   if (targetsBlockedCanonicalOpenAi(config, fallback.model)) return null;
   if (!isBareOpenAiFamilyModel(parsed.model)

@@ -181,6 +181,7 @@ import {
   compactionRoutingKeepsProviderIdentity,
   type CompactionRoutingOverride,
 } from "./compaction-routing";
+import { hardLockSideRerouteForCompact } from "./hard-lock-side-reroute";
 import { isUsageDebugEnabled } from "../../usage/debug";
 import {
   readJsonRequestBody,
@@ -564,6 +565,9 @@ async function handleResponsesCompactInTurn(
   if (!options.compactionRoutingOverride) {
     options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "compact" }) };
   }
+  const sideReroute = await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
+  if (sideReroute && "response" in sideReroute) return sideReroute.response;
+  if (sideReroute) options = { ...options, compactionRoutingOverride: sideReroute.override };
   const raw = body as { model?: unknown; input?: unknown };
   if (typeof raw.model !== "string" || raw.model.length === 0) {
     return formatErrorResponse(400, "invalid_request_error", "compaction request requires a model");

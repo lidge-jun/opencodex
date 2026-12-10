@@ -192,6 +192,8 @@ import {
 import { acquireUpstreamHostAdmission } from "../../codex/upstream-host-health";
 import { applyCompactionRoutingOverride, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
 import { applyMainHardLockFallbackOverride } from "./main-hard-lock-routing";
+import { captureSessionProvenance, recordSessionSelection } from "./hard-lock-session-provenance";
+import { hardLockSideRerouteForResponses } from "./hard-lock-side-reroute";
 import { FallbackRefusedError, guardFallbackHop } from "../../routing/fallback-policy";
 import { codexAuthContextLogLabel } from "../../codex/account-label";
 import {
@@ -234,7 +236,7 @@ export async function prepareResponsesRequest(
   options.responsesInstructionImage ||= responsesHasInstructionImage(body);
   options.responsesFileImage ||= responsesHasFileImage(body);
   // Remove display-only artifact paths before helpers, combo dispatch and upstream replay.
-  const originalSelector = options.mainHardLockFallbackOverride?.sourceModel ?? options.compactionRoutingOverride?.sourceModel
+  const originalSelector = options.compactionRoutingOverride?.sourceModel ?? options.mainHardLockFallbackOverride?.sourceModel
     ?? (options.comboAttempt || options.policyFallbackCandidate || options.internalDecisionCall || options.memoryModelPhase
       || options.visionDescribeTerminal || options.shadowCallIntercepted ? undefined
       : body && typeof body === "object" ? (body as { model?: unknown }).model : undefined);
@@ -253,6 +255,10 @@ export async function prepareResponsesRequest(
   if (inboundWire === "responses" && options.promptCacheKeyIsSharedCohort !== true) {
     promotePromptCacheKeySession(req.headers, body, options.admission);
   }
+  // Hard-lock side reroutes need the caller's own selection before any step rewrites it.
+  const hardLockProvenance = !concreteSelection && !options.internalDecisionCall && inboundWire === "responses"
+    ? captureSessionProvenance(req, config, options, body) : undefined;
+  recordSessionSelection(hardLockProvenance, config, (body as { model?: unknown } | null)?.model);
   if (!concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses") {
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, {
       endpoint: "responses",
@@ -308,6 +314,10 @@ export async function prepareResponsesRequest(
     && Array.isArray((body as { input?: unknown }).input)
     && ((body as { input: unknown[] }).input).some((item: unknown) =>
       typeof item === "object" && item !== null && (item as { type?: string }).type === "compaction_trigger");
+  if (hardLockProvenance && !memoryModelApplies) {
+    const refusal = await hardLockSideRerouteForResponses(req, config, options, body, hardLockProvenance);
+    if (refusal) return refusal;
+  }
   // Compaction may send the last client-visible bare model after a combo switch.
   // Configured selectors take precedence; otherwise recall before combo dispatch (#3891).
   if (!concreteSelection && !options.compactionRoutingOverride && body && typeof body === "object" && !Array.isArray(body)) {
@@ -449,8 +459,8 @@ export async function prepareResponsesRequest(
         const { model, reasoning } = body as { model?: unknown; reasoning?: unknown };
         try {
           const parsed = parseRequest({ model, reasoning });
-          logCtx.requestedModel ??= options.mainHardLockFallbackOverride?.sourceModel
-            ?? options.compactionRoutingOverride?.sourceModel ?? parsed.modelId;
+          logCtx.requestedModel ??= options.compactionRoutingOverride?.sourceModel
+            ?? options.mainHardLockFallbackOverride?.sourceModel ?? parsed.modelId;
           logCtx.requestedEffort ??= parsed.options.reasoning;
           if (!concreteSelection && !memoryModelApplies && !shadowCallMatches
             && !resolveComboId(config, parsed.modelId) && !resolvePolicyProfileId(config, parsed.modelId)) {
@@ -693,8 +703,8 @@ export async function prepareResponsesRequest(
   fillHermesLogConversationFallback(logCtx, req.headers);
   // A rewritten turn logs the selector the client asked for, so the usage log never
   // claims the operator typed the fallback model themselves.
-  logCtx.requestedModel = options.mainHardLockFallbackOverride?.sourceModel
-    ?? options.compactionRoutingOverride?.sourceModel ?? parsed.modelId;
+  logCtx.requestedModel = options.compactionRoutingOverride?.sourceModel
+    ?? options.mainHardLockFallbackOverride?.sourceModel ?? parsed.modelId;
   logCtx.requestedEffort = parsed.options.reasoning;
   // What this request may spend beyond its input, for the durable spend reservation (#4707).
   // Read from the caller rather than from the adapter's serialized body, because the
