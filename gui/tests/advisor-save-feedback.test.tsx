@@ -8,7 +8,7 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { advisorModelValues } from "../src/advisor-models";
 import { AdvisorActivityTable } from "../src/pages/advisor/AdvisorActivity";
 import { renderToStaticMarkup } from "react-dom/server";
-import { chooseOption, selectTrigger, selectValue } from "./helpers/custom-select";
+import { chooseOption, selectOptions, selectTrigger, selectValue } from "./helpers/custom-select";
 
 const globals = [
   "document",
@@ -326,6 +326,41 @@ test("unlisted saved identifier survives catalog load and unrelated setting save
   await clickSave(container);
   expect(submitted).toEqual({ ...initial, policy: "preflight" });
   await act(async () => root.unmount());
+});
+
+test("Advisor fallback loads, saves and clears independently of the primary model and MCP auto-connect", async () => {
+  const submitted: AdvisorSettings[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as AdvisorSettings;
+    submitted.push(body);
+    return Response.json({ settings: body, runnable: true });
+  }) as typeof fetch;
+  const initial = { ...initialSettings, model: "expert/gpt-first", fallbackModel: "saved/unlisted", autoMountMcp: false };
+  const { root, container } = await mountEditor(initial);
+  try {
+    const primary = selectTrigger(container, "#advisor-model");
+    const fallback = selectTrigger(container, "#advisor-fallback-model");
+    const autoMount = container.querySelector<HTMLInputElement>("#advisor-auto-mount-mcp")!;
+    expect(fallback.getAttribute("aria-label")).toBe("Fallback model");
+    expect(selectValue(fallback)).toBe("saved/unlisted");
+    expect((await selectOptions(fallback)).find(option => option.value === initial.model)?.disabled).toBe(true);
+    expect(autoMount.checked).toBe(false);
+
+    await chooseOption(fallback, "expert/gpt-second");
+    await clickSave(container);
+    expect(submitted[0]).toEqual({ ...initial, fallbackModel: "expert/gpt-second" });
+    expect(selectValue(primary)).toBe(initial.model);
+
+    await act(async () => { autoMount.click(); });
+    await clickSave(container);
+    expect(submitted[1]).toEqual({ ...initial, fallbackModel: "expert/gpt-second", autoMountMcp: true });
+
+    await chooseOption(fallback, "");
+    await clickSave(container);
+    expect(submitted[2]).toEqual({ ...initial, fallbackModel: "", autoMountMcp: true });
+    expect(selectValue(fallback)).toBe("");
+    expect(selectValue(primary)).toBe(initial.model);
+  } finally { await act(async () => root.unmount()); }
 });
 
 test("catalog failure preserves current selection and retry loads canonical choices", async () => {
