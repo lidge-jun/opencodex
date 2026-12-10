@@ -427,7 +427,7 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
+reset-credits <id|main> [--consume --yes [--credit-id <credit-id> --operation-id <uuid>]]  Inspect or consume Codex reset credits.
 grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
@@ -711,6 +711,13 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 ### `ocx account reset-credits <id|main> [--consume --yes]`
 
 Inspeccione los créditos de reinicio Codex para una cuenta. Consumir un crédito es destructivo y requiere `--consume` y `--yes`.
+
+Para gastar un crédito concreto, pasa su ID de la salida de inspección con
+`--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Sin `--credit-id`, el servidor elige qué
+crédito gastar. `--credit-id` solo es válido con un consumo confirmado; un valor vacío o mal formado se
+rechaza antes de enviar ninguna solicitud. Un proxy demasiado antiguo para elegir un crédito responde con un
+error, y la CLI no recurre a un consumo que dejaría que ese proxy eligiera el crédito.
+El ID de operación debe ser un UUIDv4. Consérvalo junto con el ID de crédito y reutiliza ambos al reintentar la misma redención.
 
 Después de un `reset` confirmado, el nuevo uso puede recuperar el tiempo de reutilización derivado del restablecimiento compartido elegible existente de la misma cuenta. Las cuentas en pausa, las cuentas que necesitan reautenticación y los tiempos de reutilización propiedad de una sonda en curso quedan excluidos de esta recuperación. Una actualización de uso fallida u ocupada tras el consumo confirmado no requiere otro crédito: vuelva a comprobar el uso en lugar de repetir `--consume`. El éxito del consumo no garantiza la capacidad de rotación; consulte el [contrato de recuperación de la API de gestión](/es/reference/management-api/#codex-authentication-delegation) para restablecer/reproducir, frescura y límites de alcance.
 
