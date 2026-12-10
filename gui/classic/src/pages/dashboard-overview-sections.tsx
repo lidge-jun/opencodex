@@ -442,7 +442,7 @@ function VisionAdvancedPopover({ t, open, triggerRef, onClose, maxValue, maxInva
 export function DashboardSidecarPanels({ d }: { d: Dash }) {
   const {
     t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless,
-    toggleCodexClientCompaction,
+    toggleCodexClientCompaction, toggleReplayRefusalRetryable,
     sidecar, sidecarSaving, sidecarModels, visionModels, models, saveSidecar,
     sidecarCodexApply,
     shadowCall, shadowCallSaving, shadowCallError, shadowCallHelpTriggerRef, shadowCallHelpOpen, setShadowCallHelpOpen, saveShadowCall,
@@ -556,6 +556,20 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
             aria-label={t("dash.codexClientCompaction")}
             aria-pressed={settings?.codexClientCompaction ?? false}
           >
+            <span className="knob" />
+          </button>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="spread">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="font-semibold">{t("dash.replayRefusalRetryable")}</div>
+            <div className="muted setting-hint">{t("dash.replayRefusalRetryableHint")}</div>
+          </div>
+          <button type="button" className={`switch ${settings?.replayRefusalRetryable ?? false ? "on" : ""}`}
+            onClick={toggleReplayRefusalRetryable} disabled={!settings || settingsSaving || syncing}
+            aria-label={t("dash.replayRefusalRetryable")} aria-pressed={settings?.replayRefusalRetryable ?? false}>
             <span className="knob" />
           </button>
         </div>
