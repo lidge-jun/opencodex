@@ -89,8 +89,12 @@ opencodex 会跳过已禁用、不可路由、不健康、处于冷却中，或�
 
 调用方必须使用 Responses
 格式，最终目标必须采用规范的 ChatGPT Codex 转发配置，即 `adapter: "openai-responses"`、
-`authMode: "forward"` 和准确的基础地址 `https://chatgpt.com/backend-api/codex`。OpenAI API key
-provider、自定义 OpenAI 兼容网关、最终发往其他 provider 的请求，以及非 Responses 调用都不会被改写。
+`authMode: "forward"` 和准确的基础地址 `https://chatgpt.com/backend-api/codex`。这是默认条件。
+要测试运行在官方 OpenAI API 上的子代理生成的**新** V2 消息，还需在代理进程中设置
+`OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1`，并为发送方模型启用现有的明文设置。这个开关只额外放行
+向 `https://api.openai.com/v1/responses` 发送、使用 key 认证的 `openai-responses` 适配器。
+子代理的回复因此可被接收方 provider 读取，并可能保留在历史中。自定义网关、最终发往其他
+provider 的请求以及非 Responses 调用仍被排除；两个开关都不会解码更早的消息。
 
 对于符合条件的 v2 请求，opencodex 只识别工具目录顶层的 `collaboration` namespace，而且它必须直接包含
 `spawn_agent`。目录可以位于顶层 `tools`；如果该字段不存在，也可以位于首个输入项的 developer

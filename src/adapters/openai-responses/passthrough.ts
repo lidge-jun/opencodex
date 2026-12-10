@@ -19,6 +19,7 @@ import {
   isCanonicalOpenAiForwardProvider,
   isOpenAiOperatedResponsesDestination,
   supportsNativeResponsesCompactionTrigger,
+  supportsPlaintextV2AgentMessages,
 } from "../../providers/openai-tiers";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { rewriteRoutedCustomToolsForUpstream, validateFinalCustomToolCompatibility } from "../../responses/custom-tool-compat";
@@ -357,7 +358,19 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         outBody = rewritten.body;
         convertedRoutedToolSearchNames = rewritten.names;
       }
+      const compilePlaintextV2 = () => {
+        const prepared = preparePlaintextV2AgentMessages(outBody);
+        outBody = prepared.body;
+        if (prepared.namespaceAliased) {
+          plaintextV2AgentMessageToolNames = prepared.toolNames;
+          plaintextV2AgentMessageAliasedToolNames = prepared.aliasedAgentMessageToolNames;
+        }
+      };
       if (!isCanonicalOpenAiForwardProvider(provider)) {
+        // The public API uses flat tools. Compile before lowering; response restoration
+        // reverses the steps (flat names first, then V2 aliases).
+        if (parsed._plaintextV2AgentMessages && parsed._compactionRequest !== true
+          && supportsPlaintextV2AgentMessages(provider)) compilePlaintextV2();
         // Codex 0.147 emits private namespace tool groups, while public/third-party Responses
         // gateways accept only flat tool variants. Run after custom/tool-search lowering so
         // namespace children already carry their final public kind before they are promoted.
@@ -423,12 +436,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       outBody = repairUnidentifiedToolOutputItems(outBody);
       outBody = stripKimiEmptyAssistantMessages(outBody, url);
       if (parsed._plaintextV2AgentMessages === true && isCanonicalOpenAiForwardProvider(provider)) {
-        const prepared = preparePlaintextV2AgentMessages(outBody);
-        outBody = prepared.body;
-        if (prepared.namespaceAliased) {
-          plaintextV2AgentMessageToolNames = prepared.toolNames;
-          plaintextV2AgentMessageAliasedToolNames = prepared.aliasedAgentMessageToolNames;
-        }
+        compilePlaintextV2();
       }
       const threadServingIdentityChanged = parsed._stripReasoningEncryptedContent === true;
       const stripNativeCompaction = parsed._stripNativeCompactionEncryptedContent === true
