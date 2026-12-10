@@ -23,4 +23,10 @@ describe("main account hard-lock message", () => {
       expect(message).toContain("Set a fallback model for the main-account lock, switch to Pool mode");
     }
   });
+  test("offers the per-window unlock from the main card or the CLI, naming the blocked window", () => {
+    expect(formatMainHardLockMessage(details, 0)).toContain(
+      "You can also allow both windows up to 100% until their reset from the main account card or with `ocx system settings --main-account-hard-lock-unlock both`.");
+    const weekly = formatMainHardLockMessage({ windows: [{ kind: "long", period: "weekly", percent: 99, threshold: 98 }], mode: "direct", recheck: "not-needed" }, 0);
+    expect(weekly).toContain("You can also allow this window up to 100% until its reset from the main account card or with `ocx system settings --main-account-hard-lock-unlock long`.");
+  });
 });

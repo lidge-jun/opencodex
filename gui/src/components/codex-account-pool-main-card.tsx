@@ -12,8 +12,7 @@ import type { TFn } from "../i18n/shared";
 import type { MainDeviceReauthState } from "./use-main-device-reauth";
 import { LoginHint } from "./login-url-block";
 import type { NoticeTone } from "../ui";
-import { navigateHash } from "../hash-routing";
-import { hardLockThresholds } from "../hooks/useCodexAccountPool";
+import { MainHardLockBanner } from "./main-hard-lock-banner";
 import QuotaBars from "./QuotaBars";
 import { AccountMore, AccountRow, AccountSetting } from "./v2-accounts/account-row";
 import { InlineBanner } from "./v2-accounts/surface";
@@ -30,6 +29,9 @@ import {
 
 export function CodexAccountPoolMainCard({
   t,
+  apiBase = "",
+  targetKey,
+  onHardLockChanged = async () => true,
   main,
   isMainActive,
   accountModeState,
@@ -57,6 +59,9 @@ export function CodexAccountPoolMainCard({
   loading = false,
 }: {
   t: TFn;
+  apiBase?: string;
+  targetKey?: string;
+  onHardLockChanged?: () => Promise<boolean>;
   main: CodexAccountEntry | undefined;
   creditsVisible?: boolean;
   loading?: boolean;
@@ -244,15 +249,7 @@ export function CodexAccountPoolMainCard({
     >
       {(policy?.enabled || policy?.externalUsage || healthSummary || inCooldown || showReauth || showDoctor) && (
         <div className="acc-row__notes">
-          {policy?.enabled && (
-            <div className={`codex-main-hard-lock-status${hardLocked ? " is-blocked" : ""}`}>
-              <p role="status">{t(hardLocked ? "codexAuth.mainHardLockBlocked"
-                : policy.state === "ready" ? "codexAuth.mainHardLockMonitoring" : "codexAuth.mainHardLockUnknown", hardLockThresholds(policy.thresholds))}</p>
-              {onManageMainHardLock
-                ? <button type="button" className="link-btn" onClick={onManageMainHardLock}>{t("codexAuth.mainHardLockManage")}</button>
-                : <button type="button" className="link-btn" onClick={() => navigateHash("codex-set")}>{t("codexAuth.mainHardLockManage")}</button>}
-            </div>
-          )}
+          {policy?.enabled && <MainHardLockBanner key={`${targetKey ?? apiBase}:${apiBase}`} policy={policy} apiBase={apiBase} targetKey={targetKey} identity={main ? `${main.logLabel ?? ""}:${main.email}` : undefined} onChanged={onHardLockChanged} onManage={onManageMainHardLock} />}
           {policy?.externalUsage && <div className="codex-main-hard-lock-status is-blocked"><p role="status">{t("codexAuth.mainExternalUsageWarning")}</p></div>}
           {healthSummary && (
             <div className="card-sub faint"><span>{healthSummary}</span>{doctorButton}</div>

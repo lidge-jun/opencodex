@@ -21,5 +21,11 @@ export function formatMainHardLockMessage(details: MainHardLockRefusalDetails, n
   const remedy = details.mode === "pool"
     ? " Another pool account will be used when one is eligible; you can also turn off main-account protection in Settings."
     : " Set a fallback model for the main-account lock, switch to Pool mode, or turn off main-account protection in Settings.";
-  return lead + check + remedy;
+  // The unlock is per window and ends at that window's reset (or an OpenCodex restart).
+  const kinds = new Set(details.windows.map(window => window.kind));
+  const target = kinds.size > 1 ? "both" : kinds.has("short") ? "short" : "long";
+  const unlock = details.windows.length === 0 ? "" : target === "both"
+    ? " You can also allow both windows up to 100% until their reset from the main account card or with `ocx system settings --main-account-hard-lock-unlock both`."
+    : " You can also allow this window up to 100% until its reset from the main account card or with `ocx system settings --main-account-hard-lock-unlock " + target + "`.";
+  return lead + check + remedy + unlock;
 }

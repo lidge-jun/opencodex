@@ -544,7 +544,7 @@ Opted-in main-account credit renewal follows the [spendable credit contract](ope
 
 `src/codex/account-use-remaining.ts` owns the persistent, default-off
 `codexUseRemainingQuotaAccountIds` opt-in. Effective auto-switch thresholds resolve to zero
-for listed accounts; main protection resolves to 100% in both governing windows.
+for listed accounts; the main hard lock is bypassed in both governing windows.
 Underlying thresholds remain stored, and disabling restores their current values.
 Account deletion removes its opt-in. No cooldown, pause, eligibility or credit-spending
 permission is removed. Selected-main and caller-owned Direct materialization use the same policy.
@@ -552,11 +552,9 @@ permission is removed. Selected-main and caller-owned Direct materialization use
 the live preference when persistence fails; GET never saves. Coverage is in
 `tests/codex-integration/codex-use-remaining-quota.test.ts` and the existing main-auth suite.
 
-The main-account admission policy defaults to 90% for short windows and 98% for long windows;
+The main-account admission policy defaults to 98% for both short and long windows;
 `codexMainAccountHardLockThresholds` permits ordered integer thresholds from 80 through 100.
-Policy evidence retention uses the minimum configurable 80%, so a partial update or elapsed reset
-cannot erase a reading that may block under an allowed configuration. Fresh lower usage and
-validated window-absence evidence still own recovery.
+Each window blocks independently. Its own passed known reset releases it and requests a fresh usage read; a missing reset keeps a measured block until fresh evidence. Use-remaining and authorized spendable credits bypass the lock. `src/codex/main-account-hard-lock-override.ts` keeps per-window unlocks in process memory; they end at the window reset, main identity change, changed reset, restart, or at most one window length when the reset is unknown.
 
 A hard-lock refusal reaches every Responses client as HTTP 429 with `error.type`/`error.code`
 `usage_limit_reached` (#7046), on HTTP through `cooldownErrorResponse` and on the WebSocket
