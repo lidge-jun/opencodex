@@ -3,7 +3,7 @@ import { isProxyError, ownedChatErrorPayload } from "../../lib/client-error-body
 import type { AdapterEvent, OcxConfig } from "../../types";
 import { carryResponseToolOwnership } from "./response-tool-ownership";
 import { routeConcreteModel, type RouteResult } from "../../router";
-import { resolveComboId } from "../../combos/identifiers";
+import { preservesPhysicalComboProvider, resolveComboId } from "../../combos/identifiers";
 import { copyPlainData } from "../../lib/plain-data";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import type { TranslatorBudget } from "../../lib/translator-budget";
@@ -98,6 +98,10 @@ function routed(route: RouteResult, kind: "compaction-v1" | "compaction-v2"): bo
       : supportsNativeResponsesCompactionTrigger(route.provider));
 }
 
+function resolvesToCombo(config: OcxConfig, selector: string): boolean {
+  return !preservesPhysicalComboProvider(config) && resolveComboId(config, selector) !== null;
+}
+
 /** One reader, bounded bytes, and an exact replacement body; never clone a live stream. */
 async function bufferedJson(response: Response, signal: AbortSignal): Promise<{ response: Response; json?: Record<string, unknown> }> {
   const bytes = await readBoundedResponseBytes(response, { signal, maxBytes: MAX_BYTES, inactivityTimeoutMs: 300_000 });
@@ -124,7 +128,7 @@ export async function runWithCompactionRecovery(
   const recovery = readCompactionRecoveryConfig(config.compactionRecovery);
   const kind = options.compactionRecoveryKind ?? "compaction-v2";
   if (!recovery || options.compactionRecoveryAttempted || options.comboAttempt || (options.inboundWire && options.inboundWire !== "responses")
-    || resolveComboId(config, recovery.model)) {
+    || resolvesToCombo(config, recovery.model)) {
     return dispatch(req, config, logCtx, options);
   }
   let snapshot: Record<string, unknown> | undefined;
@@ -188,7 +192,7 @@ export async function runWithCompactionRecovery(
     if (isAutomaticReplayBlocked(response) && (!response.ok || !hasResponseMediaType(response.headers, "application/json"))) return keep(response);
     let target: RouteResult;
     try { target = routeConcreteModel(config, recovery.model); } catch { return keep(response); }
-    if (!routed(target, kind) || identity(sourceRoute) === identity(target)) return keep(response);
+    if (target.credentialDomainRewrite || !routed(target, kind) || identity(sourceRoute) === identity(target)) return keep(response);
     const budget = options.sendBudget;
     const settleSourceSends = () => budget && isRequestExecutionBudget(budget)
       ? settlePhysicalSends(logCtx, budget, sendsBefore, spentBefore, sourceReportedSends) : 0;
@@ -250,7 +254,7 @@ export async function runWithCompactionRecovery(
       refusal: isTerminalRefusalCode(code), upstreamFailure: sourceSends > 0,
     });
     // The original attempt may have yielded while an operator assigned this selector to a combo.
-    if (!decision.recover || !budget || !isRequestExecutionBudget(budget) || resolveComboId(config, decision.model)) return keep(response);
+    if (!decision.recover || !budget || !isRequestExecutionBudget(budget) || resolvesToCombo(config, decision.model)) return keep(response);
     const fallbackBeforeSends = physicalSends(logCtx);
     const fallbackBeforeUsed = budget.used;
     const reservation = budget.reserveDispatch({ sendClass: "combo-failover", targetKey: `compaction:${identity(target)}`, countedExternally: true, replaySafe: true });
@@ -320,6 +324,7 @@ export async function runWithCompactionRecovery(
       }
       fallback = await dispatch(child, config, logCtx, {
         ...options, clientModelLabel: firstOptions.clientModelLabel, compactionRecoveryAttempted: true, compactionRecoveryPermit: recoveryPermit,
+        compactionRecoveryTargetProvider: target.providerName,
         compactionRoutingOverride: { sourceModel: originalModel },
         onRequestBodyRead: undefined, onRequestBodyParsed: undefined,
         onCompactionRecoveryRoute: undefined, onCompactionRecoveryAdapterEvent: undefined,

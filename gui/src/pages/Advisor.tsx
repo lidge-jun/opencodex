@@ -156,6 +156,8 @@ export function AdvisorEditor({
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   const modelMissing = draft.enabled && draft.model.trim() === "";
   const consentMissing = draft.enabled && draft.model.trim() !== "" && draft.contextSharingConsent !== "v1";
+  const primaryModel = draft.model.trim();
+  const fallbackRepeatsPrimary = primaryModel !== "" && draft.fallbackModel?.trim() === primaryModel;
 
   return (
     <>
@@ -205,6 +207,7 @@ export function AdvisorEditor({
                 disabled={saving}
                 onChange={fallbackModel => edit({ fallbackModel })}
               />
+              {fallbackRepeatsPrimary && <Notice tone="warn">{t("advisor.fallbackRepeatsPrimary")}</Notice>}
             </div>
           )}
         />

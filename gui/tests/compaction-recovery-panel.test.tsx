@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, StrictMode } from "react";
+import type { ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 import CompactionRecoveryPanel from "../src/components/CompactionRecoveryPanel";
 import { en } from "../src/i18n/en";
@@ -77,14 +78,15 @@ afterEach(async () => {
   }
 });
 
-async function render(apiBase = "", readOnly = false) {
+async function render(apiBase = "", readOnly = false,
+  catalog: Partial<Pick<ComponentProps<typeof CompactionRecoveryPanel>, "models" | "providers">> = {}) {
   if (!root) {
     container = win.document.createElement("div") as unknown as HTMLDivElement;
     win.document.body.appendChild(container);
     root = (await import("react-dom/client")).createRoot(container);
   }
   await act(async () => { root!.render(<StrictMode><LanguageProvider>
-    <CompactionRecoveryPanel apiBase={apiBase} models={models} providers={providers} readOnly={readOnly} />
+    <CompactionRecoveryPanel apiBase={apiBase} models={models} providers={providers} {...catalog} readOnly={readOnly} />
   </LanguageProvider></StrictMode>); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
 }
@@ -221,6 +223,37 @@ test("allows disabling a saved setting while combo eligibility is unavailable", 
   await click(en["models.settingsReload"]);
   expect(modelPicker().disabled).toBe(false);
   expect(button(save).disabled).toBe(false);
+});
+
+test("the physical combo namespace is selectable with no configured combos", async () => {
+  await render("", false, {
+    models: [...models, { id: "rescue", provider: "combo", namespaced: "combo/rescue" }],
+    providers: [...providers, { name: "combo", adapter: "devin", baseUrl: "https://combo.example", hasApiKey: true }],
+  });
+  expect((await selectOptions(modelPicker())).map(option => option.value))
+    .toEqual(["", "gateway/summary", "openai-apikey/api", "combo/rescue"]);
+  await chooseOption(modelPicker(), "combo/rescue");
+  await click(en["compactionRecovery.enabled"]);
+  expect(container.textContent).toContain(en["compactionRecovery.dataNotice"]);
+  await click(en["common.save"]);
+  expect(writes).toEqual([{ compactionRecovery: { enabled: true, model: "combo/rescue" } }]);
+});
+
+test("a saved cross-provider redirect is unavailable and can still be disabled", async () => {
+  setting = { enabled: true, model: "gateway/summary" };
+  await render("", false, {
+    models: models.map(model => model.namespaced === "gateway/summary"
+      ? { ...model, compactionRecoveryRedirected: true } : model),
+  });
+  const enabled = en["compactionRecovery.enabled"];
+  const save = en["common.save"];
+  expect((await selectOptions(modelPicker())).find(option => option.value === "gateway/summary")?.disabled).toBe(true);
+  expect(container.textContent).not.toContain(en["compactionRecovery.dataNotice"]);
+  await click(enabled);
+  await click(save);
+  expect(writes).toEqual([{ compactionRecovery: { enabled: false, model: "gateway/summary" } }]);
+  await click(enabled);
+  expect(button(save).disabled).toBe(true);
 });
 
 test("hides the setting on older servers and disables edits in read-only views", async () => {

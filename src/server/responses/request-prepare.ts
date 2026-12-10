@@ -393,6 +393,9 @@ export async function prepareResponsesRequest(
     return markProxyError(formatErrorResponse(400, "invalid_request_error", "A JEV decision model cannot be a JEV combo"));
   }
   if (comboId && Object.hasOwn(config.combos ?? {}, comboId)) {
+    if (options.compactionRecoveryTargetProvider !== undefined) {
+      return markProxyError(formatErrorResponse(400, "invalid_request_error", "Compaction recovery requires a provider model"));
+    }
     options.onRequestBodyRead?.();
     // The Antigravity direct lane is decided for one concrete route; a body that reached a combo
     // goes through the combo's own child loop with the full bridge conversation.
@@ -803,6 +806,11 @@ export async function prepareResponsesRequest(
     return { from, to: selector, pinned: true };
   };
   const captureInboundRoutePolicy = (candidate: RouteResult, captureRequestPolicy = true): RouteResult => {
+    const recoveryProvider = options.compactionRecoveryTargetProvider;
+    if (recoveryProvider !== undefined && (candidate.providerName !== recoveryProvider
+      || candidate.credentialDomainRewrite || candidate.combo || candidate.routeKind === "policy")) {
+      throw new Error("Compaction recovery target no longer resolves to the selected provider");
+    }
     // Router-collapsed aliases bypass the combo loop. Re-pick before capturing destination
     // policy so random/RR cannot refuse while an unmetered target is still usable.
     const collapsed = candidate.combo && config.combos?.[candidate.combo.comboId];

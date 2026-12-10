@@ -364,6 +364,38 @@ test("Advisor fallback loads, saves and clears independently of the primary mode
   } finally { await act(async () => root.unmount()); }
 });
 
+test("Advisor warns about a saved or newly matching fallback without clearing it", async () => {
+  const submitted: AdvisorSettings[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const settings = JSON.parse(String(init?.body)) as AdvisorSettings;
+    submitted.push(settings);
+    return Response.json({ settings, runnable: true });
+  }) as typeof fetch;
+  const initial = { ...initialSettings, model: "expert/gpt-first", fallbackModel: "expert/gpt-first" };
+  const { root, container } = await mountEditor(initial);
+  const warning = "The primary and fallback selections match.";
+  const fallback = selectTrigger(container, "#advisor-fallback-model");
+  try {
+    expect(container.querySelector(".notice-warn")?.textContent).toContain(warning);
+    expect(selectValue(fallback)).toBe(initial.fallbackModel);
+    expect(container.textContent).toContain("resolves to the worker’s model");
+
+    await chooseOption(selectTrigger(container, "#advisor-policy"), "preflight");
+    await clickSave(container);
+    expect(submitted[0]).toEqual({ ...initial, policy: "preflight" });
+
+    await setModel(container, "expert/gpt-second");
+    expect(container.textContent).not.toContain(warning);
+    await setModel(container, "expert/gpt-first");
+    expect(container.querySelector(".notice-warn")?.textContent).toContain(warning);
+
+    await chooseOption(fallback, "");
+    expect(container.textContent).not.toContain(warning);
+    await clickSave(container);
+    expect(submitted[1]).toEqual({ ...initial, policy: "preflight", fallbackModel: "" });
+  } finally { await act(async () => root.unmount()); }
+});
+
 test("catalog failure preserves current selection and retry loads canonical choices", async () => {
   let attempts = 0;
   const { root, container } = await mountEditor(initialSettings, () => {

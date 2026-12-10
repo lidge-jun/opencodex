@@ -311,7 +311,24 @@ Una compactación enrutada de Vertex AI conserva el historial existente si el mo
 }
 ```
 
-Utilice un modelo autorizado configurado independientemente con suficiente contexto para la entrada fallida. La habilitación de la recuperación permite al proveedor de ese modelo recibir el historial de compactación y cobrar por el intento adicional cuando se ejecuta la recuperación; las compactaciones exitosas ordinarias no incurren en ninguna llamada adicional. La opción está desactivada cuando está ausente o desactivado. La administración autenticada existente API acepta este bloque a través de `PUT /api/settings`; envíe `compactionRecovery: null` para eliminarlo. Una edición de archivo directa debe seguir el flujo de trabajo normal de configuración de stop-proxy. Esta configuración no cambia el inicio de sesión, el modelo ordinario de la conversación, el ID de proveedor de Codex o el compositor de escritorio.
+En **Detalles del proxy → Compactación y razonamiento → Recuperación de la compactación**,
+seleccione un modelo de recuperación, active la opción y guarde los cambios. El interruptor
+permite desactivar la recuperación y conservar el modelo seleccionado, incluso cuando ese
+modelo ya no está disponible. Seleccione un modelo disponible antes de volver a activarla.
+El selector excluye los proveedores que admiten de forma nativa ambos protocolos de
+compactación y los identificadores que se resuelven a un combo, incluidos los alias de combo
+que coinciden con el ID de un modelo de proveedor. Si un identificador guardado se convierte
+en un alias de combo, el proxy omite la recuperación para ese identificador. Utilice un modelo
+autorizado, configurado de forma independiente y con contexto suficiente para la entrada fallida.
+
+Al activar la recuperación, el proveedor que atiende el intento puede recibir el historial
+de compactación y cobrar por ese intento adicional. Una compactación que se completa con
+normalidad no genera llamadas adicionales. La recuperación está desactivada de forma
+predeterminada. La API de administración autenticada acepta este bloque mediante
+`PUT /api/settings`. Envíe `compactionRecovery: null` para eliminarlo. Para editar el archivo
+directamente, siga el procedimiento habitual de configuración con el proxy detenido.
+Esta opción conserva el inicio de sesión, el modelo habitual de la conversación, el ID de
+proveedor de Codex y el compositor de escritorio.
 
 Un veto explícito del modelo de emergencia llega al cliente como `x-should-retry: false`. Un error `upstream_reset_replay_refused` en una respuesta almacenada en búfer también devuelve 429/false de forma predeterminada. Si se activa `replayRefusalRetryable` y no se ha recibido un veto explícito, ese código puede devolver HTTP 502 y `x-should-retry: true`. La respuesta al cliente omite los diagnósticos del proveedor.
 

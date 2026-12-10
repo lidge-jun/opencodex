@@ -164,10 +164,14 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
 
   const unavailableProviders = new Set(providers.filter(provider => provider.disabled || provider.nativeOnlyCompaction
     || isCanonicalOpenAiForwardProvider(provider)).map(provider => provider.name));
-  const catalogCombos = new Set(models.filter(model => model.provider === "combo").map(model => model.namespaced));
-  const resolvesToCombo = (selector: string) => comboModels?.has(selector) || catalogCombos.has(selector) || selector.startsWith("combo/");
+  const physicalComboProvider = comboModels?.size === 0 && providers.some(provider => provider.name === "combo");
+  const catalogCombos = new Set(models.filter(model => model.provider === "combo"
+    && !(physicalComboProvider && model.namespaced.startsWith("combo/"))).map(model => model.namespaced));
+  const resolvesToCombo = (selector: string) => comboModels?.has(selector) || catalogCombos.has(selector)
+    || (!physicalComboProvider && selector.startsWith("combo/"));
+  const redirectedModels = new Set(models.filter(model => model.compactionRecoveryRedirected).map(model => model.namespaced));
   const choices = comboModels === null ? [] : [...new Set(models.filter(model => !model.native && !model.disabled
-    && !resolvesToCombo(model.namespaced) && !unavailableProviders.has(model.provider))
+    && !resolvesToCombo(model.namespaced) && !redirectedModels.has(model.namespaced) && !unavailableProviders.has(model.provider))
     .map(model => model.namespaced))];
   const options = [
     { value: "", label: t("compactionRecovery.chooseModel"), disabled: true },
@@ -180,8 +184,8 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
   const disabled = readOnly || status === "loading" || status === "loadFailed" || status === "saving" || saved === undefined;
   const changed = !sameSetting(draft, saved ?? null);
   const activating = draft.enabled && (!saved?.enabled || draft.model !== saved.model);
-  const comboTarget = resolvesToCombo(draft.model);
-  const missingTarget = !draft.model || (draft.enabled && (comboModels === null || comboTarget))
+  const restrictedTarget = resolvesToCombo(draft.model) || redirectedModels.has(draft.model);
+  const missingTarget = !draft.model || (draft.enabled && (comboModels === null || restrictedTarget))
     || (activating && !choices.includes(draft.model));
   const update = (value: Partial<Setting>) => {
     setDraft(current => ({ ...current, ...value }));
@@ -205,7 +209,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
       <button type="button" className="btn btn-primary btn-sm" disabled={disabled || busy || status === "verificationFailed" || !changed || missingTarget}
         onClick={() => { void request(draft); }}>{status === "saving" ? t("common.saving") : t("common.save")}</button>
     </div>
-    {draft.enabled && comboModels !== null && !comboTarget && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}
+    {draft.enabled && choices.includes(draft.model) && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}
     {(status === "loadFailed" || status === "verificationFailed") && <div className="notice notice-err" role="alert">{t("compactionRouting.loadFailed")} <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void request(status === "verificationFailed" ? "verify" : "load"); }}>{t("common.retry")}</button></div>}
     {comboLoadFailed && <div className="notice notice-err" role="alert">{t("pws.firstResponse.modelsFailed")} <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void loadCombos(); }}>{t("models.settingsReload")}</button></div>}
     {status === "saveFailed" && <div className="notice notice-err" role="alert">{t("compactionRouting.saveFailed")}</div>}
