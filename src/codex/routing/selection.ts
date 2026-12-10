@@ -229,6 +229,9 @@ export function getEligiblePoolAccounts(
   candidateOptions?: { includedOnly?: boolean; accept?: (accountId: string) => boolean },
 ): readonly string[] {
   const excludedPlans = excludedCodexPoolPlanKeys(config);
+  // Exact-refusal routing must exclude failed alternatives before strategy and priority selection.
+  const excludeFailedCandidates = skipFailoverReadyCandidates
+    || (selectionOptions?.observedDeniedModelAccountIds?.size ?? 0) > 0;
   const ids = (config.codexAccounts ?? [])
     .filter(account => isSelectableCodexPoolAccount(account)
       && account.id !== excludeId
@@ -236,7 +239,7 @@ export function getEligiblePoolAccounts(
       && !isCodexAccountPlanExcluded(config, account.id, excludedPlans)
       && !isCodexAccountHeldAtUsageLimit(config, account.id, now, selectionOptions)
       && !isAccountNeedsReauth(account.id)
-      && (!skipFailoverReadyCandidates || !shouldFailover(config, account.id, now)))
+      && (!excludeFailedCandidates || !shouldFailover(config, account.id, now)))
     .filter(account => getCodexQuotaHealthSnapshot(account.id, quotaScope, now) === null)
     .filter(account => !isCodexAccountSoftAvoided(account.id, now))
     .filter(account => !failureWindowSteersNewThreads(config, account.id, now))
@@ -260,7 +263,7 @@ export function getEligiblePoolAccounts(
     && !isCodexQuotaAvoided(MAIN_CODEX_ACCOUNT_ID, quotaScope, now)
     && !isCodexPoolRefreshCooling(MAIN_CODEX_ACCOUNT_ID, now)
     && !isCodexAccountHeldAtUsageLimit(config, MAIN_CODEX_ACCOUNT_ID, now, selectionOptions)
-    && (!skipFailoverReadyCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
+    && (!excludeFailedCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
     && isCodexAccountUsable(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions)
   ) {
     ids.unshift(MAIN_CODEX_ACCOUNT_ID);
@@ -275,8 +278,10 @@ export function getEligiblePoolAccounts(
   const pinned = pinnedCodexAccountId(config);
   const ranks = selectionOptions?.daybreakAccountRanks;
   const accepted = candidateOptions?.accept ? ids.filter(candidateOptions.accept) : ids;
-  const ranked = ranks && accepted.length > 1 ? newestDaybreakAccounts(accepted, ranks, pinned) : accepted;
-  let candidates = withoutModelDeniedAccounts(ranked, selectionOptions?.deniedModelAccountIds, pinned);
+  // Prefer no observed refusal, then roster presence, then Daybreak recency, credits and priority.
+  const unrefused = withoutModelDeniedAccounts(accepted, selectionOptions?.observedDeniedModelAccountIds, pinned);
+  const rostered = withoutModelDeniedAccounts(unrefused, selectionOptions?.deniedModelAccountIds, pinned);
+  let candidates = ranks && rostered.length > 1 ? newestDaybreakAccounts(rostered, ranks, pinned) : rostered;
   const includedOnly = candidateOptions?.includedOnly === true;
   if (config.codexPool?.creditsLast === true && (includedOnly || pinned === undefined
     || !candidates.includes(pinned) || !hasCodexQuotaHeadroom(config, pinned, selectionOptions, now))) {
@@ -846,9 +851,28 @@ export function preferModelEntitledAccount(
   if (pinnedCodexAccountId(config) === active) return active;
   // The eligible list restores denied members when filtering would empty it, so re-filter here:
   // moving from one denied account to another buys nothing and costs the warm prefix.
-  const entitled = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions)
-    .filter(id => !denied.has(id));
+  const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions);
+  let entitled = candidates.filter(id => !denied.has(id));
+  // Roster absence is weaker than an exact refusal. If every candidate has some negative
+  // evidence, still try an otherwise eligible account that has not itself refused.
+  if (entitled.length === 0 && selectionOptions?.observedDeniedModelAccountIds?.has(active)) {
+    entitled = candidates.filter(id => !selectionOptions.observedDeniedModelAccountIds?.has(id));
+  }
   return pickLowestUsageAmong(config, entitled, selectionOptions, now) ?? active;
+}
+
+/** A confirmed model refusal can release affinity, subject to explicit pins and upload scope. */
+export function modelRefusalAffinityReplacement(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+): string | null {
+  if (!selectionOptions?.observedDeniedModelAccountIds?.has(accountId)
+    || selectionOptions.retainAccountForUploadedFiles === true) return null;
+  const replacement = preferModelEntitledAccount(config, accountId, now, quotaScope, selectionOptions);
+  return replacement === accountId ? null : replacement;
 }
 
 /**

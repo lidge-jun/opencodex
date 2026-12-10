@@ -1682,15 +1682,16 @@ export const ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS: ReadonlySet<string> = n
  * selection must be left exactly as it was.
  *
  * Roster absence counts only for the legacy preferred set; all registered ungated natives also
- * read exact upstream refusals. `unknown` covers an unconfirmed account or a roster under a client
- * version too old to return the model, and an expired or credential-stale entry; none of those is
+ * read exact upstream refusals. `observedOnly` limits the result to those exact refusals while
+ * still allowing a current roster grant to clear them. `unknown` covers an unconfirmed account or
+ * a roster under a client version too old to return the model, and an expired or credential-stale entry; none of those is
  * proof that the account lacks the model, and treating them as proof is how 2.36.0 removed
  * sol/terra/luna from accounts that owned them (#3022).
  */
 export function cachedDeniedCodexAccountIdsForModel(
   modelId: string | undefined,
   now = Date.now(),
-  options: { excludeAccountIds?: ReadonlySet<string> } = {},
+  options: { excludeAccountIds?: ReadonlySet<string>; observedOnly?: boolean } = {},
 ): ReadonlySet<string> | undefined {
   if (!modelId || !SUPPORTED_NATIVE_OPENAI_SLUGS.has(modelId) || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(modelId)) return undefined;
   const denied = new Set<string>();
@@ -1725,7 +1726,7 @@ export function cachedDeniedCodexAccountIdsForModel(
       modelId,
     );
     if (state === "granted") granted.add(accountId);
-    else if (state === "denied" && ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS.has(modelId)) denied.add(accountId);
+    else if (!options.observedOnly && state === "denied" && ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS.has(modelId)) denied.add(accountId);
   }
   // The roster is not the only evidence, and on this path it is usually the weaker one. A cached
   // roster expires in five minutes and nothing on the flagship request path refetches it, so
@@ -1909,4 +1910,22 @@ export function seedCodexModelEntitlementsForTests(
     models: new Set(models),
     confirmed: true,
   });
+}
+
+export const REPEATED_MODEL_REFUSAL_MESSAGE = "The automatically selected Codex account previously refused this model and no usable alternative was selected. Refresh model access or select an account explicitly.";
+
+/**
+ * An automatic selection (no fixed selector, not the operator's pin) that landed on an account
+ * with current, observed refusal evidence for this exact model would only resend into that
+ * refusal, so the caller answers with a model-availability error instead.
+ */
+export function repeatsObservedModelRefusal(
+  fixedAccountId: string | undefined,
+  pinnedAccountId: string | undefined,
+  accountId: string,
+  deniedModelAccountIds: ReadonlySet<string> | undefined,
+  observedDeniedModelAccountIds: ReadonlySet<string> | undefined,
+): boolean {
+  return fixedAccountId === undefined && pinnedAccountId !== accountId
+    && deniedModelAccountIds?.has(accountId) === true && observedDeniedModelAccountIds?.has(accountId) === true;
 }

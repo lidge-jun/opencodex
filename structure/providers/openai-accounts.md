@@ -83,7 +83,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   those accounts ahead of the priority tier. If that would leave no candidate the full list is
   restored, so evidence can never remove a model the way a fail-closed gate would (#3022). Unknown,
   unconfirmed, expired and too-old-client rosters stay unknown and change nothing; a grant under any
-  client version clears a denial recorded under another. Nothing refuses before dispatch, and the
+  client version clears a denial recorded under another. Roster absence stays an ordering hint, and the
   bounded alternate-account retry on an exact unsupported-model 400 remains the safety net (#4768).
   A cached roster lives five minutes and nothing on the flagship request path refetches it, so the
   roster alone left that evidence absent for most requests and both ordering rules became the
@@ -93,11 +93,11 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   `cachedDeniedCodexAccountIdsForModel`. It is confirmed, authenticated evidence, never a plan
   name and never remaining quota. An accepted refusal invalidates that account's cached rosters; rejected old-generation evidence does not. Invalidation also advances the account's pending-flight generation: earlier fetches cannot be joined or republish cached grants, but remain in the concurrency budget until they settle. Invalidated results return unconfirmed with no model or capability grants, including when a sibling fetch delays snapshot assembly. Snapshot validation rejects retired evidence after invalidation, replacement or eviction; weak references track the exact result objects without retaining account history. Flight fences retire when no fetch remains; a post-invalidation fetch can publish a later grant. Refusal evidence is bounded and retained for six hours, and a later
   confirmed roster grant for the same pair outranks it, it is cleared when that account successfully serves
-  that model, and it is discarded when the account's credential identity changes. Recording is
+  that model, and it is discarded when the account's credential identity changes. Main-pool success clears and refusal records require the captured dispatch to remain live. Recording is
   scoped to registered ungated natives, so an unrelated 400 cannot steer routing. Newer models
-  never infer denial from roster absence; a lagging roster leaves routing unchanged. Every
-  consumer treats it exactly like a roster denial, so the restore-on-empty and pin-exempt rules
-  above continue to hold and no request is refused before dispatch.
+  never infer denial from roster absence. Final automatic auth selection rechecks exact refusals
+  with `observedOnly` and returns a model-availability 400 before sending to a still-refused account.
+  Explicit selectors and manual pins remain authoritative. Expiry, credential replacement, a later grant or success restores selection. Eligible candidates prefer no observed refusal, then roster presence, Daybreak recency, included credits and priority, in that order.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
   `route.modelId`, because `prepareCodexDaybreakWire` resolves Daybreak to
   the selected credential's concrete wire model before dispatch; comparing against the route model alone never matched for the
@@ -507,8 +507,8 @@ threshold remains disabled.
 Refusal detection accepts the HTTP `detail` envelope and the WebSocket refused-create projection's
 `error.message` envelope. Both require HTTP 400 and the complete model-specific refusal sentence;
 malformed or competing envelopes, unrelated errors and postcommit stream errors authorize no replay.
-The same evidence feeds the bounded alternate attempt and later automatic selection without changing
-a manual pin or threshold-zero quota policy.
+The same evidence feeds bounded retries and automatic selection, including bound-thread preview and
+selection. Eligible unrefused siblings replace refused accounts while pins, upload scope and threshold-zero quota policy remain authoritative.
 `codexScopedExhaustionCode` exposes its result only to the post-resolution rotation gate; a code by
 itself cannot bind a refusal to every credential in a heterogeneous pool.
 

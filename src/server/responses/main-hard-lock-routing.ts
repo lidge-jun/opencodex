@@ -107,6 +107,7 @@ export async function applyMainHardLockFallbackOverride(
   const blocked = () => getMainAccountHardLockStatus(config, now ?? Date.now()).state === "blocked";
   let proof: MainHardLockCallerProof | null = null;
   let entitled: ReadonlySet<string> | undefined;
+  let readRefusals: (() => ReadonlySet<string> | undefined) | undefined;
   if (accountMode === "direct") {
     // Direct may forward a different caller's healthy credential. Only stored-main substitution
     // or an observed-main match owes this lock. Recheck usage after the startup binding wait.
@@ -114,7 +115,8 @@ export async function applyMainHardLockFallbackOverride(
     if (!proof?.owns() || !blocked()) return null;
   } else {
     entitled = await modelEntitledAccountIds(config, parsed.model);
-    if (!blocked() || poolAlternativeExists(config, parsed.model, now, entitled)) return null;
+    readRefusals = await loadModelRefusalReader(parsed.model, now);
+    if (!blocked() || poolAlternativeExists(config, parsed.model, now, entitled, readRefusals?.())) return null;
   }
   // A stale blocking reading gets the same one fresh read a refusal gets (#8113) before it may
   // reroute: a reset redeemed elsewhere must release the lock, not move the request. Pool has no
@@ -122,7 +124,7 @@ export async function applyMainHardLockFallbackOverride(
   const { refreshMainHardLockBeforeRefusal } = await import("../../codex/auth-api/main-hard-lock-refusal-read");
   if (await refreshMainHardLockBeforeRefusal(config, config, proof?.signal, proof?.refusalCaller)) return null;
   // Everything from here to the rewrite is synchronous, so these rechecks cannot go stale before it.
-  if (accountMode === "direct" ? !proof?.owns() || !blocked() : !blocked() || poolAlternativeExists(config, parsed.model, now, entitled)) return null;
+  if (accountMode === "direct" ? !proof?.owns() || !blocked() : !blocked() || poolAlternativeExists(config, parsed.model, now, entitled, readRefusals?.())) return null;
 
   // Combos and policies keep their own dispatch admission and declared failover/evidence.
   // Other chosen targets must resolve now; a removed qualifier cannot become a default send.
@@ -233,11 +235,33 @@ async function modelEntitledAccountIds(config: OcxConfig, model: string): Promis
 }
 
 /**
- * Whether the pool can serve the request itself: an eligible account under the model's quota scope
- * that is also entitled to the model. An account the model is not granted to cannot stand in for the
- * locked main, so it must not suppress the fallback.
+ * Pool accounts holding a current, observed upstream refusal of this exact model. Automatic Pool
+ * selection will not resend to them, so they cannot stand in for the locked main either.
  */
-function poolAlternativeExists(config: OcxConfig, model: string, now: number | undefined, entitled: ReadonlySet<string> | undefined): boolean {
+async function loadModelRefusalReader(model: string, now: number | undefined): Promise<(() => ReadonlySet<string> | undefined) | undefined> {
+  try {
+    const { cachedDeniedCodexAccountIdsForModel } = await import("../../codex/model-entitlements");
+    return () => cachedDeniedCodexAccountIdsForModel(model, now ?? Date.now(), {
+      excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
+      observedOnly: true,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the pool can serve the request itself: an eligible account under the model's quota scope
+ * that is entitled to the model and has not refused it, unless explicitly pinned by the operator.
+ */
+function poolAlternativeExists(
+  config: OcxConfig,
+  model: string,
+  now: number | undefined,
+  entitled: ReadonlySet<string> | undefined,
+  refused: ReadonlySet<string> | undefined,
+): boolean {
   const eligible = getEligiblePoolAccounts(config, undefined, now ?? Date.now(), codexQuotaScopeForModel(model));
-  return eligible.some(accountId => entitled === undefined || entitled.has(accountId));
+  return eligible.some(accountId => (entitled === undefined || entitled.has(accountId))
+    && (config.activeCodexAccountPinned === accountId || !refused?.has(accountId)));
 }

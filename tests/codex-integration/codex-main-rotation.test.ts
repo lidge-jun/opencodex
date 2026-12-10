@@ -28,6 +28,7 @@ import {
 } from "../../src/codex/routing/failure-window";
 import { MAIN_CODEX_ACCOUNT_ID, setMainAccountPlan } from "../../src/codex/main-account";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { recordObservedCodexModelDenial, observedDeniedCodexAccountIdsForModel } from "../../src/codex/observed-model-denials";
 import {
   clearAccountNeedsReauth,
   clearAccountQuota,
@@ -115,6 +116,15 @@ describe("main account rotation (Option A)", () => {
     for (const d of [STORE_DIR, CODEX_DIR]) if (existsSync(d)) removeTreeWithRetry(d);
     if (prevOpencodexHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = prevOpencodexHome;
     if (prevCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = prevCodexHome;
+  });
+
+  test("a physical main account change clears its prior model refusals", () => {
+    reconcileMainCodexAccountRuntimeState();
+    recordObservedCodexModelDenial(MAIN_CODEX_ACCOUNT_ID, "gpt-6.2-sol", undefined);
+    expect(observedDeniedCodexAccountIdsForModel("gpt-6.2-sol")?.has(MAIN_CODEX_ACCOUNT_ID)).toBe(true);
+    writeFileSync(join(CODEX_DIR, "auth.json"), JSON.stringify({ tokens: { access_token: "other_access", account_id: "other_acct" } }));
+    expect(reconcileMainCodexAccountRuntimeState()).toBe(true);
+    expect(observedDeniedCodexAccountIdsForModel("gpt-6.2-sol")?.has(MAIN_CODEX_ACCOUNT_ID)).toBeUndefined();
   });
 
   test("main account is usable when ~/.codex/auth.json token is present", () => {
