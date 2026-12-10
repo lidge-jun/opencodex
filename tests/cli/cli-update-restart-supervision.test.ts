@@ -51,38 +51,11 @@ test("systemd requires explicit inactive state and MainPID zero", () => {
 test("Windows and unsupported platforms never infer inactivity", () => {
   for (const platform of ["win32", "freebsd"] as const) expect(probeUpdateRestartSupervision(2000, { platform, run: () => { throw new Error("must not probe"); } })).toBe("unknown");
 });
-// Fleet 2026-12-10: a LaunchAgent registered beside OpenCodex Desktop but not running made every
-// newer-CLI `ocx restart` refuse as service-owned. Loaded-but-stopped is inactive, as systemd's is.
-test("a loaded launchd job is inactive only when it has no process and provably cannot relaunch itself", () => {
-  const OURS = '<plist version="1.0"><dict><key>Label</key><string>com.opencodex.proxy</string><key>RunAtLoad</key><true/>'
-    + '<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>';
-  const definitions: Record<string, string> = {
-    "/a/ours.plist": OURS,
-    "/a/always.plist": OURS.replace("<dict><key>SuccessfulExit</key><false/></dict>", "<true/>"),
-    "/a/timed.plist": OURS.replace("<key>RunAtLoad</key>", "<key>StartInterval</key><integer>60</integer><key>RunAtLoad</key>"),
-    "/a/crash.plist": OURS.replace("<key>SuccessfulExit</key><false/>", "<key>Crashed</key><true/>"),
-  };
-  const printed = (body: string) => () => reply(0, `gui/42/com.opencodex.proxy = {\n\tactive count = 0\n${body}\n}\n`);
-  const stopped = (path: string, exit = "(never exited)") => `\tpath = ${path}\n\tstate = not running\n\truns = 0\n\tlast exit code = ${exit}`;
-  for (const [body, expected] of [
-    [stopped("/a/ours.plist"), "inactive"],
-    [stopped("/a/ours.plist", "0"), "inactive"],
-    // A failed exit under failure-only KeepAlive is retried after launchd's throttle: still live.
-    [stopped("/a/ours.plist", "1"), "active"],
-    [stopped("/a/ours.plist").replace(/\tlast exit code = .*/, ""), "active"],
-    // Legacy or edited definitions that relaunch on their own.
-    [stopped("/a/always.plist"), "active"],
-    [stopped("/a/timed.plist"), "active"],
-    [stopped("/a/crash.plist"), "active"],
-    [stopped("/a/missing.plist"), "active"],
-    [`${stopped("/a/ours.plist")}\n\tpid = 4242`, "active"],
-    ["\tpath = /a/ours.plist\n\tstate = spawn scheduled\n\tlast exit code = 0", "active"],
-    ["\tstate = running\n\tpid = 4242", "active"],
-    ["", "active"],
-  ] as const) {
-    expect(probeUpdateRestartSupervision(2000, { stat, platform: "darwin", now: () => 100, run: printed(body),
-      readLaunchdDefinition: path => definitions[path] ?? null })).toBe(expected);
-  }
+// Fleet 2026-12-10, review r2: a LaunchAgent loaded beside OpenCodex Desktop has no process, but launchd may
+// still start it (here a pending load-time spawn), and its loaded policy is not provable: it keeps blocking.
+test("a loaded launchd job without a process still blocks the update restart", () => {
+  const out = "gui/42/com.opencodex.proxy = {\n\tstate = not running\n\truns = 0\n\tpended nondemand spawn = speculative\n\tlast exit code = (never exited)\n}\n";
+  expect(probeUpdateRestartSupervision(2000, { stat, platform: "darwin", now: () => 100, run: () => reply(0, out) })).toBe("active");
 });
 // cc-02 / workout-box: an npm install in a container without systemd has no service manager at all.
 test("Linux not booted with systemd has no supervisor to defer to", () => {
@@ -133,14 +106,19 @@ test("systemd probes discover missing SSH runtime dir and preserve explicit bus 
   })).toBe("unknown");
 });
 
-// Review r1: a container can run a user systemd manager without systemd as init; its socket is evidence.
-test.skipIf(process.platform === "win32" || existsSync("/run/systemd/system"))("without system systemd, a user manager socket still counts as a manager", () => {
-  const runtimeDir = mkdtempSync(join(tmpdir(), "ocx-xdg-"));
+// Review r1/r2: a container can run a user systemd manager without systemd as init; its socket, in the default
+// runtime directory or a different XDG_RUNTIME_DIR, or a session bus address, is evidence of a manager.
+test.skipIf(process.platform === "win32" || existsSync("/run/systemd/system"))("without system systemd, any user manager evidence still counts as a manager", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-xdg-"));
+  const uid = 2_000_000_000 + Math.floor(Math.random() * 1000);
   try {
-    expect(linuxSystemdBooted({ environment: { XDG_RUNTIME_DIR: runtimeDir } })).toBe(false);
-    mkdirSync(join(runtimeDir, "systemd"));
-    writeFileSync(join(runtimeDir, "systemd", "private"), "");
-    expect(linuxSystemdBooted({ environment: { XDG_RUNTIME_DIR: runtimeDir } })).toBe(true);
-  } finally { rmSync(runtimeDir, { recursive: true, force: true }); }
+    expect(existsSync("/run/user/" + uid)).toBe(false);
+    expect(linuxSystemdBooted({ uid, environment: { XDG_RUNTIME_DIR: root } })).toBe(false);
+    expect(linuxSystemdBooted({ uid, environment: {} })).toBe(false);
+    expect(linuxSystemdBooted({ uid, environment: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/x/bus" } })).toBe(true);
+    expect(linuxSystemdBooted({ uid, environment: { XDG_RUNTIME_DIR: "relative" } })).toBe(true);
+    mkdirSync(join(root, "systemd"));
+    writeFileSync(join(root, "systemd", "private"), "");
+    expect(linuxSystemdBooted({ uid, environment: { XDG_RUNTIME_DIR: root } })).toBe(true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
-

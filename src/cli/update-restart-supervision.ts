@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, statSync, type Stats } from "node:fs";
 import { systemdUserBusEnvironment } from "../service/systemd";
 import { assertLiveServiceManagerAllowed } from "../service/guards";
-import { launchdJobInert } from "../service/launchd-inert";
 import { LABEL, TASK } from "../service/state";
 
 export type UpdateRestartSupervision = "inactive" | "active" | "unknown";
@@ -17,8 +16,6 @@ export interface UpdateRestartSupervisionDeps {
   run?: (command: string, args: string[], timeoutMs: number, environment: NodeJS.ProcessEnv) => UpdateRestartSupervisorReply;
   /** Whether this Linux host was booted with systemd (sd_booted); without it no unit can supervise. */
   systemdBooted?: () => boolean;
-  /** Reads the definition a loaded launchd job names; tests inject it. */
-  readLaunchdDefinition?: (path: string) => string | null;
 }
 const PROBE_TIMEOUT_MS = 2000;
 export const UPDATE_RESTART_SYSTEMD_ARGS = ["--user", "show", "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "FragmentPath", "-p", "NeedDaemonReload", TASK];
@@ -37,9 +34,11 @@ function run(command: string, args: string[], timeout: number, env: NodeJS.Proce
 
 /**
  * Whether a systemd manager could own this user's proxy. Only positive absence answers false: no
- * system manager (`/run/systemd/system`, sd_booted) and no user manager socket
- * (`$XDG_RUNTIME_DIR/systemd/private`, which a container can run without systemd as init), both ENOENT.
- * Any other answer, an unreadable path included, keeps the manager probes (and their fail-closed refusal).
+ * system manager (`/run/systemd/system`, sd_booted), no user manager socket at
+ * `/run/user/<uid>/systemd/private` nor under a different `$XDG_RUNTIME_DIR` (a container can run a
+ * user manager without systemd as init), every one ENOENT, and no session bus address naming a
+ * manager. Any other answer, an unreadable path included, keeps the manager probes (and their
+ * fail-closed refusal).
  * Injected platforms (tests) assume a manager unless they inject `systemdBooted`, so a simulated Linux
  * never reads the host.
  */
@@ -47,8 +46,14 @@ export function linuxSystemdBooted(deps: UpdateRestartSupervisionDeps = {}): boo
   if (deps.systemdBooted) return deps.systemdBooted();
   if (deps.platform !== undefined) return true;
   const environment = deps.environment ?? process.env;
-  const runtimeDir = environment.XDG_RUNTIME_DIR?.startsWith("/") ? environment.XDG_RUNTIME_DIR : `/run/user/${deps.uid ?? process.getuid?.() ?? 0}`;
-  return ["/run/systemd/system", `${runtimeDir}/systemd/private`].some(path => {
+  if (environment.DBUS_SESSION_BUS_ADDRESS?.trim()) return true;
+  const runtimeDirs = new Set([`/run/user/${deps.uid ?? process.getuid?.() ?? 0}`]);
+  const xdg = environment.XDG_RUNTIME_DIR;
+  if (xdg !== undefined && xdg !== "") {
+    if (!xdg.startsWith("/")) return true;
+    runtimeDirs.add(xdg);
+  }
+  return ["/run/systemd/system", ...[...runtimeDirs].map(dir => `${dir}/systemd/private`)].some(path => {
     try { lstatSync(path); return true; }
     catch (error) { return (error as NodeJS.ErrnoException | null)?.code !== "ENOENT"; }
   });
@@ -91,10 +96,9 @@ export function probeUpdateRestartSupervision(deadlineAt: number, deps: UpdateRe
     const states = [`gui/${uid}/${LABEL}`, `user/${uid}/${LABEL}`].map(target => {
       try {
         const result = runBoundedUpdateRestartSupervisor(command, ["print", target], deadlineAt, deps);
-        if (result.status === 112 || result.status === 113) return "inactive";
-        if (result.status !== 0) return "unknown";
-        // Loaded, without a process and unable to relaunch itself (a LaunchAgent beside OpenCodex Desktop): supervises nothing.
-        return launchdJobInert(`${result.stdout}\n${result.stderr}`, deps.readLaunchdDefinition) ? "inactive" : "active";
+        // A loaded job blocks even without a process: launchd may still start it (a pending load-time
+        // spawn, KeepAlive, timed or path activation), and its loaded policy is not provable from here.
+        return result.status === 112 || result.status === 113 ? "inactive" : result.status === 0 ? "active" : "unknown";
       } catch { return "unknown"; }
     });
     return states.includes("unknown") ? "unknown" : states.includes("active") ? "active" : "inactive";

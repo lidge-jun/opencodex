@@ -280,18 +280,3 @@ test("a Linux host without systemd admits a detached runtime restart and never r
   expect(await runUpdateRestart(s.candidate, 5000, s.io)).toMatchObject({ ok: true, live: { pid: 456 } });
   expect(runs).toBe(0);
 });
-// Fleet 2026-12-10: a LaunchAgent loaded beside OpenCodex Desktop but not running refused `ocx restart` as service-owned.
-test("a registered launchd job without a process neither blocks nor binds the restart", async () => {
-  const s = fixture("darwin");
-  const inert = '<plist version="1.0"><dict><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>';
-  Object.assign(s.supervision, { readLaunchdDefinition: (path: string) => (path === "/a/proxy.plist" ? inert : null),
-    run: () => ({ status: 0, stdout: "gui/501/com.opencodex.proxy = {\n\tpath = /a/proxy.plist\n\tstate = not running\n\tlast exit code = (never exited)\n}\n", stderr: "" }) });
-  expect(standalone(s.candidate.target, 5000, s.validator)).toBe(true);
-  expect(await runUpdateRestart(s.candidate, 5000, s.io)).toMatchObject({ ok: true, live: { pid: 456 } });
-  Object.assign(s.supervision, { run: () => ({ status: 0, stdout: "\tstate = running\n\tpid = 321\n", stderr: "" }) });
-  expect(() => standalone(s.candidate.target, 5000, s.validator)).toThrow();
-  // A failed last exit is relaunched after launchd's throttle: the job is live, not inert.
-  Object.assign(s.supervision, { run: () => ({ status: 0, stdout: "\tpath = /a/proxy.plist\n\tstate = not running\n\tlast exit code = 1\n", stderr: "" }) });
-  expect(() => standalone(s.candidate.target, 5000, s.validator)).toThrow();
-});
-
