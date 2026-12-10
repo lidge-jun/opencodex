@@ -16,6 +16,8 @@
  */
 import type { OcxConfig } from "../../types";
 import { previewRouteModel } from "../../router";
+import { ModelDeniedError } from "../../lib/denied-models";
+import { AdmissionModelDeniedError } from "../admission-model-scope";
 import { formatErrorResponse } from "../../bridge";
 import { resolveMainAccountHardLockFallback } from "../../codex/main-account-hard-lock";
 import { FallbackRefusedError, type FallbackAdmission } from "../../routing/fallback-policy";
@@ -52,6 +54,19 @@ export function hardLockSideKind(
   return provenance?.metadata?.request_kind === "compaction" ? "compaction" : undefined;
 }
 
+/**
+ * An operator denylist or admission scope refuses the proven destination. A denied model fails
+ * closed: the request keeps the lock's refusal and is never handed to an unchosen fallback.
+ */
+function targetDenied(config: OcxConfig, model: string): boolean {
+  try {
+    previewRouteModel(config, model);
+    return false;
+  } catch (error) {
+    return error instanceof ModelDeniedError || error instanceof AdmissionModelDeniedError;
+  }
+}
+
 /** The proven selector still routes off canonical OpenAI to a destination that resolves now. */
 function targetResolves(config: OcxConfig, model: string): boolean {
   if (classifySelection(config, model) !== "routed") return false;
@@ -82,7 +97,7 @@ export async function applyHardLockSideReroute(input: HardLockSideRerouteInput):
   const { body, config, provenance, kind, shadowMatched, callerCheck, admission, now } = input;
   if (!kind || shadowMatched) return null;
   const session = sessionSelectionFor(provenance, config, "own", now);
-  if (session.kind !== "routed") return null;
+  if (session.kind !== "routed" || targetDenied(config, session.selector)) return null;
   // The proven destination keeps the request's own effort; the configured fallback carries its own.
   if (targetResolves(config, session.selector)) {
     return applyMainHardLockFallbackOverride(body, config, now, callerCheck, admission, { model: session.selector });

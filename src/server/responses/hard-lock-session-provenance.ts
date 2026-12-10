@@ -105,12 +105,16 @@ function isUserTurn(metadata: Record<string, unknown> | undefined): boolean {
  * every request of the child, so its compactions and other side requests must not count as the
  * child's selection: only a turn with no other request kind and no compaction input writes.
  */
-function isChildOrdinaryTurn(headers: Headers, metadata: Record<string, unknown> | undefined, body: unknown): boolean {
+function isChildOrdinaryTurn(headers: Headers, metadata: Record<string, unknown> | undefined): boolean {
   if (!isSpawnedChild(headers, metadata)) return false;
   if (metadata?.request_kind !== undefined && metadata.request_kind !== "turn") return false;
-  if (metadata?.thread_source !== undefined && metadata.thread_source !== "subagent") return false;
+  return metadata?.thread_source === undefined || metadata.thread_source === "subagent";
+}
+
+/** A compaction input is a side request whatever its metadata says, so it never writes. */
+function carriesCompactionInput(body: unknown): boolean {
   const input = plainObject(body)?.input;
-  return !(Array.isArray(input) && input.some(item => plainObject(item)?.type === "compaction_trigger"));
+  return Array.isArray(input) && input.some(item => plainObject(item)?.type === "compaction_trigger");
 }
 
 function callerScope(req: Request, config: OcxConfig, options: HandleResponsesOptions): string | undefined {
@@ -148,7 +152,7 @@ export function captureSessionProvenance(
     ownKey: JSON.stringify([scope, thread]),
     ...(parent ? { parentKey: JSON.stringify([scope, parent]) } : {}),
     seq: ++nextSeq,
-    writer: isUserTurn(metadata) || isChildOrdinaryTurn(req.headers, metadata, body),
+    writer: !carriesCompactionInput(body) && (isUserTurn(metadata) || isChildOrdinaryTurn(req.headers, metadata)),
     ...(metadata ? { metadata } : {}),
     ...(typeof model === "string" ? { originalModel: model } : {}),
   };

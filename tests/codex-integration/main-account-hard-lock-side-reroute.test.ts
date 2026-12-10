@@ -331,6 +331,38 @@ describe("hard lock: session provenance transitions (review follow-ups)", () => 
   });
 });
 
+describe("hard lock: denied destinations and compaction writers (review round 2)", () => {
+  const denied = () => config({ deniedModels: ["gateway/routed-a"], codexMainAccountHardLockFallback: { model: "rescue/rescue-model" } } as Partial<OcxConfig>);
+
+  for (const websocket of [false, true]) {
+    test("a proven destination denied afterwards fails closed without the fallback" + (websocket ? " (WebSocket)" : ""), async () => {
+      await routedTurn(config(), "gateway/routed-a", { websocket });
+      expect((await compaction(denied(), { websocket })).status).toBe(429);
+      expect(sent).toEqual([]);
+    });
+
+    test("a compaction input labeled as a user turn is a compaction and keeps the routed proof" + (websocket ? " (WebSocket)" : ""), async () => {
+      const cfg = config();
+      await routedTurn(cfg, "gateway/routed-a", { websocket });
+      expect((await compaction(cfg, { websocket, metadata: USER_TURN })).status).toBe(200);
+      expect((await compaction(cfg, { websocket })).status).toBe(200);
+      expect(sent.map(s => s.model)).toEqual(["routed-a", "routed-a"]);
+    });
+  }
+
+  test("/responses/compact fails closed on a denied proven destination", async () => {
+    await routedTurn(config());
+    const response = await handleResponsesCompact(new Request("http://localhost/v1/responses/compact", {
+      method: "POST",
+      headers: { "content-type": "application/json", session_id: "side-session", "thread-id": "thread-a" },
+      body: JSON.stringify({ model: "gpt-5.3", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }] }),
+    }), denied(), { model: "", provider: "" }, undefined,
+    { kind: "configured", keyId: "principal-a", source: "dedicated", contextPrincipalId: "principal-a" } as never);
+    await response.text();
+    expect(sent.some(s => s.host === "rescue.example.test" || s.host === "gateway.example.test")).toBe(false);
+  });
+});
+
 describe("hard lock: /responses/compact of a routed session", () => {
   test("follows the thread's routed model", async () => {
     const cfg = config();
