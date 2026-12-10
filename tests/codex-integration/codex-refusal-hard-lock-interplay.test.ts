@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
-import { cachedDeniedCodexAccountIdsForModel, recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
+import { cachedDeniedCodexAccountIdsForModel, clearCodexModelDenialEvidence, recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
+import * as refusalRead from "../../src/codex/auth-api/main-hard-lock-refusal-read";
+import { applyMainHardLockFallbackOverride } from "../../src/server/responses/main-hard-lock-routing";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { handleResponses } from "../../src/server/responses";
@@ -72,7 +74,7 @@ function setup(blocked: boolean, refused: readonly string[]): void {
   expect(cachedDeniedCodexAccountIdsForModel(MODEL)).toEqual(new Set(refused));
 }
 
-async function dispatch(fallback = false): Promise<{ response: Response; sends: Array<{ auth: string | null; model: string; host: string }> }> {
+async function dispatch(fallback = false, overrides: Partial<OcxConfig> = {}): Promise<{ response: Response; sends: Array<{ auth: string | null; model: string; host: string }> }> {
   const sends: Array<{ auth: string | null; model: string; host: string }> = [];
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -91,6 +93,7 @@ async function dispatch(fallback = false): Promise<{ response: Response; sends: 
       rescue: { adapter: "openai-responses", authMode: "key", apiKey: "fixture-rescue-key", baseUrl: "https://rescue.example.test/v1" },
     },
     codexAccounts: POOLS.map(id => ({ id, email: `${id}@example.test`, isMain: false, plan: "pro" })),
+    ...overrides,
   } as OcxConfig;
   const response = await handleResponses(new Request("http://localhost/v1/responses", {
     method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${mainToken}`, "chatgpt-account-id": MAIN },
@@ -131,4 +134,49 @@ test("blocked main reroutes to its configured fallback when all pool accounts ar
   expect(response.status).toBe(200);
   await response.text();
   expect(sends).toEqual([{ auth: "Bearer fixture-rescue-key", model: "rescue-model", host: "rescue.example.test" }]);
+});
+
+test("an eligible explicitly pinned account serves despite its observed refusal", async () => {
+  setup(true, POOLS);
+  const { response, sends } = await dispatch(true, { activeCodexAccountId: POOLS[0], activeCodexAccountPinned: POOLS[0] });
+  expect(response.status).toBe(200);
+  await response.text();
+  expect(sends).toEqual([{ auth: `Bearer access-${POOLS[0]}`, model: MODEL, host: "chatgpt.com" }]);
+});
+
+test("a paused pinned account does not prevent fallback when all others refused", async () => {
+  setup(true, POOLS);
+  const { response, sends } = await dispatch(true, { activeCodexAccountId: POOLS[0], activeCodexAccountPinned: POOLS[0], pausedCodexAccountIds: [POOLS[0]] });
+  expect(response.status).toBe(200);
+  await response.text();
+  expect(sends).toEqual([{ auth: "Bearer fixture-rescue-key", model: "rescue-model", host: "rescue.example.test" }]);
+});
+
+test("a refusal cleared during the refresh is rechecked before fallback", async () => {
+  setup(true, POOLS);
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const refresh = spyOn(refusalRead, "refreshMainHardLockBeforeRefusal").mockImplementation(async () => {
+    entered();
+    await gate;
+    return false;
+  });
+  try {
+    const config = { providers: { rescue: { adapter: "openai-responses", authMode: "key", apiKey: "fixture-rescue-key", baseUrl: "https://rescue.example.test/v1" } },
+      codexAccounts: POOLS.map(id => ({ id, email: `${id}@example.test`, isMain: false, plan: "pro" })),
+      codexMainAccountHardLockFallback: { model: "rescue/rescue-model" } } as OcxConfig;
+    const body = { model: MODEL };
+    const pending = applyMainHardLockFallbackOverride(body, config);
+    await started;
+    clearCodexModelDenialEvidence(POOLS[0], MODEL, readCodexAccountRecord(POOLS[0])!.generation);
+    expect(cachedDeniedCodexAccountIdsForModel(MODEL)).toEqual(new Set([POOLS[1]]));
+    release();
+    expect(await pending).toBeNull();
+    expect(body.model).toBe(MODEL);
+  } finally {
+    release();
+    refresh.mockRestore();
+  }
 });

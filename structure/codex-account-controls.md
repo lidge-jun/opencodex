@@ -114,8 +114,8 @@ protects:
   after that await with no further await before the rewrite. For account-gated models the "Pool can serve
   it" answer counts only eligible accounts entitled to the model (the snapshot authentication uses, never
   reading main's own credential); unknown entitlement keeps every eligible account. An account holding a
-  current observed refusal of the exact model is not counted either: automatic Pool selection will not
-  resend to it, so with every such account refused the configured fallback still applies.
+  current observed refusal of the exact model is not counted unless it is the operator's explicit pin:
+  automatic Pool selection will not resend to it, so with every unpinned account refused the fallback applies.
 
 ### Native side requests of routed sessions
 
