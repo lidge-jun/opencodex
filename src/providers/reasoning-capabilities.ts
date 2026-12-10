@@ -28,17 +28,19 @@ export function mergeReasoningModelCapabilities(
   explicit: Record<string, ModelCapabilities> | undefined,
 ): Record<string, ModelCapabilities> | undefined {
   if (!registry && !explicit) return undefined;
-  const merged: Record<string, ModelCapabilities> = {};
-  const keys = new Map<string, string>();
+  const legacyByModel = new Map<string, { key: string; capabilities: Partial<ModelCapabilities> }>();
   const exactRows = new Map<string, Partial<ModelCapabilities>>();
   for (const rows of [registry, explicit]) {
     for (const [id, row] of Object.entries(rows ?? {})) {
       const normalizedId = id.toLowerCase();
-      const key = keys.get(normalizedId) ?? id;
-      keys.set(normalizedId, key);
       const legacy = structuredClone(row);
       for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) delete legacy[field];
-      merged[key] = { ...merged[key], ...legacy };
+      // Keep the folded legacy base separate so one exact overlay cannot seed another spelling.
+      const previous = legacyByModel.get(normalizedId);
+      legacyByModel.set(normalizedId, {
+        key: previous?.key ?? id,
+        capabilities: { ...previous?.capabilities, ...legacy },
+      });
       for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
         const value = row[field];
         if (typeof value !== "boolean") continue;
@@ -46,8 +48,10 @@ export function mergeReasoningModelCapabilities(
       }
     }
   }
+  const merged: Record<string, ModelCapabilities> = {};
+  for (const { key, capabilities } of legacyByModel.values()) merged[key] = { ...capabilities };
   for (const [id, exact] of exactRows) {
-    const legacy = merged[keys.get(id.toLowerCase()) ?? id];
+    const legacy = legacyByModel.get(id.toLowerCase())?.capabilities;
     merged[id] = { ...legacy, ...exact };
   }
   return merged;

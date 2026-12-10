@@ -8,6 +8,7 @@ import { resolveOpenAiVirtualModel } from "../../src/providers/openai-virtual-mo
 import { routedProviderConfig } from "../../src/router";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
+import { declaredModelCapabilities, mergeReasoningModelCapabilities } from "../../src/providers/reasoning-capabilities";
 import { captureFastPolicyAuthority } from "../../src/providers/service-tier";
 import {
   clampObservedModelLimits,
@@ -1043,6 +1044,77 @@ describe("independent reasoning policy", () => {
       });
       expect(isolated.model.responsesOutputEncryptedContent).toBeUndefined();
       expect(isolated.model.responsesWebSearchContentTypes).toBeUndefined();
+    }
+  });
+
+  test("legacy capability axes keep their case-folded baseline across exact-axis enrichment", () => {
+    const upperModel = MODEL.toUpperCase();
+    const registryEntries = [
+      [MODEL, {
+        responsesOutputEncryptedContent: true,
+        responsesCustomTools: false,
+        inputModalities: ["text", "image"],
+        supportsReasoning: true,
+        supportsReasoningEffort: true,
+        defaultThinkingEnabled: false,
+      }],
+      [upperModel, { responsesWebSearchContentTypes: false }],
+    ] as const;
+    const operatorEntries = [
+      [MODEL, {}],
+      [upperModel, {
+        responsesWebSearchContentTypes: true,
+        responsesCustomTools: true,
+        inputModalities: ["text"],
+        supportsThinkingToggle: true,
+      }],
+    ] as const;
+
+    for (const reverse of [false, true]) {
+      const registryRows = Object.fromEntries(reverse ? [...registryEntries].reverse() : registryEntries);
+      const operatorRows = Object.fromEntries(reverse ? [...operatorEntries].reverse() : operatorEntries);
+      const once = mergeReasoningModelCapabilities(registryRows, operatorRows)!;
+      const twice = mergeReasoningModelCapabilities(once, undefined)!;
+
+      for (const modelId of [MODEL, upperModel]) {
+        const policy = resolveModelPolicy({
+          providerName: "fixture-provider",
+          modelId,
+          provider: provider({ modelCapabilities: operatorRows }),
+          registryEntry: registry({ modelCapabilities: registryRows }),
+          modelCapabilities: declaredModelCapabilities(once, modelId),
+          transportMatchedRegistry: true,
+        });
+        expect(policy.model).toMatchObject({
+          supportsResponsesCustomTools: true,
+          inputModalities: ["text"],
+          supportsReasoning: true,
+          supportsThinkingToggle: true,
+          supportsReasoningEffort: true,
+          defaultThinkingEnabled: false,
+        });
+      }
+
+      for (const rows of [once, twice]) {
+        expect(rows[MODEL]).toMatchObject({
+          responsesOutputEncryptedContent: true,
+          responsesCustomTools: true,
+          inputModalities: ["text"],
+          supportsReasoning: true,
+          supportsThinkingToggle: true,
+          supportsReasoningEffort: true,
+        });
+        expect(rows[MODEL]).not.toHaveProperty("responsesWebSearchContentTypes");
+        expect(rows[upperModel]).toMatchObject({
+          responsesWebSearchContentTypes: true,
+          responsesCustomTools: true,
+          inputModalities: ["text"],
+          supportsReasoning: true,
+          supportsThinkingToggle: true,
+          supportsReasoningEffort: true,
+        });
+        expect(rows[upperModel]).not.toHaveProperty("responsesOutputEncryptedContent");
+      }
     }
   });
 });

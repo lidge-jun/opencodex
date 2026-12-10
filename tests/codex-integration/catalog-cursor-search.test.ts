@@ -106,4 +106,56 @@ describe("routed catalog search advertising", () => {
     expect(native.find(entry => entry.slug === "openai-compatible/" + modelId)?.web_search_tool_type)
       .toBe("text_and_image");
   });
+
+  test("cached catalog rows discard stale hosted-search type before current policy projection", () => {
+    const modelId = "global.amazon.ergo-1.0";
+    const nativeProvider: OcxProviderConfig = {
+      adapter: "openai-responses",
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+      authMode: "key",
+    };
+    const restrictedProvider: OcxProviderConfig = {
+      ...nativeProvider,
+      modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: false } },
+    };
+    const allowedProvider: OcxProviderConfig = {
+      ...nativeProvider,
+      modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: true } },
+    };
+    const cachedRestrictedRow = () => applyProviderConfigHints("bedrock", restrictedProvider, {
+      provider: "bedrock", id: modelId,
+    });
+    const catalogRow = (provider: string, model: ReturnType<typeof cachedRestrictedRow>) =>
+      (buildCatalogEntries(null, [], [model]) as Array<Record<string, unknown>>)
+        .find(entry => entry.slug === provider + "/" + modelId);
+
+    const fromCachedRestriction = cachedRestrictedRow();
+    expect(fromCachedRestriction.webSearchToolType).toBe("text");
+
+    const removed = applyProviderConfigHints("bedrock", nativeProvider, fromCachedRestriction);
+    expect(removed).not.toHaveProperty("webSearchToolType");
+    expect(catalogRow("bedrock", removed)?.web_search_tool_type).toBe("text_and_image");
+
+    const explicitlyAllowed = applyProviderConfigHints("bedrock", allowedProvider, fromCachedRestriction);
+    expect(explicitlyAllowed).not.toHaveProperty("webSearchToolType");
+    expect(catalogRow("bedrock", explicitlyAllowed)?.web_search_tool_type).toBe("text_and_image");
+
+    const sidecarProvider: OcxProviderConfig = {
+      adapter: "openai-chat",
+      baseUrl: "https://gateway.example/v1",
+      authMode: "key",
+      modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: false } },
+    };
+    const cachedForSidecar = { ...fromCachedRestriction, provider: "bedrock-sidecar" };
+    const sidecar = applyProviderConfigHints("bedrock-sidecar", sidecarProvider, cachedForSidecar);
+    expect(sidecar).not.toHaveProperty("webSearchToolType");
+    expect(catalogRow("bedrock-sidecar", sidecar)?.web_search_tool_type).toBe("text_and_image");
+
+    for (const cachedRow of [removed, explicitlyAllowed, sidecar]) {
+      const cachedForNative = { ...cachedRow, provider: "bedrock" };
+      const reactivated = applyProviderConfigHints("bedrock", restrictedProvider, cachedForNative);
+      expect(reactivated.webSearchToolType).toBe("text");
+      expect(catalogRow("bedrock", reactivated)?.web_search_tool_type).toBe("text");
+    }
+  });
 });
