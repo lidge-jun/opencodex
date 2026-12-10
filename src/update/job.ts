@@ -729,8 +729,7 @@ function runLoggedCommand(
     status: result.status,
     signal: result.signal,
     timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
-    stopReason: readDashboardStopReason(token, result),
-    proxyDown: readDashboardProxyDown(token, result),
+    stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result),
   };
 }
 
