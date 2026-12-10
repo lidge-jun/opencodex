@@ -8,6 +8,7 @@ import { isProcessAlive } from "../lib/process-control";
 import { parseStrictSemver } from "../lib/strict-semver";
 import { startArgv } from "../lib/self-launch-argv";
 import { inspectGuardedManagerTarget, type GuardedManagerDeps } from "../service/guarded-manager-target";
+import { launchdJobInert } from "../service/launchd-inert";
 import { acquireOwnershipMutationLease, unprivilegedOwnershipMutationEnvironment } from "../service/ownership-mutation-lease.mjs";
 import { serviceStatePaths } from "../service/state";
 import { findLiveProxy, probeEndpointLiveness, probeHostname, type LiveProxy } from "../server/proxy-liveness";
@@ -243,6 +244,7 @@ export function standalone(target: UpdateRestartCandidate["target"], deadlineAt:
   if (managerCommand && probeUpdateRestartSupervision(deadlineAt, supervision, managerCommand) !== "inactive") throw new UpdateRestartEligibilityError("service");
   const manager = !managerCommand ? { kind: "absent" as const } : inspectGuardedManagerTarget(target.pid, target.port, {
     ...deps.manager, platform,
+    inertLaunchdJob: output => launchdJobInert(output, supervision.readLaunchdDefinition),
     launchctl: args => {
       const result = runBoundedUpdateRestartSupervisor(managerCommand, args, deadlineAt, supervision);
       return { ...result, ok: result.status === 0 };

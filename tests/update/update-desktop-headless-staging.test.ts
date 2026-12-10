@@ -41,7 +41,7 @@ describe("the updater's own running image", () => {
     const mover = ownImageMover(install, { execPath: install.ocxExe, pid: 42, now: () => 1, join, deleteAtReboot: () => {},
       sleep: ms => { waits.push(ms); }, rename: (from, to) => { if (from.endsWith(".update-new")) throw busy("EBUSY"); renameSync(from, to); } });
     expect(() => mover.moveAsideOwnImage()).toThrow("EBUSY");
-    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(5_000);
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(7_000);
     expect(readdirSync(install.dir)).toEqual(["ocx.exe"]);
     const other = installation();
     const strict = ownImageMover(other.install, { execPath: other.install.ocxExe, pid: 42, now: () => 1, join, deleteAtReboot: () => {},

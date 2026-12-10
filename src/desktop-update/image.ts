@@ -22,9 +22,10 @@ const MOVEFILE_DELAY_UNTIL_REBOOT = 4;
 const LEFTOVER_IMAGE_PATTERN = /^ocx\.exe\.\d+-\d+\.update-(?:old|new)$/i;
 /**
  * Waits between renames an antivirus scanner or the search indexer blocks for a moment (it opens a
- * freshly written .exe to scan it): about three seconds in all, then the lock is reported as it is.
+ * freshly written .exe to scan it, which can take several seconds under load): about six seconds in
+ * all, then the lock is reported as it is.
  */
-export const IMAGE_RENAME_BACKOFF_MS: readonly number[] = [50, 100, 200, 400, 800, 1600];
+export const IMAGE_RENAME_BACKOFF_MS: readonly number[] = [50, 100, 200, 400, 800, 1600, 3200];
 const TRANSIENT_LOCK_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 
 /** Ask Windows to delete a still-mapped file at the next restart; best effort. */
