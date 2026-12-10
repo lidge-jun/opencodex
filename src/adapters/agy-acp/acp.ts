@@ -638,11 +638,19 @@ export function mapAcpUsage(raw: unknown): OcxUsage | undefined {
   const cachedRead = nonNegativeToken(u.cachedReadTokens);
   const cachedWrite = nonNegativeToken(u.cachedWriteTokens);
   const thought = nonNegativeToken(u.thoughtTokens);
-  const inputTokens = input ?? 0;
+  // Antigravity CLI reports ACP inputTokens exclusive of cache reads/writes;
+  // normalize to OpenCodex's canonical inclusive OcxUsage.inputTokens contract
+  // (matching usageFromAnthropic, normalizeCostTokens, and calculateCacheHitRate).
+  const inputTokens = (input ?? 0) + (cachedRead ?? 0) + (cachedWrite ?? 0);
   const outputTokens = output ?? 0;
-  const hasPositive = inputTokens > 0 || outputTokens > 0
-    || (cachedRead ?? 0) > 0 || (cachedWrite ?? 0) > 0 || (thought ?? 0) > 0;
-  if (!hasPositive || !Number.isSafeInteger(inputTokens + outputTokens)) return undefined;
+  const hasPositive = inputTokens > 0 || outputTokens > 0 || (thought ?? 0) > 0;
+  if (
+    !hasPositive
+    || !Number.isSafeInteger(inputTokens)
+    || !Number.isSafeInteger(inputTokens + outputTokens)
+  ) {
+    return undefined;
+  }
   return {
     inputTokens,
     outputTokens,
