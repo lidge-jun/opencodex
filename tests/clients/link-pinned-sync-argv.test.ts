@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+﻿import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,9 +114,16 @@ test.skipIf(process.platform === "win32")("an overflowing version writer that ex
 // one run costs seconds on a busy runner. The cases share one compiled fixture and each has its own
 // test, and a fallback's time is measured against a normal run in the same test: the fixture
 // sleeps 30 s, so a missing probe bound still fails, while runner load alone does not. Each run
-// has a hard limit that names the stalled case instead of timing out the whole file.
+// has a hard limit that names the stalled case instead of timing out the whole file. The version
+// probe runs outside the kill-on-close job, so a stalled run is ended as a whole tree, and any
+// fixture still running from the shared home is stopped before the home is removed.
 describe.skipIf(process.platform !== "win32")("Windows bounds version probes and runs the selected pinned command", () => {
   const RUN_LIMIT_MS = 45_000;
+  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+  const stopFixtures = (root: string) => {
+    const quoted = root.replaceAll("'", "''");
+    Bun.spawnSync(powershellArgv(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('${quoted}', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`), { stdout: "ignore", stderr: "ignore" });
+  };
   const selected = (version: string) => ({ actual: 0, err: `ocx-fanout:selected:${version}`, out: "ocx-fanout:stdout-begin\nsync|--expect-link|lnk_0123456789abcdef|--json" });
   let home = "", executable = "", managed = "";
   beforeAll(async () => {
@@ -131,17 +138,32 @@ describe.skipIf(process.platform !== "win32")("Windows bounds version probes and
     mkdirSync(join(home, ".local", "share", "goat", "opencodex", "current"), { recursive: true });
     copyFileSync(executable, managed);
   }, 60_000);
-  afterAll(() => { if (home) removeTreeWithRetry(home); });
+  afterAll(() => {
+    if (!home) return;
+    stopFixtures(home);
+    removeTreeWithRetry(home);
+  });
   const run = async (version: string, mode = "") => {
     const log = join(home, "calls"); writeFileSync(log, "");
     const started = Date.now();
     const child = Bun.spawn(remotePinnedSyncArgv("lnk_0123456789abcdef", "windows"), {
       env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: home, ProgramFiles: home, PATH: join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0"), OPENCODEX_HOME: join(home, "ocx-home"), CODEX_HOME: join(home, "codex-home"), OCX_FIXTURE_VERSION: version, OCX_FIXTURE_MODE: mode, OCX_FIXTURE_LOG: log },
-      stdout: "pipe", stderr: "pipe", timeout: RUN_LIMIT_MS,
+      stdout: "pipe", stderr: "pipe",
     });
-    const [actual, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    let timedOut = false;
+    // taskkill /T walks the tree while PowerShell is still the parent of the probe it started.
+    const limit = setTimeout(() => {
+      timedOut = true;
+      Bun.spawnSync([join(system32, "taskkill.exe"), "/PID", String(child.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+    }, RUN_LIMIT_MS);
+    let actual: number, out: string, err: string;
+    try {
+      [actual, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    } finally {
+      clearTimeout(limit);
+    }
     const elapsed = Date.now() - started;
-    if (child.signalCode !== null) throw new Error(`the pinned sync run (${mode || "normal"}, ${version}) did not finish within ${RUN_LIMIT_MS} ms`);
+    if (timedOut) throw new Error(`the pinned sync run (${mode || "normal"}, ${version}) did not finish within ${RUN_LIMIT_MS} ms`);
     return { actual, out: out.replaceAll("\r\n", "\n").trim(), err: err.trim(), calls: readFileSync(log, "utf8"), elapsed };
   };
   test("selects an eligible version and refuses one that lacks --expect-link", async () => {
