@@ -424,7 +424,7 @@ describe("main quota policy at native admission", () => {
     expect(headersForCodexAuthContext(new Headers(), context, cfg).get("authorization")).toBe(`Bearer ${bearer()}`);
   });
 
-  test("use-remaining admits selected main at 95 and still blocks materialization at 100", async () => {
+  test("use-remaining admits at 100 with credits-off guard independent", async () => {
     const cfg = accountZeroConfig();
     cfg.codexUseRemainingQuotaAccountIds = [MAIN];
     quota(95);
@@ -432,7 +432,7 @@ describe("main quota policy at native admission", () => {
     expect(context.kind).toBe("main-pool");
     expect(headersForCodexAuthContext(new Headers(), context, cfg).get("authorization")).toBe(`Bearer ${bearer()}`);
     quota(100);
-    expect(() => headersForCodexAuthContext(new Headers(), context, cfg)).toThrow(CodexMainAccountHardLockError);
+    expect(() => headersForCodexAuthContext(new Headers(), context, cfg)).toThrow(CodexMainAccountCreditsOffError);
     cfg.codexMainAccountHardLock = false;
     expect(() => headersForCodexAuthContext(new Headers(), context, cfg)).toThrow(CodexMainAccountCreditsOffError);
     expect(cfg.creditCodexAccountIds).toBeUndefined();
@@ -441,7 +441,7 @@ describe("main quota policy at native admission", () => {
   test("use-remaining admits caller-owned Direct main until preference is revoked", async () => {
     const cfg = accountZeroConfig();
     cfg.codexUseRemainingQuotaAccountIds = [MAIN];
-    observeMainQuotaCredential(bearer(), accountId); quota(95);
+    observeMainQuotaCredential(bearer(), accountId); quota(99);
     forbidPhysicalReads();
     await expect(resolveCodexAuthContext(caller(), cfg, "direct")).resolves.toMatchObject({ kind: "main" });
     cfg.codexUseRemainingQuotaAccountIds = [];

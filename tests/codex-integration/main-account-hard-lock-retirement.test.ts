@@ -31,7 +31,7 @@ beforeEach(() => {
       shortWindowSeconds: 18_000, weeklyPercent: 0, updatedAt: current },
   },
     mainPolicyQuota: { identityKey: writer.identityKey, quota: {
-      shortPercent: 100, shortObservedAt: old, shortResetAt: old / 1000 + 18_000,
+      shortPercent: 100, shortObservedAt: old, shortResetAt: current / 1000 + 3_600,
       shortWindowSeconds: 18_000, weeklyPercent: 0, updatedAt: old,
     } },
   }));
@@ -148,13 +148,13 @@ describe("authoritative main 5h window retirement (#6244)", () => {
     expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
   });
 
-  test("weekly headers and elapsed reset clocks retain the old short block", () => {
+  test("weekly headers retain old evidence while an elapsed reset requests a recheck", () => {
     const before = getMainPolicyQuota()!;
     applyAccountQuotaFromUpstreamHeaders(MAIN, new Headers({
       "x-codex-secondary-used-percent": "0", "x-codex-secondary-window-minutes": "10080",
     }), undefined, captureMainQuotaWriter(account));
     expect(getMainPolicyQuota()?.shortObservedAt).toBe(before.shortObservedAt);
-    expect(getMainAccountHardLockStatus({}, Date.now() + 30 * 24 * 60 * 60_000).state).toBe("blocked");
+    expect(getMainAccountHardLockStatus({}, Date.now() + 30 * 24 * 60 * 60_000)).toMatchObject({ state: "unknown", recheck: true, windows: [{ kind: "short", state: "reset-passed", percent: 100 }, { kind: "long", state: "ready", percent: 0 }] });
   });
 
   test.each([false, true])("a stale identity writer cannot publish authoritative absence (tertiary null=%j)", tertiaryNull => {

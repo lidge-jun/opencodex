@@ -125,7 +125,7 @@ test.each([
   ["the caller's own", {}],
   ["the stored", { storedMain: true }],
 ] as const)("a pool account's model refusal does not replace the hard-lock refusal for %s main login", async (_owner, options) => {
-  observeMainShortUsage(91);
+  observeMainShortUsage(99);
   const { response, sends } = await dispatch(options);
   expect(sends).toEqual(["pool"]);
   expect(response.status).toBe(429);
@@ -144,7 +144,7 @@ test("a main login held at its usage limit with credits off answers the same way
 });
 
 test("a pool account's quota refusal is still returned while main is locked", async () => {
-  observeMainShortUsage(91);
+  observeMainShortUsage(99);
   const { response, sends } = await dispatch({ poolRefusal: Response.json(
     { error: { code: "usage_limit_reached", message: "fixture pool quota exhausted" } },
     { status: 429, headers: { "retry-after": "60" } },
