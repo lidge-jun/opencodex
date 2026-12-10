@@ -1050,8 +1050,10 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * global `multi_agent_v2` feature off, because Codex resolves that before catalog pins.
    */
   multiAgentModeByModel?: Record<string, MultiAgentModelMode>;
-  /** Experimental plaintext delivery for native v2 collaboration messages; disabled unless true. */
+  /** Experimental plaintext V2 collaboration delivery; disabled unless true or selected by mode. */
   plaintextV2AgentMessages?: boolean;
+  /** Also compile eligible Azure OpenAI Responses V2 turns; separate opt-in, default off. */
+  plaintextV2AzureResponses?: boolean;
   /** Experimental, default-off ChatGPT recovery for encrypted V2 routed tasks. */
   agentTaskRecovery?: {
     enabled?: boolean;

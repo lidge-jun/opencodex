@@ -53,6 +53,7 @@ import {
   normalizeClaudeSubagentEffort,
   malformedUpstreamHostCircuitThresholdWarning,
   malformedPlaintextV2AgentMessagesWarning,
+  malformedPlaintextV2AzureResponsesWarning,
   malformedMultiAgentModeByModelWarning,
   malformedAgentTaskRecoveryWarning,
   malformedRuntimeRoleWarning,
@@ -211,6 +212,8 @@ function validFileConfigDiagnostics(config: OcxConfig, rawParsed: unknown, repai
   }
   const plaintextWarning = malformedPlaintextV2AgentMessagesWarning(rawParsed);
   if (plaintextWarning) warnings.push(plaintextWarning);
+  const plaintextAzureWarning = malformedPlaintextV2AzureResponsesWarning(rawParsed);
+  if (plaintextAzureWarning) warnings.push(plaintextAzureWarning);
   const modelModeWarning = malformedMultiAgentModeByModelWarning(rawParsed);
   if (modelModeWarning) warnings.push(modelModeWarning);
   if (syncDisabledReason) {
@@ -338,6 +341,12 @@ function upstreamHistorySlimConfigError(value: unknown): string | null {
 function plaintextV2AgentMessagesError(value: unknown): string | null {
   return malformedPlaintextV2AgentMessagesWarning(value)
     ? "schema_invalid: plaintextV2AgentMessages: must be a boolean or omitted"
+    : null;
+}
+
+function plaintextV2AzureResponsesError(value: unknown): string | null {
+  return malformedPlaintextV2AzureResponsesWarning(value)
+    ? "schema_invalid: plaintextV2AzureResponses: must be a boolean or omitted"
     : null;
 }
 
@@ -873,6 +882,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? upstreamRequestCompressionError(value)
     ?? upstreamHistorySlimConfigError(value)
     ?? plaintextV2AgentMessagesError(value)
+    ?? plaintextV2AzureResponsesError(value)
     ?? multiAgentModeByModelError(value)
     ?? agentTaskRecoveryError(value)
     ?? quotaResetNotifyError(value)

@@ -220,7 +220,7 @@ Codex 按 priority 从目录中填充最多五个列出位置。设置的模型�
 新配置不会写入实验性的 `plaintextV2AgentMessages` 字段；显式设置为 `true` 或选择 `v2-plaintext` 模式均会启用编译器。该模式为新会话选择 V2 并关闭全局强制，不覆盖独立字段。编译器遵循当前设置，也影响已有 V2 会话的后续符合条件的请求；已有密文不会被解密，已保存的历史不会被改写，禁用不会删除已保留的副本。
 调用方必须使用 Responses 格式，最终目标必须采用 `adapter: "openai-responses"`、
 `authMode: "forward"` 和准确的基础地址 `https://chatgpt.com/backend-api/codex`。OpenAI API key
-provider、自定义兼容网关、最终发往其他 provider 的请求，以及非 Responses 调用都不会被改写。
+provider、自定义兼容网关、最终发往其他 provider 的请求，以及非 Responses 调用在未启用 Azure 附加选项时不会被改写。另设 `plaintextV2AzureResponses: true` 后，使用 API key 和 HTTPS `*.openai.azure.com` 的 Azure OpenAI Responses 路由也符合条件。
 对于符合条件的新原生 ChatGPT v2 工具调用，该选项会临时改写 namespace 和三个保留工具名，
 并删除消息字段的加密标记；响应返回 Codex 前会恢复原 namespace 与工具名。它处理
 `spawn_agent`、`send_message` 和 `followup_task`，不会增加恢复请求。

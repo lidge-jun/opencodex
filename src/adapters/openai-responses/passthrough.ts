@@ -25,7 +25,7 @@ import { rewriteRoutedCustomToolsForUpstream, validateFinalCustomToolCompatibili
 import { rewriteRoutedToolSearchForUpstream } from "../../responses/tool-search-compat";
 import { rewriteRoutedNamespaceToolsForUpstream } from "../../responses/namespace-tool-compat";
 import { repairLegacyDottedToolCallNames } from "../../responses/legacy-dotted-tool-name-repair";
-import { preparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-agent-messages";
+import { isAzureOpenAiPlaintextV2Provider, preparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-agent-messages";
 import { isMetaAiResponsesDestination, rewriteMuseToolNamesForUpstream } from "../../responses/muse-tool-name-alias";
 import { NATIVE_GPT62_ASTRA_MODEL, NATIVE_GPT62_SOL_MODEL } from "../../codex/catalog/native-models";
 import { buildResponsesTransport } from "./transport";
@@ -339,6 +339,15 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         }
         // Meta already captured discoveries from the original current-turn slice.
         if (!isMetaAiResponsesDestination(url)) outBody = promoteClientLoadedTools(outBody);
+      }
+      // Azure namespace lowering must see the already-aliased collaboration catalog.
+      if (parsed._plaintextV2AgentMessages === true && isAzureOpenAiPlaintextV2Provider(provider)) {
+        const prepared = preparePlaintextV2AgentMessages(outBody);
+        outBody = prepared.body;
+        if (prepared.namespaceAliased) {
+          plaintextV2AgentMessageToolNames = prepared.toolNames;
+          plaintextV2AgentMessageAliasedToolNames = prepared.aliasedAgentMessageToolNames;
+        }
       }
       if (!isCanonicalOpenAiForwardProvider(provider)) {
         outBody = stripCanonicalOnlyChatgptTopLevelFields(outBody);

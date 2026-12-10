@@ -168,6 +168,178 @@ function overLimitResponsePayload(id = "resp-plaintext-v2-overflow") {
 }
 
 describe("plaintext v2 agent messages at the Responses server boundary", () => {
+  test("Azure planner output can be handed as a readable V2 task to a routed worker", async () => {
+    takeInheritedSpendHome();
+    const sent: Array<{ destination: string; body: Record<string, any> }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const body = JSON.parse(String(init?.body));
+      sent.push({ destination: url.hostname, body });
+      const planner = url.hostname === "fixture.openai.azure.com";
+      const item = planner
+        ? { type: "function_call", id: "fc-route", call_id: "call-route",
+          name: "collaboration-optimize__start_delegated_task",
+          arguments: JSON.stringify({ task_name: "worker", message: "Reply TEST_OK" }) }
+        : { type: "message", id: "msg-worker", role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: "TEST_OK", annotations: [] }] };
+      const response = { id: planner ? "resp-planner" : "resp-worker", status: "completed", output: [item] };
+      const events = [{ type: "response.output_item.done", output_index: 0, item }, { type: "response.completed", response }];
+      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const cfg = { defaultProvider: "azure", providers: {
+      azure: { adapter: "openai-responses", baseUrl: "https://fixture.openai.azure.com/openai/v1", authMode: "key", apiKey: "fixture-key" },
+      local: { adapter: "openai-responses", baseUrl: "http://127.0.0.1:11434/v1", authMode: "key", apiKey: "fixture-key", allowPrivateNetwork: true },
+    }, combos: { planners: { targets: [{ provider: "azure", model: "test-model" }] } },
+    plaintextV2AgentMessages: true, plaintextV2AzureResponses: true } as OcxConfig;
+    const parent = await handleResponses(collaborationRequest({ model: "combo/planners" }), cfg, { model: "", provider: "" });
+    const parentEvents = (await parent.text()).split("\n").filter(line => line.startsWith("data: {"))
+      .map(line => JSON.parse(line.slice(6)) as Record<string, any>);
+    const item = parentEvents.find(event => event.type === "response.output_item.done")?.item;
+    expect(item).toMatchObject({ name: "spawn_agent", namespace: "collaboration", encrypted_function_args: [] });
+    const assignment = JSON.parse(item.arguments).message as string;
+    const childRequest = new Request("http://localhost/v1/responses", { method: "POST",
+      headers: { "content-type": "application/json", "x-openai-subagent": "collab_spawn" }, body: JSON.stringify({
+        model: "local/worker", stream: true, input: [{ type: "agent_message", author: "/root", recipient: "/root/worker",
+          content: [{ type: "input_text", text: "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\n" + assignment }] }],
+      }) });
+    const child = await handleResponses(childRequest, cfg, { model: "", provider: "" });
+    const childText = await child.text();
+    expect(child.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.destination).toBe("127.0.0.1");
+    expect(JSON.stringify(sent[1]!.body.input)).toContain("Reply TEST_OK");
+    expect(JSON.stringify(sent[1]!.body.input)).not.toContain("encrypted_content");
+    expect(childText).toContain("TEST_OK");
+  });
+
+  test.each(["azure/test-model", "combo/planners"])("Azure opt-in rewrites the routed %s request and marks the completed streamed worker call", async model => {
+    takeInheritedSpendHome();
+    const sent: Array<Record<string, any>> = [];
+    const sentHeaders: Headers[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      sentHeaders.push(new Headers(init?.headers));
+      const item = { type: "function_call", id: "fc-azure", call_id: "call-azure",
+        name: "collaboration-optimize__start_delegated_task",
+        arguments: JSON.stringify({ task_name: "worker", message: "Reply TEST_OK" }) };
+      const response = { id: "resp-azure", status: "completed", output: [item] };
+      const events = [
+        { type: "response.output_item.added", output_index: 0, item: { ...item, arguments: "" } },
+        { type: "response.output_item.done", output_index: 0, item },
+        { type: "response.completed", response },
+      ];
+      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const cfg = { defaultProvider: "azure", providers: { azure: {
+      adapter: "openai-responses", baseUrl: "https://fixture.openai.azure.com/openai/v1", authMode: "key", apiKey: "fixture-key",
+    } }, combos: { planners: { targets: [{ provider: "azure", model: "test-model" }] } },
+    plaintextV2AgentMessages: true, plaintextV2AzureResponses: true } as OcxConfig;
+    const request = collaborationRequest({ model });
+    request.headers.set("authorization", "Bearer caller-chatgpt-token");
+    request.headers.set("chatgpt-account-id", "caller-account");
+    const response = await handleResponses(request, cfg, { model: "", provider: "" });
+    const text = await response.text();
+    expect(response.status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sentHeaders[0]!.get("authorization") ?? "").not.toContain("caller-chatgpt-token");
+    expect(sentHeaders[0]!.get("chatgpt-account-id")).toBeNull();
+    expect(JSON.stringify(sent[0]!.tools)).toContain("start_delegated_task");
+    expect(JSON.stringify(sent[0]!.tools)).not.toContain('"encrypted":true');
+    expect(text).toContain('"name":"spawn_agent"');
+    expect(text).toContain('"namespace":"collaboration"');
+    expect(text).toContain('"encrypted_function_args":[]');
+    expect(text).toContain("Reply TEST_OK");
+  });
+
+  test.each([
+    { plaintextV2AgentMessages: false, plaintextV2AzureResponses: true },
+    { plaintextV2AgentMessages: true, plaintextV2AzureResponses: false },
+  ])("Azure rewrite requires both opt-ins: %p", async flags => {
+    takeInheritedSpendHome();
+    const sent: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const cfg = { defaultProvider: "azure", providers: { azure: {
+      adapter: "openai-responses", baseUrl: "https://fixture.openai.azure.com/openai/v1", authMode: "key", apiKey: "fixture-key",
+    } }, ...flags } as OcxConfig;
+    const response = await handleResponses(collaborationRequest({ model: "azure/test-model" }), cfg, { model: "", provider: "" });
+    await response.text();
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0]!.tools)).not.toContain("start_delegated_task");
+  });
+
+  test("Azure opt-in restores and marks a completed non-streaming response", async () => {
+    takeInheritedSpendHome();
+    globalThis.fetch = (async () => Response.json({ id: "resp-azure-json", status: "completed", output: [{
+      type: "function_call", call_id: "call-azure-json", name: "collaboration-optimize__start_delegated_task",
+      arguments: JSON.stringify({ task_name: "worker", message: "Reply TEST_OK" }),
+    }] })) as typeof fetch;
+    const cfg = { defaultProvider: "azure", providers: { azure: {
+      adapter: "openai-responses", baseUrl: "https://fixture.openai.azure.com/openai/v1", authMode: "key", apiKey: "fixture-key",
+    } }, plaintextV2AgentMessages: true, plaintextV2AzureResponses: true } as OcxConfig;
+    const original = await collaborationRequest({ model: "azure/test-model" }).json() as Record<string, unknown>;
+    const request = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...original, stream: false }) });
+    const response = await handleResponses(request, cfg, { model: "", provider: "" });
+    const value = await response.json() as { output: Array<Record<string, unknown>> };
+    expect(response.status).toBe(200);
+    expect(value.output[0]).toMatchObject({ name: "spawn_agent", namespace: "collaboration", encrypted_function_args: [] });
+  });
+
+  test("an in-flight Azure response retains the decision made before the opt-in changed", async () => {
+    takeInheritedSpendHome();
+    const cfg = { defaultProvider: "azure", providers: { azure: {
+      adapter: "openai-responses", baseUrl: "https://fixture.openai.azure.com/openai/v1", authMode: "key", apiKey: "fixture-key",
+    } }, plaintextV2AgentMessages: true, plaintextV2AzureResponses: true } as OcxConfig;
+    globalThis.fetch = (async () => {
+      cfg.plaintextV2AzureResponses = false;
+      const item = { type: "function_call", call_id: "call-azure-flip",
+        name: "collaboration-optimize__start_delegated_task", arguments: JSON.stringify({ message: "Reply TEST_OK" }) };
+      const events = [{ type: "response.output_item.done", item }, { type: "response.completed", response: {
+        id: "resp-azure-flip", status: "completed", output: [item],
+      } }];
+      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const response = await handleResponses(collaborationRequest({ model: "azure/test-model" }), cfg, { model: "", provider: "" });
+    const text = await response.text();
+    expect(cfg.plaintextV2AzureResponses).toBe(false);
+    expect(text).toContain('"encrypted_function_args":[]');
+  });
+
+  test("an Azure combo fallback does not enable plaintext marking on the next provider", async () => {
+    takeInheritedSpendHome();
+    const sent: Array<{ host: string; tools: unknown }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
+      const body = JSON.parse(String(init?.body));
+      sent.push({ host, tools: body.tools });
+      if (host === "fixture.openai.azure.com") return Response.json({ error: { message: "rate limited" } }, { status: 429 });
+      const item = { type: "function_call", call_id: "call-fallback", name: "collaboration__spawn_agent",
+        arguments: JSON.stringify({ message: "Reply TEST_OK" }) };
+      const events = [{ type: "response.output_item.done", item }, { type: "response.completed", response: {
+        id: "resp-fallback", status: "completed", output: [item],
+      } }];
+      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const cfg = { defaultProvider: "azure", providers: {
+      azure: { adapter: "openai-responses", baseUrl: "https://fixture.openai.azure.com/openai/v1", authMode: "key", apiKey: "fixture-key" },
+      other: { adapter: "openai-responses", baseUrl: "https://fallback.example/v1", authMode: "key", apiKey: "fixture-key" },
+    }, combos: { planners: { targets: [{ provider: "azure", model: "test-model" }, { provider: "other", model: "test-model" }] } },
+    plaintextV2AgentMessages: true, plaintextV2AzureResponses: true } as OcxConfig;
+    const response = await handleResponses(collaborationRequest({ model: "combo/planners" }), cfg, { model: "", provider: "" });
+    const text = await response.text();
+    expect(sent.map(entry => entry.host)).toEqual(["fixture.openai.azure.com", "fallback.example"]);
+    expect(JSON.stringify(sent[0]!.tools)).toContain("start_delegated_task");
+    expect(JSON.stringify(sent[1]!.tools)).not.toContain("start_delegated_task");
+    expect(text).not.toContain('"encrypted_function_args":[]');
+  });
+
   test("a per-model entry compiles that model's requests and leaves the others encrypted (#8953)", async () => {
     takeInheritedSpendHome();
     const sent: Array<{ model: string; namespace: string }> = [];
