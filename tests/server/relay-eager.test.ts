@@ -1817,3 +1817,32 @@ describe("eager relay rewrites before its terminal boundary, as the tee relay do
     expect(rec.synthetics).toEqual([]);
   });
 });
+test("a late LF after a dropped CR-delimited block matches the tee relay byte for byte", async () => {
+  const chunks = ["data: drop\r\n\r", `\ndata: ${COMPLETED}\r\n\r\n`];
+  const dropRewrite = (block: string): readonly string[] => block.includes("drop") ? [] : [block];
+  const source = () => new ReadableStream<Uint8Array>({
+    start(controller) { for (const chunk of chunks) controller.enqueue(enc.encode(chunk)); controller.close(); },
+  });
+  const budget = createTranslatorBudget();
+  try {
+    const tee = await readAll(relaySseWithFailedTail(relaySseWithBlockRewrite(source(), dropRewrite, budget), new AbortController()));
+    const { hooks } = makeHooks();
+    const eager = await readAll(relaySseEagerBounded(source(), new AbortController(), { ...hooks, rewriteBlocks: dropRewrite }));
+    expect(eager).toBe(tee);
+    expect(eager.startsWith("data: ")).toBe(true);
+  } finally { budget.dispose(); }
+});
+test("the eager rewrite stage keeps the boundary's per-chunk frame cap", async () => {
+  const frames = 4097;
+  const chunk = `data: ${DELTA}\n\n`.repeat(frames);
+  const run = async (rewriteBlocks?: (block: string) => readonly string[]) => {
+    const { hooks } = makeHooks();
+    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(enc.encode(chunk)); controller.close(); } });
+    return readAll(relaySseEagerBounded(body, new AbortController(), rewriteBlocks ? { ...hooks, rewriteBlocks } : hooks));
+  };
+  const unrewritten = await run();
+  const rewritten = await run(block => [block]);
+  expect(rewritten).toBe(unrewritten);
+  expect(failedPayload(rewritten).response.error.code).toBe("upstream_reset");
+  expect(rewritten).toContain("4096 frame limit");
+});

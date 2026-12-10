@@ -30,6 +30,7 @@ import {
   createSseTerminalOutputBoundary,
   doneFrame,
   failedTailFrame,
+  MAX_INSPECTION_SSE_FRAME_BYTES,
   refusalFailedTailFrame,
   upstreamErrorTailFrame,
 } from "./relay";
@@ -42,6 +43,7 @@ import {
   type SsePayloadRewrite,
 } from "./sse-payload-rewrite";
 import type { TranslatorBudget } from "../lib/translator-budget";
+import { maxSseFramesPerFeed, SseFrameCountLimitError } from "./sse-frame-buffer";
 import type { BareUpstreamError } from "./bare-upstream-error";
 import { carryPacedStream, isPacedStream, PACED_READ_AHEAD_BYTES } from "../lib/paced-stream";
 
@@ -165,6 +167,15 @@ export function relaySseEagerBounded(
   let frameBufferBytes = 0;
   /** Set when the rewrite itself (or its budget) failed, as opposed to the terminal boundary. */
   let rewriteFault = false;
+  // A block whose delimiter ended in CR at the end of the buffer may still receive its LF in the
+  // next fragment. Like the tee relay's pull stage, consume that late LF instead of treating it as
+  // content, and forward it only when the block produced output.
+  let pendingLineFeed = false;
+  let pendingLineFeedVisible = false;
+  // The boundary now receives one block per feed, so the rewrite stage applies the boundary's
+  // per-chunk frame cap itself. Exceeding it is a framing failure, exactly as when the boundary
+  // framed the whole chunk, never a rewrite failure.
+  const maxFramesPerChunk = maxSseFramesPerFeed(MAX_INSPECTION_SSE_FRAME_BYTES);
   /**
    * Frame complete SSE blocks, rewrite each one and feed the result to the terminal boundary,
    * block by block like the tee path's pull relay. Once the boundary has seen a Responses
@@ -173,7 +184,15 @@ export function relaySseEagerBounded(
    */
   const rewriteThroughBoundary = (value: Uint8Array): Uint8Array => {
     const out: Uint8Array[] = [];
-    const fragment = rewriteDecoder!.decode(value, { stream: true });
+    let fragment = rewriteDecoder!.decode(value, { stream: true });
+    let lateLineFeed = false;
+    if (pendingLineFeed && fragment.length > 0) {
+      pendingLineFeed = false;
+      if (fragment.startsWith("\n")) {
+        fragment = fragment.slice(1);
+        lateLineFeed = pendingLineFeedVisible;
+      }
+    }
     if (rewriteBudget) {
       const nextBytes = frameBufferBytes + rewriteEncoder!.encode(fragment).byteLength;
       let reservation: ReturnType<typeof rewriteBudget.reserveTransient>;
@@ -197,6 +216,8 @@ export function relaySseEagerBounded(
       frameBuffer += fragment;
       frameBufferBytes += value.byteLength;
     }
+    if (lateLineFeed && !terminalBoundary.terminalSeen()) out.push(terminalBoundary.feed(rewriteEncoder!.encode("\n")));
+    let framesThisChunk = 0;
     for (;;) {
       if (terminalBoundary.terminalSeen()) {
         frameBuffer = "";
@@ -204,6 +225,11 @@ export function relaySseEagerBounded(
       }
       const next = nextSseBlock(frameBuffer);
       if (!next) break;
+      if (++framesThisChunk > maxFramesPerChunk) {
+        // Like the boundary's framer, discard what remains so no tail flush can deliver it.
+        frameBuffer = "";
+        throw new SseFrameCountLimitError(maxFramesPerChunk);
+      }
       let outBlocks: readonly string[];
       try {
         outBlocks = activeRewrite!(next.block);
@@ -212,6 +238,8 @@ export function relaySseEagerBounded(
         throw error;
       }
       frameBuffer = next.rest;
+      pendingLineFeed = next.delimiter.endsWith("\r") && frameBuffer.length === 0;
+      pendingLineFeedVisible = outBlocks.length > 0;
       let rewritten = "";
       for (const outBlock of outBlocks) rewritten += outBlock + next.delimiter;
       if (rewritten.length > 0) out.push(terminalBoundary.feed(rewriteEncoder!.encode(rewritten)));
@@ -223,7 +251,7 @@ export function relaySseEagerBounded(
     } else {
       frameBufferBytes = rewriteEncoder!.encode(frameBuffer).byteLength;
     }
-    return out.reduce(joinUint8Arrays, new Uint8Array(0));
+    return joinAllUint8Arrays(out);
   };
   /**
    * Flush any trailing partial block at upstream end (rewrite applied, matching the pull relay).
@@ -599,5 +627,19 @@ function joinUint8Arrays(first: Uint8Array, second: Uint8Array): Uint8Array {
   const joined = new Uint8Array(first.byteLength + second.byteLength);
   joined.set(first);
   joined.set(second, first.byteLength);
+  return joined;
+}
+
+/** One allocation for a chunk's boundary output; joining pairwise would recopy it per block. */
+function joinAllUint8Arrays(parts: readonly Uint8Array[]): Uint8Array {
+  if (parts.length === 1) return parts[0]!;
+  let total = 0;
+  for (const part of parts) total += part.byteLength;
+  const joined = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    joined.set(part, offset);
+    offset += part.byteLength;
+  }
   return joined;
 }
