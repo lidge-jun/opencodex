@@ -113,7 +113,9 @@ protects:
   bounded by the usage request timeout). Ownership, the blocked state and pool eligibility are rechecked
   after that await with no further await before the rewrite. For account-gated models the "Pool can serve
   it" answer counts only eligible accounts entitled to the model (the snapshot authentication uses, never
-  reading main's own credential); unknown entitlement keeps every eligible account.
+  reading main's own credential); unknown entitlement keeps every eligible account. An account holding a
+  current observed refusal of the exact model is not counted either: automatic Pool selection will not
+  resend to it, so with every such account refused the configured fallback still applies.
 
 ### Native side requests of routed sessions
 
