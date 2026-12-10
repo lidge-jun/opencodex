@@ -290,7 +290,7 @@ export const zhTW: Record<TKey, string> = {
   "advisor.modelUnavailable": "目前模型無法選取；已儲存的識別碼會保留。",
   "advisor.modelHint": "請選擇能回傳文字建議的模型。目錄識別碼將原樣儲存。",
   "advisor.fallbackModel": "備用模型",
-  "advisor.fallbackModelHint": "當執行代理使用 Advisor 的主要模型時，改向此模型徵詢建議。留空即可略過該次諮詢。無須自動連線至 MCP。",
+  "advisor.fallbackModelHint": "當經由代理伺服器路由的執行代理使用 Advisor 的主要模型時，改向此模型徵詢建議。留空即可略過該次諮詢。無須自動連線至 MCP。",
   "advisor.modelsLoadFailed": "無法載入模型。目前選擇會保留。",
   "advisor.modelsEmpty": "沒有可選模型。請啟用供應商與模型後重試。",
   "advisor.effort": "推理強度",

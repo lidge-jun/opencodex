@@ -27,7 +27,11 @@ let win: Window;
 let container: HTMLDivElement;
 let root: Root | undefined;
 let setting: { enabled: boolean; model: string; allowDevinInvalidArgument?: boolean } | null | undefined;
+let combos: Array<{ id: string; alias: string; model: string }>;
+let failComboLoad: boolean;
 let failSave: boolean;
+let dropSaveResponse: boolean;
+let beforeSettingsRead: (() => Promise<void>) | undefined;
 let writes: unknown[];
 
 beforeEach(() => {
@@ -39,15 +43,25 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
   win.localStorage.setItem("ocx-lang", "en");
   setting = null;
+  combos = [];
+  failComboLoad = false;
   failSave = false;
+  dropSaveResponse = false;
+  beforeSettingsRead = undefined;
   writes = [];
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/api/combos")) {
+      return failComboLoad ? Response.json({ error: "fixture failure" }, { status: 500 }) : Response.json({ combos });
+    }
     expect(url).toMatch(/\/api\/settings$/);
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push(body);
       if (failSave) return Response.json({ error: "fixture failure" }, { status: 500 });
       setting = body.compactionRecovery;
+      if (dropSaveResponse) throw new Error("fixture response lost after commit");
+    } else {
+      await beforeSettingsRead?.();
     }
     return Response.json({ compactionRecovery: setting, compactionRouting: { model: "other/initial" } });
   } });
@@ -120,6 +134,93 @@ test("preserves an unavailable saved model and the explicit Devin setting when d
   failSave = false;
   await click(save);
   expect(writes.at(-1)).toEqual({ compactionRecovery: { enabled: true, model: "gateway/summary", allowDevinInvalidArgument: true } });
+});
+
+test("a lost save response reconciles the baseline and preserves edits made during readback", async () => {
+  setting = { enabled: false, model: "gateway/summary" };
+  await render();
+  const enabled = en["compactionRecovery.enabled"];
+  const save = en["common.save"];
+  await click(enabled);
+  dropSaveResponse = true;
+  const readback = Promise.withResolvers<void>();
+  beforeSettingsRead = () => readback.promise;
+  await click(save);
+  expect(setting.enabled).toBe(true);
+  expect(button(enabled).disabled).toBe(false);
+  await click(enabled);
+  expect(button(save).disabled).toBe(true);
+  await act(async () => { readback.resolve(); });
+  expect(button(enabled).getAttribute("aria-checked")).toBe("false");
+  expect(button(save).disabled).toBe(false);
+  expect(container.querySelector('[role="status"]')).toBeNull();
+
+  dropSaveResponse = false;
+  await click(save);
+  expect(writes).toEqual([
+    { compactionRecovery: { enabled: true, model: "gateway/summary" } },
+    { compactionRecovery: { enabled: false, model: "gateway/summary" } },
+  ]);
+  expect(setting.enabled).toBe(false);
+});
+
+test("retries readback after a failed read without resending or dropping the draft", async () => {
+  setting = { enabled: false, model: "gateway/summary" };
+  await render();
+  const enabled = en["compactionRecovery.enabled"];
+  const save = en["common.save"];
+  await click(enabled);
+  dropSaveResponse = true;
+  beforeSettingsRead = async () => { throw new Error("fixture readback unavailable"); };
+  await click(save);
+  await click(enabled);
+  expect(button(save).disabled).toBe(true);
+  expect(writes).toHaveLength(1);
+  beforeSettingsRead = undefined;
+  await click(en["common.retry"]);
+  expect(writes).toHaveLength(1);
+  expect(button(enabled).getAttribute("aria-checked")).toBe("false");
+  expect(button(save).disabled).toBe(false);
+});
+
+test("a combo alias shadowing a physical model stays unavailable even without a combo catalog row", async () => {
+  setting = { enabled: true, model: "gateway/summary" };
+  combos = [{ id: "hidden", alias: "gateway/summary", model: "gateway/summary" }];
+  await render();
+  const enabled = en["compactionRecovery.enabled"];
+  const save = en["common.save"];
+  const options = await selectOptions(modelPicker());
+  expect(options.find(option => option.value === "gateway/summary")?.disabled).toBe(true);
+  expect(options.find(option => option.value === "openai-apikey/api")?.disabled).toBe(false);
+  expect(container.textContent).not.toContain(en["compactionRecovery.dataNotice"]);
+  await click(en["compactionRecovery.allowDevinInvalidArgument"]);
+  expect(button(save).disabled).toBe(true);
+  await click(enabled);
+  await click(save);
+  expect(writes).toHaveLength(1);
+  expect(setting.enabled).toBe(false);
+  await click(enabled);
+  expect(button(save).disabled).toBe(true);
+});
+
+test("allows disabling a saved setting while combo eligibility is unavailable", async () => {
+  setting = { enabled: true, model: "gateway/summary" };
+  failComboLoad = true;
+  await render();
+  const enabled = en["compactionRecovery.enabled"];
+  const save = en["common.save"];
+  expect(button(enabled).getAttribute("aria-checked")).toBe("true");
+  expect(modelPicker().disabled).toBe(true);
+  await click(enabled);
+  expect(button(save).disabled).toBe(false);
+  await click(save);
+  expect(writes).toEqual([{ compactionRecovery: { enabled: false, model: "gateway/summary" } }]);
+  await click(enabled);
+  expect(button(save).disabled).toBe(true);
+  failComboLoad = false;
+  await click(en["models.settingsReload"]);
+  expect(modelPicker().disabled).toBe(false);
+  expect(button(save).disabled).toBe(false);
 });
 
 test("hides the setting on older servers and disables edits in read-only views", async () => {

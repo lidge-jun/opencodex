@@ -298,7 +298,7 @@ export const tr: Record<TKey, string> = {
   "advisor.modelUnavailable": "Geçerli model seçilemiyor; kayıtlı tanımlayıcı korunur.",
   "advisor.modelHint": "Metin önerisi verebilen bir model seçin. Katalog tanımlayıcıları aynen kaydedilir.",
   "advisor.fallbackModel": "Yedek model",
-  "advisor.fallbackModelHint": "Görev ajanı Advisor’ın birincil modelini kullanıyorsa danışma için bu model kullanılır. Bu danışmayı atlamak için alanı boş bırakın. Otomatik MCP bağlantısı gerekmez.",
+  "advisor.fallbackModelHint": "Proxy üzerinden yönlendirilen görev ajanı Advisor’ın birincil modelini kullanıyorsa danışma için bu model kullanılır. Bu danışmayı atlamak için alanı boş bırakın. Otomatik MCP bağlantısı gerekmez.",
   "advisor.modelsLoadFailed": "Modeller yüklenemedi. Geçerli seçiminiz korunur.",
   "advisor.modelsEmpty": "Seçilebilir model yok. Sağlayıcıyı ve modeli etkinleştirip yeniden deneyin.",
   "advisor.effort": "Muhakeme düzeyi",

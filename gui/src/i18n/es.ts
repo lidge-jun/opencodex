@@ -294,7 +294,7 @@ export const es = {
   "advisor.modelUnavailable": "El modelo actual no es seleccionable; se conserva su identificador guardado.",
   "advisor.modelHint": "Elige un modelo que pueda devolver consejos de texto. Los identificadores de catálogo se guardan exactamente como se indica.",
   "advisor.fallbackModel": "Modelo alternativo",
-  "advisor.fallbackModelHint": "Si el agente ejecutor usa el modelo principal de Advisor, consulta este modelo. Deja el campo vacío para omitir esa consulta. No se requiere la conexión automática de MCP.",
+  "advisor.fallbackModelHint": "Si el agente ejecutor se conecta a través del proxy y usa el modelo principal de Advisor, consulta este modelo. Deja el campo vacío para omitir esa consulta. No se requiere la conexión automática de MCP.",
   "advisor.modelsLoadFailed": "No se pudo cargar modelos. Se conserva su selección actual.",
   "advisor.modelsEmpty": "No hay modelos seleccionables. Habilita un proveedor y un modelo, luego vuelve a intentarlo.",
   "advisor.effort": "Razonamiento",

@@ -299,7 +299,7 @@ export const en = {
   "advisor.modelUnavailable": "Current model is not selectable; its saved identifier is preserved.",
   "advisor.modelHint": "Choose a model that can return text advice. Catalog identifiers are saved exactly as listed.",
   "advisor.fallbackModel": "Fallback model",
-  "advisor.fallbackModelHint": "When the worker uses the primary Advisor model, consult this model instead. Leave empty to skip that consultation. MCP auto-connect is not required.",
+  "advisor.fallbackModelHint": "When a worker routed through the proxy uses the primary Advisor model, consult this model instead. Leave empty to skip that consultation. MCP auto-connect is not required.",
   "advisor.modelsLoadFailed": "Could not load models. Your current selection is preserved.",
   "advisor.modelsEmpty": "No selectable models. Enable a provider and model, then retry.",
   "advisor.effort": "Reasoning",

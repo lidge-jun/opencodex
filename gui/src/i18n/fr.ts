@@ -296,7 +296,7 @@ export const fr: Record<TKey, string> = {
   "advisor.modelUnavailable": "Le modèle actuel ne peut pas être sélectionné ; son identifiant enregistré est conservé.",
   "advisor.modelHint": "Choisissez un modèle capable de fournir des conseils textuels. Les identifiants du catalogue sont conservés tels quels.",
   "advisor.fallbackModel": "Modèle de secours",
-  "advisor.fallbackModelHint": "Si l’agent d’exécution utilise le modèle principal d’Advisor, consultez ce modèle à la place. Laissez ce champ vide pour ignorer cette consultation. La connexion automatique au MCP est facultative.",
+  "advisor.fallbackModelHint": "Si l’agent d’exécution passe par le proxy et utilise le modèle principal d’Advisor, consultez ce modèle à la place. Laissez ce champ vide pour ignorer cette consultation. La connexion automatique au MCP est facultative.",
   "advisor.modelsLoadFailed": "Impossible de charger les modèles. Votre sélection est conservée.",
   "advisor.modelsEmpty": "Aucun modèle disponible. Activez un fournisseur et un modèle, puis réessayez.",
   "advisor.effort": "Intensité de raisonnement",

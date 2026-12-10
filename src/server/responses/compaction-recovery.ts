@@ -3,6 +3,7 @@ import { isProxyError, ownedChatErrorPayload } from "../../lib/client-error-body
 import type { AdapterEvent, OcxConfig } from "../../types";
 import { carryResponseToolOwnership } from "./response-tool-ownership";
 import { routeConcreteModel, type RouteResult } from "../../router";
+import { resolveComboId } from "../../combos/identifiers";
 import { copyPlainData } from "../../lib/plain-data";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import type { TranslatorBudget } from "../../lib/translator-budget";
@@ -122,7 +123,8 @@ export async function runWithCompactionRecovery(
 ): Promise<Response> {
   const recovery = readCompactionRecoveryConfig(config.compactionRecovery);
   const kind = options.compactionRecoveryKind ?? "compaction-v2";
-  if (!recovery || options.compactionRecoveryAttempted || options.comboAttempt || (options.inboundWire && options.inboundWire !== "responses")) {
+  if (!recovery || options.compactionRecoveryAttempted || options.comboAttempt || (options.inboundWire && options.inboundWire !== "responses")
+    || resolveComboId(config, recovery.model)) {
     return dispatch(req, config, logCtx, options);
   }
   let snapshot: Record<string, unknown> | undefined;
@@ -247,7 +249,8 @@ export async function runWithCompactionRecovery(
       policyDenied: isCyberPolicyCode(code), budgetDenied: code === "translation_buffer_limit",
       refusal: isTerminalRefusalCode(code), upstreamFailure: sourceSends > 0,
     });
-    if (!decision.recover || !budget || !isRequestExecutionBudget(budget)) return keep(response);
+    // The original attempt may have yielded while an operator assigned this selector to a combo.
+    if (!decision.recover || !budget || !isRequestExecutionBudget(budget) || resolveComboId(config, decision.model)) return keep(response);
     const fallbackBeforeSends = physicalSends(logCtx);
     const fallbackBeforeUsed = budget.used;
     const reservation = budget.reserveDispatch({ sendClass: "combo-failover", targetKey: `compaction:${identity(target)}`, countedExternally: true, replaySafe: true });

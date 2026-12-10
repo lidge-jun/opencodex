@@ -169,6 +169,36 @@ describe("routed compaction emergency integration", () => {
     expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
   });
 
+  test.each(["v1", "v2"])("preserves the source failure when a saved recovery selector becomes a combo alias (%s)", async mode => {
+    const config = settings();
+    config.combos = {
+      shadow: { alias: "emergency/rescue", targets: [{ provider: "source", model: "other-target" }] },
+    };
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = mode === "v1"
+      ? await handleResponsesCompact(request(body(false, false), "responses/compact"), config, log)
+      : await handleResponses(request(), config, log);
+    expect(response.status).toBe(mode === "v1" ? 502 : 200);
+    if (mode === "v2") expect((await response.json()).status).toBe("failed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    expect(log.provider).toBe("source");
+  });
+
+  test("rechecks a recovery selector after the original attempt yields", async () => {
+    const config = settings();
+    const response = await handleResponses(request(), config, { model: "", provider: "" }, {
+      onCompactionRecoveryAdapterEvent(event) {
+        if (event.type === "error") {
+          config.combos = {
+            shadow: { alias: "emergency/rescue", targets: [{ provider: "source", model: "other-target" }] },
+          };
+        }
+      },
+    });
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
   test.each([false, true])("v2 failed terminal recovers once and retains user goals (stream=%s)", async stream => {
     const config = settings();
     const before = structuredClone(config);

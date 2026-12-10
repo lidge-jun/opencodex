@@ -297,7 +297,7 @@ export const vi: Record<TKey, string> = {
   "advisor.modelUnavailable": "Không thể chọn mô hình hiện tại; mã định danh đã lưu được giữ nguyên.",
   "advisor.modelHint": "Chọn mô hình có thể trả lời tư vấn bằng văn bản. Mã định danh được lưu đúng như danh mục.",
   "advisor.fallbackModel": "Mô hình dự phòng",
-  "advisor.fallbackModelHint": "Khi tác nhân thực thi sử dụng mô hình chính của Advisor, hãy hỏi ý kiến mô hình này. Để trống để bỏ qua lần tham vấn đó. Không bắt buộc tự động kết nối MCP.",
+  "advisor.fallbackModelHint": "Khi tác nhân thực thi được định tuyến qua proxy và sử dụng mô hình chính của Advisor, hãy hỏi ý kiến mô hình này. Để trống để bỏ qua lần tham vấn đó. Không bắt buộc tự động kết nối MCP.",
   "advisor.modelsLoadFailed": "Không thể tải mô hình. Lựa chọn hiện tại được giữ nguyên.",
   "advisor.modelsEmpty": "Không có mô hình để chọn. Bật nhà cung cấp và mô hình rồi thử lại.",
   "advisor.effort": "Mức suy luận",

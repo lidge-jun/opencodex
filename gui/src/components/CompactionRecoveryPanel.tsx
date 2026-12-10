@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isCanonicalOpenAiForwardProvider } from "../../../src/providers/openai-forward-destination";
-import { createBoundedFetch } from "../bounded-fetch";
+import { withFetchDeadline } from "../bounded-fetch";
+import { parseComboList } from "../combo-workspace-data";
 import { useT } from "../i18n/shared";
 import { requireJson, type ModelInfo, type ProviderInfo } from "../pages/dashboard-shared";
 import { formatNamespacedModelId } from "../provider-icons";
@@ -9,6 +10,14 @@ import { Select, Switch } from "../ui";
 type Setting = { enabled: boolean; model: string; allowDevinInvalidArgument?: boolean };
 type Props = { apiBase: string; models: ModelInfo[]; providers: ProviderInfo[]; readOnly?: boolean };
 const DEFAULT_DRAFT: Setting = { enabled: false, model: "" };
+type Status = "loading" | "ready" | "loadFailed" | "unsupported" | "saving" | "verifying"
+  | "verificationFailed" | "saveFailed" | "saved";
+
+function sameSetting(left: Setting, right: Setting | null): boolean {
+  const baseline = right ?? DEFAULT_DRAFT;
+  return left.enabled === baseline.enabled && left.model === baseline.model
+    && (left.allowDevinInvalidArgument ?? false) === (baseline.allowDevinInvalidArgument ?? false);
+}
 
 function readSetting(payload: { compactionRecovery?: unknown }): Setting | null | undefined {
   const value = payload.compactionRecovery;
@@ -36,47 +45,118 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
   const t = useT();
   const [saved, setSaved] = useState<Setting | null>();
   const [draft, setDraft] = useState(DEFAULT_DRAFT);
-  const [status, setStatus] = useState<"loading" | "ready" | "loadFailed" | "unsupported" | "saving" | "saveFailed" | "saved">("loading");
-  const pending = useRef<ReturnType<typeof createBoundedFetch> | null>(null);
+  const [status, setStatus] = useState<Status>("loading");
+  const [comboModels, setComboModels] = useState<ReadonlySet<string> | null>(null);
+  const [comboLoadFailed, setComboLoadFailed] = useState(false);
+  const comboRead = useRef<AbortController | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const unconfirmed = useRef<Setting | null>(null);
 
-  const request = useCallback(async (setting?: Setting) => {
-    if (pending.current) return;
-    const req = createBoundedFetch(15_000);
-    pending.current = req;
-    setStatus(setting ? "saving" : "loading");
+  const loadCombos = useCallback(async () => {
+    if (readOnly || comboRead.current) return;
+    const controller = new AbortController();
+    comboRead.current = controller;
+    setComboLoadFailed(false);
     try {
+      // The model catalog can omit unservable combos while their aliases still route.
+      const combos = await withFetchDeadline(15_000, controller.signal, async signal => {
+        const response = await fetch(`${apiBase}/api/combos`, { signal, cache: "no-store" });
+        const payload = await requireJson<{ combos?: unknown }>(response);
+        const combos = parseComboList(payload);
+        if (!Array.isArray(payload?.combos) || combos.length !== payload.combos.length) throw new Error("invalid combo list");
+        return new Set(combos.map(combo => combo.model));
+      });
+      if (comboRead.current === controller) setComboModels(combos);
+    } catch {
+      if (comboRead.current === controller) setComboLoadFailed(true);
+    } finally {
+      if (comboRead.current === controller) comboRead.current = null;
+    }
+  }, [apiBase, readOnly]);
+
+  const request = useCallback(async (action: "load" | "verify" | Setting) => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const getSetting = (setting?: Setting) => withFetchDeadline(15_000, controller.signal, async signal => {
       const response = await fetch(`${apiBase}/api/settings`, {
-        signal: req.signal,
+        signal,
         ...(setting ? {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ compactionRecovery: setting }),
-        } : {}),
+        } : { cache: "no-store" }),
       });
-      const value = readSetting(await requireJson(response));
-      if (pending.current !== req) return;
-      if (value === undefined) {
-        setStatus(setting ? "saveFailed" : "unsupported");
+      return readSetting(await requireJson(response));
+    });
+    const verify = async (attempted: Setting) => {
+      setStatus("verifying");
+      try {
+        const value = await getSetting();
+        if (pending.current !== controller) return;
+        if (value === undefined) throw new Error("missing compaction recovery readback");
+        unconfirmed.current = null;
+        // Compare against the server without overwriting edits made during readback.
+        setSaved(value);
+        setStatus(sameSetting(attempted, value) ? "saved" : "saveFailed");
+      } catch {
+        if (pending.current === controller) setStatus("verificationFailed");
+      }
+    };
+    try {
+      if (action === "verify") {
+        if (unconfirmed.current) await verify(unconfirmed.current);
         return;
       }
-      setSaved(value);
-      setDraft(value ?? DEFAULT_DRAFT);
-      setStatus(setting ? "saved" : "ready");
-    } catch {
-      if (pending.current === req) setStatus(setting ? "saveFailed" : "loadFailed");
+      if (action === "load") {
+        setStatus("loading");
+        try {
+          const value = await getSetting();
+          if (pending.current !== controller) return;
+          if (value === undefined) {
+            setStatus("unsupported");
+            return;
+          }
+          unconfirmed.current = null;
+          setSaved(value);
+          setDraft(value ?? DEFAULT_DRAFT);
+          setStatus("ready");
+          void loadCombos();
+        } catch {
+          if (pending.current === controller) setStatus("loadFailed");
+        }
+        return;
+      }
+      setStatus("saving");
+      try {
+        const value = await getSetting(action);
+        if (pending.current !== controller) return;
+        if (value === undefined) throw new Error("missing compaction recovery save response");
+        setSaved(value);
+        if (sameSetting(action, value)) {
+          setDraft(value ?? DEFAULT_DRAFT);
+          setStatus("saved");
+        } else {
+          setStatus("saveFailed");
+        }
+      } catch {
+        if (pending.current !== controller) return;
+        unconfirmed.current = action;
+        await verify(action);
+      }
     } finally {
-      req.clear();
-      if (pending.current === req) pending.current = null;
+      if (pending.current === controller) pending.current = null;
     }
-  }, [apiBase]);
+  }, [apiBase, loadCombos]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => { void request(); }, 0);
+    const timer = window.setTimeout(() => { void request("load"); }, 0);
     return () => {
       window.clearTimeout(timer);
-      pending.current?.controller.abort();
-      pending.current?.clear();
+      pending.current?.abort();
       pending.current = null;
+      comboRead.current?.abort();
+      comboRead.current = null;
     };
   }, [request]);
 
@@ -84,8 +164,10 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
 
   const unavailableProviders = new Set(providers.filter(provider => provider.disabled || provider.nativeOnlyCompaction
     || isCanonicalOpenAiForwardProvider(provider)).map(provider => provider.name));
-  const choices = [...new Set(models.filter(model => !model.native && !model.disabled
-    && model.provider !== "combo" && !model.namespaced.startsWith("combo/") && !unavailableProviders.has(model.provider))
+  const catalogCombos = new Set(models.filter(model => model.provider === "combo").map(model => model.namespaced));
+  const resolvesToCombo = (selector: string) => comboModels?.has(selector) || catalogCombos.has(selector) || selector.startsWith("combo/");
+  const choices = comboModels === null ? [] : [...new Set(models.filter(model => !model.native && !model.disabled
+    && !resolvesToCombo(model.namespaced) && !unavailableProviders.has(model.provider))
     .map(model => model.namespaced))];
   const options = [
     { value: "", label: t("compactionRecovery.chooseModel"), disabled: true },
@@ -94,15 +176,16 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
       ? [{ value: draft.model, label: t("compactionRecovery.savedModel", { model: draft.model }), disabled: true }]
       : []),
   ];
-  const busy = status === "loading" || status === "saving";
-  const disabled = readOnly || busy || saved === undefined;
-  const changed = draft.enabled !== (saved?.enabled ?? false) || draft.model !== (saved?.model ?? "")
-    || (draft.allowDevinInvalidArgument ?? false) !== (saved?.allowDevinInvalidArgument ?? false);
+  const busy = status === "loading" || status === "saving" || status === "verifying";
+  const disabled = readOnly || status === "loading" || status === "loadFailed" || status === "saving" || saved === undefined;
+  const changed = !sameSetting(draft, saved ?? null);
   const activating = draft.enabled && (!saved?.enabled || draft.model !== saved.model);
-  const missingTarget = !draft.model || (activating && !choices.includes(draft.model));
+  const comboTarget = resolvesToCombo(draft.model);
+  const missingTarget = !draft.model || (draft.enabled && (comboModels === null || comboTarget))
+    || (activating && !choices.includes(draft.model));
   const update = (value: Partial<Setting>) => {
     setDraft(current => ({ ...current, ...value }));
-    setStatus("ready");
+    setStatus(current => current === "saved" || current === "saveFailed" ? "ready" : current);
   };
 
   return <section className="panel" aria-labelledby="compaction-recovery-title" aria-busy={busy}>
@@ -113,18 +196,19 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
     <div className="dash-delegation-controls compaction-routing-controls">
       <div className="compaction-field">
         <label className="field-label" htmlFor="compaction-recovery-model">{t("compactionRecovery.model")}</label>
-        <Select id="compaction-recovery-model" value={draft.model} options={options} disabled={disabled}
+        <Select id="compaction-recovery-model" value={draft.model} options={options} disabled={disabled || comboModels === null}
           label={t("compactionRecovery.model")} onChange={model => { update({ model }); }} />
       </div>
       <Switch on={draft.allowDevinInvalidArgument === true} disabled={disabled || !draft.enabled}
         label={t("compactionRecovery.allowDevinInvalidArgument")} showLabel
         onClick={() => { update({ allowDevinInvalidArgument: !draft.allowDevinInvalidArgument }); }} />
-      <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !changed || missingTarget}
+      <button type="button" className="btn btn-primary btn-sm" disabled={disabled || busy || status === "verificationFailed" || !changed || missingTarget}
         onClick={() => { void request(draft); }}>{status === "saving" ? t("common.saving") : t("common.save")}</button>
     </div>
-    {draft.enabled && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}
-    {status === "loadFailed" && <div className="notice notice-err" role="alert">{t("compactionRouting.loadFailed")} <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void request(); }}>{t("common.retry")}</button></div>}
+    {draft.enabled && comboModels !== null && !comboTarget && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}
+    {(status === "loadFailed" || status === "verificationFailed") && <div className="notice notice-err" role="alert">{t("compactionRouting.loadFailed")} <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void request(status === "verificationFailed" ? "verify" : "load"); }}>{t("common.retry")}</button></div>}
+    {comboLoadFailed && <div className="notice notice-err" role="alert">{t("pws.firstResponse.modelsFailed")} <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void loadCombos(); }}>{t("models.settingsReload")}</button></div>}
     {status === "saveFailed" && <div className="notice notice-err" role="alert">{t("compactionRouting.saveFailed")}</div>}
-    {status === "saved" && <div className="muted setting-hint" role="status">{t("compactionRouting.saved")}</div>}
+    {status === "saved" && !changed && <div className="muted setting-hint" role="status">{t("compactionRouting.saved")}</div>}
   </section>;
 }

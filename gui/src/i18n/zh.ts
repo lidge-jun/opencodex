@@ -298,7 +298,7 @@ export const zh: Record<TKey, string> = {
   "advisor.modelUnavailable": "当前模型不可选；已保存的标识符会保留。",
   "advisor.modelHint": "请选择能返回文本建议的模型。目录标识符将原样保存。",
   "advisor.fallbackModel": "备用模型",
-  "advisor.fallbackModelHint": "当执行代理使用 Advisor 的主模型时，改向此模型征询建议。留空可跳过该次咨询。无需自动连接 MCP。",
+  "advisor.fallbackModelHint": "当通过代理服务器路由的执行代理使用 Advisor 的主模型时，改向此模型征询建议。留空可跳过该次咨询。无需自动连接 MCP。",
   "advisor.modelsLoadFailed": "无法加载模型。当前选择会保留。",
   "advisor.modelsEmpty": "没有可选模型。请启用提供商和模型后重试。",
   "advisor.effort": "推理强度",

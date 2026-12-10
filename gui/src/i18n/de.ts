@@ -298,7 +298,7 @@ export const de: Record<TKey, string> = {
   "advisor.modelUnavailable": "Das aktuelle Modell ist nicht auswählbar; die gespeicherte Kennung bleibt erhalten.",
   "advisor.modelHint": "Wähle ein Modell für Texthinweise. Katalogkennungen werden unverändert gespeichert.",
   "advisor.fallbackModel": "Ausweichmodell",
-  "advisor.fallbackModelHint": "Wenn der Ausführungsagent das primäre Advisor-Modell verwendet, wird dieses Modell um Rat gefragt. Lass das Feld leer, um diese Beratung zu überspringen. Eine automatische MCP-Verbindung ist nicht erforderlich.",
+  "advisor.fallbackModelHint": "Wenn der Ausführungsagent über den Proxy läuft und das primäre Advisor-Modell verwendet, wird dieses Modell um Rat gefragt. Lass das Feld leer, um diese Beratung zu überspringen. Eine automatische MCP-Verbindung ist nicht erforderlich.",
   "advisor.modelsLoadFailed": "Modelle konnten nicht geladen werden. Die aktuelle Auswahl bleibt erhalten.",
   "advisor.modelsEmpty": "Keine auswählbaren Modelle. Anbieter und Modell aktivieren und erneut versuchen.",
   "advisor.effort": "Denkintensität",

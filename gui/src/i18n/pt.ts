@@ -180,7 +180,7 @@ export const pt: Record<TKey, string> = {
   "advisor.modelUnavailable": "O modelo atual não pode ser selecionado; o identificador salvo é preservado.",
   "advisor.modelHint": "Escolha um modelo que forneça conselhos em texto. Os identificadores do catálogo são salvos sem alterações.",
   "advisor.fallbackModel": "Modelo alternativo",
-  "advisor.fallbackModelHint": "Quando o agente executor usar o modelo principal do Advisor, consulte este modelo. Deixe em branco para pular essa consulta. A conexão automática do MCP é opcional.",
+  "advisor.fallbackModelHint": "Quando um agente executor roteado pelo proxy usar o modelo principal do Advisor, consulte este modelo. Deixe em branco para pular essa consulta. A conexão automática do MCP é opcional.",
   "advisor.modelsLoadFailed": "Não foi possível carregar os modelos. A seleção atual é preservada.",
   "advisor.modelsEmpty": "Nenhum modelo selecionável. Ative um provedor e um modelo e tente novamente.",
   "advisor.effort": "Raciocínio",

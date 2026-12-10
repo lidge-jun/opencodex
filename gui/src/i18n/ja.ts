@@ -298,7 +298,7 @@ export const ja: Record<TKey, string> = {
   "advisor.modelUnavailable": "現在のモデルは選択できません。保存済みの識別子は保持されます。",
   "advisor.modelHint": "テキストの助言を返せるモデルを選択してください。カタログの識別子をそのまま保存します。",
   "advisor.fallbackModel": "代替モデル",
-  "advisor.fallbackModelHint": "ワーカーが Advisor のメインモデルを使用している場合は、このモデルに助言を求めます。空欄にすると、その場合の助言をスキップします。MCP の自動接続は不要です。",
+  "advisor.fallbackModelHint": "プロキシ経由のワーカーが Advisor のメインモデルを使用している場合は、このモデルに助言を求めます。空欄にすると、その場合の助言をスキップします。MCP の自動接続は不要です。",
   "advisor.modelsLoadFailed": "モデルを読み込めません。現在の選択は保持されます。",
   "advisor.modelsEmpty": "選択できるモデルがありません。プロバイダーとモデルを有効にして再試行してください。",
   "advisor.effort": "推論強度",

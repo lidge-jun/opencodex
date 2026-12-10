@@ -342,6 +342,7 @@ test("Advisor fallback loads, saves and clears independently of the primary mode
     const fallback = selectTrigger(container, "#advisor-fallback-model");
     const autoMount = container.querySelector<HTMLInputElement>("#advisor-auto-mount-mcp")!;
     expect(fallback.getAttribute("aria-label")).toBe("Fallback model");
+    expect(container.textContent).toContain("When a worker routed through the proxy uses the primary Advisor model");
     expect(selectValue(fallback)).toBe("saved/unlisted");
     expect((await selectOptions(fallback)).find(option => option.value === initial.model)?.disabled).toBe(true);
     expect(autoMount.checked).toBe(false);
