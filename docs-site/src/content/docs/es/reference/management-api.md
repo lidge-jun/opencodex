@@ -681,6 +681,8 @@ En ambos casos no se gasta nada y ni el resultado registrado ni el ID de la oper
 a la nueva solicitud. Para terminar el intento anterior, reinténtalo con su `operationId` original en su
 ruta y destino originales; no cambies a un consumo genérico.
 
+Antes de volver a una versión sin canje seleccionado, resuelve cualquier canje seleccionado incierto reintentándolo con su `operationId` original hasta que termine: las versiones anteriores no consultan el ledger para canjes genéricos.
+
 El diálogo **Reset Credits** del panel ordena los créditos por vencimiento, primero el más próximo, con
 los créditos sin vencimiento al final, y preselecciona el primero apto. Si la inspección no devuelve IDs
 de crédito, el diálogo no ofrece elección individual y solo confirma un `/consume` genérico.

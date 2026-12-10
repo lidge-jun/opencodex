@@ -1113,6 +1113,8 @@ neither the recorded outcome nor the earlier operation's ID answers the new requ
 finish the earlier attempt, retry it with its original `operationId` on its original
 route and target; do not switch to a generic consume.
 
+Before downgrading to a release without selected redemption, resolve any uncertain selected redemption by retrying its original operation ID until it settles: older releases do not consult the ledger for generic redemptions.
+
 The dashboard's **Reset Credits** dialog lists
 credits by expiry, soonest first, with credits that have no expiry last, and preselects the
 earliest eligible one. When the inspection returns no credit IDs, the dialog offers no
