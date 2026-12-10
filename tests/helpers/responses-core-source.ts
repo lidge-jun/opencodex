@@ -24,6 +24,9 @@ export const RESPONSES_CORE_MODULES = [
   "native-replay-guard.ts",
   // Reached from passthrough delivery: opt-in estimated usage for providers that omit it (#7427).
   "estimated-usage.ts",
+  // Reached from request preparation and compact: hard-lock side-request reroute of routed sessions.
+  "hard-lock-session-provenance.ts",
+  "hard-lock-side-reroute.ts",
   "native-steering.ts",
   "native-steering-settings.ts",
   "native-steering-policy.ts",
