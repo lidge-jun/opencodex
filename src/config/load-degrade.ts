@@ -1,5 +1,5 @@
 import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { compactionRecoveryConfigError } from "./schema/compaction-recovery";
 import { nativeReasoningRetentionConfigError } from "./schema/native-reasoning-retention";
@@ -82,7 +82,9 @@ export function hardenExistingSecret(path: string): void {
       // not establish a private DACL and can invalidate that observation before every load.
       hardenSecretPath(path, { required: false });
     } else {
-      try { chmodSync(path, 0o600); } catch { /* best-effort */ }
+      // Re-applying an unchanged mode still bumps ctime and emits a watch event, which made the
+      // local credential observer reconcile on every read (#9477). Repair only a drifted mode.
+      try { if ((statSync(path).mode & 0o7777) !== 0o600) chmodSync(path, 0o600); } catch { /* best-effort */ }
     }
   }
 }
