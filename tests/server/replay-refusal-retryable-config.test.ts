@@ -165,7 +165,7 @@ test("the server's installed config sets the refusal status", () => {
   expect(replayRefusalResponse().status).toBe(429);
 });
 
-import { mkdtempSync, readFileSync, renameSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
@@ -206,6 +206,57 @@ test("dashboard toggle persists and updates the live client response without res
     expect(replayRefusalResponse().status).toBe(502);
   } finally {
     if (server) await server.stop(true);
+    if (old === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = old;
+    removeTreeWithRetry(home);
+  }
+});
+
+test("unrelated settings saves do not activate a direct config edit", async () => {
+  const old = process.env.OPENCODEX_HOME;
+  const home = mkdtempSync(join(tmpdir(), "ocx-replay-refusal-unrelated-"));
+  process.env.OPENCODEX_HOME = home;
+  let server: ReturnType<typeof startServer> | undefined;
+  try {
+    saveConfig({ ...fixtureConfig("127.0.0.1"), replayRefusalRetryable: false });
+    server = startServer(0);
+    const url = new URL("/api/settings", server.url);
+    const put = (body: object) => managementFetch(url, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect((await put({ replayRefusalRetryable: false })).status).toBe(200);
+    const path = join(home, "config.json");
+    const disk = JSON.parse(readFileSync(path, "utf8"));
+    disk.replayRefusalRetryable = true;
+    writeFileSync(path, JSON.stringify(disk, null, 2));
+    const response = await put({ streamMode: "auto" });
+    expect(response.status).toBe(200);
+    expect(loadConfig().replayRefusalRetryable).toBe(true);
+    expect(replayRefusalResponse().status).toBe(429);
+    expect((await response.json()).replayRefusalRetryable).toBe(false);
+    expect((await (await managementFetch(url)).json()).replayRefusalRetryable).toBe(false);
+  } finally {
+    if (server) await server.stop(true);
+    if (old === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = old;
+    removeTreeWithRetry(home);
+  }
+});
+
+test.each(["unrelated", "explicit"])("an unpublished %s write preserves the active policy after a disk rebase", async kind => {
+  const old = process.env.OPENCODEX_HOME;
+  const home = mkdtempSync(join(tmpdir(), "ocx-replay-refusal-rebase-rollback-"));
+  process.env.OPENCODEX_HOME = home;
+  const config: OcxConfig = { ...fixtureConfig("127.0.0.1"), replayRefusalRetryable: true };
+  const failure = new Error("fixture save failed");
+  try {
+    saveConfig(config);
+    setReplayRefusalRetryable(false);
+    const url = new URL("http://127.0.0.1:10100/api/settings");
+    await expect(handleManagementAPI(new ManagementRequest(url, {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify(kind === "explicit" ? { replayRefusalRetryable: true } : { streamMode: "auto" }),
+    }), url, config, { saveConfigPreservingClaudeCode() { throw failure; } })).rejects.toBe(failure);
+    expect(replayRefusalResponse().status).toBe(429);
+  } finally {
     if (old === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = old;
     removeTreeWithRetry(home);
   }
