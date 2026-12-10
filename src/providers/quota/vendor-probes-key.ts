@@ -1289,10 +1289,10 @@ async function fetchBf16Quota(provider: string, config: OcxProviderConfig): Prom
   if (raw === QUOTA_JSON_READ_FAILURE) return null;
   const windows = parseBf16AccountMe(asRecord(raw));
   if (!windows) return null;
-  return report(provider, "bf16:account-me", {
+  return report(provider, "bf16:account-me", markDisplayOnlyQuota({
     customWindows: windows,
     updatedAt: Date.now(),
-  });
+  }));
 }
 
 

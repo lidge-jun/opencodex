@@ -8,11 +8,17 @@ import { join } from "node:path";
  */
 import {
   clearProviderQuotaCache,
+  fetchProviderApiKeyQuotas,
   fetchProviderQuotaReports,
   providerApiKeyQuotaMode,
   setProviderQuotaBeforePublishForTests,
 } from "../../src/providers/quota";
+import { saveConfig } from "../../src/config";
+import { clearKeyCooldowns, selectProactiveApiKey } from "../../src/providers/key-failover";
+import { isDisplayOnlyQuota } from "../../src/providers/quota-types";
 import { parseBf16AccountMe } from "../../src/providers/quota/vendor-probes-key";
+import { readQuotaPool } from "../../src/quota-pool/assemble";
+import { ensureQuotaPoolIdentity } from "../../src/quota-pool/identity";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
@@ -164,5 +170,43 @@ describe("bf16 account quota probe", () => {
     const retried = await fetchProviderQuotaReports(config, true);
 
     expect(retried.reports).toEqual(valid.reports);
+  });
+
+  test("marks balance and concurrency windows display-only so key selection and passive pool ignore them", async () => {
+    clearKeyCooldowns();
+    const pooled = {
+      ...providerConfig("https://api.bf16.ai/v1"),
+      apiKey: "missing-active",
+      apiKeyPoolStrategy: "quota",
+      apiKeyPool: [
+        { id: "first", key: "first-key" },
+        { id: "second", key: "second-key" },
+      ],
+    } as const;
+    const cfg = { defaultProvider: "bf16", providers: { bf16: pooled } } as unknown as OcxConfig;
+    saveConfig(cfg);
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const isFirst = new Headers(init?.headers).get("authorization") === "Bearer first-key";
+      return meResponse(isFirst ? 50 : 5, isFirst ? 10 : 0, 10);
+    }) as typeof fetch;
+
+    await fetchProviderApiKeyQuotas(cfg, "bf16", true);
+    expect(selectProactiveApiKey(cfg, "bf16")?.apiKey).toBe("first-key");
+
+    clearProviderQuotaCache();
+    const singleCfg = keyQuotaConfig("bf16", "https://api.bf16.ai/v1");
+    globalThis.fetch = (async () => meResponse(42.5, 10, 10)) as typeof fetch;
+    const reportResult = await fetchProviderQuotaReports(singleCfg, true);
+    const report = reportResult.reports[0]!;
+    expect(isDisplayOnlyQuota(report.quota)).toBe(true);
+    expect(report.quota.customWindows).toEqual([
+      { label: "USD balance ($42.50)", percent: 0 },
+      { label: "Concurrency (10/10)", percent: 100 },
+    ]);
+
+    ensureQuotaPoolIdentity();
+    const poolResult = await readQuotaPool(singleCfg);
+    if (!poolResult.ok) throw new Error(poolResult.error);
+    expect(poolResult.pool.providers.find(row => row.provider === "bf16")?.pooled).toEqual({ windows: [] });
   });
 });
