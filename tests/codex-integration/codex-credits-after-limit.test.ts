@@ -188,6 +188,25 @@ describe("codex credits after the usage limit", () => {
     expect(previewCodexAccountForRequest(null, { ...config, activeCodexAccountPinned: "spender" }, now)).toBe("spender");
   });
 
+  test("initial Daybreak selection prefers the newest eligible model before included usage", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", activeCodexAccountId: undefined,
+      codexPool: { creditsLast: true }, creditCodexAccountIds: ["spender"] });
+    const options = { daybreakAccountRanks: new Map([["spender", 0], ["saver", 1]]) };
+    recordWeekly("spender", 100, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+
+    expect(previewCodexAccountForRequest("initial-ranked", config, now, undefined, options)).toBe("spender");
+    expect(resolveCodexAccountForThreadDetailed("initial-ranked", config, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender",
+    });
+    const noConsent = { ...config, activeCodexAccountId: undefined, creditCodexAccountIds: [] };
+    expect(previewCodexAccountForRequest("initial-no-consent", noConsent, now, undefined, options)).toBe("saver");
+    expect(resolveCodexAccountForThreadDetailed("initial-no-consent", noConsent, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "saver",
+    });
+  });
+
   test("credits last does not downgrade an automatic model selection between turns", () => {
     const now = Date.now() + 1_000;
     const config = makeConfig({ codexPool: { creditsLast: true }, creditCodexAccountIds: ACCOUNT_IDS });

@@ -1480,14 +1480,15 @@ If you don't have a `codexPool` section yet, create it with
 `ocx config set codexPool.creditsLast true` to preserve the other pool settings.
 
 This optional setting is off by default. With it on, automatic Pool routing prefers accounts
-that have not reached a known included usage limit before it considers spending credits.
-For example, if two accounts both allow credit spending, a higher-priority account at its
-limit waits while the other account has included usage. The configured order and strategy still
-apply within each group. Unmeasured accounts are not assumed to be exhausted.
-For automatic Daybreak model selection, the newest eligible model still takes precedence.
+that have not reached a known included usage limit within the applicable model cohort.
+For automatic Daybreak selection, the newest eligible model is chosen first. If that cohort
+contains only accounts that would spend credits, an older model with included usage does not
+take precedence. Within a cohort, an account with included usage is preferred over a higher-priority
+account at its limit that allows credit spending. The configured order and strategy still apply
+within each usage group. Unmeasured accounts are not assumed to be exhausted.
 
 An existing conversation can move on its next turn if its current account would spend credits
-and another eligible account can serve without doing so. This can cost a warm prompt cache.
+and another eligible account can serve without doing so or downgrading the model. This can cost a warm prompt cache.
 Active responses aren't interrupted. Exact account routes, an effective manual selection,
 Direct mode, and account-owned attachments keep their existing behavior. The setting does not
 enable credit spending on any account or redeem usage resets.
