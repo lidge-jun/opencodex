@@ -5,9 +5,29 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../../src/update/stop-contract.mjs";
 import { probeProxyEndpoint, probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
-import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
+import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
 import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardStopMarker, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
+
+describe("a failed pre-update stop with the proxy down (#9273)", () => {
+  test("only a refused stop whose endpoint was proved dead gets the guidance", () => {
+    const failed = decidePostStopUpdate({ status: 1, hasRuntimeState: false, liveness: "dead" });
+    expect(stopFailedWithProxyDown(failed, "dead")).toBe(true);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: null, hasRuntimeState: false, liveness: "dead" }), "dead")).toBe(true);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: true, liveness: "dead" }), "dead")).toBe(true);
+    expect(stopFailedWithProxyDown(failed, "live")).toBe(false);
+    expect(stopFailedWithProxyDown(failed, "unknown")).toBe(false);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead", teardownOutstanding: true }), "dead")).toBe(false);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "unknown" }), "unknown")).toBe(false);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead" }), "dead")).toBe(false);
+  });
+
+  test("the guidance names the restart for how the proxy was run and the native restore", () => {
+    expect(stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled: true })).toBe(
+      "The proxy on 127.0.0.1:10100 is no longer answering, and Codex may still be routed to it. Run 'ocx service restart' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.");
+    expect(stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled: false })).toContain("Run 'ocx start' to serve again");
+  });
+});
 
 describe("Windows dashboard pre-update stop reporting", () => {
   const token = "a".repeat(32);

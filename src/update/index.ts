@@ -6,7 +6,7 @@ import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "./stop-contract.mjs";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { probeProxyLiveness } from "./proxy-liveness-probe.mjs";
 import { verifyOrchestratedInstall } from "./orchestrated-tree.mjs";
-import { decidePostStopUpdate } from "./stop-decision.mjs";
+import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "./stop-decision.mjs";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -898,6 +898,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     // files are weak evidence - a crashed-but-listening proxy leaves none - so the captured
     // endpoint is asked, and `null` from proxyIdentityAt covers refusal AND timeout alike.
     const identity = await proxyIdentityAt(capturedListen.port, { hostname: capturedListen.hostname });
+    const postStopLiveness = identity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname);
     const decision = decidePostStopUpdate({
       status: stop.status,
       hasRuntimeState: !!(readPid() || readRuntimePort()),
@@ -905,7 +906,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       // (there is nothing left to stop), so a pre-stop check alone let the retry install
       // over a teardown that never ran.
       teardownOutstanding: pendingTeardownOutstanding(),
-      liveness: identity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname),
+      liveness: postStopLiveness,
     });
     const historyOnlyStop = decision.reason === "history-only";
     if (!decision.proceed) {
@@ -922,6 +923,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         console.error(decision.reason === "proxy-unknown"
           ? `⚠️  Could not confirm the proxy on ${capturedListen.hostname}:${capturedListen.port} is stopped; aborting the update. Run 'ocx stop' and retry.`
           : "⚠️  Could not stop the running proxy; aborting the update. Run 'ocx stop' and retry.");
+      }
+      // #9273: same guidance as the npm launcher, from the same module.
+      if (stopFailedWithProxyDown(decision, postStopLiveness)) {
+        console.error(`    ${stoppedProxyGuidance({ hostname: capturedListen.hostname, port: capturedListen.port, serviceInstalled: serviceWasInstalled })}`);
       }
       return 1;
     }
