@@ -387,9 +387,9 @@ needs anonymous telemetry to be on, because the profile's totals come from the s
   pruned after 400 days; `daily_totals`, `daily_models`, and `daily_errors` hold only project-wide
   daily counters with no per-install rows and are retained indefinitely.
 - **Collector-first contract rollout and auditable source code** — the client implementation lives in
-  [`src/telemetry/`](https://github.com/lidge-jun/opencodex/tree/main/src/telemetry) and the
+  [`src/telemetry/`](https://github.com/lidge-jun/opencodex/tree/dev/src/telemetry) and the
   Cloudflare Worker + D1 collector lives in
-  [`services/telemetry-collector/`](https://github.com/lidge-jun/opencodex/tree/main/services/telemetry-collector).
+  [`services/telemetry-collector/`](https://github.com/lidge-jun/opencodex/tree/dev/services/telemetry-collector).
   Both import the closed rosters in `src/telemetry/contract.ts`, so any roster or wire-contract
   addition follows a **collector-first** rollout (deployed to the collector before a client release
   emits it).
