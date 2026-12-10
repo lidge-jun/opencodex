@@ -16,6 +16,9 @@ ocx init
 1. **選擇 provider** —— 從 114 個可選內建預設中選擇一個，或選擇 `custom` 手動輸入
    base URL 和 adapter。
 2. **API key** —— 貼上一個 key,或引用一個環境變數,例如 `${ANTHROPIC_API_KEY}`。
+
+   **TRAE CN** 需選擇 `custom` 並手動設定實驗性的 `trae-cn` adapter。請先安裝官方 CLI 並登入，自訂提供者的 API 金鑰留空。詳見 [TRAE CN 設定說明（英文）](/guides/trae-cn/)。
+
 3. **預設模型** —— 對於 API key、本機和 custom provider，可接受預設值或輸入模型 id。
 4. **代理埠** —— 預設為 `10100`。
 5. **注入到 Codex？** —— 在通常的迴環地址設定中，opencodex 會在

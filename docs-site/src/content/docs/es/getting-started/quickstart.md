@@ -25,6 +25,7 @@ ocx init
 
 1. **Elegir un proveedor**: selecciona uno de los 114 preajustes integrados disponibles o `custom` para introducir una URL base y un adaptador.
 2. **Clave API**: pega una clave o indica una variable de entorno como `${ANTHROPIC_API_KEY}`.
+   **TRAE CN** se configura manualmente seleccionando `custom` y el adaptador experimental `trae-cn`. Instala el CLI oficial, inicia sesión y deja vacía la clave de API del proveedor personalizado. Consulta la [configuración de TRAE CN (en inglés)](/guides/trae-cn/).
 3. **Modelo predeterminado**: para proveedores con clave, locales o personalizados, acepta el preajuste o introduce un identificador de modelo.
 4. **Puerto del proxy**: `10100` de forma predeterminada.
 5. **¿Integrar con Codex?** En una configuración habitual de bucle local, opencodex añade `openai_base_url` en la raíz de `$CODEX_HOME/config.toml` (de forma predeterminada, `~/.codex/config.toml`) para que el proveedor integrado `openai` de Codex apunte al proxy. Las conexiones remotas o LAN usan una entrada de proveedor dedicada con un encabezado de autenticación de API.

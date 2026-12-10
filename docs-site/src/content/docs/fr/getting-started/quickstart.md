@@ -16,6 +16,9 @@ ocx init
 1. **Choix d’un fournisseur** — sélectionnez l’un des 114 préréglages intégrés sélectionnables, ou `custom` pour saisir une
    URL de base et un adaptateur.
 2. **Clé API** — collez une clé ou référencez une variable d’environnement telle que `${ANTHROPIC_API_KEY}`.
+
+   **TRAE CN** se configure manuellement en sélectionnant `custom` et l’adaptateur expérimental `trae-cn`. Installez le CLI officiel, connectez-vous et laissez vide la clé API du fournisseur personnalisé. Consultez la [configuration de TRAE CN (en anglais)](/guides/trae-cn/).
+
 3. **Modèle par défaut** — pour les fournisseurs clés, locaux et personnalisés, acceptez le préréglage ou saisissez un identifiant de modèle.
 4. **Port proxy** — la valeur par défaut est `10100`.
 5. **Injecter dans Codex ?** — avec une configuration de bouclage normale, opencodex ajoute une valeur racine `openai_base_url` à

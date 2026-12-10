@@ -79,6 +79,7 @@ import {
   previousResponseProviderState,
 } from "../../responses/state";
 import { hasUnreadableEncryptedAgentTask } from "./encrypted-payload";
+import { restoreChatInstructionMedia } from "./chat-policy-media";
 import { eagerCodexToolCatalogSurface, warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { clampComboCallerEffort, comboCapabilityGate, resolveJevEstimatedInputTokens } from "../../combos/request-capability";
 import { comboAdvertisesEffortUnion } from "../../combos/capability-policy";
@@ -210,7 +211,6 @@ export function comboExecutionBudgetPolicy(declaredTargets: number): RequestExec
   };
 }
 
-
 /**
  * The ladder one combo target may run, expressed as an allowance on the request-wide counter.
  *
@@ -287,7 +287,6 @@ function eligibleJevComboChoices(
   return choices;
 }
 
-
 /** Dispatch a Responses combo within its shared send budget and preserve terminal child failures. */
 export async function executeComboResponses(
   req: Request,
@@ -360,7 +359,7 @@ export async function executeComboResponses(
     : undefined;
   // Expand previous_response_id before image policy and child dispatch so a
   // continuation that only references prior images still fails closed when
-  // imageInput is disabled (and so targets see the full replayed input).
+  // imageInput is disabled. The same guard uses Chat's retained value-free instruction-image fact.
   const inboundClientThreadId = req.headers.get("x-codex-parent-thread-id")?.trim() || undefined;
   const inboundOwnThreadId = req.headers.get("thread-id")?.trim() || undefined;
   const strictReplay = options.plaintextV2Decision ?? isPlaintextV2AgentMessagesEnabled(config);
@@ -543,7 +542,7 @@ export async function executeComboResponses(
         "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id.",
       );
     }
-    if (combo.imageInput === "disabled" && comboRequestHasImageInput(body)) {
+    if (combo.imageInput === "disabled" && (options.chatInstructionImage || comboRequestHasImageInput(body))) {
       return formatErrorResponse(400, "invalid_request_error", "This combo does not accept image input");
     }
     const metadata = {
@@ -1279,7 +1278,7 @@ export async function executeComboResponses(
       provider: targetRoute.provider,
       modelId: targetRoute.modelId,
     });
-    const childBody = concreteComboRequestBody(
+    const projectedChildBody = concreteComboRequestBody(
       childInput,
       pick.target,
       jevEffortApplies ? turnEffort.effort : combo.defaultEffort,
@@ -1289,6 +1288,9 @@ export async function executeComboResponses(
         ? (turnEffort.effort === null ? "fallback" : "force")
         : combo.defaultEffortMode,
     );
+    const childBody = options.inboundWire === "chat" && options.chatReplayOriginalInboundBody !== undefined
+      ? restoreChatInstructionMedia(projectedChildBody, options.chatReplayOriginalInboundBody)
+      : projectedChildBody;
     if (comboAdvertisesEffortUnion(combo.capabilityPolicy, combo.reasoningEffortMode)) {
       clampComboCallerEffort(childBody, targetReasoningEfforts, pick.target);
     }
