@@ -7,8 +7,8 @@ import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } fr
 import { probeProxyEndpoint, probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
 import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
 import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardStopMarker, readDashboardProxyDown, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
-import { rmSync } from "node:fs";
 import { runGuiUpdateWorker, updateJobPath } from "../../src/update/job";
+import { createTempHome } from "../helpers/temp-home";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
 
 describe("a failed pre-update stop with the proxy down (#9273)", () => {
@@ -119,6 +119,7 @@ describe("Windows dashboard pre-update stop reporting", () => {
   });
 
   test("a dashboard job whose update stop left the proxy down shows the recovery", async () => {
+    const temp = createTempHome("ocx-stop-proxy-down-");
     try {
       await runGuiUpdateWorker("stop-proxy-down", "latest", true, {
         checkForUpdateFn: () => ({
@@ -141,7 +142,7 @@ describe("Windows dashboard pre-update stop reporting", () => {
       const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
       expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage(null, "service") });
     } finally {
-      rmSync(updateJobPath(), { force: true });
+      temp.remove();
     }
   });
 });
