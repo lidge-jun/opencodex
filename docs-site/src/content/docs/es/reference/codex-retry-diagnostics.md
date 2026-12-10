@@ -35,6 +35,17 @@ El mismo rechazo se devuelve cuando otra cuenta del grupo se probó primero, res
 
 <a id="stored-account-credit-metadata-retries"></a>
 
+## Admisión de recuperación de cuentas local
+
+Cuando todas las cuentas candidatas están retenidas tras fallos del upstream y no queda ninguna prueba de recuperación disponible,
+OCX rechaza la solicitud antes de enviar la inferencia. El endpoint de Responses informa HTTP 503 con
+`server_is_overloaded` y el retraso `Retry-After` del limitador de recuperación. Es una pérdida temporal de
+disponibilidad, no una ventana del plan agotada; los enfriamientos de cuota reales siguen siendo HTTP 429.
+
+El retraso se redondea hacia arriba a segundos completos y es de al menos un segundo. Una solicitud posterior del cliente
+tiene que pasar la misma puerta de recuperación. El estado no libera la retención de una cuenta, no gasta una prueba
+adicional, no cambia el límite de reintentos del cliente ni reproduce una respuesta que ya había empezado.
+
 ## Reintentos de metadatos de crédito de cuentas guardadas
 
 Una cuenta guardada seleccionada explícitamente puede agotar su uso incluido cuando la última observación del saldo de créditos tiene más de cinco minutos. Si tiene activado el uso de créditos y la evidencia está desactualizada, ausente o incompleta, su rechazo local 429 recomienda reintentar tras el intervalo base de metadatos de 300 segundos, o al restablecerse la cuota incluida si ocurre antes. Un enfriamiento conocido del proveedor más tardío para el ámbito de cuota seleccionado, incluidas las retenciones de toda la cuenta, conserva la prioridad: si ambos se aplican, gana el plazo posterior. No se incorporan retenciones de otros grupos de modelos. El restablecimiento original de la ventana incluida sigue asociado al rechazo interno como `resetAt`; el aviso más corto ofrece volver a consultar metadatos, no un nuevo restablecimiento de cuota.
