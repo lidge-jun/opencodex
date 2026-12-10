@@ -9,19 +9,19 @@
  * such a service around its installer. Everything else keeps the package runtime exactly as before.
  *
  * Nothing here can be nominated by an environment variable or a project file. The location comes
- * from the installer's InstallDir value (HKLM, then HKCU), and is used only when the folder, its
- * ancestors and both executables are a real, canonical path that only this account or the system
- * can change. The executable runs only after those checks, with a hidden window, no shell and a
- * short timeout. A failed check on one hive moves on to the other, then keeps the package runtime.
+ * from the installer's InstallDir value. Standard users may use HKLM then HKCU. Accounts with a
+ * full or linked administrator token, and callers of unknown privilege, require a machine-owned
+ * HKLM installation. The executable runs only after path and ACL checks, without a visible window
+ * or shell and with a short timeout.
  */
 import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import { win32 } from "node:path";
-import { durableBunRuntime, type DurableBunRuntime } from "../lib/bun-runtime";
+import { durableBunRuntime, machineDesktopRuntimePath, type DurableBunRuntime } from "../lib/bun-runtime";
 import { packageVersion } from "../lib/package-version";
 import { isStandaloneBinary } from "../lib/standalone";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
-import { resolveTrustedWindowsPowerShellExe } from "../lib/windows-elevation";
+import { isOrdinaryUnelevatedWindowsUser, resolveTrustedWindowsPowerShellExe } from "../lib/windows-elevation";
 import { verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS, type WindowsAclEntry } from "../lib/windows-owner-acl";
 import { windowsDesktopInstall, type WindowsDesktopInstall } from "../desktop-update/install";
 import { readServiceInstallState, type ServiceInstallState } from "./state";
@@ -35,16 +35,16 @@ const INSTALL_KEY = "Software\\opencodex\\OpenCodex";
 
 export type DesktopRuntimeBackend = "scheduler" | "native";
 
-/** A selection that runs the Desktop's ocx.exe; `fallback` is the package runtime frozen beside it. */
+/** A Desktop selection carries a package fallback only for a confirmed standard user. */
 export interface DesktopServiceRuntime extends DurableBunRuntime {
   source: "standalone";
   desktop: { dir: string; version: string };
-  fallback: DurableBunRuntime;
 }
 
 export function isDesktopServiceRuntime(runtime: DurableBunRuntime): runtime is DesktopServiceRuntime {
   const candidate = runtime as Partial<DesktopServiceRuntime>;
-  return runtime.source === "standalone" && !!candidate.desktop && !!candidate.fallback;
+  return runtime.source === "standalone" && !!candidate.desktop
+    && (!!candidate.fallback || runtime[machineDesktopRuntimePath] === runtime.path);
 }
 
 export interface InstallDirReading {
@@ -62,7 +62,8 @@ export interface DesktopRuntimeDeps {
   /** The test preload is armed: discovery needs an injected reader, never this machine's registry. */
   testGuardArmed?: boolean;
   durable?: () => DurableBunRuntime;
-  readInstallDirs?: () => InstallDirReading[];
+  ordinaryUser?: () => boolean;
+  readInstallDirs?: (includeCurrentUser: boolean) => InstallDirReading[];
   lstat?: (path: string) => StatLike;
   realpath?: (path: string) => string;
   aclTrusted?: (entries: WindowsAclEntry[]) => boolean;
@@ -76,11 +77,15 @@ export interface DesktopRuntimeDeps {
 
 // Constant script; the hive names and values travel back as data. Values are base64 UTF-8 so a
 // non-ASCII folder survives the console code page.
-const REGISTRY_SCRIPT = String.raw`
+function registryScript(includeCurrentUser: boolean): string {
+  const hives = includeCurrentUser
+    ? "[Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser"
+    : "[Microsoft.Win32.RegistryHive]::LocalMachine";
+  return String.raw`
 $ErrorActionPreference='Stop'
 # Base64 values are ASCII either way; a console that refuses the switch keeps its own encoding.
 try { [Console]::OutputEncoding=[System.Text.Encoding]::ASCII } catch { $encodingUnchanged=$true }
-foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)) {
+foreach ($hive in @(${hives})) {
   try {
     $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Registry64)
     $key=$base.OpenSubKey('${INSTALL_KEY}')
@@ -92,6 +97,7 @@ foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win
   } catch { [Console]::WriteLine($hive.ToString() + '|!') }
 }
 `;
+}
 
 /** Parse the registry script's lines; unknown lines are dropped. */
 export function parseInstallDirReadings(stdout: string): InstallDirReading[] {
@@ -111,8 +117,8 @@ export function parseInstallDirReadings(stdout: string): InstallDirReading[] {
 }
 
 /** The installer's InstallDir from HKLM and HKCU (64-bit view); [] when PowerShell could not run. */
-export function readDesktopInstallDirs(): InstallDirReading[] {
-  const encoded = Buffer.from(REGISTRY_SCRIPT, "utf16le").toString("base64");
+export function readDesktopInstallDirs(includeCurrentUser = true): InstallDirReading[] {
+  const encoded = Buffer.from(registryScript(includeCurrentUser), "utf16le").toString("base64");
   const result = spawnSync(resolveTrustedWindowsPowerShellExe(), [
     "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded,
   ], { encoding: "utf8", timeout: DESKTOP_RUNTIME_PROBE_TIMEOUT_MS, windowsHide: true, shell: false, maxBuffer: 64 * 1024 });
@@ -152,7 +158,7 @@ function ancestors(dir: string): string[] {
   }
 }
 
-function inspectCandidate(value: string, fallback: DurableBunRuntime, deps: DesktopRuntimeDeps): Candidate {
+function inspectCandidate(value: string, fallback: DurableBunRuntime, ordinaryUser: boolean, deps: DesktopRuntimeDeps): Candidate {
   const lstat = deps.lstat ?? ((path: string) => lstatSync(path));
   const realpath = deps.realpath ?? ((path: string) => realpathSync.native(path));
   const raw = value.trim().replaceAll("/", "\\");
@@ -177,14 +183,18 @@ function inspectCandidate(value: string, fallback: DurableBunRuntime, deps: Desk
     try { info = lstat(file); } catch { return { usable: false, reason: `${win32.basename(file)} is missing` }; }
     if (info.isSymbolicLink() || !info.isFile()) return { usable: false, reason: `${win32.basename(file)} is not a regular file` };
   }
+  const ancestry = ordinaryUser ? "trusted-ancestry" : "machine-trusted-ancestry";
+  const privateWrite = ordinaryUser ? "write-private" : "machine-write-private";
   const entries: WindowsAclEntry[] = [
-    ...ancestors(dir).map(path => ({ path, directory: true, policy: "trusted-ancestry" as const })),
-    { path: dir, directory: true, policy: "write-private" },
-    { path: ocx, directory: false, policy: "write-private" },
-    { path: app, directory: false, policy: "write-private" },
+    ...ancestors(dir).map((path): WindowsAclEntry => ({ path, directory: true, policy: ancestry })),
+    { path: dir, directory: true, policy: privateWrite },
+    { path: ocx, directory: false, policy: privateWrite },
+    { path: app, directory: false, policy: privateWrite },
   ];
   const aclTrusted = deps.aclTrusted ?? ((list: WindowsAclEntry[]) => verifyWindowsEntriesAcl(list, WINDOWS_OWNER_ACL_TIMEOUT_MS));
-  if (!aclTrusted(entries)) return { usable: false, reason: "the folder or its executables can be changed by other users" };
+  if (!aclTrusted(entries)) return { usable: false, reason: ordinaryUser
+    ? "the folder or its executables can be changed by other users"
+    : "machine ownership and write protection could not be verified" };
   const run = deps.run ?? runDesktopOcx;
   const contracts = run(ocx, ["capabilities", "--contracts"]);
   if (contracts.status !== 0 || !contracts.stdout.split(/\r?\n/).some(line => line.trim() === DESKTOP_SERVICE_RUNTIME_CONTRACT)) {
@@ -195,7 +205,10 @@ function inspectCandidate(value: string, fallback: DurableBunRuntime, deps: Desk
   if (!version) return { usable: false, reason: "its ocx.exe did not report a version" };
   return {
     usable: true,
-    runtime: { path: ocx, source: "standalone", overrideEnv: fallback.overrideEnv, desktop: { dir, version }, fallback },
+    runtime: {
+      path: ocx, source: "standalone", overrideEnv: fallback.overrideEnv, desktop: { dir, version },
+      ...(ordinaryUser ? { fallback } : { [machineDesktopRuntimePath]: ocx }),
+    },
   };
 }
 
@@ -258,20 +271,23 @@ export function selectServiceRuntime(backend: DesktopRuntimeBackend, deps: Deskt
   const durable = (deps.durable ?? durableBunRuntime)();
   const env = deps.env ?? process.env;
   if ((deps.platform ?? process.platform) !== "win32" || backend !== "scheduler") return durable;
+  if (env[DESKTOP_RUNTIME_OPT_OUT_ENV] === "1") return durable;
+  const ordinaryUser = deps.ordinaryUser ?? isOrdinaryUnelevatedWindowsUser;
   if (deps.standalone ?? isStandaloneBinary()) {
-    return env[DESKTOP_RUNTIME_OPT_OUT_ENV] === "1" ? durable : withRecordedPackageFallback(durable, deps);
+    return ordinaryUser() ? withRecordedPackageFallback(durable, deps) : durable;
   }
-  if (env[DESKTOP_RUNTIME_OPT_OUT_ENV] === "1" || durable.source === "override" || durable.source === "standalone") return durable;
+  if (durable.source === "override" || durable.source === "standalone") return durable;
   if (!deps.readInstallDirs && (deps.testGuardArmed ?? isTestHomeGuardArmed())) return durable;
   const log = deps.log ?? ((line: string) => console.log(line));
   const refused: string[] = [];
   // HKLM first: a machine-wide installation's folder is normally owned by Administrators, while an
   // HKCU value can be written by anything running as this account.
-  const readings = [...(deps.readInstallDirs ?? readDesktopInstallDirs)()]
+  const allowUserPaths = ordinaryUser();
+  const readings = [...(deps.readInstallDirs ?? readDesktopInstallDirs)(allowUserPaths)]
     .sort((a, b) => (a.root === b.root ? 0 : a.root === "HKLM" ? -1 : 1));
   for (const reading of readings) {
-    if (!reading.value) continue;
-    const candidate = inspectCandidate(reading.value, durable, deps);
+    if (!reading.value || (!allowUserPaths && reading.root !== "HKLM")) continue;
+    const candidate = inspectCandidate(reading.value, durable, allowUserPaths, deps);
     if (candidate.usable) {
       log(`Background service runtime: OpenCodex Desktop ${candidate.runtime.desktop.version} (${candidate.runtime.path}); `
         + "Desktop updates also update the service. Set OCX_NO_DESKTOP_HANDOFF=1 to keep this installation's runtime.");
