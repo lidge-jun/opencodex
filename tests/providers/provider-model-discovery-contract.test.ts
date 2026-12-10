@@ -851,7 +851,7 @@ describe("registry-owned provider model discovery", () => {
     expect(isRegistryModelDiscoveryUrl("nebius-team", renamedUrl)).toBe(false);
     expect(isRegistryModelDiscoveryUrl("nebius", renamedUrl)).toBe(true);
   });
-  
+
   // NanoGPT's default model catalog omits detailed metadata, including
   // context window sizes and model capabilities. Ensure discovery requests
   // include detailed=true so these properties are available for catalog import.
