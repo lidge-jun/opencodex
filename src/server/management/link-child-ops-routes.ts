@@ -11,7 +11,6 @@ import { attachLinkChildOps, projectLinkStatus, type LinkStatusDto } from "../..
 import type { LinkStore } from "../../link/store";
 import { packageVersion } from "../../lib/package-version";
 import { readCatalog, readCodexCatalogPath } from "../../codex/catalog";
-import { resolveChildBinarySource } from "../../link/child-binary-source";
 import type { ManagementContext } from "./context";
 import { readManagementJsonBodyOr } from "./body";
 import { auth, fail, isRecord, knownHostsFile, readStoreFor, runnerFor, type LinkRouteState } from "./link-route-state";
@@ -86,8 +85,6 @@ export function childOpsEnvFor(ctx: ManagementContext, state: LinkRouteState, id
     catalogEtag: () => {
       try { return (state.catalogRevision ??= catalogRevisionForRoutes()).current()?.etag ?? null; } catch { return null; }
     },
-    // D10 replant plants the same build the enrollment plant would (link-enrollment.ts resolveBinary).
-    resolveChildBinary: triple => (ctx.deps.resolveChildBinarySource ?? resolveChildBinarySource)(triple),
   };
 }
 

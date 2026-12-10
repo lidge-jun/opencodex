@@ -11,8 +11,6 @@ import { RESTART_SKIPPED, type ChildJob, type ChildJobItem, type ChildOpsEnv, ty
 import { withoutCarriedFields, type ChildObservation } from "./child-observations";
 import { pinnedSyncRanNothing, RESTART_RESULT_UNKNOWN, syncThenRestart } from "./sync-then-restart";
 import { debChildUpdateHint } from "../update/deb-ownership";
-import { parseReplantProbe, REPLANT_EXIT, REPLANT_PROBE_TIMEOUT_MS, REPLANT_TIMEOUT_MS, remoteReplantArgv, remoteReplantProbeArgv } from "./child-replant";
-import { parseTargetTriple } from "./remote-plant";
 
 export const SYNC_TIMEOUT_MS = 180_000;
 /** The --not-after window, counted on the Child's clock from the plan probe (M9). */
@@ -189,7 +187,7 @@ export function observationStale(record: LinkRecord, cached: ChildObservation | 
 export const OBSERVATION_REFRESH_RETRY_MS = 6 * 3_600_000;
 const REFRESH_ATTEMPTS_MAX = 512;
 /**
- * Per Home process: the last refresh a sync started for each link. A Child whose observe cannot settle its facts (an
+ * Per Home process: the last refresh a sync started for each link that did not settle its facts. A Child whose observe cannot settle its facts (an
  * observe that fails, or a plan that cannot read its own version) would otherwise add a plan probe, and possibly a
  * Desktop check, to every catalog fan-out; this bounds it to one per pair per retry window.
  */
@@ -205,13 +203,18 @@ function refreshAdmitted(linkId: string, key: string, now: number): boolean {
   return true;
 }
 
-/** One fresh observe after a sync found the cache stale. Never changes the sync's verdict: a failure is logged by name. */
-async function refreshObservation(record: LinkRecord, env: ChildOpsEnv): Promise<void> {
+/**
+ * One fresh observe after a sync found the cache stale; returns the observation it wrote, or null. Never changes the
+ * sync's verdict: a failure is logged by name.
+ */
+async function refreshObservation(record: LinkRecord, env: ChildOpsEnv): Promise<ChildObservation | null> {
   try {
     const outcome = await env.observe(record);
     if (outcome.observation) env.writeObservation(record.id, withoutCarriedFields(outcome.observation));
+    return outcome.observation;
   } catch (error) {
     console.warn(`[link] child observe after sync failed linkId=${record.id} error=${error instanceof Error ? error.name : "unknown"}`);
+    return null;
   }
 }
 
@@ -231,7 +234,11 @@ export const runSyncItem: ItemRunner = async (record, job, env) => {
   // A Child is observed only on a check or an update, so its cached facts outlive a Home or Child update; the sync that
   // just reached it says when they did, and one observe brings them back.
   if (selected !== undefined && observationStale(record, env.readObservation(record.id), selected, env.homeVersion)
-    && refreshAdmitted(record.id, env.homeVersion + "|" + (selected ?? ""), env.now())) await refreshObservation(record, env);
+    && refreshAdmitted(record.id, env.homeVersion + "|" + (selected ?? ""), env.now())) {
+    // Only a refresh that left the facts unsettled holds back the next one; a settled one forgets its attempt.
+    const fresh = await refreshObservation(record, env);
+    if (fresh && !observationStale(record, fresh, selected, env.homeVersion)) refreshAttempts.delete(record.id);
+  }
   if (restartUnknown) return { state: "uncertain", reason: RESTART_RESULT_UNKNOWN, sync, restart };
   const outcome = syncOutcome(sync);
   if (restart) outcome.restart = restart;
@@ -269,7 +276,8 @@ export const runRestartCodexItem: ItemRunner = async (record, job, env) => {
 };
 
 export const runUpdateItem: ItemRunner = async (record, job, env) => {
-  if (record.childKind === "ephemeral") return runReplantItem(record, job, env);     // D10: replant, never an ocx update
+  if (record.childKind === "ephemeral") return job.trigger === "manual"     // D10: replant by hand, never an ocx update
+    ? { state: "owner-action", reason: "ocx-child", hint: OCX_CHILD_REPLANT_HINT } : { state: "unsupported", reason: "ephemeral" };
   const offline = unreachable(record, env);
   if (offline) return offline;
   // Revision 4 (4529521925): bind the Child's identity before anything can mutate it. The pinned sync is the Child's own
@@ -383,65 +391,9 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
       hint: postUpdateSyncHint(record.id), ...extra };
 };
 
-export const REPLANT_ARTIFACT_HINT = "This Home has no ocx-child build for this Child's platform; run the update from a Home that can plant one, or re-add the Child with ocx link add --plant.";
-export const REPLANT_UNMANAGED_HINT = "This Child's ocx-child is not the copy the Home planted (~/.cache/opencodex/bin/ocx-child), so it was left as it is; replace it there.";
-export const REPLANT_HASH_HINT = "This Child has no sha256sum, shasum or openssl to verify an ocx-child build, so nothing was replaced; install one there and retry.";
-export const REPLANT_ROLLED_BACK_HINT = "The new ocx-child did not start a relay for this link, so the previous build was put back and serves again.";
-export const REPLANT_RELAY_DOWN_HINT = "No ocx-child relay serves this link after the replant or its rollback; run ~/.cache/opencodex/bin/ocx-child restart on this Child.";
-
 /**
- * D10 replant, manual and POSIX only: the identity pinned sync, a read-only probe of the managed binary's SHA-256, the
- * machine and whether a relay of this link serves from it, this Home's own build for that machine, then
- * POSIX_REPLANT_SCRIPT (which proves the link again right before the swap, keeps the previous binary and puts it back if
- * no relay of this link serves from the new one), and a pinned sync. The same build is up to date only while its relay
- * serves; otherwise the same bytes go out again, which restarts it.
+ * D10: an ocx-child is updated by planting a new build, not by an ocx update; its route reads replant. A Home-run replant
+ * needs an ocx-child command that holds its lifecycle lock across the link check, the swap and the restart, and a running
+ * build identity, which no build has yet, so the operator replants by hand. Automatic jobs stay unsupported.
  */
-async function runReplantItem(record: LinkRecord, job: Parameters<ItemRunner>[1], env: ChildOpsEnv): Promise<ItemOutcome> {
-  // The restart ends the relay's open requests, so only the operator starts one; the automatic sweep never does.
-  if (job.trigger !== "manual") return { state: "unsupported", reason: "ephemeral" };
-  if (record.remotePlatform === "windows") return { state: "unsupported", reason: "windows-replant" };
-  const offline = unreachable(record, env);
-  if (offline) return offline;
-  const platform = await platformOf(record, env);
-  if (typeof platform !== "string") return platform;
-  if (platform === "windows") return { state: "unsupported", reason: "windows-replant" };
-  const identity = await pinnedSync(record, platform, "none", env);
-  if (identity.state !== "synced") return syncOutcome(identity);
-  let probed: SshRunResult;
-  try {
-    probed = await env.runner.run(buildExecArgv({ alias: record.alias, knownHostsFile: env.knownHostsFile, route: record.explicitRoute ?? null,
-      argv: remoteReplantProbeArgv(record.id) }), { timeoutMs: REPLANT_PROBE_TIMEOUT_MS });
-  } catch { return { state: "failed", reason: "replant-probe-failed" }; }
-  const probe = probed.code === 0 ? parseReplantProbe(probed.stdout) : null;
-  if (!probe) return { state: "failed", reason: "replant-probe-failed" };
-  if (probe.state !== "present") return probe.state === "no-hash" ? { state: "owner-action", reason: "hash_tool_unavailable", hint: REPLANT_HASH_HINT }
-    : { state: "owner-action", reason: "replant-unmanaged", hint: REPLANT_UNMANAGED_HINT };
-  const triple = parseTargetTriple("posix", probe.rawArch);
-  const source = triple && env.resolveChildBinary ? env.resolveChildBinary(triple) : null;
-  if (!source?.ok) return { state: "owner-action", reason: "plant-artifact-unavailable", hint: REPLANT_ARTIFACT_HINT };
-  if (source.artifact.sha256 === probe.sha256 && probe.serving) return { state: "up-to-date", reason: null };
-  if (linkBusy(record, env)) return { state: "busy", reason: "link-active" };
-  let result: SshRunResult;
-  try {
-    result = await env.runner.run(buildExecArgv({ alias: record.alias, knownHostsFile: env.knownHostsFile, route: record.explicitRoute ?? null,
-      argv: remoteReplantArgv({ bytes: source.artifact.sizeBytes, sha256: source.artifact.sha256, linkId: record.id, previousSha256: probe.sha256 }) }),
-      { stdin: source.artifact.bytes, timeoutMs: REPLANT_TIMEOUT_MS });
-  } catch (error) {
-    if (error instanceof SshRunnerError && error.code === "spawn") return { state: "failed", reason: "ssh-spawn-failed" };
-    // The swap may have happened; the next update's probe reads the binary and whether its relay serves.
-    return { state: "uncertain", reason: error instanceof SshRunnerError && error.code === "timeout" ? "deadline-exceeded" : "ssh-runner-failed" };
-  }
-  switch (result.code) {
-    case REPLANT_EXIT.ok: break;
-    case REPLANT_EXIT.hashTool: return { state: "owner-action", reason: "hash_tool_unavailable", hint: REPLANT_HASH_HINT };
-    case REPLANT_EXIT.rolledBack: return { state: "failed", reason: "replant-rolled-back", hint: REPLANT_ROLLED_BACK_HINT, sync: await pinnedSync(record, platform, "none", env) };
-    case REPLANT_EXIT.relayDown: return { state: "failed", reason: "replant-relay-down", hint: REPLANT_RELAY_DOWN_HINT };
-    // Nothing changed: the Child is no longer this link's, or its binary changed after the probe.
-    case REPLANT_EXIT.identityChanged: return { state: "refused", reason: "child-link-mismatch" };
-    case REPLANT_EXIT.changed: return { state: "refused", reason: "replant-changed" };
-    default: return { state: "failed", reason: "replant-failed" };
-  }
-  const sync = await pinnedSync(record, platform, "none", env);
-  return sync.state === "synced" ? { state: "succeeded", reason: null, sync }
-    : { state: "succeeded", reason: "post-update-sync-failed", hint: postUpdateSyncHint(record.id), sync };
-}
+export const OCX_CHILD_REPLANT_HINT = "An ocx-child is updated by planting a new build: revoke this link with ocx link revoke --purge, then add the Child again with ocx link add --plant.";

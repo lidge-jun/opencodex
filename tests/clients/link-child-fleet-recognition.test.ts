@@ -1,21 +1,14 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { observeChild, type ObserveDeps, type ObserveOutcome } from "../../src/link/child-observe";
 import { parseChildObservations, type ChildObservation } from "../../src/link/child-observations";
 import { forgetObservationRefreshes, OBSERVATION_REFRESH_RETRY_MS, runSyncItem, runUpdateItem } from "../../src/link/child-ops-runners";
 import type { ChildOpsEnv, ChildTrigger } from "../../src/link/child-ops-types";
-import { POSIX_REPLANT_PROBE_SCRIPT, POSIX_REPLANT_SCRIPT, parseReplantProbe } from "../../src/link/child-replant";
-import type { ChildBinaryResolution, ChildTargetTriple } from "../../src/link/child-binary-source";
 import { attachLinkChildOps, type LinkStatusDto } from "../../src/link/status-projection";
 import { SshRunnerError, type SshRunResult } from "../../src/link/ssh-runner";
 import type { LinkRecord } from "../../src/link/store";
 
 // Fleet observations from 2026-12-10: stale Child facts after the Home or the Child moved, ephemeral rows without
-// recognition, Debian-package Desktop Children never offered a Home update, and replant advertised but refused.
+// recognition, Debian-package Desktop Children never offered a Home update, and replant advertised but refused unexplained.
 const LINK = "lnk_0123456789abcdef";
 const HOME = "2.100.18";
 const NOW = Date.parse("2026-12-10T01:00:00.000Z");
@@ -164,6 +157,17 @@ describe("sync refreshes a Child's install facts once they are stale", () => {
     expect(await attempt(NOW + OBSERVATION_REFRESH_RETRY_MS)).toBe(1);
     expect(await attempt(NOW + OBSERVATION_REFRESH_RETRY_MS + 1, "2.100.19")).toBe(1);
   });
+  test("a refresh that settled the facts does not hold back the next one when they go stale again", async () => {
+    let cached: ChildObservation | null = observation({ homeVersion: HOME });
+    const settle = async () => {
+      const harness = makeEnv(fakeSsh({ sync: [synced(HOME)] }), { readObservation: () => cached, observe: async () => freshObserve() });
+      await runSyncItem(record(), job("sync"), harness.env);
+      return harness.observes.length;
+    };
+    expect(await settle()).toBe(1);
+    cached = observation({ homeVersion: HOME });         // stale again with the same Home and selected versions
+    expect(await settle()).toBe(1);
+  });
   test("current facts, an ephemeral link and an unsynced Child cost no extra probe; a failing observe never changes the sync", async () => {
     const current = makeEnv(fakeSsh({ sync: [synced(HOME)] }), { readObservation: () => observation({ installedVersion: HOME, homeVersion: HOME }), observe: async () => freshObserve() });
     await runSyncItem(record(), job("sync"), current.env);
@@ -218,183 +222,17 @@ describe("observe: a Debian-package Desktop Child that can take the Home's versi
   });
 });
 
-// ---- replant ----
-const ARTIFACT = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
-const ARTIFACT_SHA = createHash("sha256").update(ARTIFACT).digest("hex");
-const OLD_SHA = "cd".repeat(32);
-const resolved = (triple: ChildTargetTriple): ChildBinaryResolution => triple === "linux-x64"
-  ? { ok: true, artifact: { targetTriple: triple, bytes: ARTIFACT, sizeBytes: ARTIFACT.length, sha256: ARTIFACT_SHA, source: "sidecar" } }
-  : { ok: false, reason: "artifact_not_found" };
-const probeAnswer = (lines: string): SshRunResult => ({ code: 0, stdout: lines, stderr: "" });
-const present = (sha: string, relay: "serving" | "down" = "serving") => probeAnswer("ocx-replant:uname:Linux:x86_64\nocx-replant:sha256:" + sha + "\nocx-replant:relay:" + relay + "\n");
-const PRESENT = present(OLD_SHA);
-const replantJob = (ssh: ReturnType<typeof fakeSsh>, overrides: Partial<ChildOpsEnv> = {}) =>
-  runUpdateItem(record({ childKind: "ephemeral" }), job("update"), makeEnv(ssh, { resolveChildBinary: resolved, ...overrides }).env);
-
-describe("update: an ephemeral ocx-child is replanted from this Home's own build", () => {
-  test("a different planted build is replaced over the pinned channel, bound to the link and the probed digest, then synced", async () => {
-    const ssh = fakeSsh({ sync: [synced("2.98.0")], "replant-probe": [PRESENT], replant: [{ code: 0, stdout: "", stderr: "" }] });
-    expect(await replantJob(ssh)).toMatchObject({ state: "succeeded", reason: null, sync: { state: "synced" } });
-    expect(ssh.kinds()).toEqual(["sync", "replant-probe", "replant", "sync"]);
-    expect(ssh.calls[1]!.remote).toContain("'ocx-replant-probe' '" + LINK + "'");
-    const replant = ssh.calls[2]!;
-    expect(replant.stdin).toBe(ARTIFACT);
-    expect(replant.remote).toContain("'" + String(ARTIFACT.length) + "' '" + ARTIFACT_SHA + "' '" + LINK + "' '" + OLD_SHA + "'");
-  });
-  test("the same build is up to date only while its relay serves; a stopped relay gets the same bytes again", async () => {
-    const serving = fakeSsh({ sync: [synced("2.98.0")], "replant-probe": [present(ARTIFACT_SHA)] });
-    expect(await replantJob(serving)).toMatchObject({ state: "up-to-date", reason: null });
-    expect(serving.kinds()).toEqual(["sync", "replant-probe"]);
-    const down = fakeSsh({ sync: [synced("2.98.0")], "replant-probe": [present(ARTIFACT_SHA, "down")], replant: [{ code: 0, stdout: "", stderr: "" }] });
-    expect(await replantJob(down)).toMatchObject({ state: "succeeded" });
-    expect(down.kinds()).toEqual(["sync", "replant-probe", "replant", "sync"]);
-  });
-  test("no build for the Child's platform, a hand-placed or missing binary, or no hash tool are owner actions with a hint", async () => {
-    const cases: Array<[SshRunResult, Partial<ChildOpsEnv>, string]> = [
-      [probeAnswer("ocx-replant:uname:Linux:aarch64\nocx-replant:sha256:" + OLD_SHA + "\nocx-replant:relay:serving\n"), {}, "plant-artifact-unavailable"],
-      [PRESENT, { resolveChildBinary: undefined }, "plant-artifact-unavailable"],
-      [probeAnswer("ocx-replant:uname:Linux:x86_64\nocx-replant:unmanaged\n"), {}, "replant-unmanaged"],
-      [probeAnswer("ocx-replant:uname:Linux:x86_64\nocx-replant:missing\n"), {}, "replant-unmanaged"],
-      [probeAnswer("ocx-replant:uname:Linux:x86_64\nocx-replant:no-hash\n"), {}, "hash_tool_unavailable"],
-    ];
-    for (const [probe, overrides, reason] of cases) {
-      const ssh = fakeSsh({ sync: [synced("2.98.0")], "replant-probe": [probe] });
-      const outcome = await replantJob(ssh, overrides);
-      expect(outcome).toMatchObject({ state: "owner-action", reason });
-      expect(outcome.hint?.length ?? 0).toBeGreaterThan(0);
-      expect(outcome.hint!.length).toBeLessThanOrEqual(256);
-      expect(ssh.kinds()).toEqual(["sync", "replant-probe"]);
-    }
-  });
-  test("an automatic job, a Windows Child, a busy link and a Child linked elsewhere send no replant", async () => {
+// ---- ocx-child updates ----
+describe("update: an ephemeral ocx-child is replanted by hand", () => {
+  test("a manual update names the replant steps and sends nothing; an automatic one stays unsupported", async () => {
+    const manual = fakeSsh({});
+    const outcome = await runUpdateItem(record({ childKind: "ephemeral" }), job("update"), makeEnv(manual).env);
+    expect(outcome).toMatchObject({ state: "owner-action", reason: "ocx-child" });
+    expect(outcome.hint).toContain("ocx link add --plant");
+    expect(outcome.hint!.length).toBeLessThanOrEqual(256);
+    expect(manual.kinds()).toEqual([]);
     const auto = fakeSsh({});
-    expect(await runUpdateItem(record({ childKind: "ephemeral" }), job("update", "auto"), makeEnv(auto, { resolveChildBinary: resolved }).env))
-      .toEqual({ state: "unsupported", reason: "ephemeral" });
+    expect(await runUpdateItem(record({ childKind: "ephemeral" }), job("update", "auto"), makeEnv(auto).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
     expect(auto.kinds()).toEqual([]);
-    const windows = fakeSsh({});
-    expect(await runUpdateItem(record({ childKind: "ephemeral", remotePlatform: "windows" }), job("update"), makeEnv(windows, { resolveChildBinary: resolved }).env))
-      .toMatchObject({ state: "unsupported", reason: "windows-replant" });
-    expect(windows.kinds()).toEqual([]);
-    const busy = fakeSsh({ sync: [synced("2.98.0")], "replant-probe": [PRESENT] });
-    expect(await replantJob(busy, { activity: () => ({ idle: false, inFlight: 1 }) })).toMatchObject({ state: "busy", reason: "link-active" });
-    expect(busy.kinds()).toEqual(["sync", "replant-probe"]);
-    const mismatch = fakeSsh({ sync: [{ code: 5, stdout: "ocx-fanout:stdout-begin\n", stderr: "ocx-fanout:selected:2.98.0\n{\"phase\":\"child_link_mismatch\",\"reason\":\"other_link\"}\n" }] });
-    expect(await replantJob(mismatch)).toMatchObject({ state: "refused", reason: "child-link-mismatch:other_link" });
-    expect(mismatch.kinds()).toEqual(["sync"]);
-  });
-  test("each script exit maps to one closed verdict; a dropped channel is uncertain", async () => {
-    const cases: Array<[number, Record<string, unknown>, string[]]> = [
-      [4, { state: "failed", reason: "replant-rolled-back" }, ["sync", "replant-probe", "replant", "sync"]],
-      [6, { state: "failed", reason: "replant-relay-down" }, ["sync", "replant-probe", "replant"]],
-      [5, { state: "refused", reason: "child-link-mismatch" }, ["sync", "replant-probe", "replant"]],
-      [7, { state: "refused", reason: "replant-changed" }, ["sync", "replant-probe", "replant"]],
-      [3, { state: "owner-action", reason: "hash_tool_unavailable" }, ["sync", "replant-probe", "replant"]],
-      [1, { state: "failed", reason: "replant-failed" }, ["sync", "replant-probe", "replant"]],
-    ];
-    for (const [code, expected, kinds] of cases) {
-      const ssh = fakeSsh({ sync: [synced("2.98.0")], "replant-probe": [PRESENT], replant: [{ code, stdout: "", stderr: "" }] });
-      const outcome = await replantJob(ssh);
-      expect(outcome).toMatchObject(expected);
-      if (code === 4 || code === 6) expect(outcome.hint).toContain(code === 4 ? "previous build" : "ocx-child restart");
-      expect(ssh.kinds()).toEqual(kinds);
-    }
-    const dropped = fakeSsh({ sync: [synced("2.98.0")], "replant-probe": [PRESENT], replant: [new SshRunnerError("timeout", "t")] });
-    expect(await replantJob(dropped)).toMatchObject({ state: "uncertain", reason: "deadline-exceeded" });
-  });
-  test("the probe parser reads closed markers only", () => {
-    expect(parseReplantProbe("motd\nocx-replant:uname:Linux:x86_64\nocx-replant:sha256:" + OLD_SHA + "\nocx-replant:relay:down\n"))
-      .toEqual({ state: "present", rawArch: "Linux:x86_64", sha256: OLD_SHA, serving: false });
-    expect(parseReplantProbe("ocx-replant:sha256:" + OLD_SHA + "\nocx-replant:relay:down\n")).toBeNull();
-    expect(parseReplantProbe("ocx-replant:uname:Linux:x86_64\nocx-replant:sha256:" + OLD_SHA + "\n")).toBeNull();
-    expect(parseReplantProbe("ocx-replant:uname:Linux:x86_64\nocx-replant:sha256:XYZ\nocx-replant:relay:down\n")).toBeNull();
-    expect(parseReplantProbe("ocx-replant:uname:Linux:x86_64\nocx-replant:sha256:" + OLD_SHA + "\nocx-replant:sha256:" + OLD_SHA + "\nocx-replant:relay:down\n")).toBeNull();
-  });
-});
-
-describe("the replant scripts on a real shell", () => {
-  /** A stand-in ocx-child: --version, sync --expect-link (only LINK), restart (marks the relay up), status --json. */
-  const fakeChild = (name: string, opts: { version?: boolean; restart?: boolean } = {}) => [
-    "#!/bin/sh",
-    "case \"$1\" in",
-    "  --version) " + (opts.version === false ? "exit 1" : "echo 'opencodex 2.98.0'; exit 0") + ";;",
-    "  sync) [ \"$3\" = '" + LINK + "' ] && exit 0; exit 5;;",
-    "  restart) " + (opts.restart === false ? "rm -f \"$HOME/relay-up\"; exit 1" : "echo " + name + " > \"$HOME/relay-up\"; exit 0") + ";;",
-    "  status) if [ -f \"$HOME/relay-up\" ]; then printf '{\\n  \"proxy\": {\\n    \"running\": true,\\n    \"pid\": 999999999\\n  },\\n  \"connection\": { \"link\": { \"linkId\": \"" + LINK + "\" } }\\n}\\n';"
-      + " else printf '{\"proxy\":{\"running\":false,\"pid\":null}}\\n'; fi; exit 0;;",
-    "esac",
-    "exit 0",
-    "",
-  ].join("\n");
-  function sandbox() {
-    const home = mkdtempSync(join(tmpdir(), "ocx-replant-test-"));
-    const bin = join(home, ".cache", "opencodex", "bin");
-    mkdirSync(bin, { recursive: true });
-    return { home, dest: join(bin, "ocx-child"), prev: join(bin, ".ocx-child.prev"), up: join(home, "relay-up") };
-  }
-  const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
-  const sh = (script: string, home: string, args: string[], input?: Buffer) =>
-    spawnSync("sh", ["-c", script, "ocx-replant", ...args], { env: { HOME: home, PATH: process.env.PATH }, input, encoding: "utf8" });
-  const replant = (box: ReturnType<typeof sandbox>, next: Buffer, overrides: { sha?: string; link?: string; previous?: string } = {}) =>
-    sh(POSIX_REPLANT_SCRIPT, box.home, [String(next.length), overrides.sha ?? sha(next), overrides.link ?? LINK, overrides.previous ?? sha(readFileSync(box.dest))], next);
-
-  posix("the probe reports the managed binary's SHA-256, the machine and its relay; a hand-placed copy is unmanaged", () => {
-    const box = sandbox();
-    try {
-      const old = fakeChild("old");
-      writeFileSync(box.dest, old, { mode: 0o700 });
-      expect(parseReplantProbe(sh(POSIX_REPLANT_PROBE_SCRIPT, box.home, [LINK]).stdout)).toMatchObject({ state: "present", sha256: sha(old), serving: false });
-      writeFileSync(box.up, "old");
-      expect(parseReplantProbe(sh(POSIX_REPLANT_PROBE_SCRIPT, box.home, [LINK]).stdout)).toMatchObject({ state: "present", serving: true });
-      expect(parseReplantProbe(sh(POSIX_REPLANT_PROBE_SCRIPT, box.home, ["lnk_fedcba9876543210"]).stdout)).toMatchObject({ state: "present", serving: false });
-      mkdirSync(join(box.home, ".local", "bin"), { recursive: true });
-      writeFileSync(join(box.home, ".local", "bin", "ocx-child"), "x", { mode: 0o700 });
-      expect(parseReplantProbe(sh(POSIX_REPLANT_PROBE_SCRIPT, box.home, [LINK]).stdout)).toMatchObject({ state: "unmanaged" });
-    } finally { rmSync(box.home, { recursive: true, force: true }); }
-  });
-  posix("a verified build replaces the binary, restarts the relay through it and leaves no backup", () => {
-    const box = sandbox();
-    try {
-      writeFileSync(box.dest, fakeChild("old"), { mode: 0o700 });
-      const next = Buffer.from(fakeChild("new"));
-      expect(replant(box, next).status).toBe(0);
-      expect(readFileSync(box.dest).equals(next)).toBe(true);
-      expect(readFileSync(box.up, "utf8").trim()).toBe("new");
-      expect(existsSync(box.prev)).toBe(false);
-    } finally { rmSync(box.home, { recursive: true, force: true }); }
-  });
-  posix("a failing --version, a digest mismatch, another link or a binary changed since the probe change nothing", () => {
-    const box = sandbox();
-    try {
-      const old = fakeChild("old");
-      writeFileSync(box.dest, old, { mode: 0o700 });
-      const good = Buffer.from(fakeChild("new"));
-      const broken = Buffer.from(fakeChild("new", { version: false }));
-      expect(replant(box, broken).status).toBe(1);
-      expect(replant(box, good, { sha: OLD_SHA }).status).toBe(1);
-      expect(replant(box, good, { link: "lnk_fedcba9876543210" }).status).toBe(5);
-      expect(replant(box, good, { previous: OLD_SHA }).status).toBe(7);
-      expect(readFileSync(box.dest, "utf8")).toBe(old);
-      expect(existsSync(box.up)).toBe(false);
-      expect(existsSync(box.prev)).toBe(false);
-    } finally { rmSync(box.home, { recursive: true, force: true }); }
-  });
-  posix("a build that cannot start a relay is rolled back and the previous build serves again (exit 4)", () => {
-    const box = sandbox();
-    try {
-      const old = fakeChild("old");
-      writeFileSync(box.dest, old, { mode: 0o700 });
-      expect(replant(box, Buffer.from(fakeChild("new", { restart: false }))).status).toBe(4);
-      expect(readFileSync(box.dest, "utf8")).toBe(old);
-      expect(readFileSync(box.up, "utf8").trim()).toBe("old");
-    } finally { rmSync(box.home, { recursive: true, force: true }); }
-  });
-  posix("when neither build starts a relay the previous binary is back and the script says so (exit 6)", () => {
-    const box = sandbox();
-    try {
-      const old = fakeChild("old", { restart: false });
-      writeFileSync(box.dest, old, { mode: 0o700 });
-      expect(replant(box, Buffer.from(fakeChild("new", { restart: false }))).status).toBe(6);
-      expect(readFileSync(box.dest, "utf8")).toBe(old);
-    } finally { rmSync(box.home, { recursive: true, force: true }); }
   });
 });

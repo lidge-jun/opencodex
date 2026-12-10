@@ -4,7 +4,6 @@ import type { LinkWireState } from "./status-projection";
 import type { ChildObservation, ChildOp } from "./child-observations";
 import type { ObserveOutcome } from "./child-observe";
 import type { DesktopEvidence } from "./child-desktop-update";
-import type { ChildBinaryResolution, ChildTargetTriple } from "./child-binary-source";
 
 /**
  * The ocx.link.child-job/1 vocabulary (030 2.1). ChildOp is declared once, in child-observations.ts; the GUI keeps its
@@ -90,11 +89,6 @@ export interface ChildOpsEnv {
   catalogEtag(): string | null;
   /** Revision 4: 050's host sets it for automatic jobs; a sync item re-asks it when the item starts. Absent ⇒ allowed. */
   autoSyncAllowed?(linkId: string): boolean;
-  /**
-   * This Home's own ocx-child build for a target (resolveChildBinarySource, as the enrollment plant uses). Absent, or a
-   * refusal, means this Home has nothing to replant from: an ephemeral update ends owner-action plant-artifact-unavailable.
-   */
-  resolveChildBinary?(targetTriple: ChildTargetTriple): ChildBinaryResolution;
 }
 
 export type ItemRunner = (record: LinkRecord, job: Readonly<Pick<ChildJob, "op" | "trigger" | "restart" | "ignoreActivity">>,
