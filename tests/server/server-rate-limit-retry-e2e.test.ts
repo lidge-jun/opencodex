@@ -396,6 +396,9 @@ describe("Vertex Retry-After across retry layers", () => {
     { name: "Responses preserves the guarded send limit", header: "300", expectedAdvice: "300", transient: 2, guarded: true },
     { name: "search returns an oversized provider delay", header: "300", expectedAdvice: "300", search: true },
     { name: "search returns promoted RetryInfo", retryInfo: "300s", expectedAdvice: "300", search: true },
+    { name: "search preserves advice with retry disabled", header: "300", expectedAdvice: "300", search: true, disabled: true },
+    { name: "search preserves advice when Retry-After is not respected", header: "300", expectedAdvice: "300", search: true, respectRetryAfter: false, exhausted: true },
+    { name: "search formats an HTTP-date with retry disabled", header: "Wed, 21 Oct 2015 07:28:00 GMT", expectedAdvice: "0", search: true, disabled: true, date: true },
     { name: "search does not replay a held 429 after tool results", header: "300", search: true, afterSearch: true },
     { name: "Responses can retry an affordable delay", header: "1", maxIntervalMs: 1000, recover: true },
     { name: "Responses keeps the explicit outer opt-out", header: "300", respectRetryAfter: false, recover: true },
@@ -403,7 +406,7 @@ describe("Vertex Retry-After across retry layers", () => {
 
   test.each(cases)("$name", async ({
     header, retryInfo, expectedAdvice, transient = 0, search = false, guarded = false,
-    afterSearch = false, maxIntervalMs = 100, respectRetryAfter = true, recover = false,
+    afterSearch = false, maxIntervalMs = 100, respectRetryAfter = true, recover = false, disabled = false, exhausted = false, date = false,
   }) => {
     const originalFetch = globalThis.fetch;
     const ledgerOwner = acquireSpendLedgerOwner();
@@ -447,7 +450,7 @@ describe("Vertex Retry-After across retry layers", () => {
           "vertex-fixture": {
             adapter: "google", googleMode: "vertex", baseUrl: "https://aiplatform.googleapis.com",
             project: "fixture-project", location: "global", authMode: "key", apiKey: "fixture-key",
-            models: [model], retryOn429: { attempts: 2, intervalMs: 100, maxIntervalMs, respectRetryAfter },
+            models: [model], retryOn429: { enabled: !disabled, attempts: exhausted ? 1 : 2, intervalMs: 100, maxIntervalMs, respectRetryAfter },
           },
         },
         ...(search ? { webSearchSidecar: { backend: "exa", exaApiKey: "fixture-key" } } : {}),
@@ -466,7 +469,7 @@ describe("Vertex Retry-After across retry layers", () => {
       expect({ status: response.status, advice: response.headers.get("retry-after"), sends, searches }).toEqual({
         status: recover || afterSearch ? 200 : 429,
         advice: expectedAdvice ?? null,
-        sends: afterSearch ? [200, 429] : recover ? [429, 200] : [...Array<number>(transient).fill(503), 429],
+        sends: afterSearch ? [200, 429] : recover ? [429, 200] : date ? [429, 429, 429] : exhausted ? [429, 429] : [...Array<number>(transient).fill(503), 429],
         searches: afterSearch ? 1 : 0,
       });
       expect(body).toContain(recover ? "fixture recovered" : "Fixture capacity");

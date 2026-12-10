@@ -649,7 +649,6 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
         throw new LoopError(event.status ?? prepared.response.status, event.message, event);
       }
       const retryAfter = prepared.response.status === 429 && prepared.responseAdapter.name === "google"
-        && isSameTargetRetryHold(prepared.response)
         ? formatClientRetryAfter(prepared.response.headers.get("retry-after")) : undefined;
       let body: Awaited<ReturnType<typeof readBoundedResponseBody>> | undefined;
       try {
