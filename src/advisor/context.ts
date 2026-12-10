@@ -414,12 +414,53 @@ function readsAdvisorMember(source: string, afterTools: number, names: ReadonlyS
   return false;
 }
 
+const REGEX_BEFORE_KEYWORDS = new Set(["return", "throw", "case", "delete", "void", "typeof", "in", "of", "yield", "await", "else", "do"]);
+const REGEX_BEFORE_CHARS = "([{:;,!?~+-*%^&|=<>";
+
+function previousToken(source: string, index: number): string | undefined {
+  let i = index - 1;
+  while (i >= 0 && (source[i] === " " || source[i] === "\t" || source[i] === "\n" || source[i] === "\r")) i -= 1;
+  if (i < 0) return undefined;
+  if (isIdentifierChar(source[i])) {
+    const end = i + 1;
+    while (i >= 0 && isIdentifierChar(source[i])) i -= 1;
+    return source.slice(i + 1, end);
+  }
+  return source[i];
+}
+
+function canStartRegex(source: string, index: number): boolean {
+  const previous = previousToken(source, index);
+  if (previous === undefined) return true;
+  if (REGEX_BEFORE_KEYWORDS.has(previous)) return true;
+  return previous.length === 1 && REGEX_BEFORE_CHARS.includes(previous);
+}
+
+function skipRegex(source: string, index: number): number {
+  let i = index + 1;
+  let inClass = false;
+  while (i < source.length) {
+    if (source[i] === "\\") { i += 2; continue; }
+    if (!inClass && source[i] === "[") { inClass = true; i += 1; continue; }
+    if (inClass && source[i] === "]") { inClass = false; i += 1; continue; }
+    if (!inClass && source[i] === "/") {
+      i += 1;
+      while (i < source.length && isIdentifierChar(source[i])) i += 1;
+      return i;
+    }
+    if (source[i] === "\n") return index + 1;
+    i += 1;
+  }
+  return source.length;
+}
+
 function sourceCallsAdvisor(source: string, names: ReadonlySet<string>): boolean {
   let i = 0;
   while (i < source.length) {
     const skipped = skipNonCode(source, i, names);
     if (skipped === -1) return true;
     if (skipped !== undefined) { i = skipped; continue; }
+    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i); continue; }
     if (source.startsWith("tools", i) && !isIdentifierChar(source[i - 1])) {
       const after = i + 5;
       if (!isIdentifierChar(source[after]) && readsAdvisorMember(source, after, names)) return true;

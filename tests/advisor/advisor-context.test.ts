@@ -541,4 +541,24 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(injectAdvisorWorkerNotice(interpolated)).toBe(false);
   });
 
+
+  test("an advisor call after a quote-bearing regex counts, and a regex alone does not", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    function twice(source: string) {
+      return parseRequest({
+        model: "deepseek-chat",
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", call_id: "e1", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+          { type: "custom_tool_call", call_id: "e2", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+        ],
+        tools,
+      });
+    }
+    expect(injectAdvisorWorkerNotice(twice("const re = /'/; await tools.advisor?.({})"))).toBe(false);
+    expect(injectAdvisorWorkerNotice(twice("const re = /tools.advisor/"))).toBe(true);
+  });
+
 });
