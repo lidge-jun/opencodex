@@ -7,6 +7,17 @@ import type { ResetCreditRequest, ResetCreditResult } from "./codex-account-pool
 import { readResetCreditHold, writeResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
 import { daysUntil, expiryTime, formatCreditDate, formatCreditDateTime, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
 
+/** Rows without ids are keyed by grant and expiry; repeats of the same pair get an occurrence suffix. */
+function keyedCredits(credits: readonly CodexResetCredit[]): { credit: CodexResetCredit; key: string }[] {
+  const seen = new Map<string, number>();
+  return credits.map(credit => {
+    const base = `${credit.granted_at}:${credit.expires_at ?? "none"}`;
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return { credit, key: count === 0 ? base : `${base}#${count}` };
+  });
+}
+
 function newOperationId(): string | undefined {
   const api = globalThis.crypto;
   if (api && typeof api.randomUUID === "function") return api.randomUUID();
@@ -107,7 +118,9 @@ export function CodexAccountResetModal({
   // A picked credit that left the list is never swapped for another one.
   const chosenGone = selectedId !== null && chosen === undefined;
   const chosenIndex = chosen ? usable.indexOf(chosen) : -1;
-  const showType = new Set(usable.map(credit => credit.reset_type).filter(Boolean)).size > 1;
+  const showType = new Set(usable.flatMap(credit => credit.reset_type ? [credit.reset_type] : [])).size > 1;
+  const listedCredits = keyedCredits(credits.filter(c => c.status === undefined || c.status === "available")
+    .sort((a, b) => (expiryTime(a) ?? Infinity) - (expiryTime(b) ?? Infinity)));
   // A failed detail read (null) cannot tell an older proxy from a lost list, so it spends nothing.
   const canSpend = !creditDetailsLoading && !redeeming && creditDetails !== null && (picker ? chosen !== undefined : true);
 
@@ -255,9 +268,8 @@ export function CodexAccountResetModal({
                     </div>
                   ) : credits.length > 0 && (
                     <div className="credit-list">
-                      {credits.filter(c => c.status === undefined || c.status === "available")
-                        .sort((a, b) => (expiryTime(a) ?? Infinity) - (expiryTime(b) ?? Infinity)).map((c, i) => (
-                        <CodexCreditItem key={`${c.granted_at}:${c.expires_at ?? "none"}:${i}`} index={i} resetTitle={c.title} grantedAt={c.granted_at} expiresAt={c.expires_at} isNext={false} locale={locale} t={t} />
+                      {listedCredits.map(({ credit: c, key }, i) => (
+                        <CodexCreditItem key={key} index={i} resetTitle={c.title} grantedAt={c.granted_at} expiresAt={c.expires_at} isNext={false} locale={locale} t={t} />
                       ))}
                     </div>
                   )}
