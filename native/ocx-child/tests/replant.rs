@@ -14,7 +14,6 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use common::{MockHomeServer, Scratch, raw_http_exchange, wait_until};
-use ocx_child::daemon::pick_ephemeral_link_port;
 use ocx_child::platform::{random_hex, sha256_hex};
 
 const LINK_ID: &str = "lnk_0123456789abcdef";
@@ -105,7 +104,22 @@ fn write_exec(path: &Path, bytes: &[u8]) {
 
 /// A fake user HOME with the managed plant holding \`planted\`, attached to a mock Home through it,
 /// so the relay serves from the managed binary as it does on a planted machine.
+/// The listen port is only proven free when it is picked, so on a busy host another process can bind
+/// it before the detached serve does, and attach then reports that serve exited before readiness.
+/// That case is retried with a new port and a fresh home; any other attach failure fails the test.
 fn setup(label: &str, planted: &[u8]) -> Fixture {
+    let mut last = String::new();
+    for attempt in 0..3 {
+        match try_setup(&format!("{label}-{attempt}"), planted) {
+            Ok(fixture) => return fixture,
+            Err(stderr) if stderr.contains("exited before readiness") => last = stderr,
+            Err(stderr) => panic!("attach through the managed plant failed: {stderr}"),
+        }
+    }
+    panic!("attach through the managed plant kept losing its listen port: {last}");
+}
+
+fn try_setup(label: &str, planted: &[u8]) -> Result<Fixture, String> {
     let scratch = Scratch::new(label);
     let home = scratch.0.join("home");
     let ocx = home.join(".opencodex");
@@ -123,10 +137,10 @@ fn setup(label: &str, planted: &[u8]) -> Fixture {
     }
     let dest = bin_dir.join("ocx-child");
     write_exec(&dest, planted);
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "b".repeat(40));
     let key_id = "link:replant-test";
-    let mock = MockHomeServer::start(&raw_token, key_id, LINK_ID);
+    let mut mock = MockHomeServer::start(&raw_token, key_id, LINK_ID);
     let creds = format!(r#"{{"apiKeyId":"{key_id}","key":"{raw_token}"}}"#);
     let tunnel = mock.port.to_string();
     let listen = port.to_string();
@@ -149,8 +163,11 @@ fn setup(label: &str, planted: &[u8]) -> Fixture {
         Some(creds.as_bytes()),
         None,
     );
-    assert_eq!(code, 0, "attach through the managed plant failed: {stderr}");
-    Fixture {
+    if code != 0 {
+        mock.shutdown();
+        return Err(stderr);
+    }
+    Ok(Fixture {
         _scratch: scratch,
         home,
         ocx,
@@ -159,7 +176,7 @@ fn setup(label: &str, planted: &[u8]) -> Fixture {
         dest,
         port,
         mock,
-    }
+    })
 }
 
 fn healthz(port: u16) -> serde_json::Value {
@@ -871,4 +888,17 @@ fn executables_written_and_run_from_parallel_threads_are_never_busy() {
     for worker in workers {
         worker.join().unwrap();
     }
+}
+
+/// Parallel tests used to be handed the same loopback listen port, because a picked port is only
+/// checked free and then released; the later detached serve then exited before readiness.
+#[test]
+fn listen_ports_handed_to_parallel_tests_are_never_reused() {
+    let ports: Vec<u16> = (0..256).map(|_| common::unique_link_port()).collect();
+    let distinct: std::collections::BTreeSet<u16> = ports.iter().copied().collect();
+    assert_eq!(
+        distinct.len(),
+        ports.len(),
+        "a listen port was handed out twice"
+    );
 }

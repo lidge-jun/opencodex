@@ -511,3 +511,24 @@ pub fn spawn_child(cmd: &mut Command) -> std::io::Result<std::process::Child> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cmd.spawn()
 }
+
+/// Loopback listen ports already handed to a test in this process. `pick_ephemeral_link_port` only
+/// proves a port is free at that moment and then releases it, so two tests running in parallel could
+/// be handed the same port; the second detached serve then exits before readiness. A port is never
+/// handed out twice within one test process.
+static HANDED_OUT_LINK_PORTS: Mutex<std::collections::BTreeSet<u16>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// A free loopback listen port that no other test in this process has been given.
+pub fn unique_link_port() -> u16 {
+    let mut handed_out = HANDED_OUT_LINK_PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for _ in 0..1024 {
+        let port = ocx_child::daemon::pick_ephemeral_link_port().unwrap();
+        if handed_out.insert(port) {
+            return port;
+        }
+    }
+    panic!("no loopback listen port left that this test process has not already used");
+}
