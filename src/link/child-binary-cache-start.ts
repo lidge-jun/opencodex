@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { ConfigUninstallInProgressError, configPathOwnership, initializeConfigOwnership, registerOwnedConfigPath } from "../lib/config-ownership";
 import { packageVersion } from "../lib/package-version";
-import { CHILD_FILL_DIR, fillChildBinaryCacheOnStart, type ChildCacheClaimRefusal, type ChildCacheFillOptions, type ChildCacheFillOutcome } from "./child-binary-cache-fill.mjs";
+import { CHILD_FILL_DIR, fetchChildBuildForTarget, fillChildBinaryCacheOnStart, runningPackageRoot, runningPackageVersion, type ChildBuildFetchOutcome, type ChildCacheClaimRefusal, type ChildCacheFillOptions, type ChildCacheFillOutcome } from "./child-binary-cache-fill.mjs";
+import { detectInstallFromPath } from "../update/install-detection.mjs";
 
 /** "absent"; "ours": an empty real directory owned by this user that nobody else can write; else "other". */
 function inspect(path: string): "absent" | "ours" | "other" {
@@ -70,4 +71,21 @@ export async function startChildBinaryCacheFill(
   if ((runtimeRole ?? "standalone") === "client") return null;
   const { configDir = getConfigDir(), ...fill } = options;
   return fillChildBinaryCacheOnStart({ opencodexHome: configDir, bundledVersion: packageVersion("0.0.0"), claimCache: () => claimChildBinaryCache(configDir), ...fill }, out);
+}
+
+/**
+ * ocx link update of an ocx-child: one verified build of the running version, fetched on demand when neither an
+ * operator's cache/ copy nor the startup fill has it. The same opt-out and source-checkout gates as the fill.
+ */
+export async function fetchChildBuildOnDemand(
+  file: string,
+  options: Partial<ChildCacheFillOptions> & { readonly configDir?: string } = {},
+): Promise<ChildBuildFetchOutcome | { readonly kind: "skipped"; readonly reason: "disabled" | "source_checkout" | "version_unknown" }> {
+  if (process.env.OCX_DISABLE_CHILD_CACHE_FILL === "1") return { kind: "skipped", reason: "disabled" };
+  const { configDir = getConfigDir(), ...rest } = options;
+  const packageRoot = rest.packageRoot ?? runningPackageRoot();
+  if (detectInstallFromPath(packageRoot) === "source") return { kind: "skipped", reason: "source_checkout" };
+  const version = rest.version ?? runningPackageVersion(packageRoot);
+  if (!version) return { kind: "skipped", reason: "version_unknown" };
+  return fetchChildBuildForTarget({ ...rest, packageRoot, version, file, opencodexHome: configDir, claimCache: () => claimChildBinaryCache(configDir) });
 }

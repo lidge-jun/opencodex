@@ -270,3 +270,13 @@ test("standalone reuses the resolved manager path for its retained PID-bound pro
     expect(commands).toEqual(Array(platform === "darwin" ? 4 : 2).fill(platform === "darwin" ? "/bin/launchctl" : "/bin/systemctl"));
   }
 });
+
+// cc-02 / workout-box: an npm install under a container init has no systemd and often no systemctl.
+test("a Linux host without systemd admits a detached runtime restart and never runs a manager", async () => {
+  const s = fixture("linux"); let runs = 0;
+  Object.assign(s.supervision, { systemdBooted: () => false, stat: () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); },
+    run: () => { runs++; return { status: 1, stdout: "", stderr: "" }; } });
+  expect(standalone(s.candidate.target, 5000, s.validator)).toBe(true);
+  expect(await runUpdateRestart(s.candidate, 5000, s.io)).toMatchObject({ ok: true, live: { pid: 456 } });
+  expect(runs).toBe(0);
+});

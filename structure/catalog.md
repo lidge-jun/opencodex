@@ -399,8 +399,9 @@ Pool mode routes across main plus added Codex credentials. Key rules:
   return a `withheld` resolution instead of selecting the failing account;
   `resolveCodexAuthContext` (`src/codex/auth-context.ts`) turns that into
   `CodexRecoveryWithheldError` before any upstream I/O, so a refused request reaches the
-  client as a 429 carrying the limiter's own change point in `Retry-After`. A granted probe
-  travels on the auth context, is settled by `recordCodexUpstreamOutcome` under the credential
+  Responses client as a 503 (`server_is_overloaded`) carrying the limiter's own change point
+  in `Retry-After`; real quota cooldowns remain 429. `src/server/responses/codex-auth-error.ts`
+  owns that distinction. A granted probe travels on the auth context and is settled by `recordCodexUpstreamOutcome` under the credential
   generation the binding held, and is handed back by `releaseCodexAuthContextProbeLease` on
   every path that never sends. The pool window observes demand at the initial passthrough send
   and gates the alternate-account replay through `classifyPoolRecoveryDispatch`, which lives

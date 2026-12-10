@@ -355,9 +355,9 @@ A service, a SYSTEM scheduled task or another account has its own OpenCodex home
 this proxy, and would leave it running the old version. The command checks the same published
 release the tray does, verifies the package with the same updater key and its published SHA-256,
 refuses on any mismatch, and installs it: silently on Windows, by swapping the app bundle in one
-step on macOS, and through `dpkg` on Linux. On Windows and macOS it then restarts the proxy that is
-still running the old version so that the new version is the one answering; on Linux it leaves the
-proxy running and prints the command that restarts it. Add `--check` to only report what is
+step on macOS, and through `dpkg` on Linux. It then restarts the proxy that is still running the old
+version, through Desktop, the background service or the proxy itself, so that the new version is the
+one answering. Add `--check` to only report what is
 published, what is running and whether this account can install, and `--json` for a
 machine-readable result. Exit code 0 means done or already current; 1 means nothing was installed;
 2 means the update is installed but the old proxy is still running (or Windows must restart
