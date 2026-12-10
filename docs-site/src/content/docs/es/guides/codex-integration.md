@@ -545,6 +545,10 @@ Cuando el backend ChatGPT declina un turno nativo agrupado de Codex con `server_
 
 <a id="runtime-agent-instances-codex-0164"></a>
 
+### HTTP 403 antes de iniciar la respuesta
+
+Un HTTP 403 de ChatGPT Responses sin un código de autenticación reconocido hace fallar la solicitud actual, pero una respuesta vacía o no reconocida no marca la cuenta como **Necesita volver a autenticarse**. Una solicitud vinculada a una cuenta permanece en esa cuenta. Si ChatGPT indica explícitamente que la credencial almacenada actual fue invalidada, OpenCodex sigue solicitando que vuelvas a iniciar sesión.
+
 ### Instancias de agentes en ejecución (Codex 0.164+)
 
 Codex 0.164 puede firmar cada solicitud con una aserción de agente cuando se activa `features.runtime_agent_instances`, una función desactivada de forma predeterminada. opencodex admite uno de sus dos modos:
