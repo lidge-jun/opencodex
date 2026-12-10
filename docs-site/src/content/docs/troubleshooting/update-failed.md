@@ -284,7 +284,8 @@ running proxy, the same command restarts that old proxy without reinstalling.
 
 On macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` does the same by
 swapping the app bundle; on Linux, `/usr/bin/ocx update --desktop` installs the Debian package as
-root or through non-interactive `sudo` and prints the command that restarts the proxy. If it exits
+root or through non-interactive `sudo` and restarts the proxy (a managed background service is
+restarted by systemd on the new version). If it exits
 3 with `recovery-required`, an earlier macOS update was interrupted in a way it could not finish or
 undo on its own: the message names the hidden `.ocx-desktop-update-*` folder beside the app, which
 holds the other bundle. Exit 77 means the account cannot install (no write access to the app on
