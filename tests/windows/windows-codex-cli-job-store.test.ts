@@ -186,7 +186,7 @@ describe("windows owner ACL mixed policies", () => {
     expect(windowsEntriesAclMatches(userRun([{ ...rootAcl, aces: [allow(CREATE_ONLY_MASK, USER_SID)] }]), [ancestor])).toBe(false);
     expect(windowsEntriesAclMatches(userRun([{ ...rootAcl, aces: [allow(WRITE_BITS, FOREIGN_SID)] }]), [ancestor])).toBe(false);
     const inheritedCallerWrite = { ...parentAcl, aces: [...parentAcl.aces, allow(FULL_CONTROL, USER_SID, inheritOnly)] };
-    expect(windowsEntriesAclMatches(userRun([rootAcl, inheritedCallerWrite]), entries)).toBe(false);
+    expect(windowsEntriesAclMatches(userRun([readOnlyRoot, inheritedCallerWrite]), entries)).toBe(false);
     expect(windowsEntriesAclMatches(userRun([rootAcl]), [parent])).toBe(false);
   });
 
