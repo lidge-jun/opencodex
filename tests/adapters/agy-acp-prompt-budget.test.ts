@@ -149,12 +149,15 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
       },
     } as unknown as OcxParsedRequest;
 
+    const withoutPrefixStats: AcpPromptStats[] = [];
+    acpPromptBlocks(parsed, false, undefined, s => withoutPrefixStats.push(s));
     const blocks = acpPromptBlocks(parsed, false, prefix, s => stats.push(s));
     expect(blocks.some(b => b.type === "image")).toBe(true);
     expect(stats).toHaveLength(1);
+    expect(withoutPrefixStats).toHaveLength(1);
     expect(stats[0]!.images).toBe(1);
     expect(stats[0]!.latestUserPreserved).toBe(true);
-    expect(stats[0]!.ingressBytes).toBeGreaterThan(MAX_ACP_PROMPT_BYTES + prefixBytes);
+    expect(stats[0]!.ingressBytes).toBe(withoutPrefixStats[0]!.ingressBytes + prefixBytes);
     expect(stats[0]!.promptBytes).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
   });
 });
