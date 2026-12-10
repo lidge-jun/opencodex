@@ -1,0 +1,189 @@
+/**
+ * JEV quota pacing: the fastest speed tier an account can sustain until its quota windows reset.
+ *
+ * Inputs are the account's current windows (the loaded decision snapshot) and its own history
+ * (`jev-quota-pacing-history.ts`). Nothing here probes upstream, reads disk or resolves a credential.
+ *
+ * For each current window the forecast is `used + rate x time-to-reset`, and a tier is sustainable
+ * when every window stays at or under the ceiling. The rate for a tier comes from the account's own
+ * observed consumption in the current reset period:
+ *
+ *  - consumption observed while this proxy sent only at that tier or a faster one counts as measured;
+ *  - every other observed consumption (standard sends, slower tiers, unlabelled or external traffic)
+ *    is scaled by the tier's planning factor, because it shows what that demand cost at a slower tier.
+ *
+ * The observed rate is never reduced: the standard forecast is the plain observed rate, and no past
+ * consumption is discounted on the guess that it ran at a faster tier.
+ *
+ * Unknown evidence always resolves to standard: no usable account row, a stale or missing window,
+ * a window without a future reset, or a current-period history shorter than the minimum span.
+ */
+import { readLoadedDecisionQuotaPool } from "../lib/decision-quota-sink";
+import type { OcxComboSpeedTier } from "../types";
+import {
+  JEV_PACING_WINDOWS, readJevPacingSeries, sameJevPacingPeriod,
+  type JevPacingPoint, type JevPacingProvider, type JevPacingSeries, type JevPacingTierRank, type JevPacingWindowName,
+} from "./jev-quota-pacing-history";
+
+export type JevPacedTier = "standard" | OcxComboSpeedTier;
+export const JEV_PACING_TIER_RANK: Readonly<Record<JevPacedTier, JevPacingTierRank>> = { standard: 0, fast: 1, ultrafast: 2 };
+
+/**
+ * Planning factors: how much more quota the same demand is assumed to consume at an accelerated
+ * tier than at standard, wherever this account has no measured consumption at that tier.
+ *
+ * 3 and 8 are conservative default planning parameters. They are not measured subscription burn
+ * rates and not a billing statement. Measured same-account intervals replace them as they accumulate.
+ */
+export const JEV_PACING_PLANNING_FACTOR: Readonly<Record<OcxComboSpeedTier, number>> = { fast: 3, ultrafast: 8 };
+/** A tier is sustainable only if every window is forecast at or under this used percentage at reset. */
+export const JEV_PACING_CEILING_PERCENT = 95;
+export const JEV_PACING_MAX_READING_AGE_MS = 30 * 60_000;
+export const JEV_PACING_MAX_LOOKBACK_MS = 7 * 86_400_000;
+export const JEV_PACING_MIN_POINTS = 3;
+const WINDOW_LENGTH_MS: Readonly<Record<JevPacingWindowName, number>> = { "5h": 5 * 3_600_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 };
+/** History must span at least this long before a window's rate is trusted. */
+export const JEV_PACING_MIN_SPAN_MS: Readonly<Record<JevPacingWindowName, number>> = { "5h": 30 * 60_000, weekly: 6 * 3_600_000, monthly: 6 * 3_600_000 };
+
+export type JevPacingReason =
+  | "sustainable" | "no_sustainable_accelerated_tier" | "no_permitted_tier" | "unknown_account"
+  | "account_unusable" | "no_current_window" | "stale_window" | "missing_window" | "window_without_reset" | "insufficient_history"
+  // Caller-chosen speed under a JEV combo: Standard, the requested tier, or a lower permitted tier.
+  | "caller_standard" | "caller_tier" | "caller_tier_downgraded" | "quota_pacing_disabled";
+
+export interface JevPacingWindowForecast {
+  window: JevPacingWindowName;
+  usedPercent: number;
+  resetsInMs: number;
+  spanMs: number;
+  points: number;
+  /** Forecast used percentage at reset per tier. */
+  projected: Record<JevPacedTier, number>;
+}
+export interface JevPacingChoice {
+  tier: JevPacedTier;
+  reason: JevPacingReason;
+  forecasts: JevPacingWindowForecast[];
+}
+export interface JevPacingCurrentWindow { window: string; percent: number; observedAt: number; resetAt?: number; family?: string }
+
+const TIERS = ["standard", "fast", "ultrafast"] as const;
+
+/** Quota per millisecond a tier is forecast to consume, from consecutive points of one period. */
+function tierRate(points: readonly JevPacingPoint[], tier: JevPacedTier): number {
+  let consumed = 0;
+  for (let index = 1; index < points.length; index++) {
+    const delta = points[index]!.percent - points[index - 1]!.percent;
+    const measured = tier === "standard" || (points[index]!.tier !== undefined && points[index]!.tier! >= JEV_PACING_TIER_RANK[tier]);
+    consumed += measured ? delta : delta * JEV_PACING_PLANNING_FACTOR[tier];
+  }
+  const spanMs = points.at(-1)!.at - points[0]!.at;
+  return spanMs > 0 ? consumed / spanMs : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * Forecast one window, or undefined when its history cannot be trusted.
+ *
+ * Only the verifiable tail of the CURRENT reset period is used: points that carry the current
+ * reset instant, in time order, never decreasing, ending at the current reading. An older period
+ * says nothing verifiable about this one, and a reading that drops inside a period restarts the
+ * tail. The tail must span the window's minimum.
+ *
+ * The rate is the larger of the whole-tail average and the recent rate over one quarter of the
+ * time left before the reset (never less than the minimum span), so a recent burst counts.
+ */
+export function forecastJevPacingWindow(
+  window: JevPacingWindowName,
+  current: { percent: number; resetAt: number; observedAt: number },
+  series: readonly JevPacingPoint[] | undefined,
+  now: number,
+): JevPacingWindowForecast | undefined {
+  const lookback = Math.min(WINDOW_LENGTH_MS[window], JEV_PACING_MAX_LOOKBACK_MS);
+  const tail: JevPacingPoint[] = [{ at: current.observedAt, percent: current.percent, resetAt: current.resetAt }];
+  const stored = series ?? [];
+  for (let index = stored.length - 1; index >= 0; index--) {
+    const point = stored[index]!, next = tail[0]!;
+    if (point.at > current.observedAt) return undefined; // history newer than the reading it is judged against
+    if (point.at < now - lookback || !sameJevPacingPeriod(point.resetAt, current.resetAt) || point.percent > next.percent) break;
+    // The stored point that IS the current reading keeps its label; the bare reading has none.
+    if (point.at === next.at) tail[0] = point;
+    else tail.unshift(point);
+  }
+  const spanMs = tail.at(-1)!.at - tail[0]!.at;
+  if (tail.length < JEV_PACING_MIN_POINTS || spanMs < JEV_PACING_MIN_SPAN_MS[window]) return undefined;
+  const resetsInMs = current.resetAt - now;
+  const recentMs = Math.max(JEV_PACING_MIN_SPAN_MS[window], resetsInMs / 4);
+  let recentFrom = tail.length - 2;
+  while (recentFrom > 0 && tail.at(-1)!.at - tail[recentFrom]!.at < recentMs) recentFrom--;
+  const recent = tail.slice(recentFrom);
+  const projected = {} as Record<JevPacedTier, number>;
+  for (const tier of TIERS) {
+    projected[tier] = current.percent + Math.max(tierRate(tail, tier), tierRate(recent, tier)) * resetsInMs;
+  }
+  return { window, usedPercent: current.percent, resetsInMs, spanMs, points: tail.length, projected };
+}
+
+/**
+ * Choose the fastest permitted tier every current window can sustain. `permitted` is the target's
+ * explicit speed permission: pacing never selects a tier outside it.
+ *
+ * Every applicable window must be current. A stale or malformed reading, a window without a
+ * future reset, and a window whose stored period is still running but which the current reading
+ * no longer lists all resolve to standard: an unseen window may be the one that is nearly full.
+ */
+export function chooseJevPacedTier(input: {
+  windows: readonly JevPacingCurrentWindow[] | undefined;
+  series: JevPacingSeries | undefined;
+  permitted: readonly OcxComboSpeedTier[];
+  now: number;
+}): JevPacingChoice {
+  const { now } = input;
+  const standard = (reason: JevPacingReason, forecasts: JevPacingWindowForecast[] = []): JevPacingChoice => ({ tier: "standard", reason, forecasts });
+  if (!input.permitted.length) return standard("no_permitted_tier");
+  if (!input.windows || !Number.isFinite(now) || now < 0) return standard("unknown_account");
+  const current = new Map<JevPacingWindowName, JevPacingCurrentWindow>();
+  for (const row of input.windows) {
+    const name = JEV_PACING_WINDOWS.find(window => window === row.window);
+    if (!name || row.family !== undefined) continue;
+    if (!Number.isFinite(row.percent) || row.percent < 0 || row.percent > 100 || current.has(name)
+      || !Number.isFinite(row.observedAt) || row.observedAt > now || now - row.observedAt > JEV_PACING_MAX_READING_AGE_MS) return standard("stale_window");
+    if (row.resetAt === undefined || !Number.isFinite(row.resetAt) || row.resetAt <= now) return standard("window_without_reset");
+    current.set(name, row);
+  }
+  if (!current.size) return standard("no_current_window");
+  for (const name of JEV_PACING_WINDOWS) {
+    const last = input.series?.[name]?.at(-1);
+    if (last && last.resetAt > now && !current.has(name)) return standard("missing_window");
+  }
+  const forecasts: JevPacingWindowForecast[] = [];
+  for (const [name, row] of current) {
+    const forecast = forecastJevPacingWindow(name, { percent: row.percent, resetAt: row.resetAt!, observedAt: row.observedAt }, input.series?.[name], now);
+    if (!forecast) return standard("insufficient_history");
+    forecasts.push(forecast);
+  }
+  for (const tier of ["ultrafast", "fast"] as const) {
+    if (input.permitted.includes(tier) && forecasts.every(forecast => forecast.projected[tier] <= JEV_PACING_CEILING_PERCENT)) {
+      return { tier, reason: "sustainable", forecasts };
+    }
+  }
+  return standard("no_sustainable_accelerated_tier", forecasts);
+}
+
+/** Pace one concrete account from loaded evidence only. An account the snapshot does not list as usable is unknown. */
+export function jevPacedTierForAccount(
+  account: { provider: JevPacingProvider; id: string } | undefined,
+  permitted: readonly OcxComboSpeedTier[],
+  now = Date.now(),
+  distinguishMissingWindow = false,
+): JevPacingChoice {
+  if (!account || !permitted.length) return chooseJevPacedTier({ windows: undefined, series: undefined, permitted, now });
+  const row = readLoadedDecisionQuotaPool(account.provider)?.find(candidate => candidate.id === account.id);
+  if (distinguishMissingWindow && (!row?.usable || !row.windows?.length)) {
+    return { tier: "standard", reason: row?.usable === false ? "account_unusable" : "no_current_window", forecasts: [] };
+  }
+  return chooseJevPacedTier({
+    windows: row?.usable ? row.windows : undefined,
+    series: readJevPacingSeries(account.provider, account.id),
+    permitted, now,
+  });
+}

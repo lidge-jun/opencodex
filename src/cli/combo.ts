@@ -35,6 +35,7 @@ const USAGE = `Usage:
       [--context-window-policy <min|max|->]
       [--jev-effort-mode <decide|client>]
       [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->]
+      [--jev-subscription-fallback <on|off>] [--jev-quota-pacing <on|off>]
       [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->]
       [--session-pin <duration|->] (e.g. 20m; keeps a session on JEV's target while active)
       [--session-pin-effort <pinned|per-turn>] (per-turn decides the pinned target's effort each turn)
@@ -53,7 +54,7 @@ const isComboStrategy = (value: string): value is typeof STRATEGIES[number] => (
 // Combo writes print fixed messages instead of server text. When --targets kept a stored JEV
 // strategy the user did not name, a refusal of the targets or a JEV setting says so (#7579).
 const KEPT_JEV_REJECTED = "combo_targets_rejected_by_kept_jev";
-const KEPT_JEV_FIELDS = new Set(["targets", "decisionProvider", "decisionModel", "decisionTimeoutMs", "decisionQuotaSignals", "decisionQuotaTiers", "sessionPin"]);
+const KEPT_JEV_FIELDS = new Set(["targets", "decisionProvider", "decisionModel", "decisionTimeoutMs", "decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevQuotaPacing", "sessionPin"]);
 const SET_ERRORS = {
   combo_revision_conflict: "The combo changed or the destination ID is already in use. Review the current combos with ocx combo list --json before retrying.",
   [KEPT_JEV_REJECTED]: "The selected target rejected the new targets or the kept jev settings. Without --strategy, --targets keeps the stored jev strategy with its decision method, quota policy and session pin, and the save checks the new targets together with them. Inspect the combo with ocx combo show <id> --json, then fix the targets or those settings, or pass --strategy to change the strategy.",
@@ -184,6 +185,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
     }
     if (stickyLimit !== undefined && strategy !== "round-robin") throw new CliUsageError("--sticky applies only to round-robin", USAGE);
     if (strategy === "jev") return;
+    if (additional.jevSubscriptionFallback !== undefined || additional.jevQuotaPacing !== undefined) throw new CliUsageError("Subscription fallback and quota pacing require the jev strategy", USAGE);
     if (decisionModel !== undefined && decisionModel !== "-") throw new CliUsageError("--decision-model applies only to the jev strategy", USAGE);
     if (decisionProvider !== undefined && decisionProvider !== "-") throw new CliUsageError("--decision-provider applies only to the jev strategy", USAGE);
     if (quotaSignals !== undefined && quotaSignals !== "-" || quotaTiers !== undefined && quotaTiers !== "-") throw new CliUsageError("quota settings apply only to jev", USAGE);
@@ -244,6 +246,8 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   if (decisionProvider !== undefined && decisionProvider !== "-") combo.decisionModel = null;
   if (decisionModel !== undefined && decisionModel !== "-") combo.decisionProvider = null;
   if (decisionTimeoutMs !== undefined) combo.decisionTimeoutMs = decisionTimeoutMs;
+  if (additional.jevSubscriptionFallback !== undefined) combo.jevSubscriptionFallback = additional.jevSubscriptionFallback;
+  if (additional.jevQuotaPacing !== undefined) combo.jevQuotaPacing = additional.jevQuotaPacing;
   if (quotaSignals !== undefined) combo.decisionQuotaSignals = quotaSignals === "-" ? null : quotaSignals === "on";
   if (quotaTiers !== undefined) combo.decisionQuotaTiers = parsedQuotaTiers;
   if (sessionPinRaw !== undefined || sessionPinEffort !== undefined) {
@@ -262,6 +266,8 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
     delete combo.decisionProvider;
     delete combo.decisionModel;
     delete combo.decisionTimeoutMs;
+    delete combo.jevSubscriptionFallback;
+    delete combo.jevQuotaPacing;
     delete combo.decisionQuotaSignals;
     delete combo.decisionQuotaTiers;
     delete combo.sessionPin;

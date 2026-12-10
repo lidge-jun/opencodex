@@ -284,7 +284,9 @@ describe("JEV Combo runtime", () => {
       model: "sol/gpt-5.6-sol",
       reasoning: { effort: "high", summary: "auto" },
     })]);
-    expect(childBodies[0]).not.toHaveProperty("service_tier");
+    // The caller's speed reaches the child; its final-route normalization settles it against the
+    // selected target's permitted tiers (jev-quota-pacing-apply.ts).
+    expect(childBodies[0]).toHaveProperty("service_tier", "priority");
     expect(childBodies[0]).not.toHaveProperty("reasoning_effort");
     expect(childBodies[0]).not.toHaveProperty("thinking_budget");
     expect(childBodies[0]).not.toHaveProperty("thinking");
@@ -350,7 +352,8 @@ describe("JEV Combo runtime", () => {
       model: "astra/gpt-6-astra",
       reasoning: { effort: "medium" },
     });
-    expect(missingKeyBodies[0]).not.toHaveProperty("service_tier");
+    // The caller's speed reaches the child; its final-route normalization settles it.
+    expect(missingKeyBodies[0]).toHaveProperty("service_tier", "priority");
 
     const invalidBodies: Record<string, unknown>[] = [];
     const invalid = makeConfig({ jevFetch: choiceFetch("attacker/model:max") });
@@ -387,7 +390,9 @@ describe("JEV Combo runtime", () => {
       model: "sol/gpt-5.6-sol",
       reasoning: { effort: "high", summary: "auto" },
     });
-    expect(childBodies[0]).not.toHaveProperty("service_tier");
+    // The caller's speed reaches the child; its final-route normalization settles it against the
+    // selected target's permitted tiers (jev-quota-pacing-apply.ts).
+    expect(childBodies[0]).toHaveProperty("service_tier", "priority");
     expect(childBodies[1]).toMatchObject({
       model: "astra/gpt-6-astra",
       reasoning: { effort: "low", summary: "auto" },
@@ -758,4 +763,45 @@ test("JEV quota uses ordinary native alias resolution but preserves the configur
     expect(questions.route.criteria["astra/gemini-misleading:low"]!.quota).toMatchObject({ tier: "nearly_exhausted", used_percent: 100 });
     expect(questions.route.criteria["astra/neutral:low"]!.quota).toMatchObject({ tier: "healthy", used_percent: 20 });
   } finally { deactivateJevQuotaEvidence(); home.remove(); }
+});
+
+test("JEV service receives only included targets while their same-model API alternatives are locked", async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  const model = "gpt-6-astra";
+  const config = makeConfig({ jevFetch: choiceFetch("openai-apikey/gpt-6-astra:medium", seen) });
+  config.providers.openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
+  config.providers["openai-apikey"] = { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture" };
+  config.providers.anthropic = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" };
+  config.combos!.auto = { strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true, targets: [
+    { provider: "openai-apikey", model }, { provider: "openai", model }, { provider: "anthropic", model: "claude-opus-5-5" },
+  ] };
+  const dispatches: string[] = [];
+  const result = await execute(config, body => { dispatches.push(String(body.model)); return success(String(body.model)); });
+  expect(result.status).toBe(200);
+  expect(seen).toHaveLength(1);
+  const options = JSON.stringify(seen[0]!.questions);
+  expect(options).toContain("openai/gpt-6-astra");
+  expect(options).toContain("anthropic/claude-opus-5-5");
+  expect(options).not.toContain("openai-apikey");
+  expect(dispatches).toEqual(["openai/gpt-6-astra"]);
+});
+
+test("subscription fallback still lets a temporary error advance to another included model", async () => {
+  const config = makeConfig({ jevFetch: choiceFetch("openai/gpt-6-astra:medium") });
+  config.providers.openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
+  config.providers.anthropic = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" };
+  config.combos!.auto = { strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true, targets: [
+    { provider: "openai", model: "gpt-6-astra" },
+    { provider: "anthropic", model: "claude-opus-5-5" },
+  ] };
+  const dispatched: string[] = [];
+  const response = await execute(config, body => {
+    const model = String(body.model);
+    dispatched.push(model);
+    return model.startsWith("openai/")
+      ? Response.json({ error: { code: "rate_limit_exceeded", message: "Try later" } }, { status: 429 })
+      : success(model);
+  });
+  expect(response.status).toBe(200);
+  expect(dispatched).toEqual(["openai/gpt-6-astra", "anthropic/claude-opus-5-5"]);
 });

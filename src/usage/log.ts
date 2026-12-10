@@ -1,3 +1,4 @@
+import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import type { FailureDetail } from "../lib/failure-detail";
 import { boundedModelIdentity, knownModelIdentity } from "../lib/model-identity";
 import { daybreakProgramFields, type DaybreakProgramFields } from "./daybreak-program";
@@ -697,7 +698,9 @@ function normalizeAttemptTierOutcome(raw: unknown): AttemptTierOutcome | null {
   if ("responseTierAuthoritative" in outcome && typeof outcome.responseTierAuthoritative !== "boolean") return null;
   const wireValue = sanitizeLogMetadataString(outcome.wireValue);
   const responseServiceTier = boundedServiceTier(outcome.responseServiceTier);
+  const jevQuotaPacing = normalizeJevQuotaPacingReport(outcome.jevQuotaPacing);
   return {
+    ...(jevQuotaPacing ? { jevQuotaPacing } : {}),
     ...(outcome.canonical === "priority" ? { canonical: "priority" as const } : {}),
     ...(outcome.wireKind === null
       || outcome.wireKind === "service-tier"

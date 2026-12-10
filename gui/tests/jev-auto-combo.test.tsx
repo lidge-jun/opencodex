@@ -453,11 +453,25 @@ test("configured JEV deep-link opens the shared editable Combo modal and submits
   targetRows = host.querySelectorAll<HTMLElement>(".cwi-target-row");
   expect(targetRows).toHaveLength(3);
 
+  const routingSwitch = (label: string) => [...dialog!.querySelectorAll<HTMLButtonElement>("[role=switch]")]
+    .find(button => button.textContent === label)!;
+  const subscriptionFallback = routingSwitch("Require confirmed exhaustion before paid fallback");
+  const quotaPacing = routingSwitch("Adjust speed to projected quota");
+  expect(subscriptionFallback.getAttribute("aria-checked")).toBe("false");
+  expect(quotaPacing.getAttribute("aria-checked")).toBe("false");
+  // Reasoning effort belongs to the decision: no client-effort switch is offered.
+  expect(routingSwitch("Let the client choose reasoning effort")).toBeUndefined();
+  await act(async () => { subscriptionFallback.click(); });
+  expect(quotaPacing.getAttribute("aria-checked")).toBe("false");
+
   const create = [...host.querySelectorAll<HTMLButtonElement>("button")]
     .find(button => button.textContent?.trim() === "Create combo")!;
   await act(async () => { create.click(); });
   await flush();
 
+  expect((puts[0] as ReturnType<typeof toPutBody>).combo).toMatchObject({ jevSubscriptionFallback: true });
+  expect((puts[0] as ReturnType<typeof toPutBody>).combo).not.toHaveProperty("allowMeteredTargets");
+  expect((puts[0] as ReturnType<typeof toPutBody>).combo).not.toHaveProperty("jevQuotaPacing");
   expect(puts).toEqual([toPutBody({
     id: "jev-auto",
     model: "jev-auto",
@@ -469,6 +483,7 @@ test("configured JEV deep-link opens the shared editable Combo modal and submits
     defaultEffort: null,
     imageInput: "auto",
     reasoningEffortMode: "adaptive",
+    jevSubscriptionFallback: true,
     targets: [
       { provider: "openai", model: "gpt-6-astra" },
       { provider: "openai", model: "gpt-5.6-sol" },

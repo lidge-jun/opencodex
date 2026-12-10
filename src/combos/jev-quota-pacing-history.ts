@@ -1,0 +1,307 @@
+/**
+ * Per-account quota history for JEV quota pacing (`jevQuotaPacing: true` on a JEV combo).
+ *
+ * The store is fed by the JEV activation owner (`jev-quota-activation.ts`) from the same advisory
+ * publications that feed the decision snapshot, so it covers the native main account as well as
+ * Pool accounts. Nothing here runs unless that owner is active: no timer, no disk read, no sample.
+ *
+ * Isolation: one bucket per provider and account id, bound to a stable account lineage (the Pool
+ * record's quota history identity, the main account's quota identity key). A different lineage
+ * under the same id drops the bucket, and a sample is accepted only at the credential generation
+ * the roster currently lists. Each quota window keeps its own series.
+ *
+ * Each interval between two retained points also records the slowest speed tier this proxy sent on
+ * that account while the interval was accumulating. An interval with no recorded send, or with a
+ * send whose tier is not known, stays unlabelled, and the predictor treats it as standard traffic.
+ *
+ * A request reads memory only. The file is loaded once at activation and written on a debounce.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { atomicWriteFile } from "../config/atomic-write";
+import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
+
+export type JevPacingProvider = "codex" | "codex-main";
+export const JEV_PACING_WINDOWS = ["5h", "weekly", "monthly"] as const;
+export type JevPacingWindowName = typeof JEV_PACING_WINDOWS[number];
+/** 0 standard, 1 fast, 2 ultrafast. */
+export type JevPacingTierRank = 0 | 1 | 2;
+export interface JevPacingPoint {
+  at: number;
+  percent: number;
+  resetAt: number;
+  /** Slowest tier this proxy sent while the interval ending here accumulated; absent when unknown. */
+  tier?: JevPacingTierRank;
+}
+export type JevPacingSeries = Partial<Record<JevPacingWindowName, readonly JevPacingPoint[]>>;
+
+export const JEV_PACING_HISTORY_FILENAME = "jev-quota-pacing-history.json";
+export const JEV_PACING_HISTORY_LIMITS = {
+  /** Retained points are at least this far apart, apart from the newest one. */
+  resolutionMs: 10 * 60_000,
+  ageMs: 8 * 86_400_000,
+  pointsPerWindow: 1500,
+  accounts: 64,
+  sends: 2048,
+  bytes: 8 * 1024 * 1024,
+  /** A send counts against an interval that starts up to this long after it: usage lands late. */
+  sendCarryMs: 15 * 60_000,
+  /** Two reset instants this close describe the same window period. */
+  resetToleranceMs: 5 * 60_000,
+  flushDelayMs: 30_000,
+} as const;
+
+interface Bucket {
+  /** Restored native main is unreadable until its first owned identity observation. */
+  awaitingMainIdentity?: true;
+  lineage: string;
+  series: Partial<Record<JevPacingWindowName, JevPacingPoint[]>>;
+  /** Sends in time order; `null` is a send whose tier this proxy cannot name. */
+  sends: { at: number; tier: JevPacingTierRank | null }[];
+  /** Sends at or before this instant were dropped or never recorded (restart). */
+  sendsLostBefore: number;
+}
+interface Registration { lineage: string; generation: string | number }
+
+const registrations = new Map<string, Registration>();
+const buckets = new Map<string, Bucket>();
+let root: string | undefined;
+let dirty = false;
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+const keyOf = (provider: JevPacingProvider, id: string) => `${provider}\0${id}`;
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const isWindow = (value: unknown): value is JevPacingWindowName => JEV_PACING_WINDOWS.some(name => name === value);
+const validLineage = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
+
+/** Whether two reset instants belong to the same window period. */
+export function sameJevPacingPeriod(a: number, b: number): boolean {
+  return Math.abs(a - b) <= JEV_PACING_HISTORY_LIMITS.resetToleranceMs;
+}
+
+/** The store belongs to one config root; a different root starts empty. */
+function ownRoot(): void {
+  const current = getConfigDir();
+  if (root === current) return;
+  registrations.clear();
+  buckets.clear();
+  dirty = false;
+  root = current;
+}
+
+function scheduleFlush(): void {
+  dirty = true;
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => { flushTimer = undefined; flushJevPacingHistory(); }, JEV_PACING_HISTORY_LIMITS.flushDelayMs);
+  (flushTimer as { unref?: () => void }).unref?.();
+}
+
+/**
+ * Replace one provider's account registrations. An account that left the roster, lost its lineage
+ * or changed it loses its bucket; a lineage that is unchanged keeps history across a credential
+ * refresh.
+ */
+export function replaceJevPacingRoster(
+  provider: JevPacingProvider,
+  rows: readonly { id: string; lineage?: string; generation: string | number }[],
+): void {
+  ownRoot();
+  const live = new Map<string, Registration>();
+  for (const row of rows) {
+    if (row.id.length <= 1024 && validLineage(row.lineage)) live.set(keyOf(provider, row.id), { lineage: row.lineage, generation: row.generation });
+  }
+  const prefix = `${provider}\0`;
+  for (const key of [...registrations.keys()]) if (key.startsWith(prefix)) registrations.delete(key);
+  for (const [key, bucket] of [...buckets]) {
+    if (!key.startsWith(prefix)) continue;
+    const registration = live.get(key);
+    if (!registration && bucket.awaitingMainIdentity) continue;
+    delete bucket.awaitingMainIdentity;
+    if (registration?.lineage !== bucket.lineage) { buckets.delete(key); dirty = true; }
+  }
+  for (const [key, registration] of live) registrations.set(key, registration);
+}
+
+/** The registered bucket for an account, created on demand; undefined when the account is not registered. */
+function bucketFor(key: string, create: boolean, now = 0): Bucket | undefined {
+  const registration = registrations.get(key);
+  if (!registration) return undefined;
+  let bucket = buckets.get(key);
+  if (bucket && bucket.lineage !== registration.lineage) { buckets.delete(key); bucket = undefined; }
+  if (!bucket && create) {
+    if (buckets.size >= JEV_PACING_HISTORY_LIMITS.accounts) {
+      const newest = (row: Bucket) => Math.max(0, ...Object.values(row.series).map(points => points?.at(-1)?.at ?? 0));
+      const oldest = [...buckets].sort(([, a], [, b]) => newest(a) - newest(b))[0];
+      if (oldest) buckets.delete(oldest[0]);
+    }
+    bucket = { lineage: registration.lineage, series: {}, sends: [], sendsLostBefore: now };
+    buckets.set(key, bucket);
+  }
+  return bucket;
+}
+
+/** The slowest tier sent while (from, to] accumulated, or undefined when that is not known. */
+function intervalTier(bucket: Bucket, from: number, to: number): JevPacingTierRank | undefined {
+  const start = from - JEV_PACING_HISTORY_LIMITS.sendCarryMs;
+  if (start < bucket.sendsLostBefore) return undefined;
+  let slowest: JevPacingTierRank | undefined;
+  for (const send of bucket.sends) {
+    if (send.at <= start || send.at > to) continue;
+    if (send.tier === null) return undefined;
+    if (slowest === undefined || send.tier < slowest) slowest = send.tier;
+  }
+  return slowest;
+}
+
+/** Record the tier of one physical send on an account. Unregistered accounts are ignored. */
+export function noteJevPacingSend(provider: JevPacingProvider, id: string, tier: JevPacingTierRank | null, now = Date.now()): void {
+  ownRoot();
+  if (!finite(now)) return;
+  const bucket = bucketFor(keyOf(provider, id), true, now);
+  if (!bucket) return;
+  const last = bucket.sends.at(-1);
+  // A send older than one already recorded cannot be ordered; make the affected intervals unlabelled.
+  if (last && now < last.at) { bucket.sendsLostBefore = Math.max(bucket.sendsLostBefore, last.at); return; }
+  bucket.sends.push({ at: now, tier });
+  while (bucket.sends.length > JEV_PACING_HISTORY_LIMITS.sends) {
+    bucket.sendsLostBefore = Math.max(bucket.sendsLostBefore, bucket.sends.shift()!.at);
+  }
+}
+
+/**
+ * Append one observation of an account's windows. Rejected unless the account is registered at
+ * this credential generation. Windows without a reset instant carry no pacing information.
+ */
+export function recordJevPacingWindows(
+  provider: JevPacingProvider,
+  id: string,
+  generation: string | number,
+  windows: readonly { window: string; percent: number; observedAt: number; resetAt?: number; family?: string }[],
+  now = Date.now(),
+): void {
+  ownRoot();
+  const key = keyOf(provider, id);
+  if (registrations.get(key)?.generation !== generation) return;
+  const bucket = bucketFor(key, true, now);
+  if (!bucket) return;
+  let changed = false;
+  for (const row of windows) {
+    if (!isWindow(row.window) || row.family !== undefined || !finite(row.percent) || row.percent > 100
+      || !finite(row.observedAt) || row.observedAt > now || !finite(row.resetAt)) continue;
+    const points = bucket.series[row.window] ??= [];
+    const last = points.at(-1);
+    if (last && row.observedAt <= last.at) continue;
+    const anchor = points.at(-2);
+    const point = (from: number | undefined): JevPacingPoint => {
+      const tier = from === undefined ? undefined : intervalTier(bucket, from, row.observedAt);
+      return { at: row.observedAt, percent: row.percent, resetAt: row.resetAt!, ...(tier !== undefined ? { tier } : {}) };
+    };
+    // Keep points one resolution apart: a newer reading in the same period replaces the tail.
+    if (last && anchor && row.observedAt - anchor.at < JEV_PACING_HISTORY_LIMITS.resolutionMs
+      && sameJevPacingPeriod(anchor.resetAt, last.resetAt) && sameJevPacingPeriod(last.resetAt, row.resetAt)) {
+      points[points.length - 1] = point(anchor.at);
+    } else points.push(point(last?.at));
+    while (points.length > JEV_PACING_HISTORY_LIMITS.pointsPerWindow
+      || points.length && points[0]!.at < now - JEV_PACING_HISTORY_LIMITS.ageMs) points.shift();
+    changed = true;
+  }
+  if (!changed) return;
+  // Sends older than every series' anchor can no longer label an interval.
+  const anchors = JEV_PACING_WINDOWS.flatMap(name => bucket.series[name]?.at(-2)?.at ?? []);
+  if (anchors.length) {
+    const keepAfter = Math.min(...anchors) - JEV_PACING_HISTORY_LIMITS.sendCarryMs;
+    while (bucket.sends.length && bucket.sends[0]!.at <= keepAfter) bucket.sends.shift();
+  }
+  scheduleFlush();
+}
+
+/** An account's stored series, or undefined when it is unregistered or has no history. Memory only. */
+export function readJevPacingSeries(provider: JevPacingProvider, id: string): JevPacingSeries | undefined {
+  if (root !== getConfigDir()) return undefined;
+  return bucketFor(keyOf(provider, id), false)?.series;
+}
+
+function parsePoints(value: unknown, now: number): JevPacingPoint[] | undefined {
+  if (!Array.isArray(value) || value.length > JEV_PACING_HISTORY_LIMITS.pointsPerWindow) return undefined;
+  const points: JevPacingPoint[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    const row = item as Record<string, unknown>;
+    if (!finite(row.at) || !finite(row.percent) || row.percent > 100 || !finite(row.resetAt)
+      || row.at > now || (points.length && row.at <= points.at(-1)!.at)
+      || (row.tier !== undefined && row.tier !== 0 && row.tier !== 1 && row.tier !== 2)) return undefined;
+    if (row.at < now - JEV_PACING_HISTORY_LIMITS.ageMs) continue;
+    points.push({ at: row.at, percent: row.percent, resetAt: row.resetAt, ...(row.tier !== undefined ? { tier: row.tier } : {}) });
+  }
+  return points;
+}
+
+/** Load the persisted history for the current config root. A missing, oversized or malformed file is an empty history. */
+export function loadJevPacingHistory(now = Date.now(), waitForMainIdentity = false): void {
+  ownRoot();
+  buckets.clear();
+  dirty = false;
+  try {
+    const path = join(getConfigDir(), JEV_PACING_HISTORY_FILENAME);
+    if (!existsSync(path) || statSync(path).size > JEV_PACING_HISTORY_LIMITS.bytes) return;
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== 1) return;
+    const accounts = (parsed as { accounts?: unknown }).accounts;
+    if (!accounts || typeof accounts !== "object" || Array.isArray(accounts)) return;
+    const entries = Object.entries(accounts as Record<string, unknown>);
+    if (entries.length > JEV_PACING_HISTORY_LIMITS.accounts) return;
+    for (const [key, raw] of entries) {
+      if (!raw || typeof raw !== "object" || !/^codex(-main)?\0.{1,1024}$/s.test(key)) continue;
+      const envelope = raw as { lineage?: unknown; series?: unknown };
+      if (!validLineage(envelope.lineage) || !envelope.series || typeof envelope.series !== "object") continue;
+      const series: Bucket["series"] = {};
+      let valid = true;
+      for (const [name, value] of Object.entries(envelope.series as Record<string, unknown>)) {
+        const points = isWindow(name) ? parsePoints(value, now) : undefined;
+        if (!points) { valid = false; break; }
+        if (points.length) series[name as JevPacingWindowName] = points;
+      }
+      // Sends are not persisted, so the first interval after a restart is unlabelled.
+      if (valid) buckets.set(key, { lineage: envelope.lineage, series, sends: [], sendsLostBefore: now,
+        ...(waitForMainIdentity && key === keyOf("codex-main", "__main__") ? { awaitingMainIdentity: true as const } : {}) });
+    }
+  } catch {
+    buckets.clear();
+  }
+}
+
+let persistWrite: Promise<void> = Promise.resolve();
+/** Test-only: resolves once the last requested write has finished. */
+export function settleJevPacingHistoryPersistenceForTests(): Promise<void> { return persistWrite; }
+
+/**
+ * Write the history now when it changed, through the same hardened config-directory writer as
+ * the other quota caches. Persistence is optional evidence: a failure is dropped.
+ */
+export function flushJevPacingHistory(): void {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; }
+  const dir = root;
+  if (!dirty || dir === undefined || dir !== getConfigDir()) return;
+  dirty = false;
+  const body = JSON.stringify({ version: 1,
+    accounts: Object.fromEntries([...buckets].map(([key, bucket]) => [key, { lineage: bucket.lineage, series: bucket.series }])) });
+  persistWrite = withConfigDirHardeningSettled(dir, () => atomicWriteFile(join(dir, JEV_PACING_HISTORY_FILENAME), `${body}\n`))
+    .catch(() => { /* the in-memory history stays authoritative */ });
+}
+
+/** Flush and forget everything: called when the last pacing combo is turned off. */
+export function deactivateJevPacingHistory(): void {
+  flushJevPacingHistory();
+  registrations.clear();
+  buckets.clear();
+  root = undefined;
+}
+
+/** Test-only: forget everything without writing. */
+export function resetJevPacingHistoryForTests(): void {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; }
+  registrations.clear();
+  buckets.clear();
+  dirty = false;
+  root = undefined;
+}

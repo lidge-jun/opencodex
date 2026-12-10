@@ -120,6 +120,16 @@ async function send(lane: Lane, config: OcxConfig, extra: Rec = {}, signal?: Abo
   return { response, row };
 }
 
+test("native paced Chat records the caller speed and the standard wire separately from the JEV effort", async () => {
+  const f = fixture("native", "typesafe", "low");
+  f.config.combos!.auto!.jevQuotaPacing = true;
+  const { response, row } = await send("native", f.config, { service_tier: "priority" });
+  expect(response.status).toBe(200);
+  expect(f.inference.bodies[0]!.service_tier).toBeUndefined();
+  expect(f.inference.bodies[0]!.reasoning_effort).toBe("low");
+  expect(row.attempts?.[0]?.tierOutcome?.jevQuotaPacing).toEqual({ requestedTier: "priority", sentTier: "standard", reason: "native_wire_standard" });
+});
+
 for (const lane of ["native", "responses"] as const) {
   for (const backend of ["typesafe", "systemone", "model"] as const) {
     for (const effort of ["low", "high", null] as const) {
@@ -222,6 +232,23 @@ for (const lane of ["native", "responses"] as const) {
     expect(row.attempts!.map(attempt => attempt.status)).toEqual([503, lane === "native" ? 200 : 0]);
     expect(row.attempts![0]!.sendCount).toBe(first.bodies.length);
     expect(row.attempts![1]!.sendCount).toBe(1);
+  }, 30_000);
+}
+
+for (const lane of ["native", "responses"] as const) {
+  test(`\${lane}: jev-auto ignores a saved client effort mode and caller effort on failover`, async () => {
+    const f = fixture(lane, "model", "low");
+    const first = upstream(() => Response.json({ error: { message: "fixture unavailable" } }, { status: 503 }));
+    f.config.providers.a!.baseUrl = first.baseUrl;
+    f.config.providers.a!.transientRetryOn5xx = { attempts: 1 };
+    f.config.providers.b = provider(f.inference.baseUrl);
+    f.config.combos = { "jev-auto": { ...f.config.combos!.auto!, jevEffortMode: "client",
+      defaultEffort: "medium", targets: [{ provider: "a", model: "m" }, { provider: "b", model: "m" }] } };
+    const { response } = await send(lane, f.config, { model: "combo/jev-auto" });
+    expect(response.status).toBe(200);
+    expect(first.bodies.length).toBeGreaterThan(0);
+    for (const body of first.bodies) expect(body.reasoning_effort).toBe("low");
+    expect(f.inference.bodies[0]!.reasoning_effort).toBe("medium");
   }, 30_000);
 }
 

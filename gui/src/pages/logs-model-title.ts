@@ -3,6 +3,7 @@ import type { TFn } from "../i18n/shared";
 export interface ModelTitleTierOutcome {
   confirmation?: "confirmed" | "assumed" | "downgraded" | "unknown";
   fastDowngradeReason?: string;
+  jevQuotaPacing?: { requestedTier: string | null; sentTier: string; reason: string };
 }
 
 export interface ModelTitleEntry {
@@ -43,14 +44,20 @@ function tierConfirmationSuffix(outcome: ModelTitleEntry["tierOutcome"], t: TFn)
   return ` (${t(`logs.modelTooltip.tierOutcome.${confirmation}`)}${reason})`;
 }
 
+export function quotaPacingLabel(pacing: ModelTitleTierOutcome["jevQuotaPacing"], t: TFn): string | undefined {
+  return pacing ? t("logs.modelTooltip.quotaPacing", { requested: pacing.requestedTier ?? "—", sent: pacing.sentTier, reason: pacing.reason }) : undefined;
+}
+
 export function modelTitle(log: ModelTitleEntry, t: TFn): string {
+  const pacing = log.tierOutcome?.jevQuotaPacing;
   const details = [
     isModelRerouted(log) ? t("logs.modelRerouteTitle") : undefined,
     `${t("logs.modelTooltip.model")}=${log.model}`,
     log.resolvedModel ? `${t("logs.modelTooltip.resolvedModel")}=${log.resolvedModel}` : undefined,
     log.servedModel ? `${t("logs.modelTooltip.servedModel")}=${log.servedModel}` : undefined,
     log.wireModel ? `${t("logs.modelTooltip.wireModel")}=${log.wireModel}` : undefined,
-    log.requestedServiceTier ? `${t("logs.modelTooltip.requestedTier")}=${log.requestedServiceTier}` : undefined,
+    quotaPacingLabel(pacing, t),
+    !pacing && log.requestedServiceTier ? `${t("logs.modelTooltip.requestedTier")}=${log.requestedServiceTier}` : undefined,
     log.configuredServiceTier ? `${t("logs.modelTooltip.configuredTier")}=${log.configuredServiceTier}` : undefined,
     log.responseServiceTier
       ? `${t("logs.modelTooltip.responseTier")}=${log.responseServiceTier}${tierConfirmationSuffix(log.tierOutcome, t)}`

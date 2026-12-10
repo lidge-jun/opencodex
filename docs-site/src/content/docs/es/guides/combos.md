@@ -177,8 +177,9 @@ En la configuración, en la API de administración y en el archivo que recibe `-
 todos los destinos para recuperar el comportamiento automático.
 
 Deja el modo Fast global de OpenCodex en **Auto** para que se aplique la velocidad elegida en Codex.
-Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. Los combos JEV
-ofrecen opciones de velocidad solo en el modo `jevEffortMode: "client"`.
+Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. El combo integrado `jev-auto`
+ofrece las mismas opciones; la velocidad elegida conserva el modelo que eligió JEV y, si no la
+admite, usa la más rápida inferior permitida.
 [Configuración del proveedor y actualización del catálogo](/es/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
 
 <a id="choose-a-strategy"></a>
@@ -272,6 +273,36 @@ Al activar esta opción, se envían los niveles de cuota y, cuando están dispon
 :::
 
 `--decision-quota-signals off` deshabilita la evidencia mientras conserva los niveles configurados; `-` despeja el interruptor. `--decision-quota-tiers -` borra anulaciones, restaurando valores predeterminados. API `null` borra; API `false` desactiva el interruptor. Los campos omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, incluidas las salvaciones a través del editor existente. Al cambiar de JEV se eliminan ambos ajustes de cuota. No se habilitan nuevos controles de editor ni el trabajo de cuota de fondo.
+
+<a id="subscription-first-fallback-and-automatic-speed-for-jev"></a>
+
+### Prioridad de suscripción y velocidad automática para JEV
+
+Los combos JEV conservan su comportamiento habitual hasta que activas alguna de estas opciones:
+
+```bash
+ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on
+```
+
+En el combo integrado `jev-auto`, JEV elige el esfuerzo de razonamiento y se ignora el del cliente. La velocidad es independiente: el menú de Codex muestra Estándar, Rápida y Ultrarrápida en la medida en que algún destino las permita, y **Auto** mientras el ajuste por cuota está activado. Estándar y Auto dejan que JEV elija el modelo; Auto elige además la velocidad. Rápida o Ultrarrápida conservan el modelo elegido por JEV y, si no admite esa velocidad, usan la más rápida inferior permitida, sin cambiar de modelo ni pasar a una API de pago. El detalle de cada intento muestra la velocidad solicitada, la enviada y el motivo; la respuesta del proveedor se muestra por separado.
+
+**Exigir que se agote la suscripción antes de recurrir a la API de pago** requiere comprobar
+que se agotó la cuota de la ruta de suscripción correspondiente. Se comparan la familia del proveedor y el modelo al que se dirige realmente la solicitud.
+Entre modelos distintos, JEV decide según la tarea; si el servicio de decisión no responde, se da prioridad a las suscripciones.
+Una ruta que omite la decisión completa de JEV puede usar una suscripción, pero no iniciar un envío de pago. Sigue siendo necesario tener
+permiso para usar destinos de pago. Una previsión, datos de cuota ausentes o un error transitorio
+no habilitan la API de pago. La llamada al servicio o modelo que decide la ruta se rige por separado.
+
+**Ajustar la velocidad a la cuota de suscripción** elige la velocidad más alta que permite el destino
+en una cuenta de suscripción Codex compatible. Usa el historial de consumo de cada ventana: si
+la previsión supera el 95 % al reiniciarse con Ultrafast, intenta Fast si está permitido. Si
+ninguna velocidad acelerada cumple el límite, o faltan datos recientes, usa la velocidad estándar.
+El ajuste de velocidad no inhabilita la suscripción ni autoriza el uso de la API de pago.
+Con la opción activa, las suscripciones de Anthropic y los destinos de API usan la velocidad estándar. Se respetan la compatibilidad
+del proveedor y la desactivación global del modo rápido.
+
+Puedes desactivar cada opción por separado con `off`. Ninguna comparte por sí sola datos de
+cuota con el servicio que decide la ruta.
 
 <a id="session-pin-for-jev"></a>
 
@@ -531,7 +562,7 @@ La decisión aplica la alternativa fail-open si falta la clave, no hay un estado
 
 El estado de decisión está deliberadamente limitado: hasta 500 caracteres de la tarea de usuario actual, una cola de asistente previo de 240 caracteres, una cola de salida de última herramienta de 520 caracteres, el nombre de la herramienta y las señales de imagen/herramienta booleanas pueden enviarse al backend de decisión seleccionado. Excluye credenciales, encabezados de solicitud, bytes de imagen en bruto, argumentos de herramientas, razonamiento cifrado e historial de conversación completo. Utilice un método de decisión solo para el contenido que está dispuesto a enviar a ese backend. Los sobres de contexto de máquina Codex reconocidos y los bloques Claude Code `<system-reminder>` se eliminan de las tres muestras de texto antes del recorte, por lo que los recordatorios inyectados no desplazan la tarea real. La solicitud del modelo original no se modifica. Esto no es un escáner secreto: el texto ordinario del asistente y de la salida de la herramienta aún puede contener contenido sensible. TypeSafe afirma que Jev no está capacitado en las solicitudes de los clientes, pero sus términos no establecen un período de retención fijo para el estado presentado y ofrecen cero retención de datos solo en los planes empresariales ([modelos](https://docs.typesafe.ai/models), [legal](https://docs.typesafe.ai/legal) ). TypeSafe también documenta el inglés como el idioma más preciso de Jev, así que revise las decisiones sobre el trabajo que no sea inglés antes de confiar en ellos. Los registros contienen solo el objetivo/esfuerzo seleccionado, una puerta de decisión aproximada, latencia, confianza/probabilidad opcional y uso numérico. Las pruebas automatizadas utilizan respuestas TypeSafe simuladas más un humo sin llave abierta; una decisión TypeSafe en vivo requiere una clave suministrada por el operador y no se ejecuta implícitamente.
 
-El esfuerzo seleccionado de JEV se aplica al primer niño Responses y a los niños nativos de Chat en la ruta de inscripción `protocols.rollout.nativeChatCombos`. Reemplaza el esfuerzo del llamante y elimina los controles de pensamiento conflictivos y el llamante `service_tier`; una opción explícita sin esfuerzo elimina el esfuerzo incluso cuando el Combo tiene un valor predeterminado forzado. Los pines de esfuerzo del proveedor, los límites y la normalización del cable aún se aplican después. Los registros de solicitud e intento muestran un esfuerzo aplicado diferente como `high->xhigh` o `high->low`, reteniendo ajustes posteriores como `high->xhigh->medium`. Un esfuerzo sin cambios o una elección sin esfuerzo mantiene la etiqueta existente. Más tarde, los objetivos alternativos utilizan la política Combo ordinaria de la solicitud original, sin otra llamada JEV.
+El esfuerzo seleccionado de JEV se aplica al primer niño Responses y a los niños nativos de Chat en la ruta de inscripción `protocols.rollout.nativeChatCombos`. Reemplaza el esfuerzo del llamante y elimina los controles de pensamiento incompatibles, sin alterar la política de velocidad; una opción explícita sin esfuerzo elimina el esfuerzo incluso cuando el Combo tiene un valor predeterminado forzado. Los pines de esfuerzo del proveedor, los límites y la normalización del cable aún se aplican después. Los registros de solicitud e intento muestran un esfuerzo aplicado diferente como `high->xhigh` o `high->low`, reteniendo ajustes posteriores como `high->xhigh->medium`. Un esfuerzo sin cambios o una elección sin esfuerzo mantiene la etiqueta existente. Más tarde, los objetivos alternativos utilizan la política Combo ordinaria de la solicitud original, sin otra llamada JEV.
 
 Un turno suele constar de varias solicitudes: el modelo llama a una herramienta, el cliente la ejecuta y la siguiente solicitud devuelve el resultado. Esas continuaciones de herramienta se quedan en el objetivo del turno sin otra llamada de decisión y, en el modo `decide`, conservan el esfuerzo que JEV eligió para el turno mientras el objetivo lo siga ofreciendo; cuando deja de ofrecerlo, se aplica la política Combo ordinaria. En el modo `client` usan la política de esfuerzo Combo ordinaria como cualquier otra solicitud: el esfuerzo del llamante, salvo que `defaultEffortMode` sea `"force"`.
 
@@ -956,7 +987,7 @@ Una pasada de recuperación pertenece solo a la solicitud que la reservó; las d
 
 Un HTTP 400 puede ser incompatibilidad local del destino. El wrapper opaco OpenRouter `Provider returned error`, `code: 400` numérico, sin `type` y con `metadata.raw: "ERROR"`, permite otro destino sin enfriarlo. Un 400 tipado sin código, un `response_format` mal formado o código raíz terminal siguen siendo terminales. Una raíz con `model_not_found`, insufficient_quota, usage_limit_exceeded, free_rate_limited, `input_admission_refused` o unsupported_input_modality no añade otro veredicto; código vacío es ausente. Un evento de error streaming sin estado pero con `code` entero 400–599 se juzga como HTTP: antes de salida, 400/409/422 genéricos detienen, un 413 del proveedor avanza al siguiente destino, 401/402/403 enfrían proveedor y el exceso de contexto reconocido permite alternativa.
 
-Con `jevEffortMode: "decide"`, predeterminado, el esfuerzo elegido por JEV prevalece en el primer hijo Responses y en Chat nativo activado; elimina controles de pensamiento y service_tier incompatibles. Elegir sin esfuerzo también quita un predeterminado forzado. Con `"client"`, mantiene destino y deja esfuerzo al cliente, escala y defaultEffort; defaultEffortMode force sigue prevaleciendo. Fijaciones, límites y normalización del proveedor se aplican después.
+Con `jevEffortMode: "decide"`, predeterminado, el esfuerzo elegido por JEV prevalece en el primer hijo Responses y en Chat nativo activado; elimina controles de pensamiento incompatibles sin decidir la velocidad. Elegir sin esfuerzo también quita un predeterminado forzado. Con `"client"`, mantiene destino y deja esfuerzo al cliente, escala y defaultEffort; defaultEffortMode force sigue prevaleciendo. Fijaciones, límites y normalización del proveedor se aplican después.
 
 En modo `"decide"`, la fila del Combo en el catálogo no anuncia niveles de esfuerzo de razonamiento ni un esfuerzo predeterminado, por lo que el selector de modelos de Codex oculta el control de esfuerzo. En modo `"client"`, la fila conserva la intersección habitual de los niveles de esfuerzo de los destinos del Combo.
 

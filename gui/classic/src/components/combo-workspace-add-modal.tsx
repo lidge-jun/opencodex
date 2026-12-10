@@ -14,6 +14,7 @@ import { Notice } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect, StrategySeg, TargetEditor } from "./combo-workspace-controls";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
+import { ComboJevRoutingOptions } from "./combo-workspace-jev-routing-options";
 import { COMBO_STRATEGY_HINT_KEYS, COMBO_TARGETS_HINT_KEYS } from "../combo-workspace-data";
 import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
 import type { JevDecisionRow } from "../jev-decision-service";
@@ -194,20 +195,27 @@ export function AddComboModal({
             </p>
           </div>
           {draft.strategy === "jev" && (
-            <ComboJevDecisionSection
-              idPrefix="cwi-new"
-              apiBase={apiBase}
-              combo={draft}
-              combos={combos}
-              providers={providers}
-              models={models}
-              decisionProvider={draft.decisionProvider ?? null}
-              decisionModel={draft.decisionModel ?? null}
-              decisionTimeoutMs={draft.decisionTimeoutMs ?? null}
-              sessionPin={draft.sessionPin}
-              disabled={busy}
-              onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
-            />
+            <>
+              <ComboJevRoutingOptions
+                draft={draft}
+                disabled={busy}
+                onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+              />
+                          <ComboJevDecisionSection
+                idPrefix="cwi-new"
+                apiBase={apiBase}
+                combo={draft}
+                combos={combos}
+                providers={providers}
+                models={models}
+                decisionProvider={draft.decisionProvider ?? null}
+                decisionModel={draft.decisionModel ?? null}
+                decisionTimeoutMs={draft.decisionTimeoutMs ?? null}
+                sessionPin={draft.sessionPin}
+                disabled={busy}
+                onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+              />
+            </>
           )}
           <div className="cwi-field">
             <label htmlFor="cwi-new-effort">{t("cws.field.defaultEffort")}</label>

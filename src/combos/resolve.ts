@@ -1,5 +1,5 @@
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
-import type { OcxComboTarget, OcxConfig } from "../types";
+import type { OcxComboConfig, OcxComboTarget, OcxConfig } from "../types";
 import { getCachedProviderRoutingQuota, providerQuotaRoutingBinding } from "../providers/quota-routing-cache";
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-types";
 import { sleepWithAbort } from "../lib/upstream-retry";
@@ -926,15 +926,23 @@ export function tryPickComboModel(
    * caller to report the refusal it owns.
    */
   pickable?: (target: OcxComboTarget) => boolean,
+  /** Only the serving router can verify a collapsed member against its actual subscription. */
+  subscriptionAllowed?: (definition: OcxComboConfig, member: OcxComboTarget, now: number) => boolean,
 ): ComboPick | null {
   const comboId = resolveComboId(config, modelId);
   if (!comboId) return null;
   if (!getCombo(config, comboId)) throw new UnknownComboError(comboId);
   const now = Date.now();
+  // Collapsed selectors have no JEV decision or captured spend authority. They may use an
+  // included member, but only the full request ladder may authorize a paid inference.
+  const definition = config.combos?.[comboId];
+  const collapseEligible = definition?.strategy === "jev" && definition.jevSubscriptionFallback === true
+    ? (target: OcxComboTarget) => subscriptionAllowed?.(definition, target, now) === true
+    : undefined;
   const filtered = pickable
-    ? pickComboTarget(config, comboId, { preview, allowCooldownReprobe: false, quotaExhausted, now, eligible: pickable })
+    ? pickComboTarget(config, comboId, { preview, allowCooldownReprobe: false, quotaExhausted, now, eligible: target => pickable(target) && (collapseEligible?.(target) ?? true) })
     : null;
-  const picked = filtered ?? pickComboTarget(config, comboId, { preview, allowCooldownReprobe: false, quotaExhausted, now });
+  const picked = filtered ?? pickComboTarget(config, comboId, { preview, allowCooldownReprobe: false, quotaExhausted, now, eligible: collapseEligible });
   if (!picked) throw new NoAvailableComboTargetsError(comboId, comboExclusion(config, comboId, undefined, now, quotaExhausted));
   return picked;
 }

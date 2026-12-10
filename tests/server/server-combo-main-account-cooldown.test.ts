@@ -121,6 +121,13 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
     return `header.${claims}.signature`;
   }
 
+  function seedSibling() {
+    saveCodexAccountCredential(POOL_ACCOUNT, {
+      accessToken: "synthetic-pool-access", refreshToken: "synthetic-pool-refresh",
+      expiresAt: Date.now() + 86_400_000, chatgptAccountId: "acct-pool-8880",
+    });
+  }
+
   beforeEach(() => {
     temp = createTempHome("ocx-combo-main-e2e-");
     release = acquireOwnedSpendHome();
@@ -135,10 +142,6 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
       access_token: mainBearer, refresh_token: "fixture-main-refresh", account_id: MAIN_TOKEN_SUBJECT,
     } }));
     reconcileMainCodexAccountRuntimeState();
-    saveCodexAccountCredential(POOL_ACCOUNT, {
-      accessToken: "synthetic-pool-access", refreshToken: "synthetic-pool-refresh",
-      expiresAt: Date.now() + 86_400_000, chatgptAccountId: "acct-pool-8880",
-    });
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       const auth = new Headers(init?.headers).get("authorization") ?? "";
@@ -173,7 +176,89 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
     return { status: response.status, body: await response.text() };
   }
 
+  for (const verdict of ["bound 100%", "wire 100%", "display-only 100%", "usage_limit_exceeded", "refusal with reset header", "rate_limit_exceeded"] as const) {
+    test(`JEV main-only pool / credits off: ${verdict}`, async () => {
+      const { setAccountQuotaFromParsed, clearAccountQuota } = await import("../../src/codex/quota");
+      const { observeMainQuotaCredential } = await import("../../src/codex/main-account-cache");
+      const cfg = config("pool");
+      cfg.codexAccounts = [];
+      cfg.codexMainAccountHardLock = false;
+      cfg.creditCodexAccountIds = [];
+      const model = "gpt-6.2-astra";
+      const api = { provider: "openai-apikey", model };
+      cfg.providers[api.provider] = { adapter: "openai-responses", authMode: "key", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-api" };
+      cfg.combos!.jev = { strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true,
+        targets: [{ provider: "openai", model }, api] };
+      const actual: string[] = [];
+      fetchSpy!.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (!url.pathname.endsWith("/responses")) return Response.json({});
+        const auth = new Headers(init?.headers).get("authorization");
+        if (url.origin === "https://api.openai.com" && auth === "Bearer fixture-api") {
+          actual.push("paid"); return Response.json(responsesSuccess("served", model));
+        }
+        if (url.origin !== "https://chatgpt.com" || auth !== `Bearer ${mainBearer}`) throw new Error("unexpected fixture destination");
+        actual.push("native main");
+        if (verdict === "wire 100%") {
+          return Response.json(responsesSuccess("served", model), { headers: {
+            "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "10080",
+            "x-codex-primary-reset-at": String(Math.floor(Date.now() / 1000) + 3600),
+          } });
+        }
+        if (verdict.includes("100%")) return Response.json(responsesSuccess("served", model));
+        const code = verdict === "refusal with reset header" ? "usage_limit_exceeded" : verdict;
+        const headers: Record<string, string> = verdict === "refusal with reset header"
+          ? { "x-codex-primary-reset-at": String(Math.floor(Date.now() / 1000) + 60) } : { "retry-after": "60" };
+        return Response.json({ error: { ...(verdict === "refusal with reset header" ? {} : { code }),
+          type: code, message: code, resets_in_seconds: 60 } }, { status: 429, headers });
+      }) as typeof fetch);
+      try {
+        if (verdict === "bound 100%" || verdict === "display-only 100%") {
+          const writer = observeMainQuotaCredential(mainBearer, MAIN_TOKEN_SUBJECT);
+          expect(writer).toBeDefined();
+          setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, { weeklyPercent: 100, weeklyResetAt: Math.floor(Date.now() / 1000) + 3600 },
+            undefined, verdict === "bound 100%" ? writer : undefined);
+        }
+        const response = await post(cfg);
+        if (verdict === "bound 100%") expect(actual).toEqual(["paid"]);
+        else if (verdict === "wire 100%") {
+          expect(response.status).toBe(200);
+          expect(actual).toEqual(["native main"]);
+          expect((await post(cfg)).status).toBe(200);
+          expect(actual).toEqual(["native main", "paid"]);
+        } else if (verdict === "display-only 100%") expect(actual).not.toContain("paid");
+        else if (verdict === "usage_limit_exceeded" || verdict === "refusal with reset header") {
+          expect(response.status, response.body).toBe(200);
+          expect(actual).toEqual(["native main", "paid"]);
+          const { jevCodexPoolExhausted } = await import("../../src/combos/jev-codex-subscription-proof");
+          const { routeConcreteModel } = await import("../../src/router");
+          const source = routeConcreteModel(cfg, `openai/${model}`);
+          const now = Date.now();
+          expect(jevCodexPoolExhausted(cfg, source, now + 120_000)).toBe(false);
+          expect(jevCodexPoolExhausted(cfg, { ...source, modelId: MODEL }, now)).toBe(false);
+          expect(jevCodexPoolExhausted({ ...cfg, creditCodexAccountIds: [MAIN_CODEX_ACCOUNT_ID] }, source, now)).toBe(false);
+          expect((await post(cfg)).status).toBe(200);
+          expect(actual).toEqual(["native main", "paid", "paid"]);
+          if (verdict === "usage_limit_exceeded") {
+            const id = "different-main-account";
+            writeFileSync(join(temp.codexHome, "auth.json"), JSON.stringify({ tokens: {
+              access_token: bearerFor(id), refresh_token: "fixture-other-refresh", account_id: id,
+            } }));
+            reconcileMainCodexAccountRuntimeState();
+            expect(jevCodexPoolExhausted(cfg, source, now)).toBe(false);
+          } else {
+            const writer = observeMainQuotaCredential(mainBearer, MAIN_TOKEN_SUBJECT);
+            setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, { weeklyPercent: 10 }, undefined, writer);
+            expect(jevCodexPoolExhausted(cfg, source, now)).toBe(false);
+          }
+        }
+        else { expect(actual).toEqual(["native main"]); expect(response.status).toBe(429); }
+      } finally { clearAccountQuota(MAIN_CODEX_ACCOUNT_ID); }
+    });
+  }
+
   test("pool mode: main's 429 does not park the target, and a recovered main serves the next request", async () => {
+    seedSibling();
     const cfg = config(undefined);
     // The issue's sequence: the sibling is already spent, so the pool serves from main.
     recordCodexUpstreamOutcome(cfg, POOL_ACCOUNT, 429, { now: Date.now(), retryAfter: "86400", modelId: MODEL });
@@ -193,6 +278,7 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
   });
 
   test("direct mode (caller-owned main): the 429 still parks the target, so the next request sends nothing", async () => {
+    seedSibling();
     const cfg = config("direct");
     // Direct mode serves the caller's own credential (kind "main", no pool account label).
     const caller = { authorization: `Bearer ${mainBearer}` };

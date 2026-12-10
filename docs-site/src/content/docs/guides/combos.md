@@ -211,8 +211,9 @@ to allow `"fast"`, `"ultrafast"`, or both. Once a target declares `speedTiers`, 
 empty or omitted list use Standard. Omit the field from every target to restore automatic behavior.
 
 Leave OpenCodex's global Fast mode on **Auto** to use the speed selected in Codex. If Codex still
-shows the old menu, refresh the catalog and restart Codex. JEV Combos offer speed choices only
-in `jevEffortMode: "client"`.
+shows the old menu, refresh the catalog and restart Codex. The built-in `jev-auto` Combo offers the same speed
+choices; a chosen speed keeps the model JEV selected and falls back to that model's fastest
+lower allowed speed instead of switching models.
 [Provider setup and catalog refresh](/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
 
 ## Choose a strategy
@@ -361,6 +362,41 @@ the switch. `--decision-quota-tiers -` clears overrides, restoring defaults. API
 API `false` disables the switch. Omitted fields survive JEV updates, target replacement and
 rename, including saves through the existing editor. Switching away from JEV removes both
 quota settings. No new editor controls or background quota work are enabled.
+
+### Subscription-first fallback and automatic speed for JEV
+
+Existing JEV Combos keep their behavior until you enable either policy:
+
+```bash
+ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on
+```
+
+For the built-in `jev-auto` Combo, JEV chooses the reasoning effort; the client’s effort setting is ignored, and Codex shows no effort choices for the Combo (the desktop app may still label it with its fallback text). Speed is separate. Codex’s speed menu shows Standard, Fast and Ultrafast as far as some target allows them, plus **Auto** while quota pacing is on. Standard and Auto let JEV pick the model by task; Auto then picks the speed below. Fast or Ultrafast keeps the model JEV picked and, if that model does not allow the speed, uses its fastest lower allowed speed (Ultrafast → Fast → Standard), never another model or a paid API. Request details show the incoming speed, the speed sent to the provider, and the reason on each attempt. The upstream tier echo is shown separately.
+
+**Require subscription exhaustion before paid fallback** restricts metered inference to
+configured API targets with confirmed exhaustion of their corresponding subscription route.
+Matching uses the actual provider family and model, after routing. JEV still compares different models
+by task suitability; the fallback order prefers subscriptions if the decision service is unavailable.
+A route that bypasses the full JEV decision can use a subscription but cannot initiate paid fallback.
+The original paid-call permission still applies. A nearly exhausted quota indicator, a
+forecast, unavailable quota data, or a transient provider error does not unlock paid inference.
+The hosted decision service or configured decision model is a separate call.
+
+**Adjust speed to subscription quota** adds **Auto** to the speed menu. Auto chooses the fastest supported speed permitted by the
+target's speed settings on a supported Codex subscription account. It measures changes in the
+used quota percentage, not output tokens per second. Each applicable window must be projected
+to use at most 95% by its own reset. If Ultrafast would exceed that ceiling, the proxy tries
+Fast when permitted; if neither fits or the evidence is stale or incomplete, it uses Standard.
+
+History is local to the account. The proxy needs at least three readings in the current reset
+period spanning 30 minutes for a five-hour window or six hours for a weekly or monthly window.
+It considers long-term consumption and recent bursts. Without observations at the proposed speed,
+it uses planning factors of 3 for Fast and 8 for Ultrafast; these are estimates, not billing rates.
+Other routes, including Anthropic subscriptions and metered APIs, use Standard. An operator-wide
+Fast disable still applies. A speed forecast never blocks a subscription or unlocks paid inference.
+
+Both switches are independently reversible with `off`; they do not enable advisory quota
+sharing with the decision service.
 
 ### Session pin for JEV
 
@@ -766,7 +802,7 @@ requires an operator-supplied key and is not run implicitly.
 
 With `jevEffortMode: "decide"` (the default), JEV's selected effort applies to the first Responses child
 and to native Chat children on the opt-in `protocols.rollout.nativeChatCombos` path. It replaces caller
-effort and removes conflicting thinking controls and caller `service_tier`; an explicit no-effort choice
+effort and removes conflicting thinking controls while leaving speed to the independent tier policy; an explicit no-effort choice
 removes effort even when the Combo has a forced default. With `"client"`, JEV keeps its selected target
 but leaves effort resolution to ordinary Combo policy: the caller and the target ladder, plus
 `defaultEffort`, so `defaultEffortMode: "force"` still overrides caller effort in client mode. Provider

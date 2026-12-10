@@ -89,15 +89,28 @@ describe("live Codex catalog Ultra Fast", () => {
     expect(providerRow.opencodex_managed_ultrafast).toBeUndefined();
   });
 
-  test.each(["decide", "client"] as const)("a JEV Combo in %s mode advertises only caller-controlled tiers", jevEffortMode => {
+  test.each([
+    ["no pacing offers the permitted tiers", "decide", false, ["fast", "ultrafast"], ["priority", "ultrafast"]],
+    ["pacing adds Auto before them", "decide", true, ["fast", "ultrafast"], ["auto", "priority", "ultrafast"]],
+    ["the effort owner does not change speed", "client", true, ["fast", "ultrafast"], ["auto", "priority", "ultrafast"]],
+    ["Auto with only Fast permitted", "decide", true, ["fast"], ["auto", "priority"]],
+    ["standard-only targets still offer Auto", "decide", true, [], ["auto"]],
+    ["pacing without speed permission offers Auto alone", "decide", true, undefined, ["auto"]],
+    ["no pacing or speed permissions offers Standard alone", "decide", false, undefined, []],
+  ] as const)("a JEV Combo speed menu: %s", (_label, jevEffortMode, jevQuotaPacing, speedTiers, expected) => {
     const target = { ...model(), contextWindow: 128_000 };
     const combo = normalizeComboConfig({
-      strategy: "jev", jevEffortMode, targets: [{ provider: target.provider, model: target.id }],
+      strategy: "jev", jevEffortMode, jevQuotaPacing,
+      targets: [{ provider: target.provider, model: target.id, ...(speedTiers ? { speedTiers: [...speedTiers] } : {}) }],
     });
-    const entry = deriveComboCatalogModel("jev", combo, [target]);
+    const entry = deriveComboCatalogModel("jev-auto", combo, [target]);
     expect(entry).not.toBeNull();
-    const row = build([entry!], null, new Set(["combo/jev"])).find(candidate => candidate.slug === "combo/jev")!;
-    expect(row.additional_speed_tiers ?? []).toEqual(jevEffortMode === "client" ? ["fast", "ultrafast"] : []);
+    const row = build([entry!], null, new Set(["combo/jev-auto"])).find(candidate => candidate.slug === "combo/jev-auto")!;
+    expect((row.service_tiers ?? []).map((tier: { id: string }) => tier.id)).toEqual([...expected]);
+    // Codex's toggle list only knows Fast and Ultrafast; Auto lives in service_tiers alone.
+    expect(row.additional_speed_tiers ?? []).toEqual(
+      [...expected].filter(id => id !== "auto").map(id => id === "priority" ? "fast" : id));
+    if (expected.length) expect(row.default_service_tier).toBeNull();
   });
 
   test("a Combo with an unsupported target cannot inherit speed choices from a stale template", () => {

@@ -116,6 +116,79 @@ at least two distinct targets. Continuous CI verification exercises hermetic loc
 `tests/routing/jev-service-exchange.test.ts` (covering `/decisions` endpoint rewriting, context projection, 2..255 option bounds,
 array/object answers, and duplicate-probability refusal) without live vendor network calls.
 
+## Subscription policy
+
+The JEV-only `jevSubscriptionFallback` and `jevQuotaPacing` booleans are independent and
+off by default. They use the shared combo validator and sparse storage. Omitted fields
+survive JEV updates and renames; false or null clears a field, and switching strategy
+drops both fields. These are local dispatch rules, separate from advisory evidence sent
+to a decision backend. Billing authorization still belongs to the existing request
+admission path.
+
+### Quota pacing
+
+On the built-in `jev-auto` combo the caller's `service_tier` never changes which target serves: the decision picks
+the target, then the tier is settled against that target, on the decision's first target and on
+failover targets alike. `jevQuotaPacing: true` adds a third caller choice:
+
+- `auto` (advertised in the catalog only while pacing is on, see below) asks for a paced tier;
+- Fast (`priority`/`fast`) or Ultrafast is a ceiling: the target sends the fastest tier its
+  `speedTiers` and wire permit at or below the request, down to standard. This fallback also
+  applies with pacing off;
+- Standard or no field sends standard; `auto` with pacing off is standard as well.
+
+Accelerated tiers are sent on Codex subscription sends only (the canonical OpenAI forward
+route); pacing additionally needs the shared quota group whose history it forecasts. API-key
+routes, Anthropic and model-variant Fast lanes are sent at standard, and so are the native Chat
+and Messages lanes when pacing is on.
+
+The Codex catalog row lists the union of tiers some target permits and supports, preceded by
+`{ id: "auto", name: "Auto" }` in `service_tiers` while pacing is on (`comboSpeedCapabilities` in `src/codex/catalog/aggregation.ts`, written by
+`applyCatalogModelMetadata` in `src/codex/catalog/effort.ts`). Codex always lists Standard first,
+so the picker reads Standard, Auto, Fast, Ultrafast. `additional_speed_tiers` keeps only Fast and
+Ultrafast. Coverage: `tests/codex-integration/ultrafast-live-catalog.test.ts`.
+
+Usage logs retain the sanitized caller tier, wire tier and reason in `tierOutcome.jevQuotaPacing`
+for each attempt, separately from the upstream tier echo. Caller-chosen speeds record
+`caller_tier`, `caller_tier_downgraded`, `caller_standard` or `quota_pacing_disabled`; paced
+attempts record the forecast reason. Coverage: `tests/responses/jev-quota-pacing-wire.test.ts`.
+
+Reasoning ownership (`jevEffortMode`, default `decide`) is independent of speed. Under `decide`
+the catalog advertises no effort. On `jev-auto`, the caller's effort is dropped on every dispatch, so a
+failover target runs at the combo's own default. The dashboard offers no switch for
+`jevEffortMode` for `jev-auto` and an old saved value has no effect there. Other JEV combos retain their previous effort and pacing behavior.
+
+The choice happens in two steps, in `src/server/responses/jev-quota-pacing-apply.ts`,
+because the tier depends on the account and the account is selected late:
+
+1. Final-route normalization records the accelerated tiers the route could send and settles a
+   caller-chosen speed at once; an `auto` request starts at standard. Candidates are found through the same `comboBlocksSpeedTier` and `decideTier`
+   checks as an ordinary request. Only the target's explicit `speedTiers` count; a target
+   without one permits nothing. `fastMode: false` leaves no candidate, and `fastMode: true`
+   folds Ultrafast into Fast.
+2. After Codex account selection, and again before a retry rebuilds the request for a
+   different account, the fastest recorded tier that account can sustain is written to the
+   tier decision. An account with no usable evidence gets standard.
+
+`src/combos/jev-quota-pacing.ts` holds the forecast. For each current window it projects
+`used + rate x time to reset` and accepts a tier only if every window stays at or under
+95%. It uses only the verifiable tail of the current reset period and needs at least three
+points over a minimum span (30 minutes for the 5h window, six hours otherwise); the rate is
+the larger of the tail average and the recent rate. Consumption observed while this proxy
+sent only at a tier or faster counts as measured for that tier. All other consumption is
+scaled by a planning parameter (3 for Fast, 8 for Ultrafast). These are conservative
+defaults, not measured burn rates and not a billing statement. The observed rate is never
+discounted. A stale, reset-less or vanished window, an unusable account and a short history
+all resolve to standard.
+
+`src/combos/jev-quota-pacing-history.ts` keeps the history: one bucket per provider and
+account id, bound to a stable lineage (the Pool record's quota history identity, the main
+account's quota identity digest), so a credential refresh keeps it and a different account
+under the same id drops it. The activation owner feeds it from the advisory publications
+below, which is why a pacing combo also activates that owner. Requests read memory only.
+The history is persisted to `jev-quota-pacing-history.json` in the config directory through
+the hardened config-directory writer, on a debounce, and loaded once at activation.
+
 ## Loaded advisory quota
 
 `decisionQuotaSignals: true` is the per-Combo opt-in across TypeSafe, System One and model
@@ -230,7 +303,7 @@ applicable choice is marked invalid; existing failure gates remain. The selected
 conditional success settlement under the [Combo cooldown contract](../runtime.md#scoped-provider-quota-for-combo-selection).
 `tests/server/server-combo-cooldown-fallback.test.ts` covers an all-cooled JEV choice, its fallback and concurrent reservation invalidation.
 With `jevEffortMode: "decide"` (the default) the validated effort shapes the first Responses child or the separate opt-in native Chat body in
-`src/server/responses/core-combo-native.ts`; both remove caller `service_tier` and conflicting effort controls.
+`src/server/responses/core-combo-native.ts`; both remove conflicting effort controls and leave speed to the independent tier policy.
 Explicit null strips effort using a non-force path, even when the Combo has a forced default; the ordinary
 force-default invariant is unchanged. With the opt-in `"client"` the decision still owns target selection, but neither lane applies its effort: the
 ordinary Combo policy resolves effort (including a nested-only caller `reasoning.effort`) and applies any [per-target speed restrictions](../transports/responses-combo-boundaries.md#per-target-speed) to the caller's `service_tier`. The requested-effort label records no JEV transition.

@@ -15,6 +15,7 @@ import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect } from "./combo-workspace-controls";
 import { ComboRoutingEditor } from "./combo-workspace-fallback";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
+import { ComboJevRoutingOptions } from "./combo-workspace-jev-routing-options";
 import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
 import type { JevDecisionRow } from "../jev-decision-service";
 
@@ -198,20 +199,27 @@ export function AddComboModal({
             </p>
           </div>
           {draft.strategy === "jev" && (
-            <ComboJevDecisionSection
-              idPrefix="cwi-new"
-              apiBase={apiBase}
-              combo={draft}
-              combos={combos}
-              providers={providers}
-              models={models}
-              decisionProvider={draft.decisionProvider ?? null}
-              decisionModel={draft.decisionModel ?? null}
-              decisionTimeoutMs={draft.decisionTimeoutMs ?? null}
-              sessionPin={draft.sessionPin}
-              disabled={busy}
-              onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
-            />
+            <>
+              <ComboJevRoutingOptions
+                draft={draft}
+                disabled={busy}
+                onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+              />
+                          <ComboJevDecisionSection
+                idPrefix="cwi-new"
+                apiBase={apiBase}
+                combo={draft}
+                combos={combos}
+                providers={providers}
+                models={models}
+                decisionProvider={draft.decisionProvider ?? null}
+                decisionModel={draft.decisionModel ?? null}
+                decisionTimeoutMs={draft.decisionTimeoutMs ?? null}
+                sessionPin={draft.sessionPin}
+                disabled={busy}
+                onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+              />
+            </>
           )}
           <div className="cwi-field">
             <label htmlFor="cwi-new-effort">{t("cws.field.defaultEffort")}</label>

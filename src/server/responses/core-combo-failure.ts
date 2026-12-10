@@ -16,6 +16,7 @@ import {
   upstreamEnvelopeRootCode,
   type CodexAccountModelRefusal,
 } from "../../combos/failover";
+import { recordJevMainRefusal } from "../../combos/jev-codex-subscription-proof";
 import { parseRetryAfterMs } from "../../combos";
 import type { ConsumedComboFailure, HandleResponsesOptions } from "./core-options";
 import type { OcxConfig, OcxUsage } from "../../types";
@@ -250,6 +251,16 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
     quotaBinding, writerGeneration: pick.writerGeneration, status: failure.response.status,
     code: failure.upstreamCode, message: failure.classificationText, retryAfter: failure.retryAfter, resetAt: failure.resetAt,
   });
+}
+
+/** A genuine 429 from the exact native main dispatch, with no conflicting structured verdict. */
+export function recordJevNativeExhaustion(route: RouteResult, auth: CodexAuthContext | undefined, failure: ConsumedComboFailure): void {
+  const code = failure.upstreamCode ?? failure.upstreamType;
+  if (failure.nonReplayable || isProxyError(failure.response) || failure.response.status !== 429
+    || (code !== "usage_limit_exceeded" && code !== "usage_limit_reached")
+    || (failure.upstreamRootCode && failure.upstreamRootCode !== code)
+    || auth?.kind !== "main-pool" || auth.fixedAccount || !auth.mainQuotaDispatch) return;
+  recordJevMainRefusal(route, auth.mainQuotaDispatch);
 }
 
 export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean {

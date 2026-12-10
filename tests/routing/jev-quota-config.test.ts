@@ -112,3 +112,27 @@ describe("actual CLI quota round trip", () => {
     expect(config.combos?.saved?.decisionQuotaSignals).toBe(true);
   });
 });
+
+describe("opt-in JEV subscription policy", () => {
+  test("CLI and management save, preserve, independently clear and discard on changing strategy", async () => {
+    const set = (...flags: string[]) => handleComboCommand(["set", "saved", ...flags, "--json"], deps);
+    expect(await set("--jev-subscription-fallback", "on", "--jev-quota-pacing", "on")).toBe(0);
+    expect((await put({ strategy: "jev", targets })).status).toBe(200);
+    const listed = await (await api("GET")).json();
+    expect(listed.combos[0]).toMatchObject({ jevSubscriptionFallback: true, jevQuotaPacing: true });
+    expect(await set("--jev-quota-pacing", "off")).toBe(0);
+    expect(loadConfig().combos?.saved).not.toHaveProperty("jevQuotaPacing");
+    expect(loadConfig().combos?.saved?.jevSubscriptionFallback).toBe(true);
+    expect(await set("--strategy", "failover")).toBe(0);
+    expect(loadConfig().combos?.saved).not.toHaveProperty("jevSubscriptionFallback");
+    expect(await set("--jev-quota-pacing", "on")).not.toBe(0);
+  });
+  test("management rejects wrong types and other strategies without mutating the combo", async () => {
+    const original = readFileSync(getConfigPath(), "utf8");
+    for (const key of ["jevSubscriptionFallback", "jevQuotaPacing"]) {
+      expect((await put({ strategy: "jev", targets, [key]: "yes" })).status).toBe(400);
+      expect((await put({ strategy: "failover", targets, [key]: true })).status).toBe(400);
+    }
+    expect(readFileSync(getConfigPath(), "utf8")).toBe(original);
+  });
+});

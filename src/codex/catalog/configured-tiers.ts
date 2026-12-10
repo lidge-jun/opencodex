@@ -9,6 +9,9 @@ import { NATIVE_ULTRAFAST_PROVENANCE_FIELD, NATIVE_ULTRAFAST_SERVICE_TIER } from
 
 const MANAGED_ULTRAFAST = "opencodex_managed_ultrafast";
 
+/** Picker tier a quota-paced JEV combo offers; the request path paces it (jev-quota-pacing-apply.ts). */
+export const JEV_AUTO_SERVICE_TIER = "auto";
+
 /** A combo only publishes tiers from its current members, never a template or old alias. */
 export function clearComboServiceTiers(entry: RawEntry): void {
   delete entry.service_tiers;

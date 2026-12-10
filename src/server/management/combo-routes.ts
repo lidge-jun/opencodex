@@ -366,6 +366,8 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       ...(!Object.hasOwn(requestedCombo, "cooldownReprobe") && previous?.cooldownReprobe !== undefined
         ? { cooldownReprobe: previous.cooldownReprobe }
         : {}),
+      ...(!Object.hasOwn(requestedCombo, "jevSubscriptionFallback") && requestedCombo.strategy === "jev" && previous?.jevSubscriptionFallback === true ? { jevSubscriptionFallback: true } : {}),
+      ...(!Object.hasOwn(requestedCombo, "jevQuotaPacing") && requestedCombo.strategy === "jev" && previous?.jevQuotaPacing === true ? { jevQuotaPacing: true } : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaSignals") && requestedCombo.strategy === "jev" && previous?.decisionQuotaSignals !== undefined ? { decisionQuotaSignals: previous.decisionQuotaSignals } : {}),
       ...(!Object.hasOwn(requestedCombo, "jevEffortMode") && requestedCombo.strategy === "jev" && previous?.jevEffortMode !== undefined ? { jevEffortMode: previous.jevEffortMode } : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaTiers") && requestedCombo.strategy === "jev" && previous?.decisionQuotaTiers !== undefined ? { decisionQuotaTiers: previous.decisionQuotaTiers } : {}),

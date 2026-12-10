@@ -4,6 +4,35 @@ import type { OcxTool, OcxToolChoice } from "./tools";
 import type { TierDecision, TierObservationContext } from "./provider";
 import type { TranslatorBudget } from "../lib/translator-budget";
 
+/**
+ * Per-request JEV quota pacing state. Final-route normalization records the accelerated tiers the
+ * route could send; the tier is settled once the serving account is known.
+ */
+export interface OcxJevQuotaPacingPlan {
+  /** Accelerated tiers this route may send, fastest first. Empty means standard only. */
+  candidates: {
+    tier: "fast" | "ultrafast";
+    decision: TierDecision;
+    observation: TierObservationContext;
+    /** Set when the wire forwards the tier from the request body instead of mapping it. */
+    forwardedTier?: string;
+  }[];
+  standardObservation: TierObservationContext;
+  requestedTier: import("../lib/jev-quota-pacing-report").JevPacingRequestedTier | null;
+  /** The tier chosen for the account currently serving the request, and why. */
+  applied?: "standard" | "fast" | "ultrafast";
+  /**
+   * How the caller asked for speed: "auto" is paced per account, "manual" sends the fastest
+   * candidate at or below the ceiling, "standard" sends standard. Absent reads as "auto".
+   */
+  mode?: "auto" | "manual" | "standard";
+  ceiling?: "fast" | "ultrafast";
+  /** Quota pacing is on for the combo, so "auto" was a selectable speed. */
+  autoAvailable?: boolean;
+  /** The built-in JEV Auto owns this speed decision. */
+  callerChoosesSpeed?: true;
+}
+
 /** Exact provider/credential namespace for process-local reasoning replay. */
 export interface OcxReasoningReplayIdentity {
   providerName: string;
@@ -469,6 +498,8 @@ export interface OcxRequestOptions {
   tierDecision?: TierDecision;
   /** Internal B0 observation inputs; adapters combine these with the wire they actually serialize. */
   tierObservation?: TierObservationContext;
+  /** JEV quota pacing state for this request; owned by server/responses/jev-quota-pacing-apply.ts. */
+  jevQuotaPacing?: OcxJevQuotaPacingPlan;
   presencePenalty?: number;
   frequencyPenalty?: number;
   /** Responses prompt-cache affinity key. Passthrough preserves it via _rawBody; routed adapters do not consume it unless their upstream wire supports it. */

@@ -1,3 +1,4 @@
+import { isJevAutoCombo } from "../../combos/types";
 import { projectThoughtLevels } from "../../adapters/agy-acp/options";
 import { canInferVendorContext } from "./vendor-context";
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
@@ -559,7 +560,8 @@ async function gatherRoutedModelsUncached(
       .filter((member): member is CatalogModel => member !== undefined)
       .map(member => {
         const speed = comboSpeeds.get(targetKey({ provider: member.provider, model: member.id }));
-        const allowed = speed && !(hasSpeedPolicy && speed.changedProvider);
+        const allowed = speed && !(hasSpeedPolicy && speed.changedProvider)
+          && (!isJevAutoCombo(id, combo) || speed.codexSubscription === true);
         return {
           ...member,
           supportsServiceTier: allowed ? speed.supportsServiceTier : false,

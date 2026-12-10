@@ -45,6 +45,7 @@ import type { ResolvedFastPolicy } from "../../providers/fastwire";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { applyXaiOauthFastModel, xaiOauthFastModelForDecision } from "../../providers/xai-fast-model";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../../combos/speed";
+import { planJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { NATIVE_ULTRAFAST_MODELS } from "../../codex/catalog/native-ultrafast";
 
@@ -174,6 +175,8 @@ export async function applyFinalRouteRequestNormalization(args: {
   claudeGoAffinity?: HandleResponsesOptions["claudeGoAffinity"];
   droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
   comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
+  jevQuotaPacing?: boolean;
+  jevSpeedControl?: boolean;
 }): Promise<void> {
   const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
   parsed._chatCompletionsInput = inboundWire === "chat";
@@ -308,6 +311,16 @@ export async function applyFinalRouteRequestNormalization(args: {
   parsed.options.serviceTier = tierValueAfterDecision(parsed.options.tierDecision, callerTier);
   if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
     delete (parsed._rawBody as Record<string, unknown>).service_tier;
+  }
+  // A JEV attempt settles the caller's speed choice against the selected target: Auto is paced once
+  // the serving account is known, Fast/Ultrafast fall back to the fastest permitted lower tier.
+  if (args.jevQuotaPacing === true || args.jevSpeedControl === true) {
+    planJevQuotaPacing(parsed, {
+      route, config, policy: fastPolicy, permitted: allowed, nativeUltraFast, callerTier,
+      responseTierAuthoritative: responseTierAuthorityForProvider(route.provider),
+      auto: args.jevQuotaPacing === true,
+      callerChoosesSpeed: args.jevSpeedControl === true,
+    });
   }
   if (fastPolicy.capability === true && fastPolicy.fastWire === null) {
     warnFastWireCapabilityGap(route.providerName, route.modelId);
