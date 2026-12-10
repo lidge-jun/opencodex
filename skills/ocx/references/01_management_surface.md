@@ -25,7 +25,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 
 | Chapter | Declared capabilities |
 |---|---|
-| [lifecycle](01_surface_lifecycle.md) | 14 |
+| [lifecycle](01_surface_lifecycle.md) | 16 |
 | [providers-models](01_surface_providers-models.md) | 59 |
 | [accounts](01_surface_accounts.md) | 45 |
 | [agents-routing](01_surface_agents-routing.md) | 73 |
@@ -46,6 +46,14 @@ Check the chapter's flags, the requested authority and the operating skill's con
 ## Canonical invocation index
 
 Original invocation order. These headings preserve links to the previous single-file reference.
+
+### `ocx skills list`
+
+[Read-oriented task](01_surface_lifecycle.md#ocx-skills-list)
+
+### `ocx skills get`
+
+[Read-oriented task](01_surface_lifecycle.md#ocx-skills-get)
 
 ### `ocx codex-provider`
 
@@ -1717,6 +1725,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 417
+- declared capabilities: 419
 - of those, state-changing: 259
 - head-resolved invocations: 2
