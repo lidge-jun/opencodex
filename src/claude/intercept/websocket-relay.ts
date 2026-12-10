@@ -1,4 +1,5 @@
 import type { Server, ServerWebSocket } from "bun";
+import { upstreamRelayUrl } from "./upstream-relay-url";
 
 // Bound both legs: the WebSocket client API cannot pause reads, so an overloaded peer must
 // see an explicit close instead of an unbounded queue or silently dropped frames.
@@ -35,10 +36,7 @@ function sendDownstream(state: RelayState, frame: Frame): void {
 
 /** The upstream WebSocket URL: the base's own path stays in front, as `relayToUpstream` keeps it for HTTP. */
 export function relayUpstreamUrl(requestUrl: string, upstreamBase: string): URL {
-  const original = new URL(requestUrl);
-  const upstreamUrl = new URL(upstreamBase);
-  upstreamUrl.pathname = upstreamUrl.pathname.replace(/\/$/, "") + original.pathname;
-  upstreamUrl.search = original.search;
+  const upstreamUrl = upstreamRelayUrl(upstreamBase, requestUrl);
   upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:";
   return upstreamUrl;
 }

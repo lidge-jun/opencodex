@@ -218,6 +218,34 @@ test("Remote Control WebSocket relay keeps the anthropicBaseUrl path, like the H
     .toBe("wss://gateway.example/anthropic/v1/session_ingress/ws/session_test?x=1");
 });
 
+test.each([
+  ["http://h:1", "http://h:1/v1/x?dup=2&y=1", "ws://h:1/v1/x?dup=2&y=1"],
+  ["http://h:1/", "http://h:1/v1/x?dup=2&y=1", "ws://h:1/v1/x?dup=2&y=1"],
+  ["https://h/prefix", "https://h/prefix/v1/x?dup=2&y=1", "wss://h/prefix/v1/x?dup=2&y=1"],
+  ["https://h/prefix/", "https://h/prefix/v1/x?dup=2&y=1", "wss://h/prefix/v1/x?dup=2&y=1"],
+  ["https://h/a/b", "https://h/a/b/v1/x?dup=2&y=1", "wss://h/a/b/v1/x?dup=2&y=1"],
+  ["https://h/prefix?key=v", "https://h/prefix/v1/x?key=v&dup=2&y=1", "wss://h/prefix/v1/x?key=v&dup=2&y=1"],
+  ["https://h/p?key=v&dup=1", "https://h/p/v1/x?key=v&dup=1&dup=2&y=1", "wss://h/p/v1/x?key=v&dup=1&dup=2&y=1"],
+  ["https://h/p#frag", "https://h/p/v1/x?dup=2&y=1", "wss://h/p/v1/x?dup=2&y=1"],
+  ["http://[::1]:8/p", "http://[::1]:8/p/v1/x?dup=2&y=1", "ws://[::1]:8/p/v1/x?dup=2&y=1"],
+])("relay URLs preserve base and request components: %s", async (base, expectedHttp, expectedWs) => {
+  const requestUrl = "https://api.anthropic.com/v1/x?dup=2&y=1";
+  let httpTarget = "";
+  await relayToUpstream(new Request(requestUrl), base, (async (input: string | URL | Request) => {
+    httpTarget = String(input);
+    return new Response(null);
+  }) as typeof fetch);
+  const wsTarget = relayUpstreamUrl(requestUrl, base);
+  expect(httpTarget).toBe(expectedHttp);
+  expect(wsTarget.href).toBe(expectedWs);
+  expect(new URL(httpTarget).host).toBe(new URL(base).host);
+  expect(wsTarget.host).toBe(new URL(base).host);
+  if (!base.includes("?") && !base.includes("#")) {
+    const request = new URL(requestUrl);
+    expect(httpTarget).toBe(`${base.replace(/\/$/, "")}${request.pathname}${request.search}`);
+  }
+});
+
 test("other CONNECT targets are relayed blind, including pipelined bytes after the head", async () => {
   const { proxy } = await startPair();
   const out = await new Promise<string>((resolve, reject) => {
