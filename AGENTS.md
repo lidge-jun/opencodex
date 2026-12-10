@@ -38,9 +38,10 @@ Bun-native TypeScript with no separate server compile step.
 - `structure/` — maintainer invariants and architecture notes; read before
   changing shared subsystems. [`structure/INDEX.md`](./structure/INDEX.md) is the
   reading order and the source-ownership table, and
-  [`structure/AGENTS.md`](./structure/AGENTS.md) holds the rules for changing
-  anything in there. Ownership is not advisory: changing an owned source area
-  obliges the same change to update its doc, and `bun run structure:check`
+  [`structure/AGENTS.md`](./structure/AGENTS.md) defines the ownership rules.
+  Review every document mapped to a changed source area in the same change.
+  Update the authority when its contract changes and any dependent whose local
+  explanation or consequence changes. `bun run structure:check`
   (wired into the suite by `tests/ci-workflows/structure-ssot.test.ts`) fails on a
   doc that names a path this tree no longer has, on an invariant whose test is
   gone, and on a new `src/` area nobody claimed.
