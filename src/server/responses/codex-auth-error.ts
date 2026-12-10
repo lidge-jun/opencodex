@@ -2,6 +2,7 @@ import { CodexDaybreakSelectionError } from "../../codex/daybreak-model-choice";
 import { markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { formatErrorResponse } from "../../bridge";
+import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import {
   CodexAccountCooldownError, CodexMainAccountHardLockError, CodexMainAccountCreditsOffError, CodexPoolAccountCreditsOffError, CodexReserveUnavailableError, CodexRecoveryWithheldError,
   codexMainProfileDrainingResponse,
@@ -103,7 +104,7 @@ export function mapCodexAuthContextErrorToResponse(
   // A local recovery hold refused this request before inference, not because quota ran out.
   // Preserve the limiter's deadline; this response does not admit an early recovery probe.
   if (error instanceof CodexRecoveryWithheldError) {
-    const retryAfter = String(Math.max(1, Math.ceil((error.cooldownUntil - options.now) / 1000)));
+    const retryAfter = formatClientRetryAfter(Math.max(1, Math.ceil((error.cooldownUntil - options.now) / 1000)))!;
     return markProxyError(recoveryWithheldResponse(error.message, retryAfter), "recovery");
   }
   if (error instanceof CodexAccountCooldownError) {

@@ -13,7 +13,8 @@ import { mapCodexAuthContextErrorToResponse } from "../../src/server/responses/c
 
 const now = 1_800_000_000_000;
 
-for (const [delay, retryAfter] of [[30_100, "31"], [0, "1"], [-1_000, "1"]] as const) {
+// A delay past the client cap is advertised at the cap, as every other proxy Retry-After is.
+for (const [delay, retryAfter] of [[30_100, "31"], [0, "1"], [-1_000, "1"], [10 * 86_400_000, "691200"]] as const) {
   test(`recovery admission reports temporary overload with a bounded delay (${delay} ms)`, async () => {
     const response = mapCodexAuthContextErrorToResponse(
       new CodexRecoveryWithheldError("synthetic-held", now + delay),
