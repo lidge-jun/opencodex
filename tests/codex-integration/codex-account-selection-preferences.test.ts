@@ -13,6 +13,7 @@ import {
 } from "../../src/codex/routing";
 import { bindModelDetourAffinity, getModelDetourAffinity, getThreadAffinity } from "../../src/codex/routing/thread-affinity";
 import { setAccountHealth } from "../../src/codex/routing/health-store";
+import { getEligiblePoolAccounts } from "../../src/codex/routing/selection";
 import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -497,6 +498,18 @@ describe("automatic pool all-account refusal acceptance", () => {
   });
   afterEach(removeScratchState);
 
+  test("observed refusal outranks roster absence and Daybreak recency", () => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const options = {
+      observedDeniedModelAccountIds: new Set(["a"]),
+      deniedModelAccountIds: new Set(["b"]),
+      daybreakAccountRanks: new Map([["a", 0], ["b", 1], ["c", 2]]),
+    };
+    expect(getEligiblePoolAccounts(config, undefined, Date.now(), undefined, options)).toEqual(["c"]);
+  });
+
   test.each(["normal", "pinned", "uploads"])("bound refused account handles %s in preview and selection", mode => {
     const config = makeConfig();
     updateAccountQuota("a", 10);
@@ -645,7 +658,7 @@ describe("automatic pool all-account refusal acceptance", () => {
         deniedModelAccountIds: refused, observedDeniedModelAccountIds: refused,
         retainAccountForUploadedFiles: mode === "uploads" };
       const expected = mode === "normal" ? "c" : "b";
-      if (mode === "normal") expect(previewCodexAccountForRequest(thread, config, late, undefined, options, model)).toBe("c");
+      if (mode === "normal" || mode === "uploads") expect(previewCodexAccountForRequest(thread, config, late, undefined, options, model)).toBe(expected);
       expect(resolveCodexAccountForThreadDetailed(thread, config, late, undefined, options, model).accountId).toBe(expected);
       if (mode === "normal" && modelScoped) {
         expect(getThreadAffinity(thread)?.accountId).toBe("a");

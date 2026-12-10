@@ -97,7 +97,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   scoped to registered ungated natives, so an unrelated 400 cannot steer routing. Newer models
   never infer denial from roster absence. Final automatic auth selection rechecks exact refusals
   with `observedOnly` and returns a model-availability 400 before sending to a still-refused account.
-  Explicit selectors and manual pins remain authoritative. Expiry, credential replacement, a later grant or success restores selection.
+  Explicit selectors and manual pins remain authoritative. Expiry, credential replacement, a later grant or success restores selection. Eligible candidates prefer no observed refusal, then roster presence, Daybreak recency, included credits and priority, in that order.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
   `route.modelId`, because `prepareCodexDaybreakWire` resolves Daybreak to
   the selected credential's concrete wire model before dispatch; comparing against the route model alone never matched for the

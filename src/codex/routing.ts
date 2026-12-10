@@ -559,6 +559,12 @@ function previewReusableAffinityAccount(
       return entry.accountId;
     }
     // Resolve drops an expired model detour and checks ordinary affinity next.
+    if (lane === "ordinary" && selectionOptions?.retainAccountForUploadedFiles === true
+      && isTransientHoldExpired(entry, now) && isThreadAffinityGenerationLive(entry)
+      && !hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) {
+      const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);
+      if (held !== null) return pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions) ?? held;
+    }
     if (lane === "ordinary" && config.codexPool?.creditsLast && isTransientHoldExpired(entry, now)
       && isThreadAffinityGenerationLive(entry) && !hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) {
       const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);

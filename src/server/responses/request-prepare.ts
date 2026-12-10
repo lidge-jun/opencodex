@@ -1,4 +1,5 @@
 import { isCodexDaybreakAlias, prepareCodexDaybreakWire } from "./codex-daybreak-wire";
+import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
 import { acpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { attributePhysicalAttempt } from "../request-log-failure-attribution";
@@ -1196,6 +1197,8 @@ export async function prepareResponsesRequest(
       resolver: options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements,
     });
     const fallbackNow = Date.now();
+    // Retire evidence from a replaced physical login while the selection admission is held.
+    if (!nativeMainReadsForbidden) reconcileMainCodexAccountRuntimeState();
     subagentFallbackAccountPreview = (modelId, previewNow, modelEligibleAccountIds) => previewCodexAccountForRequest(
       codexRequestAffinityKey(previewAuthHeaders, config, options.codexAuthPolicy ?? config, { accountId: route.codexAccountId, modelId, admission: options.admission, requestScopedMainCredential: previewRequestScopedMainCredential }) ?? null,
       config,
@@ -1433,6 +1436,8 @@ export async function prepareResponsesRequest(
                 retainAccountForUploadedFiles: conversationCarriesUploadedFiles(parsed._rawBody),
               };
               const recoveryNow = Date.now();
+              if (!recoveryRequestScopedMainCredential && !recoveryNativeMainBlocked
+                && recoverySelectionAdmission?.mainProfileDraining !== true) reconcileMainCodexAccountRuntimeState();
               // Carry the entitlement filter through recovery too (#2509/#2623). The scope was
               // already re-previewed per candidate here; the ELIGIBLE-ACCOUNT set was not, so a
               // recovered assignment could select an account that is not entitled to the model

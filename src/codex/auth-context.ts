@@ -1402,9 +1402,7 @@ async function resolveCodexAuthContextUnannotated(
       undefined,
       { excludeAccountIds },
     );
-    const observedDeniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(
-      options.modelId, undefined, { excludeAccountIds, observedOnly: true },
-    );
+    const observedDeniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(options.modelId, undefined, { excludeAccountIds, observedOnly: true });
     eligibility.deniedModelAccountIds = deniedModelAccountIds;
     const selectionOptions = {
       // A fixed selector (exact account, Reserve) is outside the pool-only policy (#7410).
@@ -1556,11 +1554,8 @@ async function resolveCodexAuthContextUnannotated(
       });
     }
     accountId = selected;
-    if (
-      fixedAccountId === undefined && config.activeCodexAccountPinned !== accountId
-      && deniedModelAccountIds?.has(accountId)
-      && observedDeniedModelAccountIds?.has(accountId)
-    ) {
+    if (fixedAccountId === undefined && config.activeCodexAccountPinned !== accountId
+      && deniedModelAccountIds?.has(accountId) && observedDeniedModelAccountIds?.has(accountId)) {
       throw new CodexModelAvailabilityError("unsupported",
         "The automatically selected Codex account previously refused this model and no usable alternative was selected. Refresh model access or select an account explicitly.");
     }
