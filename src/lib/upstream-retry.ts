@@ -286,6 +286,10 @@ export function setReplayRefusalRetryable(value: boolean): void {
   replayRefusalRetryable = value === true;
 }
 
+export function getReplayRefusalRetryable(): boolean {
+  return replayRefusalRetryable;
+}
+
 export function replayRefusedStatus(code: ReplayRefusalCode = UPSTREAM_RESET_REPLAY_REFUSED_CODE, explicitVeto = false): number {
   return replayRefusalRetryable && code === UPSTREAM_RESET_REPLAY_REFUSED_CODE && !explicitVeto
     ? REPLAY_REFUSED_STATUS_RETRYABLE : REPLAY_REFUSED_STATUS;

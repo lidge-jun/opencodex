@@ -4132,6 +4132,8 @@ export const de: Record<TKey, string> = {
   "dash.codexDesktopAuthless": "Codex ohne Anmeldung öffnen",
   "dash.codexDesktopAuthlessHint": "Standardmäßig aus. Überspringt die separate Desktop-Anmeldung bei geeigneten lokalen Verbindungen. Zugangsdaten für den Anbieter bleiben erforderlich. Codex nach einer Änderung neu starten. Kontogebundene Desktop-Funktionen können fehlen.",
   "dash.codexClientCompaction": "Clientseitige Komprimierung verwenden",
+  "dash.replayRefusalRetryable": "Mehrdeutige Verbindungsfehler erneut versuchen",
+  "dash.replayRefusalRetryableHint": "Erlaubt Clients bei einem Abbruch vor der Ausgabe einen neuen Versuch statt eines Stopps mit HTTP 429. Berechnung und Kosten können sich wiederholen.",
   "dash.codexClientCompactionHint": "Standardmäßig aus; nur für authentifiziertes Loopback-Routing. Künftige Komprimierungen speichern portable Klartext-Zusammenfassungen, während das OpenCodeX-Provider-Routing und die V2-Subagent-Zustellung aktiv bleiben; der konfigurierte Anbieter kann sie verarbeiten und Kontingent verbrauchen. Vorhandene ocx1-Verläufe müssen weiterhin wiederhergestellt werden. Codex nach einer Änderung neu starten.",
   "dash.codexRemoteHistoryHint": "Provider-Tabellen können vorhandene Threads mit openai-Kennung in manchen mobilen Remote-Listen ausblenden. Der Verlauf wird nicht gelöscht. Der Remote-Client muss alle Provider auflisten; dieser Schalter korrigiert dessen Filter nicht.",
   "models.newPolicyGlobal": "Neue Modelle zunächst deaktivieren", "models.newPolicyProvider": "Richtlinie für neue Modelle",

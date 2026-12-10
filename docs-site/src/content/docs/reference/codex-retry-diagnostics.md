@@ -52,7 +52,11 @@ The historical `upstream_reset_replay_refused` name also covers an inference POS
 whose own response-header deadline expires before a response arrives. The request
 may already have been processed, so this refusal stops automatic resends, key
 rotation and combo hops. It is not a quota refusal. Caller cancellation takes
-precedence, and safe GET/HEAD timeouts retain their existing behavior.
+precedence, and safe GET/HEAD timeouts retain their existing behavior. When the
+transport reports the moment the request leaves (an HTTP send or a Codex
+WebSocket frame), a deadline that expires before that moment is an ordinary
+timeout instead: nothing was sent, so resends and combo hops stay available when the replay policy allows.
+A transport that cannot report it is still treated as sent.
 
 A locked main credential closes request admission; it does not reserve the
 account's remaining quota, and a predicted reset never releases the block on

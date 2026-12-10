@@ -406,20 +406,31 @@ always attached to.
 
 ### The background service uses the app's runtime on Windows
 
-When the desktop app is installed, `ocx service install`, `ocx service repair`, `ocx service restart`
-and the service refresh after `ocx update` make a Task Scheduler service run the app's own
-`ocx.exe` instead of the npm package's runtime, so an app update also updates the service. The app
-stops that service before it installs an update and starts it again when it reopens.
+`ocx service install`, `ocx service repair`, `ocx service restart` and the service refresh
+after `ocx update` can select a supported Desktop installation for Task Scheduler.
+The app stops the service before installing an update and starts it again when it reopens.
 
-The app is used only when its folder and both executables can be changed by nobody but you and
-the system (the default `Program Files` installation qualifies; a folder on a data drive that
-every user can write to does not), and only when the installed app supports this. Otherwise the
-service keeps the package runtime and the command prints why. The service also remembers the
-package runtime: if the app's `ocx.exe` is missing or incomplete for more than about two minutes,
-for example after uninstalling the app, or keeps exiting right after it starts, the service runs the
-package runtime until a working `ocx.exe` is back. Set
-`OCX_NO_DESKTOP_HANDOFF=1`, or choose a runtime with `OPENCODEX_BUN_PATH`, to keep the package
-runtime. A native (WinSW) service and the Codex auto-start shim keep the package runtime.
+For a standard user running without elevation, discovery checks the machine registry first,
+then the user's registry. The Desktop path must pass ownership and write permission checks
+that allow the current user and system principals. When this path selects Desktop with a
+package fallback, the service uses the package runtime if the app's `ocx.exe` is unavailable
+for about two minutes or keeps exiting shortly after startup.
+
+For an elevated administrator, an administrator running with a filtered token, or a token
+whose privileges cannot be verified, discovery only considers a machine-wide Desktop
+installation. Its directories and executables must meet machine ownership and write
+permission checks, including a check for create permissions at the drive root. A service
+that selects Desktop this way runs without a package fallback. If that Desktop fails
+preflight, the command reports the failure.
+
+If no Desktop qualifies, the service uses the installation you invoked. This can keep the
+package runtime on a normally configured system drive if the drive root lets standard
+users create entries. To select Desktop explicitly, run the installed Desktop's `ocx.exe`
+directly with the service command.
+
+Set `OCX_NO_DESKTOP_HANDOFF=1` to skip Desktop discovery or set `OPENCODEX_BUN_PATH` to
+choose a runtime explicitly. A native WinSW service and the Codex auto-start shim use
+their usual runtime selection.
 
 ## Widget
 
