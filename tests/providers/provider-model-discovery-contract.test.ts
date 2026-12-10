@@ -851,6 +851,22 @@ describe("registry-owned provider model discovery", () => {
     expect(isRegistryModelDiscoveryUrl("nebius-team", renamedUrl)).toBe(false);
     expect(isRegistryModelDiscoveryUrl("nebius", renamedUrl)).toBe(true);
   });
+  
+  // NanoGPT's default model catalog omits detailed metadata, including
+  // context window sizes and model capabilities. Ensure discovery requests
+  // include detailed=true so these properties are available for catalog import.
+  // Reference: https://nano-gpt.com/docs/api-reference/models
+  test("NanoGPT requests detailed model metadata", () => {
+    const request = buildModelsRequest({
+      adapter: "openai-chat",
+      baseUrl: "https://nano-gpt.com/api/v1",
+      authMode: "key",
+    }, "test-key", "nanogpt");
+
+    expect(request.url).toBe(
+      "https://nano-gpt.com/api/v1/models?detailed=true",
+    );
+  });
 });
 
 describe("same-named custom provider preservation", () => {
