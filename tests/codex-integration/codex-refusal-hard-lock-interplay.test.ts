@@ -124,3 +124,11 @@ test("unblocked main serves when every pool account is refused", async () => {
   expect(sends).toEqual([{ auth: `Bearer ${mainToken}`, model: MODEL, host: "chatgpt.com" }]);
 });
 
+
+test("blocked main reroutes to its configured fallback when all pool accounts are refused", async () => {
+  setup(true, POOLS);
+  const { response, sends } = await dispatch(true);
+  expect(response.status).toBe(200);
+  await response.text();
+  expect(sends).toEqual([{ auth: "Bearer fixture-rescue-key", model: "rescue-model", host: "rescue.example.test" }]);
+});
