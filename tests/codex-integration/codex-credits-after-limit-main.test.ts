@@ -255,13 +255,24 @@ test("the client sees the credits remedy, not cooldown-clearing advice", () => {
   expect(message).not.toContain("clear-cooldown");
 });
 
-test("with the default hard lock on, allowing credits does not lift the main lock", async () => {
-  // The two policies are separate on purpose: the lock (98% by default) still stops the main
-  // login first, and the dashboard says so next to the main account's credits switch.
+test("with the default hard lock on, allowing credits with a fresh spendable balance bypasses the main lock", async () => {
+  // Spending credits after the limit is the operator's explicit choice, so the local lock must not
+  // shadow it: a full window with a fresh spendable balance serves from credits.
   const cfg = config();
   delete cfg.codexMainAccountHardLock;
   setCodexAccountCreditsAfterLimit(cfg, MAIN, true);
   mainWeekly(100, Date.now() + DAY_MS);
+  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool")).resolves.toBeDefined();
+});
+
+test("with the default hard lock on, allowing credits without a spendable balance keeps the main lock first", async () => {
+  const cfg = config();
+  delete cfg.codexMainAccountHardLock;
+  setCodexAccountCreditsAfterLimit(cfg, MAIN, true);
+  const writer = captureMainQuotaWriter(accountId);
+  if (!writer) throw new Error("fixture identity must be observed first");
+  setAccountQuotaFromParsed(MAIN, { weeklyPercent: 100, weeklyResetAt: Date.now() + DAY_MS,
+    credits: { hasCredits: true, balance: 0, observedAt: Date.now() } }, undefined, writer);
   await expect(resolveCodexAuthContext(new Headers(), cfg, "pool"))
     .rejects.toBeInstanceOf(CodexMainAccountHardLockError);
 });
