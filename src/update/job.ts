@@ -67,9 +67,7 @@ import { debPackageOwning, debUpdateHint } from "./deb-ownership";
 
 const RELEASE_NOTES_URL = "https://github.com/lidge-jun/opencodex/releases/latest";
 const UPDATE_JOB_FILENAME = "update-job.json";
-// The Windows pre-update stop may use 75 s (WINDOWS_UPDATE_STOP_DEADLINE_MS, #9270) instead of
-// the interactive 60 s, so this ceiling grew by the same 15 s: package replacement keeps its time.
-const UPDATE_TIMEOUT_MS = 195_000;
+const UPDATE_TIMEOUT_MS = 195_000; // 180 s plus the 15 s the Windows pre-update stop gained (#9270)
 const RESTART_TIMEOUT_MS = 60_000;
 // A Windows `service repair` can spend up to 45s in its own serving probe after
 // Task Scheduler/ACL work. The generic 60s child ceiling can kill that valid repair
