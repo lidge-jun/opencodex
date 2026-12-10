@@ -46,6 +46,7 @@ const advisorStdioFixture = `
   };
   globalThis.fetch = () => { throw new Error("Unexpected network request"); };
   await serveAdvisorMcp({ baseUrl: "http://advisor.test.invalid", fetchImpl, waitMs: 20_000, progressIntervalMs: 25 });
+  console.error("Fixture host returned");
 `;
 
 type AdvisorMcpFrame = {
@@ -56,11 +57,16 @@ type AdvisorMcpFrame = {
 };
 
 describe("Advisor MCP stdio", () => {
-  test.each(["2025-06-18", "2025-11-25", "2026-07-28"])("serves %s, isolates cancellation, and closes on EOF", async version => {
+  test.each([
+    ["2025-06-18", "stdin"],
+    ["2025-11-25", "stdin"],
+    ["2026-07-28", "stdin"],
+    ["2025-11-25", "stdout"],
+  ] as const)("serves %s, isolates cancellation, and closes on %s loss", async (version, closedStream) => {
     const child = Bun.spawn([process.execPath, "-e", advisorStdioFixture], {
       cwd: repoRoot(),
       env: { ...process.env, OPENCODEX_HOME: tempHome("ocx-advisor-stdio-"), OPENCODEX_ADMIN_AUTH_TOKEN: "" },
-      stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL",
+      stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: closedStream === "stdout" ? 8_000 : 30_000, killSignal: "SIGKILL",
     });
     const stderr = child.stderr.text();
     const stdout = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
@@ -98,11 +104,12 @@ describe("Advisor MCP stdio", () => {
     }
     const modern = version === "2026-07-28";
     const clientInfo = { name: "advisor-stdio-test", version: "1.0.0" };
-    const metadata = modern ? {
-      "io.modelcontextprotocol/protocolVersion": version,
+    const modernMetadata = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
       "io.modelcontextprotocol/clientInfo": clientInfo,
       "io.modelcontextprotocol/clientCapabilities": {},
-    } : {};
+    };
+    const metadata = modern ? modernMetadata : {};
     const reply = (id: number) => receive(frame => frame.id === id);
     const progress = (token: string) => receive(frame => frame.method === "notifications/progress" && frame.params?.progressToken === token);
     function call(id: number, args: Record<string, unknown>, progressToken?: string) {
@@ -112,13 +119,14 @@ describe("Advisor MCP stdio", () => {
       }, id);
     }
     try {
-      if (modern) {
-        send("server/discover", { _meta: metadata }, 1);
-        expect((await reply(1)).result).toMatchObject({
-          resultType: "complete", supportedVersions: expect.arrayContaining([version]), capabilities: { tools: {} },
+      if (modern || closedStream === "stdout") {
+        send("server/discover", { _meta: modernMetadata }, 0);
+        expect((await reply(0)).result).toMatchObject({
+          resultType: "complete", supportedVersions: expect.arrayContaining(["2026-07-28"]), capabilities: { tools: {} },
           _meta: { "io.modelcontextprotocol/serverInfo": { name: "opencodex-advisor" } },
         });
-      } else {
+      }
+      if (!modern) {
         send("initialize", { protocolVersion: version, capabilities: {}, clientInfo }, 1);
         expect((await reply(1)).result).toMatchObject({
           protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: "opencodex-advisor" },
@@ -150,11 +158,19 @@ describe("Advisor MCP stdio", () => {
 
       call(8, { question: "close me" }, "close-progress");
       await progress("close-progress");
-      child.stdin.end();
-      while (await readFrame()) { /* collect any final frames before EOF */ }
-      expect(await child.exited).toBe(0);
-      expect(await stderr).toContain("Fixture abort: cancel me");
-      expect(await stderr).toContain("Fixture abort: close me");
+      if (closedStream === "stdout") {
+        // Keep stdin open so a failed progress write is the only shutdown trigger.
+        await stdout.cancel();
+      } else {
+        child.stdin.end();
+        while (await readFrame()) { /* collect any final frames before EOF */ }
+      }
+      const exit = await child.exited;
+      const diagnostics = await stderr;
+      expect(diagnostics).toContain("Fixture abort: cancel me");
+      expect(diagnostics).toContain("Fixture abort: close me");
+      expect(diagnostics).toContain("Fixture host returned");
+      expect(exit).toBe(0);
       expect(frames.some(frame => frame.id === 6 || frame.id === 8)).toBe(false);
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");

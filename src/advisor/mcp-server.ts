@@ -9,7 +9,7 @@
  * response and can resume waiting immediately without aborting slow reasoning advisors.
  */
 import { McpServer } from "@modelcontextprotocol/server";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { RuntimeApiError, runtimeRequest, type RuntimeApiDeps } from "../cli/runtime-api";
 import { formatAdvisorAdvice, formatAdvisorUnavailable } from "./context";
@@ -220,11 +220,19 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
   const pending = new Set<Promise<unknown>>();
   const stop = (): void => controller.abort();
   const done = new Promise<void>(resolve => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
+  // The wire outlives a discovery probe that the SDK discards during negotiation.
+  const wire = new class extends StdioServerTransport {
+    override async close(): Promise<void> {
+      try {
+        await super.close();
+      } finally {
+        stop();
+      }
+    }
+  }();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  process.stdin.once("end", stop);
-  process.stdin.once("close", stop);
-  const transport = serveStdio(() => createAdvisorServer(options, controller.signal, pending));
+  const transport = serveStdio(() => createAdvisorServer(options, controller.signal, pending), { transport: wire });
   try {
     await done;
   } finally {
@@ -233,7 +241,5 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
     await transport.close();
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
-    process.stdin.removeListener("end", stop);
-    process.stdin.removeListener("close", stop);
   }
 }
