@@ -222,6 +222,10 @@ arrived. Coverage:
 
 ## Main-account hard lock
 
+`src/cli/system-settings-main-hard-lock.ts` parses the `ocx system settings` threshold and
+per-window unlock/resume options. Unlock and resume are sent alone; the CLI reads the same
+proxy's settings after a write and reports requested windows that it cannot verify.
+
 `src/codex/main-account-hard-lock.ts` judges each governing window on its own: the 5h window and the weekly
 window (monthly only on a monthly-only account) each block at their threshold, 98% by default for both
 (integers 80-100, short <= long). The status reports every window (`windows[]`: `ready`, `blocked`, `unknown`,

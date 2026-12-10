@@ -279,7 +279,7 @@ function MainCard({ state, warned = false }: { state: MainAccountHardLockStatus[
     autoSwitchDisabled={false} switchingId={null} onUnpin={() => {}} onOpenReset={() => {}} />;
 }
 test.each([
-  ["blocked", "Blocked by main-account protection (5h 90%, long 98%)", false],
+  ["blocked", "Blocked by main-account protection (5h 98%, long 98%)", false],
   ["unknown", "Protection on · usage unknown", true],
   ["ready", "Protection on · monitoring", true],
 ] as const)("main card uses server %s state, not rounded weekly usage", async (state, label, canSwitch) => {
@@ -302,7 +302,7 @@ test.each([true, false])("outside-usage warning follows the server report (prese
   expect(card.textContent?.includes(warning)).toBe(present);
 });
 
-test("same-page manage opens Advanced; save refreshes the one injected account controller", async () => {
+test("same-page protection is available outside Advanced; save refreshes the account controller", async () => {
   let enabled = true;
   let accountReads = 0;
   let forcedReads = 0;
@@ -322,9 +322,9 @@ test("same-page manage opens Advanced; save refreshes the one injected account c
     return response({});
   }) as typeof fetch, <CodexSetMultiauth apiBase="http://hard-lock-integration" />);
   expect(accountReads).toBe(1);
-  expect(host.querySelector("#codex-main-hard-lock-setting")).toBeNull();
+  expect(host.querySelector("#codex-main-hard-lock-setting")).not.toBeNull();
   await click(button(host, ".codex-main-hard-lock-status button"));
-  expect(button(host, ".codex-auth-advanced__toggle").getAttribute("aria-expanded")).toBe("true");
+  expect(button(host, ".codex-auth-advanced__toggle").getAttribute("aria-expanded")).toBe("false");
   expect(testWindow.document.activeElement?.id).toBe("codex-main-hard-lock-setting");
   await click(toggle(host));
   expect(accountReads).toBe(2);
@@ -382,7 +382,7 @@ test("late proxy A PUT cannot reload A or replace proxy B's parent-owned account
   expect(host.querySelector(".codex-main-hard-lock-status")?.textContent).toContain("Protection on · usage unknown");
 });
 
-test("collapsing Advanced within the same proxy still refreshes the owner after a delayed save", async () => {
+test("opening Advanced during a delayed save keeps the setting and refreshes the owner", async () => {
   const pendingPut = deferred<Response>();
   let enabled = true;
   let accountReads = 0;
@@ -405,7 +405,7 @@ test("collapsing Advanced within the same proxy still refreshes the owner after 
   await click(toggle(host));
   expect(toggle(host).disabled).toBe(true);
   await click(button(host, ".codex-auth-advanced__toggle"));
-  expect(host.querySelector("#codex-main-hard-lock-setting")).toBeNull();
+  expect(Boolean(host.querySelector("#codex-main-hard-lock-setting"))).toBe(true);
   expect(accountReads).toBe(1);
   enabled = false;
   await act(async () => { pendingPut.resolve(response({ ok: true, ...settings(false) })); await flush(); });
