@@ -382,7 +382,7 @@ export async function prepareResponsesRequest(
   // already owned by the intercept. A spawned sub-agent turn names its model on purpose,
   // the same reason the shadow intercept leaves it alone. Like the sites above it, this
   // must run before comboIdFromRawBody reads `model`.
-  if (!concreteSelection && !options.compactionRoutingOverride && !isCompactionTrigger && !options.internalDecisionCall
+  if (!concreteSelection && !options.compactionRoutingOverride && !options.mainHardLockFallbackOverride && !isCompactionTrigger && !options.internalDecisionCall
     && !shadowCallIntercepted && !shadowCallMatches && !memoryModelApplies && !threadSpawn && inboundWire === "responses") {
     try {
       options.mainHardLockFallbackOverride = await applyMainHardLockFallbackOverride(

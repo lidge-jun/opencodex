@@ -35,23 +35,52 @@ import {
 } from "./main-hard-lock-routing";
 import { captureSessionProvenance, classifySelection, sessionSelectionFor, type SessionProvenance } from "./hard-lock-session-provenance";
 
-export type HardLockSideKind = "compaction";
+export type HardLockSideKind = "compaction" | "guardian" | "maintenance" | "helper";
+
+export interface HardLockSide {
+  kind: HardLockSideKind;
+  /** Whose record proves the session: this request's own thread, or the thread that spawned it. */
+  lookup: "own" | "parent";
+}
 
 function plainObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+/** Codex background helper features (`thread_source` values) that act for the thread that started them. */
+const HELPER_FEATURE_THREAD_SOURCES = new Set(["thread_title", "ambient_suggestions", "composer_predictions"]);
+/** Per-request sources that name an ordinary turn: they outrank a connection-level side header. */
+const ORDINARY_THREAD_SOURCES = new Set(["user", "subagent", "memory_consolidation", "tui_side_chat"]);
+
 /**
- * Affirmative side markers only. A compaction is a remote `compaction_trigger` input, turn
- * metadata `request_kind: "compaction"`, or the `/responses/compact` endpoint.
+ * Affirmative side markers only; anything else, including missing or unknown metadata, is not a
+ * side request. A compaction is a remote `compaction_trigger` input, turn metadata
+ * `request_kind: "compaction"`, or `/responses/compact`, and follows its own thread. An auto-review
+ * (`x-openai-subagent: guardian` or `thread_source: "guardian_review"`), a review or compact
+ * maintenance agent (`x-openai-subagent: review | compact`) and a helper feature thread (an allowlisted
+ * helper `thread_source`: `thread_title`, `ambient_suggestions`, `composer_predictions`) follow the
+ * thread that started them when they name one, else their own thread. Memory requests carry no
+ * thread identity and spawned children are never classified.
  */
 export function hardLockSideKind(
-  body: unknown, provenance: SessionProvenance | undefined, endpoint: "responses" | "compact",
-): HardLockSideKind | undefined {
-  if (endpoint === "compact") return "compaction";
+  body: unknown, headers: Headers, provenance: SessionProvenance | undefined, endpoint: "responses" | "compact",
+): HardLockSide | undefined {
+  if (endpoint === "compact") return { kind: "compaction", lookup: "own" };
   const input = plainObject(body)?.input;
-  if (Array.isArray(input) && input.some(item => plainObject(item)?.type === "compaction_trigger")) return "compaction";
-  return provenance?.metadata?.request_kind === "compaction" ? "compaction" : undefined;
+  const metadata = provenance?.metadata;
+  if ((Array.isArray(input) && input.some(item => plainObject(item)?.type === "compaction_trigger"))
+    || metadata?.request_kind === "compaction") return { kind: "compaction", lookup: "own" };
+  const lookup = provenance?.parentKey ? "parent" as const : "own" as const;
+  const subagent = headers.get("x-openai-subagent");
+  const source = metadata?.thread_source;
+  if (subagent === "collab_spawn" || metadata?.subagent_kind === "thread_spawn" || metadata?.request_kind === "memory") return undefined;
+  // `x-openai-subagent` is connection level; metadata describes THIS request (per frame on
+  // WebSocket). A request whose own metadata names an ordinary turn is not a side request.
+  if (typeof source === "string" && ORDINARY_THREAD_SOURCES.has(source)) return undefined;
+  if (source === "guardian_review" || (source === undefined && subagent === "guardian")) return { kind: "guardian", lookup };
+  if (source === undefined && (subagent === "review" || subagent === "compact")) return { kind: "maintenance", lookup };
+  if (typeof source === "string" && HELPER_FEATURE_THREAD_SOURCES.has(source)) return { kind: "helper", lookup };
+  return undefined;
 }
 
 /**
@@ -81,7 +110,7 @@ export interface HardLockSideRerouteInput {
   body: unknown;
   config: OcxConfig;
   provenance: SessionProvenance | undefined;
-  kind: HardLockSideKind | undefined;
+  side: HardLockSide | undefined;
   /** An enabled shadow intercept matched this request: its operator destination keeps precedence. */
   shadowMatched: boolean;
   callerCheck?: MainHardLockCallerCheck;
@@ -94,9 +123,9 @@ export interface HardLockSideRerouteInput {
  * request keeps today's behavior. Throws FallbackRefusedError when the fallback policy refuses.
  */
 export async function applyHardLockSideReroute(input: HardLockSideRerouteInput): Promise<MainHardLockFallbackOverride | null> {
-  const { body, config, provenance, kind, shadowMatched, callerCheck, admission, now } = input;
-  if (!kind || shadowMatched) return null;
-  const session = sessionSelectionFor(provenance, config, "own", now);
+  const { body, config, provenance, side, shadowMatched, callerCheck, admission, now } = input;
+  if (!side || shadowMatched) return null;
+  const session = sessionSelectionFor(provenance, config, side.lookup, now);
   if (session.kind !== "routed" || targetDenied(config, session.selector)) return null;
   // The proven destination keeps the request's own effort; the configured fallback carries its own.
   if (targetResolves(config, session.selector)) {
@@ -125,17 +154,21 @@ export async function hardLockSideRerouteForResponses(
   // other step rewrote it: the operator destination keeps precedence over the session reroute.
   const model = provenance?.originalModel ?? plainObject(body)?.model;
   const shadow = config.shadowCallIntercept;
+  const side = hardLockSideKind(body, req.headers, provenance, "responses");
   try {
     const reroute = await applyHardLockSideReroute({
-      body, config, provenance,
-      kind: hardLockSideKind(body, provenance, "responses"),
+      body, config, provenance, side,
       shadowMatched: Boolean(shadow?.enabled && typeof model === "string" && isShadowSourceModel(model, shadow.sourceModels)),
       callerCheck: mainHardLockFallbackCallerCheck(req, config, options),
       admission: options.admission,
     });
     if (!reroute) return undefined;
-    options.compactionRoutingOverride = compactionRerouteOverride(
-      config, req.headers, options.compactionRoutingOverride, reroute.sourceModel, reroute.targetModel);
+    // Only a compaction takes the compaction path; other side requests are rewritten turns, which
+    // the hard-lock override alone moves across the credential domain (ciphertext, selector log).
+    if (side?.kind === "compaction") {
+      options.compactionRoutingOverride = compactionRerouteOverride(
+        config, req.headers, options.compactionRoutingOverride, reroute.sourceModel, reroute.targetModel);
+    }
     options.mainHardLockFallbackOverride = reroute;
     return undefined;
   } catch (error) {
@@ -164,7 +197,7 @@ export async function hardLockSideRerouteForCompact(
   try {
     // /responses/compact has no shadow intercept, so no operator helper destination applies here.
     const reroute = await applyHardLockSideReroute({
-      body, config, provenance, kind: "compaction", shadowMatched: false,
+      body, config, provenance, side: { kind: "compaction", lookup: "own" }, shadowMatched: false,
       callerCheck: mainHardLockFallbackCallerCheck(req, config, options), admission,
     });
     return reroute

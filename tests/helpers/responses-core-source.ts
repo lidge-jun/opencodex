@@ -27,6 +27,8 @@ export const RESPONSES_CORE_MODULES = [
   // Reached from request preparation and compact: hard-lock side-request reroute of routed sessions.
   "hard-lock-session-provenance.ts",
   "hard-lock-side-reroute.ts",
+  // Reached from request normalization: routed roster guidance while the hard lock blocks.
+  "hard-lock-roster-guidance.ts",
   "native-steering.ts",
   "native-steering-settings.ts",
   "native-steering-policy.ts",

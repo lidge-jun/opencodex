@@ -145,6 +145,23 @@ compaction after a native-to-routed switch with no earlier routed turn on that t
 keeps the `usage_limit_reached` refusal, which current Codex clients retry on the newly selected model.
 Coverage: `tests/codex-integration/main-account-hard-lock-side-reroute.test.ts`.
 
+The same reroute covers an auto-review request (`x-openai-subagent: guardian` or `thread_source:
+"guardian_review"`), a review or compact maintenance agent (`x-openai-subagent: review | compact`) and a
+helper feature thread (`thread_source` `thread_title`, `ambient_suggestions` or `composer_predictions`;
+other sources, including the user-facing side chat and automations, are no marker). Metadata naming an
+ordinary turn (`user`, `subagent`) outranks the connection-level `x-openai-subagent` header. These follow the record of the thread that started them when they name a parent
+(`x-codex-parent-thread-id` or metadata `parent_thread_id`), else their own thread, and carry only the
+hard-lock override (they are rewritten turns, not compactions). Memory requests carry no thread identity
+and missing, malformed or unknown metadata is no marker, so neither is rerouted. A spawned child running
+a native model is never rewritten: its wire cannot show whether the model came from the roster or from
+an explicit request. Instead, `src/server/responses/hard-lock-roster-guidance.ts` leaves native rows out
+of the injected subagent roster guidance (`subagentModels`, `subagentModelFallback`, a native
+`injectionModel`) that Pool selection cannot serve under that model's quota scope (rows pinned to a
+non-main account always stay) for a routed request while the lock blocks, so agents pick
+routed children; a routed child's own turns record `routed` for its thread. A native
+`default_subagent_model` the operator configured stays unchanged. Coverage:
+`tests/codex-integration/main-account-hard-lock-side-reroute-subagents.test.ts`.
+
 The dashboard row mirrors the shadow-call row: the model pick, the effort and the switch each
 save immediately, and the switch writes `enabled: false` — a remembered pause that keeps the
 model — rather than clearing it. Settings projection and writes live beside the hard-lock keys in
