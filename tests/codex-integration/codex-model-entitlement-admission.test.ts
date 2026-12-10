@@ -412,12 +412,45 @@ describe("Ultra Fast Pool eligibility", () => {
     };
   }
 
+  test("caller-owned main requires its own Ultra Fast roster grant in pool, fixed and pinned selection", async () => {
+    const modelId = "gpt-6.2-astra";
+    const cfg = poolConfig([]);
+    const headers = new Headers({ authorization: "Bearer caller-tier-token", "chatgpt-account-id": "caller-workspace" });
+    const originalFetch = globalThis.fetch;
+    let granted = true;
+    const observed: string[] = [];
+    globalThis.fetch = (async (_input, init) => {
+      observed.push(new Headers(init?.headers).get("authorization") ?? "");
+      return Response.json({ models: [{ slug: modelId, supported_in_api: true,
+        service_tiers: granted ? [{ id: "ultrafast" }] : [] }] });
+    }) as typeof fetch;
+    const options = { modelId, serviceTier: "ultrafast", requestScopedMainCredential: true,
+      primeCodexPoolQuotas: async () => {} };
+    try {
+      await expect(resolveCodexAuthContext(headers, cfg, "pool", options)).resolves.toMatchObject({ kind: "main" });
+      await expect(resolveCodexAuthContext(headers, cfg, "pool", { ...options, accountId: MAIN_CODEX_ACCOUNT_ID }))
+        .resolves.toMatchObject({ kind: "main" });
+      cfg.activeCodexAccountPinned = MAIN_CODEX_ACCOUNT_ID;
+      await expect(resolveCodexAuthContext(headers, cfg, "pool", options)).resolves.toMatchObject({ kind: "main" });
+      expect(observed.length).toBeGreaterThan(0);
+      expect(observed.every(value => value === "Bearer caller-tier-token")).toBe(true);
+      granted = false;
+      resetCodexModelEntitlementCacheForTests();
+      for (const selection of [options, { ...options, accountId: MAIN_CODEX_ACCOUNT_ID }]) {
+        await expect(resolveCodexAuthContext(headers, cfg, "pool", selection)).rejects.toThrow(/Ultra Fast/);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetCodexModelEntitlementCacheForTests();
+    }
+  });
+
   test("Ultra Fast pool excludes an active account outside the tier allowlist", async () => {
     const cfg = poolConfig(["pool-a"]);
     cfg.ultraFastAccountIds = [];
     await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", {
       modelId: "gpt-6.2-astra", serviceTier: "ultrafast",
-    })).rejects.toThrow(/Ultra Fast/);
+    })).rejects.toThrow(/roster grant.*ultraFastAccountIds.*exhausted usage windows/);
   });
 
   test("Ultra Fast requires a confirmed model grant and skips an exhausted pinned account", async () => {

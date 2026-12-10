@@ -1612,6 +1612,15 @@ export function cachedCodexDaybreakModelOptions(config: OcxConfig): string[] {
   return sortCodexDaybreakModels(result);
 }
 
+/** Confirm the tier from the exact caller credential, without reading a stored profile. */
+export async function isDirectCallerEntitledToUltraFast(headers: Headers, modelId: string): Promise<boolean> {
+  const credential = directCallerCredential(headers);
+  if (!credential) return false;
+  const version = resolveCodexEntitlementClientVersion();
+  const result = await modelsForCredential(credential, fetch, Date.now(), version, version);
+  return result.confirmed && !retiredAccountModels.has(result) && result.ultraFastModels?.has(modelId) === true;
+}
+
 /** Fail-closed entitlement check for a Direct request's own forwarded ChatGPT credential. */
 export async function isDirectCallerEntitledToCodexModel(
   headers: Headers,
