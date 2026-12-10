@@ -1457,7 +1457,9 @@ published plans as `target-unresolved`. A CLI that a Debian
 package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
 `ocx update` names the package update instead, which needs root
 (`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), and a Home's `ocx link update`
-reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command. Run `ocx start`
+reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command, unless that Child's own
+`ocx update --desktop --check` says it can install this Home's version as root without a prompt, which routes it
+`desktop-request`. Run `ocx start`
 or `ocx stop` to settle a stale runtime record before planning again.
 
 Apply emits one `ocx.update.result/1` object with `applied`, `fromVersion`,
