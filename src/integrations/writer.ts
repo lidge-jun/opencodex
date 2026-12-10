@@ -796,6 +796,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
     { ...input, droidReasoningDefaults: undefined }, rowTarget,
     restoredDocument,
     restoredRecord,
+    io,
   );
   /*
    * Does the restored record actually describe the restored bytes?

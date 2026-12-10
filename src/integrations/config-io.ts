@@ -228,6 +228,8 @@ export interface IntegrationIO {
   writeText: (path: string, text: string, expected?: string | null) => void;
   /** Logical targets can refuse a row deletion after observing associated state. */
   validateWrite?: (before: string | null, next: string | null) => string | null;
+  /** Read-only active-session model IDs observed during the latest readText. */
+  readActiveModels?: () => readonly string[];
   removeFile: (path: string) => void;
   mkdirp: (path: string) => void;
   now: () => number;

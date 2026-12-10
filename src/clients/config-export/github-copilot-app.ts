@@ -21,7 +21,7 @@ export interface CopilotAppProvider {
 
 export interface CopilotAppModel {
   id: string;
-  wire_model: string;
+  wire_model: string | null;
   display_name: string;
   max_prompt_tokens: number | null;
   max_output_tokens: number | null;
@@ -48,12 +48,13 @@ function eligibleModels(ctx: ExportContext) {
     model.provider.toLowerCase() !== "github-copilot" && !model.namespaced.toLowerCase().startsWith("github-copilot/")));
 }
 
-function githubCopilotAppDocument(ctx: ExportContext): CopilotAppDocument {
-  const models = eligibleModels(ctx).map(model => {
+function githubCopilotAppDocument(ctx: ExportContext, preserveActive = false): CopilotAppDocument {
+  const rows: Record<string, CopilotAppModel> = {};
+  for (const model of eligibleModels(ctx)) {
     const prompt = authoritativeContextWindow(model.contextWindow);
     const output = authoritativeContextWindow(model.maxTokens);
     const efforts = model.reasoningEfforts?.filter(effort => EFFORTS.has(effort));
-    const row: CopilotAppModel = {
+    rows[model.namespaced] = {
       id: modelRowId(model.namespaced),
       wire_model: model.namespaced,
       display_name: exportModelLabel(model),
@@ -64,8 +65,18 @@ function githubCopilotAppDocument(ctx: ExportContext): CopilotAppDocument {
       supported_reasoning_efforts: efforts === undefined ? null : JSON.stringify([...new Set(efforts)]),
       supports_vision: model.inputModalities?.includes("image") ? 1 : 0,
     };
-    return [model.namespaced, row] as const;
-  });
+  }
+  if (preserveActive && ctx.activeSessionModels && ctx.document && typeof ctx.document === "object") {
+    const existing = (ctx.document as CopilotAppDocument).provider_models?.opencodex;
+    if (existing) {
+      for (const modelId of ctx.activeSessionModels) {
+        if (typeof modelId !== "string" || Object.hasOwn(rows, modelId) || !Object.hasOwn(existing, modelId)) continue;
+        const kept = existing[modelId]!;
+        rows[modelId] = { ...kept, wire_model: kept.wire_model ?? modelId };
+      }
+    }
+  }
+  const ordered = Object.fromEntries(Object.entries(rows).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return {
     model_providers: { opencodex: {
       name: COPILOT_APP_PROVIDER_NAME,
@@ -73,7 +84,7 @@ function githubCopilotAppDocument(ctx: ExportContext): CopilotAppDocument {
       account_id: null,
       settings_json: JSON.stringify({ baseUrl: ctx.baseUrl, wireApi: "responses", authKind: "none", headersJson: "{}" }),
     } },
-    provider_models: { opencodex: Object.fromEntries(models) },
+    provider_models: { opencodex: ordered },
   };
 }
 
@@ -94,7 +105,7 @@ export function githubCopilotAppApplyRefusal(ctx: ExportContext): string | null 
 }
 
 export function buildGithubCopilotAppContribution(ctx: ExportContext): ManagedContribution {
-  const doc = githubCopilotAppDocument(ctx);
+  const doc = githubCopilotAppDocument(ctx, true);
   return {
     clientId: "github-copilot-app",
     fragments: [

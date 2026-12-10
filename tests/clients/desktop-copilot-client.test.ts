@@ -28,7 +28,16 @@ const models = [
   { namespaced: "mock/no-limit", provider: "mock", id: "no-limit", contextWindow: 10_000, maxTokens: 10_000 },
 ];
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) removeTreeWithRetry(root); });
+const openDbs: Database[] = [];
+function openFixtureDb(path: string): Database {
+  const db = new Database(path, { readwrite: true, create: false });
+  openDbs.push(db);
+  return db;
+}
+afterEach(() => {
+  for (const db of openDbs.splice(0)) db.close();
+  for (const root of roots.splice(0)) removeTreeWithRetry(root);
+});
 
 function fixture(install = true) {
   const home = mkdtempSync(join(tmpdir(), "ocx-copilot-app-"));
@@ -36,8 +45,9 @@ function fixture(install = true) {
   const path = githubCopilotAppConfigPath(home);
   mkdirSync(dirname(path));
   if (install) {
-    using db = new Database(path);
-    db.exec(`
+    const db = new Database(path);
+    try {
+      db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE model_providers (id TEXT PRIMARY KEY, name TEXT, created_at TEXT, updated_at TEXT,
         type TEXT DEFAULT 'openai', settings_json TEXT DEFAULT '{}', account_id TEXT);
@@ -48,11 +58,19 @@ function fixture(install = true) {
         created_at TEXT, updated_at TEXT, supported_reasoning_efforts TEXT,
         supports_vision INTEGER NOT NULL DEFAULT 0 CHECK (supports_vision IN (0,1)), UNIQUE(provider_id, model_id)
       );
-      CREATE TABLE sessions (id TEXT PRIMARY KEY, provider_id TEXT, model_id TEXT, archived_at TEXT);
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        provider_id TEXT NULL REFERENCES model_providers(id) ON DELETE SET NULL,
+        model TEXT,
+        archived_at TEXT
+      );
       INSERT INTO model_providers (id, name, settings_json, account_id) VALUES ('other', 'Other', '{"other":true}', 'account');
       INSERT INTO provider_models (id, provider_id, model_id) VALUES ('other-model', 'other', 'mock/a');
-      INSERT INTO sessions (id, provider_id, model_id) VALUES ('other-session', 'other', 'mock/a');
+      INSERT INTO sessions (id, provider_id, model) VALUES ('other-session', 'other', 'other/mock/a');
     `);
+    } finally {
+      db.close();
+    }
   }
   const store = createIntegrationStateStore(join(home, "store"));
   const input: IntegrationWriteInput = { clientId: "github-copilot-app", config, models, port: config.port, home, env: {}, store };
@@ -80,7 +98,7 @@ test("exports GitHub Copilot Desktop App Responses settings and filters the cata
 
 test("uses WAL transactions for preview, enable, owned refresh, disable and undo without copying other rows", async () => {
   const { path, input, store } = fixture();
-  using app = new Database(path, { create: false });
+  const app = openFixtureDb(path);
   expect(app.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
   const owned = () => app.query(`SELECT model_id, id FROM provider_models WHERE provider_id = ? ORDER BY model_id`).all(PROVIDER);
   const plan = previewIntegration(input, { operation: "apply" });
@@ -120,26 +138,54 @@ test("uses WAL transactions for preview, enable, owned refresh, disable and undo
   expect(owned()).toEqual(firstRows);
 });
 
-test("refuses deletes while any OpenCodex session is active, but permits additive refresh", async () => {
+test("preserves active-session models across refresh, refuses provider disable and active restores, and disables cleanly after archive", async () => {
   const { path, input, store } = fixture();
-  using app = new Database(path, { create: false });
+  const app = openFixtureDb(path);
   const enabled = applyIntegration(input);
   if (!enabled.ok) throw new Error(enabled.message);
-  app.query("INSERT INTO sessions (id, provider_id, model_id) VALUES (?, ?, ?)").run("active", PROVIDER, "mock/a");
-  const removed = { ...input, models: [models[1]!] };
-  expect(previewIntegration(removed, { operation: "apply" })).toMatchObject({ canApply: false, refusalReason: "unsafe" });
+  app.query("INSERT INTO sessions (id, provider_id, model) VALUES (?, ?, ?)").run("active", PROVIDER, `${PROVIDER}/mock/a`);
+  // Provider disable and restore that drops the active model are still refused.
   expect(previewIntegration(input, { operation: "disable" }).canApply).toBe(false);
   expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "unsafe" });
-  expect(await refreshOwnedCatalogIntegrations(removed, [input.clientId])).toMatchObject([{ ok: false, refusalReason: "unsafe" }]);
   const opId = enabled.opId!;
   expect(previewIntegration(input, { operation: "restore", opId }).canApply).toBe(false);
   expect(restoreIntegration({ ...input, opId })).toMatchObject({ ok: false, reason: "unsafe" });
-  expect(store.listOperations(input.clientId)).toHaveLength(1);
-  const additive = { ...input, models: [...models, { namespaced: "mock/new", id: "new", provider: "mock" }] };
-  expect(await refreshOwnedCatalogIntegrations(additive, [input.clientId])).toMatchObject([{ ok: true, changed: true }]);
-  app.exec("UPDATE sessions SET archived_at = 'archived' WHERE id = 'active'");
-  expect(await refreshOwnedCatalogIntegrations(removed, [input.clientId])).toMatchObject([{ ok: true, changed: true }]);
-  expect(app.query("SELECT id FROM sessions WHERE id = 'active'").get()).toEqual({ id: "active" });
+  // Disabling mock/a and mock/no-limit while adding mock/new preserves mock/a (active) and prunes mock/no-limit (inactive).
+  const refreshed = { ...input, models: [models[1]!, { namespaced: "mock/new", id: "new", provider: "mock" }] };
+  expect(await refreshOwnedCatalogIntegrations(refreshed, [input.clientId])).toMatchObject([{ ok: true, changed: true }]);
+  expect(app.query("SELECT model_id FROM provider_models WHERE provider_id = ? ORDER BY model_id").all(PROVIDER))
+    .toEqual([{ model_id: "combo/auto" }, { model_id: "mock/a" }, { model_id: "mock/new" }]);
+  expect(readIntegrationState(refreshed)).toMatchObject({ state: "current" });
+  // Archiving the session makes mock/a prunable on the next refresh and allows clean disable with ON DELETE SET NULL.
+  app.exec("UPDATE sessions SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = 'active'");
+  expect(readIntegrationState(refreshed)).toMatchObject({ state: "stale" });
+  expect(await refreshOwnedCatalogIntegrations(refreshed, [input.clientId])).toMatchObject([{ ok: true, changed: true }]);
+  expect(app.query("SELECT model_id FROM provider_models WHERE provider_id = ? ORDER BY model_id").all(PROVIDER))
+    .toEqual([{ model_id: "combo/auto" }, { model_id: "mock/new" }]);
+  expect(disableIntegration(refreshed)).toMatchObject({ ok: true, changed: true, state: "absent" });
+  expect(app.query("SELECT id, provider_id FROM sessions WHERE id = 'active'").get()).toEqual({ id: "active", provider_id: null });
+  expect(store.listOperations(input.clientId).length).toBeGreaterThanOrEqual(3);
+});
+
+test("adopts an existing custom OpenCodex provider only via explicit overwrite while preserving its provider_id", () => {
+  const { path, input } = fixture();
+  const customId = "26185c5a-574b-4b56-9708-cbb176db027c";
+  const app = openFixtureDb(path);
+  app.query("INSERT INTO model_providers (id, name, type, settings_json, account_id) VALUES (?, 'OpenCodex', 'custom', ?, NULL)")
+    .run(customId, JSON.stringify({ baseUrl: "http://127.0.0.1:10100/v1", wireApi: "responses", authKind: "none", headersJson: "{}" }));
+  app.query("INSERT INTO provider_models (id, provider_id, model_id, wire_model, display_name, supports_vision) VALUES ('legacy-1', ?, 'legacy/chat', NULL, 'Legacy Chat', 0)")
+    .run(customId);
+  app.query("INSERT INTO sessions (id, provider_id, model) VALUES ('keep-session', ?, ?)").run(customId, `${customId}/legacy/chat`);
+  // Unowned existing custom provider is classified as conflict, never silently adopted by plain apply.
+  expect(readIntegrationState(input)).toMatchObject({ state: "conflict", reason: "unowned-key" });
+  expect(applyIntegration(input)).toMatchObject({ ok: false, reason: "conflict" });
+  // Explicit overwrite adopts the existing provider_id in place, keeps active-session model, and adds catalog models.
+  expect(overwriteIntegration(input)).toMatchObject({ ok: true, changed: true, state: "current" });
+  expect(app.query("SELECT id, name FROM model_providers WHERE lower(name) = 'opencodex'").all())
+    .toEqual([{ id: customId, name: "opencodex" }]);
+  expect(app.query("SELECT model_id FROM provider_models WHERE provider_id = ? ORDER BY model_id").all(customId))
+    .toEqual([{ model_id: "combo/auto" }, { model_id: "legacy/chat" }, { model_id: "mock/a" }, { model_id: "mock/no-limit" }]);
+  expect(app.query("SELECT provider_id FROM sessions WHERE id = 'keep-session'").get()).toEqual({ provider_id: customId });
 });
 
 test("does not create a database or adopt an incompatible or foreign provider store", () => {
@@ -148,12 +194,16 @@ test("does not create a database or adopt an incompatible or foreign provider st
   expect(applyIntegration(input)).toMatchObject({ ok: false, reason: "not_installed" });
   expect(existsSync(path)).toBe(false);
   {
-    using db = new Database(path);
-    db.exec("CREATE TABLE model_providers (id TEXT)");
-    expect(applyIntegration(input)).toMatchObject({ ok: false, reason: "unsafe" });
+    const db = new Database(path);
+    try {
+      db.exec("CREATE TABLE model_providers (id TEXT)");
+      expect(applyIntegration(input)).toMatchObject({ ok: false, reason: "unsafe" });
+    } finally {
+      db.close();
+    }
   }
   const foreign = fixture();
-  using db = new Database(foreign.path, { create: false });
+  const db = openFixtureDb(foreign.path);
   db.exec("UPDATE model_providers SET name = 'OpenCodex' WHERE id = 'other'");
   expect(overwriteIntegration(foreign.input)).toMatchObject({ ok: false, reason: "unsafe" });
   expect(db.query("SELECT id FROM model_providers").all()).toEqual([{ id: "other" }]);
@@ -166,11 +216,11 @@ test("does not create a database or adopt an incompatible or foreign provider st
 
 test("detects a late session inside the write transaction and leaves SQLite and ownership unchanged", () => {
   const { path, input, store } = fixture();
-  using app = new Database(path, { create: false });
+  const app = openFixtureDb(path);
   expect(applyIntegration(input)).toMatchObject({ ok: true });
   const capture = store.captureSnapshot.bind(store);
   store.captureSnapshot = (...args) => {
-    app.query("INSERT INTO sessions (id, provider_id, model_id) VALUES (?, ?, ?)").run("late", PROVIDER, "mock/a");
+    app.query("INSERT INTO sessions (id, provider_id, model) VALUES (?, ?, ?)").run("late", PROVIDER, `${PROVIDER}/mock/a`);
     return capture(...args);
   };
   expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "write_failed" });

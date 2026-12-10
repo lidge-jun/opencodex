@@ -1043,7 +1043,7 @@ export function observeIntegration(
   let modelNames: ExportModelNames;
   try {
     modelNames = resolveModelNames(clientId, input.modelNames, record?.modelNames);
-    contribution = buildIntegrationContribution(input, effective, parsed, record);
+    contribution = buildIntegrationContribution(input, effective, parsed, record, io);
   } catch (error) {
     if (!(error instanceof UnrepresentableSelectorError)) throw error;
     return { failed: observationFailure("unsafe", "unsafe", error.message) } as const;
