@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -508,6 +508,60 @@ test("ordinary churn inside a watched ancestor does not re-arm the observer or a
     const revived = await waitForNewGeneration(f.inventory, before);
     expect(revived).toBeDefined();
     expect(revived).not.toBe(before);
+  });
+});
+
+test.skipIf(process.platform === "win32")("the proxy's own credential loads leave the observer idle and still repair a drifted mode", async () => {
+  await withLocalCredentialFixture(async f => {
+    const { getDefaultConfig, loadConfig, saveConfigPreservingClaudeCode } = await import("../../src/config");
+    const store = await import("../../src/codex/account-store");
+    const { loadAuthStore } = await import("../../src/oauth/store");
+    const { appendUsageEntry } = await import("../../src/usage/log");
+    const config = getDefaultConfig();
+    const provider = Object.values(config.providers)[0];
+    if (!provider) throw new Error("Default config fixture requires a provider");
+    provider.apiKey = "fixture-imported-key";
+    saveConfigPreservingClaudeCode(config);
+    store.saveCodexAccountCredential("fixture", fixtureCredential);
+    f.put(join(f.home, "auth.json"), {});
+    // Created up front: a new file legitimately moves the folder's ctime, a chmod of it must not.
+    writeFileSync(join(f.home, "usage.jsonl"), "", { mode: 0o600 });
+    f.start();
+    const settled = await settleGeneration(f.inventory);
+    expect(settled).toBeDefined();
+    const watched = [f.home, join(f.home, "config.json"), join(f.home, "codex-accounts.json"), join(f.home, "auth.json")];
+    const ctimes = () => watched.map(path => lstatSync(path, { bigint: true }).ctimeNs);
+    const before = ctimes();
+    // Every request loads these and logs its usage; re-applying an unchanged mode still moves
+    // ctime, which the observer reads as a credential change.
+    for (let i = 0; i < 6; i += 1) {
+      loadConfig(); store.loadCodexAccountStore(); loadAuthStore();
+      appendUsageEntry({ requestId: `observer-${i}`, timestamp: Date.now(), provider: "a", model: "m", status: 200, durationMs: 1, usageStatus: "reported" } as never);
+    }
+    expect(ctimes()).toEqual(before);
+    await expectStableGeneration(f.inventory, settled);
+    // The Antigravity replay snapshot is renamed into the same folder, which the observer ignores.
+    // That rename moves the folder's ctime, so check for a folder chmod directly.
+    const replay = await import("../../src/adapters/google-antigravity-replay");
+    const chmodSpy = spyOn(await import("node:fs"), "chmodSync");
+    replay.__resetAntigravityReplayCache();
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        replay.observeAntigravityReplay("gemini-3-pro", `observer-${i}`, [{ functionCall: { name: "f", args: { i } }, thoughtSignature: "sig-1234567890abcdef" }]);
+        await replay.flushAntigravityReplay();
+      }
+      expect(chmodSpy.mock.calls.filter(([path]) => String(path) === f.home)).toEqual([]);
+    } finally {
+      chmodSpy.mockRestore();
+      replay.__resetAntigravityReplayCache();
+    }
+    await expectStableGeneration(f.inventory, settled);
+    chmodSync(join(f.home, "codex-accounts.json"), 0o644);
+    expect(await waitForNewGeneration(f.inventory, settled)).not.toBe(settled);
+    chmodSync(f.home, 0o755);
+    store.loadCodexAccountStore();
+    expect(lstatSync(join(f.home, "codex-accounts.json")).mode & 0o777).toBe(0o600);
+    expect(lstatSync(f.home).mode & 0o777).toBe(0o700);
   });
 });
 

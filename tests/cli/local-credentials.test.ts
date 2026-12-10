@@ -85,6 +85,17 @@ test("omits attestation for unsupported native stores and malformed bytes", asyn
     expect(await f.inventory.collectLocalCredentials()).toBeUndefined();
   });
 });
+test("a same-size edit to config.toml still reaches the store check", async () => {
+  await withLocalCredentialFixture(async f => {
+    const path = join(f.codex, "config.toml");
+    writeFileSync(path, 'cli_auth_credentials_store = "file"\n');
+    const owner = f.start();
+    expect(await f.inventory.collectLocalCredentials()).toBeDefined();
+    writeFileSync(path, 'cli_auth_credentials_store = "auto"\n');
+    owner.reconcile();
+    expect(await f.inventory.collectLocalCredentials()).toBeUndefined();
+  });
+});
 test("a passive snapshot does not rewrite stores refresh credentials or call the network", async () => {
   await withLocalCredentialFixture(async f => {
     const path = join(f.home, "auth.json");

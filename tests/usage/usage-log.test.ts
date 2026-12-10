@@ -1111,8 +1111,11 @@ describe("usage log", () => {
       }
 
       expect(mkdirSpy.mock.calls.length).toBe(1);
-      // One for the directory, one for the file. Not five.
-      expect(chmodSpy.mock.calls.length).toBe(2);
+      // The file once. The directory already has its mode, so never: an unchanged chmod still
+      // moves its ctime and wakes the local-credential observer. Windows never reports 0o700.
+      const fileCalls = chmodSpy.mock.calls.filter(([path]) => String(path).endsWith("usage.jsonl")).length;
+      expect(fileCalls).toBe(1);
+      expect(chmodSpy.mock.calls.length - fileCalls).toBe(process.platform === "win32" ? 1 : 0);
     } finally {
       clock.mockRestore();
       mkdirSpy.mockRestore();
