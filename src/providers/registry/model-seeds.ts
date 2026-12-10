@@ -1483,3 +1483,22 @@ export const ABLITERATEDLLM_MODEL_INPUT_MODALITIES: Record<string, string[]> = O
     id, ABLITERATEDLLM_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
   ]),
 );
+
+/*
+ * Nodecode catalog checked 2026-12-10 against GET https://api.nodecode.ai/v1/models and
+ * https://nodecode.ai/docs/cyber. GET /v1/models also lists nodecode-decide-v1 (a 32k classifier)
+ * and nodecode-image-v1 (kind: "image"), so the preset seeds only the coding/chat model
+ * nodecode-cyber-v1 (liveModels: false). Context window (1,048,576) and max output (131,072) come
+ * from GET /v1/models; live probes on 2026-12-10 confirmed vision (image_url), tool calling, and
+ * reasoning_effort across none, minimal, low, medium, high, xhigh, and max.
+ */
+export const NODECODE_MODELS = ["nodecode-cyber-v1"];
+export const NODECODE_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "nodecode-cyber-v1": 1_048_576,
+};
+export const NODECODE_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
+  "nodecode-cyber-v1": 131_072,
+};
+export const NODECODE_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
+  "nodecode-cyber-v1": ["text", "image"],
+};
