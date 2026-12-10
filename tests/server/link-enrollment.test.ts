@@ -339,6 +339,34 @@ describe("Home enrollment of a standalone Child", () => {
     expect(Array.from(payload.error.hint as string).length).toBeLessThanOrEqual(160);
   });
 
+  // #9359: a proxy left running by another (older) install answers /healthz with restart support,
+  // so it passed preflight; the key, the Home record and the Child's link config were all in place
+  // before its restart failed. The running version is compared with the installed ocx first.
+  const versioned = (version: unknown) => http({ service: "opencodex", version, pid: 4321, port: 10100, role: "standalone", restartCapability: "v1" });
+  test.each(["posix", "windows"] as const)("a running Child proxy that is not the installed ocx refuses before any key or Child change (%s)", async platform => {
+    const h = harness(platform); h.confirmed();
+    h.overrides.before = () => versioned("2.43.0");
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_runtime_version_mismatch", 409);
+    expect(payload.residual).toBeUndefined(); noEnrollmentEffects(h);
+    expect(payload.error.hint).toBe("The Child runs OpenCodex 2.43.0 but its installed ocx is 2.83.0. On the Child run: ocx service restart (or ocx restart), then retry.");
+    expect(Array.from(payload.error.hint as string).length).toBeLessThanOrEqual(160);
+    expect(h.calls.map(call => call.step).slice(-2)).toEqual(["before", "version"]);
+    expect(h.state.confirmedHosts?.has("child")).toBe(true);
+  });
+
+  for (const [name, before, version, versionCalls] of [
+    ["a running version equal to the installed ocx", versioned("2.83.0"), result("opencodex 2.83.0\n"), 1],
+    ["an installed version that cannot be read", versioned("2.43.0"), result("", 1), 1],
+    ["an installed version line that is not OpenCodex", versioned("2.43.0"), result("something else\n"), 1],
+    ["a /healthz version that is not a release version", versioned("2.43.0\nforged"), result("opencodex 2.83.0\n"), 0],
+    ["a /healthz without a version", health("standalone"), result("opencodex 2.83.0\n"), 0],
+  ] as const) test(`${name} enrolls as before`, async () => {
+    const h = harness(); h.confirmed();
+    h.overrides.before = () => before; h.overrides.version = () => version;
+    expect((await h.call("apply", { alias: "child" })).status).toBe(202);
+    expect(h.calls.filter(call => call.step === "version")).toHaveLength(versionCalls);
+  });
+
   test("measured 3400ms SSH latency allows 28600ms commands and separate restart/relay budgets", async () => {
     const h = harness();
     h.overrides.probe = call => {

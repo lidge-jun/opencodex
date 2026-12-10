@@ -42,6 +42,29 @@ export function childRoleRefusalHint(runtimeRole: unknown): string {
     : `The Child is a Hub (config runtimeRole ${runtimeRole === "hub" ? "hub" : "unknown"}). On the Child run: ocx hub disable, then retry.`;
 }
 
+/** A plain release or prerelease version, the only shape a reported version is repeated in. */
+const RELEASE_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?$/;
+
+/**
+ * The version a Child's running proxy reports on /healthz, or null when it reports none or one
+ * that is not a release version. The body is Child response data: anything else is ignored, so
+ * an older runtime without the field, or a malformed one, keeps the enrollment it had (#9359).
+ */
+export function childHealthVersion(health: unknown): string | null {
+  if (!health || typeof health !== "object" || Array.isArray(health)) return null;
+  const version = (health as Record<string, unknown>).version;
+  return typeof version === "string" && RELEASE_VERSION.test(version) ? version : null;
+}
+
+/**
+ * A Child proxy that is not the installed ocx is usually one another install left running (a
+ * service from an older global install). Its restart after enrollment fails, so this is refused
+ * before the Home issues a key or the Child is changed (#9359). Kept under the 160 code point cap.
+ */
+export function childRuntimeMismatchHint(running: string, installed: string): string {
+  return `The Child runs OpenCodex ${running} but its installed ocx is ${installed}. On the Child run: ocx service restart (or ocx restart), then retry.`;
+}
+
 export function childHealthRefusalHint(health: unknown, port: number): string {
   const body = health && typeof health === "object" && !Array.isArray(health) ? health as Record<string, unknown> : null;
   if (!body || body.service !== "opencodex") {
