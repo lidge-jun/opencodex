@@ -1,0 +1,168 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * bf16.ai account balance and concurrency probe (`GET /v1/me`).
+ */
+import {
+  clearProviderQuotaCache,
+  fetchProviderQuotaReports,
+  providerApiKeyQuotaMode,
+  setProviderQuotaBeforePublishForTests,
+} from "../../src/providers/quota";
+import { parseBf16AccountMe } from "../../src/providers/quota/vendor-probes-key";
+import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+
+const originalFetch = globalThis.fetch;
+const previousOpencodexHome = process.env.OPENCODEX_HOME;
+let opencodexHome = "";
+
+beforeEach(() => {
+  opencodexHome = mkdtempSync(join(tmpdir(), "ocx-quota-bf16-"));
+  process.env.OPENCODEX_HOME = opencodexHome;
+  clearProviderQuotaCache();
+  setProviderQuotaBeforePublishForTests(null);
+});
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  clearProviderQuotaCache();
+  setProviderQuotaBeforePublishForTests(null);
+  if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousOpencodexHome;
+  rmSync(opencodexHome, { recursive: true, force: true });
+});
+
+function providerConfig(baseUrl: string): OcxProviderConfig {
+  return { adapter: "openai-chat", authMode: "key", baseUrl, apiKey: "sk-bf16-v1-test" } as OcxProviderConfig;
+}
+
+function keyQuotaConfig(name: string, baseUrl: string): OcxConfig {
+  return { defaultProvider: name, providers: { [name]: providerConfig(baseUrl) } } as OcxConfig;
+}
+
+function meResponse(availableUsd: number, inUse = 2, limit = 10): Response {
+  return Response.json({
+    object: "account",
+    balance: { available_usd: availableUsd, reserved_usd: 0 },
+    concurrency: { in_use: inUse, limit },
+  });
+}
+
+describe("bf16 account quota probe", () => {
+  test("a custom-named provider on the canonical host reads /v1/me into custom windows", async () => {
+    const seen: Array<{ url: string; authorization: string | null; redirect?: RequestRedirect }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({
+        url: String(input),
+        authorization: new Headers(init?.headers).get("authorization"),
+        redirect: init?.redirect,
+      });
+      return meResponse(42.5, 2, 10);
+    }) as typeof fetch;
+
+    const result = await fetchProviderQuotaReports(keyQuotaConfig("my-bf16", "https://api.bf16.ai/v1"), true);
+
+    expect(result.reports).toHaveLength(1);
+    expect(result.reports[0]?.provider).toBe("my-bf16");
+    expect(result.reports[0]?.source).toBe("bf16:account-me");
+    expect(result.reports[0]?.quota.customWindows).toEqual([
+      { label: "USD balance ($42.50)", percent: 0 },
+      { label: "Concurrency (2/10)", percent: 20 },
+    ]);
+    expect(seen).toEqual([{
+      url: "https://api.bf16.ai/v1/me",
+      authorization: "Bearer sk-bf16-v1-test",
+      redirect: "error",
+    }]);
+  });
+
+  test("the bare API origin is canonical too", async () => {
+    globalThis.fetch = (async () => meResponse(10.25, 0, 10)) as typeof fetch;
+    const result = await fetchProviderQuotaReports(keyQuotaConfig("bf16", "https://api.bf16.ai/"), true);
+    expect(result.reports[0]?.quota.customWindows).toEqual([
+      { label: "USD balance ($10.25)", percent: 0 },
+      { label: "Concurrency (0/10)", percent: 0 },
+    ]);
+  });
+
+  test("never sends the key to a lookalike or non-HTTPS host", async () => {
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      seen.push(String(input));
+      return meResponse(10);
+    }) as typeof fetch;
+
+    for (const baseUrl of [
+      "https://api.bf16.ai.attacker.example/v1",
+      "http://api.bf16.ai/v1",
+      "https://bf16.ai/v1",
+      "https://api.bf16.ai:8443/v1",
+      "https://api.bf16.ai/v1?x=1",
+    ]) {
+      const result = await fetchProviderQuotaReports(keyQuotaConfig("bf16", baseUrl), true);
+      expect(result.reports).toEqual([]);
+      expect(providerApiKeyQuotaMode("bf16", providerConfig(baseUrl))).toBe("unsupported");
+    }
+    expect(seen).toEqual([]);
+  });
+
+  test("account rows report the canonical key as probe-capable", () => {
+    expect(providerApiKeyQuotaMode("bf16", providerConfig("https://api.bf16.ai/v1"))).toBe("probe");
+  });
+
+  test("a rejected key drops the last-good row", async () => {
+    let rejected = false;
+    globalThis.fetch = (async () => rejected
+      ? Response.json({ error: { code: "invalid_api_key" } }, { status: 401 })
+      : meResponse(25)) as typeof fetch;
+    const config = keyQuotaConfig("bf16", "https://api.bf16.ai/v1");
+
+    const valid = await fetchProviderQuotaReports(config, true);
+    rejected = true;
+    const invalid = await fetchProviderQuotaReports(config, true);
+
+    expect(valid.reports).toHaveLength(1);
+    expect(invalid.reports).toEqual([]);
+  });
+
+  test.each([503, 429])("a transient %i keeps the last-good row", async (status) => {
+    let failing = false;
+    globalThis.fetch = (async () => failing
+      ? Response.json({ error: { code: "rate_limit_exceeded" } }, { status, headers: { "retry-after": "5" } })
+      : meResponse(25)) as typeof fetch;
+    const config = keyQuotaConfig("bf16", "https://api.bf16.ai/v1");
+
+    const valid = await fetchProviderQuotaReports(config, true);
+    failing = true;
+    const retried = await fetchProviderQuotaReports(config, true);
+
+    expect(valid.reports).toHaveLength(1);
+    expect(retried.reports).toEqual(valid.reports);
+  });
+
+  test("malformed bodies return null while valid zero balances still render", () => {
+    expect(parseBf16AccountMe({ balance: { available_usd: 0 } })).toEqual([
+      { label: "USD balance ($0.00)", percent: 0 },
+    ]);
+    expect(parseBf16AccountMe({ balance: { available_usd: -1 } })).toBeNull();
+    expect(parseBf16AccountMe({ balance: { available_usd: "not-a-number" } })).toBeNull();
+    expect(parseBf16AccountMe({ balance: { available_usd: null } })).toBeNull();
+    expect(parseBf16AccountMe({})).toBeNull();
+    expect(parseBf16AccountMe(null)).toBeNull();
+  });
+
+  test("a malformed successful reply keeps the last-good row", async () => {
+    let malformed = false;
+    globalThis.fetch = (async () => malformed ? Response.json({ object: "account" }) : meResponse(15)) as typeof fetch;
+    const config = keyQuotaConfig("bf16", "https://api.bf16.ai/v1");
+
+    const valid = await fetchProviderQuotaReports(config, true);
+    malformed = true;
+    const retried = await fetchProviderQuotaReports(config, true);
+
+    expect(retried.reports).toEqual(valid.reports);
+  });
+});
