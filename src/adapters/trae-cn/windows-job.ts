@@ -39,7 +39,10 @@ export async function prepareTraeWindowsJob(invocation: SpawnInvocation, home: s
     const deadline = Math.max(1, Math.min(60_000, Math.floor(joinMs / 2)));
     const loader = [
       "$ErrorActionPreference='Stop';$entered=$false;try {",
-      "Add-Type -TypeDefinition ([IO.File]::ReadAllText(" + literal(source) + ")) | Out-Null;",
+      // A scoped child env has no module path; constrain cold cmdlet discovery during compilation.
+      "$modulePath=$env:PSModulePath;$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules');",
+      "Microsoft.PowerShell.Utility\\Add-Type -TypeDefinition ([IO.File]::ReadAllText(" + literal(source) + ")) | Out-Null;",
+      "$env:PSModulePath=$modulePath;",
       "$entered=$true;$code=[TraeAcpJob]::Run(" + [invocation.file, traeWindowsCommandLine(invocation), cwd].map(literal).join(",") + "," + deadline + ");exit $code",
       "} catch { [Console]::Error.WriteLine('OCX_TRAE_ERROR:loader:0');",
       "if (-not $entered) { [Console]::Error.WriteLine('OCX_TRAE_JOB_STOPPED') };exit 1 }",

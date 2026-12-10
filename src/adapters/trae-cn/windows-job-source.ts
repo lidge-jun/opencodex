@@ -149,7 +149,8 @@ public static class TraeAcpJob {
                 try {
                     Require(TerminateJobObject(job, 1));
                     var clock = Stopwatch.StartNew();
-                    while (Active(job) != 0 && clock.ElapsedMilliseconds < joinMs) Thread.Sleep(10);
+                    // Job accounting can settle before the dispatcher process handle is signaled.
+                    while ((Active(job) != 0 || WaitForSingleObject(process.process, 0) != 0) && clock.ElapsedMilliseconds < joinMs) Thread.Sleep(10);
                     stopped = Active(job) == 0 && WaitForSingleObject(process.process, 0) == 0;
                 } catch { stopped = false; }
             }

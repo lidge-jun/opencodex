@@ -49,7 +49,11 @@ Job Object and bounds both process and stream waits. The POSIX supervisor in
 shutdown through a private pipe; live group members signal group 0, so numeric group-ID reuse cannot
 target an unrelated group. Descendants that detach into another group are outside this cleanup scope.
 On Windows 10+, `src/adapters/trae-cn/windows-job.ts` launches a PowerShell 5.1 supervisor with
-atomic Job List and handle-list process attributes. It owns descendants even after a dispatcher
+atomic Job List and handle-list process attributes.
+The loader restricts cmdlet discovery to the system PowerShell modules during C# compilation,
+then restores the original module path before launching the CLI.
+Cleanup waits for both zero active Job members and a signaled dispatcher handle within its deadline.
+It owns descendants even after a dispatcher
 exits, denies breakaway, and kills members when its private Job handle closes. CLI stderr travels
 as bounded base64 frames; only supervisor frames can attest that the Job has no active members.
 Scoped Windows environment keys are matched case-insensitively, and the native launch receives an
