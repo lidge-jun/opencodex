@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { observeChild, type ObserveDeps, type ObserveOutcome } from "../../src/link/child-observe";
 import { parseChildObservations, type ChildObservation } from "../../src/link/child-observations";
-import { forgetObservationRefreshes, OBSERVATION_REFRESH_RETRY_MS, runSyncItem, runUpdateItem } from "../../src/link/child-ops-runners";
+import { forgetObservationRefreshes, OBSERVATION_REFRESH_RETRY_MS, runSyncItem, runUpdateItem, SYNC_TIMEOUT_MS } from "../../src/link/child-ops-runners";
 import type { ChildOpsEnv, ChildTrigger } from "../../src/link/child-ops-types";
 import { attachLinkChildOps, type LinkStatusDto } from "../../src/link/status-projection";
+import { LINK_USAGE } from "../../src/cli/link";
+import { CHILD_ITEM_WAIT_MS } from "../../src/cli/link-child-ops";
+import { OBSERVE_TIMEOUT_MS } from "../../src/link/child-observe";
+import { DESKTOP_CHECK_TIMEOUT_MS } from "../../src/link/child-desktop-update";
 import { SshRunnerError, type SshRunResult } from "../../src/link/ssh-runner";
 import type { LinkRecord } from "../../src/link/store";
 
@@ -157,6 +161,10 @@ describe("sync refreshes a Child's install facts once they are stale", () => {
     expect(await attempt(NOW + OBSERVATION_REFRESH_RETRY_MS)).toBe(1);
     expect(await attempt(NOW + OBSERVATION_REFRESH_RETRY_MS + 1, "2.100.19")).toBe(1);
   });
+  test("the CLI waits long enough for a sync that also refreshes the facts", () => {
+    // platform probe (30 s), the pinned sync and its restart sync, then the plan probe and the Desktop check
+    expect(CHILD_ITEM_WAIT_MS.sync).toBeGreaterThanOrEqual(30_000 + 2 * SYNC_TIMEOUT_MS + OBSERVE_TIMEOUT_MS + DESKTOP_CHECK_TIMEOUT_MS);
+  });
   test("a refresh that settled the facts does not hold back the next one when they go stale again", async () => {
     let cached: ChildObservation | null = observation({ homeVersion: HOME });
     const settle = async () => {
@@ -228,8 +236,12 @@ describe("update: an ephemeral ocx-child is replanted by hand", () => {
     const manual = fakeSsh({});
     const outcome = await runUpdateItem(record({ childKind: "ephemeral" }), job("update"), makeEnv(manual).env);
     expect(outcome).toMatchObject({ state: "owner-action", reason: "ocx-child" });
-    expect(outcome.hint).toContain("ocx link add --plant");
+    expect(outcome.hint).toContain("ocx link revoke --link-id " + LINK + " --purge");
+    expect(outcome.hint).toContain("ocx link add <alias> --plant");
     expect(outcome.hint!.length).toBeLessThanOrEqual(256);
+    // Both commands exist with those flags.
+    expect(LINK_USAGE).toContain("ocx link revoke --link-id <id> [--purge]");
+    expect(LINK_USAGE).toContain("ocx link add <alias> [--plant]");
     expect(manual.kinds()).toEqual([]);
     const auto = fakeSsh({});
     expect(await runUpdateItem(record({ childKind: "ephemeral" }), job("update", "auto"), makeEnv(auto).env)).toEqual({ state: "unsupported", reason: "ephemeral" });

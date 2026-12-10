@@ -277,7 +277,7 @@ export const runRestartCodexItem: ItemRunner = async (record, job, env) => {
 
 export const runUpdateItem: ItemRunner = async (record, job, env) => {
   if (record.childKind === "ephemeral") return job.trigger === "manual"     // D10: replant by hand, never an ocx update
-    ? { state: "owner-action", reason: "ocx-child", hint: OCX_CHILD_REPLANT_HINT } : { state: "unsupported", reason: "ephemeral" };
+    ? { state: "owner-action", reason: "ocx-child", hint: ocxChildReplantHint(record.id) } : { state: "unsupported", reason: "ephemeral" };
   const offline = unreachable(record, env);
   if (offline) return offline;
   // Revision 4 (4529521925): bind the Child's identity before anything can mutate it. The pinned sync is the Child's own
@@ -396,4 +396,6 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
  * needs an ocx-child command that holds its lifecycle lock across the link check, the swap and the restart, and a running
  * build identity, which no build has yet, so the operator replants by hand. Automatic jobs stay unsupported.
  */
-export const OCX_CHILD_REPLANT_HINT = "An ocx-child is updated by planting a new build: revoke this link with ocx link revoke --purge, then add the Child again with ocx link add --plant.";
+export function ocxChildReplantHint(linkId: string): string {
+  return "An ocx-child is updated by planting a new build: run ocx link revoke --link-id " + linkId + " --purge, then ocx link add <alias> --plant for this Child.";
+}
