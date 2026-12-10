@@ -1,7 +1,7 @@
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { requestOwnedAffinityKey, honestAffinityDecision, callerOwnedFallbackAffinityDecision, captureRequestOwnedAffinityBindings, type RequestOwnedBindingSnapshot } from "./request-owned-affinity";
-import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain } from "./request-owned-main-pin";
-export { requestOwnedMainPinState } from "./request-owned-main-pin";
+import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain, callerOwnedUltraFastEligibility } from "./request-owned-main-pin";
+export { requestOwnedMainPinState, callerCodexWorkspaceAccountId } from "./request-owned-main-pin";
 import type { OcxRuntimeProviderConfig } from "./auth-context-provider";
 export type { OcxRuntimeProviderConfig } from "./auth-context-provider";
 export { stripCodexRuntimeProviderFields } from "./auth-context-provider";
@@ -65,7 +65,7 @@ import {
   type CodexThreadLineage,
 } from "./lineage";
 import {
-  cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE,
+  cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE, ULTRA_FAST_UNAVAILABLE_MESSAGE,
   modelGrantRefusalMessage,
   entitledCodexAccountIdsForModel,
   isDirectCallerEntitledToCodexModel,
@@ -83,6 +83,7 @@ import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge"
 import { markProxyError } from "../lib/client-error-body";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
 import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
+import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
@@ -667,20 +668,6 @@ function selectedCodexToken(headers: Headers): { accessToken: string; chatgptAcc
   };
 }
 
-/**
- * The workspace account id a request-owned `main` credential materializes under, or
- * `undefined` when the caller's headers carry none. This is the `chatgpt-account-id`
- * `materializeCodexUpstreamAuth` would set for a caller-owned `{ kind: "main" }` context,
- * read here without touching a credential store so a rotation gate can compare workspace
- * scope before a send is ever built.
- */
-export function callerCodexWorkspaceAccountId(headers: Headers): string | undefined {
-  const explicit = headers.get("chatgpt-account-id");
-  if (explicit) return explicit;
-  const bearer = authorizationCredential(headers);
-  return bearer ? extractAccountId(undefined, bearer) : undefined;
-}
-
 function assertMaterializedReserve(headers: Headers, ctx: CodexAuthContext, options: CodexAuthMaterializationOptions): void {
   if (!requiresReserveAuthorization(options.config, options.modelId, options.admission)) return;
   assertReserveAdmission(options.config!);
@@ -957,6 +944,7 @@ export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown):
 }
 
 export interface ResolveCodexAuthContextOptions {
+  serviceTier?: string;
   admission?: Pick<DataPlaneAdmission, "source">;
   /** Live policy owner when the routing config is a caller-specific replay snapshot. */
   codexAuthPolicy?: CodexAuthPolicyConfig;
@@ -1159,6 +1147,9 @@ async function resolveCodexAuthContextUnannotated(
   // #7410: automatic Pool resolution under `codexPool.poolOnly` never serves native main. Explicit
   // selectors (fixed account, Reserve) and Direct mode are operator choices outside the policy.
   // Read from the routing config, the same object the shared usability decision reads.
+  const ultraFastPool = mode === "pool" && options.serviceTier === "ultrafast";
+  const unavailableUltraFast = () => new CodexModelAvailabilityError("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE);
+  if (ultraFastPool && (!options.modelId || config.ultraFastAccountIds?.length === 0)) throw unavailableUltraFast();
   const poolOnlyApplies = mode === "pool" && fixedAccountId === undefined && codexPoolOnlyExcludesMain(config);
   const quotaScope = codexQuotaScopeForModel(options.modelId);
   // Pool pins and fallback must not resurrect an observed main credential that is cooling
@@ -1190,7 +1181,10 @@ async function resolveCodexAuthContextUnannotated(
   if (fixedAccountId !== undefined && options.excludeAccountId !== undefined) {
     throw new Error("Codex auth context cannot select and exclude an account simultaneously");
   }
+  const callerUltraFastEligible = callerOwnedUltraFastEligibility(headers, config, options.modelId,
+    ultraFastPool && requestScopedMainCredential && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID);
   const resolveCallerOwnedMainContext = async (): Promise<CodexAuthContext> => {
+    if (ultraFastPool && !await callerUltraFastEligible()) throw unavailableUltraFast();
     const substituteStoredMain = options.substituteMainCredentialForDirect === true;
     // An internal route change can strip the admission bearer before this point.
     // Trusted substitution still has to claim and validate stored main below.
@@ -1275,7 +1269,7 @@ async function resolveCodexAuthContextUnannotated(
   // is the one exception where that exclusion is selection evidence in the opposite direction.
   // Validate the caller's own gated-model roster before using it, and fall through to a Pool model
   // detour when it lacks the grant. This branch performs no physical-main credential read.
-  if (!poolOnlyApplies && preserveRequestOwnedMainPin()) {
+  if (!poolOnlyApplies && preserveRequestOwnedMainPin() && (!ultraFastPool || await callerUltraFastEligible())) {
     const callerEntitled = !options.modelId
       || !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)
       || await (
@@ -1371,7 +1365,7 @@ async function resolveCodexAuthContextUnannotated(
       ? new Set([MAIN_CODEX_ACCOUNT_ID])
       : undefined;
     const mainModelGrantUnobserved = excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID) === true;
-    const entitlementSnapshot = options.modelId && ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)
+    const entitlementSnapshot = options.modelId && (ultraFastPool || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId))
       ? await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
         excludeAccountIds,
         signal: options.signal,
@@ -1383,9 +1377,12 @@ async function resolveCodexAuthContextUnannotated(
     const entitledAccountIds = entitlementSnapshot
       ? daybreakRanks ? new Set(daybreakRanks.keys()) : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
       : undefined;
-    const modelEligibleAccountIds = entitledAccountIds
-      ? new Set([...entitledAccountIds].filter(candidate => !excludeAccountIds?.has(candidate)))
-      : undefined;
+    let modelEligibleAccountIds = eligibleCodexPoolAccountIdsForModel(config, { entitledAccountIds, excludeAccountIds,
+      ultraFastModelId: ultraFastPool ? options.modelId : undefined, ultraFastModelsByAccount: entitlementSnapshot?.ultraFastModelsByAccount });
+    if (ultraFastPool && !poolOnlyApplies && await callerUltraFastEligible()) {
+      modelEligibleAccountIds = new Set([...(modelEligibleAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]);
+    }
+    if (ultraFastPool && !modelEligibleAccountIds?.size) throw unavailableUltraFast();
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
     // Roster absence is an ordering preference. Exact upstream refusals additionally prevent
     // an automatic selection from resending while current refusal evidence remains valid.

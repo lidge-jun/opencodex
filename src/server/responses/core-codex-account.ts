@@ -780,6 +780,7 @@ export async function retryCodexPoolOnAlternateAccount(
         config,
         "pool",
         {
+          serviceTier: parsed.options.serviceTier,
           excludeAccountId: firstAuthCtx.accountId,
           signal: options.abortSignal,
           admission: options.admission,

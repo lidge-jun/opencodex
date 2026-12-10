@@ -88,6 +88,27 @@ export function isCodexAccountPlanExcluded(
   return plan !== undefined && excluded.has(plan);
 }
 
+export function eligibleCodexPoolAccountIdsForModel(config: OcxConfig, options: {
+  entitledAccountIds?: ReadonlySet<string>;
+  excludeAccountIds?: ReadonlySet<string>;
+  ultraFastModelId?: string;
+  ultraFastModelsByAccount?: ReadonlyMap<string, ReadonlySet<string>>;
+}): ReadonlySet<string> | undefined {
+  const { entitledAccountIds, excludeAccountIds, ultraFastModelId, ultraFastModelsByAccount } = options;
+  if (!ultraFastModelId) {
+    return entitledAccountIds && new Set([...entitledAccountIds].filter(id => !excludeAccountIds?.has(id)));
+  }
+  const eligible = new Set<string>();
+  for (const [id, models] of ultraFastModelsByAccount ?? []) {
+    if (excludeAccountIds?.has(id) || !models.has(ultraFastModelId)
+      || (entitledAccountIds && !entitledAccountIds.has(id))
+      || (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(id))
+      || isCodexUsageLimitReached(getAccountQuota(id), getPoolAccountPlan(config, id), Date.now())) continue;
+    eligible.add(id);
+  }
+  return eligible;
+}
+
 /**
  * Whether the operator turned credits off for this account and one of its usage windows is full
  * now (#6334). Checked wherever plan exclusion is checked, for the reason given there: an account
