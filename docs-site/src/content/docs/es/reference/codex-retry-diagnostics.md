@@ -33,6 +33,17 @@ Un rechazo de bloqueo duro se informa como `usage_limit_reached`, por lo que Cod
 
 El mismo rechazo se devuelve cuando otra cuenta del grupo se probó primero, respondió que no admite el modelo solicitado y la solicitud podía pasar a otra cuenta. El cliente ve el límite de la cuenta principal, con el tiempo de reintento sugerido descrito arriba, en lugar del error de modelo de esa cuenta. Una solicitud que lleva un archivo subido, está fijada a una cuenta o no tiene envíos disponibles para cambiar de cuenta sigue recibiendo el error de modelo de esa cuenta, y un rechazo de cuota de la otra cuenta se devuelve como antes.
 
+## Admisión de recuperación de cuentas local
+
+Cuando todas las cuentas candidatas están retenidas tras fallos del upstream y no queda ninguna prueba de recuperación disponible,
+OCX rechaza la solicitud antes de enviar la inferencia. El endpoint de Responses informa HTTP 503 con
+`server_is_overloaded` y el retraso `Retry-After` del limitador de recuperación. Es una pérdida temporal de
+disponibilidad, no una ventana del plan agotada; los enfriamientos de cuota reales siguen siendo HTTP 429.
+
+El retraso se redondea hacia arriba a segundos completos y es de al menos un segundo. Una solicitud posterior del cliente
+tiene que pasar la misma puerta de recuperación. El estado no libera la retención de una cuenta, no gasta una prueba
+adicional, no cambia el límite de reintentos del cliente ni reproduce una respuesta que ya había empezado.
+
 <a id="stored-account-credit-metadata-retries"></a>
 
 ## Reintentos de metadatos de crédito de cuentas guardadas

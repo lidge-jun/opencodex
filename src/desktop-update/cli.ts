@@ -24,7 +24,7 @@ import { macApplier } from "./macos";
 import { debApplier } from "./linux";
 import type { PayloadApplier } from "./apply";
 import type { RuntimeReplaceDeps } from "./runtime";
-import { captureMacRuntime, debSystemDeps, macSystemDeps, posixProcessImage, revalidateMacRuntime } from "./posix-system";
+import { captureLinuxRuntime, captureMacRuntime, debSystemDeps, linuxProcessImage, macSystemDeps, posixProcessImage, revalidateLinuxRuntime, revalidateMacRuntime } from "./posix-system";
 import { parseStrictSemver } from "../lib/strict-semver";
 
 export const HEADLESS_USAGE = "Usage: ocx update --desktop [--check] [--json] [--version <version>]";
@@ -117,10 +117,10 @@ function print(result: HeadlessResult, json: boolean): void {
 
 function runtimeDeps(install: HeadlessInstall): RuntimeReplaceDeps {
   const ocx = installOcx(install);
-  const posix = install.platform !== "windows";
   return {
     findLive: () => findLiveProxy(),
-    runtimeImage: pid => (posix ? posixProcessImage(pid) : windowsProcessPair(pid).child?.exe ?? null),
+    runtimeImage: pid => (install.platform === "macos" ? posixProcessImage(pid)
+      : install.platform === "linux" ? linuxProcessImage(pid) : windowsProcessPair(pid).child?.exe ?? null),
     requestRestart: (live, targetVersion) => requestBoundSystemRestart(live, Date.now() + RESTART_REQUEST_WINDOW_MS,
       { cliVersion: targetVersion, respawnRunsInstalledImage: true }),
     desktopSupervisor,
@@ -131,6 +131,10 @@ function runtimeDeps(install: HeadlessInstall): RuntimeReplaceDeps {
     ...(install.platform === "macos" ? {
       capture: async (live: { pid: number; port: number }, installedExe: string) => captureMacRuntime(live.pid, live.port, installedExe, desktopSupervisor),
       revalidate: revalidateMacRuntime,
+    } : {}),
+    ...(install.platform === "linux" ? {
+      capture: async (live: { pid: number; port: number }, installedExe: string) => captureLinuxRuntime(live.pid, live.port, installedExe, desktopSupervisor),
+      revalidate: revalidateLinuxRuntime,
     } : {}),
   };
 }

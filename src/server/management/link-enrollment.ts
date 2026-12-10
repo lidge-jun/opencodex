@@ -21,7 +21,7 @@ import { identityFileRefusal, routeFields, routeMismatch, routeOf, sameRouteRequ
 import { enrollOperationDigest, journalInUse, journalOpenFailure, NO_ENROLL_JOURNAL, openEnrollJournal, openEnrollmentConflict, recordFullChildResidual, replayOperation, underAliasLock, type EnrollJournal } from "./link-operation";
 import { tombstoneNamesAlias } from "../../link/tombstones";
 import { isOperationId } from "../../link/operations-journal";
-import { CHILD_CONFIG_TOO_LARGE_HINT, CHILD_CONFIG_TOO_LARGE_MESSAGE, CHILD_CONFIG_VALIDATE_MAX_OUTPUT_BYTES, CHILD_PREFLIGHT_MAX_OUTPUT_BYTES, childConfigFailureReason, childHealthRefusalHint, childRoleRefusalHint } from "./link-child-preflight";
+import { CHILD_CONFIG_TOO_LARGE_HINT, CHILD_CONFIG_TOO_LARGE_MESSAGE, CHILD_CONFIG_VALIDATE_MAX_OUTPUT_BYTES, CHILD_PREFLIGHT_MAX_OUTPUT_BYTES, childConfigFailureReason, childHealthRefusalHint, childHealthVersion, childRoleRefusalHint, childRuntimeMismatchHint, sameChildRelease } from "./link-child-preflight";
 
 const PROBE_TTL_MS = 5 * 60_000;
 const MIN_REMOTE_OCX = [2, 66, 0] as const;
@@ -424,6 +424,19 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
         let beforeHealth: unknown = null;
         try { if (before.code === 0) beforeHealth = parseChildHttp(before.stdout); } catch { /* reported as nothing answering */ }
         if (!isChildHealth(beforeHealth, "standalone", childPort)) return await failed(fail("child_restart_unsupported", "The Child must run a standalone OpenCodex with bound restart support; update or disconnect it before linking.", 409, childHealthRefusalHint(beforeHealth, childPort)));
+        // The installed ocx is read now, not taken from the probe: the Child may have changed since.
+        // Missing or unreadable evidence on either side keeps the enrollment this Home always did.
+        const runningVersion = childHealthVersion(beforeHealth);
+        if (runningVersion !== null) {
+          let installed: ReturnType<typeof parseVersion> = null;
+          try {
+            const installedRun = await run(ocx(["--version"]));
+            installed = installedRun.code === 0 ? parseVersion(installedRun.stdout) : null;
+          } catch { /* a read that throws (timeout, output limit, spawn) is unreadable evidence too */ }
+          if (installed && !sameChildRelease(runningVersion, installed.version)) {
+            return await failed(fail("child_runtime_version_mismatch", "The Child's running OpenCodex is not its installed ocx; restart it on the Child before linking. No link key was issued.", 409, childRuntimeMismatchHint(runningVersion, installed.version)));
+          }
+        }
       }
       state.confirmedHosts?.delete(alias);
       phase = "home_setup";

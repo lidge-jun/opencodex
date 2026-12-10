@@ -135,8 +135,8 @@ const hooks: EagerRelayHooks = {
 };
 
 /**
- * Client output as production composes it: the tee path rewrites each block before the terminal
- * boundary, the eager path feeds the boundary raw frames; both receive the outbound mask.
+ * Client output as production composes it: both relays rewrite each block before the terminal
+ * boundary, and both receive the outbound mask.
  */
 async function deliver(mode: "tee" | "eager", headers: Record<string, string>, payloads: readonly unknown[], oneChunk = false): Promise<string> {
   const maskCredential = createSynthesizedCopyMask(headers);
@@ -149,7 +149,6 @@ async function deliver(mode: "tee" | "eager", headers: Record<string, string>, p
   const exact = createOutboundCredentialMask(headers);
   const rewrite = createTerminalErrorRedactionBlockRewrite(headers, exact);
   const redactForwardedEvidence = createForwardedEvidenceRedaction(headers, exact);
-  // Production eager delivery applies the client rewrite to what its boundary emits.
   if (mode === "eager") return drain(relaySseEagerBounded(sourceStream(chunks(raw)), new AbortController(), { ...hooks, rewriteBlocks: rewrite }, { maskCredential, redactForwardedEvidence }));
   return drain(relaySseWithFailedTail(sourceStream(chunks(raw.map(block => rewrite(block).join("\n")))), new AbortController(), undefined, { maskCredential, redactForwardedEvidence }));
 }

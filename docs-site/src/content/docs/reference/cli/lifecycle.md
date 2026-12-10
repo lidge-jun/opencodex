@@ -1457,7 +1457,9 @@ published plans as `target-unresolved`. A CLI that a Debian
 package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
 `ocx update` names the package update instead, which needs root
 (`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), and a Home's `ocx link update`
-reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command. Run `ocx start`
+reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command, unless that Child's own
+`ocx update --desktop --check` says it can install this Home's version as root without a prompt, which routes it
+`desktop-request`. Run `ocx start`
 or `ocx stop` to settle a stale runtime record before planning again.
 
 Apply emits one `ocx.update.result/1` object with `applied`, `fromVersion`,
@@ -1569,21 +1571,22 @@ when a newer version is published:
      with the package state dpkg shows afterwards; a dpkg still running after 15 minutes is left
      alone with its package. Without root or `sudo -n`, nothing is downloaded (exit 77);
 4. checks that the installed `ocx` reports the new version;
-5. on Windows and macOS, restarts the proxy that still serves the old version through its own
+5. restarts the proxy that still serves the old version through its own
    in-place restart, so Desktop, the service, or the detached proxy starts the installed executable,
-   and waits until the new version answers `/healthz`. On macOS the proxy's identity (executable,
-   process start time and runtime record) is recorded before the bundle is swapped and must be
-   unchanged before it is restarted. A connected client proxy keeps itself through that restart:
+   and waits until the new version answers `/healthz`. On macOS and Linux the proxy's identity
+   (executable, process start time and runtime record) is recorded before the bundle is swapped or
+   dpkg replaces `/usr/bin/ocx`, and must be unchanged before it is restarted; a managed systemd
+   user service exits for systemd, which starts the new `/usr/bin/ocx`. A connected client proxy keeps itself through that restart:
    when its background service owns it, the installed `ocx service restart` replaces it; when the
    check proves this installation's OpenCodex Desktop runs exactly that proxy, the installed
    `ocx stop --json` stops it, as the app's own updater does, and the app starts the new version
-   after a few seconds. On Linux the proxy is left running and the result names the command that
-   replaces it (`ocx service restart`, or quit and reopen OpenCodex Desktop).
+   after a few seconds. Both owner paths run only while the proxy that refused is still the one
+   serving.
 
 A proxy whose executable is not this installation's `ocx`, one this home cannot attest, or one
 newer than the installation is never stopped. When no proxy for this home was found, none is
 started (`installed-stopped`). With nothing newer published, the command still restarts an old
-proxy left behind by an earlier install on Windows; on macOS and Linux it reports that proxy and the command that restarts it, because a path no longer proves which bytes an earlier install replaced. Before anything else an apply finishes or undoes an interrupted earlier macOS update; one it undid ends the run (exit 1, run it again). `--check` reports the published,
+proxy left behind by an earlier install (for example one the Desktop app left running when it quit); on macOS and Linux it first records that proxy's identity the same way, and a proxy whose identity cannot be recorded is only reported. Before anything else an apply finishes or undoes an interrupted earlier macOS update; one it undid ends the run (exit 1, run it again). `--check` reports the published,
 installed and serving versions, whether this account can install (`capability`), and any
 interrupted update, without downloading, recovering or restarting anything. The Desktop app window
 itself keeps running its previous version until you quit and reopen it.
@@ -1591,7 +1594,7 @@ itself keeps running its previous version until you quit and reopen it.
 Exit codes: 0 updated, already current, or installed when no proxy for this home was found; 1
 nothing was installed (refused signature or checksum, download failure, a Windows Installer
 failure whose log path is printed, a bundle swapped back, or another update of this installation
-in progress); 2 installed, but the old proxy is still serving (on Linux by design) or Windows must
+in progress); 2 installed, but the old proxy is still serving or Windows must
 restart first; 3 uncertain: the installer did not finish in time, reported success without
 installing the new version, a dpkg failure, or an interrupted update that needs a person; 64
 invalid usage or not a supported Desktop installation; 77 this account lacks the rights to install.

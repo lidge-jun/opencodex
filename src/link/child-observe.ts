@@ -1,5 +1,5 @@
 import { classifyUpdatePlanProbe, remoteUpdatePlanArgv, type SshResult } from "./child-gated-ocx";
-import { classifyDesktopCheck, DESKTOP_CHECK_TIMEOUT_MS, DESKTOP_OUTPUT_MAX_BYTES, DESKTOP_UNCHANGED, remoteDesktopCheckArgv } from "./child-desktop-update";
+import { classifyDesktopCheck, DESKTOP_CHECK_TIMEOUT_MS, DEB_UNCHANGED, DESKTOP_OUTPUT_MAX_BYTES, DESKTOP_UNCHANGED, remoteDesktopCheckArgv } from "./child-desktop-update";
 import type { PlanClassification, UpdateRoute } from "./child-update-contract";
 import type { ChildObservation } from "./child-observations";
 import type { LinkPeerEntry } from "./peer-report";
@@ -32,7 +32,7 @@ export interface ObserveOutcome {
 }
 
 type ObservedFields = Pick<ChildObservation, "source" | "installedVersion" | "installKind" | "runtimeOwner" | "updateRoute" | "updateReason"
-  | "targetVersion" | "updateInFlight"> & Pick<Partial<ChildObservation>, "platform">;
+  | "targetVersion" | "updateInFlight"> & Pick<Partial<ChildObservation>, "platform" | "homeVersion">;
 
 function observation(fields: ObservedFields, now: Date): ChildObservation {
   return {
@@ -76,13 +76,16 @@ function runnerFailure(error: unknown): ObserveOutcome {
  * A failed or unreadable check leaves the plan's row (owner-action, desktop-app-owned).
  */
 async function desktopRoute(record: LinkRecord, deps: ObserveDeps, classification: PlanClassification): Promise<PlanClassification> {
-  if (classification.updateRoute !== "owner-action" || classification.updateReason !== "desktop-app-owned") return classification;
+  // A Debian-package Desktop install reads as deb-managed (an unknown installer at /usr/bin/ocx) or, while the app owns
+  // the runtime, as desktop-app-owned; its own check says whether non-interactive root can install the Home's version.
+  const unchanged = classification.updateReason === "deb-managed" ? DEB_UNCHANGED : DESKTOP_UNCHANGED;
+  if (classification.updateRoute !== "owner-action" || classification.updateReason !== unchanged.updateReason) return classification;
   let result: SshResult | null;
   try {
     const argv = buildExecArgv({ alias: record.alias, knownHostsFile: deps.knownHostsFile, argv: remoteDesktopCheckArgv(deps.homeVersion), route: record.explicitRoute ?? null });
     result = await deps.runner.run(argv, { timeoutMs: DESKTOP_CHECK_TIMEOUT_MS, maxOutputBytes: DESKTOP_OUTPUT_MAX_BYTES });
   } catch { result = null; }
-  const route = result ? classifyDesktopCheck(result, deps.homeVersion) : DESKTOP_UNCHANGED;
+  const route = result ? classifyDesktopCheck(result, deps.homeVersion, unchanged) : unchanged;
   return { ...classification, ...route };
 }
 
@@ -125,7 +128,7 @@ export async function observeChild(record: LinkRecord, deps: ObserveDeps): Promi
         observation: observation({ source: "plan", installedVersion: strictVersion(classification.installedVersion),
           installKind: classification.installKind, runtimeOwner: classification.runtimeOwner,
           updateRoute: route.updateRoute, updateReason: route.updateReason, targetVersion: strictVersion(classification.targetVersion),
-          updateInFlight: classification.updateInFlight, platform }, deps.now()) };
+          updateInFlight: classification.updateInFlight, platform, homeVersion: deps.homeVersion }, deps.now()) };
     }
     case "ephemeral": return ephemeral(deps.now());
     case "legacy": {
@@ -143,7 +146,7 @@ export async function observeChild(record: LinkRecord, deps: ObserveDeps): Promi
         installedVersion = peerVersion(deps, record);
       }
       return outcome("owner-action", "legacy-ocx", observation({ source, installedVersion, installKind: "unknown", runtimeOwner: null,
-        updateRoute: "owner-action", updateReason: "legacy-ocx", targetVersion: null, updateInFlight: null }, deps.now()));
+        updateRoute: "owner-action", updateReason: "legacy-ocx", targetVersion: null, updateInFlight: null, homeVersion: deps.homeVersion }, deps.now()));
     }
     case "offline": return outcome("offline", "ssh-failed");
     case "failed": return outcome("failed", verdict.reason);

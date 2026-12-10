@@ -29,7 +29,7 @@ const CONFLICT_MESSAGES: Readonly<Record<string, string>> = {
 /** How long one item may run once it has started: the sum of its runner's own SSH bounds plus a margin. */
 export const CHILD_ITEM_WAIT_MS: Readonly<Record<ChildOp, number>> = {
   observe: 120_000,                 // wp2's value: one 60 s plan probe, one read-only inspection
-  sync: 420_000,                    // platform probe 30 s + two pinned syncs of 180 s
+  sync: 540_000,                    // platform probe 30 s + two pinned syncs of 180 s + one refresh observe (plan 60 s + Desktop check 60 s)
   "restart-codex": 420_000,
   update: 3_000_000,                // probe 30 s + identity sync 180 s + plan 60 s + Desktop check 60 s (#9395)
                                     // + apply (Desktop 1 740 s, orchestrated at most 900 s) + 120 s grace
