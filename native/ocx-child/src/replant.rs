@@ -17,13 +17,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::build_identity::{BUILD_VERSION, RunningIdentity, file_sha256};
-use crate::cli::{current_paths, restart_locked, rollback_pending};
+use crate::cli::{RestartError, current_paths, restart_locked, rollback_pending};
 use crate::daemon::{
-    LocalHealthz, StopError, probe_local_healthz, stop_owned_daemon, stop_owned_daemon_mode,
+    LocalHealthz, StopError, is_port_bound, probe_local_healthz, stop_owned_daemon_mode,
+    stop_replant_daemon,
 };
 use crate::platform::{
     FileLock, LockAcquireError, PLANT_IN_USE_LOCK, PLANT_TRANSACTION_LOCK,
-    is_managed_plant_location, random_hex, resolve_user_home,
+    is_managed_plant_location, process_is_alive, random_hex, resolve_user_home,
 };
 use crate::relay_auth::is_valid_link_id;
 use crate::state::{ChildStateV1, StateReadOutcome, read_child_state};
@@ -275,10 +276,10 @@ fn test_fail_verify() -> bool {
 }
 
 /// Restart this home's relay from the plant (the caller holds the lifecycle lock).
-fn restart_relay(paths: &crate::state::ChildPaths, exe: &Path) -> Result<(u32, u16), String> {
+fn restart_relay(paths: &crate::state::ChildPaths, exe: &Path) -> Result<(u32, u16), RestartError> {
     #[cfg(debug_assertions)]
     if std::env::var("OCX_CHILD_TEST_REPLANT_FAIL_RESTART").as_deref() == Ok("1") {
-        return Err("test hook: restart refused".to_owned());
+        return Err("test hook: restart refused".to_owned().into());
     }
     restart_locked(paths, Some(exe))
 }
@@ -296,7 +297,8 @@ fn refuse_after_restart(
             from: refusal.from,
             to: refusal.to,
             ..Report::failed(format!(
-                "relay-restart-failed: {m} (after {})",
+                "relay-restart-failed: {} (after {})",
+                m.message,
                 refusal.reason.as_deref().unwrap_or("refusal")
             ))
         },
@@ -314,11 +316,15 @@ fn owned_health(state: &ChildStateV1) -> Option<LocalHealthz> {
 
 /// The running relay proves it serves \`expected\` from the plant (and is the PID just started).
 fn runs_expected(state: &ChildStateV1, expected: &str, pid: Option<u32>) -> Option<u32> {
-    let h = owned_health(state)?;
-    let ok = h.binary_sha256.as_deref() == Some(expected)
-        && h.exe_replaced == Some(false)
-        && pid.is_none_or(|p| p == h.pid);
-    ok.then_some(h.pid)
+    expected_running_pid(&owned_health(state)?, expected, pid)
+}
+
+fn expected_running_pid(health: &LocalHealthz, expected: &str, pid: Option<u32>) -> Option<u32> {
+    let ok = health.generation_committed == Some(true)
+        && health.binary_sha256.as_deref() == Some(expected)
+        && health.exe_replaced == Some(false)
+        && pid.is_none_or(|p| p == health.pid);
+    ok.then_some(health.pid)
 }
 
 fn attached_state(paths: &crate::state::ChildPaths) -> Option<ChildStateV1> {
@@ -432,8 +438,10 @@ fn replant(args: &Args) -> Report {
 
     // Stop this home's relay. Its own idle-only shutdown decides activity inside the relay; a relay
     // that cannot (older build) is stopped only on the operator's explicit --ignore-activity.
-    let stopped = match owned_health(&state) {
-        Some(h) if !args.ignore_activity && !h.has_feature("shutdown-if-idle") => {
+    let if_idle = !args.ignore_activity;
+    match stop_owned_daemon_mode(&state, if_idle) {
+        Ok(()) => {}
+        Err(StopError::ActivityUnknown) => {
             return Report {
                 code: EXIT_BUSY,
                 outcome: "refused",
@@ -441,11 +449,6 @@ fn replant(args: &Args) -> Report {
                 ..report
             };
         }
-        Some(_) => stop_owned_daemon_mode(&state, !args.ignore_activity),
-        None => stop_owned_daemon(&state).map_err(StopError::Other),
-    };
-    match stopped {
-        Ok(()) => {}
         Err(StopError::Busy(_)) => {
             return Report {
                 code: EXIT_BUSY,
@@ -519,9 +522,15 @@ fn replant(args: &Args) -> Report {
         report.outcome = if needs_swap { "replanted" } else { "restarted" };
         return report;
     }
-    let why = match started {
-        Err(m) => format!("new relay did not start: {m}"),
-        Ok(_) => "new relay did not prove the expected build".to_owned(),
+    let (spawned_pid, why) = match started {
+        Err(m) => (
+            m.spawned_pid,
+            format!("new relay did not start: {}", m.message),
+        ),
+        Ok((pid, _)) => (
+            Some(pid),
+            "new relay did not prove the expected build".to_owned(),
+        ),
     };
     let Some(old) = old_copy else {
         return Report {
@@ -529,22 +538,46 @@ fn replant(args: &Args) -> Report {
             ..Report::failed("")
         };
     };
-    rollback(&paths, &staged, &old, why, report)
+    rollback(&paths, &staged, &old, spawned_pid, if_idle, why, report)
 }
 
 fn rollback(
     paths: &crate::state::ChildPaths,
     staged: &Staged,
     old: &Path,
+    spawned_pid: Option<u32>,
+    if_idle: bool,
     why: String,
     mut report: Report,
 ) -> Report {
-    if let Some(st) = attached_state(paths) {
-        let _ = stop_owned_daemon(&st);
-        // The relay that failed is this process's own child: reap it so the restart below sees it gone.
-        if let Some(pid) = st.daemon_pid {
-            crate::platform::reap_exited_child(pid, Duration::from_secs(3));
-        }
+    let stopped = attached_state(paths)
+        .ok_or(StopError::ActivityUnknown)
+        .and_then(|state| match spawned_pid {
+            Some(pid) => stop_replant_daemon(&state, if_idle, pid),
+            None if !is_port_bound(state.listen_port)
+                && state.daemon_pid.is_none_or(|pid| !process_is_alive(pid)) =>
+            {
+                Ok(())
+            }
+            None => Err(StopError::ActivityUnknown),
+        });
+    if let Err(e) = stopped {
+        // Leave the recorded swap and old image available until rollback can stop safely.
+        let (code, outcome, reason) = match e {
+            StopError::Busy(_) => (EXIT_BUSY, "refused", "relay-busy".to_owned()),
+            StopError::ActivityUnknown => (EXIT_BUSY, "refused", "activity-unknown".to_owned()),
+            StopError::Other(m) => (
+                EXIT_FAILED,
+                "failed",
+                format!("rollback-relay-stop-failed: {m} ({why})"),
+            ),
+        };
+        return Report {
+            code,
+            outcome,
+            reason: Some(reason),
+            ..report
+        };
     }
     let Ok(in_use) = FileLock::acquire_in_existing_dir(&staged.dir.join(PLANT_IN_USE_LOCK), false)
     else {
@@ -573,7 +606,7 @@ fn rollback(
             report
         }
         Err(m) => Report {
-            reason: Some(format!("rollback-restart-failed: {m} ({why})")),
+            reason: Some(format!("rollback-restart-failed: {} ({why})", m.message)),
             ..Report::failed("")
         },
     }
@@ -657,5 +690,74 @@ mod tests {
         );
         assert!(parse_args(&s(&["--sha256", &sha, "--json"]), false).is_some());
         assert!(parse_args(&s(&["--sha256", &sha, "--sha256", &sha]), false).is_none());
+    }
+
+    #[test]
+    fn matching_build_requires_positive_commit_confirmation() {
+        let digest = "a".repeat(64);
+        let mut health: LocalHealthz = serde_json::from_value(serde_json::json!({
+            "service": "opencodex",
+            "ephemeralChild": true,
+            "pid": 42,
+            "port": 1234,
+            "binarySha256": digest,
+            "exeReplaced": false,
+        }))
+        .unwrap();
+
+        assert_eq!(expected_running_pid(&health, &digest, None), None);
+        health.generation_committed = Some(false);
+        assert_eq!(expected_running_pid(&health, &digest, Some(42)), None);
+        health.generation_committed = Some(true);
+        assert_eq!(expected_running_pid(&health, &digest, Some(42)), Some(42));
+        assert_eq!(expected_running_pid(&health, &digest, Some(41)), None);
+    }
+
+    #[test]
+    fn rollback_keeps_the_recovery_files_when_start_cannot_be_confirmed() {
+        let dir =
+            std::env::temp_dir().join(format!("ocx-child-replant-{}", random_hex(8).unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let staged = Staged {
+            path: dir.join(".ocx-child.staged-test"),
+            dest: dir.join("ocx-child"),
+            dir: dir.clone(),
+        };
+        let paths = crate::state::ChildPaths::new(dir.join("ocx"), dir.join("codex"));
+        let transaction = Transaction {
+            old: format!("{OLD_PREFIX}test"),
+            from: "a".repeat(64),
+            to: "b".repeat(64),
+        };
+        let old = dir.join(&transaction.old);
+        fs::write(&old, b"previous build").unwrap();
+        fs::write(&staged.dest, b"replacement build").unwrap();
+        write_transaction(&dir, &transaction).unwrap();
+
+        let report = rollback(
+            &paths,
+            &staged,
+            &old,
+            None,
+            true,
+            "new relay startup was unconfirmed".to_owned(),
+            Report::default(),
+        );
+        let saved = read_transaction(&dir);
+        let old_contents = fs::read(&old).ok();
+        let plant_contents = fs::read(&staged.dest).ok();
+        for file in [old, staged.dest, dir.join(TRANSACTION_RECORD)] {
+            let _ = fs::remove_file(file);
+        }
+        let _ = fs::remove_dir(dir);
+
+        assert_eq!(report.code, EXIT_BUSY);
+        assert_eq!(report.reason.as_deref(), Some("activity-unknown"));
+        assert_eq!(saved, Some(transaction));
+        assert_eq!(old_contents.as_deref(), Some(b"previous build".as_slice()));
+        assert_eq!(
+            plant_contents.as_deref(),
+            Some(b"replacement build".as_slice())
+        );
     }
 }
