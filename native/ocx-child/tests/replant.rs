@@ -14,7 +14,6 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use common::{MockHomeServer, Scratch, raw_http_exchange, wait_until};
-use ocx_child::daemon::pick_ephemeral_link_port;
 use ocx_child::platform::{random_hex, sha256_hex};
 
 const LINK_ID: &str = "lnk_0123456789abcdef";
@@ -76,7 +75,7 @@ fn run_in(
     if let Some((k, v)) = extra_env {
         cmd.env(k, v);
     }
-    let mut child = cmd.spawn().unwrap();
+    let mut child = common::spawn_child(&mut cmd).unwrap();
     if let Some(input) = stdin {
         child.stdin.take().unwrap().write_all(input).unwrap();
     }
@@ -100,13 +99,36 @@ fn variant_bytes(tag: &str) -> Vec<u8> {
 }
 
 fn write_exec(path: &Path, bytes: &[u8]) {
-    fs::write(path, bytes).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(path, bytes);
 }
 
 /// A fake user HOME with the managed plant holding \`planted\`, attached to a mock Home through it,
 /// so the relay serves from the managed binary as it does on a planted machine.
+/// The listen port is only proven free when it is picked, so on a busy host another process can bind
+/// it before attach checks it or before the detached serve binds it. Only that case, with the port
+/// verifiably held by another listener, is retried with a new port and a fresh home; any other
+/// attach failure fails the test.
 fn setup(label: &str, planted: &[u8]) -> Fixture {
+    let mut last = String::new();
+    for attempt in 0..3 {
+        match try_setup(&format!("{label}-{attempt}"), planted) {
+            Ok(fixture) => return fixture,
+            Err((stderr, port)) if lost_listen_port(&stderr, port) => last = stderr,
+            Err((stderr, _)) => panic!("attach through the managed plant failed: {stderr}"),
+        }
+    }
+    panic!("attach through the managed plant kept losing its listen port: {last}");
+}
+
+/// True only when attach failed on its listen port and another listener holds that port now. A serve
+/// that exited before readiness for any other reason leaves the port free, so it is not retried.
+fn lost_listen_port(stderr: &str, port: u16) -> bool {
+    let port_failure =
+        stderr.contains("child_port_busy") || stderr.contains("exited before readiness");
+    port_failure && std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).is_err()
+}
+
+fn try_setup(label: &str, planted: &[u8]) -> Result<Fixture, (String, u16)> {
     let scratch = Scratch::new(label);
     let home = scratch.0.join("home");
     let ocx = home.join(".opencodex");
@@ -124,10 +146,10 @@ fn setup(label: &str, planted: &[u8]) -> Fixture {
     }
     let dest = bin_dir.join("ocx-child");
     write_exec(&dest, planted);
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "b".repeat(40));
     let key_id = "link:replant-test";
-    let mock = MockHomeServer::start(&raw_token, key_id, LINK_ID);
+    let mut mock = MockHomeServer::start(&raw_token, key_id, LINK_ID);
     let creds = format!(r#"{{"apiKeyId":"{key_id}","key":"{raw_token}"}}"#);
     let tunnel = mock.port.to_string();
     let listen = port.to_string();
@@ -150,8 +172,11 @@ fn setup(label: &str, planted: &[u8]) -> Fixture {
         Some(creds.as_bytes()),
         None,
     );
-    assert_eq!(code, 0, "attach through the managed plant failed: {stderr}");
-    Fixture {
+    if code != 0 {
+        mock.shutdown();
+        return Err((stderr, port));
+    }
+    Ok(Fixture {
         _scratch: scratch,
         home,
         ocx,
@@ -160,7 +185,7 @@ fn setup(label: &str, planted: &[u8]) -> Fixture {
         dest,
         port,
         mock,
-    }
+    })
 }
 
 fn healthz(port: u16) -> serde_json::Value {
@@ -597,15 +622,15 @@ fn install_plant_waits_for_the_plant_transaction_lock() {
     let new = variant_bytes("install");
     let new_sha = sha256_hex(&new);
     let staged = stage(&fx, &new);
-    let mut child = Command::new(&staged)
+    let mut install = Command::new(&staged);
+    install
         .args(["install-plant", "--sha256", &new_sha, "--json"])
         .env("HOME", &fx.home)
         .env("OPENCODEX_HOME", &fx.ocx)
         .env("CODEX_HOME", &fx.codex)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::piped());
+    let mut child = common::spawn_child(&mut install).unwrap();
     std::thread::sleep(Duration::from_millis(600));
     assert!(
         child.try_wait().unwrap().is_none(),
@@ -722,10 +747,16 @@ fn install_plant_creates_a_fresh_plant_under_the_transaction_lock() {
     let bytes = variant_bytes("fresh");
     let staged = bin_dir.join(format!(".ocx-child.staged-{}", random_hex(6).unwrap()));
     write_exec(&staged, &bytes);
-    let out = Command::new(&staged)
+    let mut install = Command::new(&staged);
+    install
         .args(["install-plant", "--sha256", &sha256_hex(&bytes), "--json"])
         .env("HOME", &home)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = common::spawn_child(&mut install)
+        .unwrap()
+        .wait_with_output()
         .unwrap();
     assert_eq!(
         out.status.code(),
@@ -831,4 +862,84 @@ fn an_interrupted_replant_is_settled_first_and_rolls_back_to_its_recorded_image(
     assert_eq!(code, 0, "{out} {err}");
     assert!(!kept.exists() && !record.exists());
     assert_eq!(healthz(fx.port)["binarySha256"], sha256_hex(&new));
+}
+
+/// The replant tests write fresh executables and run them from several test threads at once. A fork
+/// on one thread used to inherit another thread's still-open write descriptor, so executing the newly
+/// written file failed with ETXTBSY ("Text file busy"). Writes and spawns now exclude each other.
+#[test]
+fn executables_written_and_run_from_parallel_threads_are_never_busy() {
+    let scratch = Scratch::new("exec-busy");
+    let mut bytes = fs::read("/bin/true").unwrap();
+    // A multi-megabyte image, like the real builds, keeps each write open long enough to race.
+    bytes.resize(bytes.len() + 4 * 1024 * 1024, 0);
+    let workers: Vec<_> = (0..8)
+        .map(|worker| {
+            let dir = scratch.0.clone();
+            let bytes = bytes.clone();
+            std::thread::spawn(move || {
+                for round in 0..24 {
+                    let exe = dir.join(format!("busy-{worker}-{round}"));
+                    common::write_executable(&exe, &bytes);
+                    let mut cmd = Command::new(&exe);
+                    cmd.stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    let status = common::spawn_child(&mut cmd)
+                        .unwrap_or_else(|e| panic!("worker {worker} round {round}: {e}"))
+                        .wait()
+                        .unwrap();
+                    assert!(status.success());
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+}
+
+/// Parallel tests used to be handed the same loopback listen port, because a picked port is only
+/// checked free and then released; the later detached serve then exited before readiness.
+#[test]
+fn listen_ports_handed_to_parallel_tests_are_never_reused() {
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                (0..32)
+                    .map(|_| common::unique_link_port())
+                    .collect::<Vec<u16>>()
+            })
+        })
+        .collect();
+    let ports: Vec<u16> = workers
+        .into_iter()
+        .flat_map(|worker| worker.join().unwrap())
+        .collect();
+    let distinct: std::collections::BTreeSet<u16> = ports.iter().copied().collect();
+    assert_eq!(
+        distinct.len(),
+        ports.len(),
+        "a listen port was handed out twice"
+    );
+}
+
+/// The fixture retries an attach only when another listener verifiably holds its port.
+#[test]
+fn only_a_listen_port_held_by_another_listener_is_retried() {
+    let port = common::unique_link_port();
+    let exited = "ocx-child serve exited before readiness: exit status: 1";
+    let busy = "ocx-child-conflict:child_port_busy: attach refused: 127.0.0.1 is already in use";
+    assert!(
+        !lost_listen_port(exited, port),
+        "a serve that died with its port free is a real failure"
+    );
+    let held = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).unwrap();
+    assert!(lost_listen_port(exited, port));
+    assert!(lost_listen_port(busy, port));
+    assert!(!lost_listen_port("invalid credential encoding", port));
+    drop(held);
 }

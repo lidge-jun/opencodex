@@ -181,6 +181,7 @@ import {
   compactionRoutingKeepsProviderIdentity,
   type CompactionRoutingOverride,
 } from "./compaction-routing";
+import { hardLockSideRerouteForCompact } from "./hard-lock-side-reroute";
 import { isUsageDebugEnabled } from "../../usage/debug";
 import {
   readJsonRequestBody,
@@ -472,6 +473,7 @@ async function resolveAlternateCompactContext(args: {
   config: OcxConfig;
   route: { provider: OcxProviderConfig; codexAccountMode?: CodexAccountMode };
   selectedModelId: string | undefined;
+  serviceTier?: string;
   excludeAccountId: string | null;
   turnAdmissionLease?: AdmissionLease;
   admission?: DataPlaneAdmission;
@@ -482,6 +484,7 @@ async function resolveAlternateCompactContext(args: {
   try {
     authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
       admission: args.admission,
+      serviceTier: args.serviceTier,
       ...(selectedModelId ? { modelId: selectedModelId } : {}),
       excludeAccountId,
       requestScopedMainCredential: hasForwardableCodexBearer(req.headers, config),
@@ -564,7 +567,10 @@ async function handleResponsesCompactInTurn(
   if (!options.compactionRoutingOverride) {
     options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "compact" }) };
   }
-  const raw = body as { model?: unknown; input?: unknown };
+  const sideReroute = await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
+  if (sideReroute && "response" in sideReroute) return sideReroute.response;
+  if (sideReroute) options = { ...options, compactionRoutingOverride: sideReroute.override };
+  const raw = body as { model?: unknown; input?: unknown; service_tier?: unknown };
   if (typeof raw.model !== "string" || raw.model.length === 0) {
     return formatErrorResponse(400, "invalid_request_error", "compaction request requires a model");
   }
@@ -576,6 +582,7 @@ async function handleResponsesCompactInTurn(
   // Correct the IDENTITY before routing, or the synthetic id does not route at all. Held in
   // a local rather than written back to `raw.model`: assigning to the property widens it out
   // of the `string` narrowing the guard above just established.
+  const compactTier = typeof raw.service_tier === "string" ? raw.service_tier : undefined;
   const compactFastRow = parseFastOnlyRowId(config, () => raw.model as string);
   let compactModel = compactFastRow ? compactFastRow.baseId : raw.model;
   if (compactFastRow) (raw as Record<string, unknown>).model = compactModel;
@@ -761,6 +768,7 @@ async function handleResponsesCompactInTurn(
     try {
       if (route.codexAccountMode || customReserveForward) {
         if (route.codexAccountMode) authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
+          serviceTier: compactFastRow ? "priority" : compactTier,
           admission,
           accountId: route.codexAccountId,
           modelId: selectedModelId,
@@ -1413,6 +1421,7 @@ async function handleResponsesCompactInTurn(
           config,
           route,
           selectedModelId,
+          serviceTier: compactFastRow ? "priority" : compactTier,
           excludeAccountId: authCtx.accountId,
           turnAdmissionLease,
         });
@@ -1524,6 +1533,7 @@ async function handleResponsesCompactInTurn(
         config,
         route,
         selectedModelId,
+        serviceTier: compactFastRow ? "priority" : compactTier,
         excludeAccountId: authCtx.accountId,
         turnAdmissionLease,
       });

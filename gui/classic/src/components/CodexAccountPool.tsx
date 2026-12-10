@@ -20,7 +20,7 @@ import { CodexAccountPoolCards, CodexAccountPoolReauthBanner } from "./codex-acc
 import { CodexAccountSwitchModal } from "./codex-account-switch-modal";
 import { CodexAccountResetModal } from "./codex-account-reset-modal";
 import { CodexAccountPoolActions, CodexAccountPoolLoadStates, CodexAccountPoolMainCard, CodexAccountPoolPageHead } from "./codex-account-pool-main-card";
-import { redeemResetCredit } from "./codex-account-pool-handlers";
+import { redeemResetCredit, type ResetCreditRequest, type ResetCreditResult } from "./codex-account-pool-handlers";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
 import { accountNeedsReauth } from "../oauth-health-display";
 import { useCopyFeedback } from "./use-copy-feedback";
@@ -141,6 +141,8 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
   const [redeeming, setRedeeming] = useState(false);
   const [creditDetails, setCreditDetails] = useState<{ granted_at: string; expires_at: string }[] | null>(null);
   const [creditDetailsLoading, setCreditDetailsLoading] = useState(false);
+  const resetReadRef = useRef(0);
+  const redeemingRef = useRef(false);
   const doctorCopy = useCopyFeedback<string>();
 
   const showActionFeedback = useCallback((text: string, tone: NoticeTone = "ok") => {
@@ -451,6 +453,7 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
   };
 
   const openResetPopup = async (account: CodexAccountEntry) => {
+    const read = ++resetReadRef.current;
     setResetPopup(account);
     setResetConfirm(false);
     setCreditDetails(null);
@@ -458,28 +461,32 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
     try {
       const resp = await fetch(`${apiBase}/api/codex-auth/reset-credits?accountId=${encodeURIComponent(account.id)}`);
       const data = await readJsonIfOk<{ credits?: { granted_at: string; expires_at: string }[] }>(resp);
-      if (data) {
+      if (data && read === resetReadRef.current) {
         const sorted = (data.credits ?? []).sort((a, b) =>
           new Date(a.granted_at).getTime() - new Date(b.granted_at).getTime()
         );
         setCreditDetails(sorted);
       }
     } catch { /* detail fetch is non-blocking */ }
-    finally { setCreditDetailsLoading(false); }
+    finally { if (read === resetReadRef.current) setCreditDetailsLoading(false); }
   };
 
-  const handleRedeem = async (accountId: string) => {
+  const handleRedeem = async (accountId: string, request: ResetCreditRequest | undefined): Promise<ResetCreditResult | undefined> => {
+    if (redeemingRef.current) return undefined;
+    redeemingRef.current = true;
     setRedeeming(true);
     try {
-      const result = await redeemResetCredit(apiBase, accountId, t, load);
+      const result = await redeemResetCredit(apiBase, accountId, t, load, request);
       if (result.close) {
-        setResetPopup(null);
+        setResetPopup(current => (current?.id === accountId ? null : current));
         setResetConfirm(false);
       }
       if (result.toast) {
         showActionFeedback(result.toast, result.ok ? "ok" : "err");
       }
+      return result;
     } finally {
+      redeemingRef.current = false;
       setRedeeming(false);
     }
   };
@@ -711,6 +718,7 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
 
       {resetPopup && (
         <CodexAccountResetModal
+          key={resetPopup.id}
           resetPopup={resetPopup}
           resetConfirm={resetConfirm}
           creditDetails={creditDetails}
@@ -719,7 +727,8 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
           onClose={() => { setResetPopup(null); setResetConfirm(false); setCreditDetails(null); }}
           onShowConfirm={() => setResetConfirm(true)}
           onCancelConfirm={() => setResetConfirm(false)}
-          onRedeem={() => { void handleRedeem(resetPopup.id); }}
+          onRedeemCredit={request => handleRedeem(resetPopup.id, request)}
+          holdScope={apiBase}
         />
       )}
 

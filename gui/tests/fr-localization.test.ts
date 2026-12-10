@@ -358,6 +358,7 @@ describe("French auxiliary localization surfaces", () => {
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZoneName: "shortOffset",
     }).format(date);
 
     expect(formatCreditDate(iso, "fr-FR")).toBe(expectedDate);

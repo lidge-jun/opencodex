@@ -126,13 +126,31 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   Both argument aliases are limited to depth 64, 10,000 JSON values, and 2 MiB of serialized UTF-8.
   A frame handling error fails the current turn through the usual child cleanup.
   Updates are tracked by call ID so a same-batch failure or non-permission cancellation drops a pending call.
+  With automatic tool choice, a catalog over the 128-tool bridge cap is reduced to Codex code mode's `exec` (plus
+  `wait`) when it has exactly one bare freeform `exec` whose description advertises `ALL_TOOLS` and no bare shell
+  bridge (`src/adapters/agy-acp/client-tools.ts`); every other oversized automatic catalog, and a `required` choice,
+  fails with a fixed actionable `agy_acp_tool_catalog` 400. Named and allowed-tools choices keep the bridge's own cap
+  and its generic catalog-preparation error.
+  `src/adapters/agy-acp/images.ts` fits retained images to the ACP caps before the prompt is built: images that
+  already fit stay byte-identical; oversized ones are re-encoded with the shared image codec behind the normalizer's
+  pre-decode guards (never its shared emitted-position store), the oldest are demoted until the total fits, and a valid
+  image that still cannot fit becomes a text note. An image that needs fitting but cannot be decoded safely leaves the
+  request unchanged, so the existing cap error applies. Session keys keep using the raw request.
   Inline user and tool-result images require ACP image capability and enforce per-image and aggregate
   encoded byte limits before sending `session/prompt`. System and client-tool instructions travel on
   `session/new` when the server advertises either `sessionCapabilities.systemPrompt` or
   `_meta.antigravity.systemPrompt.append`. Text replay under pressure bounds total prompt text
   (including any fallback tool-instruction prefix) to 180,000 UTF-8 bytes without splitting surrogate
-  pairs, keeps the latest request, preceding proposal and paired tool result, and fills older turns
+  pairs, keeps the latest substantive user request (skipping pure Codex metadata envelopes and empty
+  user turns for anchor selection, falling back to the last nonblank user message—including a
+  metadata envelope—when no substantive user message exists), preceding proposal and paired tool result, reports pre-clip
+  `ingressBytes` alongside post-clip budget stats on debug clipping diagnostics, and fills older turns
   contiguously from newest backwards without leaving orphan tool calls.
+  Every nonblank user block newer than the latest substantive request also stays a priority block even when it looks
+  like a metadata envelope, because text alone cannot prove provenance (a real request may consist solely of a supported
+  tag); only the substantive request receives the latest-request allowance, so a very long tag-only request can still be
+  clipped. Byte counts measure flattened prompt text with image placeholders; image payloads travel as separate blocks
+  under their own caps.
   Unusable config options received while idle or during cancellation prevent live reuse; the next turn cold-resumes with fresh options.
   Selection errors use fixed text. Answer and reasoning
   deltas each pass through a bounded streaming redactor for minted OpenCodex credentials, Bearer values,
@@ -150,7 +168,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   child can start. Retained workspaces can accumulate when cleanup repeatedly cannot be confirmed.
   A confirmed spawn failure without an assigned PID leaves no process to reap. Deferred startup errors
   are handled even if the child has no pipes. The adapter parses a final stdout reply without a trailing newline and fails an unanswered turn at EOF.
-  The probe and turn workspaces start empty when created, and a turn workspace may persist across matched follow-ups of the same session. A turn with caller tools stages a private catalog in its temp directory.
+  The probe and turn workspaces start empty when created, and a turn workspace may persist across matched follow-ups of the same session. A turn with caller tools stages a private catalog in its temp directory and captures both direct `mcp_opencodex_*` calls and lazy `call_mcp_tool` envelopes scoped to the `opencodex` server.
   Before a retained workspace is removed or handed to a new child, cleanup waits for the previous child's process tree exit to be confirmed; when it cannot be confirmed, the workspace is retained.
   On POSIX, workspace removal follows confirmed leader exit and a group check returning ESRCH after SIGKILL or
   ESRCH. Descendants that deliberately leave the process group are outside that check. Removing the workspace
@@ -160,7 +178,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   If directory removal fails after reaping, cleanup reports a fixed error and keeps its ACL bookkeeping.
   A completed Windows version probe can supply its version when the exited leader prevents taskkill from confirming
   cleanup. A POSIX probe requires group cleanup confirmation before supplying a version.
-  `mapAcpUsage` and `mapAcpUsageUpdate` in `src/adapters/agy-acp/acp.ts` map ACP prompt usage (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and mid-turn `usage_update` snapshots (`used`/`usage`) onto `OcxUsage`, so tool-use turns keep mid-turn context counts and final prompt replies supersede provisional updates.
+  `mapAcpUsage` and `mapAcpUsageUpdate` in `src/adapters/agy-acp/acp.ts` map ACP prompt usage (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and mid-turn `usage_update` snapshots (`used`/`usage`) onto `OcxUsage`, folding Antigravity CLI's exclusive `inputTokens` with `cachedReadTokens` and `cachedWriteTokens` into the canonical inclusive `OcxUsage.inputTokens` contract so tool-use turns keep mid-turn context counts, final prompt replies supersede provisional updates, and downstream cache-hit, cost, and Responses accounting stay aligned.
   Headless browser-unavailable authentication failures map to the fixed login-required response; child error text is discarded. A bounded stderr line scanner detects known harness failures without exposing child output, fails the turn and retires the child; an idle failure forces a cold resume. Prompt errors, timeouts and caller cancellation do not retain the affected child. Caller cancellation waits up to 1.5 seconds for prompt settlement before forced process-tree cleanup. Tracked child process trees also have a synchronous best-effort force-kill fallback (`src/adapters/agy-acp/shutdown.ts`): it is the `agy-acp-sessions` async cleanup's incomplete handler and a process-exit handler, never ahead of that cleanup. A tracked id is forgotten when its leader exits or its reap is confirmed, so the fallback never signals a group or PID number the system could have recycled.
   The terminal event is published after cleanup settles. Coverage:
   `tests/adapters/agy-acp-adapter.test.ts`, `tests/adapters/agy-acp-protocol.test.ts`,

@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
-import { isMainAccountHardLocked } from "../../src/codex/main-account-hard-lock";
+import { getMainAccountHardLockStatus, isMainAccountHardLocked } from "../../src/codex/main-account-hard-lock";
 import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, getMainPolicyQuota, setAccountQuotaFromParsed, updateAccountQuota, type StoredAccountQuota } from "../../src/codex/quota";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -24,8 +24,8 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
  * The fix is deliberately asymmetric, and these tests pin both halves:
  * - Display path: a reading whose window is over is dropped, so the bar and the routing decision
  *   return to "unknown" — the state that invites a fresh measurement.
- * - Policy path: untouched. Releasing a hard lock must remain an explicit observation, never a
- *   side effect of a clock advancing (see `main-account-hard-lock-policy`).
+ * - Policy path: evidence remains stored, while an elapsed reset makes its judgement unknown
+ *   and requests a fresh measurement.
  */
 
 const ACCOUNT = "__main__";
@@ -125,27 +125,39 @@ describe("weekly window rollover", () => {
     expect(getAccountQuota(ACCOUNT)?.shortPercent).toBe(12);
   });
 
-  test("the policy snapshot never expires a weekly reading on its own", () => {
+  test("the policy snapshot retains an expired reading while its window requests recheck", () => {
     // Same expired-deadline input, but published as policy evidence for the hard lock.
     observePolicy({ weeklyPercent: 99, weeklyResetAt: secondsFromNow(-3600) });
 
-    // "A predicted reset is not recovery evidence" (#hard-lock contract): the clock passing is
-    // not an observation, so the blocking tuple must survive verbatim...
-    expect(getMainPolicyQuota()?.weeklyPercent).toBe(99);
+    const retained = getMainPolicyQuota();
+    expect(retained?.weeklyPercent).toBe(99);
+    expect(getMainAccountHardLockStatus({ codexMainAccountHardLock: true })).toMatchObject({
+      state: "unknown", recheck: true, windows: [{ kind: "long", state: "reset-passed", percent: 99 }],
+    });
+    expect(getMainPolicyQuota()).toEqual(retained);
 
-    // ...and an observation that only moves the deadline is not a recovery either.
+    // A reset-only observation does not replace the stored usage tuple.
     observePolicy({ weeklyResetAt: secondsFromNow(1200) });
-    expect(getMainPolicyQuota()?.weeklyPercent).toBe(99);
+    expect(getMainPolicyQuota()).toEqual({ ...retained, updatedAt: expect.any(Number) });
+    expect(isMainAccountHardLocked({ codexMainAccountHardLock: true })).toBe(false);
+  });
+
+  test("a reset-only observation cannot release a live blocking reading", () => {
+    observePolicy({ weeklyPercent: 99, weeklyResetAt: secondsFromNow(3600) });
+    const retained = getMainPolicyQuota();
+    observePolicy({ weeklyResetAt: secondsFromNow(7200) });
+    expect(getMainPolicyQuota()).toEqual({ ...retained, updatedAt: expect.any(Number) });
     expect(isMainAccountHardLocked({ codexMainAccountHardLock: true })).toBe(true);
   });
 
-  test("a credits-only refresh never expires a blocking policy reading", () => {
-    // Policy evidence for the hard lock must only change through an explicit lower observation:
-    // a credits-only refresh after the weekly deadline has passed is not one.
+  test("a credits-only refresh retains an expired policy reading for recheck", () => {
+    // A credits-only refresh cannot replace the retained usage tuple.
     observePolicy({ weeklyPercent: 99, weeklyResetAt: secondsFromNow(-3600) });
     observePolicy(creditsOnly);
     expect(getMainPolicyQuota()?.weeklyPercent).toBe(99);
-    expect(isMainAccountHardLocked({ codexMainAccountHardLock: true })).toBe(true);
+    expect(getMainAccountHardLockStatus({ codexMainAccountHardLock: true })).toMatchObject({
+      state: "unknown", recheck: true, windows: [{ kind: "long", state: "reset-passed", percent: 99 }],
+    });
   });
 
   test("a redeemed ticket on a credits-only refresh does not release the policy block", () => {
@@ -157,7 +169,7 @@ describe("weekly window rollover", () => {
 
   test("a genuinely lower weekly observation still releases the policy block", () => {
     // The escape hatch has to stay real, otherwise the guard would be a permanent trap.
-    observePolicy({ weeklyPercent: 99, weeklyResetAt: secondsFromNow(-3600) });
+    observePolicy({ weeklyPercent: 99, weeklyResetAt: secondsFromNow(3600) });
     expect(isMainAccountHardLocked({ codexMainAccountHardLock: true })).toBe(true);
 
     observePolicy({ weeklyPercent: 4, weeklyResetAt: secondsFromNow(604_800) });

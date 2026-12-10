@@ -1,4 +1,5 @@
 import type { Server, ServerWebSocket } from "bun";
+import { upstreamRelayUrl } from "./upstream-relay-url";
 
 // Bound both legs: the WebSocket client API cannot pause reads, so an overloaded peer must
 // see an explicit close instead of an unbounded queue or silently dropped frames.
@@ -33,12 +34,15 @@ function sendDownstream(state: RelayState, frame: Frame): void {
   } else state.pending.push(frame);
 }
 
-export async function upgradeRelay<T>(req: Request, server: Server<T>, upstreamBase: string): Promise<Response | undefined> {
-  const original = new URL(req.url);
-  const upstreamUrl = new URL(upstreamBase);
-  upstreamUrl.pathname = original.pathname;
-  upstreamUrl.search = original.search;
+/** The upstream WebSocket URL: the base's own path stays in front, as `relayToUpstream` keeps it for HTTP. */
+export function relayUpstreamUrl(requestUrl: string, upstreamBase: string): URL {
+  const upstreamUrl = upstreamRelayUrl(upstreamBase, requestUrl);
   upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:";
+  return upstreamUrl;
+}
+
+export async function upgradeRelay<T>(req: Request, server: Server<T>, upstreamBase: string): Promise<Response | undefined> {
+  const upstreamUrl = relayUpstreamUrl(req.url, upstreamBase);
   const headers = new Headers(req.headers);
   for (const name of ["host", "connection", "upgrade", "proxy-authorization", "proxy-connection", "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol"]) headers.delete(name);
   const protocols = (req.headers.get("sec-websocket-protocol") ?? "").split(",").map(x => x.trim()).filter(Boolean);

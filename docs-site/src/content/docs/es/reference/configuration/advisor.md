@@ -63,6 +63,12 @@ Puedes administrarlo en **Advisor** —la casilla para compartir contexto empiez
 
 ## Mismo modelo que el principal
 
+En la página **Advisor**, elige otro modelo concreto en **Modelo alternativo** para los
+agentes que pasan por el proxy y usan el modelo principal de Advisor. Guarda los cambios.
+Si dejas este campo vacío, se omite esa consulta.
+La conexión automática de MCP es independiente. Las consultas externas de MCP usan el
+modelo principal de Advisor.
+
 Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor. En la ruta traducida, el proxy también registra una sola línea `[advisor] skipped same-model`.
 
 ```sh

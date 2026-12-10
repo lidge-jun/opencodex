@@ -511,13 +511,13 @@ Native steering retains fixed phase deadlines and reconciled replay output; see 
 
 Native steering generation overrides, explicit public-API eligibility and the consent-gated wire probe follow the [shared control contract](transports/streaming-health.md#steering-settings-public-api-and-diagnostic-probe); this owner does not change routing or execute diagnostic tools.
 
-`compactionRouting` is a persisted configuration setting. Its model and optional effort follow the
-[Responses trigger contract](transports/responses-failover.md#compaction-routing-overrides). Dashboard Overview
-provides labeled model, trigger, source-scope and effort selectors and warns which provider (or combo targets,
-via `GET /api/combos`) receives the full conversation. The source-scope picker edits `sourceModels` as exact
+`compactionRouting` is a persisted configuration setting. Its model and optional effort follow the [Responses trigger contract](transports/responses-failover.md#compaction-routing-overrides).
+Dashboard Overview provides labeled model, trigger, source-scope and effort selectors and warns which provider (or combo targets, via `GET /api/combos`) receives the full conversation. The source-scope picker edits `sourceModels` as exact
 model or `provider/*` selectors, keeps saved selectors missing from the catalog visible, and refuses an empty
 selection because the schema would drop the override. The model checklist is searchable and renders at most 300 matches without dropping hidden selections. `GET /api/settings` returns the override or null;
-`PUT /api/settings` accepts a validated object or null to clear it; a failed save restores live settings and deletion provenance while the dashboard keeps the draft for retry. The same panel previews read-only prompt variants (`routedCompactionPromptDefaults`) and edits `compactionAdditionalInstructions` separately from routing, with their proxy-only scope and outbound destination labeled.
+`PUT /api/settings` accepts a validated object or null to clear it; a failed save restores live settings and deletion provenance while the dashboard keeps the draft for retry. The same panel previews read-only prompt variants (`routedCompactionPromptDefaults`) and edits `compactionAdditionalInstructions` separately from routing, with their proxy-only scope and outbound destination labeled. The separate `compactionRecovery` editor reads `GET /api/settings` after an unconfirmed save and keeps the current draft. A failed read offers a read retry before another save.
+
+`GET /api/settings` and successful settings writes return a snapshot of `compactionRecovery` with its opaque `compactionRecoveryRevision`. A write carrying `expectedCompactionRecoveryRevision` reads the persisted recovery setting under the shared configuration lock before checking the revision and saving. A stale revision rejects the entire write with HTTP 409 and `compaction_recovery_conflict`; a fresh GET then exposes the adopted value and revision. Every published management write targeting recovery advances the revision, including a clear or a repeat of the current value. Reconciliation of a changed CLI value also advances it. A server restart issues fresh revisions.
 
 `src/server/gui-static.ts` serves the dashboard from `gui/dist`, with `OPENCODEX_GUI_DIST` taking
 priority. A standalone binary resolves the copied directory beside `ocx`, then the desktop bundle's resource directory

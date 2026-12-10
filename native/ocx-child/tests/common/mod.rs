@@ -323,7 +323,7 @@ pub fn run_bin(
     } else {
         cmd.stdin(Stdio::null());
     }
-    let mut child = cmd.spawn().unwrap();
+    let mut child = spawn_child(&mut cmd).unwrap();
     if let Some(input) = stdin_bytes {
         child.stdin.take().unwrap().write_all(input).unwrap();
     }
@@ -482,4 +482,53 @@ pub fn attach_args<'a>(
         "--listen-port",
         listen_port,
     ]
+}
+
+/// Executables a test writes and the children it spawns are serialized against each other. A fork on
+/// another test thread while a binary is still open for writing inherits that write descriptor until
+/// the child execs, and executing the binary inside that window fails with ETXTBSY ("Text file busy").
+/// `Command::spawn` returns only after the child has exec'd (or failed to), so holding the shared side
+/// across it guarantees no forked child can be holding a write descriptor when a written file is run.
+static EXEC_FILE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Write `bytes` as an owner-executable file while no child can be mid-spawn.
+pub fn write_executable(path: &Path, bytes: &[u8]) {
+    let _guard = EXEC_FILE_LOCK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fs::write(path, bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+/// Spawn `cmd` while no executable is being written; see [`write_executable`].
+pub fn spawn_child(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let _guard = EXEC_FILE_LOCK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cmd.spawn()
+}
+
+/// Loopback listen ports already handed to a test in this process. `pick_ephemeral_link_port` only
+/// proves a port is free at that moment and then releases it, so two tests running in parallel could
+/// be handed the same port; the second detached serve then exits before readiness. A port is never
+/// handed out twice within one test process.
+static HANDED_OUT_LINK_PORTS: Mutex<std::collections::BTreeSet<u16>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// A free loopback listen port that no other test in this process has been given.
+pub fn unique_link_port() -> u16 {
+    let mut handed_out = HANDED_OUT_LINK_PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for _ in 0..1024 {
+        let port = ocx_child::daemon::pick_ephemeral_link_port().unwrap();
+        if handed_out.insert(port) {
+            return port;
+        }
+    }
+    panic!("no loopback listen port left that this test process has not already used");
 }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ import { captureMainQuotaWriter, observeMainQuotaCredential } from "../../src/co
 import { clearAccountQuota, getAccountQuota, parseUsageQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { hasSpendableCodexCredits } from "../../src/codex/quota-types";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, pickLowestUsageCodexAccount } from "../../src/codex/routing";
+import { getEligiblePoolAccounts } from "../../src/codex/routing/selection";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -255,13 +256,66 @@ test("the client sees the credits remedy, not cooldown-clearing advice", () => {
   expect(message).not.toContain("clear-cooldown");
 });
 
-test("with the default hard lock on, allowing credits does not lift the main lock", async () => {
-  // The two policies are separate on purpose: the lock (98% by default) still stops the main
-  // login first, and the dashboard says so next to the main account's credits switch.
+test("with the default hard lock on, allowing credits with a fresh spendable balance bypasses the main lock", async () => {
+  // Spending credits after the limit is the operator's explicit choice, so the local lock must not
+  // shadow it: a full window with a fresh spendable balance serves from credits.
   const cfg = config();
   delete cfg.codexMainAccountHardLock;
   setCodexAccountCreditsAfterLimit(cfg, MAIN, true);
   mainWeekly(100, Date.now() + DAY_MS);
+  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool")).resolves.toBeDefined();
+});
+
+test("with the default hard lock on, allowing credits without a spendable balance keeps the main lock first", async () => {
+  const cfg = config();
+  delete cfg.codexMainAccountHardLock;
+  setCodexAccountCreditsAfterLimit(cfg, MAIN, true);
+  const writer = captureMainQuotaWriter(accountId);
+  if (!writer) throw new Error("fixture identity must be observed first");
+  setAccountQuotaFromParsed(MAIN, { weeklyPercent: 100, weeklyResetAt: Date.now() + DAY_MS,
+    credits: { hasCredits: true, balance: 0, observedAt: Date.now() } }, undefined, writer);
   await expect(resolveCodexAuthContext(new Headers(), cfg, "pool"))
     .rejects.toBeInstanceOf(CodexMainAccountHardLockError);
+});
+
+describe("credits-last pool selection with the main-account hard lock", () => {
+  function creditsLastConfig(): OcxConfig {
+    const cfg = config();
+    delete cfg.codexMainAccountHardLock;
+    cfg.codexPool = { ...(cfg.codexPool ?? {}), creditsLast: true };
+    return cfg;
+  }
+  function mainReading(percent: number, balance: number): void {
+    const writer = captureMainQuotaWriter(accountId);
+    if (!writer) throw new Error("fixture identity must be observed first");
+    setAccountQuotaFromParsed(MAIN, { weeklyPercent: percent, weeklyResetAt: Date.now() + DAY_MS,
+      credits: { hasCredits: true, balance, observedAt: Date.now() } }, undefined, writer);
+  }
+
+  test("a hard-locked main stays out of the candidate list and the pool serves", () => {
+    const cfg = creditsLastConfig();
+    addPoolAccount(cfg);
+    mainReading(99, 0);
+    expect(getEligiblePoolAccounts(cfg, undefined, Date.now())).toEqual([POOL]);
+  });
+
+  test("credits-last never revives a hard-locked main, even when the pool needs credits", () => {
+    const cfg = creditsLastConfig();
+    addPoolAccount(cfg);
+    setCodexAccountCreditsAfterLimit(cfg, POOL, true);
+    setAccountQuotaFromParsed(POOL, { weeklyPercent: 100, weeklyResetAt: Date.now() + DAY_MS,
+      credits: { hasCredits: true, balance: 10, observedAt: Date.now() } });
+    mainReading(99, 0);
+    expect(getEligiblePoolAccounts(cfg, undefined, Date.now())).toEqual([POOL]);
+  });
+
+  test("a main allowed to spend credits is eligible again but still goes after included usage", () => {
+    const cfg = creditsLastConfig();
+    addPoolAccount(cfg);
+    setCodexAccountCreditsAfterLimit(cfg, MAIN, true);
+    mainReading(100, 25);
+    expect(getEligiblePoolAccounts(cfg, undefined, Date.now())).toEqual([POOL]);
+    cfg.codexAccounts = [];
+    expect(getEligiblePoolAccounts(cfg, undefined, Date.now())).toEqual([MAIN]);
+  });
 });

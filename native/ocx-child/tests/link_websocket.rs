@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use common::{Scratch, run_bin};
-use ocx_child::daemon::{pick_ephemeral_link_port, send_attested_shutdown};
+use ocx_child::daemon::send_attested_shutdown;
 use ocx_child::http_wire::{
     read_bounded_body, read_request_head, read_response_head, validate_and_sanitize_request_headers,
 };
@@ -250,7 +250,7 @@ fn relay(scratch: &Scratch, home_port: u16, parity: &mpsc::Receiver<()>, gate: b
     let codex_home = scratch.0.join("codex");
     std::fs::create_dir_all(&ocx_home).unwrap();
     std::fs::create_dir_all(&codex_home).unwrap();
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let cred = format!("{{\"apiKeyId\":\"{KEY_ID}\",\"key\":\"{TOKEN}\"}}");
     let (rc, _, err) = run_bin(
         &ocx_home,

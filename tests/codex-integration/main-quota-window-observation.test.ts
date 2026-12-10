@@ -90,7 +90,7 @@ describe("declared short-window producer evidence", () => {
         calls += 1;
         const data = { plan_type: "plus", rate_limit: {
           primary_window: { used_percent: percent,
-            limit_window_seconds: 18_000, reset_at: 1 },
+            limit_window_seconds: 18_000, reset_at: 4_000_000_000 },
           secondary_window: { used_percent: 0, limit_window_seconds: 604_800 },
           tertiary_window: { used_percent: 0 },
         } };
@@ -130,7 +130,7 @@ describe("declared short-window producer evidence", () => {
       const enabled = { codexMainAccountHardLock: true };
       const headers = new Headers({
         "x-codex-primary-used-percent": "0", "x-codex-primary-window-minutes": "300",
-        "x-codex-primary-reset-at": "1", "x-codex-secondary-used-percent": "0",
+        "x-codex-primary-reset-at": "4000000000", "x-codex-secondary-used-percent": "0",
         "x-codex-tertiary-used-percent": "0",
       });
       headers.set(`x-codex-${slot}-used-percent`, String(value));

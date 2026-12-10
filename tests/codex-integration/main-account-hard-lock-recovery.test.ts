@@ -143,7 +143,7 @@ afterEach(async () => {
 });
 
 describe("main hard-lock background recovery", () => {
-  test("known reset rechecks metadata on a capped schedule and never unlocks by time (#7312)", async () => {
+  test("known reset rechecks metadata on a capped schedule and requests recheck after reset (#7312)", async () => {
     let now = Date.now();
     const clock = spyOn(Date, "now").mockImplementation(() => now);
     try {
@@ -171,9 +171,9 @@ describe("main hard-lock background recovery", () => {
       // Six hours of one-minute sweeps stay within the hourly cap plus the ramp.
       expect(readAt.length).toBeGreaterThanOrEqual(6);
       expect(readAt.length).toBeLessThanOrEqual(10);
-      // Reaching the predicted reset is not proof: a still-blocked read keeps the lock.
+      // At the deadline the old reading requests a fresh check instead of blocking.
       await runMainAccountHardLockRecovery(config());
-      expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+      expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
       now += 60 * 60_000;
       const recovery = fetchWith(async () => usage(0));
       await runMainAccountHardLockRecovery(config());
@@ -210,7 +210,7 @@ describe("main hard-lock background recovery", () => {
       const calls = fetchWith(async () => usage(0));
       for (; now < deadline; now += 60_000) await runMainAccountHardLockRecovery(cfg);
       expect(calls).toEqual([]);
-      expect(getMainAccountHardLockStatus(cfg).state).toBe("blocked");
+      expect(getMainAccountHardLockStatus(cfg).state).toBe("unknown");
     } finally { clock.mockRestore(); }
   });
 
@@ -311,7 +311,7 @@ describe("main hard-lock background recovery", () => {
         await runMainAccountHardLockRecovery(config());
       }
       expect(calls).toEqual([whamUrl]);
-      expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+      expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
       now += 60_000;
       await fetchMainAccountInfo(true);
       expect(calls).toHaveLength(2);
@@ -396,7 +396,7 @@ describe("main hard-lock background recovery", () => {
       await fetchMainAccountInfo(true);
       await fetchMainAccountInfo(true);
       expect(calls).toHaveLength(1);
-      expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+      expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
       now += 300_000;
       await fetchMainAccountInfo(true);
       expect(calls).toHaveLength(2);
@@ -414,11 +414,13 @@ describe("main hard-lock background recovery", () => {
       await runMainAccountHardLockRecovery(config());
       expect(calls).toEqual([whamUrl, whamUrl]);
       expect(isAccountNeedsReauth(MAIN)).toBe(false);
-      expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+      expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
     } finally { clock.mockRestore(); }
   });
 
   test.each([401, 403])("terminal HTTP %s keeps reauth quarantine", async status => {
+    clearAccountQuota();
+    setAccountQuotaFromParsed(MAIN, { shortPercent: 99, shortWindowSeconds: 18_000 }, undefined, captureMainQuotaWriter(accountId));
     let now = Date.now();
     const clock = spyOn(Date, "now").mockImplementation(() => now);
     const calls = fetchWith(async () => Response.json({ detail: { code: "invalid_workspace_selected" } }, { status }));
@@ -478,7 +480,7 @@ describe("main hard-lock background recovery", () => {
         await runMainAccountHardLockRecovery(config());
         expect(calls).toHaveLength(count + 1);
       }
-      expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+      expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
     } finally { clock.mockRestore(); }
   });
 
@@ -584,7 +586,7 @@ describe("main hard-lock background recovery", () => {
           // Ordinary callers retain the parsed result; only authoritative publication is fenced.
           expect(result.info.quota?.weeklyPercent).toBe(64);
           expect(getMainPolicyQuota()).toEqual(policy);
-          expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+          expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
           expect(getAccountQuota(MAIN)).toEqual(display);
           expect(getMainAccountInfoCache()).toEqual(info);
           expect(isAccountNeedsReauth(MAIN)).toBe(true);
@@ -634,7 +636,7 @@ describe("main hard-lock background recovery", () => {
       expect(main?.plan).toBe("plus");
       expect(main?.quota?.shortPercent).toBe(99);
       expect(main?.quota?.weeklyPercent).toBeUndefined();
-      expect(main?.mainAccountHardLock?.state).toBe("blocked");
+      expect(main?.mainAccountHardLock?.state).toBe("unknown");
       expect(getMainAccountInfoCache()).toEqual(cached);
     } finally {
       finish.resolve();
@@ -688,7 +690,7 @@ describe("main hard-lock background recovery", () => {
           } else {
             expect(getMainAccountInfoCache()).toEqual(cached);
             expect(getMainPolicyQuota()).toEqual(policy);
-            expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+            expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
             expect(isAccountNeedsReauth(MAIN)).toBe(status === 200);
             expect(snapshot.quotaRefresh).toBeUndefined();
             if (status === 200) expect(snapshot.infoUnpublished).toBe(true);
@@ -750,7 +752,7 @@ describe("main hard-lock background recovery", () => {
           } else {
             expect(getMainAccountInfoCache()).toEqual(info);
             expect(getMainPolicyQuota()).toEqual(policy);
-            expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+            expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
             expect(isAccountNeedsReauth(MAIN)).toBe(false);
             expect(result.info).toEqual(info);
             expect(result.quotaRefresh).toBeUndefined();
@@ -828,7 +830,7 @@ describe("main hard-lock background recovery", () => {
     const calls = fetchWith(async () => usage(percent));
     const cfg = config();
     await fetchMainAccountInfo(true);
-    expect(getMainAccountHardLockStatus(cfg)).toMatchObject({ enabled: true, state: "blocked" });
+    expect(getMainAccountHardLockStatus(cfg)).toMatchObject({ enabled: true, state: "unknown" });
     percent = 0;
     let afterTick: (() => void) | undefined;
     const registration = spyOn(sweeper, "registerStateSweepAfterTick").mockImplementation(entry => {
@@ -930,7 +932,7 @@ describe("main hard-lock background recovery", () => {
       expect(isAccountNeedsReauth(MAIN)).toBe(true);
       expect(calls).toEqual([tokenUrl]);
       expect(getMainPolicyQuota()).toEqual(retained);
-      expect(getMainAccountHardLockStatus(config())).toMatchObject({ enabled: true, state: "blocked" });
+      expect(getMainAccountHardLockStatus(config())).toMatchObject({ enabled: true, state: "unknown" });
       expect(getNativeMainProfileRequestCount()).toBe(0);
     } finally {
       response.resolve(Response.json(refreshed));
@@ -967,12 +969,14 @@ describe("main hard-lock background recovery", () => {
     await runMainAccountHardLockRecovery(config());
     expect(calls).toEqual(kind === "missing-token" ? [] : [whamUrl]);
     expect(getMainPolicyQuota()).toEqual(retained);
-    expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+    expect(getMainAccountHardLockStatus(config()).state).toBe("unknown");
     expect(isAccountNeedsReauth(MAIN)).toBe(false);
     expect(getNativeMainProfileRequestCount()).toBe(0);
   });
 
   test("fresh zero releases policy without unpausing or clearing unrelated cooldown", async () => {
+    clearAccountQuota();
+    setAccountQuotaFromParsed(MAIN, { shortPercent: 99, shortWindowSeconds: 18_000 }, undefined, captureMainQuotaWriter(accountId));
     const cfg = config();
     cfg.pausedCodexAccountIds = [MAIN];
     const now = Date.now();

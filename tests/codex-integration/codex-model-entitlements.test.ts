@@ -1980,17 +1980,20 @@ describe("the denial reader honours a caller's account read fence", () => {
     // account questions on this request can never disagree about what it may read.
     const authCalls = [...authContext.matchAll(/cachedDeniedCodexAccountIdsForModel\(/g)]
       .map(match => authContext.slice(match.index ?? 0, (match.index ?? 0) + 400));
-    expect(authCalls).toHaveLength(1);
-    expect(authCalls[0]).toContain("excludeAccountIds");
+    expect(authCalls).toHaveLength(2);
+    for (const call of authCalls) expect(call).toContain("excludeAccountIds");
+    expect(authCalls[1]).toContain("observedOnly: true");
 
     // Both previews in request-prepare, including the one rebuilt after encrypted-task recovery.
     const previewCalls = [...prepare.matchAll(/cachedDeniedCodexAccountIdsForModel\(/g)]
       .map(match => prepare.slice(match.index ?? 0, (match.index ?? 0) + 400));
-    expect(previewCalls).toHaveLength(2);
+    expect(previewCalls).toHaveLength(4);
     for (const call of previewCalls) expect(call).toContain("excludeAccountIds:");
     expect(previewCalls[0]).toContain("nativeMainReadsForbidden");
     // Recovery evaluates the drain against its own, later view rather than the one captured
     // before decryption.
-    expect(previewCalls[1]).toContain("recoveryNativeMainBlocked");
+    expect(previewCalls[1]).toContain("observedOnly: true");
+    expect(previewCalls[2]).toContain("recoveryNativeMainBlocked");
+    expect(previewCalls[3]).toContain("observedOnly: true");
   });
 });

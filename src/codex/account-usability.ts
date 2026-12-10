@@ -30,6 +30,8 @@ export interface CodexAccountUsabilityOptions {
   deniedModelAccountIds?: ReadonlySet<string>;
   /** Request-local order among already eligible accounts for automatic Daybreak selection. Lower is newer. */
   daybreakAccountRanks?: ReadonlyMap<string, number>;
+  /** Exact upstream refusals, a stronger preference than roster absence. */
+  observedDeniedModelAccountIds?: ReadonlySet<string>;
   /**
    * This request's conversation carries live uploaded-file references (#4778).
    *

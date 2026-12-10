@@ -42,6 +42,7 @@ test("diagnostics report only fixed codes and numeric budget facts when history 
     expect(JSON.parse(failure!.line.split("] ")[1]!)).toEqual({ code: "agy_acp_upstream_invalid_argument" });
     const budget = lines.find(e => e.line.includes(":prompt-budget]"));
     const data = JSON.parse(budget!.line.split("] ")[1]!);
+    expect(data.ingressBytes).toBeGreaterThan(data.promptBytes);
     expect(data.blocksClipped + data.blocksDropped).toBeGreaterThan(0);
     expect(data.latestUserPreserved).toBe(true);
     expect(Object.values(data).every(v => typeof v === "number" || typeof v === "boolean")).toBe(true);

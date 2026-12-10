@@ -4,6 +4,6 @@
 /* The consent box is a native checkbox; paint it with the primary (inverse) colour. */
 .advisor-consent-check { accent-color: var(--ocx-accent); }
 /* AdvisorModelSelect renders its own hint under the picker: keep it small inside the row. */
-.advisor-model-row #advisor-model-hint { margin: 6px 0 0; font-size: 12px; line-height: 16px; }
+.advisor-model-row .advisor-model-hint { margin: 6px 0 0; font-size: 12px; line-height: 16px; }
 .advisor-activity-table th, .advisor-activity-table td { white-space: nowrap; }
 }

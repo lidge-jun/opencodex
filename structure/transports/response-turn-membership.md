@@ -12,6 +12,9 @@ Request preparation also carries the admitted caller's process-local identity to
 StepCode's [session pool](../providers/step-cli-transport.md) for capacity accounting,
 including on requests with no thread identity. This field does not grant replay membership.
 
+For a [compaction recovery child](responses-failover.md), request preparation refuses combo
+dispatch and checks the resolved provider against the parent attempt's admitted target.
+
 `src/responses/turn-membership.ts` verifies versioned item IDs bound to that caller,
 thread, turn nonce, item kind and ordinal. IDs prove structural grouping only:
 they do not authenticate payload bytes, completion, execution permission or vendor

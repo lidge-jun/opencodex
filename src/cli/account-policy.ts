@@ -71,8 +71,11 @@ async function useRemaining(args: string[], json: boolean, deps: RuntimeApiDeps)
   if (result.useRemainingQuota) {
     requireEqual(result.autoSwitchThreshold, 0);
     if (id === MAIN_CODEX_ACCOUNT_ID) {
-      requireEqual(result.mainAccountHardLock?.thresholds.short, 100);
-      requireEqual(result.mainAccountHardLock?.thresholds.long, 100);
+      // Use-remaining bypasses the local main-account lock explicitly; it does not raise thresholds.
+      const lock = result.mainAccountHardLock;
+      requireEqual(lock?.state === "blocked", false);
+      requireEqual(lock?.windows?.every(window => window.state !== "blocked"
+        && (window.state !== "unlocked" || window.unlockedBy !== undefined)) ?? true, true);
     }
   }
   return output(result, json, result.useRemainingQuota
