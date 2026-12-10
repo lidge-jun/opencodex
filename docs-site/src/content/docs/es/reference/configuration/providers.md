@@ -997,8 +997,9 @@ Experimental: con `OPENCODEX_CURSOR_HELD_RUN=1` en el entorno del proxy, una eje
 Grok 4.7 sigue abierta mientras el cliente ejecuta una herramienta solicitada, y el resultado se envía
 por esa misma ejecución. Sin esa variable, la siguiente solicitud abre una ejecución nueva que el
 modelo puede leer como un turno nuevo del usuario. La ejecución retenida solo se usa cuando la siguiente
-solicitud responde con texto a todas las llamadas pendientes de la misma cuenta, conversación y modelo;
-cualquier otro caso, el transporte HTTP/1.1, una ejecución inactiva durante 10 minutos o una
+solicitud responde con texto a todas las llamadas pendientes de la misma cuenta, conversación y modelo.
+Un cambio de URL, permisos de ejecución, configuración MCP o catálogo de herramientas del cliente inicia
+una ejecución nueva con la configuración actual. Un resultado sin correspondencia, el transporte HTTP/1.1, una ejecución inactiva durante 10 minutos o una
 ejecución cerrada porque hay más de 24 retenidas (primero la más antigua) vuelve a reenviar el historial. Está desactivado de forma predeterminada.
 
 La escalera de optimización del Cursor Router se expone como ids de Codex separados porque el selector no puede representar los parámetros de modelo específicos de Cursor:

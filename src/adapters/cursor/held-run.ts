@@ -14,7 +14,9 @@ import { decodeCursorCallId } from "./call-id";
 import { McpResultSchema, type ExecServerMessage, type McpResult } from "./gen/agent_pb";
 import { activePromptText, cursorToolResultPart } from "./protobuf-request";
 import { cursorToolsForActivePrompt } from "./tool-guidance";
-import { cursorRequestUsesCodeMode } from "./tool-naming";
+import { cursorRequestAdvertisesApplyPatch, cursorRequestUsesCodeMode } from "./tool-naming";
+import { effectiveCursorNativeExecAllow } from "./exec-policy";
+import { resolveMcpServers } from "./mcp-config";
 import { registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import { isPinnedHttp1 } from "../../lib/upstream-http-version";
 import type { CursorRunRequest } from "./types";
@@ -107,12 +109,49 @@ export class HeldCursorRunGoneError extends Error {
 /** What the registry and the request factory need from a parked transport. */
 export interface HeldCursorRunOwner extends CursorTransport {
   closeHeld(): Promise<void>;
-  armHeldRun(key: string | undefined, modelId?: string): void;
+  armHeldRun(key: string, modelId: string, policy: string): void;
   adoptHeldRun(input: CursorTransportFactoryInput, resume: HeldCursorResume): CursorTransport;
 }
 
 function isHeldRunCapable(transport: CursorTransport): transport is HeldCursorRunOwner {
   return typeof (transport as Partial<HeldCursorRunOwner>).armHeldRun === "function";
+}
+
+function heldRunTools(request: CursorRunRequest) {
+  if (!request.tools?.length) return [];
+  return cursorToolsForActivePrompt(request.tools, activePromptText(request), request.toolChoice) ?? [];
+}
+
+/** Image preparation can rewrite prompt text; both requests share the same tool objects. */
+export function sameHeldRunToolSelection(before: CursorRunRequest, prepared: CursorRunRequest): boolean {
+  const initial = heldRunTools(before);
+  const actual = heldRunTools(prepared);
+  return initial === actual || (initial.length === actual.length && initial.every((tool, index) => tool === actual[index]));
+}
+
+// The live connection owns its original executors, MCP manager and advertised catalog.
+// Retain only a digest: server definitions can contain private headers and environment values.
+function heldRunPolicy(input: CursorTransportFactoryInput, request: CursorRunRequest): string | undefined {
+  const { provider } = input;
+  try {
+    const servers = resolveMcpServers(provider);
+    const desktop = provider.desktopExecutor;
+    const hash = createHash("sha256").update(JSON.stringify([
+      provider.baseUrl || null,
+      effectiveCursorNativeExecAllow(provider, input.requestDeclaresFullAccess === true),
+      desktop?.computerUseCommand || desktop?.recordScreenCommand ? desktop : null,
+      servers,
+      servers.length ? [provider.mcpMaxTools, provider.mcpMaxSchemaBytes, provider.mcpMaxResultBytes] : null,
+      request.toolChoice ?? "auto", request.parallelToolCalls === true, request.suppressDefaultCursorToolCatalog === true,
+      cursorRequestAdvertisesApplyPatch(request.tools, request.toolChoice),
+    ]));
+    // Hash one definition at a time rather than materializing another copy of the complete catalog.
+    for (const tool of heldRunTools(request)) hash.update("\0").update(JSON.stringify(tool));
+    return hash.digest("hex");
+  } catch {
+    // If this input cannot be compared, keep it on the ordinary fresh-transport path.
+    return undefined;
+  }
 }
 
 /**
@@ -134,25 +173,26 @@ export function cursorHeldRunTransportFactory(
   // retry wrapper refuses first (abort, exhausted send budget) leaves it parked under its lease.
   let firstAttempt = true;
   return input => {
+    const policy = heldRunPolicy(input, request);
     if (firstAttempt) {
       firstAttempt = false;
       const entry = takeHeldCursorRun(key);
       if (entry) {
         let results: ReturnType<typeof matchHeldRunResults>;
         try {
-          results = entry.modelId === request.modelId ? matchHeldRunResults(request, entry.pending) : undefined;
+          results = policy !== undefined && entry.policy === policy && entry.modelId === request.modelId
+            ? matchHeldRunResults(request, entry.pending) : undefined;
         } catch {
           results = undefined;
         }
         if (results) {
-          entry.owner.armHeldRun(key, request.modelId);
           return entry.owner.adoptHeldRun(input, { results });
         }
         void entry.owner.closeHeld().catch(() => undefined);
       }
     }
     const transport = makeTransport(input);
-    if (isHeldRunCapable(transport)) transport.armHeldRun(key, request.modelId);
+    if (policy !== undefined && isHeldRunCapable(transport)) transport.armHeldRun(key, request.modelId, policy);
     return transport;
   };
 }
@@ -161,6 +201,7 @@ export interface HeldCursorRunEntry {
   owner: HeldCursorRunOwner;
   pending: HeldCursorExec[];
   modelId: string;
+  policy: string;
 }
 
 interface Slot extends HeldCursorRunEntry {
@@ -228,7 +269,7 @@ export function takeHeldCursorRun(key: string): HeldCursorRunEntry | undefined {
   if (!slot) return undefined;
   held.delete(key);
   clearTimeout(slot.timer);
-  return { owner: slot.owner, pending: slot.pending, modelId: slot.modelId };
+  return { owner: slot.owner, pending: slot.pending, modelId: slot.modelId, policy: slot.policy };
 }
 
 /** Drop a parked run the stream itself ended (the owner already tears down). */

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { createLiveCursorTransport, type LiveCursorTransport } from "../../../src/adapters/cursor/live-transport";
@@ -12,6 +12,7 @@ import {
   matchHeldRunResults,
   parkHeldCursorRun,
   resetHeldCursorRunsForTests,
+  sameHeldRunToolSelection,
   takeHeldCursorRun,
   HELD_RUN_MAX,
   type HeldCursorRunOwner,
@@ -22,7 +23,8 @@ import { encodeConnectFrame } from "../../../src/adapters/cursor/framing";
 import { cursorToolWireName } from "../../../src/adapters/cursor/tool-naming";
 import { createTestTranslatorBudget } from "../../helpers/translator-budget";
 import type { CursorRunRequest, CursorServerMessage } from "../../../src/adapters/cursor/types";
-import type { CursorTransportFactoryInput } from "../../../src/adapters/cursor/transport";
+import type { CursorTransport, CursorTransportFactoryInput } from "../../../src/adapters/cursor/transport";
+import type { OcxProviderConfig } from "../../../src/types";
 import {
   AgentClientMessageSchema,
   AgentServerMessageSchema,
@@ -40,7 +42,7 @@ const PROVIDER_ID = "opencodex-responses";
 const ON = { OPENCODEX_CURSOR_HELD_RUN: "1" } as NodeJS.ProcessEnv;
 const MODEL = "cursor-grok-4.6-high";
 const TOKEN = "test-token";
-const provider = { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: TOKEN };
+const provider: OcxProviderConfig = { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: TOKEN };
 const TOOL = { name: "lookup_notes", description: "Look up notes", parameters: { type: "object", properties: {} } };
 const WIRE = cursorToolWireName(TOOL, [TOOL]);
 
@@ -93,11 +95,14 @@ function continuation(results: Array<{ id: string; content: unknown; isError?: b
 async function parkedRun() {
   const stream = new FakeStream();
   const session = new FakeSession();
-  const transport = createLiveCursorTransport({ provider, translatorBudget: createTestTranslatorBudget(), headers: new Headers(), clientToolFinalizeGraceMs: 1 }) as LiveCursorTransport;
+  const request = firstRequest();
+  const input = { provider, translatorBudget: createTestTranslatorBudget(), headers: new Headers(), clientToolFinalizeGraceMs: 1 };
+  const factory = cursorHeldRunTransportFactory(createLiveCursorTransport, request, provider, TOKEN, ON);
+  const transport = factory(input) as LiveCursorTransport;
   transport.stream = stream as never;
   transport.session = session as never;
   const first = { events: [] as CursorServerMessage[], finished: 0, failed: undefined as Error | undefined, parked: 0 };
-  const state = transport.prepareTurnState(firstRequest()).buildState();
+  const state = transport.prepareTurnState(request).buildState();
   const binding = {
     state,
     push: (event: CursorServerMessage) => { first.events.push(event); },
@@ -107,19 +112,64 @@ async function parkedRun() {
   };
   transport.currentBinding = binding;
   transport.pipeline = attachCursorStreamPipeline(transport, { useHttp1: false, baseUrl: "", requestId: "", session: session as never, stream: stream as never }, binding);
-  transport.armHeldRun(cursorHeldRunKey("local", "c1", TOKEN), MODEL);
   stream.emit("data", bytes(started("call_1")));
   stream.emit("data", bytes(exec(7, "call_1")));
   await sleep(30);
   return { transport, stream, session, first };
 }
 
-function adopt(request: CursorRunRequest, onRunDispatch = () => {}, signal?: AbortSignal) {
-  const fresh: unknown[] = [];
-  const factory = cursorHeldRunTransportFactory(input => { fresh.push(input); return { run: async function* () {}, writeClient() {} }; }, request, provider as never, TOKEN, ON);
-  const input: CursorTransportFactoryInput = { provider: provider as never, translatorBudget: createTestTranslatorBudget(), headers: new Headers(), onRunDispatch };
+function adopt(request: CursorRunRequest, options: { config?: OcxProviderConfig; onRunDispatch?: () => void; signal?: AbortSignal } = {}) {
+  const { config = provider, onRunDispatch, signal } = options;
+  const fresh = { run: async function* () {}, writeClient() {} };
+  const makeTransport = mock(() => fresh);
+  const factory = cursorHeldRunTransportFactory(makeTransport, request, config, TOKEN, ON);
+  const input: CursorTransportFactoryInput = { provider: config, translatorBudget: createTestTranslatorBudget(), headers: new Headers(), onRunDispatch };
   const transport = factory(input);
-  return { transport, fresh, iterator: () => transport.run(request, signal)[Symbol.asyncIterator]() };
+  return { transport, fresh, makeTransport, iterator: () => transport.run(request, signal)[Symbol.asyncIterator]() };
+}
+
+/** Capture the factory's policy on an inert owner and park it without running a transport. */
+function parkForSelection(config: OcxProviderConfig) {
+  let armed: { key: string; modelId: string; policy: string } | undefined;
+  const owner = {
+    async *run() { throw new Error("selection fixture must not run"); },
+    writeClient() { throw new Error("selection fixture must not write frames"); },
+    armHeldRun(key, modelId, policy) {
+      armed = { key, modelId, policy };
+    },
+    adoptHeldRun: mock((): CursorTransport => owner),
+    closeHeld: mock(async () => {}),
+  } satisfies HeldCursorRunOwner;
+  const factory = cursorHeldRunTransportFactory(() => owner, firstRequest(), config, TOKEN, ON);
+  factory({ provider: config, translatorBudget: createTestTranslatorBudget() });
+  if (!armed) throw new Error("selection fixture was not armed");
+  parkHeldCursorRun(armed.key, {
+    owner,
+    modelId: armed.modelId,
+    policy: armed.policy,
+    pending: [{ id: 7, execId: "exec-call_1", callId: "call_1" }],
+  });
+  return owner;
+}
+
+function selectionConfig() {
+  return {
+    ...provider,
+    nativeLocalExec: "on" as const,
+    desktopExecutor: { recordScreenCommand: "inert-desktop-descriptor", timeoutMs: 200 },
+    mcpServers: { notes: { url: "https://notes.invalid/mcp", headers: { "X-Fixture": "first" } } },
+    mcpMaxTools: 8,
+    mcpMaxSchemaBytes: 16384,
+    mcpMaxResultBytes: 32768,
+  };
+}
+
+function expectFreshSelection(owner: ReturnType<typeof parkForSelection>, second: ReturnType<typeof adopt>) {
+  expect(second.transport).toBe(second.fresh);
+  expect(second.makeTransport).toHaveBeenCalledTimes(1);
+  expect(owner.adoptHeldRun).not.toHaveBeenCalled();
+  expect(owner.closeHeld).toHaveBeenCalledTimes(1);
+  expect(heldCursorRunCountForTests()).toBe(0);
 }
 
 function sentMcpResults(stream: FakeStream) {
@@ -128,6 +178,12 @@ function sentMcpResults(stream: FakeStream) {
 }
 
 describe("held Cursor run policy (#8986)", () => {
+  test("prepared prompt text can keep or change the advertised subset of the same tool list", () => {
+    const initial = { ...firstRequest(), tools: [TOOL, { ...TOOL, name: "exec" }] };
+    const prepared = (content: string) => ({ ...initial, messages: [{ role: "user" as const, content }] });
+    expect(sameHeldRunToolSelection(initial, prepared("look up notes"))).toBe(true);
+    expect(sameHeldRunToolSelection(initial, prepared("use any 2 tools"))).toBe(false);
+  });
   test("only Grok 4.6 and 4.7 wire ids hold, and only with the switch on", () => {
     for (const id of ["cursor-grok-4.6-high", "grok-4.6", "grok-4.7-xhigh-fast"]) {
       expect(cursorHeldRunEnabled(id, ON)).toBe(true);
@@ -167,14 +223,56 @@ describe("held Cursor run policy (#8986)", () => {
   test("the registry is single-use, replaces a run for the same key and evicts the oldest past the cap", async () => {
     const closed: string[] = [];
     const owner = (name: string) => ({ closeHeld: async () => { closed.push(name); } }) as unknown as HeldCursorRunOwner;
-    parkHeldCursorRun("k", { owner: owner("a"), pending: [], modelId: MODEL }, 1);
-    parkHeldCursorRun("k", { owner: owner("b"), pending: [], modelId: MODEL }, 2);
+    parkHeldCursorRun("k", { owner: owner("a"), pending: [], modelId: MODEL, policy: "policy-a" }, 1);
+    parkHeldCursorRun("k", { owner: owner("b"), pending: [], modelId: MODEL, policy: "policy-b" }, 2);
     expect(closed).toEqual(["a"]);
-    expect(takeHeldCursorRun("k")?.modelId).toBe(MODEL);
+    expect(takeHeldCursorRun("k")).toMatchObject({ modelId: MODEL, policy: "policy-b" });
     expect(takeHeldCursorRun("k")).toBeUndefined();
-    for (let i = 0; i <= HELD_RUN_MAX; i++) parkHeldCursorRun("k" + i, { owner: owner("n" + i), pending: [], modelId: MODEL }, 10 + i);
+    for (let i = 0; i <= HELD_RUN_MAX; i++) parkHeldCursorRun("k" + i, { owner: owner("n" + i), pending: [], modelId: MODEL, policy: "policy" }, 10 + i);
     expect(heldCursorRunCountForTests()).toBe(HELD_RUN_MAX);
     expect(closed).toContain("n0");
+  });
+});
+
+describe("held Cursor run policy compatibility", () => {
+  test("an equivalent provider and tool surface reuse the parked transport", () => {
+    const owner = parkForSelection(selectionConfig());
+    const request = continuation([{ id: "call_1", content: "ok" }]);
+    request.tools = [structuredClone(TOOL)];
+    const second = adopt(request, { config: selectionConfig() });
+    expect(second.transport).toBe(owner);
+    expect(second.makeTransport).not.toHaveBeenCalled();
+    expect(owner.adoptHeldRun).toHaveBeenCalledTimes(1);
+    expect(owner.closeHeld).not.toHaveBeenCalled();
+    expect(heldCursorRunCountForTests()).toBe(0);
+  });
+
+  test.each<[string, (config: ReturnType<typeof selectionConfig>) => OcxProviderConfig]>([
+    ["native execution allowance", config => ({ ...config, nativeLocalExec: "off" })],
+    ["desktop executor descriptor", config => ({ ...config, desktopExecutor: { ...config.desktopExecutor, timeoutMs: 100 } })],
+    ["MCP connection descriptor", config => ({ ...config, mcpServers: { notes: { ...config.mcpServers.notes, url: "https://other.invalid/mcp" } } })],
+    ["MCP tool count limit", config => ({ ...config, mcpMaxTools: 4 })],
+    ["MCP schema size limit", config => ({ ...config, mcpMaxSchemaBytes: 8192 })],
+    ["MCP result size limit", config => ({ ...config, mcpMaxResultBytes: 16384 })],
+  ])("a change in %s releases the parked run and selects a fresh transport", (_name, changeConfig) => {
+    const config = selectionConfig();
+    const owner = parkForSelection(config);
+    const second = adopt(continuation([{ id: "call_1", content: "ok" }]), { config: changeConfig(config) });
+    expectFreshSelection(owner, second);
+  });
+
+  test("an in-place change to nested MCP config invalidates the parked snapshot", () => {
+    const config = selectionConfig();
+    const owner = parkForSelection(config);
+    config.mcpServers.notes.headers["X-Fixture"] = "updated";
+    expectFreshSelection(owner, adopt(continuation([{ id: "call_1", content: "ok" }]), { config }));
+  });
+
+  test("a changed advertised client tool schema requires a fresh transport", () => {
+    const owner = parkForSelection(provider);
+    const request = continuation([{ id: "call_1", content: "ok" }]);
+    request.tools = [{ ...TOOL, parameters: { type: "object", properties: { note: { type: "string" } } } }];
+    expectFreshSelection(owner, adopt(request));
   });
 });
 
@@ -199,9 +297,9 @@ describe("held Cursor run on the transport (#8986)", () => {
   test("the continuing request writes one mcpResult on the same stream and reads the rest of the run", async () => {
     const { stream, transport, first } = await parkedRun();
     let dispatches = 0;
-    const second = adopt(continuation([{ id: "call_1", content: "file.txt" }]), () => { dispatches++; });
+    const second = adopt(continuation([{ id: "call_1", content: "file.txt" }]), { onRunDispatch: () => { dispatches++; } });
     expect(second.transport).toBe(transport);
-    expect(second.fresh).toHaveLength(0);
+    expect(second.makeTransport).not.toHaveBeenCalled();
     const iterator = second.iterator();
     const next = iterator.next();
     await sleep(5);
@@ -245,7 +343,7 @@ describe("held Cursor run on the transport (#8986)", () => {
   test("an abort after resume fails only the continuing request", async () => {
     const { first } = await parkedRun();
     const controller = new AbortController();
-    const iterator = adopt(continuation([{ id: "call_1", content: "ok" }]), () => {}, controller.signal).iterator();
+    const iterator = adopt(continuation([{ id: "call_1", content: "ok" }]), { signal: controller.signal }).iterator();
     const next = iterator.next();
     await sleep(5);
     controller.abort();
@@ -268,7 +366,7 @@ describe("held Cursor run on the transport (#8986)", () => {
   test("a request that does not answer the pending exec closes the held run and replays", async () => {
     const { stream } = await parkedRun();
     const second = adopt(continuation([{ id: "call_9", content: "x" }]));
-    expect(second.fresh).toHaveLength(1);
+    expect(second.makeTransport).toHaveBeenCalledTimes(1);
     await sleep(5);
     expect(stream.closeCodes).toContain(8);
     expect(heldCursorRunCountForTests()).toBe(0);
@@ -305,10 +403,10 @@ describe("held Cursor run on the transport (#8986)", () => {
     await parkedRun();
     const request = continuation([{ id: "call_1", content: "ok" }]);
     let built = 0;
-    const factory = cursorHeldRunTransportFactory(input => { built++; return { run: async function* () {}, writeClient() {} }; }, request, provider as never, TOKEN, ON);
+    const factory = cursorHeldRunTransportFactory(() => { built++; return { run: async function* () {}, writeClient() {} }; }, request, provider, TOKEN, ON);
     const controller = new AbortController();
     controller.abort();
-    const input: CursorTransportFactoryInput = { provider: provider as never, translatorBudget: createTestTranslatorBudget(), headers: new Headers() };
+    const input: CursorTransportFactoryInput = { provider, translatorBudget: createTestTranslatorBudget(), headers: new Headers() };
     await expect(runCursorTurnWithRetry(factory, input, request, controller.signal, () => {})).rejects.toBeInstanceOf(Error);
     expect(built).toBe(0);
     expect(heldCursorRunCountForTests()).toBe(1);
@@ -317,8 +415,8 @@ describe("held Cursor run on the transport (#8986)", () => {
   test("through the retry wrapper a resumed attempt reports committed once its tool result is written", async () => {
     const { stream, transport } = await parkedRun();
     const request = continuation([{ id: "call_1", content: "ok" }]);
-    const factory = cursorHeldRunTransportFactory(() => { throw new Error("no fresh transport expected"); }, request, provider as never, TOKEN, ON);
-    const input: CursorTransportFactoryInput = { provider: provider as never, translatorBudget: createTestTranslatorBudget(), headers: new Headers() };
+    const factory = cursorHeldRunTransportFactory(() => { throw new Error("no fresh transport expected"); }, request, provider, TOKEN, ON);
+    const input: CursorTransportFactoryInput = { provider, translatorBudget: createTestTranslatorBudget(), headers: new Headers() };
     const seen: CursorServerMessage[] = [];
     const turn = runCursorTurnWithRetry(factory, input, request, undefined, message => { seen.push(message); });
     await sleep(5);
