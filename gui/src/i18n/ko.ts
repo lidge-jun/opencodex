@@ -707,6 +707,7 @@ export const ko: Record<TKey, string> = {
   "compactionRecovery.allowDevinInvalidArgument": "복구 가능한 Devin invalid_argument 오류 복구",
   "compactionRecovery.dataNotice": "복구 중에는 요약을 위해 선택한 모델의 프로바이더로 대화를 전송합니다.",
   "compactionRecovery.saveUnconfirmed": "저장 여부가 아직 확인되지 않았습니다. 다시 시도하면 변경 내용을 유지한 채 현재 설정을 확인합니다.",
+  "compactionRecovery.saveRetryable": "현재 변경 내용을 적용하려면 ‘저장’을, 이전 저장이 완료됐는지 확인하려면 ‘재시도’를 선택하세요.",
   "compactionRecovery.savedModel": "{model} (저장된 선택)",
   "compactionRouting.title": "압축 라우팅",
   "compactionRouting.description": "Codex 압축 요청에 사용할 모델과 적용 대상을 선택하세요. 이후 메시지는 대화 설정을 유지합니다.",

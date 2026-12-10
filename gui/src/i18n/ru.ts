@@ -712,6 +712,7 @@ export const ru: Record<TKey, string> = {
   "compactionRecovery.allowDevinInvalidArgument": "Восстанавливать обработку после поддерживаемых ошибок Devin типа invalid_argument",
   "compactionRecovery.dataNotice": "При восстановлении диалог отправляется поставщику выбранной модели для составления краткого резюме.",
   "compactionRecovery.saveUnconfirmed": "Сохранение ещё не подтверждено. При повторной попытке текущая настройка будет проверена, а ваши изменения сохранятся.",
+  "compactionRecovery.saveRetryable": "Нажмите «Сохранить», чтобы применить текущие изменения, или «Повторить», чтобы проверить, завершилось ли предыдущее сохранение.",
   "compactionRecovery.savedModel": "{model} (сохранённый выбор)",
   "compactionRouting.title": "Маршрутизация сжатия",
   "compactionRouting.description": "Выберите модель для запросов сжатия Codex и то, какие триггеры она охватывает. Последующие сообщения сохраняют настройки разговора.",

@@ -712,6 +712,7 @@ export const es = {
   "compactionRecovery.allowDevinInvalidArgument": "Recuperar los fallos de Devin de tipo invalid_argument que admitan recuperación",
   "compactionRecovery.dataNotice": "Durante la recuperación, se envía la conversación al proveedor del modelo seleccionado para que la resuma.",
   "compactionRecovery.saveUnconfirmed": "No se ha confirmado que se hayan guardado los cambios. Al reintentar, se comprueba el ajuste actual y se conservan tus cambios.",
+  "compactionRecovery.saveRetryable": "Pulsa «Guardar» para aplicar tus cambios actuales o «Reintentar» para comprobar si se completó el guardado anterior.",
   "compactionRecovery.savedModel": "{model} (selección guardada)",
   "compactionRouting.title": "Enrutamiento de compactación",
   "compactionRouting.description": "Elige un modelo para las solicitudes de compactación de Codex y qué eventos activan esta ruta. Los mensajes posteriores conservan la configuración de la conversación.",

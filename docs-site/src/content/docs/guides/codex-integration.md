@@ -692,7 +692,8 @@ In **Proxy details → Compaction and reasoning → Compaction recovery**, selec
 enable recovery and save. The switch also lets you disable recovery while keeping the selected
 model. If a saved model is unavailable, you can still disable recovery. Select an available
 model before enabling it again. If a save times out, **Retry** reads the current setting and keeps
-your edits. Once the earlier save is confirmed, you can save any further changes.
+your edits. If **Save** is available, use it to apply the selection on screen, even if the earlier
+request never arrived. If another save finishes first, review the current selection and save again.
 The picker excludes providers that handle both compaction
 protocols natively and selectors that resolve to a combo, including a combo alias matching
 a provider model ID. If a saved selector becomes a combo alias, the proxy skips recovery for

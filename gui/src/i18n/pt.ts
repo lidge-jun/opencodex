@@ -736,6 +736,7 @@ export const pt: Record<TKey, string> = {
   "compactionRecovery.allowDevinInvalidArgument": "Recuperar falhas compatíveis do Devin do tipo invalid_argument",
   "compactionRecovery.dataNotice": "Durante a recuperação, a conversa é enviada ao provedor do modelo selecionado para gerar o resumo.",
   "compactionRecovery.saveUnconfirmed": "O salvamento ainda não foi confirmado. Ao tentar novamente, a configuração atual é verificada e suas alterações são mantidas.",
+  "compactionRecovery.saveRetryable": "Selecione “Salvar” para aplicar suas alterações atuais ou “Tentar novamente” para verificar se o salvamento anterior foi concluído.",
   "compactionRecovery.savedModel": "{model} (seleção salva)",
   "compactionRouting.title": "Roteamento de compactação",
   "compactionRouting.description": "Escolha um modelo para as requisições de compactação do Codex e quais gatilhos ele cobre. As mensagens seguintes mantêm as configurações da conversa.",

@@ -378,6 +378,19 @@ function publicVisionSidecarSettings(
   };
 }
 
+// Each server passes its live config object to every management request. A new
+// instance starts with a fresh revision, even if its recovery setting is identical.
+const recoveryRevisions = new WeakMap<OcxConfig, string>();
+
+function recoverySnapshot(config: OcxConfig) {
+  let revision = recoveryRevisions.get(config);
+  if (revision === undefined) {
+    revision = randomUUID();
+    recoveryRevisions.set(config, revision);
+  }
+  return { compactionRecovery: config.compactionRecovery ?? null, compactionRecoveryRevision: revision };
+}
+
 /** Serve validated settings and publish catalog-affecting changes after persistence. */
 export async function handleConfigRoutes(ctx: ManagementContext): Promise<Response | null> {
   try { return await handleConfigRoutesImpl(ctx); }
@@ -488,7 +501,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         preservePrefix: routedCompactionPrompt(true),
         maxAdditionalInstructionsLength: MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS,
       },
-      compactionRecovery: config.compactionRecovery ?? null,
+      ...recoverySnapshot(config),
       reasoningRetention: config.reasoningRetention ?? null,
       // Absent means both phases keep their existing routes; the GUI renders that as "Off".
       memoryModels: config.memoryModels ?? null,
@@ -590,6 +603,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       compactionRouting?: unknown;
       compactionAdditionalInstructions?: unknown;
       compactionRecovery?: unknown;
+      expectedCompactionRecoveryRevision?: unknown;
       memoryModels?: unknown;
       reasoningRetention?: unknown;
     };
@@ -677,6 +691,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     const compactionRouting = body.compactionRouting == null
       ? body.compactionRouting
       : compactionRoutingSchema.safeParse(body.compactionRouting);
+    const expectedRevision = body.expectedCompactionRecoveryRevision;
+    if (expectedRevision !== undefined && (body.compactionRecovery === undefined || typeof expectedRevision !== "string" || expectedRevision.length === 0)) {
+      return jsonResponse({ error: "expectedCompactionRecoveryRevision requires a nonempty string and compactionRecovery" }, 400);
+    }
     const compactionRecovery = body.compactionRecovery == null ? body.compactionRecovery : compactionRecoverySchema.safeParse(body.compactionRecovery);
     if (compactionRecovery != null && !compactionRecovery.success) return jsonResponse({ error: "compactionRecovery requires enabled, a model, and optional boolean allowDevinInvalidArgument" }, 400);
     if (compactionRouting != null && !compactionRouting.success) {
@@ -722,7 +740,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let pickerWasEnabled = false, pickerIsEnabled = false;
     let authlessIsEnabled = false, clientCompactionIsEnabled = false, fastRowsIsEnabled = false;
     let desktopSwitchesChanged = false, fastRowsChanged = false, reserveIsEnabled = false, reserveChanged = false;
-    const refusal = await settleConfigRoot(configRoot(), () => {
+    const recovery = await settleConfigRoot(configRoot(), () => {
+      if (expectedRevision !== undefined && expectedRevision !== recoverySnapshot(config).compactionRecoveryRevision) {
+        return jsonResponse({ error: "Compaction recovery settings have changed", code: "compaction_recovery_conflict" }, 409);
+      }
       if (memoryModels?.success || compactionRouting?.success) {
         const issue = agyAcpUnattendedTargetIssues({
           ...config,
@@ -784,6 +805,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         codexClientCompaction: config.codexClientCompaction,
         hasCodexClientCompaction: Object.hasOwn(config, "codexClientCompaction"),
       };
+      const nextRecoveryRevision = body.compactionRecovery === undefined ? undefined : randomUUID();
       try {
         if (typeof body.codexAutoStart === "boolean") {
           config.codexAutoStart = body.codexAutoStart;
@@ -859,6 +881,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         }
         pickerIsEnabled = codexAccountPickerEnabled(config);
         (deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode)(config);
+        if (nextRecoveryRevision !== undefined) recoveryRevisions.set(config, nextRecoveryRevision);
         authlessIsEnabled = config.codexDesktopAuthless === true;
         reserveIsEnabled = isCodexReserveEnabled(config);
         reserveChanged = reserveWasEnabled !== reserveIsEnabled;
@@ -870,6 +893,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         // Once the file was published it is the authority; rolling the live object back or recording
         // absent-field deletions would let the next save overwrite what disk already holds.
         if (error instanceof ConfigWritePublishedError) {
+          if (nextRecoveryRevision !== undefined) recoveryRevisions.set(config, nextRecoveryRevision);
           const published = readConfigFileSnapshot();
           if (published.diagnostics.source === "file") adoptReserveCapabilityMigration(config, published.diagnostics.config);
         } else {
@@ -923,9 +947,9 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         }
         throw error;
       }
-      return null;
+      return recoverySnapshot(config);
     });
-    if (refusal) return refusal;
+    if (recovery instanceof Response) return recovery;
     if (typeof body.appOwnedMemoryBudgetMb === "number") {
       configureAppOwnedMemoryBudget(resolveAppOwnedMemoryBudgetBytes(body.appOwnedMemoryBudgetMb));
       enforceAppOwnedMemoryBudget();
@@ -976,7 +1000,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
         ? config.compactionAdditionalInstructions.replace(/\r\n?/g, "\n")
         : null,
-      compactionRecovery: config.compactionRecovery ?? null,
+      ...recovery,
       reasoningRetention: config.reasoningRetention ?? null,
       // The panel re-reads its own save response, so a missing block would render both
       // phases as "Off" while the server kept them.

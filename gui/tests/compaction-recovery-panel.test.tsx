@@ -28,6 +28,7 @@ let win: Window;
 let container: HTMLDivElement;
 let root: Root | undefined;
 let setting: { enabled: boolean; model: string; allowDevinInvalidArgument?: boolean } | null | undefined;
+let revision: number | undefined;
 let combos: Array<{ id: string; alias: string; model: string }>;
 let failComboLoad: boolean;
 let failSave: boolean;
@@ -45,6 +46,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
   win.localStorage.setItem("ocx-lang", "en");
   setting = null;
+  revision = undefined;
   combos = [];
   failComboLoad = false;
   failSave = false;
@@ -61,16 +63,22 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body));
       writes.push(body);
       if (failSave) return Response.json({ error: "Could not save settings", code: "write_failed" }, { status: 500 });
+      const commit = () => {
+        if (revision !== undefined && body.expectedCompactionRecoveryRevision !== String(revision)) return false;
+        setting = body.compactionRecovery;
+        if (revision !== undefined) revision++;
+        return true;
+      };
       if (delayCommit) {
-        delayCommit(() => { setting = body.compactionRecovery; });
+        delayCommit(commit);
         throw new DOMException("fixture timed out before commit", "TimeoutError");
       }
-      setting = body.compactionRecovery;
+      if (!commit()) return Response.json({ code: "compaction_recovery_conflict" }, { status: 409 });
       if (dropSaveResponse) throw new Error("fixture response lost after commit");
     } else {
       await beforeSettingsRead?.();
     }
-    return Response.json({ compactionRecovery: setting, compactionRouting: { model: "other/initial" } });
+    return Response.json({ compactionRecovery: setting, compactionRecoveryRevision: revision?.toString(), compactionRouting: { model: "other/initial" } });
   } });
 });
 
@@ -176,7 +184,7 @@ test("a lost save response reconciles the baseline and preserves edits made duri
   expect(setting.enabled).toBe(false);
 });
 
-test("an early read cannot settle a timed-out enable before its delayed commit", async () => {
+test("on a legacy server an early read cannot settle a timed-out enable before its delayed commit", async () => {
   setting = { enabled: false, model: "gateway/summary" };
   await render();
   const enabled = en["compactionRecovery.enabled"];
@@ -222,6 +230,56 @@ test("retries readback after a failed read without resending or dropping the dra
   expect(button(enabled).getAttribute("aria-checked")).toBe("false");
   expect(button(save).disabled).toBe(false);
 });
+
+test("an abandoned write can be saved again without remounting or resetting edits", async () => {
+  setting = { enabled: false, model: "gateway/summary" };
+  revision = 1;
+  await render();
+  await click(en["compactionRecovery.enabled"]);
+  delayCommit = () => {}; // The timed-out PUT never reaches the settings handler.
+  await click(en["common.save"]);
+  await click(en["compactionRecovery.allowDevinInvalidArgument"]);
+  await click(en["common.retry"]);
+  expect(writes).toHaveLength(1);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(en["compactionRecovery.saveRetryable"]);
+  expect(button(en["common.save"]).disabled).toBe(false);
+  delayCommit = undefined;
+  await click(en["common.save"]);
+  expect(writes).toHaveLength(2);
+  expect(setting).toEqual({ enabled: true, model: "gateway/summary", allowDevinInvalidArgument: true });
+  expect(revision).toBe(2);
+});
+
+for (const first of ["original", "correction"] as const) {
+  test(`a timed-out enable stays disabled after correction when ${first} commits first`, async () => {
+    setting = { enabled: false, model: "gateway/summary" };
+    revision = 1;
+    await render();
+    const enabled = en["compactionRecovery.enabled"];
+    const save = en["common.save"];
+    let finishOriginal!: () => void;
+    delayCommit = commit => { finishOriginal = commit; };
+    await click(enabled);
+    await click(save);
+    await click(enabled);
+    // Saving the original off value must be allowed to supersede an unconfirmed enable.
+    expect(button(save).disabled).toBe(false);
+    delayCommit = undefined;
+    if (first === "original") finishOriginal();
+    await click(save);
+    if (first === "original") {
+      expect(setting.enabled).toBe(true);
+      expect(button(enabled).getAttribute("aria-checked")).toBe("false");
+      expect(button(save).disabled).toBe(false);
+      await click(save);
+    } else {
+      finishOriginal();
+    }
+    expect(setting.enabled).toBe(false);
+    expect(button(save).disabled).toBe(true);
+    expect(writes).toHaveLength(first === "original" ? 3 : 2);
+  });
+}
 
 test("a combo alias shadowing a physical model stays unavailable even without a combo catalog row", async () => {
   setting = { enabled: true, model: "gateway/summary" };
