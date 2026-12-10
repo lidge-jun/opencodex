@@ -342,13 +342,16 @@ function skipSpace(source: string, index: number): number {
   return i;
 }
 
-function skipQuoted(source: string, index: number): number {
+function skipQuoted(source: string, index: number, names?: ReadonlySet<string>): number {
   const quote = source[index]!;
   let i = index + 1;
   while (i < source.length) {
     if (source[i] === "\\") { i += 2; continue; }
     if (quote === "`" && source[i] === "$" && source[i + 1] === "{") {
-      i = skipCodeRegion(source, i + 1);
+      const regionEnd = skipCodeRegion(source, i + 1);
+      const expression = source.slice(i + 2, Math.max(i + 2, regionEnd - 1));
+      if (names && sourceCallsAdvisor(expression, names)) return -1;
+      i = regionEnd;
       continue;
     }
     if (source[i] === quote) return i + 1;
@@ -357,7 +360,7 @@ function skipQuoted(source: string, index: number): number {
   return source.length;
 }
 
-function skipNonCode(source: string, index: number): number | undefined {
+function skipNonCode(source: string, index: number, names?: ReadonlySet<string>): number | undefined {
   const char = source[index];
   const next = source[index + 1];
   if (char === "/" && next === "/") {
@@ -369,7 +372,7 @@ function skipNonCode(source: string, index: number): number | undefined {
     const end = source.indexOf("*/", index + 2);
     return end < 0 ? source.length : end + 2;
   }
-  if (char === "'" || char === '"' || char === "`") return skipQuoted(source, index);
+  if (char === "'" || char === '"' || char === "`") return skipQuoted(source, index, names);
   return undefined;
 }
 
@@ -414,7 +417,8 @@ function readsAdvisorMember(source: string, afterTools: number, names: ReadonlyS
 function sourceCallsAdvisor(source: string, names: ReadonlySet<string>): boolean {
   let i = 0;
   while (i < source.length) {
-    const skipped = skipNonCode(source, i);
+    const skipped = skipNonCode(source, i, names);
+    if (skipped === -1) return true;
     if (skipped !== undefined) { i = skipped; continue; }
     if (source.startsWith("tools", i) && !isIdentifierChar(source[i - 1])) {
       const after = i + 5;

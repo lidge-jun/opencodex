@@ -511,4 +511,34 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
   });
 
+
+  test("interpolated advisor calls count and literal template text does not", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const literal = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "`tools.advisor`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "`tools.advisor`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(literal)).toBe(true);
+
+    const interpolated = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "await `${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "await `${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(interpolated)).toBe(false);
+  });
+
 });
