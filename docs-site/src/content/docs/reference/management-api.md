@@ -1077,7 +1077,7 @@ manager. Its routes are:
 | `GET /api/codex-auth/low-quota-events?limit=20` | Read only this server’s last 0–100 low-quota log/notice and pause-save events (default 20); includes account id and status (`logged` for the default log-only alert or a host without a supported notifier; `delivered` when the opted-in OS notifier accepted the notice; `failed` when it failed or timed out; `cancelled` when its episode ended first; `succeeded` for a completed pause save) | 400 invalid limit; management authentication required |
 | `GET /api/codex-auth/reset-credits` | Inspect reset-credit eligibility for an account | 400 missing account id; upstream status passthrough; 500 lookup failure |
 | `POST /api/codex-auth/reset-credits/consume` | Consume an eligible reset credit; the server chooses which one. Optional `operationId` (UUIDv4) makes the redemption idempotent: the same id replays one durable outcome instead of spending a second credit. | 400 missing account id or invalid `operationId`; 409 `identity_mismatch` when the id belongs to another account; 409 `target_mismatch` or `target_conflict` (see below); upstream status passthrough; 503 `server_busy`, `capacity`, or `unavailable`; 500 consume failure |
-| `POST /api/codex-auth/reset-credits/consume-selected` | Consume the one credit named by the required `creditId`, the opaque ID the inspection returns. Optional `operationId` works as on `/consume`. | 400 missing account id, missing or invalid `creditId`, or invalid `operationId`; 409 `target_mismatch` or `target_conflict` (see below); a server that predates this route answers 404 and spends nothing; other failures as on `/consume` |
+| `POST /api/codex-auth/reset-credits/consume-selected` | Consume the one credit named by the required `creditId`, using the required UUIDv4 `operationId` for retries. | 400 missing account id, missing or invalid `creditId` or `operationId`; 409 `target_mismatch` or `target_conflict` (see below); a server that predates this route answers 404 and spends nothing; other failures as on `/consume` |
 | `POST /api/codex-auth/login` | Start Codex login or reauthentication | 400 invalid request; conflict/busy login states |
 | `POST /api/codex-auth/login/code` | Submit a manual code for a Codex login flow | 400 invalid flow/code |
 | `POST /api/codex-auth/login/cancel` | Cancel only the pending Codex login identified by `{ "flowId": "..." }` | 400 missing, unknown, or non-pending flow ID |
@@ -1117,8 +1117,9 @@ The dashboard's **Reset Credits** dialog lists
 credits by expiry, soonest first, with credits that have no expiry last, and preselects the
 earliest eligible one. When the inspection returns no credit IDs, the dialog offers no
 individual choice and only confirms a generic `/consume`.
-`ocx account reset-credits main --consume --yes --credit-id <credit-id>` (or an account ID in
+`ocx account reset-credits main --consume --yes --credit-id <credit-id> --operation-id <uuid>` (or an account ID in
 place of `main`) is the terminal equivalent of choosing a credit and calls `/consume-selected`.
+Keep the same UUIDv4 and credit ID when retrying an uncertain result.
 
 After a confirmed manual `reset`, OpenCodex checks fresh usage for that same account
 and can reconcile its eligible pre-existing shared reset-derived cooldown immediately.

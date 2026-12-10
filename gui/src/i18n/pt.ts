@@ -3249,6 +3249,7 @@ export const pt: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "O crédito escolhido não está mais disponível. Escolha outro crédito.",
   "codexAuth.resetCreditConfirmWhich": "Usa o crédito #{n}",
   "codexAuth.resetCreditDetailsFailed": "Não foi possível carregar os detalhes dos créditos.",
+  "codexAuth.resetCreditStorageFailed": "O armazenamento do navegador não está disponível. A solicitação de redefinição não foi enviada.",
   "codexAuth.resetCreditNoOperationId": "Este navegador não consegue gerar um ID de solicitação, então não é possível escolher um crédito aqui.",
   "codexAuth.resetSelectedUnsupported": "O proxy respondeu HTTP {status}, então não se sabe se o crédito escolhido foi usado. Uma versão antiga do OpenCodex pode não suportar a escolha de um crédito; atualize-a e repita a mesma solicitação.",
   "codexAuth.resetCreditUnknown": "O OpenCodex não conseguiu confirmar se o crédito escolhido foi usado. Tentar de novo envia a mesma solicitação para o mesmo crédito, então não pode gastar um segundo.",

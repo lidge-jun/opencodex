@@ -3288,6 +3288,7 @@ export const en = {
   "codexAuth.resetCreditGone": "The chosen credit is no longer available. Choose another credit.",
   "codexAuth.resetCreditConfirmWhich": "Uses credit #{n}",
   "codexAuth.resetCreditDetailsFailed": "Credit details could not be loaded.",
+  "codexAuth.resetCreditStorageFailed": "Browser storage is unavailable. The reset request was not sent.",
   "codexAuth.resetCreditNoOperationId": "This browser cannot generate a request ID, so a credit cannot be chosen here.",
   "codexAuth.resetSelectedUnsupported": "The proxy answered HTTP {status}, so it is unknown whether the chosen credit was used. An older OpenCodex may not support choosing a credit; update it, then retry the same request.",
   "codexAuth.resetCreditUnknown": "OpenCodex could not confirm whether the chosen credit was used. Retrying sends the same request for the same credit, so it cannot spend a second one.",

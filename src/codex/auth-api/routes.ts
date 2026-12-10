@@ -528,6 +528,7 @@ async function consumeResetCreditRoute(req: Request, config: OcxConfig, selected
   // The ledger throws TypeError on a malformed id, so the format check has to
   // happen here rather than at the call site, or it surfaces as a 500.
   const hasOperationId = body.operationId !== undefined;
+  if (selected && !hasOperationId) return jsonResponse({ error: "operationId required" }, 400);
   if (hasOperationId && !isCodexResetCreditOperationId(body.operationId)) {
     return jsonResponse({ error: "Invalid operationId format" }, 400);
   }

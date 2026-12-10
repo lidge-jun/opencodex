@@ -3223,6 +3223,7 @@ export const tr: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "Seçilen kredi artık kullanılamıyor. Başka bir kredi seçin.",
   "codexAuth.resetCreditConfirmWhich": "Kredi #{n} kullanılır",
   "codexAuth.resetCreditDetailsFailed": "Kredi ayrıntıları yüklenemedi.",
+  "codexAuth.resetCreditStorageFailed": "Tarayıcı depolaması kullanılamıyor. Sıfırlama isteği gönderilmedi.",
   "codexAuth.resetCreditNoOperationId": "Bu tarayıcı istek kimliği oluşturamıyor, bu yüzden burada kredi seçilemez.",
   "codexAuth.resetSelectedUnsupported": "Proxy HTTP {status} ile yanıt verdi, bu yüzden seçilen kredinin kullanılıp kullanılmadığı bilinmiyor. Eski bir OpenCodex kredi seçmeyi desteklemiyor olabilir; güncelleyip aynı isteği yeniden deneyin.",
   "codexAuth.resetCreditUnknown": "OpenCodex seçilen kredinin kullanılıp kullanılmadığını doğrulayamadı. Yeniden denemek aynı kredi için aynı isteği gönderir, bu yüzden ikinci bir kredi harcanamaz.",

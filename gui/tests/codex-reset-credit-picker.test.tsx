@@ -158,7 +158,7 @@ async function mountPool(accounts: CodexAccountEntry[]) {
 
 async function openPopup(email: string, count = 3) {
   const card = [...host.querySelectorAll<HTMLElement>(".card")].find((c) => c.textContent?.includes(email));
-  await click(card?.querySelector(`button[aria-label="${count} reset credit(s)"]`));
+  await click([...card?.querySelectorAll("button") ?? []].find(button => button.textContent?.includes(`Resets: ${count}`)));
 }
 
 /** Simulates the account list refreshing in the same tab: the pool remounts, the module stays. */
@@ -199,16 +199,16 @@ test("choosing a non-default credit posts its id only after the final confirmati
 
   await click(options()[2]);
   expect(checkedId()).toBe("cr-late");
-  await click(buttonByText("Use 1 Credit"));
+  await click(buttonByText("Review reset"));
   expect(posts).toEqual([]);
   const which = host.querySelector("[data-codex-reset-confirm-which]");
   expect(which?.getAttribute("data-codex-reset-confirm-which")).toBe("cr-late");
   expect(which?.textContent).toContain("#3");
   expect(which?.textContent).toContain("monthly");
   expect(host.textContent).not.toContain("instantly reset your current rate limits");
-  expect(host.textContent).toContain("You have 3 reset credit(s) available.");
+  expect(host.textContent).toContain("Available resets: 3");
 
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(posts).toHaveLength(1);
   expect(posts[0]!.route).toBe("consume-selected");
   expect(posts[0]!.accountId).toBe("pool-a");
@@ -220,7 +220,7 @@ test("cancelling the confirmation or closing the dialog posts nothing", async ()
   creditsFor["pool-a"] = async () => Response.json({ credits: MIXED });
   await mountPool([poolAccount("pool-a", "a@example.test")]);
   await openPopup("a@example.test");
-  await click(buttonByText("Use 1 Credit"));
+  await click(buttonByText("Review reset"));
   await click(buttonByText("Cancel"));
   expect(checkedId()).toBe("cr-soon");
   await click(host.querySelector('button.modal-backdrop-dismiss'));
@@ -234,8 +234,8 @@ test("a double click on the final confirmation posts once", async () => {
   consume = () => new Promise((resolve) => { release = () => resolve(Response.json({ code: "reset", remaining: 2 })); });
   await mountPool([poolAccount("pool-a", "a@example.test")]);
   await openPopup("a@example.test");
-  await click(buttonByText("Use 1 Credit"));
-  const confirm = buttonByText("Use Credit")!;
+  await click(buttonByText("Review reset"));
+  const confirm = buttonByText("Redeem 1 reset")!;
   await act(async () => {
     confirm.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event);
     confirm.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event);
@@ -246,14 +246,43 @@ test("a double click on the final confirmation posts once", async () => {
   await settle();
 });
 
+test("an in-flight selected request is persisted before dispatch", async () => {
+  creditsFor["pool-flight"] = async () => Response.json({ credits: MIXED });
+  consume = () => new Promise(() => {});
+  await mountPool([poolAccount("pool-flight", "flight@example.test")]);
+  await openPopup("flight@example.test");
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  expect(posts).toHaveLength(1);
+  const holds = JSON.parse(win.sessionStorage.getItem("ocx.codexResetCreditHolds.v1") ?? "{}");
+  expect(Object.values(holds)).toEqual([expect.objectContaining({ creditId: posts[0]!.creditId, operationId: posts[0]!.operationId })]);
+  await remountPool([poolAccount("pool-flight", "flight@example.test")]);
+  await openPopup("flight@example.test");
+  expect(heldId()).toBe(posts[0]!.creditId);
+  consume = async () => Response.json({ code: "reset", remaining: 2 });
+  await click(buttonByText("Retry same request"));
+  expect(posts[1]).toEqual(posts[0]!);
+});
+
+test("a selected request is not dispatched when session storage cannot persist it", async () => {
+  creditsFor["pool-storage"] = async () => Response.json({ credits: MIXED });
+  await mountPool([poolAccount("pool-storage", "storage@example.test")]);
+  await openPopup("storage@example.test");
+  await click(buttonByText("Review reset"));
+  Object.defineProperty(win, "sessionStorage", { configurable: true, get: () => { throw new Error("storage denied"); } });
+  await click(buttonByText("Redeem 1 reset"));
+  expect(posts).toEqual([]);
+  expect(host.textContent).toContain("Browser storage is unavailable. The reset request was not sent.");
+});
+
 test("an unknown outcome holds the chosen credit across close and reopen, and retries only that same request", async () => {
   creditsFor["pool-retry"] = async () => Response.json({ credits: MIXED });
   consume = async () => new Response("upstream", { status: 502 });
   await mountPool([poolAccount("pool-retry", "r@example.test")]);
   await openPopup("r@example.test");
   await click(options()[1]);
-  await click(buttonByText("Use 1 Credit"));
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(heldId()).toBe("cr-mid");
   expect(host.textContent).toContain("could not confirm whether the chosen credit was used");
   expect(options()).toHaveLength(0);
@@ -262,7 +291,7 @@ test("an unknown outcome holds the chosen credit across close and reopen, and re
   await openPopup("r@example.test");
   expect(posts).toHaveLength(1);
   expect(heldId()).toBe("cr-mid");
-  expect(buttonByText("Use 1 Credit")).toBeNull();
+  expect(buttonByText("Review reset")).toBeNull();
 
   consume = async () => Response.json({ code: "reset", remaining: 2 });
   await click(buttonByText("Retry same request"));
@@ -276,8 +305,8 @@ test("a 404 from the targeted route is reported as unknown, held, and never retr
   consume = async () => Response.json({ error: "Not found" }, { status: 404 });
   await mountPool([poolAccount("pool-404", "nf@example.test")]);
   await openPopup("nf@example.test");
-  await click(buttonByText("Use 1 Credit"));
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(posts.map((p) => p.route)).toEqual(["consume-selected"]);
   expect(host.textContent).toContain("answered HTTP 404, so it is unknown whether the chosen credit was used");
   expect(host.textContent).not.toContain("was not used");
@@ -296,8 +325,8 @@ test("ambiguous spend of B, then B unlisted at zero count: no spend on open, sam
   await mountPool(withCount(3));
   await openPopup("amb@example.test");
   expect(checkedId()).toBe("cr-mid");
-  await click(buttonByText("Use 1 Credit"));
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(heldId()).toBe("cr-mid");
   const first = posts[0]!;
   expect(first).toEqual(expect.objectContaining({ route: "consume-selected", creditId: "cr-mid" }));
@@ -323,8 +352,8 @@ test("ambiguous spend of B, then B unlisted at zero count: no spend on open, sam
   expect(heldId()).toBeNull();
   expect(checkedId()).toBe("cr-late");
   consume = async () => Response.json({ code: "reset", remaining: 0 });
-  await click(buttonByText("Use 1 Credit"));
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(posts).toHaveLength(3);
   expect(posts[2]).toEqual(expect.objectContaining({ route: "consume-selected", creditId: "cr-late" }));
   expect(posts[2]!.operationId).not.toBe(first.operationId);
@@ -336,8 +365,8 @@ test("an upstream 400 after dispatch is held, and B is retried with the same UUI
   await mountPool([poolAccount("pool-u400", "u400@example.test")]);
   await openPopup("u400@example.test");
   await click(options()[1]);
-  await click(buttonByText("Use 1 Credit"));
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(heldId()).toBe("cr-mid");
   await click(buttonByText("Close"));
   await openPopup("u400@example.test");
@@ -354,12 +383,12 @@ test("a definite no_credit ends the attempt and a pre-dispatch refusal keeps the
   consume = async () => Response.json({ code: "capacity", error: "reset_credit_ledger_capacity" }, { status: 503 });
   await mountPool([poolAccount("pool-def", "d@example.test")]);
   await openPopup("d@example.test");
-  await click(buttonByText("Use 1 Credit"));
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(heldId()).toBeNull();
   expect(host.querySelector("[data-codex-reset-confirm-which]")?.getAttribute("data-codex-reset-confirm-which")).toBe("cr-soon");
   consume = async () => Response.json({ code: "no_credit" });
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(posts[1]).toEqual(posts[0]!);
   expect(host.querySelector("dialog")).toBeNull();
   await openPopup("d@example.test");
@@ -377,11 +406,11 @@ test("a server without credit ids keeps the count-only spend and says OpenAI pic
   expect(host.querySelector('[role="radiogroup"]')).toBeNull();
   expect(host.textContent).toContain("OpenAI chooses which credit is used.");
   expect(host.textContent).not.toContain("oldest credit is used first");
-  await click(buttonByText("Use 1 Credit"));
+  await click(buttonByText("Review reset"));
   expect(host.querySelector("[data-codex-reset-confirm-which]")).toBeNull();
   expect(host.textContent).not.toContain("will be used");
-  expect(host.textContent).toContain("instantly reset your current rate limits");
-  await click(buttonByText("Use Credit"));
+  expect(host.textContent).toContain("This uses one available reset to restore eligible usage limits.");
+  await click(buttonByText("Redeem 1 reset"));
   expect(posts).toEqual([{ route: "consume", accountId: "pool-a" }]);
 });
 
@@ -393,9 +422,9 @@ test("nothing can be spent while credit details load, and a late answer for anot
   await mountPool([poolAccount("pool-a", "a@example.test"), poolAccount("pool-b", "b@example.test")]);
 
   await openPopup("a@example.test");
-  expect(buttonByText("Use 1 Credit")?.disabled).toBe(true);
-  await click(buttonByText("Use 1 Credit"));
-  expect(buttonByText("Use Credit")).toBeNull();
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  await click(buttonByText("Review reset"));
+  expect(buttonByText("Redeem 1 reset")).toBeNull();
   await click(host.querySelector('button.modal-backdrop-dismiss'));
 
   await openPopup("b@example.test");
@@ -405,8 +434,8 @@ test("nothing can be spent while credit details load, and a late answer for anot
   await settle();
   expect(options().map((o) => o.dataset.codexResetCredit)).toEqual(["cr-soon"]);
   expect(host.querySelector(".card-sub")?.textContent).toContain("b@example.test");
-  await click(buttonByText("Use 1 Credit"));
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(posts).toEqual([expect.objectContaining({ route: "consume-selected", accountId: "pool-b", creditId: "cr-soon" })]);
 });
 
@@ -441,14 +470,14 @@ test("a chosen credit that disappears blocks the spend instead of falling back t
   await render({ creditDetails: MIXED.filter((c) => c.id !== "cr-mid") });
   expect(checkedId()).toBeUndefined();
   expect(host.textContent).toContain("The chosen credit is no longer available");
-  expect(buttonByText("Use 1 Credit")?.disabled).toBe(true);
-  await click(buttonByText("Use 1 Credit"));
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  await click(buttonByText("Review reset"));
   expect(confirm).toBe(false);
 
   await render({ creditDetails: MIXED.filter((c) => c.id !== "cr-mid"), resetConfirm: true });
   expect(host.querySelector("[data-codex-reset-confirm-which]")).toBeNull();
-  expect(buttonByText("Use Credit")?.disabled).toBe(true);
-  await click(buttonByText("Use Credit"));
+  expect(buttonByText("Redeem 1 reset")?.disabled).toBe(true);
+  await click(buttonByText("Redeem 1 reset"));
   expect(requests).toEqual([]);
 });
 
@@ -477,7 +506,7 @@ test("a credit-aware confirmation never degrades to the count-only spend when ev
   const props = { onRedeemCredit: async (request: unknown) => { requests.push(request); return undefined; }, onShowConfirm: () => { confirm = true; } };
   const render = await renderModal(props);
   // The default (earliest) credit is the one reviewed: nothing was clicked in the list.
-  await click(buttonByText("Use 1 Credit"));
+  await click(buttonByText("Review reset"));
   expect(confirm).toBe(true);
   await render({ ...props, resetConfirm: true });
   expect(host.querySelector("[data-codex-reset-confirm-which]")?.getAttribute("data-codex-reset-confirm-which")).toBe("cr-soon");
@@ -488,8 +517,8 @@ test("a credit-aware confirmation never degrades to the count-only spend when ev
     expect(host.querySelector("[data-codex-reset-confirm-which]")).toBeNull();
     expect(host.textContent).not.toContain("OpenAI chooses which credit is used.");
     expect(host.textContent).toContain("The chosen credit is no longer available");
-    expect(buttonByText("Use Credit")?.disabled).toBe(true);
-    await click(buttonByText("Use Credit"));
+    expect(buttonByText("Redeem 1 reset")?.disabled).toBe(true);
+    await click(buttonByText("Redeem 1 reset"));
   }
   expect(requests).toEqual([]);
 });
@@ -498,11 +527,11 @@ test("a pinned default is not swapped for another credit when it disappears", as
   const requests: unknown[] = [];
   const props = { onRedeemCredit: async (request: unknown) => { requests.push(request); return undefined; } };
   const render = await renderModal(props);
-  await click(buttonByText("Use 1 Credit"));
+  await click(buttonByText("Review reset"));
   await render({ ...props, resetConfirm: true, creditDetails: MIXED.filter((c) => c.id !== "cr-soon") });
   expect(host.querySelector("[data-codex-reset-confirm-which]")).toBeNull();
-  expect(buttonByText("Use Credit")?.disabled).toBe(true);
-  await click(buttonByText("Use Credit"));
+  expect(buttonByText("Redeem 1 reset")?.disabled).toBe(true);
+  await click(buttonByText("Redeem 1 reset"));
   expect(requests).toEqual([]);
 });
 
@@ -511,10 +540,10 @@ test("a failed detail read spends nothing, while a successful id-less read keeps
   const props = { onRedeemCredit: async (request: unknown) => { requests.push(request); return undefined; } };
   const render = await renderModal({ ...props, creditDetails: null });
   expect(host.textContent).toContain("Credit details could not be loaded.");
-  expect(buttonByText("Use 1 Credit")?.disabled).toBe(true);
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
   await render({ ...props, creditDetails: null, resetConfirm: true });
-  expect(buttonByText("Use Credit")?.disabled).toBe(true);
-  await click(buttonByText("Use Credit"));
+  expect(buttonByText("Redeem 1 reset")?.disabled).toBe(true);
+  await click(buttonByText("Redeem 1 reset"));
   expect(requests).toEqual([]);
 
   // A fresh dialog whose first answer is a successful list without ids.
@@ -525,11 +554,11 @@ test("a failed detail read spends nothing, while a successful id-less read keeps
   expect(host.textContent).toContain("OpenAI chooses which credit is used.");
   expect(host.textContent).not.toContain("Next to use");
   expect(host.querySelectorAll(".credit-item")).toHaveLength(4);
-  expect(buttonByText("Use 1 Credit")?.disabled).toBe(false);
+  expect(buttonByText("Review reset")?.disabled).toBe(false);
   await fresh({ ...props, creditDetails: NO_IDS, resetConfirm: true });
   expect(host.querySelector("[data-codex-reset-confirm-which]")).toBeNull();
   expect(host.textContent).toContain("OpenAI chooses which credit is used.");
-  await click(buttonByText("Use Credit"));
+  await click(buttonByText("Redeem 1 reset"));
   expect(requests).toEqual([undefined]);
 });
 

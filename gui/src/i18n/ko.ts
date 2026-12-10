@@ -2592,6 +2592,7 @@ export const ko: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "선택한 크레딧을 더 이상 사용할 수 없습니다. 다른 크레딧을 선택하세요.",
   "codexAuth.resetCreditConfirmWhich": "크레딧 #{n} 사용",
   "codexAuth.resetCreditDetailsFailed": "크레딧 상세 정보를 불러오지 못했습니다.",
+  "codexAuth.resetCreditStorageFailed": "브라우저 저장소를 사용할 수 없어 초기화 요청을 보내지 않았습니다.",
   "codexAuth.resetCreditNoOperationId": "이 브라우저는 요청 ID를 만들 수 없어 여기서 크레딧을 선택할 수 없습니다.",
   "codexAuth.resetSelectedUnsupported": "프록시가 HTTP {status}로 응답해 선택한 크레딧이 사용되었는지 알 수 없습니다. 이전 버전의 OpenCodex는 크레딧 선택을 지원하지 않을 수 있습니다. 업데이트한 뒤 같은 요청을 다시 시도하세요.",
   "codexAuth.resetCreditUnknown": "선택한 크레딧이 사용되었는지 OpenCodex가 확인하지 못했습니다. 다시 시도하면 같은 크레딧에 같은 요청을 보내므로 크레딧이 두 번 사용되지 않습니다.",

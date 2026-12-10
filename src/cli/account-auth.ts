@@ -547,6 +547,9 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
   if (creditId !== undefined && !consume) {
     throw new CliUsageError("--credit-id requires --consume", USAGE);
   }
+  if (creditId !== undefined && operationId === undefined) {
+    throw new CliUsageError("--credit-id requires --operation-id so retries reuse the same operation", USAGE);
+  }
   // Opaque to the CLI; this only stops an empty or mangled value from reaching the
   // server, where the server's own validation decides whether the credit exists.
   if (creditId !== undefined && !/^[\x21-\x7e]{1,256}$/.test(creditId)) {

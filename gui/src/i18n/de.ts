@@ -2547,6 +2547,7 @@ export const de: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "Die gewählte Gutschrift ist nicht mehr verfügbar. Wähle eine andere Gutschrift.",
   "codexAuth.resetCreditConfirmWhich": "Verwendet Gutschrift #{n}",
   "codexAuth.resetCreditDetailsFailed": "Details der Gutschriften konnten nicht geladen werden.",
+  "codexAuth.resetCreditStorageFailed": "Der Browserspeicher ist nicht verfügbar. Die Reset-Anfrage wurde nicht gesendet.",
   "codexAuth.resetCreditNoOperationId": "Dieser Browser kann keine Anfrage-ID erzeugen, daher kann hier keine Gutschrift gewählt werden.",
   "codexAuth.resetSelectedUnsupported": "Der Proxy antwortete mit HTTP {status}, daher ist unklar, ob die gewählte Gutschrift verwendet wurde. Eine ältere OpenCodex-Version unterstützt die Auswahl einer Gutschrift möglicherweise nicht; aktualisiere sie und wiederhole dann dieselbe Anfrage.",
   "codexAuth.resetCreditUnknown": "OpenCodex konnte nicht bestätigen, ob die gewählte Gutschrift verwendet wurde. Ein erneuter Versuch sendet dieselbe Anfrage für dieselbe Gutschrift und kann daher keine zweite verbrauchen.",

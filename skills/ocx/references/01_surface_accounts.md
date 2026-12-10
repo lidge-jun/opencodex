@@ -704,8 +704,8 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--consume` | boolean | Spend a reset credit; requires operator intent and --yes. |
 | `--yes` | boolean | Confirm consumption. |
-| `--credit-id` | string | Opaque ID of the credit to spend, from the inspection output; only valid with --consume. Sent to consume-selected; omitted, the server chooses. |
-| `--operation-id` | string | UUIDv4 retry identity; only valid with --consume. |
+| `--credit-id` | string | Opaque ID of the credit to spend; requires --consume and --operation-id. Omitted, the server chooses. |
+| `--operation-id` | string | UUIDv4 retry identity; required with --credit-id and only valid with --consume. |
 | `--json` | boolean | Emit reset-credit state or receipt. |
 
 - A bare invocation reads only. main maps to __main__; reads never consume a credit. This does not control credits-after-limit settings.

@@ -52,10 +52,10 @@ describe("account reset-credits --credit-id", () => {
     expect(calls).toEqual([{ method: "POST", path: SELECTED, body: { accountId: "__main__", creditId: CREDIT_ID, operationId: OP_ID } }]);
   });
 
-  test("a credit id without an operation id adds no operationId key", async () => {
+  test("a credit id without an operation id is rejected before dispatch", async () => {
     const calls: Captured[] = [];
-    expect(await run(["acct-1", "--consume", "--yes", "--credit-id", CREDIT_ID], calls)).toBe(0);
-    expect(calls).toEqual([{ method: "POST", path: SELECTED, body: { accountId: "acct-1", creditId: CREDIT_ID } }]);
+    expect(await run(["acct-1", "--consume", "--yes", "--credit-id", CREDIT_ID], calls)).toBe(2);
+    expect(calls).toEqual([]);
   });
 
   test("omitting the flag keeps the legacy route and payload with no creditId key", async () => {

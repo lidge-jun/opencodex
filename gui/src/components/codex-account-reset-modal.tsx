@@ -75,6 +75,7 @@ export function CodexAccountResetModal({
   /** The credit the user picked; null follows the default (the earliest expiry). */
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [noOperationId, setNoOperationId] = useState(false);
+  const [holdStorageFailed, setHoldStorageFailed] = useState(false);
   /** The confirmed attempt. A ref, so a second click in the same tick reuses the first id. */
   const intentRef = useRef<ResetCreditRequest | null>(null);
   /** Set once an attempt was sent: its outcome may be unknown, so the choice stays fixed. */
@@ -137,17 +138,18 @@ export function CodexAccountResetModal({
 
   /** Only a definite answer ends an attempt; an unknown one is held for a same-id retry. */
   const send = async (request: ResetCreditRequest) => {
-    const result = await onRedeemCredit(request);
-    if (!result?.attempt || result.attempt === "rejected") return;
-    if (result.attempt === "unknown") {
-      const credit = credits.find(row => row.id === request.creditId) ?? hold?.credit;
-      const next: ResetCreditHold = { creditId: request.creditId, operationId: request.operationId, ...(credit ? { credit } : {}) };
-      writeResetCreditHold(holdScope, resetPopup.id, next);
-      setHold(next);
+    const credit = credits.find(row => row.id === request.creditId) ?? hold?.credit;
+    const next: ResetCreditHold = { creditId: request.creditId, operationId: request.operationId, ...(credit ? { credit } : {}) };
+    if (!writeResetCreditHold(holdScope, resetPopup.id, next)) {
+      setHoldStorageFailed(true);
       return;
     }
+    setHold(next);
+    const result = await onRedeemCredit(request);
+    if (!result?.attempt || result.attempt === "unknown") return;
     writeResetCreditHold(holdScope, resetPopup.id, null);
     setHold(null);
+    if (result.attempt === "rejected") return;
     intentRef.current = null;
     setSent(false);
     setSelectedId(null);
@@ -312,6 +314,7 @@ export function CodexAccountResetModal({
               {noOperationId && (
                 <p className="pws-status-warn" role="alert">{t("codexAuth.resetCreditNoOperationId")}</p>
               )}
+              {holdStorageFailed && <p className="pws-status-warn" role="alert">{t("codexAuth.resetCreditStorageFailed")}</p>}
               <p className="faint text-label">{t("codexAuth.irreversible")}</p>
             </div>
             <div className="modal-actions">

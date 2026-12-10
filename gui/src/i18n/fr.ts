@@ -3204,6 +3204,7 @@ export const fr: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "Le crédit choisi n’est plus disponible. Choisissez un autre crédit.",
   "codexAuth.resetCreditConfirmWhich": "Utilise le crédit n°{n}",
   "codexAuth.resetCreditDetailsFailed": "Impossible de charger le détail des crédits.",
+  "codexAuth.resetCreditStorageFailed": "Le stockage du navigateur est indisponible. La demande de réinitialisation n’a pas été envoyée.",
   "codexAuth.resetCreditNoOperationId": "Ce navigateur ne peut pas générer d’identifiant de requête : impossible de choisir un crédit ici.",
   "codexAuth.resetSelectedUnsupported": "Le proxy a répondu HTTP {status} : on ne sait pas si le crédit choisi a été utilisé. Une ancienne version d’OpenCodex ne prend peut-être pas en charge le choix d’un crédit ; mettez-la à jour, puis réessayez la même requête.",
   "codexAuth.resetCreditUnknown": "OpenCodex n’a pas pu confirmer si le crédit choisi a été utilisé. Réessayer envoie la même requête pour le même crédit : elle ne peut pas en consommer un second.",

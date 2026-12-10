@@ -201,11 +201,10 @@ describe("POST reset-credit consume routes", () => {
     expect(withOperation.status).toBe(200);
     expect(await withOperation.json()).toEqual({ code: "reset", remaining: 2 });
     const withoutOperation = await post(CONSUME_SELECTED, { accountId: "selected-wire", creditId: CREDIT_B }, config);
-    expect(withoutOperation.status).toBe(200);
+    expect(withoutOperation.status).toBe(400);
+    expect(await withoutOperation.json()).toEqual({ error: "operationId required" });
     expect(bodies[0]).toEqual({ redeem_request_id: OP_ID, credit_id: CREDIT_A });
-    expect(Object.keys(bodies[1]!).sort()).toEqual(["credit_id", "redeem_request_id"]);
-    expect(bodies[1]!.credit_id).toBe(CREDIT_B);
-    expect(bodies[1]!.redeem_request_id).not.toBe(OP_ID);
+    expect(bodies).toHaveLength(1);
   });
 
   test("an explicit no_credit answer is final: nothing is substituted and a replay stays no_credit", async () => {

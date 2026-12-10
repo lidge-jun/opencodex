@@ -3219,6 +3219,7 @@ export const vi: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "Credit đã chọn không còn khả dụng. Hãy chọn credit khác.",
   "codexAuth.resetCreditConfirmWhich": "Dùng credit #{n}",
   "codexAuth.resetCreditDetailsFailed": "Không tải được chi tiết credit.",
+  "codexAuth.resetCreditStorageFailed": "Bộ nhớ trình duyệt không khả dụng. Yêu cầu đặt lại chưa được gửi.",
   "codexAuth.resetCreditNoOperationId": "Trình duyệt này không tạo được ID yêu cầu nên không thể chọn credit tại đây.",
   "codexAuth.resetSelectedUnsupported": "Proxy trả về HTTP {status} nên không rõ credit đã chọn có được dùng hay chưa. Phiên bản OpenCodex cũ có thể không hỗ trợ chọn credit; hãy cập nhật rồi thử lại cùng yêu cầu.",
   "codexAuth.resetCreditUnknown": "OpenCodex không xác nhận được credit đã chọn có được dùng hay chưa. Thử lại sẽ gửi cùng yêu cầu cho cùng credit nên không thể dùng thêm credit thứ hai.",

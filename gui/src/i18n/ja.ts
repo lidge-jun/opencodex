@@ -3103,6 +3103,7 @@ export const ja: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "選択したクレジットは利用できなくなりました。別のクレジットを選択してください。",
   "codexAuth.resetCreditConfirmWhich": "クレジット #{n} を使用",
   "codexAuth.resetCreditDetailsFailed": "クレジットの詳細を読み込めませんでした。",
+  "codexAuth.resetCreditStorageFailed": "ブラウザーのストレージを利用できないため、リセット要求は送信されませんでした。",
   "codexAuth.resetCreditNoOperationId": "このブラウザーはリクエスト ID を生成できないため、ここではクレジットを選択できません。",
   "codexAuth.resetSelectedUnsupported": "プロキシが HTTP {status} を返したため、選択したクレジットが使用されたかどうかは不明です。古い OpenCodex はクレジットの選択に対応していない可能性があります。更新してから同じリクエストを再試行してください。",
   "codexAuth.resetCreditUnknown": "選択したクレジットが使用されたかどうかを OpenCodex で確認できませんでした。再試行すると同じクレジットに同じリクエストを送るため、2 つ目が使われることはありません。",

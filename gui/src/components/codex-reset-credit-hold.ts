@@ -44,14 +44,15 @@ export function readResetCreditHold(scope: string, accountId: string): ResetCred
   return restored;
 }
 
-export function writeResetCreditHold(scope: string, accountId: string, hold: ResetCreditHold | null): void {
+export function writeResetCreditHold(scope: string, accountId: string, hold: ResetCreditHold | null): boolean {
   const key = keyOf(scope, accountId);
-  if (hold) holds.set(key, hold);
-  else holds.delete(key);
   try {
     const next = stored();
     if (hold) next[key] = hold;
     else delete next[key];
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch { /* The Map remains authoritative when persistence is unavailable. */ }
+    if (hold) holds.set(key, hold);
+    else holds.delete(key);
+    return true;
+  } catch { return false; }
 }

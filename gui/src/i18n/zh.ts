@@ -2565,6 +2565,7 @@ export const zh: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "所选额度已不可用，请选择其他额度。",
   "codexAuth.resetCreditConfirmWhich": "使用额度 #{n}",
   "codexAuth.resetCreditDetailsFailed": "无法加载额度详情。",
+  "codexAuth.resetCreditStorageFailed": "浏览器存储不可用，重置请求未发送。",
   "codexAuth.resetCreditNoOperationId": "此浏览器无法生成请求 ID，因此无法在此选择额度。",
   "codexAuth.resetSelectedUnsupported": "代理返回了 HTTP {status}，因此无法确定所选额度是否已被使用。较旧的 OpenCodex 可能不支持选择额度；请更新后重试同一请求。",
   "codexAuth.resetCreditUnknown": "OpenCodex 无法确认所选额度是否已被使用。重试会为同一额度发送同一请求，因此不会再用掉第二个额度。",

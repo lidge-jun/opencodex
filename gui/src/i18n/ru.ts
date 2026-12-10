@@ -3195,6 +3195,7 @@ export const ru: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "Выбранный кредит больше недоступен. Выберите другой кредит.",
   "codexAuth.resetCreditConfirmWhich": "Используется кредит №{n}",
   "codexAuth.resetCreditDetailsFailed": "Не удалось загрузить сведения о кредитах.",
+  "codexAuth.resetCreditStorageFailed": "Хранилище браузера недоступно. Запрос на сброс не отправлен.",
   "codexAuth.resetCreditNoOperationId": "Этот браузер не может создать ID запроса, поэтому выбрать кредит здесь нельзя.",
   "codexAuth.resetSelectedUnsupported": "Прокси ответил HTTP {status}, поэтому неизвестно, был ли использован выбранный кредит. Старая версия OpenCodex может не поддерживать выбор кредита; обновите её и повторите тот же запрос.",
   "codexAuth.resetCreditUnknown": "OpenCodex не смог подтвердить, был ли использован выбранный кредит. Повтор отправляет тот же запрос для того же кредита, поэтому второй кредит не будет потрачен.",

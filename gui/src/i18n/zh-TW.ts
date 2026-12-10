@@ -2470,6 +2470,7 @@ export const zhTW: Record<TKey, string> = {
   "codexAuth.resetCreditGone": "所選額度已無法使用，請選擇其他額度。",
   "codexAuth.resetCreditConfirmWhich": "使用額度 #{n}",
   "codexAuth.resetCreditDetailsFailed": "無法載入額度詳細資料。",
+  "codexAuth.resetCreditStorageFailed": "瀏覽器儲存空間無法使用，重設請求未送出。",
   "codexAuth.resetCreditNoOperationId": "此瀏覽器無法產生請求 ID，因此無法在此選擇額度。",
   "codexAuth.resetSelectedUnsupported": "代理回傳了 HTTP {status}，因此無法確定所選額度是否已被使用。較舊的 OpenCodex 可能不支援選擇額度；請更新後重試同一請求。",
   "codexAuth.resetCreditUnknown": "OpenCodex 無法確認所選額度是否已被使用。重試會為同一額度送出同一請求，因此不會再用掉第二個額度。",
