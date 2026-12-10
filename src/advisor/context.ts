@@ -342,15 +342,20 @@ function skipSpace(source: string, index: number): number {
   return i;
 }
 
-function skipQuoted(source: string, index: number, names?: ReadonlySet<string>): number {
+interface AdvisorSourceScan {
+  regexSteps: number;
+}
+
+function skipQuoted(source: string, index: number, scan: AdvisorSourceScan, names?: ReadonlySet<string>): number {
   const quote = source[index]!;
   let i = index + 1;
   while (i < source.length) {
     if (source[i] === "\\") { i += 2; continue; }
     if (quote === "`" && source[i] === "$" && source[i + 1] === "{") {
-      const regionEnd = skipCodeRegion(source, i + 1);
+      const regionEnd = skipCodeRegion(source, i + 1, scan);
+      if (scan.regexSteps < 0) return source.length;
       const expression = source.slice(i + 2, Math.max(i + 2, regionEnd - 1));
-      if (names && sourceCallsAdvisor(expression, names)) return -1;
+      if (names && sourceCallsAdvisor(expression, names, scan)) return -1;
       i = regionEnd;
       continue;
     }
@@ -360,7 +365,7 @@ function skipQuoted(source: string, index: number, names?: ReadonlySet<string>):
   return source.length;
 }
 
-function skipNonCode(source: string, index: number, names?: ReadonlySet<string>): number | undefined {
+function skipNonCode(source: string, index: number, scan: AdvisorSourceScan, names?: ReadonlySet<string>): number | undefined {
   const char = source[index];
   const next = source[index + 1];
   if (char === "/" && next === "/") {
@@ -372,17 +377,17 @@ function skipNonCode(source: string, index: number, names?: ReadonlySet<string>)
     const end = source.indexOf("*/", index + 2);
     return end < 0 ? source.length : end + 2;
   }
-  if (char === "'" || char === '"' || char === "`") return skipQuoted(source, index, names);
+  if (char === "'" || char === '"' || char === "`") return skipQuoted(source, index, scan, names);
   return undefined;
 }
 
-function skipCodeRegion(source: string, braceIndex: number): number {
+function skipCodeRegion(source: string, braceIndex: number, scan: AdvisorSourceScan): number {
   let depth = 0;
   let i = braceIndex;
   while (i < source.length) {
-    const skipped = skipNonCode(source, i);
+    const skipped = skipNonCode(source, i, scan);
     if (skipped !== undefined) { i = skipped; continue; }
-    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i); continue; }
+    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i, scan); continue; }
     if (source[i] === "{") depth += 1;
     else if (source[i] === "}") {
       depth -= 1;
@@ -445,16 +450,22 @@ function canStartRegex(source: string, index: number): boolean {
   return true;
 }
 
-function skipRegex(source: string, index: number): number {
+function skipRegex(source: string, index: number, scan: AdvisorSourceScan): number {
   let i = index + 1;
   let inClass = false;
   while (i < source.length) {
+    // An ambiguous slash can fall back to division and cause overlapping lookahead.
+    // Share a linear allowance across the source, including template expressions.
+    if (--scan.regexSteps < 0) return source.length;
     if (source[i] === "\\") { i += 2; continue; }
     if (!inClass && source[i] === "[") { inClass = true; i += 1; continue; }
     if (inClass && source[i] === "]") { inClass = false; i += 1; continue; }
     if (!inClass && source[i] === "/") {
       i += 1;
-      while (i < source.length && isIdentifierChar(source[i])) i += 1;
+      while (i < source.length && isIdentifierChar(source[i])) {
+        if (--scan.regexSteps < 0) return source.length;
+        i += 1;
+      }
       return i;
     }
     const char = source[i];
@@ -464,13 +475,18 @@ function skipRegex(source: string, index: number): number {
   return index + 1;
 }
 
-function sourceCallsAdvisor(source: string, names: ReadonlySet<string>): boolean {
+function sourceCallsAdvisor(
+  source: string,
+  names: ReadonlySet<string>,
+  scan: AdvisorSourceScan = { regexSteps: source.length * 8 },
+): boolean {
   let i = 0;
   while (i < source.length) {
-    const skipped = skipNonCode(source, i, names);
+    const skipped = skipNonCode(source, i, scan, names);
+    if (scan.regexSteps < 0) return false;
     if (skipped === -1) return true;
     if (skipped !== undefined) { i = skipped; continue; }
-    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i); continue; }
+    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i, scan); continue; }
     if (source.startsWith("tools", i) && !isIdentifierChar(source[i - 1])) {
       const after = i + 5;
       if (!isIdentifierChar(source[after]) && readsAdvisorMember(source, after, names)) return true;
@@ -484,7 +500,8 @@ function misroutedExecCalls(message: OcxMessage, names: ReadonlySet<string>): nu
   if (message.role !== "assistant") return 0;
   let seen = 0;
   for (const part of message.content) {
-    if (part.type !== "toolCall" || part.name !== CODE_MODE_EXEC_TOOL_NAME) continue;
+    if (part.type !== "toolCall" || part.name !== CODE_MODE_EXEC_TOOL_NAME
+      || part.namespace || part.customWireName !== CODE_MODE_EXEC_TOOL_NAME) continue;
     const source = part.arguments.input;
     if (typeof source === "string" && sourceCallsAdvisor(source, names)) seen += 1;
   }
@@ -507,14 +524,14 @@ function repeatedExecAdvisorMisroute(parsed: OcxParsedRequest, toolName: string)
 
 export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: string): boolean {
   const resolvedToolName = toolName ?? findExternalAdvisorMcpToolName(parsed) ?? "advisor";
-  if (repeatedExecAdvisorMisroute(parsed, resolvedToolName)) return false;
   if (hasAdvisorWorkerNotice(parsed)) return false;
+  const codeModeExec = catalogHasCodeModeExec(parsed);
+  if (codeModeExec && repeatedExecAdvisorMisroute(parsed, resolvedToolName)) return false;
   const cleaned = parsed.context.messages.filter(message => !isRuntimeAdvisorWorkerNotice(message));
   const lastUser = cleaned.findLastIndex(message => message.role === "user");
   const afterUser = lastUser >= 0 ? cleaned.slice(lastUser + 1) : cleaned;
   const errorSteps = afterUser.filter(message => message.role === "toolResult" && message.isError).length;
   const urgentRepair = errorSteps >= 2 || afterUser.length >= ADVISOR_TAIL_NOTICE_WINDOW;
-  const codeModeExec = catalogHasCodeModeExec(parsed);
   const notice: OcxMessage = {
     role: "developer",
     content: resolvedToolName === "advisor" && !urgentRepair && !codeModeExec

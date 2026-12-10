@@ -454,6 +454,42 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(injectAdvisorWorkerNotice(twice)).toBe(true);
   });
 
+  test("regular and namespaced exec calls do not stop Code Mode guidance", () => {
+    const codeMode = { type: "custom", name: "exec", description: "Run JavaScript" };
+    const execFunction = { type: "function", name: "exec", parameters: { type: "object" } };
+    for (const tools of [[execFunction], [codeMode]]) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        tools,
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "function_call", name: "exec", call_id: "s1", arguments: '{"input":"cat tools.advisor"}' },
+          { type: "function_call_output", call_id: "s1", output: "done" },
+          { type: "function_call", name: "exec", call_id: "s2", arguments: '{"input":"cat tools.advisor"}' },
+          { type: "function_call_output", call_id: "s2", output: "done" },
+        ],
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    }
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      tools: [codeMode],
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", name: "exec", call_id: "s1", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "s1", output: "done" },
+        { type: "custom_tool_call", name: "exec", call_id: "s2", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "s2", output: "done" },
+      ],
+    });
+    for (const message of parsed.context.messages) {
+      if (message.role === "assistant") for (const part of message.content) {
+        if (part.type === "toolCall") part.namespace = "other";
+      }
+    }
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+  });
+
   test("misroutes with double-quoted bracket access stop tail notices", () => {
     const parsed = parseRequest({
       model: "deepseek-chat",
