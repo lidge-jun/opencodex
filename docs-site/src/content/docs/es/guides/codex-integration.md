@@ -545,6 +545,10 @@ Cuando el backend ChatGPT declina un turno nativo agrupado de Codex con `server_
 
 <a id="runtime-agent-instances-codex-0164"></a>
 
+### HTTP 403 antes de iniciar la respuesta
+
+Un HTTP 403 de ChatGPT Responses sin un código de autenticación reconocido hace fallar la solicitud actual, pero una respuesta vacía o no reconocida no marca la cuenta como **Necesita volver a autenticarse**. Una solicitud vinculada a una cuenta permanece en esa cuenta. Si ChatGPT indica explícitamente que la credencial almacenada actual fue invalidada, OpenCodex sigue solicitando que vuelvas a iniciar sesión.
+
 ### Instancias de agentes en ejecución (Codex 0.164+)
 
 Codex 0.164 puede firmar cada solicitud con una aserción de agente cuando se activa `features.runtime_agent_instances`, una función desactivada de forma predeterminada. opencodex admite uno de sus dos modos:
@@ -687,6 +691,26 @@ Actualice la cuota de la cuenta principal en Codex Auth después de cambiar su p
 Las cuentas guardadas con **Usar créditos tras el límite** activado renuevan la evidencia de créditos mediante el ciclo de fondo existente cuando se agota una ventana de uso incluida y la observación de créditos tiene al menos tres minutos. En modo **Direct**, esto también cubre cuentas guardadas vinculadas explícitamente en `codexAccountNamespaces`, como un selector de subcuenta. Puedes mantener Direct y separar las identidades principal y secundaria: no se activa el enrutamiento Pool ni se actualizan cuentas sin vincular. Se omiten las cuentas pausadas o que necesitan volver a autenticarse. Leer metadatos no valida cuentas pendientes ni envía solicitudes al modelo. Los fallos de lectura conservan la espera entre intentos y las solicitudes siguen necesitando evidencia reciente de créditos disponibles. Las cabeceras de uso de respuestas ordinarias no renuevan la marca de tiempo del saldo de créditos.
 
 <a id="cancelling-main-account-device-reauthentication"></a>
+
+### Usar créditos al final en todo el grupo
+
+Si todavía no tienes una sección `codexPool`, créala con
+`ocx config set codexPool '{"creditsLast":true}'`. Si ya existe, usa
+`ocx config set codexPool.creditsLast true` para conservar los demás ajustes del grupo.
+
+Este ajuste opcional está desactivado de forma predeterminada. Al activarlo, el enrutamiento automático de Pool prefiere
+las cuentas que no han alcanzado un límite de uso incluido conocido dentro de la cohorte de modelos aplicable.
+En la selección automática de Daybreak se elige primero el modelo apto más reciente. Si esa cohorte solo
+contiene cuentas que gastarían créditos, un modelo anterior con uso incluido no pasa delante.
+Dentro de una cohorte, una cuenta con uso incluido se prefiere a una cuenta de mayor prioridad que está en su límite y
+permite gastar créditos. El orden y la estrategia configurados siguen aplicándose dentro de cada grupo de uso. Las cuentas
+sin medición no se consideran agotadas.
+
+Una conversación existente puede cambiar de cuenta en su siguiente turno si su cuenta actual gastaría créditos
+y otra cuenta apta puede atenderla sin hacerlo ni rebajar el modelo. Esto puede costar una caché de prompt ya caliente.
+Las respuestas activas no se interrumpen. Las rutas exactas de cuenta, una selección manual efectiva,
+el modo Direct y los adjuntos propiedad de una cuenta mantienen su comportamiento actual. El ajuste no
+activa el gasto de créditos en ninguna cuenta ni canjea restablecimientos de uso.
 
 ### Cancelación de la reautenticación del dispositivo de la cuenta principal
 

@@ -1152,6 +1152,10 @@ has reached Codex the turn is never sent again. If every attempt is declined, Co
 the same error it would have received without the retries. Native compact requests move to
 another Pool account on a server error in the same way.
 
+### HTTP 403 before a response starts
+
+A ChatGPT Responses HTTP 403 with no recognized authentication code still fails the current request. An empty or unrecognized refusal alone does not put the account into **Needs reauthentication**. An account-qualified request stays on the selected account. If ChatGPT explicitly reports that the current stored credential was invalidated, OpenCodex still asks the user to sign in again.
+
 ### Runtime agent instances (Codex 0.164+)
 
 Codex 0.164 can sign each request with a runtime agent assertion when
@@ -1472,6 +1476,26 @@ For stored ChatGPT Team accounts, OpenCodex checks the workspace balance when th
 Partial or invalid usage data retains the previous block until recovery is confirmed.
 
 Stored accounts with **Use credits after limit** enabled renew their credit evidence on the existing background cycle once an included usage window is exhausted and the credit observation is at least three minutes old. In **Direct** mode this also covers stored accounts explicitly bound in `codexAccountNamespaces`, such as a sub-account selector. You can keep Direct mode and separate main/sub identities; this does not enable Pool routing or refresh unbound accounts. Paused and reauthentication-required accounts are skipped. Metadata reads do not validate pending accounts or send model requests. Failed reads retain backoff and requests still need fresh spendable credits; ordinary response usage headers do not renew the credit balance timestamp.
+
+### Use credits last across the pool
+
+If you don't have a `codexPool` section yet, create it with
+`ocx config set codexPool '{"creditsLast":true}'`. If it already exists, use
+`ocx config set codexPool.creditsLast true` to preserve the other pool settings.
+
+This optional setting is off by default. With it on, automatic Pool routing prefers accounts
+that have not reached a known included usage limit within the applicable model cohort.
+For automatic Daybreak selection, the newest eligible model is chosen first. If that cohort
+contains only accounts that would spend credits, an older model with included usage does not
+take precedence. Within a cohort, an account with included usage is preferred over a higher-priority
+account at its limit that allows credit spending. The configured order and strategy still apply
+within each usage group. Unmeasured accounts are not assumed to be exhausted.
+
+An existing conversation can move on its next turn if its current account would spend credits
+and another eligible account can serve without doing so or downgrading the model. This can cost a warm prompt cache.
+Active responses aren't interrupted. Exact account routes, an effective manual selection,
+Direct mode, and account-owned attachments keep their existing behavior. The setting does not
+enable credit spending on any account or redeem usage resets.
 
 ### Cancelling main-account device reauthentication
 
