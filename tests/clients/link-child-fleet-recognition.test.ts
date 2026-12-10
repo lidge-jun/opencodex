@@ -231,12 +231,12 @@ describe("observe: a Debian-package Desktop Child that can take the Home's versi
 });
 
 // ---- ocx-child updates ----
-describe("update: an ephemeral ocx-child is replanted by hand", () => {
-  test("a manual update names the replant steps and sends nothing; an automatic one stays unsupported", async () => {
+describe("update: an ephemeral ocx-child is replanted by the Home (tests/clients/link-child-replant.test.ts)", () => {
+  test("a Windows ocx-child names the replant steps and sends nothing; an automatic job stays unsupported", async () => {
     const manual = fakeSsh({});
-    const outcome = await runUpdateItem(record({ childKind: "ephemeral" }), job("update"), makeEnv(manual).env);
+    const outcome = await runUpdateItem(record({ childKind: "ephemeral", remotePlatform: "windows" }), job("update"), makeEnv(manual).env);
     expect(outcome).toMatchObject({ state: "owner-action", reason: "ocx-child" });
-    expect(outcome.hint).toContain("ocx link revoke --link-id " + LINK + " --purge");
+    expect(outcome.hint).toContain("ocx link revoke --purge");
     expect(outcome.hint).toContain("ocx link add <alias> --plant");
     expect(outcome.hint!.length).toBeLessThanOrEqual(256);
     // Both commands exist with those flags.

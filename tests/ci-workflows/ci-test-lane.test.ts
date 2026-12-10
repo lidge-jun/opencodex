@@ -65,6 +65,13 @@ function select(scenario: Scenario): { status: number | null; fast: string | und
   }
 }
 
+test("the changed suite and file-size ratchet use the batched CI per-test timeout", () => {
+  const script = readFileSync(repoPath("scripts", "ci", "run-changed-tests.sh"), "utf8");
+  const commands = script.split("\n").filter(line => line.includes("bun scripts/test.ts "));
+  expect(commands.find(line => line.includes('"--changed=${base}"'))).toMatch(/ --timeout 60000 /);
+  expect(commands.find(line => line.includes("./tests/ci-workflows/file-size-ratchet.test.ts"))).toMatch(/ --timeout 60000 /);
+});
+
 describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
   test("an ordinary source or test change takes the fast lane", () => {
     for (const path of ["src/router.ts", "tests/server/example.test.ts", "gui/src/App.tsx", "docs/notes.md"]) {
