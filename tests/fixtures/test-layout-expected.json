@@ -1302,6 +1302,7 @@
   "cheapaimodel-provider.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",
   "abliteratedllm-provider.test.ts": "providers",
+  "nodecode-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
   "tokenlab-provider.test.ts": "providers",
   "opendesign-go-provider.test.ts": "providers", "optional-shutdown-hooks.test.ts": "lib",
