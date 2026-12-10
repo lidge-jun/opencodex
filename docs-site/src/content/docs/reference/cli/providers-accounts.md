@@ -33,7 +33,7 @@ ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --f
 
 Save the submission output. It names the batch ID, its status and the input file ID. Add `--json > batch-receipt.json` to keep a JSON receipt containing `job.id` and `job.input_file_id`.
 
-Each submitted item appears in the OpenCodex usage log as an `ocx-batch` request on `openai-apikey` with unreported usage. OpenAI reports token counts only when the job completes, so check the final cost on the API project's usage page.
+Only the OpenCodex installation that submits the batch writes an `ocx-batch` usage entry on `openai-apikey` for each item. Usage is initially recorded as unreported. For a batch submitted elsewhere with the preview's metadata, `ocx batch list`, `status` and `results` read the project data without adding local usage entries. Check the final cost on the API project's usage page.
 
 Batch connects directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, every Batch command that uses the network refuses before reading the key. To allow it, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
 

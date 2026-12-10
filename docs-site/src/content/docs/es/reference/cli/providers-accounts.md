@@ -35,7 +35,7 @@ ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --f
 
 Conserva la salida del envío: incluye el identificador del lote, su estado y el identificador del archivo de entrada. Añade `--json > batch-receipt.json` para guardar un comprobante JSON con `job.id` y `job.input_file_id`.
 
-Cada entrada enviada aparece en el registro de uso de OpenCodex como una solicitud `ocx-batch` de `openai-apikey` con uso no informado. OpenAI solo informa de los tokens cuando el lote termina, así que consulta el coste final en la página de uso del proyecto de la API.
+Solo la instalación de OpenCodex que envía el lote registra una solicitud `ocx-batch` de `openai-apikey` por cada elemento. Al principio, el uso figura como no informado. Si envías el lote desde otra herramienta o instalación con los metadatos de la vista previa, `ocx batch list`, `status` y `results` consultan los datos del proyecto sin añadir entradas al registro de uso local. Consulta el coste final en la página de uso del proyecto de la API.
 
 Batch se conecta directamente a `api.openai.com`. Si a ese host se le aplica un proxy del proveedor, el `proxy` global o una variable `HTTPS_PROXY`/`ALL_PROXY`, se rechazan los comandos de Batch que usan la red antes de leer la clave. Para permitirlo, configura el `proxy` del proveedor `openai-apikey` como `"direct"` o añade `api.openai.com` a `noProxy`.
 

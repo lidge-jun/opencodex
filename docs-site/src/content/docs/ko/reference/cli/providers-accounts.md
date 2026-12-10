@@ -33,7 +33,7 @@ ocx batch submit --model gpt-4.1-mini --prompt="-- 세 줄로 요약" --file one
 
 제출 출력을 보관하세요. 접수 번호, 상태, 입력 파일 ID가 함께 나옵니다. `--json > batch-receipt.json`을 붙이면 `job.id`와 `job.input_file_id`가 담긴 JSON 접수증을 파일로 저장할 수 있습니다.
 
-제출한 항목은 OpenCodex 사용 기록에 `openai-apikey`의 `ocx-batch` 요청으로, 사용량 미보고 상태로 남습니다. OpenAI는 작업이 끝나야 토큰 수를 알려주므로 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
+OpenCodex로 배치를 제출하면 제출한 기기의 사용 기록에 항목마다 `openai-apikey`의 `ocx-batch` 요청이 남습니다. 처음에는 사용량이 미보고로 표시됩니다. 미리보기의 메타데이터로 다른 곳에서 제출한 배치는 `ocx batch list`, `status`, `results`로 조회할 수 있습니다. 이 조회는 로컬 사용 기록을 추가하지 않습니다. 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
 
 Batch는 `api.openai.com`에 직접 연결합니다. 제공자 프록시, 전역 `proxy`, 또는 `HTTPS_PROXY`/`ALL_PROXY` 변수가 이 호스트에 적용되면 네트워크를 사용하는 Batch 명령은 키를 읽기 전에 거부됩니다. 허용하려면 `openai-apikey` 제공자의 `proxy`를 `"direct"`로 설정하거나 `noProxy`에 `api.openai.com`을 넣으세요.
 
