@@ -13,7 +13,10 @@ import type { OcxConfig } from "../../types";
 import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBody } from "../../lib/bounded-body";
 import { cancelBodyOnAbort, signalWithTimeout } from "../../lib/abort";
 import { hasLegacyMainCodexPoolAccount, isValidCodexAccountId } from "../account-id";
-import { markManualResetCreditOperationAmbiguous, openManualResetCreditOperation, settleManualResetCreditOperation } from "../reset-credit-operation-ledger";
+import {
+  markManualResetCreditOperationAmbiguous, openManualResetCreditOperation, settleManualResetCreditOperation,
+  unresolvedTargetedResetCreditOperation,
+} from "../reset-credit-operation-ledger";
 import { isCodexResetCreditId } from "../reset-credit-recovery";
 import type { AdmissionLease } from "../../lib/admission";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
@@ -408,6 +411,22 @@ export async function consumeResetCredits(
       identity = { ...identity, operationId: opened.operationId };
       idempotencyKey = opened.operationId;
     } else {
+      // An unkeyed consume (older dashboards and scripts) carries no id to recover with. While a
+      // targeted redemption on this account is unsettled, a fresh id here could spend a second
+      // credit for what is really a retry, so it waits for that operation to settle. Two separate
+      // requests that race this check are two intended spends, as before.
+      const pending = unresolvedTargetedResetCreditOperation(auth.chatgptAccountId);
+      if (pending === "unresolved") {
+        return jsonResponse({
+          error: "reset_credit_operation_unresolved_for_another_target",
+          code: "target_conflict",
+        }, 409);
+      }
+      if (pending === "unavailable") {
+        const response = jsonResponse({ error: "reset_credit_ledger_unavailable", code: "unavailable" }, 503);
+        response.headers.set("Retry-After", "1");
+        return response;
+      }
       idempotencyKey = crypto.randomUUID();
     }
     const claims = manualResetAuthStillLive(accountId, auth)

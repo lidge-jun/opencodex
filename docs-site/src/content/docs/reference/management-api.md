@@ -1108,7 +1108,9 @@ An `operationId` is bound to the target it was first sent with: one chosen `cred
 the server's choice on `/consume`. Reusing it for a different credit, or for a generic
 consume, returns 409 `target_mismatch`. While an earlier operation on the same account is
 still unresolved, a new `operationId` for a different target returns 409
-`target_conflict` instead of joining it as an alias. In both cases nothing is spent and
+`target_conflict` instead of joining it as an alias. A `/consume` request without an
+`operationId` also returns 409 `target_conflict` while a chosen-credit operation on that account is
+unresolved, because it has no ID to recover the earlier attempt with. In all these cases nothing is spent and
 neither the recorded outcome nor the earlier operation's ID answers the new request. To
 finish the earlier attempt, retry it with its original `operationId` on its original
 route and target; do not switch to a generic consume.

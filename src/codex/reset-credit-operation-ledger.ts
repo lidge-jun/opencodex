@@ -1492,6 +1492,32 @@ export function openManualResetCreditOperation(
 }
 
 /**
+ * Whether this physical account holds an unsettled targeted manual redemption (the same set
+ * the downgrade barrier tracks). An unkeyed consume has no id to recover with, so it must not
+ * start a fresh spend while one of these is pending or ambiguous.
+ */
+export function unresolvedTargetedResetCreditOperation(
+  chatgptAccountId: string,
+): "unresolved" | "clear" | "unavailable" {
+  if (typeof chatgptAccountId !== "string") throw new TypeError("invalid manual reset-credit credential identity");
+  const key = manualPhysicalAccountKey(chatgptAccountId);
+  try {
+    return withLedger("manual", database => (database.query<unknown, [string]>(`
+      SELECT 1 FROM main.reset_credit_operations AS operations
+      JOIN main.reset_credit_manual_operation_targets AS targets
+        ON targets.canonical_operation_id = operations.operation_id
+        AND targets.account_key = operations.account_key
+      WHERE operations.account_key = ? AND operations.operation_kind = 'manual'
+        AND operations.state IN ('pending', 'ambiguous')
+      LIMIT 1
+    `).get(key) !== null ? "unresolved" as const : "clear" as const));
+  } catch (error) {
+    warnLedgerUnavailable(error);
+    return "unavailable";
+  }
+}
+
+/**
  * Mark a reserved manual redemption as ambiguous.
  *
  * Throws `TypeError` for malformed identity fields or `now`. A missing or

@@ -677,7 +677,9 @@ Un `operationId` queda ligado al destino con el que se envió por primera vez: u
 la elección del servidor en `/consume`. Reutilizarlo para otro crédito, o para un consumo genérico,
 devuelve 409 `target_mismatch`. Mientras una operación anterior de la misma cuenta siga sin resolver,
 un `operationId` nuevo para otro destino devuelve 409 `target_conflict` en lugar de unirse como alias.
-En ambos casos no se gasta nada y ni el resultado registrado ni el ID de la operación anterior responden
+Una solicitud a `/consume` sin `operationId` también devuelve 409 `target_conflict` mientras haya sin resolver
+una operación de crédito elegido en esa cuenta, porque no tiene ningún ID con el que recuperar el intento anterior.
+En todos estos casos no se gasta nada y ni el resultado registrado ni el ID de la operación anterior responden
 a la nueva solicitud. Para terminar el intento anterior, reinténtalo con su `operationId` original en su
 ruta y destino originales; no cambies a un consumo genérico.
 

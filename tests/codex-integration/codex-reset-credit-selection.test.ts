@@ -225,6 +225,23 @@ describe("operation identity is bound to its target", () => {
   const mismatch = { error: "operation_id_bound_to_another_target", code: "target_mismatch" };
   const conflict = { error: "reset_credit_operation_unresolved_for_another_target", code: "target_conflict" };
 
+  test("an unkeyed generic consume waits for an unresolved selected operation", async () => {
+    const config = makeConfig();
+    seedPoolAccount(config, "unkeyed-conflict");
+    const identity = { accountId: "unkeyed-conflict", chatgptAccountId: "acct-unkeyed-conflict", operationId: OP_ID, creditId: CREDIT_A };
+    expect(openManualResetCreditOperation(identity).kind).toBe("execute");
+    const bodies = stubUpstream(resetOk);
+    const blocked = await post(CONSUME, { accountId: "unkeyed-conflict" }, config);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual(conflict);
+    expect(bodies).toEqual([]);
+    expect(settleManualResetCreditOperation(identity, "no_credit").kind).toBe("updated");
+    const allowed = await post(CONSUME, { accountId: "unkeyed-conflict" }, config);
+    expect(allowed.status).toBe(200);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toEqual({ redeem_request_id: expect.any(String) });
+  });
+
   test("downgrade refuses an unresolved selection and works after it settles", async () => {
     const config = makeConfig();
     seedPoolAccount(config, "downgrade");
