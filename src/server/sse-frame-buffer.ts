@@ -30,6 +30,15 @@ export class SseFrameCountLimitError extends Error {
   }
 }
 
+/**
+ * Frames one upstream chunk may complete before framing fails closed. Delimiter-only input
+ * otherwise creates an object-amplification path that is independent of candidate bytes, so the
+ * count stays proportional to the configured byte budget while leaving ample room for real events.
+ */
+export function maxSseFramesPerFeed(maxFrameBytes: number): number {
+  return Math.max(1, Math.ceil(maxFrameBytes / 1024));
+}
+
 export type BoundedSseFrame = {
   block: Uint8Array;
   delimiter: Uint8Array;
@@ -158,10 +167,7 @@ export class BoundedSseFrameBuffer {
       throw new RangeError("maxFrameBytes must be a positive safe integer");
     }
     this.maxFrameBytes = maxFrameBytes;
-    // Delimiter-only input otherwise creates an object-amplification path that
-    // is independent of candidate bytes. Keep frame count proportional to the
-    // configured byte budget while leaving ample room for real Responses events.
-    this.maxFramesPerFeed = Math.max(1, Math.ceil(maxFrameBytes / 1024));
+    this.maxFramesPerFeed = maxSseFramesPerFeed(maxFrameBytes);
   }
 
   private clear(): void {

@@ -40,6 +40,24 @@ function cliDeps(
 }
 
 describe("Codex shim CLI auto-restore policy", () => {
+  // workout-box, 2026-12-10: every command printed the legacy migration warning although the legacy
+  // shim worked. `ocx codex-shim status` already carries the migration advice; warn only when it is broken.
+  test("a working legacy Unix shim is not announced before every command; a broken one still is", () => {
+    const legacy = { status: "ineligible", legacy: true, message: "Legacy Unix shim requires explicit migration: run ocx codex-shim install" } as const;
+    const healthy = cliDeps(legacy, { diagnose: () => ({ installed: true, healthy: true, summary: "ok" }) });
+    maybeAutoRestoreCodexShim("start", ["start"], healthy.deps);
+    expect(healthy.warnings).toEqual([]);
+    const broken = cliDeps(legacy, { diagnose: () => ({ installed: true, healthy: false, summary: "broken" }) });
+    maybeAutoRestoreCodexShim("start", ["start"], broken.deps);
+    expect(broken.warnings).toEqual([`⚠️  ${legacy.message}`]);
+    const unreadable = cliDeps(legacy, { diagnose: () => { throw new Error("EACCES"); } });
+    maybeAutoRestoreCodexShim("start", ["start"], unreadable.deps);
+    expect(unreadable.warnings).toEqual([`⚠️  ${legacy.message}`]);
+    const other = cliDeps({ status: "ineligible", message: "Recorded native Codex launcher is unusable" }, { diagnose: () => ({ installed: true, healthy: true, summary: "ok" }) });
+    maybeAutoRestoreCodexShim("start", ["start"], other.deps);
+    expect(other.warnings).toEqual(["⚠️  Recorded native Codex launcher is unusable"]);
+  });
+
   test("local model listings do not restore a repairable shim before dispatch", () => {
     if (process.platform === "win32") return;
     withInstalledShim(({ home, wrappers, statePath }) => {

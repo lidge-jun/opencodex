@@ -10,8 +10,11 @@
  * failure is reported with the package state observed afterwards, never as a rollback, and a dpkg
  * past its deadline is left running with its package.
  *
- * The runtime is not restarted here: the replacement of a running Desktop or service runtime on
- * Linux has not been proven, so an old runtime is reported with the command that replaces it.
+ * The old runtime is handed to its owner afterwards (`./headless.ts`, `./runtime.ts`): bound before
+ * dpkg replaces `/usr/bin/ocx` (its `/proc` image, start time and runtime record), then asked for its
+ * own owner-aware restart. A managed systemd user service child exits for systemd, which starts the new
+ * `/usr/bin/ocx`; a client kept by its service is restarted with `ocx service restart`. A runtime that
+ * cannot be bound, or runs another executable, is still only reported.
  */
 import { gunzipSync } from "node:zlib";
 import type { ApplyInput, ApplyOutcome, Capability, PayloadApplier } from "./apply";
@@ -124,7 +127,7 @@ export function debApplier(install: DebDesktopInstall, deps: DebApplierDeps): Pa
 
   return {
     target: debTarget(),
-    runtimeHandoff: "report",
+    runtimeHandoff: "restart",
     capability: elevation,
     pendingRecovery: () => null,
     recover: async () => null,

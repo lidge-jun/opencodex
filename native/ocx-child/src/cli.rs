@@ -61,7 +61,7 @@ fn default_listen_port() -> u16 {
         .unwrap_or(DEFAULT_LISTEN_PORT)
 }
 
-fn current_paths() -> ChildPaths {
+pub(crate) fn current_paths() -> ChildPaths {
     ChildPaths::new(resolve_opencodex_home(), resolve_codex_home())
 }
 
@@ -73,6 +73,7 @@ pub fn run_cli(args: &[String]) -> u8 {
         return 2;
     };
     match first {
+        "version" if args.get(1).map(String::as_str) == Some("--json") => cmd_version_json(),
         "--version" | "-V" | "version" => {
             println!("opencodex {OCX_PROTOCOL_COMPAT_VERSION}");
             0
@@ -113,11 +114,22 @@ pub fn run_cli(args: &[String]) -> u8 {
         "sync" => cmd_sync(&args[1..]),
         "detach" | "disconnect" => cmd_detach(&args[1..]),
         "status" => cmd_status(&args[1..]),
+        "replant" => crate::replant::cmd_replant(&args[1..]),
+        "install-plant" => crate::replant::cmd_install_plant(&args[1..]),
         other => {
             eprintln!("Unknown ocx-child subcommand: {other}");
             2
         }
     }
+}
+
+/// The protocol version plus this binary's build identity, as one JSON line.
+fn cmd_version_json() -> u8 {
+    let mut payload = serde_json::Map::new();
+    payload.insert("version".into(), OCX_PROTOCOL_COMPAT_VERSION.into());
+    payload.extend(crate::build_identity::RunningIdentity::capture().json_fields());
+    println!("{}", serde_json::Value::Object(payload));
+    0
 }
 
 fn cmd_port() -> u8 {
@@ -295,7 +307,7 @@ impl Drop for AttachRollbackRecord {
     }
 }
 
-fn rollback_pending(paths: &ChildPaths) -> Result<bool, String> {
+pub(crate) fn rollback_pending(paths: &ChildPaths) -> Result<bool, String> {
     match fs::symlink_metadata(&paths.rollback_file) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -1147,43 +1159,46 @@ fn cmd_restart() -> u8 {
             return 1;
         }
     };
-    if !matches!(rollback_pending(&paths), Ok(false)) {
-        eprintln!("restart refused: incomplete attach requires detach recovery");
-        return 1;
-    }
-    let codex_guard = match CodexHomeGuard::acquire(&paths, true, false, ClaimPolicy::Continue) {
-        Ok(guard) => guard,
-        Err(e) => {
-            eprintln!("restart refused: {}", e.message());
-            return 1;
+    match restart_locked(&paths, None) {
+        Ok((pid, port)) => {
+            println!("ocx-child client relay active (PID {pid}, port {port}).");
+            0
         }
-    };
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// Start (or roll over) the relay; the caller holds the lifecycle lock. `exe` names the binary to
+/// spawn (replant: the managed plant), else the current executable. Returns the PID and port.
+pub(crate) fn restart_locked(paths: &ChildPaths, exe: Option<&Path>) -> Result<(u32, u16), String> {
+    if !matches!(rollback_pending(paths), Ok(false)) {
+        return Err("restart refused: incomplete attach requires detach recovery".to_owned());
+    }
+    let codex_guard = CodexHomeGuard::acquire(paths, true, false, ClaimPolicy::Continue)
+        .map_err(|e| format!("restart refused: {}", e.message()))?;
     let paths = codex_guard.paths().clone();
     let mut state = match read_child_state(&paths.state_file) {
         StateReadOutcome::Valid(st) if st.pending_operation.is_none() => *st,
         StateReadOutcome::Absent => {
-            eprintln!("restart refused: ocx-child is detached (no active link)");
-            return 1;
+            return Err("restart refused: ocx-child is detached (no active link)".to_owned());
         }
         _ => {
-            eprintln!("restart refused: child state is invalid or pending teardown");
-            return 1;
+            return Err("restart refused: child state is invalid or pending teardown".to_owned());
         }
     };
     if !matches!(validate_existing_journal_paths(&paths), Ok(true)) {
-        eprintln!("restart refused: child recovery journal is missing or belongs to another home");
-        return 1;
+        return Err(
+            "restart refused: child recovery journal is missing or belongs to another home"
+                .to_owned(),
+        );
     }
     let floor_ms = state.applied_settings.as_ref().map(|a| a.applied_at_ms);
-    let (pid, started_ms) = match start_or_rollover_daemon(&paths, &mut state, floor_ms)
-        .and_then(|pending| pending.commit())
-    {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("{e}");
-            return 1;
-        }
-    };
+    let (pid, started_ms) =
+        crate::daemon::start_or_rollover_daemon_from(&paths, &mut state, floor_ms, exe)
+            .and_then(|pending| pending.commit())?;
     if let Ok(raw_token) = read_verified_link_key(&paths.key_file, &state.token_fingerprint) {
         let creds = RelayCredentials {
             api_key_id: state.api_key_id.clone(),
@@ -1206,11 +1221,7 @@ fn cmd_restart() -> u8 {
         };
         let _ = post_child_parity_report(state.tunnel_port, &creds, &report);
     }
-    println!(
-        "ocx-child client relay active (PID {pid}, port {}).",
-        state.listen_port
-    );
-    0
+    Ok((pid, state.listen_port))
 }
 
 fn emit_expectation_mismatch(phase: &str, reason: &str) -> u8 {
@@ -2180,11 +2191,15 @@ fn cmd_status(args: &[String]) -> u8 {
         "proxy": {
             "running": running,
             "pid": verified_live.as_ref().map(|h| h.pid),
+            "buildVersion": verified_live.as_ref().and_then(|h| h.build_version.clone()),
+            "binarySha256": verified_live.as_ref().and_then(|h| h.binary_sha256.clone()),
+            "exeReplaced": verified_live.as_ref().and_then(|h| h.exe_replaced),
             "health": {
                 "ok": running,
                 "url": format!("http://127.0.0.1:{port}/healthz"),
             }
         },
+        "build": crate::build_identity::RunningIdentity::capture().json_fields(),
         "listen": { "port": port, "hostname": "127.0.0.1" },
         "connection": match &state_opt {
             Some(st) => serde_json::json!({
