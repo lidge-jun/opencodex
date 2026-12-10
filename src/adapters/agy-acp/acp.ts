@@ -416,9 +416,10 @@ export function buildAcpPrompt(
   };
   const latestSubstantiveUser = messages.findLastIndex(isSubstantiveUser);
   // Text alone cannot prove that a block is client metadata: a real request may consist solely of a supported tag.
-  // The newest non-empty user block therefore stays a priority anchor; only the substantive one gets the latest-user allowance.
-  const latestRawUser = messages.findLastIndex(hasUserText);
-  const latestUser = latestSubstantiveUser >= 0 ? latestSubstantiveUser : latestRawUser;
+  // Every non-empty user block newer than the latest substantive request therefore stays a priority block; only the
+  // substantive request gets the latest-user allowance, so metadata-looking blocks never take it.
+  const latestUser = latestSubstantiveUser >= 0 ? latestSubstantiveUser : messages.findLastIndex(hasUserText);
+  const trailingUser = (index: number) => index > latestSubstantiveUser && hasUserText(messages[index]!);
   interface PromptBlock {
     text: string;
     bytes: number;
@@ -461,7 +462,7 @@ export function buildAcpPrompt(
   const pairedCall = final?.role === "toolResult" ? messages.findLastIndex(m =>
     m.role === "assistant" && m.content.some(p => p.type === "toolCall" && p.id === final.toolCallId)) : -1;
   for (const [index, message] of messages.entries()) {
-    const priority = index === latestUser || index === latestRawUser || index === priorUser || index === priorReply
+    const priority = index === latestUser || trailingUser(index) || index === priorUser || index === priorReply
       || index === pairedCall || index === messages.length - 1;
     if (message.role === "toolResult") {
       const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");

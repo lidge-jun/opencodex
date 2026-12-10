@@ -206,4 +206,28 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(stats[0]!.latestUserPreserved).toBe(true);
     expect(stats[0]!.latestUserClipped).toBe(false);
   });
+  test("keeps a tag-only request that is followed by a separate metadata block", () => {
+    const filler = Array.from({ length: 6 }, (_, i) => [
+      { role: "assistant" as const, content: [{ type: "toolCall" as const, id: `g${i}`, name: "exec", arguments: { i } }] },
+      { role: "toolResult" as const, toolCallId: `g${i}`, content: `FILL_${i}_` + "g".repeat(24_000) },
+    ]).flat();
+    const parsed = {
+      context: {
+        messages: [
+          { role: "user", content: "OLDER_SUBSTANTIVE_REQUEST" },
+          ...filler,
+          { role: "user", content: "<INSTRUCTIONS>TAG_REQUEST_BEFORE_METADATA</INSTRUCTIONS>" },
+          { role: "user", content: "<environment_context><cwd>/repo</cwd></environment_context>" },
+          { role: "assistant", content: [{ type: "toolCall", id: "c_end", name: "exec", arguments: { cmd: "test" } }] },
+          { role: "toolResult", toolCallId: "c_end", content: "END_" + "e".repeat(MAX_ACP_PROMPT_BYTES + 10_000) },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+
+    const output = buildAcpPrompt(parsed, false);
+    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(output).toContain("TAG_REQUEST_BEFORE_METADATA");
+    expect(output).toContain("<cwd>/repo</cwd>");
+    expect(output).toContain("OLDER_SUBSTANTIVE_REQUEST");
+  });
 });
