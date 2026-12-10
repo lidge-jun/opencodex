@@ -8,8 +8,8 @@
  * so hosts enforcing a ~60s MCP tool timeout receive a clean `in_progress` + `consultationId`
  * response and can resume waiting immediately without aborting slow reasoning advisors.
  */
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { RuntimeApiError, runtimeRequest, type RuntimeApiDeps } from "../cli/runtime-api";
 import { formatAdvisorAdvice, formatAdvisorUnavailable } from "./context";
@@ -162,17 +162,7 @@ export async function callAdvisorConsultApi(
   }
 }
 
-/** Explicit stdio host only: importing this module starts no proxy, timer, or listener. */
-export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<void> {
-  const controller = new AbortController();
-  const pending = new Set<Promise<unknown>>();
-  let closed!: () => void;
-  const done = new Promise<void>(resolve => { closed = resolve; });
-  const stop = (): void => {
-    controller.abort();
-    closed();
-  };
-
+function createAdvisorServer(options: AdvisorMcpOptions, shutdown: AbortSignal, pending: Set<Promise<unknown>>): McpServer {
   const server = new McpServer(
     { name: "opencodex-advisor", version: "1.0.0" },
     {
@@ -186,20 +176,20 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
     {
       description:
         "Consult OpenCodex's configured stronger advisor model for architecture review, root-cause debugging, or stuck repair analysis. It cannot execute commands or edit files. If status='in_progress' is returned, immediately call consult_advisor with nextCallArguments ({ consultationId, afterElapsedMs }) to receive the finished advice.",
-      inputSchema: consultAdvisorInput,
+      inputSchema: z.object(consultAdvisorInput),
       annotations: CONSULT_ADVISOR_TOOL_ANNOTATIONS,
     },
     async (input, extra) => {
-      if (controller.signal.aborted) {
+      if (shutdown.aborted) {
         return { isError: true, content: [{ type: "text" as const, text: formatAdvisorUnavailable("manual", "Advisor MCP server is closing.") }] };
       }
-      const progressToken = extra._meta?.progressToken;
+      const progressToken = extra.mcpReq._meta?.progressToken;
       let progressTimer: ReturnType<typeof setInterval> | undefined;
       if (progressToken !== undefined) {
         let step = 0;
         progressTimer = setInterval(() => {
           step += 1;
-          void extra.sendNotification({
+          void extra.mcpReq.notify({
             method: "notifications/progress",
             params: {
               progressToken,
@@ -209,7 +199,7 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
           }).catch(() => {});
         }, options.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS);
       }
-      const signal = extra.signal ? AbortSignal.any([extra.signal, controller.signal]) : controller.signal;
+      const signal = AbortSignal.any([extra.mcpReq.signal, shutdown]);
       const task = callAdvisorConsultApi(input, options, signal);
       pending.add(task);
       try {
@@ -221,18 +211,26 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
     },
   );
 
-  server.server.onclose = stop;
+  return server;
+}
+
+/** The SDK negotiates legacy or request-scoped MCP on the host's stdio connection. */
+export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<void> {
+  const controller = new AbortController();
+  const pending = new Set<Promise<unknown>>();
+  const stop = (): void => controller.abort();
+  const done = new Promise<void>(resolve => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   process.stdin.once("end", stop);
   process.stdin.once("close", stop);
+  const transport = serveStdio(() => createAdvisorServer(options, controller.signal, pending));
   try {
-    await server.connect(new StdioServerTransport());
     await done;
   } finally {
     stop();
     await Promise.allSettled([...pending]);
-    await server.close();
+    await transport.close();
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     process.stdin.removeListener("end", stop);
