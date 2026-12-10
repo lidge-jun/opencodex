@@ -988,4 +988,61 @@ describe("independent reasoning policy", () => {
     expect(policy.provenance.model).toMatchObject({ supportsReasoning: source, supportsThinkingToggle: source,
       supportsReasoningEffort: source, defaultThinkingEnabled: source });
   });
+
+  test("Responses compatibility axes keep exact model spelling across enrichment", () => {
+    const upperModel = MODEL.toUpperCase();
+    const policyFor = (reverse: boolean, modelId: string) => {
+      const registryRows = Object.fromEntries((reverse
+        ? [
+          [upperModel, { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: true }],
+          [MODEL, { responsesOutputEncryptedContent: true, responsesWebSearchContentTypes: true }],
+        ]
+        : [
+          [MODEL, { responsesOutputEncryptedContent: true, responsesWebSearchContentTypes: true }],
+          [upperModel, { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: true }],
+        ]));
+      const operatorRows = Object.fromEntries((reverse
+        ? [
+          [upperModel, { responsesOutputEncryptedContent: true, responsesWebSearchContentTypes: false, supportsThinkingToggle: true }],
+          [MODEL, { responsesOutputEncryptedContent: false, supportsReasoning: true }],
+        ]
+        : [
+          [MODEL, { responsesOutputEncryptedContent: false, supportsReasoning: true }],
+          [upperModel, { responsesOutputEncryptedContent: true, responsesWebSearchContentTypes: false, supportsThinkingToggle: true }],
+        ]));
+      return resolveModelPolicy({
+        providerName: "fixture-provider",
+        modelId,
+        provider: provider({ modelCapabilities: operatorRows }),
+        registryEntry: registry({ modelCapabilities: registryRows }),
+        transportMatchedRegistry: true,
+      });
+    };
+
+    for (const reverse of [false, true]) {
+      const lower = policyFor(reverse, MODEL);
+      const upper = policyFor(reverse, upperModel);
+      expect(lower.model).toMatchObject({
+        responsesOutputEncryptedContent: false,
+        responsesWebSearchContentTypes: true,
+        supportsReasoning: true,
+        supportsThinkingToggle: true,
+      });
+      expect(upper.model).toMatchObject({
+        responsesOutputEncryptedContent: true,
+        responsesWebSearchContentTypes: false,
+        supportsReasoning: true,
+        supportsThinkingToggle: true,
+      });
+      const isolated = resolveModelPolicy({
+        providerName: "other-provider",
+        modelId: MODEL,
+        provider: provider(),
+        registryEntry: registry({ id: "other-provider", modelCapabilities: { [MODEL]: { supportsReasoning: true } } }),
+        transportMatchedRegistry: true,
+      });
+      expect(isolated.model.responsesOutputEncryptedContent).toBeUndefined();
+      expect(isolated.model.responsesWebSearchContentTypes).toBeUndefined();
+    }
+  });
 });

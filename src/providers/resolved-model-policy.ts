@@ -1,5 +1,11 @@
 import type { ModelCapabilities, OcxProviderConfig, ReasoningCapabilities } from "../types";
-import { declaredModelCapabilities, mergeReasoningModelCapabilities, reasoningCapabilitiesFromConfig, REASONING_CAPABILITY_FIELDS } from "./reasoning-capabilities";
+import {
+  declaredModelCapabilities,
+  exactModelCapability,
+  mergeReasoningModelCapabilities,
+  reasoningCapabilitiesFromConfig,
+  REASONING_CAPABILITY_FIELDS,
+} from "./reasoning-capabilities";
 import { MODEL_ADAPTER_OVERRIDE_ALLOWED, modelInList, pinnedWireAdapter } from "../types";
 import { isCanonicalOpenAiForwardProvider } from "./openai-tiers";
 import { resolveProviderAuthTransport } from "./fastwire";
@@ -62,6 +68,8 @@ export interface ResolvedPerModelStaticPolicy extends Readonly<ReasoningCapabili
   readonly supportsVerbosity?: boolean;
   readonly supportsServiceTier?: boolean;
   readonly supportsResponsesCustomTools?: boolean;
+  readonly responsesOutputEncryptedContent?: boolean;
+  readonly responsesWebSearchContentTypes?: boolean;
   readonly fastTierDescription?: string;
   readonly directReasoningEffort?: boolean;
   readonly responsesUpstreamStreaming?: boolean;
@@ -370,6 +378,10 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
       : modelValue(providerPolicy.modelSupportsServiceTier) ?? providerPolicy.supportsServiceTier;
     const modelSupportsResponsesCustomTools = input.modelCapabilities?.responsesCustomTools
       ?? providerPolicy.supportsResponsesCustomTools;
+    const responsesOutputEncryptedContent = input.modelCapabilities?.responsesOutputEncryptedContent
+      ?? exactModelCapability(providerPolicy.modelCapabilities, input.modelId, "responsesOutputEncryptedContent");
+    const responsesWebSearchContentTypes = input.modelCapabilities?.responsesWebSearchContentTypes
+      ?? exactModelCapability(providerPolicy.modelCapabilities, input.modelId, "responsesWebSearchContentTypes");
     const model: ResolvedPerModelStaticPolicy = {
       adapter,
       ...reasoningCapabilities,
@@ -385,6 +397,8 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
       ...(modelSupportsVerbosity !== undefined ? { supportsVerbosity: modelSupportsVerbosity } : {}),
       ...(modelSupportsServiceTier !== undefined ? { supportsServiceTier: modelSupportsServiceTier } : {}),
       ...(modelSupportsResponsesCustomTools !== undefined ? { supportsResponsesCustomTools: modelSupportsResponsesCustomTools } : {}),
+      ...(responsesOutputEncryptedContent !== undefined ? { responsesOutputEncryptedContent } : {}),
+      ...(responsesWebSearchContentTypes !== undefined ? { responsesWebSearchContentTypes } : {}),
       ...(modelSupportsServiceTier === true && entry?.fastTierDescription !== undefined
         ? { fastTierDescription: entry.fastTierDescription }
         : {}),
@@ -438,6 +452,12 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
     modelProvenance.supportsResponsesCustomTools = input.modelCapabilities?.responsesCustomTools !== undefined
       ? "operator-capability"
       : providerProvenance.supportsResponsesCustomTools ?? "unknown";
+    modelProvenance.responsesOutputEncryptedContent = responsesOutputEncryptedContent === undefined ? "unknown"
+      : input.modelCapabilities?.responsesOutputEncryptedContent !== undefined
+        ? "operator-capability" : providerProvenance.modelCapabilities ?? "unknown";
+    modelProvenance.responsesWebSearchContentTypes = responsesWebSearchContentTypes === undefined ? "unknown"
+      : input.modelCapabilities?.responsesWebSearchContentTypes !== undefined
+        ? "operator-capability" : providerProvenance.modelCapabilities ?? "unknown";
     modelProvenance.responsesUpstreamStreaming = model.responsesUpstreamStreaming === undefined ? "unknown" : "registry";
     modelProvenance.responsesTerminalRepair = model.responsesTerminalRepair === undefined ? "unknown" : "registry";
     modelProvenance.fastTierDescription = model.fastTierDescription === undefined ? "unknown" : "registry";
