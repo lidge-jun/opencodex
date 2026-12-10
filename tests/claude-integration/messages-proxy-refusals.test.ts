@@ -8,7 +8,7 @@ const expected: Record<string, [number, string | null]> = {
   config: [400, null], "workflow-unbound": [429, null],
   "pool-refresh": [529, null],
   "native-pacing-send": [429, null], "native-pacing-preflight": [429, null],
-  "cooldown-unpinned": [429, null], "hard-lock": [429, null], recovery: [429, null],
+  "cooldown-unpinned": [429, null], "hard-lock": [429, null], recovery: [529, null],
   "combo-count": [503, "combo_unavailable"],
   copilot: [403, null],
   "chat-roster": [403, "permission_denied"], provider: [403, null], "body-overflow": [502, null], "body-overflow-count": [502, null], "body-stall": [504, null],
