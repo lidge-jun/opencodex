@@ -212,6 +212,7 @@ export function CodexAccountResetModal({
                 {hold.credit?.reset_type ? ` · ${hold.credit.reset_type}` : ""}
               </p>
               {hold.credit && <CreditDates credit={hold.credit} locale={locale} t={t} />}
+              {holdStorageFailed && <p className="pws-status-warn" role="alert">{t("codexAuth.resetCreditStorageFailed")}</p>}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onClose}>{t("common.close")}</button>

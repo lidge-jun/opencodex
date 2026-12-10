@@ -300,6 +300,20 @@ test("an unknown outcome holds the chosen credit across close and reopen, and re
   expect(posts[0]).toEqual(expect.objectContaining({ route: "consume-selected", creditId: "cr-mid" }));
 });
 
+test("a held retry reports storage failure without sending another request", async () => {
+  creditsFor["pool-held-storage"] = async () => Response.json({ credits: MIXED });
+  consume = async () => new Response("upstream", { status: 502 });
+  await mountPool([poolAccount("pool-held-storage", "held-storage@example.test")]);
+  await openPopup("held-storage@example.test");
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  expect(posts).toHaveLength(1);
+  Object.defineProperty(win, "sessionStorage", { configurable: true, get: () => { throw new Error("storage denied"); } });
+  await click(buttonByText("Retry same request"));
+  expect(posts).toHaveLength(1);
+  expect(host.textContent).toContain("Browser storage is unavailable. The reset request was not sent.");
+});
+
 test("a 404 from the targeted route is reported as unknown, held, and never retried as a generic spend", async () => {
   creditsFor["pool-404"] = async () => Response.json({ credits: MIXED });
   consume = async () => Response.json({ error: "Not found" }, { status: 404 });
