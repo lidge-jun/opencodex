@@ -21,6 +21,8 @@ import {
 } from "../../scripts/standalone-targets";
 import { bundlesByTarget } from "./collect-release-assets";
 import { platformFiles, writeUpdaterManifest, type UpdaterManifest } from "./updater-manifest";
+import { CHILD_CACHE_ARTIFACT_FILES } from "../../src/link/child-binary-cache-fill.mjs";
+import { verifyOcxChildManifest } from "../../scripts/ocx-child-manifest";
 
 export interface VerifyReleaseAssetsOptions {
   version: string;
@@ -31,6 +33,8 @@ export interface VerifyReleaseAssetsOptions {
   manifestOut?: string;
   receiptOut?: string;
   requireSignatures?: boolean;
+  /** The ocx-child digest manifest packed into the npm tarball; it must name exactly the bundle's ocx-child bytes. */
+  ocxChildManifest?: string;
 }
 
 export interface ReleaseVerificationReceipt {
@@ -41,6 +45,8 @@ export interface ReleaseVerificationReceipt {
   checksumsVerified: number;
   signaturesVerified: number;
   manifestPlatforms: string[];
+  /** ocx-child builds whose digests the packed npm manifest matched (0 when no manifest was given). */
+  ocxChildManifestVerified: number;
 }
 
 /**
@@ -59,6 +65,8 @@ export function expectedReleaseAssets(options: {
     const archive = standaloneArchiveName(options.version, target);
     expected.push(archive, `${archive}.sha256`);
   }
+  // The lightweight Child builds (package-ocx-child), each with its own checksum record.
+  for (const file of CHILD_CACHE_ARTIFACT_FILES) expected.push(file, `${file}.sha256`);
   const updaterSuffixes = new Set(Object.values(platformFiles));
   for (const target of options.desktopTargets) {
     const bundles = bundlesByTarget[target];
@@ -237,6 +245,8 @@ export function verifyReleaseAssets(options: VerifyReleaseAssetsOptions): Releas
   }
 
   const checksumsVerified = verifyChecksums(dir);
+  const ocxChildManifestVerified = options.ocxChildManifest === undefined
+    ? 0 : verifyOcxChildManifest(dir, readFileSync(options.ocxChildManifest, "utf8"));
 
   const updaterKey = loadUpdaterPublicKey(
     join(repoRoot, "desktop", "src-tauri", "tauri.conf.json"),
@@ -281,6 +291,7 @@ export function verifyReleaseAssets(options: VerifyReleaseAssetsOptions): Releas
     checksumsVerified,
     signaturesVerified,
     manifestPlatforms,
+    ocxChildManifestVerified,
   };
   if (options.receiptOut) {
     atomicWrite(options.receiptOut, `${JSON.stringify(receipt, null, 2)}\n`);
@@ -301,9 +312,12 @@ if (import.meta.main) {
   if (!version || !dir || !repo || !sha) {
     throw new Error(
       "Usage: verify-release-assets.ts --version <version> --dir <dir> --repo <owner/name> --sha <commit>"
-        + " [--manifest-out <file>] [--require-signatures] [--receipt-out <file>]",
+        + " --ocx-child-manifest <file> [--manifest-out <file>] [--require-signatures] [--receipt-out <file>]",
     );
   }
+  const ocxChildManifest = argument("--ocx-child-manifest");
+  // A release always packs the manifest; verifying without it would publish ocx-child builds no Home could trust.
+  if (!ocxChildManifest) throw new Error("verify-release-assets.ts needs --ocx-child-manifest");
   const receipt = verifyReleaseAssets({
     version,
     dir,
@@ -312,6 +326,7 @@ if (import.meta.main) {
     manifestOut: argument("--manifest-out"),
     receiptOut: argument("--receipt-out"),
     requireSignatures: Bun.argv.includes("--require-signatures"),
+    ocxChildManifest,
   });
   console.log(
     `Verified ${receipt.expectedFiles} expected files, ${receipt.checksumsVerified} checksums,`

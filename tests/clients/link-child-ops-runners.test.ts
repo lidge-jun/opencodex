@@ -309,9 +309,10 @@ describe("update runner", () => {
     makeEnv(ssh, { observe: async () => outcome, ...overrides });
   const ok = () => fakeSsh({ sync: [SYNCED], apply: [applied(0)] });
 
-  test("an ephemeral record is unsupported with no SSH", async () => {
+  // A manual update of an ephemeral record replants (tests/clients/link-child-fleet-recognition.test.ts); the sweep never does.
+  test("an automatic update of an ephemeral record is unsupported with no SSH", async () => {
     const ssh = fakeSsh();
-    expect(await run(runUpdateItem, record({ childKind: "ephemeral" }), job("update"), makeEnv(ssh).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
+    expect(await run(runUpdateItem, record({ childKind: "ephemeral" }), job("update", "none", "auto"), makeEnv(ssh).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
     expect(ssh.calls).toEqual([]);
   });
 
