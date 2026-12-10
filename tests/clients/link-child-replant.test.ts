@@ -43,6 +43,19 @@ describe("the replant staging script verifies before it executes", () => {
     expect(readdirSync(binDir(h))).toEqual([]);
   });
 
+  posix("a ~/.cache another user could write is refused before anything is written", () => {
+    const h = home();
+    mkdirSync(join(h, ".cache"), { mode: 0o775 });
+    chmodSync(join(h, ".cache"), 0o775);
+    const fake = Buffer.from("#!/bin/sh\nexit 0\n");
+    const res = run(remoteReplantArgv(fake.byteLength, sha(fake), LINK, false), h, fake);
+    expect(res.exitCode).not.toBe(0);
+    expect(res.stderr.toString()).toContain("not private to this user");
+    expect(existsSync(join(h, ".cache", "opencodex"))).toBe(false);
+    chmodSync(join(h, ".cache"), 0o1777);
+    expect(run(remoteReplantArgv(fake.byteLength, sha(fake), LINK, false), h, fake).stderr.toString()).not.toContain("not private to this user");
+  });
+
   posix("a symlinked managed directory or an existing staged name is refused before anything runs", () => {
     const h = home();
     const real = join(scratch, "real-" + n);
@@ -65,7 +78,7 @@ describe("the replant staging script verifies before it executes", () => {
 describe("an existing plant is replaced only under its transaction lock", () => {
   // A fake build that implements install-plant the way ocx-child does: it moves itself over the plant.
   const installing = (tag: string) => Buffer.from("#!/bin/sh\nif [ \"$1\" = install-plant ]; then mv \"$0\" \"$HOME/.cache/opencodex/bin/ocx-child\"; echo '{}'; exit 0; fi\necho \"opencodex 2.98.0 " + tag + "\"\n");
-  posix("a fresh plant is linked into place; a later plant goes through install-plant", () => {
+  posix("a fresh plant and a later one both go through install-plant", () => {
     const h = home();
     const first = installing("a");
     expect(run(remotePlantChildArgv("posix", first.byteLength, sha(first)), h, first).exitCode).toBe(0);
@@ -87,6 +100,10 @@ describe("an existing plant is replaced only under its transaction lock", () => 
     expect(res.stderr.toString()).toContain(PLANT_INSTALL_REFUSED_MARKER);
     expect(readFileSync(join(binDir(h), "ocx-child"))).toEqual(first);
     expect(readdirSync(binDir(h)).filter(f => f.startsWith(".ocx-child.staged-"))).toEqual([]);
+    // Nor can it make a fresh plant.
+    const bare = home();
+    expect(run(remotePlantChildArgv("posix", legacy.byteLength, sha(legacy)), bare, legacy).exitCode).not.toBe(0);
+    expect(existsSync(join(binDir(bare), "ocx-child"))).toBe(false);
   });
 });
 

@@ -145,6 +145,18 @@ export const POSIX_STAGE_VERIFIED_BUILD = [
   "for p in \"$HOME/.cache\" \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\" \"$HOME/.cache/opencodex/bin/ocx-child\"; do",
   "  if [ -L \"$p\" ]; then printf 'Refusing symlink in managed plant path: %s\\n' \"$p\" >&2; exit 1; fi",
   "done",
+  // Nobody else may rename or replace anything on the way to the staged file: $HOME and ~/.cache must be owned by
+  // this user or root and writable by nobody else unless sticky (the cache fill's ancestor rule).
+  "private_dir() {",
+  "  set -- $(ls -ldn \"$1\" 2>/dev/null)",
+  "  case \"$1\" in d*) ;; *) return 1;; esac",
+  "  [ \"$3\" = \"$(id -u)\" ] || [ \"$3\" = 0 ] || return 1",
+  "  case \"$1\" in ?????????[tT]*) return 0;; ?????w*|????????w*) return 1;; esac",
+  "  return 0",
+  "}",
+  "for d in \"$HOME\" \"$HOME/.cache\"; do",
+  "  if [ -e \"$d\" ] && ! private_dir \"$d\"; then printf 'Refusing managed plant path not private to this user: %s\\n' \"$d\" >&2; exit 1; fi",
+  "done",
   "mkdir -p \"$HOME/.cache/opencodex/bin\" || exit 1",
   "for d in \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\"; do",
   "  if [ -L \"$d\" ] || [ ! -d \"$d\" ] || [ ! -O \"$d\" ] || ! chmod 0700 \"$d\"; then",
@@ -180,18 +192,14 @@ export const POSIX_STAGE_VERIFIED_BUILD = [
 
 export const POSIX_PLANT_SCRIPT = [
   ...POSIX_STAGE_VERIFIED_BUILD,
-  // A fresh plant is created with ln, which fails when the name exists. An existing plant is replaced only by the
-  // verified build itself, under the plant-wide transaction lock (install-plant), so it never lands mid-replant or
-  // mid-purge; a build without install-plant cannot replace it (fail closed).
-  "if ln \"$staged\" \"$dest\" 2>/dev/null; then",
-  "  rm -f \"$staged\"",
-  "elif ! \"$staged\" install-plant --sha256 \"$expected_sha\" --json >/dev/null 2>&1 || [ -e \"$staged\" ]; then",
-  `  printf '${PLANT_INSTALL_REFUSED_MARKER}\\nThe existing ocx-child could not be replaced under its transaction lock.\\n' >&2`,
+  // Every plant, fresh or not, is put in place by the verified build itself under the plant-wide transaction lock
+  // (install-plant), so it never lands mid-replant or mid-purge; a build without install-plant plants nothing.
+  "if ! \"$staged\" install-plant --sha256 \"$expected_sha\" --json >/dev/null 2>&1 || [ -e \"$staged\" ] || [ ! -f \"$dest\" ]; then",
+  `  printf '${PLANT_INSTALL_REFUSED_MARKER}\\nThe ocx-child build could not be put in place under its transaction lock.\\n' >&2`,
   "  exit 1",
   "fi",
   "trap - EXIT HUP INT TERM",
   "if ! \"$dest\" --version >/dev/null 2>&1; then",
-  "  rm -f \"$dest\"",
   "  printf 'Planted ocx-child failed --version verification\\n' >&2",
   "  exit 1",
   "fi",
@@ -235,17 +243,17 @@ export const POSIX_PURGE_PLANTED_SCRIPT = [
   "    out=$(\"$dest\" detach --purge --json) || exit $?",
   // purged:false from the managed binary means it kept itself on purpose: a relay of another
   // ocx-child home runs from it. purged:true means it removed itself under the plant transaction
-  // lock, so nothing is removed here (a replant may already have put a new plant in place). Only an
-  // older build that reports no purged field keeps the belt-and-braces removal.
+  // lock, so nothing is removed here (a replant may already have put a new plant in place). An older
+  // build that reports no purged field is left in place: only a locked install or purge may change the plant.
   "    case \"$out\" in",
   "      *'\"purged\":false'*) printf 'ocx-child kept the planted binary: another ocx-child relay runs from it.\\n' >&2; exit 0;;",
   "      *'\"purged\":true'*) ;;",
-  "      *) rm -f \"$dest\" 2>/dev/null || true;;",
+  "      *) printf 'ocx-child kept the planted binary: this build cannot purge under the plant transaction lock.\\n' >&2;;",
   "    esac",
   "  elif recovery_pending; then",
   "    exit 1",
   "  else",
-  "    rm -f \"$dest\" 2>/dev/null || true",
+  "    printf 'Kept the planted ocx-child that cannot run; the next plant replaces it under its transaction lock.\\n' >&2",
   "  fi",
   "elif recovery_pending; then",
   "  exit 1",

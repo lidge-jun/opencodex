@@ -626,3 +626,113 @@ fn install_plant_waits_for_the_plant_transaction_lock() {
     );
     assert_eq!(fs::read(&fx.dest).unwrap(), new);
 }
+
+#[test]
+fn a_relay_that_cannot_restart_after_a_refusal_is_reported_down_never_busy() {
+    let old = built_bytes();
+    let fx = setup("replant-restart-fail", &old);
+    let other = ocx_child::platform::FileLock::try_acquire_shared_in_existing_dir(
+        &fx.bin_dir.join(ocx_child::platform::PLANT_IN_USE_LOCK),
+    )
+    .unwrap();
+    let new = variant_bytes("restart-fail");
+    let new_sha = sha256_hex(&new);
+    let staged = stage(&fx, &new);
+    let (code, out, _) = run(
+        &staged,
+        &fx,
+        &[
+            "replant",
+            "--sha256",
+            &new_sha,
+            "--expect-link",
+            LINK_ID,
+            "--json",
+        ],
+        Some(("OCX_CHILD_TEST_REPLANT_FAIL_RESTART", "1")),
+    );
+    assert_eq!(code, 1, "{out}");
+    let o = parse_outcome(&out);
+    assert_eq!(o["outcome"], "failed");
+    assert!(
+        o["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("relay-restart-failed"),
+        "{o}"
+    );
+    drop(other);
+}
+
+#[test]
+fn old_copies_survive_until_a_replant_proves_the_new_build() {
+    let old = built_bytes();
+    let fx = setup("replant-old-copies", &old);
+    // What a replant interrupted between its swap and its proof leaves behind.
+    let stale = fx.bin_dir.join(".ocx-child.old-interrupted");
+    write_exec(&stale, &old);
+    let new = variant_bytes("copies");
+    let new_sha = sha256_hex(&new);
+    let staged = stage(&fx, &new);
+    let (code, _, _) = run(
+        &staged,
+        &fx,
+        &[
+            "replant",
+            "--sha256",
+            &new_sha,
+            "--expect-link",
+            OTHER_LINK_ID,
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(code, 5);
+    assert!(
+        stale.exists(),
+        "a refused replant never removes a rollback image"
+    );
+    let (code, out, err) = run(
+        &staged,
+        &fx,
+        &[
+            "replant",
+            "--sha256",
+            &new_sha,
+            "--expect-link",
+            LINK_ID,
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(
+        leftovers(&fx.bin_dir).is_empty(),
+        "removed once the new build is proven: {:?}",
+        leftovers(&fx.bin_dir)
+    );
+}
+
+#[test]
+fn install_plant_creates_a_fresh_plant_under_the_transaction_lock() {
+    let scratch = Scratch::new("install-fresh");
+    let home = scratch.0.join("home");
+    let bin_dir = home.join(".cache").join("opencodex").join("bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let bytes = variant_bytes("fresh");
+    let staged = bin_dir.join(format!(".ocx-child.staged-{}", random_hex(6).unwrap()));
+    write_exec(&staged, &bytes);
+    let out = Command::new(&staged)
+        .args(["install-plant", "--sha256", &sha256_hex(&bytes), "--json"])
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(fs::read(bin_dir.join("ocx-child")).unwrap(), bytes);
+    assert!(!staged.exists());
+}

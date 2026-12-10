@@ -181,8 +181,10 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// Leftovers of an interrupted replant (its old copy), removed under the transaction lock.
-fn sweep_old_copies(dir: &Path) {
+/// Old copies, this run's and any an interrupted replant left behind. Removed only after a replant
+/// proved the running relay serves the new build, so a crash between the swap and the proof never
+/// loses the image to roll back to.
+fn remove_old_copies(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -203,6 +205,35 @@ fn test_fail_verify() -> bool {
 #[cfg(not(debug_assertions))]
 fn test_fail_verify() -> bool {
     false
+}
+
+/// Restart this home's relay from the plant (the caller holds the lifecycle lock).
+fn restart_relay(paths: &crate::state::ChildPaths, exe: &Path) -> Result<(u32, u16), String> {
+    #[cfg(debug_assertions)]
+    if std::env::var("OCX_CHILD_TEST_REPLANT_FAIL_RESTART").as_deref() == Ok("1") {
+        return Err("test hook: restart refused".to_owned());
+    }
+    restart_locked(paths, Some(exe))
+}
+
+/// A refusal after this home's relay was stopped: it is restarted, and a restart that fails is the
+/// outcome (the Child is down), never hidden behind the refusal.
+fn refuse_after_restart(
+    paths: &crate::state::ChildPaths,
+    staged: &Staged,
+    refusal: Report,
+) -> Report {
+    match restart_relay(paths, &staged.dest) {
+        Ok(_) => refusal,
+        Err(m) => Report {
+            from: refusal.from,
+            to: refusal.to,
+            ..Report::failed(format!(
+                "relay-restart-failed: {m} (after {})",
+                refusal.reason.as_deref().unwrap_or("refusal")
+            ))
+        },
+    }
 }
 
 fn owned_health(state: &ChildStateV1) -> Option<LocalHealthz> {
@@ -272,7 +303,6 @@ fn replant(args: &Args) -> Report {
         Ok(l) => l,
         Err(r) => return r,
     };
-    sweep_old_copies(&staged.dir);
     if !matches!(rollback_pending(&paths), Ok(false)) {
         return Report::failed("attach-recovery-pending");
     }
@@ -340,29 +370,32 @@ fn replant(args: &Args) -> Report {
             match FileLock::acquire_in_existing_dir(&staged.dir.join(PLANT_IN_USE_LOCK), false) {
                 Ok(lock) => lock,
                 Err(e) => {
-                    let _ = restart_locked(&paths, Some(&staged.dest));
                     let reason = if matches!(e, LockAcquireError::Busy) {
                         "plant-in-use"
                     } else {
                         "plant-in-use-lock-unavailable"
                     };
-                    return Report {
+                    let refusal = Report {
                         code: EXIT_BUSY,
                         outcome: "refused",
                         reason: Some(reason.into()),
                         ..report
                     };
+                    return refuse_after_restart(&paths, &staged, refusal);
                 }
             };
         match swap_in(&staged) {
             Ok(old) => old_copy = Some(old),
             Err(m) => {
                 drop(in_use);
-                let _ = restart_locked(&paths, Some(&staged.dest));
-                return Report {
-                    reason: Some(m),
-                    ..Report::failed("")
-                };
+                return refuse_after_restart(
+                    &paths,
+                    &staged,
+                    Report {
+                        reason: Some(m),
+                        ..Report::failed("")
+                    },
+                );
             }
         }
         // Released for the new relay, which holds it shared; the transaction lock stays held, so no
@@ -370,7 +403,7 @@ fn replant(args: &Args) -> Report {
         drop(in_use);
     }
 
-    let started = restart_locked(&paths, Some(&staged.dest));
+    let started = restart_relay(&paths, &staged.dest);
     let verified = match &started {
         Ok((pid, _)) if !test_fail_verify() => {
             attached_state(&paths).and_then(|st| runs_expected(&st, expected, Some(*pid)))
@@ -378,9 +411,7 @@ fn replant(args: &Args) -> Report {
         _ => None,
     };
     if let Some(pid) = verified {
-        if let Some(old) = &old_copy {
-            let _ = fs::remove_file(old);
-        }
+        remove_old_copies(&staged.dir);
         report.pid = Some(pid);
         report.outcome = if needs_swap { "replanted" } else { "restarted" };
         return report;
@@ -415,11 +446,11 @@ fn rollback(
     let Ok(in_use) = FileLock::acquire_in_existing_dir(&staged.dir.join(PLANT_IN_USE_LOCK), false)
     else {
         // Another relay already serves the new build: leave it, and say so.
-        let _ = restart_locked(paths, Some(&staged.dest));
-        return Report {
-            reason: Some(format!("rollback-plant-in-use ({why})")),
-            ..Report::failed("")
-        };
+        return refuse_after_restart(
+            paths,
+            staged,
+            Report::failed(format!("rollback-plant-in-use ({why})")),
+        );
     };
     if let Err(e) = fs::rename(old, &staged.dest) {
         return Report {
@@ -429,7 +460,7 @@ fn rollback(
     }
     sync_dir(&staged.dir);
     drop(in_use);
-    match restart_locked(paths, Some(&staged.dest)) {
+    match restart_relay(paths, &staged.dest) {
         Ok((pid, _)) => {
             report.code = EXIT_ROLLED_BACK;
             report.outcome = "rolled-back";
