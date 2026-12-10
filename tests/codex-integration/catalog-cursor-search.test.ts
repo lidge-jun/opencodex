@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { buildCatalogEntries, normalizeRoutedCatalogEntry } from "../../src/codex/catalog";
+import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
+import type { OcxProviderConfig } from "../../src/types";
 
 describe("routed catalog search advertising", () => {
   test("cursor entries enable deferred discovery without advertising hosted web search", () => {
@@ -50,5 +53,57 @@ describe("routed catalog search advertising", () => {
     expect(routed?.tool_mode).toBe("code_mode_only");
     expect(routed?.supports_search_tool).toBe(true);
     expect(routed?.web_search_tool_type).toBeUndefined();
+  });
+
+  test("an exact native Responses restriction survives catalog regeneration without changing sidecar routes", () => {
+    const modelId = "global.amazon.ergo-1.0";
+    const provider: OcxProviderConfig = {
+      adapter: "openai-responses",
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+      authMode: "key",
+      modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: false } },
+    };
+    const hinted = applyProviderConfigHints("bedrock", provider, { provider: "bedrock", id: modelId });
+    const fallback = buildCatalogEntries(null, [], [hinted]) as Array<Record<string, unknown>>;
+    const fallbackRow = fallback.find(entry => entry.slug === "bedrock/" + modelId);
+    expect(fallbackRow?.web_search_tool_type).toBe("text");
+    expect(fallbackRow?.supports_search_tool).toBe(true);
+
+    const templateRow = deriveEntry(
+      { slug: "gpt-5.6-sol", base_instructions: "You are an assistant." },
+      "bedrock/" + modelId,
+      "Amazon Ergo",
+      1,
+      hinted,
+    );
+    expect(templateRow.web_search_tool_type).toBe("text");
+    expect(templateRow.supports_search_tool).toBe(true);
+    expect(templateRow).not.toHaveProperty("webSearchToolType");
+
+    const sidecarProvider: OcxProviderConfig = {
+      adapter: "openai-chat",
+      baseUrl: "https://gateway.example/v1",
+      authMode: "key",
+      modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: false } },
+    };
+    const sidecarModel = applyProviderConfigHints("bedrock-sidecar", sidecarProvider, {
+      provider: "bedrock-sidecar", id: modelId,
+    });
+    const sidecar = buildCatalogEntries(null, [], [sidecarModel]) as Array<Record<string, unknown>>;
+    const sidecarRow = sidecar.find(entry => entry.slug === "bedrock-sidecar/" + modelId);
+    expect(sidecarRow?.web_search_tool_type).toBe("text_and_image");
+    expect(sidecarRow?.supports_search_tool).toBe(true);
+
+    const nativeOpenAi: OcxProviderConfig = {
+      adapter: "openai-responses",
+      baseUrl: "https://api.openai.com/v1",
+      authMode: "key",
+    };
+    const nativeModel = applyProviderConfigHints("openai-compatible", nativeOpenAi, {
+      provider: "openai-compatible", id: modelId,
+    });
+    const native = buildCatalogEntries(null, [], [nativeModel]) as Array<Record<string, unknown>>;
+    expect(native.find(entry => entry.slug === "openai-compatible/" + modelId)?.web_search_tool_type)
+      .toBe("text_and_image");
   });
 });

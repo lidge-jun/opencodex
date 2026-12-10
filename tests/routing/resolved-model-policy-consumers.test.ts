@@ -74,6 +74,87 @@ describe("resolved static policy consumers", () => {
     expect(parsed._openAiVirtualSelectedModelId).toBe(resolution.selectedModelId);
   });
 
+  test("route capture keeps compatibility restrictions when transport config refreshes", () => {
+    const modelId = "global.amazon.ergo-1.0";
+    const config: OcxConfig = {
+      port: 10100,
+      defaultProvider: "bedrock",
+      providers: {
+        bedrock: {
+          adapter: "openai-responses",
+          baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+          authMode: "key",
+          modelCapabilities: {
+            [modelId]: {
+              responsesOutputEncryptedContent: false,
+              responsesWebSearchContentTypes: false,
+              inputModalities: ["text"],
+            },
+          },
+        },
+      },
+    };
+    const route = routeModel(config, "bedrock/" + modelId);
+    expect(route.staticPolicy.model).toMatchObject({
+      responsesOutputEncryptedContent: false,
+      responsesWebSearchContentTypes: false,
+    });
+    route.provider = {
+      ...route.provider,
+      modelCapabilities: {
+        [modelId]: {
+          responsesOutputEncryptedContent: true,
+          responsesWebSearchContentTypes: true,
+          inputModalities: ["text", "image"],
+        },
+        "sibling-model": { responsesOutputEncryptedContent: true },
+      },
+    };
+
+    const projected = resolveWireProtocolOverride(
+      route.providerName, route.modelId, route.provider, "responses", route.staticPolicy,
+    );
+    expect(projected.modelCapabilities?.[modelId]).toEqual({
+      responsesOutputEncryptedContent: false,
+      responsesWebSearchContentTypes: false,
+      inputModalities: ["text", "image"],
+    });
+    expect(projected.modelCapabilities?.["sibling-model"]).toEqual({ responsesOutputEncryptedContent: true });
+  });
+
+  test("captured compatibility absence clears restrictions added by a later refresh", () => {
+    const modelId = "global.amazon.ergo-1.0";
+    const config: OcxConfig = {
+      port: 10100,
+      defaultProvider: "bedrock",
+      providers: {
+        bedrock: {
+          adapter: "openai-responses",
+          baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+          authMode: "key",
+        },
+      },
+    };
+    const route = routeModel(config, "bedrock/" + modelId);
+    expect(route.staticPolicy.model.responsesOutputEncryptedContent).toBeUndefined();
+    expect(route.staticPolicy.model.responsesWebSearchContentTypes).toBeUndefined();
+    route.provider = {
+      ...route.provider,
+      modelCapabilities: {
+        [modelId]: {
+          responsesOutputEncryptedContent: false,
+          responsesWebSearchContentTypes: false,
+          inputModalities: ["text"],
+        },
+      },
+    };
+
+    const projected = resolveWireProtocolOverride(
+      route.providerName, route.modelId, route.provider, "responses", route.staticPolicy,
+    );
+    expect(projected.modelCapabilities?.[modelId]).toEqual({ inputModalities: ["text"] });
+  });
+
   test("OpenAI API gather capture and catalog rows apply positive context and input caps", async () => {
     const modelId = "gpt-6-astra";
     const cases = [

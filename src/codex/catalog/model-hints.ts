@@ -372,6 +372,9 @@ export function applyProviderConfigHints(
     : staticPolicy.model.defaultReasoningEffort ?? reasoningSource.defaultReasoningEffort;
   const supportsReasoningSummaries = staticPolicy.model.supportsReasoningSummaries;
   const supportsVerbosity = staticPolicy.model.supportsVerbosity;
+  const webSearchToolType = staticPolicy.model.responsesWebSearchContentTypes === false
+    && ["openai-responses", "azure", "azure-openai"].includes(staticPolicy.model.adapter)
+    ? "text" as const : undefined;
   const fastPolicy = fastPolicyForModel(prov, model.id, name);
   // Frozen gather providers retain the captured Fast authority. That late/captured eligibility
   // owns catalog publication, including an explicit provider-level false.
@@ -433,6 +436,7 @@ export function applyProviderConfigHints(
       modelRecordValue(prov.modelDefaultReasoningEfforts, model.id)) : {}),
     ...(typeof supportsReasoningSummaries === "boolean" ? { supportsReasoningSummaries } : {}),
     ...(typeof supportsVerbosity === "boolean" ? { supportsVerbosity } : {}),
+    ...(webSearchToolType ? { webSearchToolType } : {}),
     ...(typeof supportsServiceTier === "boolean" ? { supportsServiceTier } : {}),
     supportsUltraFastTier: supportsConfiguredUltraFast(fastPolicy),
     supportsFlexTier: supportsConfiguredFlex(fastPolicy),

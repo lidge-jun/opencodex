@@ -132,6 +132,8 @@ export interface CatalogModel {
   inputModalities?: string[];
   /** Provider opted into parallel tool calls (OcxProviderConfig.parallelToolCalls). */
   parallelToolCalls?: boolean;
+  /** Routed Responses web-search shape derived from the exact model compatibility policy. */
+  webSearchToolType?: "text";
   /**
    * This routed row is an explicitly configured account-native alias on the canonical ChatGPT
    * forward provider. It may inherit pinned native Codex metadata without changing its wire id.
@@ -829,7 +831,7 @@ export function normalizeRoutedCatalogEntry(
   entry: RawEntry,
   parallelToolCalls = false,
   toolMode?: "code_mode_only" | "shell" | string,
-  opts?: { ultraFastTier?: boolean },
+  opts?: { ultraFastTier?: boolean; webSearchToolType?: "text" },
 ): RawEntry {
   delete entry.model_messages;
   delete entry.tool_mode;
@@ -884,7 +886,7 @@ export function normalizeRoutedCatalogEntry(
   if (isCursorEntry) {
     delete entry.web_search_tool_type;
   } else {
-    entry.web_search_tool_type = "text_and_image";
+    entry.web_search_tool_type = opts?.webSearchToolType ?? "text_and_image";
   }
   entry.supports_search_tool = true;
   // Cursor's transport already serializes overlapping tool calls into atomic Responses tool events.

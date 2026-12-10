@@ -177,7 +177,9 @@ export function deriveEntry(
       // This exact provider/model pair is the ChatGPT/Codex forward surface. Keep the pinned
       // native tool/search/responses-lite contract while preserving the routed slug and wire id.
       if (!codexForwardNativeCapabilityAlias) {
-        normalizeRoutedCatalogEntry(e, model?.parallelToolCalls === true, model?.codexToolMode);
+        normalizeRoutedCatalogEntry(e, model?.parallelToolCalls === true, model?.codexToolMode, {
+          webSearchToolType: model?.webSearchToolType,
+        });
         applyRoutedCatalogDefaults(e, routedDefaults);
       } else if (model?.codexToolMode !== undefined) {
         applyRoutedCodexToolMode(e, model.codexToolMode);
@@ -218,7 +220,7 @@ export function deriveEntry(
     ...(isRouted
       ? isCursorFallback
         ? { supports_search_tool: true }
-        : { web_search_tool_type: "text_and_image", supports_search_tool: true }
+        : { web_search_tool_type: model?.webSearchToolType ?? "text_and_image", supports_search_tool: true }
       : {}),
   };
   applyRoutedDescription(entry, desc, model);
