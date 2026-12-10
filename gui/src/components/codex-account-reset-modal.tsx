@@ -3,7 +3,6 @@ import { useI18n } from "../i18n/shared";
 import { IconAlert, IconTicket } from "../icons";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
 import { CodexCreditItem } from "./codex-account-pool-helpers";
-import { formatCreditDate } from "./codex-account-pool-utils";
 
 export type CodexResetDetail = {
   granted_at: string;
@@ -92,15 +91,7 @@ export function CodexAccountResetModal({
             <div style={{ textAlign: "center", padding: "12px 0" }}>
               <div className="confirm-icon"><IconAlert width={22} /></div>
               <h3 id="codex-reset-title">{t("codexAuth.confirmResetTitle")}</h3>
-              <p className="modal-desc">{t("codexAuth.confirmResetDesc", { count: String(resetPopup.quota?.resetCredits ?? 0) })}</p>
-              {creditDetails && creditDetails[0] && (
-                <>
-                  {creditDetails[0].title && <p className="text-label">{creditDetails[0].title}</p>}
-                  <p className="faint text-label">
-                    {t("codexAuth.confirmWhichCredit", { date: formatCreditDate(creditDetails[0].granted_at, locale) })}
-                  </p>
-                </>
-              )}
+              <p className="modal-desc">{t("codexAuth.confirmResetDesc")}</p>
               <p className="faint text-label">{t("codexAuth.irreversible")}</p>
             </div>
             <div className="modal-actions">
