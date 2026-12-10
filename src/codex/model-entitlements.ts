@@ -1911,3 +1911,21 @@ export function seedCodexModelEntitlementsForTests(
     confirmed: true,
   });
 }
+
+export const REPEATED_MODEL_REFUSAL_MESSAGE = "The automatically selected Codex account previously refused this model and no usable alternative was selected. Refresh model access or select an account explicitly.";
+
+/**
+ * An automatic selection (no fixed selector, not the operator's pin) that landed on an account
+ * with current, observed refusal evidence for this exact model would only resend into that
+ * refusal, so the caller answers with a model-availability error instead.
+ */
+export function repeatsObservedModelRefusal(
+  fixedAccountId: string | undefined,
+  pinnedAccountId: string | undefined,
+  accountId: string,
+  deniedModelAccountIds: ReadonlySet<string> | undefined,
+  observedDeniedModelAccountIds: ReadonlySet<string> | undefined,
+): boolean {
+  return fixedAccountId === undefined && pinnedAccountId !== accountId
+    && deniedModelAccountIds?.has(accountId) === true && observedDeniedModelAccountIds?.has(accountId) === true;
+}

@@ -65,7 +65,7 @@ import {
   type CodexThreadLineage,
 } from "./lineage";
 import {
-  cachedDeniedCodexAccountIdsForModel,
+  cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE,
   modelGrantRefusalMessage,
   entitledCodexAccountIdsForModel,
   isDirectCallerEntitledToCodexModel,
@@ -1554,11 +1554,7 @@ async function resolveCodexAuthContextUnannotated(
       });
     }
     accountId = selected;
-    if (fixedAccountId === undefined && config.activeCodexAccountPinned !== accountId
-      && deniedModelAccountIds?.has(accountId) && observedDeniedModelAccountIds?.has(accountId)) {
-      throw new CodexModelAvailabilityError("unsupported",
-        "The automatically selected Codex account previously refused this model and no usable alternative was selected. Refresh model access or select an account explicitly.");
-    }
+    if (repeatsObservedModelRefusal(fixedAccountId, config.activeCodexAccountPinned, accountId, deniedModelAccountIds, observedDeniedModelAccountIds)) throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
     if (accountId === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
     if (accountId === MAIN_CODEX_ACCOUNT_ID && nativeMainTrafficBlocked) {
       throw new CodexMainProfileDrainingError();
