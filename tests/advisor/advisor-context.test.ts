@@ -559,6 +559,20 @@ describe("full contextMode and system-reminder stripping", () => {
     }
     expect(injectAdvisorWorkerNotice(twice("const re = /'/; await tools.advisor?.({})"))).toBe(false);
     expect(injectAdvisorWorkerNotice(twice("const re = /tools.advisor/"))).toBe(true);
+    const withAdvisor = [
+      "const of = 4; const half = of / 2; await tools.advisor?.({})",
+      "const half = stats.return / 2 / tools.advisor?.({})",
+      "const half = stats?.return / 2 / tools.advisor?.({})",
+      "const half = x++ / 2; await tools.advisor?.({})",
+      "const half = x-- / 2; await tools.advisor?.({})",
+      "`${(/}/.test('}'), tools.advisor?.({}))}`",
+    ];
+    for (const source of withAdvisor) {
+      expect(injectAdvisorWorkerNotice(twice(source))).toBe(false);
+    }
+    expect(injectAdvisorWorkerNotice(twice("for (const x of /tools.advisor/) {}"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("function f() { return /tools.advisor/; }"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("`${/tools.advisor[}]/.source}`"))).toBe(true);
   });
 
 });

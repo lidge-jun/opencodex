@@ -382,6 +382,7 @@ function skipCodeRegion(source: string, braceIndex: number): number {
   while (i < source.length) {
     const skipped = skipNonCode(source, i);
     if (skipped !== undefined) { i = skipped; continue; }
+    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i); continue; }
     if (source[i] === "{") depth += 1;
     else if (source[i] === "}") {
       depth -= 1;
@@ -417,23 +418,31 @@ function readsAdvisorMember(source: string, afterTools: number, names: ReadonlyS
 const REGEX_BEFORE_KEYWORDS = new Set(["return", "throw", "case", "delete", "void", "typeof", "in", "of", "yield", "await", "else", "do"]);
 const REGEX_BEFORE_CHARS = "([{:;,!?~+-*%^&|=<>";
 
-function previousToken(source: string, index: number): string | undefined {
+function previousNonSpace(source: string, index: number): number {
   let i = index - 1;
-  while (i >= 0 && (source[i] === " " || source[i] === "\t" || source[i] === "\n" || source[i] === "\r")) i -= 1;
-  if (i < 0) return undefined;
-  if (isIdentifierChar(source[i])) {
-    const end = i + 1;
-    while (i >= 0 && isIdentifierChar(source[i])) i -= 1;
-    return source.slice(i + 1, end);
-  }
-  return source[i];
+  while (i >= 0 && /\s/.test(source[i]!)) i -= 1;
+  return i;
 }
 
 function canStartRegex(source: string, index: number): boolean {
-  const previous = previousToken(source, index);
-  if (previous === undefined) return true;
-  if (REGEX_BEFORE_KEYWORDS.has(previous)) return true;
-  return previous.length === 1 && REGEX_BEFORE_CHARS.includes(previous);
+  const end = previousNonSpace(source, index);
+  if (end < 0) return true;
+  const previous = source[end]!;
+  if (!isIdentifierChar(previous)) {
+    if ((previous === "+" || previous === "-") && source[end - 1] === previous) return false;
+    return REGEX_BEFORE_CHARS.includes(previous);
+  }
+
+  let start = end;
+  while (isIdentifierChar(source[start - 1])) start -= 1;
+  const word = source.slice(start, end + 1);
+  if (!REGEX_BEFORE_KEYWORDS.has(word)) return false;
+  const before = source[previousNonSpace(source, start)];
+  // Property names are not statement keywords. 'of' can also be an ordinary
+  // identifier; keep the common for...of forms with an operand to its left.
+  if (before === ".") return false;
+  if (word === "of") return isIdentifierChar(before) || before === "]" || before === "}";
+  return true;
 }
 
 function skipRegex(source: string, index: number): number {
@@ -448,10 +457,11 @@ function skipRegex(source: string, index: number): number {
       while (i < source.length && isIdentifierChar(source[i])) i += 1;
       return i;
     }
-    if (source[i] === "\n") return index + 1;
+    const char = source[i];
+    if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return index + 1;
     i += 1;
   }
-  return source.length;
+  return index + 1;
 }
 
 function sourceCallsAdvisor(source: string, names: ReadonlySet<string>): boolean {
