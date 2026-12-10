@@ -15,6 +15,7 @@ import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/iso
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { chatStream } from "../helpers/combo-failover-upstream";
 import { sendResponseToWebSocket, type WsData } from "../../src/server/ws-bridge";
+import { setRelayPlatformForTests } from "../../src/server/responses/passthrough-delivery";
 import type { ServerWebSocket } from "bun";
 
 const originalFetch = globalThis.fetch;
@@ -40,6 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setRelayPlatformForTests(undefined);
   socket?.close();
   await proxy?.stop(true);
   await upstream?.stop(true);
@@ -154,7 +156,10 @@ test("an upstream error header cannot claim a local WebSocket workflow refusal",
   expect(frames[0]?.headers["x-opencodex-local-refusal"]).toBeUndefined();
 });
 
-test("a real WebSocket turn masks the selected credential in an untyped upstream refusal", async () => {
+// win32 sends every rewritten turn through the eager single-reader relay (#864). Naming it here runs
+// that relay on every shard, so its client output cannot drift from the tee relay's unnoticed.
+test.each([["host", undefined], ["win32", "win32"]] as const)("a real WebSocket turn masks the selected credential in an untyped upstream refusal (%s relay)", async (_name, relayPlatform) => {
+  setRelayPlatformForTests(relayPlatform);
   const credential = "fixture_selected_credential_8299";
   upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
     return new Response(`data: ${JSON.stringify({ error: { code: "cyber_policy", message: `blocked ${credential}` } })}\n\ndata: [DONE]\n\n`,

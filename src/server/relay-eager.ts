@@ -305,20 +305,21 @@ export function relaySseEagerBounded(
         if (upstream.signal.aborted) break;
         if (upstreamDone) {
           hooks.finishInspection();
-          const boundedTail = terminalBoundary.finish();
-          let clientTail = boundedTail;
+          // Rewrite before the terminal boundary, as the tee path composes them: a terminal the
+          // boundary synthesizes is final client output, so no rewrite may project it again.
+          let rewrittenTail: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
           let rewriteFailed = false;
           let rewriteError: unknown;
           if (activeRewrite) {
             try {
-              const rewritten = rewriteOutbound(boundedTail);
-              clientTail = joinUint8Arrays(rewritten, flushRewriteTail());
+              rewrittenTail = flushRewriteTail();
             } catch (error) {
               rewriteFailed = true;
               rewriteError = error;
-              clientTail = new Uint8Array(0);
             }
           }
+          const boundedTail = joinUint8Arrays(rewriteFailed ? new Uint8Array(0) : terminalBoundary.feed(rewrittenTail), terminalBoundary.finish());
+          const clientTail = rewriteFailed ? new Uint8Array(0) : boundedTail;
           if (rewriteFailed) {
             const safeTail = encodeFailedTail(rewriteError);
             if (safeTail && canDeliver()) {
@@ -375,11 +376,13 @@ export function relaySseEagerBounded(
           }
           continue;
         }
-        const terminalBounded = terminalBoundary.feed(value);
-        let outbound: Uint8Array;
+        // Same order as the tee path: client rewrites see upstream frames, and the boundary sees
+        // their result. A boundary-synthesized terminal (an untyped or bare policy refusal) carries a
+        // local retryable:false that a later rewrite would misread as an upstream replay veto.
+        let rewritten: Uint8Array;
         if (activeRewrite) {
           try {
-            outbound = rewriteOutbound(terminalBounded);
+            rewritten = rewriteOutbound(value);
           } catch (error) {
             // Preserve the first rewrite failure across the teardown flush. A
             // second empty flush may succeed, but the terminal bytes still
@@ -389,8 +392,9 @@ export function relaySseEagerBounded(
             throw error;
           }
         } else {
-          outbound = terminalBounded;
+          rewritten = value;
         }
+        const outbound = terminalBoundary.feed(rewritten);
         if (outbound.byteLength > 0) {
           queuedBytes += outbound.byteLength;
           try {
@@ -427,8 +431,23 @@ export function relaySseEagerBounded(
       let tailTerminal = false;
       let tailDone = false;
       try { hooks.finishInspection(); } catch { /* preserve the original read failure */ }
+      let rewrittenTail: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+      let rewriteFailed = false;
+      let rewriteError: unknown;
+      if (priorRewriteFailure) {
+        rewriteFailed = true;
+        rewriteError = priorRewriteError;
+      } else if (activeRewrite) {
+        try {
+          rewrittenTail = flushRewriteTail();
+        } catch (error) {
+          rewriteFailed = true;
+          rewriteError = error;
+        }
+      }
       try {
-        boundedTail = terminalBoundary.finish();
+        // The boundary only ever holds rewritten bytes, so finishing it after a failed rewrite is safe.
+        boundedTail = joinUint8Arrays(rewriteFailed ? new Uint8Array(0) : terminalBoundary.feed(rewrittenTail), terminalBoundary.finish());
         tailTerminal = terminalBoundary.terminalSeen();
         tailDone = terminalBoundary.doneSeen();
       } catch {
@@ -436,23 +455,7 @@ export function relaySseEagerBounded(
         // Preserve the original read/framing failure and continue emitting
         // the bounded failed tail instead of letting cleanup throw again.
       }
-      let clientTail: Uint8Array<ArrayBufferLike> = boundedTail;
-      let rewriteFailed = false;
-      let rewriteError: unknown;
-      if (priorRewriteFailure) {
-        rewriteFailed = true;
-        rewriteError = priorRewriteError;
-        clientTail = new Uint8Array(0);
-      } else if (activeRewrite) {
-        try {
-          const rewritten = rewriteOutbound(boundedTail);
-          clientTail = joinUint8Arrays(rewritten, flushRewriteTail());
-        } catch (error) {
-          rewriteFailed = true;
-          rewriteError = error;
-          clientTail = new Uint8Array(0);
-        }
-      }
+      const clientTail: Uint8Array<ArrayBufferLike> = rewriteFailed ? new Uint8Array(0) : boundedTail;
       if (clientTail.byteLength > 0 && canDeliver()) {
         queuedBytes += clientTail.byteLength;
         try { controllerRef?.enqueue(clientTail); } catch { /* client already torn down */ }
