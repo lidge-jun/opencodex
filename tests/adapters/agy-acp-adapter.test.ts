@@ -1625,7 +1625,7 @@ describe("host tools and multimodal replay", () => {
       ];
       const staged = await stageClientTools(request, root);
 
-      // Standard agy 1.5.26+ lazy MCP call_mcp_tool envelope
+      // Lazy call_mcp_tool envelope used by newer agy builds
       const lazy = staged.capture({
         toolCallId: "lazy-1",
         name: "call_mcp_tool",
@@ -1719,6 +1719,33 @@ describe("host tools and multimodal replay", () => {
       JSON.stringify({ path: "b.ts" }),
     ]);
     expect(terminal(result)).toMatchObject([{ type: "done", stopReason: "tool_use", endTurn: false }]);
+  });
+
+  test("captures a lazy call_mcp_tool request that arrives through session/request_permission", async () => {
+    const lazy = { toolCallId: "lazy-perm-1", name: "call_mcp_tool", rawInput: { ServerName: "opencodex", ToolName: tool.name, Arguments: { path: "c.ts" } } };
+    const result = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.request(301, "session/request_permission", { sessionId: "s1", toolCall: lazy });
+      return true;
+    }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(result.sent.find(frame => frame.id === 301)?.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(result.events.filter(event => event.type === "tool_call_start").map(event => event.name)).toEqual([tool.name]);
+    expect(result.events.find(event => event.type === "tool_call_delta")).toMatchObject({ arguments: JSON.stringify({ path: "c.ts" }) });
+    expect(terminal(result)).toMatchObject([{ type: "done", stopReason: "tool_use" }]);
+  });
+
+  test("cancels a lazy permission request for another MCP server without relaying a client tool call", async () => {
+    const foreign = { toolCallId: "lazy-perm-2", name: "call_mcp_tool", rawInput: { ServerName: "other", ToolName: tool.name, Arguments: { path: "d.ts" } } };
+    const result = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.batch([
+        { jsonrpc: "2.0", id: 302, method: "session/request_permission", params: { sessionId: "s1", toolCall: foreign } },
+        { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } },
+      ]);
+      return true;
+    }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(result.sent.find(frame => frame.id === 302)?.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(result.events.some(event => event.type === "tool_call_start")).toBe(false);
   });
 });
 
