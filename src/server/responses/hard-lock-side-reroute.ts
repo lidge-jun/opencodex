@@ -31,7 +31,7 @@ import {
   type MainHardLockCallerCheck,
   type MainHardLockFallbackOverride,
 } from "./main-hard-lock-routing";
-import { captureSessionProvenance, sessionSelectionFor, type SessionProvenance } from "./hard-lock-session-provenance";
+import { captureSessionProvenance, classifySelection, sessionSelectionFor, type SessionProvenance } from "./hard-lock-session-provenance";
 
 export type HardLockSideKind = "compaction";
 
@@ -52,7 +52,9 @@ export function hardLockSideKind(
   return provenance?.metadata?.request_kind === "compaction" ? "compaction" : undefined;
 }
 
+/** The proven selector still routes off canonical OpenAI to a destination that resolves now. */
 function targetResolves(config: OcxConfig, model: string): boolean {
+  if (classifySelection(config, model) !== "routed") return false;
   try {
     return !("unavailable" in resolveChosenTarget(model, selector => previewRouteModel(config, selector)));
   } catch {
@@ -104,7 +106,9 @@ export async function hardLockSideRerouteForResponses(
   body: unknown,
   provenance: SessionProvenance | undefined,
 ): Promise<Response | undefined> {
-  const model = plainObject(body)?.model;
+  // Match the shadow intercept on the selector the caller sent, before compactionRouting or any
+  // other step rewrote it: the operator destination keeps precedence over the session reroute.
+  const model = provenance?.originalModel ?? plainObject(body)?.model;
   const shadow = config.shadowCallIntercept;
   try {
     const reroute = await applyHardLockSideReroute({
@@ -143,6 +147,7 @@ export async function hardLockSideRerouteForCompact(
   const options = { ...(admission ? { admission } : {}) } as HandleResponsesOptions;
   const provenance = captureSessionProvenance(req, config, options, body);
   try {
+    // /responses/compact has no shadow intercept, so no operator helper destination applies here.
     const reroute = await applyHardLockSideReroute({
       body, config, provenance, kind: "compaction", shadowMatched: false,
       callerCheck: mainHardLockFallbackCallerCheck(req, config, options), admission,

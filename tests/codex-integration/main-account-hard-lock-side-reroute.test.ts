@@ -92,6 +92,7 @@ interface SendOptions {
   frameThread?: string;
   cfg?: OcxConfig;
   logCtx?: RequestLogContext;
+  headers?: Record<string, string>;
 }
 
 function callerOptions(caller: Caller, websocket: boolean): Record<string, unknown> {
@@ -109,7 +110,7 @@ async function send(cfg: OcxConfig, options: SendOptions) {
     { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] },
   ];
   if (options.compaction) input.push({ type: "compaction_trigger" });
-  const headers: Record<string, string> = { "content-type": "application/json", session_id: "side-session", "thread-id": options.thread ?? "thread-a" };
+  const headers: Record<string, string> = { "content-type": "application/json", session_id: "side-session", "thread-id": options.thread ?? "thread-a", ...options.headers };
   const body: Record<string, unknown> = { model: options.model, stream: false, input };
   if (options.metadata !== undefined) {
     if (options.websocket) {
@@ -281,6 +282,52 @@ describe("hard lock: native compaction of a routed session (WebSocket frames)", 
     expect((await compaction(cfg, { websocket: true, caller: { loopbackScope: "local-scope-2" } })).status).toBe(429);
     expect((await compaction(cfg, { websocket: true, caller: { loopbackScope: "local-scope-1" } })).status).toBe(200);
     expect(sent.map(s => s.model)).toEqual(["routed-a"]);
+  });
+});
+
+describe("hard lock: session provenance transitions (review follow-ups)", () => {
+  for (const websocket of [false, true]) {
+    test("a later combo selection replaces the earlier routed proof" + (websocket ? " (WebSocket)" : ""), async () => {
+      const cfg = config({ combos: { mixed: { targets: [{ provider: "openai", model: "gpt-5.3" }, { provider: "gateway", model: "routed-a" }] } } } as Partial<OcxConfig>);
+      await routedTurn(cfg, "gateway/routed-a", { websocket });
+      await send(cfg, { model: "combo/mixed", metadata: USER_TURN, websocket });
+      sent = [];
+      expect((await compaction(cfg, { websocket })).status).toBe(429);
+      expect(sent).toEqual([]);
+    });
+
+    test("a spawned child's compaction does not overwrite the child's routed selection" + (websocket ? " (WebSocket)" : ""), async () => {
+      const cfg = config();
+      const child = { thread: "child-thread", headers: { "x-openai-subagent": "collab_spawn", "x-codex-parent-thread-id": "thread-a" } };
+      await routedTurn(cfg, "gateway/routed-a", { ...child, websocket, metadata: JSON.stringify({ request_kind: "turn", thread_source: "subagent" }) });
+      expect((await compaction(cfg, { ...child, websocket })).status).toBe(200);
+      expect((await compaction(cfg, { ...child, websocket })).status).toBe(200);
+      expect(sent.map(s => s.model)).toEqual(["routed-a", "routed-a"]);
+    });
+
+    test("a shadow match on the original selector wins over a native compactionRouting rewrite" + (websocket ? " (WebSocket)" : ""), async () => {
+      const cfg = config({
+        compactionRouting: { model: "gpt-5.4", triggers: ["auto"] },
+        shadowCallIntercept: { enabled: true, model: "other/helper-model", sourceModels: ["gpt-5.3"] },
+      } as Partial<OcxConfig>);
+      await routedTurn(cfg, "gateway/routed-a", { websocket });
+      await compaction(cfg, { websocket });
+      expect(sent.some(s => s.model === "routed-a")).toBe(false);
+    });
+  }
+
+  test("a removed routed provider with a native default provider uses the fallback, or keeps the refusal", async () => {
+    await routedTurn(config());
+    const withFallback = config({ defaultProvider: "openai", codexMainAccountHardLockFallback: { model: "rescue/rescue-model" } } as Partial<OcxConfig>);
+    delete (withFallback.providers as Record<string, unknown>).gateway;
+    expect((await compaction(withFallback)).status).toBe(200);
+    expect(sent.map(s => [s.host, s.model])).toEqual([["rescue.example.test", "rescue-model"]]);
+
+    sent = [];
+    const withoutFallback = config({ defaultProvider: "openai" } as Partial<OcxConfig>);
+    delete (withoutFallback.providers as Record<string, unknown>).gateway;
+    expect((await compaction(withoutFallback)).status).toBe(429);
+    expect(sent).toEqual([]);
   });
 });
 

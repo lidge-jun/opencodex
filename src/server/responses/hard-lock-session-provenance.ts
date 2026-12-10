@@ -35,7 +35,8 @@ const MAX_ID_LENGTH = 256;
 export type SessionSelectionKind = "routed" | "native";
 
 interface SelectionRecord {
-  kind: SessionSelectionKind;
+  /** `unproven`: a newer selection (combo, policy, unresolvable) that proves no routed session. */
+  kind: SessionSelectionKind | "unproven";
   selector: string;
   seq: number;
   at: number;
@@ -50,6 +51,8 @@ export interface SessionProvenance {
   writer: boolean;
   /** Turn metadata, read once from the copy that describes this request. */
   metadata?: Readonly<Record<string, unknown>>;
+  /** The selector as the caller sent it, before any routing step rewrote the body. */
+  originalModel?: string;
 }
 
 const records = new Map<string, SelectionRecord>();
@@ -97,6 +100,19 @@ function isUserTurn(metadata: Record<string, unknown> | undefined): boolean {
   return metadata?.request_kind === "turn" && metadata.thread_source === "user";
 }
 
+/**
+ * A spawned child's own ordinary turn. The `collab_spawn` header is connection level and stays on
+ * every request of the child, so its compactions and other side requests must not count as the
+ * child's selection: only a turn with no other request kind and no compaction input writes.
+ */
+function isChildOrdinaryTurn(headers: Headers, metadata: Record<string, unknown> | undefined, body: unknown): boolean {
+  if (!isSpawnedChild(headers, metadata)) return false;
+  if (metadata?.request_kind !== undefined && metadata.request_kind !== "turn") return false;
+  if (metadata?.thread_source !== undefined && metadata.thread_source !== "subagent") return false;
+  const input = plainObject(body)?.input;
+  return !(Array.isArray(input) && input.some(item => plainObject(item)?.type === "compaction_trigger"));
+}
+
 function callerScope(req: Request, config: OcxConfig, options: HandleResponsesOptions): string | undefined {
   // Same ownership rule as conversation routing: a retained (possibly empty) WS holder wins,
   // so a revoked principal never falls through to another forwarded credential.
@@ -127,12 +143,14 @@ export function captureSessionProvenance(
   const metadataParent = metadata ? boundedId(metadata.parent_thread_id) : undefined;
   if (headerParent && metadataParent && headerParent !== metadataParent) return undefined;
   const parent = metadataParent ?? headerParent;
+  const model = plainObject(body)?.model;
   return {
     ownKey: JSON.stringify([scope, thread]),
     ...(parent ? { parentKey: JSON.stringify([scope, parent]) } : {}),
     seq: ++nextSeq,
-    writer: isUserTurn(metadata) || isSpawnedChild(req.headers, metadata),
+    writer: isUserTurn(metadata) || isChildOrdinaryTurn(req.headers, metadata, body),
     ...(metadata ? { metadata } : {}),
+    ...(typeof model === "string" ? { originalModel: model } : {}),
   };
 }
 
@@ -164,8 +182,8 @@ export function recordSessionSelection(
   provenance: SessionProvenance | undefined, config: OcxConfig, selector: unknown, now = Date.now(),
 ): void {
   if (!provenance?.writer || typeof selector !== "string" || !selector.trim()) return;
-  const kind = classifySelection(config, selector);
-  if (!kind) return;
+  // A selection that proves nothing (combo, policy, unresolvable) still replaces an older proof.
+  const kind = classifySelection(config, selector) ?? "unproven";
   const existing = records.get(provenance.ownKey);
   if (existing && existing.seq > provenance.seq) return;
   setBounded(provenance.ownKey, { kind, selector, seq: provenance.seq, at: now });
@@ -175,6 +193,7 @@ export type SessionRoutedTarget =
   | { kind: "routed"; selector: string }
   | { kind: "native" }
   | { kind: "none" };
+
 
 /** The proven selection for a thread of this caller (its own thread, or its parent thread). */
 export function sessionSelectionFor(
@@ -189,9 +208,10 @@ export function sessionSelectionFor(
     return { kind: "none" };
   }
   if (record.kind === "native") return { kind: "native" };
-  // Re-validate against the current config: a renamed or removed selector proves nothing now.
-  return classifySelection(config, record.selector) === "routed"
-    ? { kind: "routed", selector: record.selector } : { kind: "none" };
+  if (record.kind === "unproven") return { kind: "none" };
+  // The session was proven routed when this was recorded. Whether that destination still serves
+  // is the caller's decision (proven target, else the configured fallback), not a loss of proof.
+  return { kind: "routed", selector: record.selector };
 }
 
 /** Test hook. */
