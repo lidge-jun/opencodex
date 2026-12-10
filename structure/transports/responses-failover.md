@@ -23,6 +23,10 @@ without returning the source lease would block cap-one fallback and leak capacit
 `tests/responses/responses-compaction-recovery.test.ts` and
 `tests/providers/kiro/kiro-leased-responses.test.ts` pin these boundaries; routed compact and recovery decoding follow the [internal media-type contract](inventory.md#internal-response-media-types).
 
+`GET /api/providers` emits the read-only marker `nativeOnlyCompaction: true` when both protocol
+predicates hold for a provider. Other rows omit it. The dashboard uses the marker to exclude
+those providers from the routed recovery source picker.
+
 Retry, replay, and combo failover on the Responses data plane: upstream reset retry, the
 ambiguous-resend gate and replay boundary, combo quota fallback and commit boundaries, compaction
 routing overrides, and output headroom. The endpoint and dispatch rules they build on are in

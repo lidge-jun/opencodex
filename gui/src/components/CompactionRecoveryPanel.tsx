@@ -82,7 +82,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
 
   if (status === "unsupported") return null;
 
-  const unavailableProviders = new Set(providers.filter(provider => provider.disabled
+  const unavailableProviders = new Set(providers.filter(provider => provider.disabled || provider.nativeOnlyCompaction
     || isCanonicalOpenAiForwardProvider(provider)).map(provider => provider.name));
   const choices = [...new Set(models.filter(model => !model.native && !model.disabled
     && model.provider !== "combo" && !model.namespaced.startsWith("combo/") && !unavailableProviders.has(model.provider))
@@ -98,6 +98,8 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
   const disabled = readOnly || busy || saved === undefined;
   const changed = draft.enabled !== (saved?.enabled ?? false) || draft.model !== (saved?.model ?? "")
     || (draft.allowDevinInvalidArgument ?? false) !== (saved?.allowDevinInvalidArgument ?? false);
+  const activating = draft.enabled && (!saved?.enabled || draft.model !== saved.model);
+  const missingTarget = !draft.model || (activating && !choices.includes(draft.model));
   const update = (value: Partial<Setting>) => {
     setDraft(current => ({ ...current, ...value }));
     setStatus("ready");
@@ -117,7 +119,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
       <Switch on={draft.allowDevinInvalidArgument === true} disabled={disabled || !draft.enabled}
         label={t("compactionRecovery.allowDevinInvalidArgument")} showLabel
         onClick={() => { update({ allowDevinInvalidArgument: !draft.allowDevinInvalidArgument }); }} />
-      <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !changed || !draft.model}
+      <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !changed || missingTarget}
         onClick={() => { void request(draft); }}>{status === "saving" ? t("common.saving") : t("common.save")}</button>
     </div>
     {draft.enabled && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}

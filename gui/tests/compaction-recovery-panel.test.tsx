@@ -16,8 +16,12 @@ const models = [
   { id: "chat", provider: "openai", namespaced: "chat", native: true },
   { id: "chat", provider: "forwarder", namespaced: "forwarder/chat" },
   { id: "api", provider: "openai-apikey", namespaced: "openai-apikey/api" },
+  { id: "compact", provider: "dual-native", namespaced: "dual-native/compact" },
 ];
-const providers = [{ name: "forwarder", adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex/", authMode: "forward", hasApiKey: false }];
+const providers = [
+  { name: "forwarder", adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex/", authMode: "forward", hasApiKey: false },
+  { name: "dual-native", adapter: "openai-responses", baseUrl: "https://example.test/v1", nativeOnlyCompaction: true, hasApiKey: false },
+];
 let previous: Record<string, PropertyDescriptor | undefined>;
 let win: Window;
 let container: HTMLDivElement;
@@ -107,13 +111,15 @@ test("preserves an unavailable saved model and the explicit Devin setting when d
   expect(writes).toEqual([{ compactionRecovery: { enabled: false, model: "other/saved", allowDevinInvalidArgument: false } }]);
   expect(selectValue(modelPicker())).toBe("other/saved");
   await click(en["compactionRecovery.enabled"]);
+  expect(button(save).disabled).toBe(true);
+  await chooseOption(modelPicker(), "gateway/summary");
   await click(en["compactionRecovery.allowDevinInvalidArgument"]);
   failSave = true;
   await click(save);
   expect(container.querySelector('[role="alert"]')).not.toBeNull();
   failSave = false;
   await click(save);
-  expect(writes.at(-1)).toEqual({ compactionRecovery: { enabled: true, model: "other/saved", allowDevinInvalidArgument: true } });
+  expect(writes.at(-1)).toEqual({ compactionRecovery: { enabled: true, model: "gateway/summary", allowDevinInvalidArgument: true } });
 });
 
 test("hides the setting on older servers and disables edits in read-only views", async () => {

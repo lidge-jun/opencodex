@@ -45,7 +45,7 @@ export async function requireJson<T>(res: Response, fallbackMessage?: string): P
 }
 
 export interface HealthData { status: string; version: string; uptime: number }
-export interface ProviderInfo { name: string; adapter: string; baseUrl: string; defaultModel?: string; hasApiKey: boolean; authMode?: string; disabled?: boolean }
+export interface ProviderInfo { name: string; adapter: string; baseUrl: string; defaultModel?: string; hasApiKey: boolean; authMode?: string; disabled?: boolean; nativeOnlyCompaction?: boolean }
 export interface ModelInfo { id: string; provider: string; namespaced: string; owned_by?: string; reasoningEfforts?: string[]; native?: boolean; disabled?: boolean }
 export interface SettingsData {
   codexAutoStart: boolean;
