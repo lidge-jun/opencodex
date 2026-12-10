@@ -1275,7 +1275,8 @@ function spendControlAllowsCredits(control: unknown): boolean | undefined {
 
 /** Extract group-based individual spend limit for Business/Enterprise plans when rate_limit is absent. */
 function extractGroupBasedSpendControlLimit(data: WhamUsageResponse): Record<string, unknown> | null {
-  if (data.rate_limit || codexPlanKey(data.plan_type) !== "business") return null;
+  const plan = codexPlanKey(data.plan_type);
+  if (data.rate_limit || (plan !== "business" && plan !== "enterprise")) return null;
   const control = data.spend_control;
   if (!control || typeof control !== "object" || Array.isArray(control)) return null;
   const individualLimit = (control as Record<string, unknown>).individual_limit;

@@ -173,9 +173,9 @@ describe("authoritative main 5h window retirement (#6244)", () => {
     expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
   });
 
-  test("business spend control retires carried short usage", () => {
+  test.each(["business", "enterprise"])("%s spend control retires carried short usage", planType => {
     setAccountQuotaFromParsed(MAIN, { shortPercent: 99, shortWindowSeconds: 18_000 }, undefined, captureMainQuotaWriter(account));
-    publish({ plan_type: "business", spend_control: { reached: false, individual_limit: {
+    publish({ plan_type: planType, spend_control: { reached: false, individual_limit: {
       source: "group_based_spend_controls", used_percent: 20, reset_at: Date.now() / 1000 + 3600,
     } } });
     expect(getMainPolicyQuota()?.shortPercent).toBeUndefined();
