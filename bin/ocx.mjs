@@ -990,11 +990,13 @@ async function runPackageManagerSelfUpdate(manager, child) {
           : "opencodex: could not stop the running proxy; aborting the update. Run 'ocx stop' and retry.");
         // #9273: the stop failed after the proxy stopped answering. Nothing restarts it here (a
         // dead endpoint does not prove the manager will not), so say it is down and how to recover.
-        if (stopFailedWithProxyDown(decision, postStopLiveness)) {
+        // The dashboard withholds this output, so the same fact also rides on its stop marker.
+        const proxyDown = stopFailedWithProxyDown(decision, postStopLiveness) ? (serviceWasInstalled ? "service" : "direct") : null;
+        if (proxyDown) {
           console.error("opencodex: " + stoppedProxyGuidance({ hostname: bakeHostname, port: bakePort, serviceInstalled: serviceWasInstalled }));
         }
         releaseUpdateLease();
-        const marker = decision.reason === "stop-failed" && dashboardStopMarker(dashboardStopToken, stopRes);
+        const marker = (decision.reason === "stop-failed" || proxyDown) && dashboardStopMarker(dashboardStopToken, stopRes, proxyDown);
         if (marker) console.log("\n" + marker); // Node writes synchronously to the Windows dashboard's pipe.
         process.exit(1);
       }

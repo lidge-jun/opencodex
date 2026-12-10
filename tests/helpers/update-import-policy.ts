@@ -199,7 +199,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { isNewer } from \"./notify\";",
     "import { isRealBunBinary } from \"../lib/bun-binary-validator.mjs\";",
     "import { planWindowsTrayUpdate } from \"./tray-update-plan.mjs\";",
-    "import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardStopReason } from \"./update-failure-guidance.mjs\";",
+    "import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardStopReason } from \"./update-failure-guidance.mjs\";",
     "import { npmCachePreflightFailureMessage, runNpmCachePreflight, type NpmCachePreflightReason, } from \"./npm-cache-preflight.mjs\";",
     "import { guiUpdateWorkerCommand } from \"./worker-launch\";",
     "import { prepareWorkerUpdateHome, packageOnlyUpdateSucceeded } from \"./job-update-home\";",
