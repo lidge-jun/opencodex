@@ -2408,6 +2408,7 @@ export const zh: Record<TKey, string> = {
   "codexAuth.switchTitle": "切换活跃账号？",
   "codexAuth.switchDesc": "立即生效。已在进行中的请求保留原账号，其余都会切换到此账号；不过选择顺序相同的账号仍会轮换使用。",
   "codexAuth.cacheWarning": "切换账号会重置提示缓存。新会话从空缓存开始。",
+  "codexAuth.autoSwitchMainProtectionNote": "主账号还会在 {short}%（5 小时）和 {long}%（每周）时受到保护。",
   "codexAuth.switchExceedsThresholdWarning": "该账号用量已达到或超过切换阈值（{threshold}%）。若无可用配额空间，固定选择将被立即释放。",
   "codexAuth.setAsNext": "接下来使用此账号",
   "codexAuth.cancel": "取消",

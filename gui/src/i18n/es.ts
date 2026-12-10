@@ -3109,6 +3109,7 @@ export const es = {
   "codexAuth.switchTitle": "¿Cambiar de cuenta activa?",
   "codexAuth.switchDesc": "Tiene efecto inmediato. Los hilos ya vinculados a una cuenta y las solicitudes en curso conservan la cuenta que tenían asignada. Las solicitudes nuevas o sin vincular usan el nivel de orden de la cuenta seleccionada; las cuentas con el mismo orden de selección siguen alternándose.",
   "codexAuth.cacheWarning": "La caché del prompt se restablece al cambiar de cuenta. Una sesión nueva empieza con la caché vacía.",
+  "codexAuth.autoSwitchMainProtectionNote": "La cuenta principal también está protegida al {short}% (5 horas) y al {long}% (semanal).",
   "codexAuth.switchExceedsThresholdWarning": "El uso de esta cuenta cumple o excede el umbral de switch ({threshold}%). La selección fijada se liberará si no hay espacio libre de cuota disponible.",
   "codexAuth.setAsNext": "Usa esta cuenta a continuación",
   "codexAuth.cancel": "Cancelar",

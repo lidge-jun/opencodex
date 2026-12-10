@@ -2329,6 +2329,7 @@ export const zhTW: Record<TKey, string> = {
   "codexAuth.switchTitle": "切換活躍帳號？",
   "codexAuth.switchDesc": "從現有和新 Codex 會話的下一次請求開始生效。進行中的請求保留原帳號。",
   "codexAuth.cacheWarning": "切換帳號會重設提示快取。新會話從空快取開始。",
+  "codexAuth.autoSwitchMainProtectionNote": "主帳號也會在 {short}%（5 小時）和 {long}%（每週）時受到保護。",
   "codexAuth.switchExceedsThresholdWarning": "該帳號用量已達到或超過切換閾值（{threshold}%）。若無可用配額空間，固定選取可能會被釋放。",
   "codexAuth.setAsNext": "選擇帳號",
   "codexAuth.cancel": "取消",

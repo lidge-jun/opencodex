@@ -6,7 +6,7 @@ import { Panel } from "./v2-accounts/surface";
 import { confirmAction, requestTextValue } from "../action-dialogs";
 import { credentialAliasRejection, CREDENTIAL_ALIAS_MAX_LENGTH } from "../credential-alias";
 import AddCodexAccountModal from "./AddCodexAccountModal";
-import { useCodexAccountPool, type CodexAccountPoolController } from "../hooks/useCodexAccountPool";
+import { hardLockThresholds, useCodexAccountPool, type CodexAccountPoolController } from "../hooks/useCodexAccountPool";
 import { useCodexCreditsVisibility } from "../hooks/useCodexCreditsVisibility";
 import { useMainDeviceReauth } from "./use-main-device-reauth";
 import NativeMainProfiles from "./NativeMainProfiles";
@@ -731,6 +731,7 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
             onCommit={autoSwitch.commit}
             onCancel={autoSwitch.cancel}
             onToggle={autoSwitch.toggle}
+            mainHardLockThresholds={main?.mainAccountHardLock?.enabled === true ? hardLockThresholds(main.mainAccountHardLock.thresholds) : null}
             onRetry={() => {
               autoSwitch.retry();
               void load();

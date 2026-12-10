@@ -2391,6 +2391,7 @@ export const de: Record<TKey, string> = {
   "codexAuth.switchTitle": "Aktives Konto wechseln?",
   "codexAuth.switchDesc": "Wird sofort wirksam. Bereits laufende Anfragen behalten ihr Konto; alles andere wechselt zu diesem Konto, wobei Konten mit derselben Auswahlreihenfolge sich weiterhin abwechseln.",
   "codexAuth.cacheWarning": "Prompt-Cache wird beim Kontowechsel zurückgesetzt. Neue Sitzung startet mit leerem Cache.",
+  "codexAuth.autoSwitchMainProtectionNote": "Das Hauptkonto ist zusätzlich bei {short}% (5 Stunden) und {long}% (wöchentlich) geschützt.",
   "codexAuth.switchExceedsThresholdWarning": "Dieses Konto hat die Wechselschwelle ({threshold}%) erreicht oder überschritten. Die Fixierung wird freigegeben, wenn kein Kontingent-Puffer verfügbar ist.",
   "codexAuth.setAsNext": "Dieses Konto als Nächstes verwenden",
   "codexAuth.cancel": "Abbrechen",

@@ -2435,6 +2435,7 @@ export const ko: Record<TKey, string> = {
   "codexAuth.switchTitle": "활성 계정을 변경하시겠습니까?",
   "codexAuth.switchDesc": "즉시 적용됩니다. 계정에 바인딩된 기존 스레드와 이미 진행 중인 요청은 기존 계정을 유지하고, 새 요청이나 바인딩 없는 요청은 선택한 계정의 순서 티어를 사용합니다. 같은 선택 순서의 계정은 계속 번갈아 사용됩니다.",
   "codexAuth.cacheWarning": "계정 전환 시 프롬프트 캐시가 초기화됩니다.",
+  "codexAuth.autoSwitchMainProtectionNote": "메인 계정은 {short}%(5시간)와 {long}%(주간)에서도 보호됩니다.",
   "codexAuth.switchExceedsThresholdWarning": "이 계정의 사용량이 전환 임계값({threshold}%)에 도달했거나 초과했습니다. 할당량 여유가 없으면 고정 선택이 해제됩니다.",
   "codexAuth.setAsNext": "이 계정을 다음에 사용",
   "codexAuth.cancel": "취소",

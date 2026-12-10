@@ -3097,6 +3097,7 @@ export const pt: Record<TKey, string> = {
   "codexAuth.switchTitle": "Trocar a conta ativa?",
   "codexAuth.switchDesc": "Vale imediatamente. As threads com afinidade de conta e as requisições já em andamento mantêm a conta capturada; as requisições novas ou sem vínculo usam a faixa de ordem da conta selecionada, e as contas com a mesma ordem de seleção continuam se revezando.",
   "codexAuth.cacheWarning": "O cache de prompt é reiniciado ao trocar de conta. A nova sessão começa com o cache vazio.",
+  "codexAuth.autoSwitchMainProtectionNote": "A conta principal também é protegida em {short}% (5 horas) e {long}% (semanal).",
   "codexAuth.switchExceedsThresholdWarning": "O uso desta conta atinge ou excede o limite de troca ({threshold}%). A seleção fixada será liberada se não houver folga de cota.",
   "codexAuth.setAsNext": "Usar esta conta em seguida",
   "codexAuth.cancel": "Cancelar",
