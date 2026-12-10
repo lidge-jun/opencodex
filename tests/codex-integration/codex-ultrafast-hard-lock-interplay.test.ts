@@ -1,6 +1,9 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as authCollision from "../../src/codex/auth-collision";
+import { setMainAccountPlan } from "../../src/codex/main-account";
+import { callerOwnedUltraFastEligibility } from "../../src/codex/request-owned-main-pin";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
+import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { ULTRA_FAST_UNAVAILABLE_MESSAGE, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
@@ -21,6 +24,7 @@ const input = [{ type: "message", role: "user", content: [{ type: "input_text", 
 let home: TempHome;
 let releaseSpendHome: () => void;
 let sends: Array<{ host: string; model: unknown; auth: string | null; tier: unknown }>;
+let rosterGrant: boolean;
 
 function config(): OcxConfig {
   return { defaultProvider: "openai", providers: {
@@ -31,7 +35,7 @@ function config(): OcxConfig {
 function mainQuota(weeklyPercent: number) {
   const writer = captureMainQuotaWriter("fixture-main");
   if (!writer) throw new Error("missing main quota identity");
-  setAccountQuotaFromParsed("__main__", { weeklyPercent }, undefined, writer);
+  setAccountQuotaFromParsed("__main__", { weeklyPercent, weeklyResetAt: Math.floor(Date.now() / 1000) + 3600 }, undefined, writer);
 }
 function request(path: string, body: object, extraHeaders: Record<string, string> = {}) {
   return new Request(`http://localhost/v1/responses${path}`, { method: "POST", headers: { ...headers, ...extraHeaders }, body: JSON.stringify(body) });
@@ -43,11 +47,11 @@ beforeEach(() => {
   clearAccountQuota(); clearMainAccountInfoCache(); clearFallbackEventsForTests(); resetHardLockSessionProvenanceForTests();
   resetCodexModelEntitlementCacheForTests();
   observeMainQuotaIdentity("fixture-main"); mainQuota(100);
-  sends = [];
+  sends = []; rosterGrant = true;
   globalThis.fetch = (async (input, init) => {
     const req = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(req.url);
-    if (url.pathname.includes("models")) return Response.json({ models: [{ slug: "gpt-5.3", supported_in_api: true, service_tiers: [{ id: "ultrafast" }] }] });
+    if (url.pathname.includes("models")) return Response.json({ models: [{ slug: "gpt-5.3", supported_in_api: true, service_tiers: rosterGrant ? [{ id: "ultrafast" }] : [] }] });
     if (url.pathname.includes("usage")) return Response.json({ rate_limit: { primary_window: { used_percent: 10 } } });
     const body = JSON.parse(typeof init?.body === "string" ? init.body : await req.text());
     sends.push({ host: url.hostname, model: body.model, tier: body.service_tier, auth: new Headers(init?.headers ?? req.headers).get("authorization") });
@@ -70,6 +74,44 @@ test("locked main reroutes Ultra Fast native compact for a routed session", asyn
   expect(compact.status).toBe(200);
   expect(text).not.toContain(ULTRA_FAST_UNAVAILABLE_MESSAGE);
   expect(sends.map(({ host, model }) => [host, model])).toEqual([["gateway.example.test", "routed-a"]]);
+  expect(sends[0]?.tier).toBe("ultrafast");
+});
+
+test("caller-owned Ultra Fast ignores unrelated main quota and never reads stored credentials", async () => {
+  setMainAccountPlan(null);
+  const read = spyOn(authCollision, "readCodexTokens").mockImplementation(() => { throw new Error("stored main read"); });
+  try {
+    const cfg = config(); cfg.ultraFastAccountIds = ["__main__"];
+    const eligible = callerOwnedUltraFastEligibility(new Headers({ authorization: "Bearer caller-owned" }), cfg, "gpt-5.3", true);
+    expect(await eligible()).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+  } finally { read.mockRestore(); }
+});
+
+test("caller-owned Ultra Fast respects quota bound to the same observed credential", async () => {
+  const cfg = config(); cfg.ultraFastAccountIds = ["__main__"];
+  observeMainQuotaCredential("caller-owned", "fixture-main");
+  const headers = new Headers({ authorization: "Bearer caller-owned", "chatgpt-account-id": "fixture-main" });
+  expect(await callerOwnedUltraFastEligibility(headers, cfg, "gpt-5.3", true)()).toBe(false);
+});
+
+test.each([
+  { tier: "ultrafast", allow: false, host: "gateway.example.test" },
+  { tier: "ultrafast", allow: true, host: "chatgpt.com" },
+  { tier: undefined, allow: false, host: "chatgpt.com" },
+  { tier: "ultrafast", allow: true, host: "gateway.example.test", noGrant: true },
+])("hard-lock fallback considers tier eligibility: $tier allow=$allow noGrant=$noGrant", async ({ tier, allow, host, noGrant }) => {
+  rosterGrant = !noGrant;
+  const cfg = config();
+  cfg.codexMainAccountHardLockFallback = { model: "gateway/routed-a" };
+  cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
+  cfg.activeCodexAccountId = "pool-a"; cfg.ultraFastAccountIds = allow ? ["pool-a"] : [];
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
+  const response = await handleResponses(request("", { model: "gpt-5.3", service_tier: tier, stream: false, input }), cfg, { model: "", provider: "" }, { admission: principal } as never);
+  const body = await response.text();
+  expect({ status: response.status, body }).toMatchObject({ status: 200 });
+  expect(sends[0]?.host).toBe(host);
 });
 
 test("native Ultra Fast compact with no eligible accounts is refused before a send", async () => {

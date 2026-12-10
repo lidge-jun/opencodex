@@ -85,7 +85,9 @@ protects:
 - `getEligiblePoolAccounts` is consulted under the request model's quota scope whenever canonical
   `openai` is in Pool mode, so "the Pool can serve it" shares the dispatch's own eligibility and
   scoped-cooldown rules. An empty eligible list permits fallback; the lock excludes the main
-  account from that list itself.
+  account from that list itself. Ultra Fast requests additionally require the sibling's roster
+  grant, operator allowlist and usage window eligibility; ordinary requests retain their existing
+  model entitlement rules. Coverage: `tests/codex-integration/codex-ultrafast-hard-lock-interplay.test.ts`.
 - Direct does not consult stored Pool accounts. Fallback applies only when the original source
   route's credential ownership selects stored-main substitution, or the caller's bearer and
   effective workspace match the currently observed main credential. Caller-owned checks wait

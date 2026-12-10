@@ -4,14 +4,13 @@ import type { CodexQuotaScope } from "./routing";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { computeCodexUsageScore, getCodexQuotaHealthSnapshot, isEffectiveCodexAccountPinned } from "./routing";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
-import { codexAccountUsesCreditsAfterLimit, codexUsageLimitResetAt } from "./account-credit-use";
+import { codexAccountUsesCreditsAfterLimit, codexUsageLimitResetAt, isCodexUsageLimitReached } from "./account-credit-use";
 import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, getMainPolicyQuota } from "./quota";
 import { hasSpendableCodexCredits } from "./quota-types";
 import { isMainAccountHardLocked } from "./main-account-hard-lock";
 import { authorizationCredential } from "../lib/authorization-scheme";
 import { extractAccountId } from "../oauth/chatgpt";
 import { matchesMainQuotaCredential } from "./main-account-cache";
-import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
 import { isDirectCallerEntitledToUltraFast } from "./model-entitlements";
 
 /**
@@ -106,10 +105,8 @@ export function callerOwnedUltraFastEligibility(headers: Headers, config: OcxCon
   let grant: Promise<boolean> | undefined;
   return () => {
     if (!allowed || !modelId || (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(MAIN_CODEX_ACCOUNT_ID))) return Promise.resolve(false);
-    const eligible = eligibleCodexPoolAccountIdsForModel(config, {
-      ultraFastModelId: modelId, ultraFastModelsByAccount: new Map([[MAIN_CODEX_ACCOUNT_ID, new Set([modelId])]]),
-    });
-    if (!eligible?.has(MAIN_CODEX_ACCOUNT_ID)) return Promise.resolve(false);
+    if (callerMatchesObservedMain(headers)
+      && isCodexUsageLimitReached(getMainPolicyQuota(), undefined, Date.now())) return Promise.resolve(false);
     return grant ??= isDirectCallerEntitledToUltraFast(headers, modelId);
   };
 }

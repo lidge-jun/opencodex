@@ -11,7 +11,7 @@ import {
   type MainAccountHardLockFallback,
 } from "../../codex/main-account-hard-lock";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
-import { getEligiblePoolAccounts } from "../../codex/routing/selection";
+import { eligibleCodexPoolAccountIdsForModel, getEligiblePoolAccounts } from "../../codex/routing/selection";
 import type { MainHardLockCallerProof } from "../../codex/auth-context";
 import { OPENAI_CODEX_PROVIDER_ID, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -114,7 +114,7 @@ export async function applyMainHardLockFallbackOverride(
     proof = callerCheck ? await callerCheck(parsed.model) : null;
     if (!proof?.owns() || !blocked()) return null;
   } else {
-    entitled = await modelEntitledAccountIds(config, parsed.model);
+    entitled = await modelEntitledAccountIds(config, parsed.model, parsed.raw.service_tier === "ultrafast");
     readRefusals = await loadModelRefusalReader(parsed.model, now);
     if (!blocked() || poolAlternativeExists(config, parsed.model, now, entitled, readRefusals?.())) return null;
   }
@@ -221,16 +221,21 @@ function hardLockTargetOf(config: OcxConfig, model: string): FallbackTarget {
  * The accounts entitled to an account-gated model, from the same snapshot authentication consults;
  * undefined for ungated models or when entitlement is unknown, which keeps every eligible account.
  */
-async function modelEntitledAccountIds(config: OcxConfig, model: string): Promise<ReadonlySet<string> | undefined> {
-  if (!ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model)) return undefined;
+async function modelEntitledAccountIds(config: OcxConfig, model: string, ultraFast: boolean): Promise<ReadonlySet<string> | undefined> {
+  if (!ultraFast && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model)) return undefined;
   try {
     const { entitledCodexAccountIdsForModel, resolveCodexModelEntitlements } = await import("../../codex/model-entitlements");
     // Only pool accounts can stand in for the locked main; never read main's own credential here.
-    return entitledCodexAccountIdsForModel(await resolveCodexModelEntitlements(config, {
+    const snapshot = await resolveCodexModelEntitlements(config, {
       excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
-    }), model);
+    });
+    const entitledAccountIds = ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model) ? entitledCodexAccountIdsForModel(snapshot, model) : undefined;
+    return ultraFast ? eligibleCodexPoolAccountIdsForModel(config, {
+      entitledAccountIds, excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
+      ultraFastModelId: model, ultraFastModelsByAccount: snapshot.ultraFastModelsByAccount,
+    }) : entitledAccountIds;
   } catch {
-    return undefined;
+    return ultraFast ? new Set() : undefined;
   }
 }
 
