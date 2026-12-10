@@ -96,6 +96,23 @@ test("a same-size edit to config.toml still reaches the store check", async () =
     expect(await f.inventory.collectLocalCredentials()).toBeUndefined();
   });
 });
+test("an unchanged config.toml is parsed once across reconciles", async () => {
+  await withLocalCredentialFixture(async f => {
+    const path = join(f.codex, "config.toml");
+    writeFileSync(path, '# parse once\ncli_auth_credentials_store = "file"\n');
+    const parse = spyOn(Bun.TOML, "parse");
+    try {
+      const owner = f.start();
+      for (let i = 0; i < 3; i += 1) owner.reconcile();
+      expect(parse).toHaveBeenCalledTimes(1);
+      writeFileSync(path, '# parse twice\ncli_auth_credentials_store = "file"\n');
+      owner.reconcile();
+      expect(parse).toHaveBeenCalledTimes(2);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+});
 test("a passive snapshot does not rewrite stores refresh credentials or call the network", async () => {
   await withLocalCredentialFixture(async f => {
     const path = join(f.home, "auth.json");
