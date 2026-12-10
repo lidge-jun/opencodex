@@ -212,5 +212,5 @@ Coverage: `tests/codex-integration/main-account-hard-lock-release.test.ts`, `mai
 `tests/config/main-account-hard-lock-config-issues.test.ts`.
 ## Hard-lock refusal presentation
 
-The main-account hard-lock refusal reports the blocking windows and their observed usage, thresholds and reset times without account identifiers. A missing reset receives a 60-second retry hint without a predicted reset. The request mode determines the available remedies, and a fresh refusal-time usage read updates the reported windows.
+The main-account hard-lock refusal reports the blocking windows and their observed usage, thresholds and reset times without account identifiers. A missing reset receives a 60-second retry hint without a predicted reset. The request mode determines the available remedies, and a fresh refusal-time usage read updates the reported windows. Messages clients receive the same local guidance as an Anthropic `rate_limit_error`; Responses clients receive `usage_limit_reached`. An in-process marker identifies the final refusal in request logs; the Responses body logger records it on EOF, leaving cancellation and read failures to their own outcomes.
 

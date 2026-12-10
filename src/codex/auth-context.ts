@@ -80,6 +80,7 @@ import { daybreakAccountRanks } from "./daybreak-model-choice";
 import type { CodexCooldownSource, CodexQuotaScope } from "./routing";
 import { maskAccountId } from "../lib/privacy";
 import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
+import { markProxyError } from "../lib/client-error-body";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
 import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
@@ -489,7 +490,6 @@ export class CodexMainAccountHardLockError extends CodexAccountCooldownError {
    * selection reached main (#7046). A hint for the client's retry time; never routing input.
    */
   poolRecoveryAt?: number;
-
   details: MainHardLockRefusalDetails;
   constructor(resetAt?: number, thresholds = resolveMainAccountHardLockThresholds(undefined), details?: MainHardLockRefusalDetails) {
     super(MAIN_CODEX_ACCOUNT_ID, resetAt ?? 0);
@@ -917,8 +917,8 @@ export function cooldownErrorResponse(
     // a Goal active and sleeps through `rate_limit_exceeded` for the whole Retry-After, but
     // stops on `usage_limit_reached` and shows the reset. The guard itself is unchanged.
     const retryAt = mainHardLockRetryAt(err, now);
-    return formatUsageLimitReachedResponse(cooldownErrorMessage(err, accountSelector), retryAt,
-      retryAt === null ? 60 : Math.max(1, Math.ceil((retryAt - now) / 1000)));
+    return markProxyError(formatUsageLimitReachedResponse(cooldownErrorMessage(err, accountSelector), retryAt,
+      retryAt === null ? 60 : Math.max(1, Math.ceil((retryAt - now) / 1000))), "hard_lock", "usage_limit_reached");
   }
   const res = formatErrorResponse(429, "rate_limit_error", cooldownErrorMessage(err, accountSelector));
   const headers = new Headers(res.headers);
