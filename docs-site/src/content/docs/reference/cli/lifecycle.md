@@ -448,7 +448,7 @@ names the order that works instead: for a link the Home added, `ocx link revoke 
 Child, then `ocx service restart` and connecting again. When the Child's link records cannot be read and
 neither names the link, it is not known who started it and `--expect-link` would refuse, so the advice names
 no disconnect and asks you to check the link with `ocx connect status --json` on the Child and
-`ocx link status` on the Home first. On a Desktop installation the Desktop update advice takes precedence. If the proxy is newer, upgrade the CLI
+`ocx link status` on the Home first. On a Desktop installation, the remedy from the existing Desktop advice is kept instead. If the proxy is newer, upgrade the CLI
 or resolve `PATH` to the intended installation. These diagnostics do not repair the service or
 change whether requests are allowed.
 
