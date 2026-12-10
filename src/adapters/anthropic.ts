@@ -102,7 +102,7 @@ function resolveCacheControl(
 // Strategy: place cache_control breakpoints on up to 4 locations in order
 // of stability (most stable first), so Anthropic's cumulative prefix cuts
 // maximise cache hits across turns:
-//   1. tools (last block)          — changes rarely
+//   1. tools (last non-deferred)   — changes rarely
 //   2. system (last block)         — changes rarely
 //   3. penultimate user message    — stable across the current turn
 //   4. last user message           — the new turn's content
@@ -194,8 +194,9 @@ function applyPromptCaching(
 
   // 1. tools
   const tools = body.tools as Array<Record<string, unknown>> | undefined;
-  if (tools && tools.length > 0) {
-    applyCacheControlToLast(tools, cc);
+  const lastEagerTool = tools?.findLastIndex(tool => tool.defer_loading !== true) ?? -1;
+  if (tools && lastEagerTool >= 0) {
+    tools[lastEagerTool] = { ...tools[lastEagerTool], cache_control: cc };
     used++;
   }
   if (used >= explicitLimit) return;
@@ -1041,9 +1042,7 @@ function withAnthropicServerTools(tools: unknown[] | undefined, parsed: OcxParse
   const serverTools = declared.filter(t => !parsed.context.tools?.some(f => f.name === t.name));
   if (!serverTools.length) return tools;
   // The caller's breakpoints are dropped on this lane; applyPromptCaching places its own.
-  // Deferral is dropped too: this lane sends every tool eagerly, and the last tool takes that
-  // breakpoint, which Anthropic rejects on a `defer_loading` tool (Claude Code's Advisor).
-  return [...(tools ?? []), ...serverTools.map(t => ({ ...t, cache_control: undefined, defer_loading: undefined }))];
+  return [...(tools ?? []), ...serverTools.map(t => ({ ...t, cache_control: undefined }))];
 }
 
 export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetention?: "none" | "short" | "long"): ProviderAdapter {
