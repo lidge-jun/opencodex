@@ -126,6 +126,16 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   Both argument aliases are limited to depth 64, 10,000 JSON values, and 2 MiB of serialized UTF-8.
   A frame handling error fails the current turn through the usual child cleanup.
   Updates are tracked by call ID so a same-batch failure or non-permission cancellation drops a pending call.
+  With automatic tool choice, a catalog over the 128-tool bridge cap is reduced to Codex code mode's `exec` (plus
+  `wait`) when it has exactly one bare freeform `exec` whose description advertises `ALL_TOOLS` and no bare shell
+  bridge (`src/adapters/agy-acp/client-tools.ts`); every other oversized automatic catalog, and a `required` choice,
+  fails with a fixed actionable `agy_acp_tool_catalog` 400. Named and allowed-tools choices keep the bridge's own cap
+  and its generic catalog-preparation error.
+  `src/adapters/agy-acp/images.ts` fits retained images to the ACP caps before the prompt is built: images that
+  already fit stay byte-identical; oversized ones are re-encoded with the shared image codec behind the normalizer's
+  pre-decode guards (never its shared emitted-position store), the oldest are demoted until the total fits, and a valid
+  image that still cannot fit becomes a text note. An image that needs fitting but cannot be decoded safely leaves the
+  request unchanged, so the existing cap error applies. Session keys keep using the raw request.
   Inline user and tool-result images require ACP image capability and enforce per-image and aggregate
   encoded byte limits before sending `session/prompt`. System and client-tool instructions travel on
   `session/new` when the server advertises either `sessionCapabilities.systemPrompt` or
