@@ -7,6 +7,8 @@ import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import { resetHardLockSessionProvenanceForTests } from "../../src/server/responses/hard-lock-session-provenance";
 import { hardLockRosterGuidance } from "../../src/server/responses/hard-lock-roster-guidance";
 import { previewRouteModel } from "../../src/router";
+import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { deleteAllScopedHealth, setScopedHealth } from "../../src/codex/routing/health-store";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
@@ -14,7 +16,7 @@ import { createTempHome, type TempHome } from "../helpers/temp-home";
 const originalFetch = globalThis.fetch;
 let home: TempHome;
 let releaseSpendHome: (() => void) | undefined;
-let sent: Array<{ host: string; model: unknown }>;
+let sent: Array<{ host: string; model: unknown; auth: string | null; body: string }>;
 
 function observeMainPercent(weeklyPercent: number): void {
   const writer = captureMainQuotaWriter("side-subagents-locked-main");
@@ -27,7 +29,8 @@ beforeEach(() => {
   globalThis.fetch = (async (input, init) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
     const body = JSON.parse(typeof init?.body === "string" ? init.body : await request.text()) as Record<string, unknown>;
-    sent.push({ host: new URL(request.url).hostname, model: body.model });
+    sent.push({ host: new URL(request.url).hostname, model: body.model,
+      auth: new Headers(init?.headers ?? request.headers).get("authorization"), body: JSON.stringify(body) });
     return Response.json({ id: "resp_side_subagent_fixture", status: "completed", model: String(body.model ?? ""),
       output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }],
       usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } });
@@ -82,7 +85,10 @@ async function send(cfg: OcxConfig, options: Send): Promise<number> {
   const principal = options.principal ?? "principal-a";
   const headers: Record<string, string> = { "content-type": "application/json", session_id: "side-session", "thread-id": options.thread, ...options.headers };
   const body: Record<string, unknown> = { model: options.model, stream: false,
-    input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }] };
+    input: [
+      { type: "reasoning", id: "rs_native", summary: [], encrypted_content: "gAAAAABm_native_ciphertext" },
+      { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] },
+    ] };
   if (options.metadata !== undefined) {
     if (options.websocket) body.client_metadata = { "x-codex-turn-metadata": options.metadata };
     else headers["x-codex-turn-metadata"] = options.metadata;
@@ -115,6 +121,15 @@ describe("hard lock: auto-review and helpers of a routed session", () => {
       expect(await send(cfg, { thread: "review-1", model: "codex-auto-review", headers: GUARDIAN, websocket,
         metadata: meta({ request_kind: "turn", thread_source: "guardian_review" }) })).toBe(200);
       expect(sent.map(s => [s.host, s.model])).toEqual([["gateway.example.test", "routed-a"]]);
+      expect(sent[0]!.auth).toBe("Bearer fixture-gateway-key");
+      expect(sent[0]!.body).not.toContain("gAAAAABm_native_ciphertext");
+    });
+
+    test("a user-turn request on a connection that carries the auto-review header keeps its native choice" + label, async () => {
+      const cfg = config();
+      await routedParent(cfg, websocket);
+      expect(await send(cfg, { thread: "review-1", model: "gpt-5.3", headers: GUARDIAN, websocket, metadata: USER_TURN })).toBe(429);
+      expect(sent).toEqual([]);
     });
 
     test("a helper feature thread follows the thread that started it" + label, async () => {
@@ -139,6 +154,8 @@ describe("hard lock: auto-review and helpers of a routed session", () => {
       const parent = { "x-codex-parent-thread-id": "thread-a" };
       for (const metadata of [
         meta({ request_kind: "turn", thread_source: "tui_side_chat" }),
+        meta({ request_kind: "turn", thread_source: "automation" }),
+        meta({ request_kind: "turn", thread_source: "some_future_feature" }),
         meta({ request_kind: "memory" }),
         meta({ request_kind: "turn" }),
         "{not json",
@@ -198,6 +215,20 @@ describe("hard lock: subagent roster guidance", () => {
     expect(hardLockRosterGuidance(config(roster as Partial<OcxConfig>), routed)).toEqual({
       subagentModels: ["gateway/routed-a"], subagentModelFallback: ["other/routed-b"],
     });
+  });
+
+  test("a native row stays only while a Pool account can serve that model's quota scope", () => {
+    saveCodexAccountCredential("pool-a", { accessToken: "access-pool-a", refreshToken: "refresh-pool-a",
+      expiresAt: Date.now() + 5 * 60_000, chatgptAccountId: "acct-pool-a" });
+    const withPool = config({ ...roster, codexAccounts: [{ id: "pool-a", email: "pool@example.test", isMain: false, plan: "pro" }] } as Partial<OcxConfig>);
+    try {
+      expect(hardLockRosterGuidance(withPool, routed).subagentModels).toEqual(["gpt-5.3", "gateway/routed-a"]);
+      setScopedHealth("pool-a", "shared", { consecutiveFailures: 0, lastFailureStatus: 429, lastFailureAt: Date.now(),
+        cooldownUntil: Date.now() + 60_000, cooldownSince: Date.now(), cooldownSource: "reset-derived", cooldownGeneration: 1 });
+      expect(hardLockRosterGuidance(withPool, routed).subagentModels).toEqual(["gateway/routed-a"]);
+    } finally {
+      deleteAllScopedHealth("pool-a");
+    }
   });
 
   test("an open lock, a native request or a serving Pool keeps the configured roster", () => {

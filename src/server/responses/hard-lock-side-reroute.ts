@@ -47,16 +47,18 @@ function plainObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
-/** Codex thread sources that are not helper features (bare feature names are everything else). */
-const NON_FEATURE_THREAD_SOURCES = new Set(["user", "subagent", "guardian_review", "memory_consolidation", "tui_side_chat"]);
+/** Codex background helper features (`thread_source` values) that act for the thread that started them. */
+const HELPER_FEATURE_THREAD_SOURCES = new Set(["thread_title", "ambient_suggestions", "composer_predictions"]);
+/** Per-request sources that name an ordinary turn: they outrank a connection-level side header. */
+const ORDINARY_THREAD_SOURCES = new Set(["user", "subagent", "memory_consolidation", "tui_side_chat"]);
 
 /**
  * Affirmative side markers only; anything else, including missing or unknown metadata, is not a
  * side request. A compaction is a remote `compaction_trigger` input, turn metadata
  * `request_kind: "compaction"`, or `/responses/compact`, and follows its own thread. An auto-review
  * (`x-openai-subagent: guardian` or `thread_source: "guardian_review"`), a review or compact
- * maintenance agent (`x-openai-subagent: review | compact`) and a helper feature thread (a bare
- * feature `thread_source` such as `thread_title`; the user-facing side chat is excluded) follow the
+ * maintenance agent (`x-openai-subagent: review | compact`) and a helper feature thread (an allowlisted
+ * helper `thread_source`: `thread_title`, `ambient_suggestions`, `composer_predictions`) follow the
  * thread that started them when they name one, else their own thread. Memory requests carry no
  * thread identity and spawned children are never classified.
  */
@@ -70,11 +72,14 @@ export function hardLockSideKind(
     || metadata?.request_kind === "compaction") return { kind: "compaction", lookup: "own" };
   const lookup = provenance?.parentKey ? "parent" as const : "own" as const;
   const subagent = headers.get("x-openai-subagent");
-  if (subagent === "collab_spawn" || metadata?.subagent_kind === "thread_spawn") return undefined;
-  if (subagent === "guardian" || metadata?.thread_source === "guardian_review") return { kind: "guardian", lookup };
-  if (subagent === "review" || subagent === "compact") return { kind: "maintenance", lookup };
   const source = metadata?.thread_source;
-  if (typeof source === "string" && source.length > 0 && !NON_FEATURE_THREAD_SOURCES.has(source)) return { kind: "helper", lookup };
+  if (subagent === "collab_spawn" || metadata?.subagent_kind === "thread_spawn" || metadata?.request_kind === "memory") return undefined;
+  // `x-openai-subagent` is connection level; metadata describes THIS request (per frame on
+  // WebSocket). A request whose own metadata names an ordinary turn is not a side request.
+  if (typeof source === "string" && ORDINARY_THREAD_SOURCES.has(source)) return undefined;
+  if (source === "guardian_review" || (source === undefined && subagent === "guardian")) return { kind: "guardian", lookup };
+  if (source === undefined && (subagent === "review" || subagent === "compact")) return { kind: "maintenance", lookup };
+  if (typeof source === "string" && HELPER_FEATURE_THREAD_SOURCES.has(source)) return { kind: "helper", lookup };
   return undefined;
 }
 
