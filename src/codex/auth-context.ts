@@ -1079,7 +1079,7 @@ export async function resolveCodexAuthContext(
     error.details.mode = mode;
     if (outcome !== "released") {
       error.details.recheck = outcome === "fresh-enough" ? "not-needed" : outcome;
-      if (outcome === "still-blocked") { const status = getMainAccountHardLockStatus(options.codexAuthPolicy ?? config); error.details.windows = status.windows.filter(window => window.state === "blocked"); error.resetAt = status.resetAt; }
+      { const status = getMainAccountHardLockStatus(options.codexAuthPolicy ?? config), windows = status.windows.filter(window => window.state === "blocked"); if (windows.length > 0) { error.details.windows = windows; error.resetAt = status.resetAt; } } // the reading the refusal now stands on
       throw error;
     }
     return await resolveCodexAuthContextWithHint(headers, config, mode, options);

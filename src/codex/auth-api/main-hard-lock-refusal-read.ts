@@ -12,7 +12,7 @@ import {
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { isNativeMainTrafficBlocked } from "../native-profile-startup";
 import {
-  getMainPolicyUsageObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
+  getMainPolicyUsageObservedAt, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
   parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
 } from "../quota";
 import { fetchCodexUsage, nextCodexUsageQueryAt } from "../quota-query-backoff";
@@ -86,6 +86,12 @@ export async function readMainHardLockBeforeRefusal(
   now: () => number = Date.now,
 ): Promise<"released" | "still-blocked" | "fresh-enough" | "skipped" | "failed"> {
   const blocked = () => getMainAccountHardLockStatus(policy, now()).state === "blocked";
+  // A published read confirms the block only when it re-measured every window that still blocks;
+  // a partial answer leaves a retained blocker standing on the old reading.
+  const measuredAt = () => new Map((["short", "weekly", "monthly"] as const).map(period => [period, getMainPolicyWindowObservedAt(period)]));
+  const confirmed = (before: ReturnType<typeof measuredAt>) => getMainAccountHardLockStatus(policy, now()).windows
+    .filter(window => window.state === "blocked")
+    .every(window => { const at = getMainPolicyWindowObservedAt(window.period); return at !== undefined && at !== before.get(window.period); });
   if (!blocked()) return "released";
   if (caller === null) return "skipped";
   // A read already in flight answers this refusal too, even when the cached reading still looks
@@ -93,17 +99,20 @@ export async function readMainHardLockBeforeRefusal(
   const joined = joinMainUsageReadFlight({ identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() });
   let joinedFailed = false;
   if (joined) {
+    const before = measuredAt();
     const published = await abortable(joined, signal);
     if (!blocked()) return "released";
-    if (published) return "still-blocked";
+    // A published answer is this refusal's re-check; it confirms only if it re-measured every blocker.
+    if (published) return confirmed(before) ? "still-blocked" : "failed";
     joinedFailed = true;
   }
   // The usage measurement's age, not the snapshot's write time: credits-only merges rewrite the latter.
   const observedAt = getMainPolicyUsageObservedAt();
   if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return joinedFailed ? "failed" : "fresh-enough";
+  const before = measuredAt();
   const outcome = await readMainUsageOnce(config, signal, caller, now);
   if (!blocked()) return "released";
-  if (outcome === "published") return "still-blocked";
+  if (outcome === "published") return confirmed(before) ? "still-blocked" : "failed";
   return outcome === "failed" ? "failed" : "skipped";
 }
 

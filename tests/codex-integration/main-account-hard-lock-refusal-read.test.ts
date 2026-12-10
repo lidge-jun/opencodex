@@ -13,7 +13,7 @@ import {
 } from "../../src/codex/auth-api/main-hard-lock-refusal-read";
 import { advanceCodexCredentialMutationEpoch } from "../../src/codex/credential-mutation-epoch";
 import { nextQuotaDispatchSequence, publishQuotaDispatch } from "../../src/codex/auth-api/pool-quota-probe";
-import { CodexMainAccountHardLockError, cooldownErrorResponse, resolveCodexAuthContext } from "../../src/codex/auth-context";
+import { CodexMainAccountHardLockError, cooldownErrorMessage, cooldownErrorResponse, resolveCodexAuthContext } from "../../src/codex/auth-context";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { setMainAccountPlan } from "../../src/codex/main-account";
@@ -179,7 +179,7 @@ test("a fresh read that still blocks keeps the refusal", async () => {
   expect(calls).toEqual([whamUrl]);
 });
 
-test("a partial fresh reading refreshes the refusal even when the oldest window does not change", async () => {
+test("a partial fresh reading refreshes the refusal but does not claim to confirm the retained blocker", async () => {
   observeMainQuotaCredential(mainToken, accountId);
   setAccountQuotaFromParsed(MAIN, { weeklyPercent: 99, weeklyWindowSeconds: 604_800 }, undefined, captureMainQuotaWriter(accountId));
   age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
@@ -191,11 +191,27 @@ test("a partial fresh reading refreshes the refusal even when the oldest window 
   const refusal = resolveCodexAuthContext(new Headers(), config(), "pool").catch(error => error);
   for (let i = 0; i < 20; i++) await Promise.resolve();
   gate.resolve();
-  expect(await outcome).toBe("still-blocked");
+  // The 5-hour window was re-measured; the blocking weekly 99% was not, so nothing confirmed it.
+  expect(await outcome).toBe("failed");
   const error = await refusal;
-  expect(error.details.recheck).toBe("still-blocked");
+  expect(error.details.recheck).toBe("failed");
   expect(error.details.windows.find((window: { kind: string }) => window.kind === "short").resetAt).toBeGreaterThan(clock);
   expect(getMainPolicyUsageObservedAt()).toBe(oldest);
+});
+
+test("a read that measures only a non-blocking window leaves the stale blocker unconfirmed", async () => {
+  observeMainQuotaCredential(mainToken, accountId);
+  setAccountQuotaFromParsed(MAIN, { weeklyPercent: 99, weeklyWindowSeconds: 604_800 }, undefined, captureMainQuotaWriter(accountId));
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  const calls = wham(() => usage(20));
+  const error = await resolveCodexAuthContext(new Headers(), config(), "pool").catch(cause => cause);
+  expect(error).toBeInstanceOf(CodexMainAccountHardLockError);
+  expect(calls).toEqual([whamUrl]);
+  expect(error.details.recheck).toBe("failed");
+  expect(error.details.windows.map((window: { period: string }) => window.period)).toEqual(["weekly"]);
+  const message = cooldownErrorMessage(error);
+  expect(message).toContain("could not re-check usage");
+  expect(message).not.toContain("A fresh usage check confirmed it.");
 });
 
 test("a failed joined read marks a young refusal as failed", async () => {
