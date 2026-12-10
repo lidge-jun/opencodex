@@ -373,7 +373,7 @@ export const fr: Record<TKey, string> = {
   "advisor.mcp.note.cline": "Écrit dans cline_mcp_settings.json (timeout : 900s) ; approuvez consult_advisor lorsque Cline le demande (ou activez l'approbation automatique dans les paramètres Cline).",
   "advisor.mcp.note.opencode": "Écrit dans opencode.json sous mcp.opencodex-advisor (enabled: true, timeout: 900000ms) avec la Skill de rappel.",
   "advisor.mcp.note.claude": "Claude Code via le proxy OpenCodex dispose déjà de l'outil intégré ; activer le MCP externe demande une confirmation au prochain lancement.",
-  "advisor.mcp.note.codex": "Une fois le serveur enregistré, Codex peut appeler consult_advisor au besoin. Si Codex demande une confirmation de confiance ou une autorisation, accordez-la dans Codex.",
+  "advisor.mcp.note.codex": "L’enregistrement confirme la présence de l’entrée du serveur. Vérifiez dans Codex que consult_advisor est disponible, y compris pour les entrées que vous avez configurées vous-même. Si Codex demande une confirmation de confiance ou une autorisation, accordez-la dans Codex.",
   "advisor.mcp.note.codexOperator": "Cette inscription existante est conservée si vous désélectionnez Codex.",
   "nav.logs": "Journaux et débogage",
   "nav.usage": "Utilisation",

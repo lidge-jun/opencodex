@@ -1363,9 +1363,11 @@ export function unmountAdvisorMcpForClient(
 
   if (clientId === "codex") {
     if (protectedPaths?.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath))) return { ok: true, changed: false };
-    if (inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir).registrationOwner !== "opencodex") {
-      return { ok: true, changed: false };
+    const registration = inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir);
+    if (registration.unreadable) {
+      return { ok: false, changed: false, error: "Could not verify Advisor cleanup in Codex config.toml. Check the file and retry MCP sync." };
     }
+    if (registration.registrationOwner !== "opencodex") return { ok: true, changed: false };
     return syncCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir);
   }
 
@@ -1507,12 +1509,14 @@ export function syncAdvisorMcpClients(
         || (!!artifactRecord.hookConfigPath && !protectedPaths.hookConfigPaths.has(canonicalClientPath(artifactRecord.hookConfigPath)))
         || (!!artifactRecord.hookScriptPath && !protectedPaths.hookScriptPaths.has(canonicalClientPath(artifactRecord.hookScriptPath)))
         || (!!artifactRecord.skillPath && !protectedPaths.skillPaths.has(canonicalClientPath(artifactRecord.skillPath)));
-      const hasUnprotectedMounted =
+      // Codex keeps ownership in the table itself. An unreadable file still needs a cleanup result.
+      const verifyCodexEntry = id === "codex" && status.trustStatus === "action_required";
+      const needsCleanup =
         recordedUnprotected
-        || (status.mounted && !protectedPaths.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath)))
+        || ((status.mounted || verifyCodexEntry) && !protectedPaths.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath)))
         || (status.hooksMounted && (!paths.hookConfigPath || !protectedPaths.hookConfigPaths.has(canonicalClientPath(paths.hookConfigPath))))
         || (status.skillMounted && (!paths.skillPath || !protectedPaths.skillPaths.has(canonicalClientPath(paths.skillPath))));
-      if (hasUnprotectedMounted) {
+      if (needsCleanup) {
         const res = unmountAdvisorMcpForClient(id, options, protectedPaths);
         if (!res.ok && res.error) errors.push({ clientId: id, message: res.error });
         else if (res.changed) unmounted.push(id);

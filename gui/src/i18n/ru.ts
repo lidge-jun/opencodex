@@ -375,7 +375,7 @@ export const ru: Record<TKey, string> = {
   "advisor.mcp.note.cline": "Записано в cline_mcp_settings.json (timeout: 900 сек.); подтвердите вызов consult_advisor при запросе в Cline (или включите автоподтверждение в настройках Cline).",
   "advisor.mcp.note.opencode": "Записано в opencode.json -> mcp.opencodex-advisor (enabled: true, timeout: 900000ms) вместе со Skill-напоминанием.",
   "advisor.mcp.note.claude": "Claude Code через прокси OpenCodex уже получает встроенного советника; внешний MCP потребует доверия при следующем запуске.",
-  "advisor.mcp.note.codex": "После регистрации сервера Codex может вызвать consult_advisor при необходимости. Если Codex запросит подтверждение доверия или разрешение, подтвердите его в Codex.",
+  "advisor.mcp.note.codex": "Регистрация подтверждает наличие записи о сервере. Проверьте в Codex, доступен ли consult_advisor, в том числе для записей, которые вы настроили сами. Если Codex запросит подтверждение доверия или разрешение, подтвердите его в Codex.",
   "advisor.mcp.note.codexOperator": "Если снять отметку с Codex, существующая регистрация сохранится.",
   // routing intelligence
   "routing.title": "Интеллект маршрутизации (beta)",

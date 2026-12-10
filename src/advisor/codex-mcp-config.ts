@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { defaultCodexHome } from "../codex/home";
+import { findAdvisorTableBlocks } from "../codex/injected-marker";
 import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import {
   assertNativeConfigWriteDestination,
@@ -13,8 +14,8 @@ import {
 } from "../codex/config-write-lock";
 import { encodeBasicString } from "../codex/prompt-layers/encoding";
 import { dominantEol } from "../codex/prompt-layers/toml-edit";
-import { rootAssignmentKey, rootSourceLines } from "../codex/toml-source-lines";
-import { atomicWriteFile } from "../config/atomic-write";
+import { parseTomlWithWideIntegers, rootAssignmentKey, rootSourceLines } from "../codex/toml-source-lines";
+import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { isPlainObject } from "../lib/plain-data";
 
 type Toml = Record<string, unknown>;
@@ -35,12 +36,13 @@ export function codexAdvisorPaths(home: string, env: NodeJS.ProcessEnv, explicit
   return { rootDir, mcpConfigPath: join(rootDir, "config.toml"), sharedWithRouting: false };
 }
 
+function readConfig(path: string): string | null {
+  return readBoundedCodexConfig(path, { strictUtf8: true });
+}
+
 function parse(content: string): Toml {
-  // The bounded reader uses UTF-8 replacement on invalid bytes. Fail closed so a
-  // rewrite cannot replace undecodable source bytes with a different byte sequence.
-  if (content.includes("\ufffd")) throw new Error("Codex config.toml could not be decoded safely");
   try {
-    return Bun.TOML.parse(content.replace(/^\ufeff/, "")) as Toml;
+    return parseTomlWithWideIntegers(content.replace(/^\ufeff/, ""));
   } catch {
     throw new Error("Codex config.toml could not be parsed safely. Review the registration with codex mcp get opencodex-advisor.");
   }
@@ -64,7 +66,7 @@ export function inspectCodexAdvisorRegistration(configPath: string, name: string
   registrationOwner?: "opencodex" | "operator";
 } {
   try {
-    const content = readBoundedCodexConfig(configPath);
+    const content = readConfig(configPath);
     if (content === null) return { mounted: false, unreadable: false };
     const entry = serverEntry(parse(content), name);
     if (!table(entry)) return { mounted: false, unreadable: entry !== undefined };
@@ -92,21 +94,19 @@ function digest(configPath: string, owner: string, separator: string, body: stri
 }
 
 function ownedBlock(content: string, configPath: string, owner: string, name: string, entry: unknown) {
-  const offset = content.startsWith("\ufeff") ? 1 : 0;
-  const blocks = [...content.slice(offset).matchAll(/^# ocx-managed:advisor-codex-mcp:v1 (0|1) ([a-f0-9]{64})\r?\n([\s\S]*?)^# ocx-managed:advisor-codex-mcp:v1 end\r?\n/gm)];
+  const blocks = findAdvisorTableBlocks(content);
   if (blocks.length !== 1) return undefined;
-  const [whole, separator, hash, body] = blocks[0]!;
-  const start = offset + blocks[0]!.index!;
-  if (hash !== digest(configPath, owner, separator!, body!)) return undefined;
-  if (!isDeepStrictEqual(serverEntry(parse(body!), name), entry)) return undefined;
-  const end = start + whole!.length;
+  const { start, end, bodyStart, bodyEnd, separator, digest: hash } = blocks[0]!;
+  const body = content.slice(bodyStart, bodyEnd);
+  if (hash !== digest(configPath, owner, separator ? "1" : "0", body)) return undefined;
+  if (!isDeepStrictEqual(serverEntry(parse(body), name), entry)) return undefined;
   const prefix = content.slice(0, start);
   return {
     start,
     end,
-    separator: separator === "1",
+    separator,
     // At EOF undo the extra line break needed to append to an unterminated line.
-    removalStart: separator === "1" && end === content.length
+    removalStart: separator && end === content.length && prefix.endsWith("\n")
       ? start - (prefix.endsWith("\r\n") ? 2 : 1) : start,
   };
 }
@@ -134,7 +134,7 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
   try {
     const locked = withConfigWriteLock(configPath, (held): EditResult => {
       const canonical = assertNativeConfigWriteDestination(configPath, held);
-      const original = readBoundedCodexConfig(canonical);
+      const original = readConfig(canonical);
       const content = original ?? "";
       const before = parse(content);
       const current = serverEntry(before, name);
@@ -174,18 +174,18 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
         || !isDeepStrictEqual(serverEntry(after, name), registration)) {
         throw new Error("The Codex Advisor edit would affect unrelated configuration");
       }
-      publishConfigWrite(configPath, held, (destination, hooks) => atomicWriteFile(destination, next, undefined, {
+      publishConfigWrite(configPath, held, (destination, hooks) => atomicWriteFileNoFollowUnclaimed(destination, next, {
         ...hooks,
         validateBeforeRename: (path) => {
           hooks.validateBeforeRename?.(path);
-          if (readBoundedCodexConfig(path) !== original) throw new ConfigWriteContentChanged();
+          if (readConfig(path) !== original) throw new ConfigWriteContentChanged();
         },
         afterRename: (path) => {
           published = true;
           hooks.afterRename?.(path);
         },
       }));
-      if (readBoundedCodexConfig(canonical) !== next) {
+      if (readConfig(canonical) !== next) {
         throw new Error("Readback differs from the requested Advisor configuration");
       }
       return { ok: true, changed: true };

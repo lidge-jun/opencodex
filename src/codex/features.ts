@@ -37,7 +37,8 @@ import { createRequire } from "node:module";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { AtomicWriteResidualTempError, AtomicWriteSecretResidualError, atomicWriteFile, getConfigDir } from "../config";
-import { ConfigWriteDestinationChanged, assertNativeConfigWriteDestination, runConfigWriteChild, withConfigWriteRecovery, publishConfigWrite, configWriteLockFailureMessage, withConfigWriteLock, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
+import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
+import { ConfigWriteContentChanged, ConfigWriteDestinationChanged, assertNativeConfigWriteDestination, runConfigWriteChild, withConfigWriteRecovery, publishConfigWrite, configWriteLockFailureMessage, withConfigWriteLock, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
 import { codexHomeIsAbsent } from "./codex-home-owner";
 import { forgetEphemeralSecretPath } from "../lib/windows-secret-acl";
 import { resolveCodexHomeDir } from "./home";
@@ -1495,7 +1496,12 @@ export function isAtomicResidualError(error: unknown): boolean {
  * discarded by the byte-restore rollback. The per-call edits inside run on the
  * temp path, which takes its own lock harmlessly.
  */
-function applyConfigEditsAtomically(path: string, held: LockHandle, edit: (tempPath: string) => ConfigEditResult): ConfigEditResult {
+function applyConfigEditsAtomically(
+  path: string,
+  held: LockHandle,
+  edit: (tempPath: string) => ConfigEditResult,
+  beforeNative: string | null = null,
+): ConfigEditResult {
   const content = readConfigText(path);
   if (content === null) return { ok: false, error: `config.toml not readable at ${path}` };
   const tempPath = `${path}.ocx-migration.${process.pid}.${++migrationEditSeq}`;
@@ -1508,9 +1514,19 @@ function applyConfigEditsAtomically(path: string, held: LockHandle, edit: (tempP
     if (!result.ok) return result;
     const edited = readConfigText(tempPath);
     if (edited === null) return { ok: false, error: "temporary config migration output is unreadable" };
-    const next = preserveAdvisorTableEol(edited, content);
+    // The native child and the staged editor can each normalize EOL. A
+    // substantive child edit remains the baseline for the staged edit.
+    const baseline = beforeNative === null ? content : preserveAdvisorTableEol(content, beforeNative);
+    const next = preserveAdvisorTableEol(edited, baseline);
     if (next === content) return { ok: true, changed: false };
-    publishConfigWrite(path, held, (destination, hooks) => atomicWriteFile(destination, next, undefined, hooks));
+    // Rewriting an existing Codex config preserves its uninstall ownership.
+    publishConfigWrite(path, held, (destination, hooks) => atomicWriteFileNoFollowUnclaimed(destination, next, {
+      ...hooks,
+      validateBeforeRename: target => {
+        hooks.validateBeforeRename?.(target);
+        if (readConfigText(target) !== content) throw new ConfigWriteContentChanged();
+      },
+    }));
     return { ok: true, changed: true };
   } catch (error) {
     if (isAtomicResidualError(error)) innerResidual = true;
@@ -1618,6 +1634,14 @@ export function transitionMultiAgentV2(
   try {
     return withConfigWriteRecovery(path, held, () => {
       if (beforeEnabled !== enabled) assertNativeConfigWriteDestination(path, held);
+      let beforeNative: string | null = null;
+      const toggleNative = () => runConfigWriteChild(path, held, (env, validate) => {
+        beforeNative = readConfigText(path);
+        toggleFeature(enabled, env, () => {
+          validate();
+          beforeNative = readConfigText(path);
+        });
+      });
       if (enabled) {
         if (!beforeEnabled) {
           const staged = applyConfigEditsAtomically(path, held, tempPath => {
@@ -1626,7 +1650,7 @@ export function transitionMultiAgentV2(
             return editAgentsMaxThreads(null, tempPath);
           });
           if (!staged.ok) throw new Error(staged.error);
-          runConfigWriteChild(path, held, (env, validate) => toggleFeature(true, env, validate));
+          toggleNative();
         }
         if (!isMultiAgentV2Enabled(path)) throw new Error("codex feature command did not enable multi_agent_v2");
         const target = applyConfigEditsAtomically(path, held, tempPath => {
@@ -1635,17 +1659,17 @@ export function transitionMultiAgentV2(
             : setMaxConcurrentThreads(threadLimit, tempPath, migratedComment);
           if (!v2.ok) return v2;
           return editAgentsMaxThreads(null, tempPath);
-        });
+        }, beforeNative);
         if (!target.ok) throw new Error(target.error);
         if (hasAgentsMaxThreads(path) || getMaxConcurrentThreads(path) !== threadLimit) throw new Error("v2 thread-limit migration postcondition failed");
       } else {
-        if (beforeEnabled) runConfigWriteChild(path, held, (env, validate) => toggleFeature(false, env, validate));
+        if (beforeEnabled) toggleNative();
         if (isMultiAgentV2Enabled(path)) throw new Error("codex feature command did not disable multi_agent_v2");
         const target = applyConfigEditsAtomically(path, held, tempPath => {
           const v2 = removeMaxConcurrentThreads(tempPath);
           if (!v2.ok) return v2;
           return editAgentsMaxThreads(threadLimit, tempPath, migratedComment);
-        });
+        }, beforeNative);
         if (!target.ok) throw new Error(target.error);
         const agents = parsedTomlTable(readConfigText(path) ?? "", "agents");
         if (getMaxConcurrentThreads(path) !== null || getAgentsMaxThreads(path) !== threadLimit || (agents && Object.hasOwn(agents, LEGACY_AGENTS_THREAD_LIMIT_KEY))) throw new Error("v1 thread-limit migration postcondition failed");

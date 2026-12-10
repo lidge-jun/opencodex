@@ -36,42 +36,64 @@ export function isOcxRoutingMarkerLine(line: string): boolean {
 }
 
 const ADVISOR_TABLE_MARKER = "# ocx-managed:advisor-codex-mcp:v1";
-const ADVISOR_TABLE_START = new RegExp(`^${ADVISOR_TABLE_MARKER} [01] [a-f0-9]{64}$`);
+const ADVISOR_TABLE_START = new RegExp(`^${ADVISOR_TABLE_MARKER} ([01]) ([a-f0-9]{64})$`);
 const ADVISOR_TABLE_END = `${ADVISOR_TABLE_MARKER} end`;
 
-/** Keep the Advisor v1 ownership comment with its table without loading optional Advisor code. */
-export function isAdvisorTableLeader(lines: readonly SourceLine[], index: number): boolean {
+function advisorTableLeaderMatch(lines: readonly SourceLine[], index: number): RegExpExecArray | null {
   const line = lines[index];
   const header = lines[index + 1];
   return line?.structural === true && header?.structural === true
     && header.text === '[mcp_servers."opencodex-advisor"]'
-    && ADVISOR_TABLE_START.test(line.text);
+    ? ADVISOR_TABLE_START.exec(line.text) : null;
 }
 
-/** Find the complete range for lossless preservation, leaving ownership checks to Advisor. */
-function findAdvisorTableBlock(content: string): { start: number; end: number } | undefined {
-  if (!content.includes(ADVISOR_TABLE_MARKER)) return undefined;
+/** Keep the Advisor v1 ownership comment with its table without loading optional Advisor code. */
+export function isAdvisorTableLeader(lines: readonly SourceLine[], index: number): boolean {
+  return advisorTableLeaderMatch(lines, index) !== null;
+}
+
+type AdvisorTableBlock = {
+  start: number;
+  end: number;
+  bodyStart: number;
+  bodyEnd: number;
+  separator: boolean;
+  digest: string;
+};
+
+/** Locate complete structural ranges for preservation or a separate ownership check. */
+export function findAdvisorTableBlocks(content: string): AdvisorTableBlock[] {
+  if (!content.includes(ADVISOR_TABLE_MARKER)) return [];
   const { bom, lines } = rootSourceLines(content);
-  const first = lines.findIndex((_, index) => isAdvisorTableLeader(lines, index));
-  if (first === -1) return undefined;
-  for (let index = first + 2; index < lines.length; index++) {
+  const blocks: AdvisorTableBlock[] = [];
+  let offset = bom.length;
+  let pending: Omit<AdvisorTableBlock, "bodyEnd" | "end"> | undefined;
+  for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
+    const start = offset;
+    offset += line.text.length + line.eol.length;
     if (!line.structural) continue;
-    if (/^\s*\[/.test(line.text)) return undefined;
-    if (line.text === ADVISOR_TABLE_END && line.eol) {
-      const start = bom.length + sourceText(lines.slice(0, first)).length;
-      return { start, end: start + sourceText(lines.slice(first, index + 1)).length };
+    if (pending && start !== pending.bodyStart && /^\s*\[/.test(line.text)) pending = undefined;
+    if (pending && line.text === ADVISOR_TABLE_END && line.eol) {
+      blocks.push({ ...pending, bodyEnd: start, end: offset });
+      pending = undefined;
+    }
+    const leader = advisorTableLeaderMatch(lines, index);
+    if (leader) {
+      pending = { start, bodyStart: offset, separator: leader[1] === "1", digest: leader[2]! };
     }
   }
-  return undefined;
+  return blocks;
 }
 
 /** Keep the Advisor digest valid when an OpenCodex edit only changed the block's line endings. */
 export function preserveAdvisorTableEol(content: string, source: string): string {
-  const original = findAdvisorTableBlock(source);
-  if (!original) return content;
-  const current = findAdvisorTableBlock(content);
-  if (!current) return content;
+  const originals = findAdvisorTableBlocks(source);
+  if (originals.length !== 1) return content;
+  const candidates = findAdvisorTableBlocks(content);
+  if (candidates.length !== 1) return content;
+  const original = originals[0]!;
+  const current = candidates[0]!;
   const previousBlock = source.slice(original.start, original.end);
   const currentBlock = content.slice(current.start, current.end);
   if (currentBlock === previousBlock || currentBlock.replaceAll("\r\n", "\n") !== previousBlock.replaceAll("\r\n", "\n")) return content;

@@ -23,6 +23,9 @@ import { resolveAdvisorSettings } from "../../src/advisor/settings";
 import { withConfigWriteLock } from "../../src/codex/config-write-lock";
 import * as codexHomeResolver from "../../src/codex/home";
 import * as codexConfigReader from "../../src/codex/inject/bounded-config-reader";
+import { parseTomlWithWideIntegers } from "../../src/codex/toml-source-lines";
+import * as configPaths from "../../src/config/paths";
+import { configPathOwnership, initializeConfigOwnership, recordOwnedConfigPath } from "../../src/lib/config-ownership";
 import { ensureFastModeFeature, removeProfileSection, setRootOpenaiBaseUrl } from "../../src/codex/inject/config-toml";
 import type { OcxConfig } from "../../src/types";
 import { parseRequest } from "../../src/responses/parser";
@@ -37,6 +40,116 @@ function tempHome(prefix: string): string {
 }
 
 describe("Advisor client MCP safety", () => {
+  test("Codex preserves literal replacement characters and rejects malformed UTF-8 bytes", () => {
+    const home = tempHome("ocx-advisor-codex-utf8-");
+    const codexHome = join(home, ".codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const options = { homeDir: home };
+    const original = Buffer.from('\ufeff# \ufffd\r\nmodel = "\ufffd"');
+    writeFileSync(path, original);
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true, status: { registrationOwner: "opencodex" } });
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
+    expect(readFileSync(path)).toEqual(original);
+    const malformed = Buffer.concat([original, Buffer.from([0x20, 0x23, 0x20, 0xff])]);
+    writeFileSync(path, malformed);
+    expect(inspectAdvisorMcpClientStatus("codex", {}, options).trustStatus).toBe("action_required");
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: false, changed: false, error: expect.stringContaining("UTF-8") });
+    expect(readFileSync(path)).toEqual(malformed);
+  });
+
+  test("Codex keeps signed i64 values distinct from strings and numbers across a managed edit", () => {
+    const home = tempHome("ocx-advisor-codex-wide-");
+    const codexHome = join(home, ".codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const options = { homeDir: home };
+    const original = [
+      'model_context_window = 9223372036854775807',
+      'nested = [',
+      '  { cap = 0x7fff_ffff_ffff_fffe, label = "9223372036854775807", enabled = false },',
+      '  -9223372036854775808, 0,',
+      ']',
+      '[9223372036854775808]',
+      '9223372036854775808 = "numeric key"',
+    ].join("\r\n");
+    const expected = {
+      model_context_window: 9223372036854775807n,
+      nested: [{ cap: 9223372036854775806n, label: "9223372036854775807", enabled: false }, -9223372036854775808n, 0],
+      "9223372036854775808": { "9223372036854775808": "numeric key" },
+    };
+    expect(parseTomlWithWideIntegers(original)).toEqual(expected);
+    writeFileSync(path, original);
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true, status: { registrationOwner: "opencodex" } });
+    expect(parseTomlWithWideIntegers(readFileSync(path, "utf8"))).toMatchObject(expected);
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
+    expect(readFileSync(path, "utf8")).toBe(original);
+    for (const invalid of ["9223372036854775808", "9223372036854775807 ???"]) {
+      const malformed = original + "\nextra = " + invalid;
+      writeFileSync(path, malformed);
+      expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: false, changed: false });
+      expect(readFileSync(path, "utf8")).toBe(malformed);
+    }
+  });
+
+  test("Codex ignores marker pairs inside multiline values", () => {
+    const home = tempHome("ocx-advisor-codex-structural-");
+    const codexHome = join(home, ".codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const marker = "# ocx-managed:advisor-codex-mcp:v1";
+    const original = `note = '''\n${marker} 0 ${"0".repeat(64)}\n[mcp_servers."opencodex-advisor"]\n${marker} end\n'''\n`;
+    const options = { homeDir: home };
+    writeFileSync(path, original);
+    expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true, status: { registrationOwner: "opencodex" } });
+    expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
+    expect(readFileSync(path, "utf8")).toBe(original);
+  });
+
+  test("Codex can remove its EOF block after routing removed the unterminated prefix", () => {
+    const home = tempHome("ocx-advisor-codex-prefix-");
+    const codexHome = join(home, ".codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const options = { homeDir: home };
+    for (const bom of ["", "\ufeff"]) {
+      writeFileSync(path, bom + '[profiles.opencodex]\r\nmodel = "fixture"');
+      expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
+      const routed = removeProfileSection(readFileSync(path, "utf8"));
+      expect(routed.startsWith(bom + "# ocx-managed:advisor-codex-mcp:v1 1 ")).toBe(true);
+      writeFileSync(path, routed);
+      expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
+      expect(readFileSync(path, "utf8")).toBe(bom);
+    }
+  });
+
+  test("Codex registration retains existing uninstall manifest ownership", () => {
+    const home = tempHome("ocx-advisor-codex-manifest-");
+    const configDir = join(home, ".opencodex");
+    mkdirSync(configDir);
+    expect(initializeConfigOwnership(configDir)).toBe(true);
+    const codexHome = join(configDir, "codex");
+    mkdirSync(codexHome);
+    const path = join(codexHome, "config.toml");
+    const original = 'model = "operator"\n';
+    writeFileSync(path, original);
+    const options = { homeDir: home, configDir, env: { CODEX_HOME: codexHome } };
+    const resolver = spyOn(configPaths, "getConfigDir").mockReturnValue(configDir);
+    try {
+      for (const ownership of ["unlisted", "listed"] as const) {
+        if (ownership === "listed") expect(recordOwnedConfigPath(configDir, path)).toBe(true);
+        expect(configPathOwnership(configDir, path)).toBe(ownership);
+        expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
+        expect(configPathOwnership(configDir, path)).toBe(ownership);
+        expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
+        expect(configPathOwnership(configDir, path)).toBe(ownership);
+        expect(readFileSync(path, "utf8")).toBe(original);
+      }
+    } finally {
+      resolver.mockRestore();
+    }
+  });
+
   test("Codex uses the shared default home only without an explicit home or CODEX_HOME", () => {
     const home = tempHome("ocx-advisor-home-");
     const discovered = join(home, "discovered Codex");

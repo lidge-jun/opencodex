@@ -612,6 +612,40 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
       .toMatchObject({ ok: false, code: "invalid_mcp_clients" });
   });
 
+  test("Codex deselection reports unverified cleanup and can finish after the config becomes readable", async () => {
+    const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { mountAdvisorMcpForClient, syncAdvisorMcpClients, unmountAdvisorMcpForClient } = await import("../../src/advisor/client-mcp");
+    const homeDir = mkdtempSync(join(tmpdir(), "ocx-codex-deselection-"));
+    try {
+      const configDir = join(homeDir, "opencodex");
+      const codexHome = join(homeDir, ".codex");
+      mkdirSync(configDir);
+      mkdirSync(codexHome);
+      const path = join(codexHome, "config.toml");
+      const original = '# operator setting\nmodel = "test"\n';
+      writeFileSync(path, original);
+      const options = { homeDir, configDir, env: {}, execPath: "fixture", isStandaloneExecutable: true };
+      expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
+      const mounted = readFileSync(path, "utf8");
+      const unreadable = mounted + "\ninvalid = [";
+      writeFileSync(path, unreadable);
+      expect(unmountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: false, changed: false });
+      const held = syncAdvisorMcpClients({}, options);
+      expect(held.errors).toContainEqual({ clientId: "codex", message: expect.stringContaining("verify Advisor cleanup") });
+      expect(held.unmounted).not.toContain("codex");
+      expect(readFileSync(path, "utf8")).toBe(unreadable);
+      writeFileSync(path, mounted);
+      const retried = syncAdvisorMcpClients({}, options);
+      expect(retried.errors).toEqual([]);
+      expect(retried.unmounted).toContain("codex");
+      expect(readFileSync(path, "utf8")).toBe(original);
+    } finally {
+      rmSync(homeDir, { recursive: true });
+    }
+  });
+
   test("client-mcp mounts WorkBuddy MCP/hooks/skill, detects trust approvals, preserves shared routing ownership, and unmounts cleanly", async () => {
     const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } = await import("node:fs");
     const { join } = await import("node:path");

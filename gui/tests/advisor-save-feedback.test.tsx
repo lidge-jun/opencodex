@@ -168,7 +168,10 @@ test("native Codex registration requires explicit selection and still shows clie
     expect(submitted[0]?.mcpClients).toEqual(["claude", "codex"]);
     expect(row.textContent).toContain("Registered");
     expect(row.textContent).toContain("Check in Codex");
-    expect(row.textContent).toContain("Codex can call consult_advisor when needed.");
+    const note = row.querySelector("#advisor-mcp-note-codex")!;
+    expect(note.textContent).toContain("Registration confirms the server entry");
+    expect(note.textContent).toContain("Check in Codex that consult_advisor is available");
+    expect(note.textContent).toContain("approve it in Codex");
     expect(row.textContent).toContain("This existing registration stays in place if you deselect Codex.");
     expect(row.textContent).not.toContain("Connected");
     expect(row.textContent).not.toContain("Trusted");

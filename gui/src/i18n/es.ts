@@ -371,7 +371,7 @@ export const es = {
   "advisor.mcp.note.cline": "Escrito en cline_mcp_settings.json (timeout: 900s); aprueba consult_advisor cuando Cline lo solicite (o activa autoApprove en los ajustes de Cline).",
   "advisor.mcp.note.opencode": "Escrito en opencode.json bajo mcp.opencodex-advisor (enabled: true, timeout: 900000ms) junto con la Skill de recordatorio.",
   "advisor.mcp.note.claude": "Claude Code ya recibe el asesor integrado del proxy al enrutarse por OpenCodex; habilitar MCP externo requiere confiar en él al próximo inicio.",
-  "advisor.mcp.note.codex": "Una vez registrado el servidor, Codex puede llamar a consult_advisor cuando lo necesite. Si Codex pide confirmar la confianza o conceder un permiso, hazlo en Codex.",
+  "advisor.mcp.note.codex": "El registro confirma que existe la entrada del servidor. Comprueba en Codex que consult_advisor esté disponible, también si configuraste la entrada por tu cuenta. Si Codex pide confirmar la confianza o conceder un permiso, hazlo en Codex.",
   "advisor.mcp.note.codexOperator": "Este registro existente se conserva si desmarcas Codex.",
   "nav.logs": "Registros y depuración",
   "nav.usage": "Uso",

@@ -367,7 +367,7 @@ export const zhTW: Record<TKey, string> = {
   "advisor.mcp.note.cline": "已寫入 cline_mcp_settings.json（逾時 900 秒）；首次呼叫時請在 Cline 中確認允許 consult_advisor（如需自動放行可在 Cline 設定中自行開啟）。",
   "advisor.mcp.note.opencode": "已寫入 opencode.json 的 mcp.opencodex-advisor（enabled: true，逾時 900000ms），並同步安裝防遺忘 Skill。",
   "advisor.mcp.note.claude": "Claude Code 走 OpenCodex 代理時已內建顧問工具；如需額外接入外部 MCP，下次啟動 CLI 時確認信任即可。",
-  "advisor.mcp.note.codex": "伺服器註冊後，Codex 可視需要呼叫 consult_advisor。如果 Codex 提示確認信任或授予權限，請在 Codex 中核准。",
+  "advisor.mcp.note.codex": "註冊狀態表示伺服器設定項目已存在。請在 Codex 中確認 consult_advisor 是否可用，手動設定的項目也一樣。如果 Codex 提示確認信任或授予權限，請在 Codex 中核准。",
   "advisor.mcp.note.codexOperator": "取消選取 Codex 後，這項既有註冊仍會保留。",
   "nav.logs": "日誌與除錯",
   "nav.usage": "用量",

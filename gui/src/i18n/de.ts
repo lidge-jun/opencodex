@@ -375,7 +375,7 @@ export const de: Record<TKey, string> = {
   "advisor.mcp.note.cline": "In cline_mcp_settings.json eingetragen (timeout: 900s); bestätige consult_advisor bei der Nachfrage in Cline (oder aktiviere Auto-Approve in den Cline-Einstellungen).",
   "advisor.mcp.note.opencode": "In opencode.json unter mcp.opencodex-advisor (enabled: true, timeout: 900000ms) inklusive Erinnerungs-Skill eingetragen.",
   "advisor.mcp.note.claude": "Claude Code nutzt über den OpenCodex-Proxy bereits das integrierte Berater-Tool; externes MCP muss beim nächsten Start bestätigt werden.",
-  "advisor.mcp.note.codex": "Nach der Registrierung kann Codex consult_advisor bei Bedarf aufrufen. Bestätigen Sie Vertrauen oder Berechtigungen in Codex, wenn Sie dazu aufgefordert werden.",
+  "advisor.mcp.note.codex": "Die Registrierung bestätigt den Servereintrag. Prüfen Sie in Codex, ob consult_advisor verfügbar ist, auch bei selbst eingerichteten Einträgen. Bestätigen Sie Vertrauen oder Berechtigungen in Codex, wenn Sie dazu aufgefordert werden.",
   "advisor.mcp.note.codexOperator": "Diese bestehende Registrierung bleibt erhalten, wenn Sie Codex abwählen.",
   // routing intelligence
   "routing.title": "Routing-Intelligenz (beta)",

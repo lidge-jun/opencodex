@@ -375,7 +375,7 @@ export const ja: Record<TKey, string> = {
   "advisor.mcp.note.cline": "cline_mcp_settings.json に書き込み済みです（timeout: 900 秒）。初回呼び出し時に Cline で consult_advisor を許可してください（自動許可が必要な場合は Cline 設定で有効にできます）。",
   "advisor.mcp.note.opencode": "opencode.json の mcp.opencodex-advisor（enabled: true、timeout: 900000ms）とリマインダー Skill を設定済みです。",
   "advisor.mcp.note.claude": "Claude Code が OpenCodex 経由のときは内蔵ツールが使えます。外部 MCP も併用する場合は次回 CLI 起動時に信頼を承認してください。",
-  "advisor.mcp.note.codex": "サーバーを登録すると、Codex は必要に応じて consult_advisor を呼び出せます。信頼の確認や許可を求められた場合は、Codex で承認してください。",
+  "advisor.mcp.note.codex": "登録済みの表示はサーバーの設定項目があることを示します。自分で登録した場合も、consult_advisor が使えるかどうかを Codex で確認してください。信頼の確認や許可を求められた場合は、Codex で承認してください。",
   "advisor.mcp.note.codexOperator": "Codex の選択を解除しても、既存の登録は残ります。",
   // routing intelligence
   "routing.title": "ルーティングインテリジェンス (beta)",
