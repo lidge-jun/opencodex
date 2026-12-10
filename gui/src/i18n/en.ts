@@ -720,6 +720,7 @@ export const en = {
   "compactionRecovery.chooseModel": "Select a recovery model",
   "compactionRecovery.allowDevinInvalidArgument": "Recover eligible Devin invalid_argument failures",
   "compactionRecovery.dataNotice": "Recovery sends the conversation to the selected model’s provider for summarization.",
+  "compactionRecovery.saveUnconfirmed": "Save has not been confirmed. Retry checks the current setting and keeps your edits.",
   "compactionRecovery.savedModel": "{model} (saved selection)",
   "compactionRouting.title": "Compaction routing",
   "compactionRouting.description": "Choose a model for Codex compaction requests and which triggers it covers. Later messages keep the conversation settings.",

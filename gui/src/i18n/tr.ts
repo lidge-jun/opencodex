@@ -712,6 +712,7 @@ export const tr: Record<TKey, string> = {
   "compactionRecovery.chooseModel": "Bir kurtarma modeli seçin",
   "compactionRecovery.allowDevinInvalidArgument": "Kurtarılabilir Devin invalid_argument hatalarını gider",
   "compactionRecovery.dataNotice": "Kurtarma sırasında konuşma, özetlenmesi için seçili modelin sağlayıcısına gönderilir.",
+  "compactionRecovery.saveUnconfirmed": "Kaydetme işlemi henüz doğrulanmadı. Yeniden denediğinizde değişiklikleriniz korunur ve mevcut ayar kontrol edilir.",
   "compactionRecovery.savedModel": "{model} (kayıtlı seçim)",
   "compactionRouting.title": "Özetleme yönlendirmesi",
   "compactionRouting.description": "Codex özetleme istekleri için bir model ve bunun hangi tetikleyicileri kapsadığını seçin. Sonraki mesajlar konuşma ayarlarını korur.",

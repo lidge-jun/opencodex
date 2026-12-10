@@ -710,6 +710,7 @@ export const vi: Record<TKey, string> = {
   "compactionRecovery.chooseModel": "Chọn mô hình khôi phục",
   "compactionRecovery.allowDevinInvalidArgument": "Khôi phục khi gặp lỗi invalid_argument đủ điều kiện của Devin",
   "compactionRecovery.dataNotice": "Khi khôi phục, cuộc hội thoại được gửi cho nhà cung cấp của mô hình đã chọn để tóm tắt.",
+  "compactionRecovery.saveUnconfirmed": "Chưa có xác nhận đã lưu. Khi thử lại, hệ thống sẽ kiểm tra cài đặt hiện tại và giữ nguyên các thay đổi của bạn.",
   "compactionRecovery.savedModel": "{model} (lựa chọn đã lưu)",
   "compactionRouting.title": "Định tuyến nén",
   "compactionRouting.description": "Chọn model cho các yêu cầu nén của Codex và những trường hợp nó áp dụng. Các tin nhắn sau vẫn giữ thiết lập của cuộc trò chuyện.",

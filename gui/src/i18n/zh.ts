@@ -706,6 +706,7 @@ export const zh: Record<TKey, string> = {
   "compactionRecovery.chooseModel": "选择恢复模型",
   "compactionRecovery.allowDevinInvalidArgument": "从符合条件的 Devin invalid_argument 错误中恢复",
   "compactionRecovery.dataNotice": "恢复时会将对话发送给所选模型的提供商生成摘要。",
+  "compactionRecovery.saveUnconfirmed": "尚未确认保存结果。重试会检查当前设置，并保留你的修改。",
   "compactionRecovery.savedModel": "{model}（已保存的选择）",
   "compactionRouting.title": "压缩路由",
   "compactionRouting.description": "选择 Codex 压缩请求使用的模型，以及它覆盖哪些触发方式。后续消息保留对话设置。",

@@ -702,6 +702,7 @@ export const de: Record<TKey, string> = {
   "compactionRecovery.chooseModel": "Wiederherstellungsmodell auswählen",
   "compactionRecovery.allowDevinInvalidArgument": "Wiederherstellung bei unterstützten Devin-Fehlern vom Typ invalid_argument",
   "compactionRecovery.dataNotice": "Zur Wiederherstellung wird die Unterhaltung zur Zusammenfassung an den Anbieter des ausgewählten Modells gesendet.",
+  "compactionRecovery.saveUnconfirmed": "Der Speichervorgang wurde noch nicht bestätigt. Ein erneuter Versuch prüft die aktuelle Einstellung und behält Ihre Änderungen bei.",
   "compactionRecovery.savedModel": "{model} (gespeicherte Auswahl)",
   "compactionRouting.title": "Komprimierungs-Routing",
   "compactionRouting.description": "Wähle ein Modell für Codex-Komprimierungsanfragen und welche Auslöser es abdeckt. Spätere Nachrichten behalten die Gesprächseinstellungen.",

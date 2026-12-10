@@ -711,6 +711,7 @@ export const ja: Record<TKey, string> = {
   "compactionRecovery.chooseModel": "復旧モデルを選択",
   "compactionRecovery.allowDevinInvalidArgument": "対象となる Devin の invalid_argument エラーから復旧する",
   "compactionRecovery.dataNotice": "復旧時は、要約のために会話を選択したモデルのプロバイダーに送信します。",
+  "compactionRecovery.saveUnconfirmed": "保存を確認できていません。再試行すると、編集内容を保持したまま現在の設定を確認します。",
   "compactionRecovery.savedModel": "{model}（保存済みの選択）",
   "compactionRouting.title": "圧縮ルーティング",
   "compactionRouting.description": "Codex の圧縮リクエストに使うモデルと、その適用対象を選択します。以降のメッセージは会話の設定を維持します。",

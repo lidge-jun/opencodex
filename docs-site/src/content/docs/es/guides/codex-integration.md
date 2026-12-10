@@ -315,6 +315,8 @@ En **Detalles del proxy → Compactación y razonamiento → Recuperación de la
 seleccione un modelo de recuperación, active la opción y guarde los cambios. El interruptor
 permite desactivar la recuperación y conservar el modelo seleccionado, incluso cuando ese
 modelo ya no está disponible. Seleccione un modelo disponible antes de volver a activarla.
+Si se agota el tiempo de espera al guardar, **Reintentar** consulta el ajuste actual y conserva
+los cambios que ha hecho. Una vez confirmado el guardado anterior, puede guardar los cambios pendientes.
 El selector excluye los proveedores que admiten de forma nativa ambos protocolos de
 compactación y los identificadores que se resuelven a un combo, incluidos los alias de combo
 que coinciden con el ID de un modelo de proveedor. Si un identificador guardado se convierte

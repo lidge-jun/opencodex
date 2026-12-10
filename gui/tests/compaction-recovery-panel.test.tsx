@@ -32,6 +32,7 @@ let combos: Array<{ id: string; alias: string; model: string }>;
 let failComboLoad: boolean;
 let failSave: boolean;
 let dropSaveResponse: boolean;
+let delayCommit: ((commit: () => void) => void) | undefined;
 let beforeSettingsRead: (() => Promise<void>) | undefined;
 let writes: unknown[];
 
@@ -48,6 +49,7 @@ beforeEach(() => {
   failComboLoad = false;
   failSave = false;
   dropSaveResponse = false;
+  delayCommit = undefined;
   beforeSettingsRead = undefined;
   writes = [];
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (url: string, init?: RequestInit) => {
@@ -58,7 +60,11 @@ beforeEach(() => {
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push(body);
-      if (failSave) return Response.json({ error: "fixture failure" }, { status: 500 });
+      if (failSave) return Response.json({ error: "Could not save settings", code: "write_failed" }, { status: 500 });
+      if (delayCommit) {
+        delayCommit(() => { setting = body.compactionRecovery; });
+        throw new DOMException("fixture timed out before commit", "TimeoutError");
+      }
       setting = body.compactionRecovery;
       if (dropSaveResponse) throw new Error("fixture response lost after commit");
     } else {
@@ -121,10 +127,13 @@ test("preserves an unavailable saved model and the explicit Devin setting when d
   await render();
   const save = en["common.save"];
   expect(selectValue(modelPicker())).toBe("other/saved");
+  expect(container.textContent).toContain(en["compactionRecovery.dataNotice"]);
   expect((await selectOptions(modelPicker())).at(-1)).toMatchObject({ value: "other/saved", disabled: true });
   await click(en["compactionRecovery.enabled"]);
+  expect(container.textContent).toContain(en["compactionRecovery.dataNotice"]);
   await click(save);
   expect(writes).toEqual([{ compactionRecovery: { enabled: false, model: "other/saved", allowDevinInvalidArgument: false } }]);
+  expect(container.textContent).not.toContain(en["compactionRecovery.dataNotice"]);
   expect(selectValue(modelPicker())).toBe("other/saved");
   await click(en["compactionRecovery.enabled"]);
   expect(button(save).disabled).toBe(true);
@@ -134,6 +143,7 @@ test("preserves an unavailable saved model and the explicit Devin setting when d
   await click(save);
   expect(container.querySelector('[role="alert"]')).not.toBeNull();
   failSave = false;
+  expect(button(save).disabled).toBe(false);
   await click(save);
   expect(writes.at(-1)).toEqual({ compactionRecovery: { enabled: true, model: "gateway/summary", allowDevinInvalidArgument: true } });
 });
@@ -163,6 +173,34 @@ test("a lost save response reconciles the baseline and preserves edits made duri
     { compactionRecovery: { enabled: true, model: "gateway/summary" } },
     { compactionRecovery: { enabled: false, model: "gateway/summary" } },
   ]);
+  expect(setting.enabled).toBe(false);
+});
+
+test("an early read cannot settle a timed-out enable before its delayed commit", async () => {
+  setting = { enabled: false, model: "gateway/summary" };
+  await render();
+  const enabled = en["compactionRecovery.enabled"];
+  const save = en["common.save"];
+  const retry = en["common.retry"];
+  let commit!: () => void;
+  delayCommit = apply => { commit = apply; };
+  await click(enabled);
+  await click(save);
+  expect(setting.enabled).toBe(false);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(en["compactionRecovery.saveUnconfirmed"]);
+  await click(enabled);
+  await click(retry);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(en["compactionRecovery.saveUnconfirmed"]);
+  expect(button(save).disabled).toBe(true);
+  expect(writes).toHaveLength(1);
+  commit();
+  delayCommit = undefined;
+  await click(retry);
+  expect(writes).toHaveLength(1);
+  expect(button(enabled).getAttribute("aria-checked")).toBe("false");
+  expect(button(save).disabled).toBe(false);
+  await click(save);
+  expect(writes).toHaveLength(2);
   expect(setting.enabled).toBe(false);
 });
 

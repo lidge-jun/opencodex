@@ -582,6 +582,7 @@ export const zhTW: Record<TKey, string> = {
   "compactionRecovery.chooseModel": "選擇復原模型",
   "compactionRecovery.allowDevinInvalidArgument": "從符合條件的 Devin invalid_argument 錯誤中復原",
   "compactionRecovery.dataNotice": "復原時會將對話傳送給所選模型的供應商產生摘要。",
+  "compactionRecovery.saveUnconfirmed": "尚未確認儲存結果。重試會檢查目前的設定，並保留您的修改。",
   "compactionRecovery.savedModel": "{model}（已儲存的選擇）",
   "compactionRouting.title": "壓縮路由",
   "compactionRouting.description": "選擇 Codex 壓縮請求使用的模型，以及它涵蓋哪些觸發方式。後續訊息保留對話設定。",

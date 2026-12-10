@@ -710,6 +710,7 @@ export const fr: Record<TKey, string> = {
   "compactionRecovery.chooseModel": "Sélectionner un modèle de récupération",
   "compactionRecovery.allowDevinInvalidArgument": "Récupérer les erreurs Devin de type invalid_argument prises en charge",
   "compactionRecovery.dataNotice": "Lors de la récupération, la conversation est envoyée au fournisseur du modèle sélectionné pour qu’il la résume.",
+  "compactionRecovery.saveUnconfirmed": "L’enregistrement n’a pas été confirmé. Réessayer vérifie le réglage actuel et conserve vos modifications.",
   "compactionRecovery.savedModel": "{model} (sélection enregistrée)",
   "compactionRouting.title": "Routage de la compaction",
   "compactionRouting.description": "Choisissez un modèle pour les requêtes de compaction de Codex et les déclencheurs qu’il couvre. Les messages suivants conservent les paramètres de la conversation.",
