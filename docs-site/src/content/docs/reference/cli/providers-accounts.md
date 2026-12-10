@@ -608,6 +608,7 @@ earlier turn of the same conversation thread, from the same client, was routed. 
 latest turn you sent to a native model keeps the lock's refusal. The first compaction right after
 switching from a native model, before any routed turn, is refused; current Codex versions then retry it
 on the newly selected model.
+The same applies to the automatic review Codex runs on a routed conversation, to review and helper threads it starts from that conversation (for example the thread title), and to subagents: while the lock is in force, OpenCodex's subagent roster suggestions for a routed conversation list only routed models, and a subagent that is explicitly started on a native model keeps the lock's refusal.
 
 The dashboard and `ocx status` show **possible usage outside opencodex** when fresh readings rise
 by at least one point in the same reset episode without recent main-account activity through this
