@@ -4,7 +4,6 @@ import { clampNumberDraft } from "../clamp-draft";
 import type { AccountPoolStrategy } from "../account-pool-strategy";
 import { NumberStepper } from "./NumberStepper";
 import PoolSettingsDisclosure from "./PoolSettingsDisclosure";
-import type { MainAccountHardLockStatus } from "../hooks/useCodexAccountPool";
 
 export type AutoSwitchFeedback = { tone: "ok" | "err"; message: string } | null;
 
@@ -48,7 +47,6 @@ export interface CodexAutoSwitchSettingProps {
   onRetry(): void;
   /** Effective main-account protection pair; null or absent while protection is off. */
   mainHardLockThresholds?: { short: number; long: number } | null;
-  mainHardLockWindows?: MainAccountHardLockStatus["windows"];
 }
 
 export function CodexAutoSwitchSetting({
@@ -66,7 +64,6 @@ export function CodexAutoSwitchSetting({
   onToggle,
   onRetry,
   mainHardLockThresholds = null,
-  mainHardLockWindows,
 }: CodexAutoSwitchSettingProps) {
   const t = useT();
   const togglePointerIntentRef = useRef(false);
@@ -150,7 +147,7 @@ export function CodexAutoSwitchSetting({
           <div className="codex-auto-switch-copy">
             {!loadError && description}
             <div className="card-sub">{t("codexAuth.failureRecoveryNote")}</div>
-            {mainHardLockThresholds && <div className="card-sub">{t(mainHardLockWindows?.some(window => window.state === "unlocked") ? "codexAuth.autoSwitchMainProtectionQualified" : "codexAuth.autoSwitchMainProtectionNote", mainHardLockThresholds)}</div>}
+            {mainHardLockThresholds && <div className="card-sub">{t("codexAuth.autoSwitchMainProtectionNote", mainHardLockThresholds)}</div>}
             <div className="card-sub">{t("codexAuth.cacheWarning")}</div>
           </div>
           {enabled && (

@@ -249,7 +249,7 @@ export function CodexAccountPoolMainCard({
     >
       {(policy?.enabled || policy?.externalUsage || healthSummary || inCooldown || showReauth || showDoctor) && (
         <div className="acc-row__notes">
-          {policy?.enabled && <MainHardLockBanner key={`${targetKey ?? apiBase}:${apiBase}`} policy={policy} apiBase={apiBase} targetKey={targetKey} onChanged={onHardLockChanged} onManage={onManageMainHardLock} />}
+          {policy?.enabled && <MainHardLockBanner key={`${targetKey ?? apiBase}:${apiBase}`} policy={policy} apiBase={apiBase} targetKey={targetKey} identity={main ? `${main.logLabel ?? ""}:${main.email}` : undefined} onChanged={onHardLockChanged} onManage={onManageMainHardLock} />}
           {policy?.externalUsage && <div className="codex-main-hard-lock-status is-blocked"><p role="status">{t("codexAuth.mainExternalUsageWarning")}</p></div>}
           {healthSummary && (
             <div className="card-sub faint"><span>{healthSummary}</span>{doctorButton}</div>

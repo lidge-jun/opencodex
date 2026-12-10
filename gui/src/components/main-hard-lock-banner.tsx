@@ -7,25 +7,37 @@ import { useI18n } from "../i18n/shared";
 import { hardLockThresholds, type MainAccountHardLockStatus } from "../hooks/useCodexAccountPool";
 
 type Kind = "short" | "long" | "both";
-type Props = { policy: MainAccountHardLockStatus; apiBase: string; targetKey?: string; onChanged: () => Promise<boolean>; onManage?: () => void };
+type Props = { policy: MainAccountHardLockStatus; apiBase: string; targetKey?: string; onChanged: () => Promise<boolean>; onManage?: () => void; identity?: string };
 
-export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onManage }: Props) {
+export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onManage, identity }: Props) {
   const { t, locale } = useI18n();
   const capture = useRenderTargetCapture(apiBase, targetKey);
   const [overrides, setOverrides] = useState<NonNullable<MainAccountHardLockStatus["overrides"]>>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState<{ kind: Kind; policy: string; capture: typeof capture; targetKey?: string } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: Kind; policy: string; capture: typeof capture; targetKey?: string; identity?: string } | null>(null);
   const policySignature = JSON.stringify(policy);
-  const activeConfirm = confirm && confirm.policy === policySignature && confirm.capture === capture && confirm.targetKey === targetKey ? confirm : null;
-  if (confirm && !activeConfirm) setConfirm(null);
+  const activeConfirm = confirm && confirm.policy === policySignature && confirm.capture === capture && confirm.targetKey === targetKey && confirm.identity === identity ? confirm : null;
+  const confirmFocus = useRef(false);
   const confirmId = useId();
   const confirmButton = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const manage = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
+  if (confirm && !activeConfirm) {
+    setConfirm(null);
+  }
   useEffect(() => { if (activeConfirm) confirmButton.current?.focus(); }, [activeConfirm]);
   useEffect(() => { if (!pending && restore.current) { restore.current = false; (trigger.current?.isConnected ? trigger.current : manage.current)?.focus(); } }, [pending, activeConfirm]);
+  // A confirmation that disappears while focused (cancel, submit or a stale state) hands focus to a
+  // surviving control, unless the user has already moved it elsewhere.
+  useEffect(() => {
+    if (activeConfirm || !confirmFocus.current) return;
+    confirmFocus.current = false;
+    const doc = manage.current?.ownerDocument;
+    if (doc?.activeElement && doc.activeElement !== doc.body) return;
+    (trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : manage.current)?.focus();
+  }, [activeConfirm]);
   const busy = useRef(false);
   const readGeneration = useRef(0);
   const mounted = useRef(false);
@@ -65,7 +77,7 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
   };
   const unlock = (kind: Kind, button: HTMLButtonElement) => {
     const selected = blocked.filter(window => kind === "both" || window.kind === kind);
-    if (selected.some(window => window.resetAt === undefined)) { trigger.current = button; setConfirm({ kind, policy: policySignature, capture, targetKey }); }
+    if (selected.some(window => window.resetAt === undefined)) { trigger.current = button; setConfirm({ kind, policy: policySignature, capture, targetKey, identity }); }
     else void act({ codexMainAccountHardLockUnlock: kind });
   };
   return <div className={`codex-main-hard-lock-status${windows.length ? " codex-main-hard-lock-banner" : ""}${blocked.length ? " is-blocked" : ""}`} aria-busy={pending || undefined}>
@@ -87,7 +99,7 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
     })}
     {overrides.filter(item => item.suspended && !windows.some(window => window.kind === item.window)).map(item => <div key={item.window}><p role="status">{t("hardLockBanner.waiting")}</p><button type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLockResume: item.window })}>{t("hardLockBanner.resume")}</button></div>)}
     {(blocked.length > 0 || overrides.length > 0) && <><p>{t("hardLockBanner.warning")}</p><p>{t("hardLockBanner.ends")}</p></>}
-    {activeConfirm && <div role="group" aria-labelledby={confirmId}><p id={confirmId}>{t("hardLockBanner.unknownConfirm")}</p><button ref={confirmButton} type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLockUnlock: activeConfirm.kind })}>{t("hardLockBanner.confirm")}</button><button type="button" className="link-btn" disabled={pending} onClick={() => { restore.current = true; setConfirm(null); }}>{t("codexAuth.cancel")}</button></div>}
+    {activeConfirm && <div role="group" onFocus={() => { confirmFocus.current = true; }} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) confirmFocus.current = false; }} aria-labelledby={confirmId}><p id={confirmId}>{t("hardLockBanner.unknownConfirm")}</p><button ref={confirmButton} type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLockUnlock: activeConfirm.kind })}>{t("hardLockBanner.confirm")}</button><button type="button" className="link-btn" disabled={pending} onClick={() => { restore.current = true; setConfirm(null); }}>{t("codexAuth.cancel")}</button></div>}
     {pending && <p role="status">{t("common.saving")}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="codex-main-hard-lock-actions">

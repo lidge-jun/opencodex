@@ -24,7 +24,7 @@ const long = { kind: "long" as const, period: "weekly" as const, state: "blocked
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 
-async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx: { host: HTMLElement; click: (label: string, index?: number) => Promise<void>; writes: Record<string, unknown>[]; finish: (r: Response) => void; rerender: (windows: MainAccountHardLockStatus["windows"]) => Promise<void> }) => Promise<void>, options: { pending?: boolean; overrides?: unknown[] } = {}) {
+async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx: { host: HTMLElement; click: (label: string, index?: number) => Promise<void>; writes: Record<string, unknown>[]; finish: (r: Response) => void; rerender: (windows: MainAccountHardLockStatus["windows"], identity?: string) => Promise<void> }) => Promise<void>, options: { pending?: boolean; overrides?: unknown[]; identity?: string } = {}) {
   const previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
   const win = new Window({ url: "http://localhost/" });
   let root: Root | undefined;
@@ -44,13 +44,13 @@ async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx
     const host = win.document.createElement("div") as unknown as HTMLElement;
     win.document.body.appendChild(host as never);
     const { createRoot } = await import("react-dom/client");
-    await act(async () => { root = createRoot(host); root.render(<LanguageProvider><MainHardLockBanner apiBase="" policy={{ enabled: true, state: "blocked", windows }} onChanged={async () => true} /></LanguageProvider>); });
+    await act(async () => { root = createRoot(host); root.render(<LanguageProvider><MainHardLockBanner apiBase="" identity={options.identity} policy={{ enabled: true, state: "blocked", windows }} onChanged={async () => true} /></LanguageProvider>); });
     const click = async (label: string, index = 0) => {
       const button = [...host.querySelectorAll("button")].filter(el => el.textContent === label)[index];
       expect(button).toBeDefined();
       await act(async () => { button!.click(); await Promise.resolve(); });
     };
-    const rerender = async (next: MainAccountHardLockStatus["windows"]) => { await act(async () => { root!.render(<LanguageProvider><MainHardLockBanner apiBase="" policy={{ enabled: true, state: "blocked", windows: next }} onChanged={async () => true} /></LanguageProvider>); }); };
+    const rerender = async (next: MainAccountHardLockStatus["windows"], identity = options.identity) => { await act(async () => { root!.render(<LanguageProvider><MainHardLockBanner apiBase="" identity={identity} policy={{ enabled: true, state: "blocked", windows: next }} onChanged={async () => true} /></LanguageProvider>); }); };
     await run({ host, click, writes, finish: r => finish(r), rerender });
   } finally {
     await act(async () => { root?.unmount(); });
@@ -119,6 +119,27 @@ test("changing the window invalidates an unknown-reset confirmation", async () =
     await rerender([{ ...short, resetAt: Date.now() + 12345 }]);
     expect(host.textContent).not.toContain("Lasts until the next observed reset");
     expect(writes).toEqual([]);
+  });
+});
+
+test("a different main login invalidates an unknown-reset confirmation even with the same usage", async () => {
+  await interact([{ ...short, resetAt: undefined }], async ({ host, click, writes, rerender }) => {
+    await click("Use until 100% for this window");
+    expect(host.textContent).toContain("Lasts until the next observed reset");
+    await rerender([{ ...short, resetAt: undefined }], "pool-b:other@example.test");
+    expect(host.textContent).not.toContain("Lasts until the next observed reset");
+    expect(writes).toEqual([]);
+  }, { identity: "pool-a:main@example.test" });
+});
+
+test("an invalidated confirmation hands focus back to a surviving control", async () => {
+  await interact([{ ...short, resetAt: undefined }], async ({ host, click, rerender }) => {
+    await click("Use until 100% for this window");
+    expect(host.querySelector('[role="group"]')!.contains(host.ownerDocument.activeElement)).toBe(true);
+    await rerender([{ ...short, resetAt: Date.now() + 12345 }]);
+    const focused = host.ownerDocument.activeElement;
+    expect(focused?.tagName).toBe("BUTTON");
+    expect(host.contains(focused)).toBe(true);
   });
 });
 

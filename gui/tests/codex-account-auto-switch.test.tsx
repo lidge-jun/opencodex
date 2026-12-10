@@ -359,12 +359,6 @@ describe("Codex account auto-switch threshold", () => {
 });
 
 describe("main-account protection note", () => {
-  test("does not assert protection when a window is unlocked", () => {
-    const props = { mainHardLockThresholds: { short: 90, long: 95 }, mainHardLockWindows: [{ kind: "short" as const, period: "short" as const, state: "unlocked" as const, threshold: 90 }] };
-    const html = renderToStaticMarkup(<LanguageProvider><AutoSwitchSetting threshold={80} draft="80" saving={false} loadError={false} feedback={null} {...props}
-      onDraftChange={() => {}} onEditingChange={() => {}} onCommit={async () => true} onCancel={() => {}} onToggle={async () => true} onRetry={() => {}} /></LanguageProvider>);
-    expect(html).not.toContain("The main account is also protected at 90%");
-  });
   test("names the effective main-account pair next to the auto-switch threshold", () => {
     const html = renderToStaticMarkup(
       <LanguageProvider>
@@ -374,7 +368,7 @@ describe("main-account protection note", () => {
           onCancel={() => {}} onToggle={async () => true} onRetry={() => {}} />
       </LanguageProvider>,
     );
-    expect(html).toContain("The main account is also protected at 90% (5-hour) and 95% (weekly).");
+    expect(html).toContain("The main account is also protected at 90% (5-hour) and 95% (weekly), unless a window is unlocked, Use remaining quota is on, or credits after the limit are allowed.");
   });
 
   test("stays silent when main-account protection is off", () => {
