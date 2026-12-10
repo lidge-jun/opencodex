@@ -523,6 +523,16 @@ describe("advisor declarations on the translated Messages lane", () => {
     expect(betas(wires[0]!)).toContain(BETA);
   });
 
+  test("deferred web tools also go out eagerly: this lane forwards no tool-search tool that could load them", async () => {
+    const toolSearch = { type: "tool_search_tool_regex_20251119", name: "tool_search_tool_regex" };
+    const webFetch = { type: "web_fetch_20250910", name: "web_fetch" };
+    const { wires, status } = await claudeTurn({ tools: [READ, toolSearch, { ...webFetch, defer_loading: true }, { ...ADVISOR, defer_loading: true }] });
+    expect(status).toBe(200);
+    const tools = wires[0]!.body.tools as Rec[];
+    expect(tools.map(tool => tool.name)).toEqual(["Read", "web_fetch", "advisor"]);
+    expect(tools.some(tool => "defer_loading" in tool)).toBe(false);
+  });
+
   test("an Anthropic-compatible gateway does not receive it by default", async () => {
     const { wires } = await claudeTurn({ baseUrl: GATEWAY });
     expect(toolTypes(wires[0]!)).toEqual(["function"]);

@@ -26,10 +26,13 @@ different continuation owner.
 
 On the translated Messages lane, `src/adapters/anthropic.ts` appends declared Anthropic server
 tools (web search, web fetch, Advisor) without the caller's `cache_control` and `defer_loading`.
-The lane sends every tool eagerly, and its own prompt-caching breakpoint lands on the last tool,
-which is often the appended Advisor; Anthropic rejects `cache_control` on a deferred tool with a
-400. Caching stays on: under first-party default retention that Advisor carries the adapter's 1h
-breakpoint (`tests/claude-integration/claude-translated-advisor-tool.test.ts`). Native passthrough
+The lane forwards no tool-search tool (the Responses body has no slot for it), so a deferred
+declaration could never be loaded, and it sends every tool eagerly. Its own prompt-caching
+breakpoint lands on the last tool, which is often the appended Advisor; Anthropic rejects
+`cache_control` on a deferred tool with a 400. When caching applies (`cacheRetention` is not
+`none` and the messages carry no external breakpoint), that Advisor carries the adapter's
+breakpoint, 1h under first-party default retention
+(`tests/claude-integration/claude-translated-advisor-tool.test.ts`). Native passthrough
 keeps the caller's declarations, and `src/adapters/anthropic/cache-retention.ts` only adds the 1h
 TTL to its unpinned breakpoints.
 
