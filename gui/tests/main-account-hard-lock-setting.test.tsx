@@ -326,7 +326,7 @@ test.each([
   expect(host.querySelector(".codex-main-hard-lock-status")?.textContent).toContain(label);
   expect(Boolean(host.querySelector(".codex-account-switch"))).toBe(canSwitch);
   testWindow.location.hash = "#providers";
-  await click(button(host, ".codex-main-hard-lock-status button"));
+  await click(button(host, ".codex-main-hard-lock-manage"));
   expect(testWindow.location.hash).toBe("#codex-set");
 });
 
@@ -362,7 +362,7 @@ test("same-page protection is available outside Advanced; save refreshes the acc
   }) as typeof fetch, <CodexSetMultiauth apiBase="http://hard-lock-integration" />);
   expect(accountReads).toBe(1);
   expect(host.querySelector("#codex-main-hard-lock-setting")).not.toBeNull();
-  await click(button(host, ".codex-main-hard-lock-status button"));
+  await click(button(host, ".codex-main-hard-lock-manage"));
   expect(button(host, ".codex-auth-advanced__toggle").getAttribute("aria-expanded")).toBe("false");
   expect(testWindow.document.activeElement?.id).toBe("codex-main-hard-lock-setting");
   await click(toggle(host));
@@ -399,7 +399,7 @@ test("late proxy A PUT cannot reload A or replace proxy B's parent-owned account
     if (url.pathname === "/api/config") return response({ providers: {} });
     return response({});
   }) as typeof fetch, <CodexSetMultiauth apiBase={proxyA} />);
-  await click(button(host, ".codex-main-hard-lock-status button"));
+  await click(button(host, ".codex-main-hard-lock-manage"));
   await click(toggle(host));
   expect(toggle(host).disabled).toBe(true);
   expect(requests.filter(request => request.startsWith("PUT "))).toHaveLength(1);
@@ -440,7 +440,7 @@ test("opening Advanced during a delayed save keeps the setting and refreshes the
     if (url.pathname === "/api/config") return response({ providers: {} });
     return response({});
   }) as typeof fetch, <CodexSetMultiauth apiBase="http://hard-lock-collapsed-owner" />);
-  await click(button(host, ".codex-main-hard-lock-status button"));
+  await click(button(host, ".codex-main-hard-lock-manage"));
   await click(toggle(host));
   expect(toggle(host).disabled).toBe(true);
   await click(button(host, ".codex-auth-advanced__toggle"));

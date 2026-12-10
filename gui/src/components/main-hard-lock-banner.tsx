@@ -53,14 +53,13 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
     if (selected.some(window => window.resetAt === undefined)) setConfirm(kind);
     else void act({ codexMainAccountHardLockUnlock: kind });
   };
-  return <div className={`codex-main-hard-lock-status${blocked.length ? " is-blocked" : ""}`} aria-busy={pending || undefined}>
-    <button type="button" className="link-btn" onClick={onManage ?? (() => navigateHash("codex-set"))}>{t("codexAuth.mainHardLockManage")}</button>
+  return <div className={`codex-main-hard-lock-status${windows.length ? " codex-main-hard-lock-banner" : ""}${blocked.length ? " is-blocked" : ""}`} aria-busy={pending || undefined}>
     {windows.length === 0 && <p role="status">{t(policy.state === "blocked" ? "codexAuth.mainHardLockBlocked" : policy.state === "ready" ? "codexAuth.mainHardLockMonitoring" : "codexAuth.mainHardLockUnknown", hardLockThresholds(policy.thresholds))}</p>}
     {windows.map(window => {
       const name = t(window.period === "short" ? "hardLockBanner.short" : window.period === "weekly" ? "hardLockBanner.weekly" : "hardLockBanner.monthly");
       const override = overrides.find(item => item.window === window.kind);
       const deadline = window.resetAt ?? override?.expiresAt;
-      return <div key={window.kind}>
+      return <div key={window.kind} className="codex-main-hard-lock-window">
         {window.state === "blocked" && <><p>{t("hardLockBanner.reading", { window: name, percent: window.percent ?? "?", threshold: window.threshold, reset: window.resetAt !== undefined ? t("hardLockBanner.reset", { time: time(window.resetAt) }) : t("hardLockBanner.unknownReset") })}</p>
           <button type="button" className="link-btn" disabled={pending} onClick={() => unlock(window.kind)}>{t("hardLockBanner.unlock")}</button></>}
         {(window.state === "ready" || window.state === "unknown") && !override?.suspended && <p role="status">{name}: {t(window.state === "ready" ? "codexAuth.mainHardLockMonitoring" : "codexAuth.mainHardLockUnknown", hardLockThresholds(policy.thresholds))}</p>}
@@ -72,12 +71,15 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
       </div>;
     })}
     {overrides.filter(item => item.suspended && !windows.some(window => window.kind === item.window)).map(item => <div key={item.window}><p role="status">{t("hardLockBanner.waiting")}</p><button type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLockResume: item.window })}>{t("hardLockBanner.resume")}</button></div>)}
-    {overrides.some(item => item.window === "short") && overrides.some(item => item.window === "long") && <button type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLockResume: "both" })}>{t("hardLockBanner.resumeBoth")}</button>}
-    {blocked.length === 2 && <button type="button" className="link-btn" disabled={pending} onClick={() => unlock("both")}>{t("hardLockBanner.both")}</button>}
     {(blocked.length > 0 || overrides.length > 0) && <><p>{t("hardLockBanner.warning")}</p><p>{t("hardLockBanner.ends")}</p></>}
     {confirm && <div role="group" aria-label={t("hardLockBanner.unknownConfirm")}><p>{t("hardLockBanner.unknownConfirm")}</p><button type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLockUnlock: confirm })}>{t("hardLockBanner.confirm")}</button><button type="button" className="link-btn" disabled={pending} onClick={() => setConfirm(null)}>{t("codexAuth.cancel")}</button></div>}
     {pending && <p role="status">{t("common.saving")}</p>}
     {error && <p role="alert">{error}</p>}
-    <button type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLock: false })}>{t("hardLockBanner.off")}</button>
+    <div className="codex-main-hard-lock-actions">
+      {overrides.some(item => item.window === "short") && overrides.some(item => item.window === "long") && <button type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLockResume: "both" })}>{t("hardLockBanner.resumeBoth")}</button>}
+      {blocked.length === 2 && <button type="button" className="link-btn" disabled={pending} onClick={() => unlock("both")}>{t("hardLockBanner.both")}</button>}
+      <button type="button" className="link-btn" disabled={pending} onClick={() => void act({ codexMainAccountHardLock: false })}>{t("hardLockBanner.off")}</button>
+      <button type="button" className="link-btn codex-main-hard-lock-manage" onClick={onManage ?? (() => navigateHash("codex-set"))}>{t("codexAuth.mainHardLockManage")}</button>
+    </div>
   </div>;
 }
