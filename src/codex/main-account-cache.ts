@@ -180,6 +180,8 @@ export function setMainAccountInfoCache(value: CachedMainAccountInfo): void {
 /** Drop the cached main-account info and invalidate the observed identity and credential generation, then republish the main decision roster as unusable. */
 export function clearMainAccountInfoCache(): void {
   cachedMainAccountInfo = null;
+  // A cleared main login (removal, purge) ends every unlock; a later login starts protected.
+  observeMainHardLockOverrideIdentity(undefined);
   mainAccountIdentityGeneration += 1;
   mainQuotaCredential = undefined;
   mainQuotaCredentialGeneration += 1;

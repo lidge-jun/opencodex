@@ -201,11 +201,18 @@ describe("per-window unlock store", () => {
   test("a stale writer's observation changes nothing", () => {
     const r0 = now + 48 * HOUR;
     unlockWeekly(r0);
-    const stale = writer();
-    clearMainAccountInfoCache();
-    observeMainQuotaIdentity("unlock-account-a");
+    // A writer from an older identity generation fails the fence.
+    const stale = { ...writer(), identityGeneration: -1 };
     observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(whamWeekly(r0 + DAY)), stale);
     expect(mainHardLockOverrideApplies("long", identity(), r0, now)).toBe(true);
+  });
+
+  test("clearing the main login ends its unlock even when the same account signs in again", () => {
+    const r0 = now + 48 * HOUR;
+    unlockWeekly(r0);
+    clearMainAccountInfoCache();
+    observeMainQuotaIdentity("unlock-account-a");
+    expect(mainHardLockOverrideApplies("long", identity(), r0, now)).toBe(false);
   });
 
   test("a restart forgets every unlock and protection resumes", () => {

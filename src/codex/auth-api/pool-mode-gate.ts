@@ -103,7 +103,8 @@ function poolCreditRenewalDue(config: OcxConfig, accountId: string, now = Date.n
     || now - attempt.at >= MAIN_CREDIT_RENEWAL_AGE_MS;
 }
 
-let mainHardLockRecoveryInFlight: Promise<void> | null = null;
+/** The recovery read in flight and the main identity and credential it reads for. */
+let mainHardLockRecoveryInFlight: { promise: Promise<void>; identity: number; credential: number } | null = null;
 /** `floor` and `resetBound` apply only while a predicted reset is (or just was) holding the lock. */
 type MainRecoveryAttempt = { identity: number; credential: number; after: number; delay: number; floor?: number; resetBound?: number };
 let mainHardLockRecoveryAttempt: MainRecoveryAttempt | undefined;
@@ -160,7 +161,13 @@ export interface MainHardLockRecoveryOptions {
 
 /** Metadata-only recovery on the existing sweep; failures retain the observed policy block. */
 export async function runMainAccountHardLockRecovery(config: OcxConfig, options: MainHardLockRecoveryOptions = {}): Promise<void> {
-  if (mainHardLockRecoveryInFlight) return mainHardLockRecoveryInFlight;
+  const inFlight = mainHardLockRecoveryInFlight;
+  if (inFlight) {
+    if (!options.immediate || (inFlight.identity === captureMainAccountIdentityGeneration()
+      && inFlight.credential === getMainQuotaCredentialGeneration())) return inFlight.promise;
+    // A read for a previous identity or credential is still settling; this one gets its own read after it.
+    return inFlight.promise.then(() => runMainAccountHardLockRecovery(config, options));
+  }
   // A kick never touches the stored login before the lock status says a read is wanted, exactly
   // like the sweep: until startup has bound the main identity there is no visible reading at all.
   if (options.immediate && isNativeMainTrafficBlocked()) return;
@@ -213,7 +220,7 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   if (!claim) return;
   const lease = tryAcquireNativeMainProfileClaim();
   if (!lease) { claim.finish(); return; }
-  mainHardLockRecoveryInFlight = (async () => {
+  const promise = (async () => {
     reconcileMainCodexAccountRuntimeState();
     if ((getMainAccountHardLockStatus(config).state !== "blocked" && !recheckNeeded() && !creditRecoveryNeeded())
       || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
@@ -286,9 +293,10 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   }).finally(() => {
     lease.release();
     claim.finish();
-    mainHardLockRecoveryInFlight = null;
+    if (mainHardLockRecoveryInFlight?.promise === promise) mainHardLockRecoveryInFlight = null;
   });
-  return mainHardLockRecoveryInFlight;
+  mainHardLockRecoveryInFlight = { promise, identity, credential };
+  return promise;
 }
 
 export function registerCodexCooldownRecoveryProbeWorker(config: OcxConfig): void {

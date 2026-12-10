@@ -166,6 +166,57 @@ describe("passed-reset release and recovery", () => {
     }
   });
 
+  test("a refusal on a fresh blocking reading still joins an in-flight recheck and is released by it", async () => {
+    observe({ shortPercent: 99, shortWindowSeconds: 18_000, shortResetAt: Date.now() - 1000,
+      weeklyPercent: 99, weeklyResetAt: Date.now() + 48 * HOUR });
+    const cfg = config();
+    const gate = deferred<void>();
+    const calls = countWham(async () => {
+      await gate.promise;
+      return Response.json({ plan_type: "plus", rate_limit: {
+        primary_window: { used_percent: 3, limit_window_seconds: 18_000, reset_at: Math.floor((Date.now() + 5 * HOUR) / 1000) },
+        secondary_window: { used_percent: 10, limit_window_seconds: 604_800, reset_at: Math.floor((Date.now() + 48 * HOUR) / 1000) },
+      } });
+    });
+    const recovery = runMainAccountHardLockRecovery(cfg, { immediate: true });
+    // The weekly reading is seconds old: without the join this refusal would stand on it.
+    const refusal = refreshMainHardLockBeforeRefusal(cfg);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    gate.resolve();
+    await recovery;
+    expect(await refusal).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a new main identity's recheck waits for the old identity's read and then reads for itself", async () => {
+    observe({ shortPercent: 99, shortWindowSeconds: 18_000, shortResetAt: Date.now() - 1000 });
+    const cfg = config();
+    const gate = deferred<void>();
+    const authorizations: (string | null)[] = [];
+    globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input) !== whamUrl) throw new Error(`unexpected request ${String(input)}`);
+      authorizations.push(new Headers(init?.headers).get("chatgpt-account-id"));
+      if (authorizations.length === 1) await gate.promise;
+      return nextWindow();
+    }, { preconnect: previousFetch.preconnect });
+    const first = runMainAccountHardLockRecovery(cfg, { immediate: true });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    // The stored login switches to another account while the first read is pending.
+    const other = "fixture-release-recovery-other";
+    const otherBearer = `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86_400,
+      "https://api.openai.com/auth": { chatgpt_account_id: other } })).toString("base64url")}.signature`;
+    writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: otherBearer, refresh_token: "fixture-refresh-other", account_id: other } }));
+    reconcileMainCodexAccountRuntimeState();
+    const writer = captureMainQuotaWriter(other);
+    if (!writer) throw new Error("replacement identity must be observed");
+    setAccountQuotaFromParsed(MAIN, { shortPercent: 99, shortWindowSeconds: 18_000, shortResetAt: Date.now() - 2000 }, undefined, writer);
+    const second = runMainAccountHardLockRecovery(cfg, { immediate: true });
+    gate.resolve();
+    await first;
+    await second;
+    expect(authorizations).toEqual([accountId, other]);
+  });
+
   test("a refusal during an in-flight recovery read joins it instead of reading again", async () => {
     // Weekly still blocks on a stale reading; 5h passed and asks for a recheck.
     observe({ shortPercent: 99, shortWindowSeconds: 18_000, shortResetAt: Date.now() - 1000,

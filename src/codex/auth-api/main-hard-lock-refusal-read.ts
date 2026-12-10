@@ -78,6 +78,13 @@ export async function refreshMainHardLockBeforeRefusal(
   const blocked = () => getMainAccountHardLockStatus(policy, now()).state === "blocked";
   if (!blocked()) return true;
   if (caller === null) return false;
+  // A read already in flight answers this refusal too, even when the cached reading still looks
+  // fresh: a passed window's recheck may be about to publish lower usage.
+  const joined = joinMainUsageReadFlight({ identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() });
+  if (joined) {
+    await abortable(joined, signal);
+    if (!blocked()) return true;
+  }
   // The usage measurement's age, not the snapshot's write time: credits-only merges rewrite the latter.
   const observedAt = getMainPolicyUsageObservedAt();
   if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return false;
