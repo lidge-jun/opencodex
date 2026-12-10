@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import {
@@ -16,6 +16,7 @@ import { atomicWriteFile } from "../config/atomic-write";
 
 type Toml = Record<string, unknown>;
 type Registration = { command: string; args: string[]; env: Record<string, string> };
+type ManagedRegistration = Registration & { cwd: string };
 type EditResult = { ok: true; changed: boolean } | { ok: false; changed: false; error: string };
 
 const MARKER = "# ocx-managed:advisor-codex-mcp:v1";
@@ -104,7 +105,7 @@ function ownedBlock(content: string, configPath: string, owner: string, name: st
   };
 }
 
-function makeBlock(name: string, registration: Registration, eol: string, configPath: string, owner: string, separator: string) {
+function makeBlock(name: string, registration: ManagedRegistration, eol: string, configPath: string, owner: string, separator: string) {
   // Windows paths and shell-looking argv remain individual TOML strings.
   const string = (value: string) => {
     if (/[\x00-\x1f\x7f]/.test(value)) throw new Error("Advisor launcher values contain unsupported control characters");
@@ -115,13 +116,14 @@ function makeBlock(name: string, registration: Registration, eol: string, config
     `[mcp_servers.${string(name)}]`,
     `command = ${string(registration.command)}`,
     `args = [${registration.args.map(string).join(", ")}]`,
+    `cwd = ${string(registration.cwd)}`,
     `env = { ${env.join(", ")} }`,
     "",
   ].join(eol);
   return `${MARKER} ${separator} ${digest(configPath, owner, separator, body)}${eol}${body}${MARKER} end${eol}`;
 }
 
-export function syncCodexAdvisorRegistration(configPath: string, name: string, owner: string, registration?: Registration): EditResult {
+export function syncCodexAdvisorRegistration(configPath: string, name: string, owner: string, launcher?: Registration): EditResult {
   try {
     const locked = withConfigWriteLock(configPath, (held): EditResult => {
       const canonical = assertNativeConfigWriteDestination(configPath, held);
@@ -130,9 +132,12 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
       const before = parse(content);
       const current = serverEntry(before, name);
       const owned = current === undefined ? undefined : ownedBlock(content, canonical, owner, name, current);
+      // The locked destination has an existing canonical parent. Keep the helper's
+      // launch independent of the active project and its local environment files.
+      const registration = launcher && { ...launcher, cwd: dirname(canonical) };
       if (!registration && !owned) return { ok: true, changed: false };
       if (registration && current !== undefined && !owned) {
-        return isDeepStrictEqual(current, registration)
+        return isDeepStrictEqual(current, registration) || isDeepStrictEqual(current, launcher)
           ? { ok: true, changed: false }
           : { ok: false, changed: false, error: "Codex already has an operator-owned opencodex-advisor registration. Review it with codex mcp get opencodex-advisor." };
       }
@@ -166,7 +171,7 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
       return { ok: true, changed: true };
     });
     if (!locked.ok) {
-      if (!registration && locked.error === "missing-parent") return { ok: true, changed: false };
+      if (!launcher && locked.error === "missing-parent") return { ok: true, changed: false };
       return { ok: false, changed: false, error: configWriteLockFailureMessage(locked) };
     }
     return locked.value;

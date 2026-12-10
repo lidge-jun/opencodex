@@ -26,6 +26,8 @@ never sees — even a worker that never spawns anything can be advised.
 
 On the same computer as the proxy, open **Advisor → Compatible clients**, explicitly select **Codex**, and save. Codex can then use the `consult_advisor` MCP tool from a native Responses chat. The worker keeps its selected model. Codex decides when to call the tool and enforces its own permissions. **Registered** confirms the server entry; a consultation that the client blocks will not reach the expert.
 
+The managed Advisor helper starts in the directory containing the active Codex `config.toml` for every project. Save the Codex selection again to update an older OpenCodex-managed entry.
+
 For a useful first check, ask Codex to get an independent opinion on a specific decision. With the adaptive policy, the tool needs a stable task or session ID. The expert receives the question and the context supplied with the call. A completed consultation appears in Advisor activity. Registering the tool alone makes no model request and does not enable proxy-side preflight on native turns.
 
 For a user-managed setup, the Codex CLI also supports `codex mcp add opencodex-advisor -- ocx advisor mcp` when those commands are on the client’s path. You can inspect it with `codex mcp get opencodex-advisor`. OpenCodex preserves an existing operator registration when its managed connection is deselected.

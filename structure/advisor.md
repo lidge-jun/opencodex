@@ -594,4 +594,4 @@ mutations or Home route-intent recording). `gui/src/pages/Advisor.tsx`,
 `gui/src/pages/advisor/AdvisorClientMcpPanel.tsx`, and `gui/src/pages/integrations/FileIntegrationPage.tsx`
 surface draft-derived auto selection, `runnable`-gated mount notices, partial MCP sync errors with
 retry, mounted config paths, and client-specific trust steps.
-Native Codex is an explicitly selected MCP client. `src/advisor/codex-mcp-config.ts` manages its registration under the active Codex home using the Codex config lock; deselection removes only an unchanged OpenCodex-owned entry. The client controls tool approval, and native Responses retains its existing transport.
+Native Codex is an explicitly selected MCP client. `src/advisor/codex-mcp-config.ts` manages its registration under the active Codex home using the Codex config lock. The managed entry launches from the canonical directory containing `config.toml` across projects. Reconciliation upgrades a verified managed block that predates `cwd`, and deselection removes only an unchanged OpenCodex-owned entry. The client controls tool approval, and native Responses retains its existing transport.
