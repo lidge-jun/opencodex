@@ -7,6 +7,8 @@ import { repoPath } from "../helpers/repo-root";
 import { createTempHome } from "../helpers/temp-home";
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE, type UpdateServiceHomeAuthority } from "../../src/update/service-home-policy.mjs";
 import { inspectPackageRuntimeLiveness, planUpdateRuntimeHandling, planStoppedRuntimeRecovery } from "../../src/update/runtime-ownership.mjs";
+import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
+import { dashboardStopMarker } from "../../src/update/update-failure-guidance.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
 import { prepareWorkerUpdateHome } from "../../src/update/job-update-home";
 import { createSupervisionLatch } from "../../src/service/desktop-supervision.mjs";
@@ -237,6 +239,46 @@ for (const caller of callers) for (const outcome of ["vetoed", "refused", true] 
     expect(starts).toBe(outcome === true ? 1 : 0);
     expect(repairs).toBe(caller.endsWith("after repair") ? 1 : 0);
     expect(warnings.some(line => typeof line === "string" && line.includes("ocx service status"))).toBe(outcome === "refused");
+  });
+}
+
+// #9273: a failed pre-update stop whose endpoint the probe proved dead says the proxy is down and
+// how to recover, and starts nothing: a dead endpoint does not prove the manager will not respawn it.
+const dashboardToken = "c".repeat(32);
+for (const [liveness, serviceInstalled, dashboard] of [["dead", true, false], ["dead", false, false], ["unknown", true, false], ["live", true, false],
+  ["dead", true, true], ["dead", false, true], ["unknown", true, true]] as const) {
+  test(`production Node failed stop with the proxy ${liveness} (service ${serviceInstalled}, dashboard ${dashboard}) restarts nothing`, async () => {
+    const stop = section(node, "    const stopNeeded =", "    const replacementOwnership =");
+    const errors: string[] = [], logs: string[] = [], exits: number[] = [];
+    let spawns = 0;
+    const deps = {
+      homePolicy: createUpdateServiceHomePolicy(() => ({ kind: serviceInstalled ? "same" : "absent" }), () => {}),
+      serviceWasInstalled: serviceInstalled, hasRuntimeState: true, hasPendingTeardown: false, dashboardStopToken: dashboard ? dashboardToken : null,
+      runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
+      observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
+      releaseUpdateLease() {}, console: { log: (line: string) => logs.push(line), warn() {}, error: (line: string) => errors.push(line) },
+      process: { platform: "win32", execPath: "fixture", exit: (code: number) => { exits.push(code); throw code; } },
+      launcher: "fixture", mutationChildEnvironment: () => ({}),
+      spawnSync: () => { spawns++; return { status: 1, signal: null, stdout: "not a stop report" }; },
+      existsSync: () => false, join, configDir: () => "fixture", readdirSync: () => [], hasPendingTeardownIn: () => false,
+      probeProxyLiveness: () => liveness, bakePort: 10100, bakeHostname: "127.0.0.1",
+      decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance,
+      trayBeforeUpdate: { restoreOnFailure: false }, runTrayLifecycle: () => { throw new Error("tray"); },
+      dashboardStopMarker,
+    };
+    await execute(stop, deps).catch((error: unknown) => { if (error !== 1) throw error; });
+    expect(exits).toEqual([1]);
+    expect(spawns).toBe(1);
+    const guidance = errors.find(line => line.includes("is no longer answering"));
+    if (liveness === "dead") {
+      expect(guidance).toBe("opencodex: " + stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled }));
+      expect(guidance).toContain(serviceInstalled ? "Run 'ocx service restart' to serve again" : "Run 'ocx start' to serve again");
+    } else expect(guidance).toBeUndefined();
+    // The dashboard withholds stderr: only the token-bound marker reaches it.
+    const marker = logs.find(line => line.includes("ocx-dashboard-pre-stop/1"));
+    expect(marker?.trim()).toBe(dashboard && liveness === "dead"
+      ? `ocx-dashboard-pre-stop/1 ${dashboardToken} unclassified proxy-down=${serviceInstalled ? "service" : "direct"}`
+      : undefined);
   });
 }
 

@@ -92,35 +92,66 @@ export function takeDashboardStopToken(argv, platform) {
   return token;
 }
 
-/** Only the stdout of the launcher's own stop --json child is a stop report. */
-export function dashboardStopMarker(token, result) {
-  if (!token || result.status !== 1 || result.signal || result.error
+/** A failed stop whose report names none of the reasons above, carried only beside proxy-down. */
+const UNCLASSIFIED_STOP = "unclassified";
+const PROXY_DOWN = new Set(["service", "direct"]);
+
+function stopReportReason(result) {
+  if (result.status !== 1 || result.signal || result.error
     || typeof result.stdout !== "string" || result.stdout.length > 8192) return null;
   try {
     const report = JSON.parse(result.stdout);
     if (report?.schema === "ocx-stop/1" && report.ok === false && report.outcome === "failed"
-      && report.exitCode === 1 && stopMessages.has(report.serviceStopReason)) {
-      return `ocx-dashboard-pre-stop/1 ${token} ${report.serviceStopReason}`;
-    }
+      && report.exitCode === 1 && stopMessages.has(report.serviceStopReason)) return report.serviceStopReason;
   } catch { /* Old or malformed output keeps the generic update failure. */ }
   return null;
 }
 
-export function readDashboardStopReason(token, result) {
+/**
+ * Only the stdout of the launcher's own stop --json child is a stop report. `proxyDown` is the
+ * launcher's own finding that the failed stop left the proxy proven not answering (#9273):
+ * `service` or `direct` names how it was run, so the dashboard can name the restart. It rides on
+ * the same token-bound line, with `unclassified` standing in for a stop reason the report lacks.
+ */
+export function dashboardStopMarker(token, result, proxyDown = null) {
+  if (!token) return null;
+  const down = PROXY_DOWN.has(proxyDown) ? ` proxy-down=${proxyDown}` : "";
+  const reason = stopReportReason(result) ?? (down ? UNCLASSIFIED_STOP : null);
+  return reason ? `ocx-dashboard-pre-stop/1 ${token} ${reason}${down}` : null;
+}
+
+function readDashboardMarker(token, result) {
   if (!token || result.status !== 1 || result.signal || result.error || typeof result.stdout !== "string") return null;
   const stdout = result.stdout.trimEnd();
   const line = stdout.slice(stdout.lastIndexOf("\n") + 1);
-  for (const reason of stopMessages.keys()) {
-    if (line === `ocx-dashboard-pre-stop/1 ${token} ${reason}`) return reason;
-  }
-  return null;
+  const prefix = `ocx-dashboard-pre-stop/1 ${token} `;
+  if (!line.startsWith(prefix)) return null;
+  const [reason, down, ...rest] = line.slice(prefix.length).split(" ");
+  if (rest.length > 0 || !(stopMessages.has(reason) || (reason === UNCLASSIFIED_STOP && down !== undefined))) return null;
+  if (down === undefined) return { reason, proxyDown: null };
+  const kind = down.startsWith("proxy-down=") ? down.slice("proxy-down=".length) : null;
+  return PROXY_DOWN.has(kind) ? { reason, proxyDown: kind } : null;
 }
 
-export function dashboardStopFailureMessage(reason) {
+export function readDashboardStopReason(token, result) {
+  const marker = readDashboardMarker(token, result);
+  return marker && marker.reason !== UNCLASSIFIED_STOP ? marker.reason : null;
+}
+
+/** `service` or `direct` when the launcher proved the failed stop left the proxy down (#9273). */
+export function readDashboardProxyDown(token, result) {
+  return readDashboardMarker(token, result)?.proxyDown ?? null;
+}
+
+export function dashboardStopFailureMessage(reason, proxyDown = null) {
   const message = stopMessages.get(reason);
-  if (!message) return null;
+  const down = proxyDown === "service" || proxyDown === "direct"
+    ? `The proxy is no longer answering, and Codex may still be routed to it. Run '${proxyDown === "service" ? "ocx service restart" : "ocx start"}' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.`
+    : null;
+  if (!message) return down ? `Update stopped before package replacement. ${down}` : null;
   const stop = reason === "unverified-budget"
     ? "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline"
     : "Run 'ocx stop'";
-  return `Update stopped before package replacement. ${message} ${stop} in the same Windows account. Once the stop is verified, run 'ocx update'.`;
+  const verified = `Update stopped before package replacement. ${message} ${stop} in the same Windows account. Once the stop is verified, run 'ocx update'.`;
+  return down ? `${verified} ${down}` : verified;
 }

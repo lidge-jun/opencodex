@@ -40,6 +40,12 @@ For Windows npm and pnpm installs, a dashboard update can stop before replacing 
 If the service stop reports access denied, unreadable service or process state, unverified wrapper
 ownership, or insufficient time to verify the stop, the dashboard shows that reason. Run `ocx stop`
 in the same Windows account. Once it confirms the stop, run `ocx update`.
+
+If the stop fails after the proxy has already stopped answering, the updater says so: the proxy is
+down and Codex can still be routed to it. It does not start the proxy again by itself, because a
+service manager can still start it on its own. Run `ocx service restart` (or `ocx start` without a
+background service) to serve again, or `ocx stop` to return Codex to its native setup, then check
+`ocx status` and retry the update.
 For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
 installer output because it can contain local paths.
 

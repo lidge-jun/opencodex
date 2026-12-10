@@ -48,7 +48,7 @@ import type { PnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { isNewer } from "./notify";
 import { isRealBunBinary } from "../lib/bun-binary-validator.mjs";
 import { planWindowsTrayUpdate } from "./tray-update-plan.mjs";
-import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardStopReason } from "./update-failure-guidance.mjs";
+import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardStopReason } from "./update-failure-guidance.mjs";
 import type { StopServiceReason } from "../cli/stop-report";
 import {
   npmCachePreflightFailureMessage,
@@ -708,7 +708,7 @@ function runLoggedCommand(
   authorizeMutation: UpdateMutationAuthorizer = () => false,
   kind: Parameters<UpdateMutationAuthorizer>[0] = "runtime",
   io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnUpdateFn">,
-): { status: number | null; signal: NodeJS.Signals | null; timedOut: boolean; stopReason?: StopServiceReason | null } {
+): { status: number | null; signal: NodeJS.Signals | null; timedOut: boolean; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null } {
   job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
   if (!authorizeMutation(kind)) return { status: 1, signal: null, timedOut: false };
   const captureStop = kind === "package" && (io?.platform ?? process.platform) === "win32"
@@ -729,7 +729,7 @@ function runLoggedCommand(
     status: result.status,
     signal: result.signal,
     timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
-    stopReason: readDashboardStopReason(token, result),
+    stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result),
   };
 }
 
@@ -1790,7 +1790,7 @@ export interface GuiUpdateWorkerIo {
     args: string[],
     timeout: number,
     env?: NodeJS.ProcessEnv,
-  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null };
+  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null };
 }
 export async function runGuiUpdateWorker(
   jobId: string,
@@ -1944,7 +1944,7 @@ export async function runGuiUpdateWorker(
         status: "failed",
         exitCode: result.status,
         signal: result.signal,
-        error: (result.stopReason && dashboardStopFailureMessage(result.stopReason))
+        error: dashboardStopFailureMessage(result.stopReason, result.proxyDown)
           || `update command failed (${result.status ?? "?"}). ${GUI_UPDATE_FAILURE_NEXT_STEP}`,
       });
       return;
