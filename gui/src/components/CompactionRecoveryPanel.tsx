@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { isCanonicalOpenAiForwardProvider } from "../../../src/providers/openai-forward-destination";
 import { withFetchDeadline } from "../bounded-fetch";
 import { parseComboList } from "../combo-workspace-data";
@@ -52,7 +52,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
   const pending = useRef<AbortController | null>(null);
   const unconfirmed = useRef<Setting | null>(null);
 
-  const loadCombos = useCallback(async () => {
+  async function loadCombos() {
     if (readOnly || comboRead.current) return;
     const controller = new AbortController();
     comboRead.current = controller;
@@ -72,9 +72,9 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
     } finally {
       if (comboRead.current === controller) comboRead.current = null;
     }
-  }, [apiBase, readOnly]);
+  }
 
-  const request = useCallback(async (action: "load" | "verify" | Setting) => {
+  async function request(action: "load" | "verify" | Setting) {
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -147,10 +147,11 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
     } finally {
       if (pending.current === controller) pending.current = null;
     }
-  }, [apiBase, loadCombos]);
+  }
 
+  const loadOnEffect = useEffectEvent(() => { void request("load"); });
   useEffect(() => {
-    const timer = window.setTimeout(() => { void request("load"); }, 0);
+    const timer = window.setTimeout(() => { loadOnEffect(); }, 0);
     return () => {
       window.clearTimeout(timer);
       pending.current?.abort();
@@ -158,7 +159,7 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
       comboRead.current?.abort();
       comboRead.current = null;
     };
-  }, [request]);
+  }, [apiBase, readOnly]);
 
   if (status === "unsupported") return null;
 

@@ -63,9 +63,9 @@ Puedes administrarlo en **Advisor** —la casilla para compartir contexto empiez
 
 ## Mismo modelo que el principal
 
-En la página **Advisor**, seleccione un segundo experto en **Modelo alternativo** para los
-agentes que pasan por el proxy y guarde los cambios. Si deja este campo vacío o el modelo
-alternativo se resuelve al mismo modelo que usa el agente, se omite esa consulta.
+En la página **Advisor**, elige otro modelo concreto en **Modelo alternativo** para los
+agentes que pasan por el proxy y usan el modelo principal de Advisor. Guarda los cambios.
+Si dejas este campo vacío, se omite esa consulta.
 La conexión automática de MCP es independiente. Las consultas externas de MCP usan el
 modelo principal de Advisor.
 

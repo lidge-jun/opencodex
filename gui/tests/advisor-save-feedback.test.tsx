@@ -342,7 +342,7 @@ test("Advisor fallback loads, saves and clears independently of the primary mode
     const fallback = selectTrigger(container, "#advisor-fallback-model");
     const autoMount = container.querySelector<HTMLInputElement>("#advisor-auto-mount-mcp")!;
     expect(fallback.getAttribute("aria-label")).toBe("Fallback model");
-    expect(container.textContent).toContain("When a worker routed through the proxy uses the primary Advisor model");
+    expect(container.textContent).toContain("For proxy-routed workers using the primary Advisor model");
     expect(selectValue(fallback)).toBe("saved/unlisted");
     expect((await selectOptions(fallback)).find(option => option.value === initial.model)?.disabled).toBe(true);
     expect(autoMount.checked).toBe(false);
@@ -378,7 +378,7 @@ test("Advisor warns about a saved or newly matching fallback without clearing it
   try {
     expect(container.querySelector(".notice-warn")?.textContent).toContain(warning);
     expect(selectValue(fallback)).toBe(initial.fallbackModel);
-    expect(container.textContent).toContain("resolves to the worker’s model");
+    expect(container.textContent).toContain("choose a different concrete model as fallback");
 
     await chooseOption(selectTrigger(container, "#advisor-policy"), "preflight");
     await clickSave(container);
@@ -393,6 +393,15 @@ test("Advisor warns about a saved or newly matching fallback without clearing it
     expect(container.textContent).not.toContain(warning);
     await clickSave(container);
     expect(submitted[1]).toEqual({ ...initial, policy: "preflight", fallbackModel: "" });
+  } finally { await act(async () => root.unmount()); }
+});
+
+test("identical saved combo selectors display a selection warning without predicting routing", async () => {
+  const model = "combo/review";
+  const { root, container } = await mountEditor({ ...initialSettings, model, fallbackModel: model });
+  try {
+    expect(selectValue(selectTrigger(container, "#advisor-fallback-model"))).toBe(model);
+    expect(container.querySelector(".notice-warn")?.textContent).toBe("The primary and fallback selections match.");
   } finally { await act(async () => root.unmount()); }
 });
 
