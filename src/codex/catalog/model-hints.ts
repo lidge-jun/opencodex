@@ -398,6 +398,7 @@ export function applyProviderConfigHints(
     reasoningEfforts: _staleReasoningEfforts,
     configuredPersistentReasoning: _stalePersistentReasoning,
     defaultReasoningEffort: _staleDefaultEffort,
+    webSearchToolType: _staleWebSearchToolType,
     ...modelWithoutServiceTier
   } = model;
   // 已发现窗口只允许被配置值压低；缺窗口时，已开的 Context cap 就是实际窗口。
