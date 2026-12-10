@@ -699,7 +699,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * who wants Reserve has to turn the setting off rather than delete the key.
    */
   codexMainAccountHardLock?: boolean;
-  /** Per-window percentages: short defaults to 90, long to 98; integers 80..100, short <= long. */
+  /** Per-window percentages: both default to 98; integers 80..100, short <= long. Either window blocks on its own. */
   codexMainAccountHardLockThresholds?: { short?: number; long?: number };
   /**
    * Extended hard-lock settings: while the lock blocks and no Codex account can serve a

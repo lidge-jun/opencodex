@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { MAIN_CODEX_ACCOUNT_ID as MAIN } from "../../src/codex/account-id";
 import * as authCollision from "../../src/codex/auth-collision";
 import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
-import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
+import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import {
   MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS, MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS, refreshMainHardLockBeforeRefusal,
   resetMainHardLockRefusalReadForTests,
@@ -226,6 +226,17 @@ test("a caller-owned main bearer refusal gets the same fresh read", async () => 
   expect(calls.authorizations).toEqual([`Bearer ${callerToken}`]);
   expect(physicalReads).not.toHaveBeenCalled();
   physicalReads.mockRestore();
+});
+test("a caller-owned refusal read is not stopped by the stored main's pause or quarantine", async () => {
+  const calls = wham(() => usage(0), undefined, false);
+  const callerToken = bearer(accountId, "caller");
+  observeMainQuotaCredential(callerToken, accountId);
+  markAccountNeedsReauth(MAIN);
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  // Pause and reauthentication describe the stored login; the caller reads with its own bearer.
+  expect(await refreshMainHardLockBeforeRefusal({ ...config(), pausedCodexAccountIds: [MAIN] }, undefined, undefined,
+    { bearer: callerToken, accountId })).toBe(true);
+  expect(calls.authorizations).toEqual([`Bearer ${callerToken}`]);
 });
 test("a credential commit during a caller-owned read keeps the refusal", async () => {
   const gate = Promise.withResolvers<void>();
