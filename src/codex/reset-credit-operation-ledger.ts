@@ -108,6 +108,8 @@ export type OpenManualResetCreditOperationResult =
   | Readonly<{ kind: "capacity" | "identity-mismatch" | "target-mismatch" | "target-conflict" | "unavailable" }>;
 
 const TABLE_NAME = "reset_credit_operations";
+const DOWNGRADE_BARRIER_NAME = "reset_credit_selected_guard";
+const CREATE_DOWNGRADE_BARRIER = `CREATE INDEX ${DOWNGRADE_BARRIER_NAME} ON ${TABLE_NAME}(account_key)`;
 const CREATE_TABLE = `CREATE TABLE main.reset_credit_operations (
     account_key TEXT PRIMARY KEY,
     operation_kind TEXT NOT NULL CHECK (operation_kind IN ('recovery', 'manual')),
@@ -652,13 +654,19 @@ function isExactPriorSchema(database: Database, schema: SchemaObjectRow): boolea
 type PrimaryTableInitialization = "created" | "migrated" | "existing";
 
 function assertCanonicalTable(database: Database): PrimaryTableInitialization {
-  const schemaRows = database.query<SchemaObjectRow, [string, string]>(`
+  const schemaObjects = database.query<SchemaObjectRow, [string, string]>(`
     SELECT type, name, tbl_name, sql
       FROM main.sqlite_schema
      WHERE name = ? COLLATE NOCASE OR tbl_name = ? COLLATE NOCASE
      ORDER BY type, name
      LIMIT 4
   `).all(TABLE_NAME, TABLE_NAME);
+  const barriers = schemaObjects.filter(row => row.name === DOWNGRADE_BARRIER_NAME);
+  if (barriers.length > 1 || barriers.some(row => row.type !== "index"
+    || row.tbl_name !== TABLE_NAME || row.sql !== CREATE_DOWNGRADE_BARRIER)) {
+    throw new Error("invalid reset-credit downgrade barrier");
+  }
+  const schemaRows = schemaObjects.filter(row => row.name !== DOWNGRADE_BARRIER_NAME);
   let initialization: PrimaryTableInitialization;
   if (schemaRows.length === 0) {
     database.exec(CREATE_TABLE);
@@ -985,6 +993,29 @@ function isThenable(value: unknown): boolean {
 
 type Synchronous<T> = T extends PromiseLike<unknown> ? never : T;
 
+// Old readers reject any extra schema object on the primary table. Keep this index
+// precisely while a selected operation is unresolved, in the ledger transaction.
+function synchronizeDowngradeBarrier(database: Database): void {
+  const unresolved = database.query(`
+    SELECT 1 FROM main.reset_credit_operations AS operations
+    JOIN main.reset_credit_manual_operation_targets AS targets
+      ON targets.canonical_operation_id = operations.operation_id
+      AND targets.account_key = operations.account_key
+    WHERE operations.operation_kind = 'manual' AND operations.state IN ('pending', 'ambiguous')
+    LIMIT 1
+  `).get() !== null;
+  const marker = database.query<SchemaObjectRow, [string]>(
+    "SELECT type, name, tbl_name, sql FROM main.sqlite_schema WHERE name = ? COLLATE NOCASE",
+  ).get(DOWNGRADE_BARRIER_NAME);
+  if (marker && (marker.type !== "index" || marker.name !== DOWNGRADE_BARRIER_NAME
+    || marker.tbl_name !== TABLE_NAME || marker.sql !== CREATE_DOWNGRADE_BARRIER)) {
+    throw new Error("invalid reset-credit downgrade barrier");
+  }
+  const present = marker !== null;
+  if (unresolved && !present) database.exec(CREATE_DOWNGRADE_BARRIER);
+  if (!unresolved && present) database.exec(`DROP INDEX main.${DOWNGRADE_BARRIER_NAME}`);
+}
+
 function withLedger<T>(validationScope: ResetCreditOperationKind, operation: (
   database: Database,
   recordCount: number,
@@ -1004,6 +1035,7 @@ function withLedger<T>(validationScope: ResetCreditOperationKind, operation: (
     if (isThenable(value) || !database.inTransaction) {
       throw new Error("reset-credit operation ledger work escaped its synchronous transaction");
     }
+    synchronizeDowngradeBarrier(database);
     database.exec("COMMIT");
     transactionOpen = false;
     return value;

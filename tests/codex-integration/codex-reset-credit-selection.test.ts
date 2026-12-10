@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { clearAccountQuota, clearMainAccountInfoCache } from "../../src/codex/auth-api";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { openManualResetCreditOperation } from "../../src/codex/reset-credit-operation-ledger";
+import { openManualResetCreditOperation, settleManualResetCreditOperation } from "../../src/codex/reset-credit-operation-ledger";
+import { openManualResetCreditOperation as openLegacyOperation } from "../fixtures/reset-credit-ledger-origin-dev";
 import { clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { resetLifecycleDrainStateForTests } from "../../src/server/lifecycle";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
@@ -223,6 +224,48 @@ describe("POST reset-credit consume routes", () => {
 describe("operation identity is bound to its target", () => {
   const mismatch = { error: "operation_id_bound_to_another_target", code: "target_mismatch" };
   const conflict = { error: "reset_credit_operation_unresolved_for_another_target", code: "target_conflict" };
+
+  test("downgrade refuses an unresolved selection and works after it settles", async () => {
+    const config = makeConfig();
+    seedPoolAccount(config, "downgrade");
+    const identity = { accountId: "downgrade", chatgptAccountId: "acct-downgrade", operationId: OP_ID, creditId: CREDIT_A };
+    expect(openManualResetCreditOperation(identity)).toMatchObject({ kind: "execute", operationId: OP_ID });
+    expect(openLegacyOperation(identity)).toEqual({ kind: "unavailable" });
+    const bodies = stubUpstream(resetOk);
+    expect((await post(CONSUME_SELECTED, { accountId: "downgrade", creditId: CREDIT_A, operationId: OP_ID }, config)).status).toBe(200);
+    expect(bodies).toEqual([{ redeem_request_id: OP_ID, credit_id: CREDIT_A }]);
+    expect(openLegacyOperation(identity)).toMatchObject({ kind: "terminal", operationId: OP_ID });
+  });
+
+  test("the downgrade barrier remains until every selected operation settles", () => {
+    const first = { accountId: "one", chatgptAccountId: "physical-one", operationId: OP_ID, creditId: CREDIT_A };
+    const second = { accountId: "two", chatgptAccountId: "physical-two", operationId: OTHER_OP_ID, creditId: CREDIT_B };
+    expect(openManualResetCreditOperation(first).kind).toBe("execute");
+    expect(openManualResetCreditOperation(second).kind).toBe("execute");
+    expect(settleManualResetCreditOperation(first, "no_credit").kind).toBe("updated");
+    expect(openLegacyOperation(second).kind).toBe("unavailable");
+    expect(settleManualResetCreditOperation(second, "no_credit").kind).toBe("updated");
+    expect(openLegacyOperation(second).kind).toBe("terminal");
+  });
+
+  test("a conflicting marker name fails closed before reserving a selected operation", () => {
+    const generic = { accountId: "generic", chatgptAccountId: "physical-generic", operationId: OP_ID };
+    expect(openManualResetCreditOperation(generic).kind).toBe("execute");
+    const database = new Database(join(testDir, "config-mutation.sqlite"));
+    try {
+      database.exec("CREATE TABLE unrelated(value TEXT); CREATE INDEX reset_credit_selected_guard ON unrelated(value)");
+    } finally {
+      database.close();
+    }
+    const selected = { accountId: "selected", chatgptAccountId: "physical-selected", operationId: OTHER_OP_ID, creditId: CREDIT_A };
+    expect(openManualResetCreditOperation(selected).kind).toBe("unavailable");
+    const verify = new Database(join(testDir, "config-mutation.sqlite"), { readonly: true });
+    try {
+      expect(verify.query("SELECT * FROM reset_credit_manual_operation_targets").all()).toEqual([]);
+    } finally {
+      verify.close();
+    }
+  });
 
   test("a settled generic operationId never replays or spends for a selected credit", async () => {
     const config = makeConfig();
