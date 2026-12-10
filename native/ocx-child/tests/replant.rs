@@ -105,21 +105,30 @@ fn write_exec(path: &Path, bytes: &[u8]) {
 /// A fake user HOME with the managed plant holding \`planted\`, attached to a mock Home through it,
 /// so the relay serves from the managed binary as it does on a planted machine.
 /// The listen port is only proven free when it is picked, so on a busy host another process can bind
-/// it before the detached serve does, and attach then reports that serve exited before readiness.
-/// That case is retried with a new port and a fresh home; any other attach failure fails the test.
+/// it before attach checks it or before the detached serve binds it. Only that case, with the port
+/// verifiably held by another listener, is retried with a new port and a fresh home; any other
+/// attach failure fails the test.
 fn setup(label: &str, planted: &[u8]) -> Fixture {
     let mut last = String::new();
     for attempt in 0..3 {
         match try_setup(&format!("{label}-{attempt}"), planted) {
             Ok(fixture) => return fixture,
-            Err(stderr) if stderr.contains("exited before readiness") => last = stderr,
-            Err(stderr) => panic!("attach through the managed plant failed: {stderr}"),
+            Err((stderr, port)) if lost_listen_port(&stderr, port) => last = stderr,
+            Err((stderr, _)) => panic!("attach through the managed plant failed: {stderr}"),
         }
     }
     panic!("attach through the managed plant kept losing its listen port: {last}");
 }
 
-fn try_setup(label: &str, planted: &[u8]) -> Result<Fixture, String> {
+/// True only when attach failed on its listen port and another listener holds that port now. A serve
+/// that exited before readiness for any other reason leaves the port free, so it is not retried.
+fn lost_listen_port(stderr: &str, port: u16) -> bool {
+    let port_failure =
+        stderr.contains("child_port_busy") || stderr.contains("exited before readiness");
+    port_failure && std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).is_err()
+}
+
+fn try_setup(label: &str, planted: &[u8]) -> Result<Fixture, (String, u16)> {
     let scratch = Scratch::new(label);
     let home = scratch.0.join("home");
     let ocx = home.join(".opencodex");
@@ -165,7 +174,7 @@ fn try_setup(label: &str, planted: &[u8]) -> Result<Fixture, String> {
     );
     if code != 0 {
         mock.shutdown();
-        return Err(stderr);
+        return Err((stderr, port));
     }
     Ok(Fixture {
         _scratch: scratch,
@@ -894,11 +903,43 @@ fn executables_written_and_run_from_parallel_threads_are_never_busy() {
 /// checked free and then released; the later detached serve then exited before readiness.
 #[test]
 fn listen_ports_handed_to_parallel_tests_are_never_reused() {
-    let ports: Vec<u16> = (0..256).map(|_| common::unique_link_port()).collect();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                (0..32)
+                    .map(|_| common::unique_link_port())
+                    .collect::<Vec<u16>>()
+            })
+        })
+        .collect();
+    let ports: Vec<u16> = workers
+        .into_iter()
+        .flat_map(|worker| worker.join().unwrap())
+        .collect();
     let distinct: std::collections::BTreeSet<u16> = ports.iter().copied().collect();
     assert_eq!(
         distinct.len(),
         ports.len(),
         "a listen port was handed out twice"
     );
+}
+
+/// The fixture retries an attach only when another listener verifiably holds its port.
+#[test]
+fn only_a_listen_port_held_by_another_listener_is_retried() {
+    let port = common::unique_link_port();
+    let exited = "ocx-child serve exited before readiness: exit status: 1";
+    let busy = "ocx-child-conflict:child_port_busy: attach refused: 127.0.0.1 is already in use";
+    assert!(
+        !lost_listen_port(exited, port),
+        "a serve that died with its port free is a real failure"
+    );
+    let held = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).unwrap();
+    assert!(lost_listen_port(exited, port));
+    assert!(lost_listen_port(busy, port));
+    assert!(!lost_listen_port("invalid credential encoding", port));
+    drop(held);
 }
