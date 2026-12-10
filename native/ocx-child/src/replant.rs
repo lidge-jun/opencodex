@@ -715,6 +715,53 @@ mod tests {
 
     #[test]
     fn rollback_keeps_the_recovery_files_when_start_cannot_be_confirmed() {
+        assert_rollback_keeps_recovery_files(None);
+    }
+
+    #[test]
+    fn rollback_keeps_the_recovery_files_when_the_listen_port_is_occupied() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(is_port_bound(port));
+
+        assert_rollback_keeps_recovery_files(Some(rollback_state(port, None)));
+
+        assert!(is_port_bound(port));
+    }
+
+    #[test]
+    fn rollback_keeps_the_recovery_files_when_the_recorded_pid_is_live() {
+        let port = crate::daemon::pick_ephemeral_link_port().unwrap();
+        let pid = std::process::id();
+        assert!(!is_port_bound(port));
+        assert!(process_is_alive(pid));
+
+        assert_rollback_keeps_recovery_files(Some(rollback_state(port, Some(pid))));
+    }
+
+    fn rollback_state(listen_port: u16, daemon_pid: Option<u32>) -> ChildStateV1 {
+        let timestamp = "2026-01-01T00:00:00Z";
+        ChildStateV1 {
+            schema: crate::state::CHILD_STATE_SCHEMA.to_owned(),
+            link_id: "lnk_0123456789abcdef".to_owned(),
+            api_key_id: "rollback-test".to_owned(),
+            token_fingerprint: "a".repeat(64),
+            tunnel_port: 1234,
+            listen_port,
+            connected_at: timestamp.to_owned(),
+            catalog_fingerprint: "b".repeat(64),
+            catalog_synced_at: timestamp.to_owned(),
+            daemon_pid,
+            daemon_started_at_ms: daemon_pid.map(|_| 1),
+            shutdown_secret: "c".repeat(48).into(),
+            parity_sequence: 0,
+            pending_operation: None,
+            applied_settings: None,
+            daemon_generation: daemon_pid.map(|_| "d".repeat(32)),
+        }
+    }
+
+    fn assert_rollback_keeps_recovery_files(state: Option<ChildStateV1>) {
         let dir =
             std::env::temp_dir().join(format!("ocx-child-replant-{}", random_hex(8).unwrap()));
         fs::create_dir(&dir).unwrap();
@@ -724,6 +771,11 @@ mod tests {
             dir: dir.clone(),
         };
         let paths = crate::state::ChildPaths::new(dir.join("ocx"), dir.join("codex"));
+        if let Some(state) = &state {
+            fs::create_dir_all(&paths.child_dir).unwrap();
+            crate::state::write_child_state(&paths.state_file, state).unwrap();
+            assert_eq!(attached_state(&paths).as_ref(), Some(state));
+        }
         let transaction = Transaction {
             old: format!("{OLD_PREFIX}test"),
             from: "a".repeat(64),
@@ -749,9 +801,15 @@ mod tests {
         for file in [old, staged.dest, dir.join(TRANSACTION_RECORD)] {
             let _ = fs::remove_file(file);
         }
+        if state.is_some() {
+            let _ = fs::remove_file(paths.state_file);
+            let _ = fs::remove_dir(paths.child_dir);
+            let _ = fs::remove_dir(paths.opencodex_home);
+        }
         let _ = fs::remove_dir(dir);
 
         assert_eq!(report.code, EXIT_BUSY);
+        assert_eq!(report.outcome, "refused");
         assert_eq!(report.reason.as_deref(), Some("activity-unknown"));
         assert_eq!(saved, Some(transaction));
         assert_eq!(old_contents.as_deref(), Some(b"previous build".as_slice()));
