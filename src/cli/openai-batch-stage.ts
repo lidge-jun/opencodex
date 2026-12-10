@@ -1,6 +1,6 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 async function trustedAncestry(directory: string): Promise<boolean> {
   const ancestors: string[] = [];
@@ -10,7 +10,9 @@ async function trustedAncestry(directory: string): Promise<boolean> {
   }
   if (process.platform === "win32") {
     const { verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS } = await import("../lib/windows-owner-acl");
-    return verifyWindowsEntriesAcl(ancestors.map(path => ({ path, directory: true, policy: "trusted-ancestry" })), WINDOWS_OWNER_ACL_TIMEOUT_MS);
+    return verifyWindowsEntriesAcl(ancestors.map((path, index) => ({
+      path, directory: true, policy: index === 0 ? "write-private" : "trusted-ancestry",
+    })), WINDOWS_OWNER_ACL_TIMEOUT_MS);
   }
   const uid = process.geteuid?.();
   if (uid === undefined || !ancestors.every(path => {
@@ -25,14 +27,20 @@ async function trustedAncestry(directory: string): Promise<boolean> {
 }
 
 /** Keep the link source in a namespace other users cannot rename, even for a shared output directory. */
-export async function batchStageParent(destinationDir: string): Promise<string> {
+export async function createBatchStage(destinationDir: string, fallbacks: readonly string[] = [homedir(), process.cwd()]): Promise<string> {
   const destination = realpathSync(destinationDir);
-  if (await trustedAncestry(destination)) return destination;
   const device = statSync(destination, { bigint: true }).dev;
-  for (const fallback of new Set([homedir(), process.cwd()])) {
-    let path: string;
-    try { path = realpathSync(fallback); } catch { continue; }
-    if (path !== destination && statSync(path, { bigint: true }).dev === device && await trustedAncestry(path)) return path;
+  const seen = new Set<string>();
+  for (const candidate of [destination, ...fallbacks]) {
+    try {
+      const path = realpathSync(candidate);
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (statSync(path, { bigint: true }).dev === device && await trustedAncestry(path))
+        return mkdtempSync(join(path, ".ocx-batch-"));
+    } catch (error) {
+      if (!["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    }
   }
-  throw new Error("No trusted staging directory on this filesystem. Choose a directory controlled by your account.");
+  throw new Error("No writable trusted staging directory on this filesystem. Choose a directory controlled by your account.");
 }

@@ -1,7 +1,7 @@
-import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdtempSync, openSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { sameFileIdentity } from "../lib/file-identity";
-import { batchStageParent } from "./openai-batch-stage";
+import { createBatchStage } from "./openai-batch-stage";
 
 /** Publish the complete reviewed bytes to a new name on the destination volume. */
 export async function exportBatchFile(destination: string, jsonl: string): Promise<string> {
@@ -11,7 +11,7 @@ export async function exportBatchFile(destination: string, jsonl: string): Promi
   const windows = process.platform === "win32";
   const acl = windows ? await import("../lib/windows-secret-acl") : undefined;
   const owner = windows ? await import("../lib/windows-owner-acl") : undefined;
-  const stage = mkdtempSync(join(await batchStageParent(parent), ".ocx-batch-"));
+  const stage = await createBatchStage(parent);
   const file = join(stage, "requests.jsonl");
   let created = false;
   try {

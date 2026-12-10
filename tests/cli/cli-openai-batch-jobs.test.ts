@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { createBatchClient } from "../../src/cli/openai-batch-wire";
 import { prepareBatch } from "../../src/cli/openai-batch-input";
 import { batchCredential, handleOpenAiBatchCommand } from "../../src/cli/openai-batch";
@@ -200,20 +200,43 @@ describe("offline Batch JSONL export", () => {
   });
 
   test.skipIf(process.platform === "win32")("chooses trusted staging for a shared POSIX output directory", async () => {
-    const shared = mkdtempSync(join(home, "shared-"));
-    chmodSync(shared, 0o777);
-    const { batchStageParent } = await import("../../src/cli/openai-batch-stage");
+    const root = mkdtempSync(join(realpathSync("/tmp"), "ocx-batch-policy-"));
+    const shared = mkdtempSync(join(root, "shared-"));
+    const trusted = mkdtempSync(join(root, "private-"));
+    const { createBatchStage } = await import("../../src/cli/openai-batch-stage");
     try {
-      const candidates = [homedir(), process.cwd()].filter(path => statSync(shared).dev === statSync(path).dev);
-      if (candidates.length) {
-        const chosen = await batchStageParent(shared);
-        expect(candidates.map(path => realpathSync(path))).toContain(chosen);
-        expect(chosen).not.toBe(realpathSync(shared));
-      } else {
-        await expect(batchStageParent(shared)).rejects.toThrow("trusted staging directory");
+      chmodSync(shared, 0o777);
+      await expect(createBatchStage(shared, [shared])).rejects.toThrow("trusted staging directory");
+      expect(dirname(await createBatchStage(shared, [trusted]))).toBe(trusted);
+      if (process.geteuid?.() !== 0) {
+        const readOnly = mkdtempSync(join(root, "read-only-"));
+        chmodSync(readOnly, 0o500);
+        expect(dirname(await createBatchStage(shared, [readOnly, trusted]))).toBe(trusted);
       }
     } finally {
-      chmodSync(shared, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform !== "win32")("checks inherited permissions on the direct Windows staging parent", async () => {
+    const { createBatchStage } = await import("../../src/cli/openai-batch-stage");
+    const { setWindowsOwnerAclRunnerForTests, windowsOwnerAclDefaultRunnerForTests } = await import("../../src/lib/windows-owner-acl");
+    const policies: string[][] = [];
+    setWindowsOwnerAclRunnerForTests((entries, timeout) => {
+      policies.push(entries.map(entry => "policy" in entry ? String(entry.policy) : "private"));
+      return windowsOwnerAclDefaultRunnerForTests(entries, timeout);
+    });
+    let stage: string | undefined;
+    try {
+      stage = await createBatchStage(home);
+      expect(policies.length).toBeGreaterThan(0);
+      for (const [parent, ...ancestors] of policies) {
+        expect(parent).toBe("write-private");
+        expect(ancestors.every(policy => policy === "trusted-ancestry")).toBe(true);
+      }
+    } finally {
+      setWindowsOwnerAclRunnerForTests(null);
+      if (stage) rmSync(stage, { recursive: true });
     }
   });
 
