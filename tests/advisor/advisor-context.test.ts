@@ -469,4 +469,46 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
   });
 
+
+  test("mentions in strings, comments, and longer names still get a notice", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const sources = [
+      'console.log("tools.advisor")',
+      "await tools.advisorHelper()",
+      "// tools.advisor?.()\n/* tools[\"advisor\"] */",
+    ];
+    for (const source of sources) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", call_id: "e1", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+          { type: "custom_tool_call", call_id: "e2", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+        ],
+        tools,
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    }
+  });
+
+  test("two exec calls in one assistant message stop the notice", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript" }],
+    });
+    const assistants = parsed.context.messages.filter(message => message.role === "assistant");
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0]!.content.filter(part => part.type === "toolCall")).toHaveLength(2);
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+  });
+
 });

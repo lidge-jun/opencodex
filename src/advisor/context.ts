@@ -321,37 +321,130 @@ function catalogHasCodeModeExec(parsed: OcxParsedRequest): boolean {
     tool.freeform === true && !tool.namespace && tool.name === CODE_MODE_EXEC_TOOL_NAME);
 }
 
-function advisorExecNeedles(toolName: string): string[] {
-  const names = toolName === "advisor" ? ["advisor"] : ["advisor", toolName];
-  const needles: string[] = [];
-  for (const name of names) {
-    needles.push(`tools.${name}`, `tools?.${name}`, `tools["${name}"]`, `tools['${name}']`);
-  }
-  return needles;
+function advisorAccessNames(toolName: string): ReadonlySet<string> {
+  return new Set(toolName === "advisor" ? ["advisor"] : ["advisor", toolName]);
 }
 
-function execInputMentionsAdvisor(message: OcxMessage, toolName: string): boolean {
-  if (message.role !== "assistant") return false;
-  const needles = advisorExecNeedles(toolName);
-  for (const part of message.content) {
-    if (part.type !== "toolCall" || part.name !== CODE_MODE_EXEC_TOOL_NAME) continue;
-    // The Responses parser preserves freeform source in arguments.input. Serializing it
-    // would escape the quotes in tools["advisor"] and hide that form from the matcher.
-    const source = part.arguments.input;
-    if (typeof source === "string" && needles.some(needle => source.includes(needle))) return true;
+function isIdentifierChar(char: string | undefined): boolean {
+  return char !== undefined && (char === "_" || char === "$"
+    || (char >= "0" && char <= "9")
+    || (char >= "A" && char <= "Z")
+    || (char >= "a" && char <= "z"));
+}
+
+function isIdentifierStart(char: string | undefined): boolean {
+  return isIdentifierChar(char) && !(char !== undefined && char >= "0" && char <= "9");
+}
+
+function skipSpace(source: string, index: number): number {
+  let i = index;
+  while (i < source.length && (source[i] === " " || source[i] === "\t" || source[i] === "\n" || source[i] === "\r")) i += 1;
+  return i;
+}
+
+function skipQuoted(source: string, index: number): number {
+  const quote = source[index]!;
+  let i = index + 1;
+  while (i < source.length) {
+    if (source[i] === "\\") { i += 2; continue; }
+    if (quote === "`" && source[i] === "$" && source[i + 1] === "{") {
+      i = skipCodeRegion(source, i + 1);
+      continue;
+    }
+    if (source[i] === quote) return i + 1;
+    i += 1;
+  }
+  return source.length;
+}
+
+function skipNonCode(source: string, index: number): number | undefined {
+  const char = source[index];
+  const next = source[index + 1];
+  if (char === "/" && next === "/") {
+    let i = index + 2;
+    while (i < source.length && source[i] !== "\n") i += 1;
+    return i;
+  }
+  if (char === "/" && next === "*") {
+    const end = source.indexOf("*/", index + 2);
+    return end < 0 ? source.length : end + 2;
+  }
+  if (char === "'" || char === '"' || char === "`") return skipQuoted(source, index);
+  return undefined;
+}
+
+function skipCodeRegion(source: string, braceIndex: number): number {
+  let depth = 0;
+  let i = braceIndex;
+  while (i < source.length) {
+    const skipped = skipNonCode(source, i);
+    if (skipped !== undefined) { i = skipped; continue; }
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return source.length;
+}
+
+function readsAdvisorMember(source: string, afterTools: number, names: ReadonlySet<string>): boolean {
+  let i = skipSpace(source, afterTools);
+  if (source.startsWith("?.", i)) i = skipSpace(source, i + 2);
+  else if (source[i] === ".") i = skipSpace(source, i + 1);
+  else if (source[i] !== "[") return false;
+  if (isIdentifierStart(source[i])) {
+    const start = i;
+    i += 1;
+    while (isIdentifierChar(source[i])) i += 1;
+    return names.has(source.slice(start, i));
+  }
+  if (source[i] === "[") {
+    i = skipSpace(source, i + 1);
+    const quote = source[i];
+    if (quote !== "'" && quote !== '"') return false;
+    const end = source.indexOf(quote, i + 1);
+    if (end < 0) return false;
+    return names.has(source.slice(i + 1, end));
   }
   return false;
 }
 
+function sourceCallsAdvisor(source: string, names: ReadonlySet<string>): boolean {
+  let i = 0;
+  while (i < source.length) {
+    const skipped = skipNonCode(source, i);
+    if (skipped !== undefined) { i = skipped; continue; }
+    if (source.startsWith("tools", i) && !isIdentifierChar(source[i - 1])) {
+      const after = i + 5;
+      if (!isIdentifierChar(source[after]) && readsAdvisorMember(source, after, names)) return true;
+    }
+    i += 1;
+  }
+  return false;
+}
+
+function misroutedExecCalls(message: OcxMessage, names: ReadonlySet<string>): number {
+  if (message.role !== "assistant") return 0;
+  let seen = 0;
+  for (const part of message.content) {
+    if (part.type !== "toolCall" || part.name !== CODE_MODE_EXEC_TOOL_NAME) continue;
+    const source = part.arguments.input;
+    if (typeof source === "string" && sourceCallsAdvisor(source, names)) seen += 1;
+  }
+  return seen;
+}
+
 /** Two exec calls that look up the advisor inside code mode are not consultations. Stop re-anchoring. */
 function repeatedExecAdvisorMisroute(parsed: OcxParsedRequest, toolName: string): boolean {
+  const names = advisorAccessNames(toolName);
   const messages = parsed.context.messages;
   const lastUser = messages.findLastIndex(message => message.role === "user");
   const afterUser = lastUser >= 0 ? messages.slice(lastUser + 1) : messages;
   let seen = 0;
   for (const message of afterUser) {
-    if (!execInputMentionsAdvisor(message, toolName)) continue;
-    seen += 1;
+    seen += misroutedExecCalls(message, names);
     if (seen >= MISROUTED_ADVISOR_EXEC_LIMIT) return true;
   }
   return false;
