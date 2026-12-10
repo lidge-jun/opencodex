@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { runCapabilities } from "../../src/cli/capabilities-command";
 import { findCommand } from "../../src/cli/registry";
 import { CAPABILITY_CONTRACTS } from "../../src/cli/capability-contracts";
+import { HEADLESS_USAGE } from "../../src/desktop-update/cli";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,11 @@ describe("capabilities argument validation", () => {
       });
       expect(launcher.status).toBe(0);
       const entry = findCommand("update")!;
+      const desktopSyntax = HEADLESS_USAGE.replace("Usage: ocx update ", "");
+      expect(entry.usage).toContain(desktopSyntax);
+      expect(launcher.stdout).toContain(`ocx update ${desktopSyntax}`);
+      expect(launcher.stdout).toContain("macOS");
+      expect(launcher.stdout).toContain("Debian");
       for (const flag of ["--plan", "--yes", "--json", "--expect-plan", "--not-after"]) {
         expect([entry.usage, ...entry.details ?? []].join(" ")).toContain(flag);
         expect(launcher.stdout).toContain(flag);

@@ -24,8 +24,8 @@ Drives no management route.
 | `--yes` | boolean | Apply an orchestrated update with --json. |
 | `--json` | boolean | Emit a versioned plan or result. |
 | `--tag` | string | Select latest or preview for the legacy update or plan. |
-| `--version` | string | Select an exact version for a plan or apply. |
-| `--allow-downgrade` | boolean | With --version, permit a version older than the installed one (not below 2.97.0). |
+| `--version` | string | Select an exact package version for a plan or apply. With --desktop, pin the published target for check or install. |
+| `--allow-downgrade` | boolean | With a package --plan or --yes and --version, permit an older version (minimum 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
 | `--not-after` | string | Refuse mutation after this Unix millisecond deadline. |
 | `--desktop` | boolean | Update a Desktop installation headlessly (Windows MSI, macOS app, Linux deb; signature- and SHA-256-verified). |
