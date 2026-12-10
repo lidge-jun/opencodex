@@ -79,6 +79,45 @@ afterEach(async () => {
 });
 
 describe("main account protection setting", () => {
+  test("shows separate editable short and long thresholds", async () => {
+    const host = await mount((async () => response({ ...settings(true), mainAccountHardLock: {
+      enabled: true, state: "ready", thresholds: { short: 92, long: 97 }, windows: [], configIssues: [],
+    } })) as typeof fetch);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="5-hour limit"]')?.value).toBe("92");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Weekly limit"]')?.value).toBe("97");
+  });
+
+  test("validates and saves both limits, then reads them back", async () => {
+    let pair = { short: 92, long: 97 };
+    const writes: unknown[] = [];
+    let reads = 0;
+    const host = await mount((async (_input, init) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        pair = body.codexMainAccountHardLockThresholds;
+      } else reads++;
+      return response({ ...settings(true), mainAccountHardLock: {
+        enabled: true, state: "ready", thresholds: pair, windows: [], configIssues: ["invalid config"],
+      } });
+    }) as typeof fetch);
+    const short = host.querySelector<HTMLInputElement>('input[aria-label="5-hour limit"]')!;
+    const long = host.querySelector<HTMLInputElement>('input[aria-label="Weekly limit"]')!;
+    const save = [...host.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === "Save")!;
+    const change = async (input: HTMLInputElement, value: string) => {
+      await act(async () => { Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new testWindow.Event("input", { bubbles: true })); await flush(); });
+    };
+    await change(short, "99");
+    expect(save.disabled).toBe(true);
+    expect(host.textContent).toContain("Enter whole numbers");
+    await change(long, "100");
+    await click(save);
+    expect(writes).toEqual([{ codexMainAccountHardLockThresholds: { short: 99, long: 100 } }]);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(short.value).toBe("99");
+    expect(long.value).toBe("100");
+    expect(host.textContent).toContain("invalid config");
+  });
   test("does not guess off while loading; failed reads stay disabled and retryable", async () => {
     const initial = deferred<Response>();
     let reads = 0;

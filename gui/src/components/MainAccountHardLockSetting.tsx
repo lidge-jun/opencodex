@@ -5,6 +5,7 @@ import { useT, type TKey } from "../i18n/shared";
 import { Select } from "../ui";
 import { formatNamespacedModelId } from "../provider-icons";
 import { hardLockThresholds, type MainAccountHardLockStatus } from "../hooks/useCodexAccountPool";
+import MainHardLockThresholds from "./MainHardLockThresholds";
 
 type Props = { apiBase: string; onSaved: () => Promise<boolean> };
 type FallbackSetting = { enabled?: boolean; model?: string; reasoningEffort?: string } | null;
@@ -345,6 +346,7 @@ function HardLockSetting({ apiBase, onSaved }: Props) {
           <button type="button" className="link-btn" disabled={saving} onClick={() => { void retryRefresh(); }}>{t("common.retry")}</button>
         </p>}
       </div>
+      {snapshot && <MainHardLockThresholds apiBase={apiBase} thresholds={thresholds} issues={snapshot.mainAccountHardLock.configIssues ?? []} onSaved={async () => { await load(); return onSaved(); }} />}
       <div className="codex-main-hard-lock-fallback" role="group" aria-label={t("codexAuth.mainHardLockFallbackTitle")}
         onFocusCapture={ensureModelsLoaded} onPointerDownCapture={ensureModelsLoaded} onClickCapture={ensureModelsLoaded}
         style={{ flexBasis: "100%" }}>

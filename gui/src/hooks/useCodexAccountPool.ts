@@ -27,6 +27,10 @@ import {
  */
 
 export interface MainAccountHardLockStatus {
+  configIssues?: string[];
+  windows?: { kind: "short" | "long"; period: "short" | "weekly" | "monthly"; state: "ready" | "blocked" | "unknown" | "reset-passed" | "unlocked"; percent?: number; threshold: number; resetAt?: number; unlockedBy?: "override" | "use-remaining" | "credits" }[];
+  overrides?: { window: "short" | "long"; resetAt?: number; expiresAt: number; suspended?: true }[];
+  recheck?: true;
   thresholds?: { short: number; long: number };
   window?: "short" | "long";
   externalUsage?: { window: "short" | "long"; fromPercent: number; toPercent: number; observedAt: number };
