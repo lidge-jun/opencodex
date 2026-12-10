@@ -335,8 +335,10 @@ function execInputMentionsAdvisor(message: OcxMessage, toolName: string): boolea
   const needles = advisorExecNeedles(toolName);
   for (const part of message.content) {
     if (part.type !== "toolCall" || part.name !== CODE_MODE_EXEC_TOOL_NAME) continue;
-    const encoded = JSON.stringify(part.arguments);
-    if (needles.some(needle => encoded.includes(needle))) return true;
+    // The Responses parser preserves freeform source in arguments.input. Serializing it
+    // would escape the quotes in tools["advisor"] and hide that form from the matcher.
+    const source = part.arguments.input;
+    if (typeof source === "string" && needles.some(needle => source.includes(needle))) return true;
   }
   return false;
 }

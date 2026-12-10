@@ -454,4 +454,19 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(injectAdvisorWorkerNotice(twice)).toBe(true);
   });
 
+  test("misroutes with double-quoted bracket access stop tail notices", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: 'await tools["advisor"]?.({})' },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: 'await tools["advisor"]?.({})' },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript" }],
+    });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+  });
+
 });
