@@ -550,7 +550,11 @@ export function providerFetch(
       // A WS frame is a physical send like any other, so it runs the same override: that is where a
       // key-auth send is committed to its attempt row and the send budget is rebound to the
       // credential that left. Without it a key-auth WS turn logged `sendCount: 0`.
-      return options.dispatchOverride ? options.dispatchOverride(input, init, wsSend, reacquirePacing) : wsSend(input, init);
+      // A reselected provider can bypass wsSend and enter the HTTP physical boundary directly.
+      // Share the same one-shot notification with that boundary and the WS/HTTP fallback.
+      return options.dispatchOverride
+        ? options.dispatchOverride(input, { ...init, [PHYSICAL_DISPATCH]: notifyOnce } as RequestInit, wsSend, reacquirePacing)
+        : wsSend(input, init);
     }
     return httpFetch(input, init, reacquirePacing);
   };

@@ -32,6 +32,8 @@ Messages relay keeps its exact upstream read pacing and records only the header 
 caused fetch to fail. When `fetchWithHeaderTimeout` sends through a physical-send receipt executor,
 a deadline that fires before the receipt (a Codex WebSocket upgrade still pending, a dispatch
 override still preparing) is an ordinary timeout and does not seal the turn, since nothing left.
+For a WebSocket-eligible dispatch that reselects a provider, the direct HTTP send reports the same
+one-shot physical receipt as the WebSocket frame and its fallback before the deadline is classified.
 `src/client/link-relay.ts` uses `upstream_response_refused` when a limit or caller abort rejects
 a resolved Home response. Both describe an exchange the upstream may already have processed. The [error-detail contract](error-detail.md#client-error-bodies-chat)
 defines the surrounding client envelope.

@@ -81,6 +81,52 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
   const stallUntilAbort = (signal: AbortSignal) =>
     new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
 
+  test("a WS-eligible dispatch reselected to direct HTTP refuses replay after the send", async () => {
+    const { codexWsExecutorBinding, providerFetch, sendWithConnectionPolicy } = await import("../../src/server/responses/fetch-helpers");
+    const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
+    const received = Promise.withResolvers<void>();
+    let finish: ((response: Response) => void) | undefined;
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+      await request.text(); received.resolve();
+      return new Promise<Response>(resolve => { finish = resolve; });
+    } });
+    const provider = {} as OcxProviderConfig;
+    const selected = { fetch: globalThis.fetch } as OcxProviderConfig & { fetch: typeof fetch };
+    const state = createTurnReplayState();
+    let dispatches = 0;
+    const executor = providerFetch(provider, BOUNDED_WS_RUNTIME, {
+      onPhysicalDispatch: () => { dispatches++; },
+      dispatchOverride: (_input, init, execute) => {
+        const ws = codexWsExecutorBinding(execute);
+        expect(ws?.provider).toBe(provider);
+        expect(ws?.provider).not.toBe(selected);
+        return sendWithConnectionPolicy(selected.fetch, server.url.toString(), init);
+      },
+    });
+    try {
+      const pending = runInTurnReplayScope(state, () => fetchWithHeaderTimeout(
+        "https://chatgpt.com/backend-api/codex/responses", streamingInit(), new AbortController().signal, 250, true, executor));
+      await Promise.race([received.promise, pending.then(() => { throw new Error("response preceded send"); })]);
+      const response = await pending;
+      expect((await response.json()).error.code).toBe("upstream_reset_replay_refused");
+      expect(turnReplayRefusal(state)).toBe("non-replayable");
+      expect(dispatches).toBe(1);
+    } finally { finish?.(new Response(null, { status: 499 })); await server.stop(true); }
+  });
+
+  test("a WS-eligible dispatch override still preparing remains unsent", async () => {
+    const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+    const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
+    const state = createTurnReplayState();
+    const executor = providerFetch({} as OcxProviderConfig, BOUNDED_WS_RUNTIME, {
+      dispatchOverride: (_input, init) => stallUntilAbort(init.signal!),
+    });
+    await expect(runInTurnReplayScope(state, () => fetchWithHeaderTimeout(
+      "https://chatgpt.com/backend-api/codex/responses", streamingInit(), new AbortController().signal, 50, true, executor)))
+      .rejects.toMatchObject({ name: "TimeoutError" });
+    expect(turnReplayRefusal(state)).toBeUndefined();
+  });
+
   test("a Codex WebSocket upgrade still pending sends nothing, so the turn is not sealed", async () => {
     const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
     const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");

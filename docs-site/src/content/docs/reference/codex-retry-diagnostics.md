@@ -55,7 +55,7 @@ rotation and combo hops. It is not a quota refusal. Caller cancellation takes
 precedence, and safe GET/HEAD timeouts retain their existing behavior. When the
 transport reports the moment the request leaves (an HTTP send or a Codex
 WebSocket frame), a deadline that expires before that moment is an ordinary
-timeout instead: nothing was sent, so resends and combo hops stay available.
+timeout instead: nothing was sent, so resends and combo hops stay available when the replay policy allows.
 A transport that cannot report it is still treated as sent.
 
 A locked main credential closes request admission; it does not reserve the
