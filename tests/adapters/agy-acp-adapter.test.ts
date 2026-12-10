@@ -541,7 +541,7 @@ describe("agy acp turn", () => {
       api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
       api.reply(frame.id, {
         stopReason: "end_turn",
-        usage: { inputTokens: 10_000, outputTokens: 240, cachedReadTokens: 7_500, cachedWriteTokens: 200, thoughtTokens: 90 },
+        usage: { inputTokens: 2_300, outputTokens: 240, cachedReadTokens: 7_500, cachedWriteTokens: 200, thoughtTokens: 90 },
       });
       return true;
     }));
