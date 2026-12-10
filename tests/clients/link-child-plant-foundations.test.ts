@@ -262,7 +262,7 @@ describe("remote-plant POSIX & Windows command contracts", () => {
     }
     return dir;
   }
-  const PLANT_BASE_TOOLS = ["uname", "mkdir", "chmod", "cat", "wc", "awk", "rm", "mv"] as const;
+  const PLANT_BASE_TOOLS = ["uname", "mkdir", "chmod", "cat", "wc", "awk", "rm", "mv", "ln"] as const;
 
   test("POSIX plant refuses to install or execute a binary when no SHA-256 tool can verify it", () => {
     if (process.platform === "win32") return;

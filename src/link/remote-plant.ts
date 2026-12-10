@@ -128,8 +128,16 @@ export async function inspectRemoteChildRuntime(
 
 /** Printed on stderr by the POSIX plant script when no tool can verify the binary's SHA-256. */
 export const PLANT_HASH_TOOL_UNAVAILABLE_MARKER = "ocx-plant-error:hash_tool_unavailable";
+/** Printed on stderr when an existing plant could not be replaced under its transaction lock (install-plant). */
+export const PLANT_INSTALL_REFUSED_MARKER = "ocx-plant-error:install_plant_refused";
 
-export const POSIX_PLANT_SCRIPT = [
+/**
+ * Shared by the plant and replant scripts: read exactly the expected bytes from stdin into an exclusively created
+ * staged file beside the managed plant and verify size and SHA-256 before anything runs it. Every managed directory
+ * must be a real directory owned by this user that chmod 0700 succeeds on (fail closed). Sets $dest and $staged; the
+ * EXIT trap removes the staged file unless a later step moved it into place.
+ */
+export const POSIX_STAGE_VERIFIED_BUILD = [
   "case \"$(uname -s 2>/dev/null)\" in Windows*|MSYS*|MINGW*|CYGWIN*) exit 125;; esac",
   "umask 077",
   "expected_bytes=$1",
@@ -138,31 +146,49 @@ export const POSIX_PLANT_SCRIPT = [
   "  if [ -L \"$p\" ]; then printf 'Refusing symlink in managed plant path: %s\\n' \"$p\" >&2; exit 1; fi",
   "done",
   "mkdir -p \"$HOME/.cache/opencodex/bin\" || exit 1",
-  "chmod 0700 \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\" 2>/dev/null || true",
+  "for d in \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\"; do",
+  "  if [ -L \"$d\" ] || [ ! -d \"$d\" ] || [ ! -O \"$d\" ] || ! chmod 0700 \"$d\"; then",
+  "    printf 'Refusing managed plant directory not private to this user: %s\\n' \"$d\" >&2; exit 1",
+  "  fi",
+  "done",
   "dest=\"$HOME/.cache/opencodex/bin/ocx-child\"",
-  "tmp=\"$HOME/.cache/opencodex/bin/.ocx-child.tmp.$$\"",
-  "trap 'rm -f \"$tmp\"' EXIT HUP INT TERM",
-  "cat > \"$tmp\" || exit 1",
-  "actual_bytes=$(wc -c < \"$tmp\" | awk '{print $1}') || exit 1",
+  "staged=\"$HOME/.cache/opencodex/bin/.ocx-child.staged-$$\"",
+  "trap 'rm -f \"$staged\"' EXIT HUP INT TERM",
+  // Exclusive creation: an existing name (a link planted by someone else) fails instead of being followed.
+  "( set -C; : > \"$staged\" ) 2>/dev/null || { printf 'Refusing an existing staged ocx-child file\\n' >&2; trap - EXIT HUP INT TERM; exit 1; }",
+  "cat >> \"$staged\" || exit 1",
+  "actual_bytes=$(wc -c < \"$staged\" | awk '{print $1}') || exit 1",
   "if [ \"$actual_bytes\" != \"$expected_bytes\" ]; then",
   "  printf 'Planted binary size mismatch: expected %s got %s\\n' \"$expected_bytes\" \"$actual_bytes\" >&2",
   "  exit 1",
   "fi",
   // The digest must be checked before the binary is ever executed; with no tool to check it the
-  // plant fails closed and the temporary file is removed by the EXIT trap.
+  // plant fails closed and the staged file is removed by the EXIT trap.
   "if command -v sha256sum >/dev/null 2>&1; then",
-  "  actual_sha=$(sha256sum \"$tmp\" | awk '{print tolower($1)}')",
+  "  actual_sha=$(sha256sum \"$staged\" | awk '{print tolower($1)}')",
   "elif command -v shasum >/dev/null 2>&1; then",
-  "  actual_sha=$(shasum -a 256 \"$tmp\" | awk '{print tolower($1)}')",
+  "  actual_sha=$(shasum -a 256 \"$staged\" | awk '{print tolower($1)}')",
   "elif command -v openssl >/dev/null 2>&1; then",
-  "  actual_sha=$(openssl dgst -sha256 \"$tmp\" | awk '{print tolower($NF)}')",
+  "  actual_sha=$(openssl dgst -sha256 \"$staged\" | awk '{print tolower($NF)}')",
   "else",
   `  printf '${PLANT_HASH_TOOL_UNAVAILABLE_MARKER}\\nNo sha256sum, shasum, or openssl on this host to verify the ocx-child binary.\\n' >&2`,
   "  exit 3",
   "fi",
   "if [ \"$actual_sha\" != \"$expected_sha\" ]; then printf 'Planted binary SHA-256 mismatch\\n' >&2; exit 1; fi",
-  "chmod 0700 \"$tmp\" || exit 1",
-  "mv -f \"$tmp\" \"$dest\" || exit 1",
+  "chmod 0700 \"$staged\" || exit 1",
+];
+
+export const POSIX_PLANT_SCRIPT = [
+  ...POSIX_STAGE_VERIFIED_BUILD,
+  // A fresh plant is created with ln, which fails when the name exists. An existing plant is replaced only by the
+  // verified build itself, under the plant-wide transaction lock (install-plant), so it never lands mid-replant or
+  // mid-purge; a build without install-plant cannot replace it (fail closed).
+  "if ln \"$staged\" \"$dest\" 2>/dev/null; then",
+  "  rm -f \"$staged\"",
+  "elif ! \"$staged\" install-plant --sha256 \"$expected_sha\" --json >/dev/null 2>&1 || [ -e \"$staged\" ]; then",
+  `  printf '${PLANT_INSTALL_REFUSED_MARKER}\\nThe existing ocx-child could not be replaced under its transaction lock.\\n' >&2`,
+  "  exit 1",
+  "fi",
   "trap - EXIT HUP INT TERM",
   "if ! \"$dest\" --version >/dev/null 2>&1; then",
   "  rm -f \"$dest\"",
@@ -208,9 +234,14 @@ export const POSIX_PURGE_PLANTED_SCRIPT = [
   "  if [ -x \"$dest\" ]; then",
   "    out=$(\"$dest\" detach --purge --json) || exit $?",
   // purged:false from the managed binary means it kept itself on purpose: a relay of another
-  // ocx-child home runs from it. Any other answer keeps the old belt-and-braces removal.
-  "    case \"$out\" in *'\"purged\":false'*) printf 'ocx-child kept the planted binary: another ocx-child relay runs from it.\\n' >&2; exit 0;; esac",
-  "    rm -f \"$dest\" 2>/dev/null || true",
+  // ocx-child home runs from it. purged:true means it removed itself under the plant transaction
+  // lock, so nothing is removed here (a replant may already have put a new plant in place). Only an
+  // older build that reports no purged field keeps the belt-and-braces removal.
+  "    case \"$out\" in",
+  "      *'\"purged\":false'*) printf 'ocx-child kept the planted binary: another ocx-child relay runs from it.\\n' >&2; exit 0;;",
+  "      *'\"purged\":true'*) ;;",
+  "      *) rm -f \"$dest\" 2>/dev/null || true;;",
+  "    esac",
   "  elif recovery_pending; then",
   "    exit 1",
   "  else",

@@ -1,5 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod build_identity;
 pub mod cli;
 pub mod codex_home;
 pub mod codex_settings;
@@ -13,6 +14,7 @@ pub mod parity;
 pub mod platform;
 pub mod relay;
 pub mod relay_auth;
+pub mod replant;
 pub mod routes;
 pub mod state;
 pub mod test_hooks;
