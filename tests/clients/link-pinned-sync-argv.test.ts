@@ -1,10 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+﻿import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { remotePinnedSyncArgv } from "../../src/link/ssh-argv";
 import { recordServingRuntime } from "../../src/config/serving-runtimes";
 import { POWERSHELL_ENCODED_MAX, powershellArgv, windowsScriptData, windowsScriptHelperSource, windowsInflatedScript } from "../../src/link/remote-windows";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -109,17 +110,42 @@ test.skipIf(process.platform === "win32")("an overflowing version writer that ex
   expect(windowsScriptHelperSource(Buffer.from(remotePinnedSyncArgv("lnk_0123456789abcdef", "windows")[5]!, "base64").toString("utf16le"))).toContain("n>256?null");
 });
 
-test.skipIf(process.platform !== "win32")("Windows bounds version probes and runs the selected pinned command", async () => {
-  const home = mkdtempSync(join(tmpdir(), "ocx-fanout-windows-")); dirs.push(home);
-  const dir = join(home, ".opencodex-desktop", "bin"); mkdirSync(dir, { recursive: true });
-  const executable = join(dir, "ocx.exe");
-  const source = 'using System;using System.IO;using System.Reflection;using System.Threading;public static class Program{public static int Main(string[] a){string p=Assembly.GetExecutingAssembly().Location,m=Environment.GetEnvironmentVariable("OCX_FIXTURE_MODE"),log=Environment.GetEnvironmentVariable("OCX_FIXTURE_LOG");File.AppendAllText(log,p+"|"+string.Join("|",a)+"\\n");bool first=p.IndexOf(".opencodex-desktop",StringComparison.OrdinalIgnoreCase)>=0;if(a.Length==1&&a[0]=="--version"){if(first&&m=="broken")return 17;if(first&&m=="hang"){Thread.Sleep(30000);return 1;}if(first&&m=="overflow"){Console.Write(new string(\u0027x\u0027,256));Console.Out.Flush();Thread.Sleep(100);Console.Write("x");Console.Out.Flush();Thread.Sleep(30000);return 1;}if(first&&m=="fragment"){Console.Write("2.93.");Console.Out.Flush();Thread.Sleep(30);Console.WriteLine("0");return 0;}Console.WriteLine(Environment.GetEnvironmentVariable("OCX_FIXTURE_VERSION"));return 0;}Console.WriteLine(string.Join("|",a));return 0;}}';
-  const compile = Bun.spawn(powershellArgv(`Add-Type -TypeDefinition '${source.replaceAll("'", "''")}' -OutputAssembly '${executable.replaceAll("'", "''")}' -OutputType ConsoleApplication`), { stdout: "pipe", stderr: "pipe" });
-  const [compiled, compileErr] = await Promise.all([compile.exited, new Response(compile.stderr).text(), new Response(compile.stdout).text()]);
-  expect({ compiled, compileErr }).toEqual({ compiled: 0, compileErr: "" });
-  const managed = join(home, ".local", "share", "goat", "opencodex", "current", "ocx.exe");
-  mkdirSync(join(home, ".local", "share", "goat", "opencodex", "current"), { recursive: true });
-  copyFileSync(executable, managed);
+// Every Windows run starts PowerShell, which compiles the job helper before it probes anything, so
+// one run costs seconds on a busy runner. The cases share one compiled fixture and each has its own
+// test, and a fallback's time is measured against a normal run in the same test: the fixture
+// sleeps 30 s, so a missing probe bound still fails, while runner load alone does not. Each run
+// has a hard limit that names the stalled case instead of timing out the whole file. The version
+// probe runs outside the kill-on-close job, so a stalled run is ended as a whole tree, and any
+// fixture still running from the shared home is stopped before the home is removed.
+describe.skipIf(process.platform !== "win32")("Windows bounds version probes and runs the selected pinned command", () => {
+  const RUN_LIMIT_MS = 45_000;
+  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+  const stopFixtures = (root: string) => {
+    // tmpdir() can be an 8.3 short path (C:\\Users\\RUNNER~1\\...) while ExecutablePath is the long one.
+    let long = root;
+    try { long = realpathSync.native(root); } catch { /* keep the given form */ }
+    const prefixes = [...new Set([root, long])].map(path => `'${(path.endsWith("\\") ? path : path + "\\").replaceAll("'", "''")}'`).join(",");
+    Bun.spawnSync(powershellArgv(`$p=@(${prefixes});Get-CimInstance Win32_Process | Where-Object { $e=$_.ExecutablePath; $e -and ($p | Where-Object { $e.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`), { stdout: "ignore", stderr: "ignore", timeout: 10_000 });
+  };
+  const selected = (version: string) => ({ actual: 0, err: `ocx-fanout:selected:${version}`, out: "ocx-fanout:stdout-begin\nsync|--expect-link|lnk_0123456789abcdef|--json" });
+  let home = "", executable = "", managed = "";
+  beforeAll(async () => {
+    home = mkdtempSync(join(tmpdir(), "ocx-fanout-windows-"));
+    const dir = join(home, ".opencodex-desktop", "bin"); mkdirSync(dir, { recursive: true });
+    executable = join(dir, "ocx.exe");
+    const source = 'using System;using System.IO;using System.Reflection;using System.Threading;public static class Program{public static int Main(string[] a){string p=Assembly.GetExecutingAssembly().Location,m=Environment.GetEnvironmentVariable("OCX_FIXTURE_MODE"),log=Environment.GetEnvironmentVariable("OCX_FIXTURE_LOG");File.AppendAllText(log,p+"|"+string.Join("|",a)+"\\n");bool first=p.IndexOf(".opencodex-desktop",StringComparison.OrdinalIgnoreCase)>=0;if(a.Length==1&&a[0]=="--version"){if(first&&m=="broken")return 17;if(first&&m=="hang"){Thread.Sleep(30000);return 1;}if(first&&m=="overflow"){Console.Write(new string(\u0027x\u0027,256));Console.Out.Flush();Thread.Sleep(100);Console.Write("x");Console.Out.Flush();Thread.Sleep(30000);return 1;}if(first&&m=="fragment"){Console.Write("2.93.");Console.Out.Flush();Thread.Sleep(30);Console.WriteLine("0");return 0;}Console.WriteLine(Environment.GetEnvironmentVariable("OCX_FIXTURE_VERSION"));return 0;}Console.WriteLine(string.Join("|",a));return 0;}}';
+    const compile = Bun.spawn(powershellArgv(`Add-Type -TypeDefinition '${source.replaceAll("'", "''")}' -OutputAssembly '${executable.replaceAll("'", "''")}' -OutputType ConsoleApplication`), { stdout: "pipe", stderr: "pipe" });
+    const [compiled, compileErr] = await Promise.all([compile.exited, new Response(compile.stderr).text(), new Response(compile.stdout).text()]);
+    expect({ compiled, compileErr }).toEqual({ compiled: 0, compileErr: "" });
+    managed = join(home, ".local", "share", "goat", "opencodex", "current", "ocx.exe");
+    mkdirSync(join(home, ".local", "share", "goat", "opencodex", "current"), { recursive: true });
+    copyFileSync(executable, managed);
+  }, 60_000);
+  afterAll(() => {
+    if (!home) return;
+    stopFixtures(home);
+    removeTreeWithRetry(home);
+  });
   const run = async (version: string, mode = "") => {
     const log = join(home, "calls"); writeFileSync(log, "");
     const started = Date.now();
@@ -127,27 +153,44 @@ test.skipIf(process.platform !== "win32")("Windows bounds version probes and run
       env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: home, ProgramFiles: home, PATH: join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0"), OPENCODEX_HOME: join(home, "ocx-home"), CODEX_HOME: join(home, "codex-home"), OCX_FIXTURE_VERSION: version, OCX_FIXTURE_MODE: mode, OCX_FIXTURE_LOG: log },
       stdout: "pipe", stderr: "pipe",
     });
-    const [actual, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    return { actual, out: out.replaceAll("\r\n", "\n").trim(), err: err.trim(), calls: readFileSync(log, "utf8"), elapsed: Date.now() - started };
+    const outText = new Response(child.stdout).text(), errText = new Response(child.stderr).text();
+    let timedOut = false;
+    // taskkill /T walks the tree while PowerShell is still the parent of the probe it started. The
+    // timer is cleared the moment PowerShell exits, so it never names a PID that may be reused.
+    const limit = setTimeout(() => {
+      timedOut = true;
+      Bun.spawnSync([join(system32, "taskkill.exe"), "/PID", String(child.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", timeout: 10_000 });
+    }, RUN_LIMIT_MS);
+    const actual = await child.exited.finally(() => clearTimeout(limit));
+    // A descendant that outlived PowerShell can still hold its pipes; stop the fixtures so they close.
+    const drain = setTimeout(() => stopFixtures(home), 5_000);
+    const [out, err] = await Promise.all([outText, errText]).finally(() => clearTimeout(drain));
+    const elapsed = Date.now() - started;
+    if (timedOut) throw new Error(`the pinned sync run (${mode || "normal"}, ${version}) did not finish within ${RUN_LIMIT_MS} ms`);
+    return { actual, out: out.replaceAll("\r\n", "\n").trim(), err: err.trim(), calls: readFileSync(log, "utf8"), elapsed };
   };
-  for (const [version, code, stderr, stdout] of [
-    ["2.93.0+build.5", 0, "ocx-fanout:selected:2.93.0+build.5", "ocx-fanout:stdout-begin\nsync|--expect-link|lnk_0123456789abcdef|--json"],
-    ["2.92.9+build", 121, "ocx-fanout:child-ocx-lacks-expect-link", ""],
-  ] as const) {
-    const { actual, out, err } = await run(version);
-    expect({ actual, out, err }).toEqual({ actual: code, out: stdout, err: stderr });
-  }
-  const fragmented = await run("2.93.0", "fragment");
-  expect(fragmented).toMatchObject({ actual: 0, err: "ocx-fanout:selected:2.93.0", out: "ocx-fanout:stdout-begin\nsync|--expect-link|lnk_0123456789abcdef|--json" });
-  for (const mode of ["broken", "overflow", "hang"]) {
+  test("selects an eligible version and refuses one that lacks --expect-link", async () => {
+    const { actual, out, err } = await run("2.93.0+build.5");
+    expect({ actual, out, err }).toEqual(selected("2.93.0+build.5"));
+    const old = await run("2.92.9+build");
+    expect({ actual: old.actual, out: old.out, err: old.err }).toEqual({ actual: 121, out: "", err: "ocx-fanout:child-ocx-lacks-expect-link" });
+  }, 120_000);
+  test("reads a version written in pieces", async () => {
+    expect(await run("2.93.0", "fragment")).toMatchObject(selected("2.93.0"));
+  }, 60_000);
+  // broken exits 17; overflow writes past the 256-character cap and then sleeps 30 s; hang sleeps
+  // 30 s. The probe gives up after ten seconds, so hang may add that much over the baseline.
+  test.each([["broken", 9_000], ["overflow", 9_000], ["hang", 20_000]] as const)("falls past a %s version writer to the next candidate within the probe bound", async (mode, slackMs) => {
+    const baseline = await run("2.93.0");
+    expect(baseline).toMatchObject(selected("2.93.0"));
     const result = await run("2.93.0", mode);
-    expect(result).toMatchObject({ actual: 0, err: "ocx-fanout:selected:2.93.0", out: "ocx-fanout:stdout-begin\nsync|--expect-link|lnk_0123456789abcdef|--json" });
+    expect(result).toMatchObject(selected("2.93.0"));
     expect(result.calls).toContain(`${executable}|--version`);
     expect(result.calls).not.toContain(`${executable}|sync`);
     expect(result.calls).toContain(`${managed}|sync|--expect-link|lnk_0123456789abcdef|--json`);
-    expect(result.elapsed).toBeLessThan(mode === "hang" ? 20000 : 9000);
-  }
-}, 60000);
+    expect(result.elapsed - baseline.elapsed).toBeLessThan(slackMs);
+  }, 120_000);
+});
 
 test.skipIf(process.platform === "win32")("a version command that exits nonzero falls through without being synced", async () => {
   const home = mkdtempSync(join(tmpdir(), "ocx-fanout-fallthrough-")); dirs.push(home);
