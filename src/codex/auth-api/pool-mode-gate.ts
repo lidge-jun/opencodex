@@ -161,16 +161,9 @@ export interface MainHardLockRecoveryOptions {
 /** Metadata-only recovery on the existing sweep; failures retain the observed policy block. */
 export async function runMainAccountHardLockRecovery(config: OcxConfig, options: MainHardLockRecoveryOptions = {}): Promise<void> {
   if (mainHardLockRecoveryInFlight) return mainHardLockRecoveryInFlight;
-  if (options.immediate) {
-    // A startup or passed-reset kick can run before any sweep has bound the physical identity, and a
-    // hydrated policy reading stays hidden until it does. Check the stored-credential guards first,
-    // then reconcile the identity before reading the lock status.
-    if (isNativeMainTrafficBlocked() || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)
-      || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
-    reconcileMainCodexAccountRuntimeState();
-    const physical = readCodexTokens();
-    if (physical) observeMainQuotaCredential(physical.access_token, physical.account_id);
-  }
+  // A kick never touches the stored login before the lock status says a read is wanted, exactly
+  // like the sweep: until startup has bound the main identity there is no visible reading at all.
+  if (options.immediate && isNativeMainTrafficBlocked()) return;
   /** Schedule a real credit observation while leaving actual-time admission unchanged. */
   const creditRecoveryNeeded = (): boolean => {
     const now = Date.now();
@@ -196,12 +189,10 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   // learned from metadata (#7312); a paused main receives no hold rechecks.
   const holdResetAt = predictedMainResetHold(status);
   if ((holdResetAt !== undefined || recheck) && isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)) return;
-  if (!options.immediate) {
-    // Reconcile the owned physical credential before skipping work for an older one.
-    reconcileMainCodexAccountRuntimeState();
-    const physical = readCodexTokens();
-    if (physical) observeMainQuotaCredential(physical.access_token, physical.account_id);
-  }
+  // Reconcile the owned physical credential before skipping work for an older one.
+  reconcileMainCodexAccountRuntimeState();
+  const physical = readCodexTokens();
+  if (physical) observeMainQuotaCredential(physical.access_token, physical.account_id);
   const identity = captureMainAccountIdentityGeneration();
   const credential = getMainQuotaCredentialGeneration();
   // Any main usage read already in flight for this identity and credential answers this sweep too.
@@ -310,12 +301,14 @@ export function registerCodexCooldownRecoveryProbeWorker(config: OcxConfig): voi
     },
   });
   // A passed reset seen on the request path asks for its fresh read here instead of waiting a tick.
-  registerMainHardLockRecheckHandler(() => { void runMainAccountHardLockRecovery(config, { immediate: true }); });
-  // A reading restored from disk whose reset passed while OpenCodex was down gets its read now, and
-  // again once startup has bound the main policy identity (registration runs before that binding).
-  void runMainAccountHardLockRecovery(config, { immediate: true });
+  const kick = () => runMainAccountHardLockRecovery(config, { immediate: true })
+    .catch(() => { /* best-effort read; the sweep retries */ });
+  registerMainHardLockRecheckHandler(() => { void kick(); });
+  // A reading restored from disk whose reset passed while OpenCodex was down gets its read as soon as
+  // startup has bound the main policy identity (registration runs before that binding, and nothing
+  // may read the stored login before it).
   void waitForMainAccountPolicyBinding()
-    .then(settled => settled ? runMainAccountHardLockRecovery(config, { immediate: true }) : undefined)
+    .then(settled => settled ? kick() : undefined)
     .catch(() => { /* best-effort startup read; the sweep retries */ });
 }
 

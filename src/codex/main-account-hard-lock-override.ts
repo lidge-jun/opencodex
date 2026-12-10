@@ -149,6 +149,8 @@ function applicable(stored: StoredOverride, kind: MainHardLockWindowKind, identi
   const span = entry.expiresAt - entry.createdAt;
   if (!(span > 0 && span <= MAIN_HARD_LOCK_OVERRIDE_MAX_MS)) return false;
   const bound = boundReset(stored);
+  // An unlock bound to a reset (known at creation or pinned later) ends at that reset.
+  if (bound !== undefined && !(now < bound)) return false;
   // A reading without a reset suspends a bound unlock; an unbound one applies only while no reset is known.
   return bound === undefined ? currentResetAt === undefined : currentResetAt === bound;
 }

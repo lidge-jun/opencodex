@@ -1,4 +1,5 @@
 {
+  "main-account-hard-lock-release.test.ts": "codex-integration", "main-account-hard-lock-override.test.ts": "codex-integration",
   "codex-direct-credit-renewal.test.ts": "codex-integration", "codex-direct-renewal-revocation.test.ts": "codex-integration",
   "direct-credit-renewal-ingress.test.ts": "responses"
 }

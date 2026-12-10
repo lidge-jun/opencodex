@@ -61,6 +61,8 @@ function result(config: OcxConfig): Response {
  */
 export async function handleMainHardLockUnlockRequest(
   body: Record<string, unknown>, config: OcxConfig, signal?: AbortSignal,
+  /** Test seam for the one fresh read; production uses the shared refusal-read path. */
+  forceRead: typeof forceMainUsageRead = forceMainUsageRead,
 ): Promise<Response> {
   const unlock = body[MAIN_HARD_LOCK_UNLOCK_KEY];
   const resume = body[MAIN_HARD_LOCK_RESUME_KEY];
@@ -81,7 +83,7 @@ export async function handleMainHardLockUnlockRequest(
   if (windows.some(kind => resetOf(current.status, kind) === undefined)) {
     // The unlock binds to a reset instance; learn the reset when it is unknown. Guards may skip the
     // read (backoff, pause, maintenance), in which case the window keeps its unknown-reset bound.
-    try { await forceMainUsageRead(config, { signal }); } catch (error) {
+    try { await forceRead(config, { signal }); } catch (error) {
       if (signal?.aborted) throw error;
     }
     const after = snapshot(config);
