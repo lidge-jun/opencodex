@@ -51,6 +51,8 @@ El texto de la fase de comentario de Kiro es independiente de esta opción: ya s
 
 El resultado inyectado se envuelve en un límite de datos no confiables, con límite de longitud y desduplicado por URL de origen. En los giros de salida estructurada (`json_schema` / `json_object`) se entrega como compacto JSON en lugar de prosa. Para los modelos con ruta de solo texto, también se le dice al modelo de búsqueda que describa imágenes relevantes en palabras e incluya sus URL de origen.
 
+Un turno que busca y luego termina en una llamada a una herramienta del cliente deja a Codex solo con la celda alojada `web_search_call`, sin el texto del resultado. En la siguiente solicitud, opencodex vuelve a poner ante el modelo enrutado el resultado que registró para esa celda, de modo que pueda usarlo sin buscar de nuevo. Los resultados registrados permanecen solo en memoria, dentro de un límite de tamaño fijo y durante una hora como máximo. Su alcance es la conversación y la clave de API de opencodex que hace la llamada. Un cliente que llega sin clave a un proxy enlazado a loopback, que es como se conecta Codex por defecto, obtiene un alcance sin clave separado por conversación que los llamadores con clave no pueden leer. Cuando no hay un resultado registrado disponible, por ejemplo después de un reinicio, tras la expiración o para un llamador sin clave fuera de loopback, el modelo ve las consultas y las fuentes con una nota de que el texto del resultado no está disponible.
+
 ```json
 {
   "webSearchSidecar": {
