@@ -48,6 +48,31 @@ test("systemd requires explicit inactive state and MainPID zero", () => {
 test("Windows and unsupported platforms never infer inactivity", () => {
   for (const platform of ["win32", "freebsd"] as const) expect(probeUpdateRestartSupervision(2000, { platform, run: () => { throw new Error("must not probe"); } })).toBe("unknown");
 });
+// Fleet 2026-12-10: a LaunchAgent registered beside OpenCodex Desktop but not running made every
+// newer-CLI `ocx restart` refuse as service-owned. Loaded-but-stopped is inactive, as systemd's is.
+test("a loaded launchd job is inactive only when launchd says it is not running and names no pid", () => {
+  const printed = (body: string) => () => reply(0, `gui/42/com.opencodex.proxy = {\n\tactive count = 0\n${body}\n}\n`);
+  for (const [body, expected] of [
+    ["\tstate = not running\n\truns = 0", "inactive"],
+    ["\tstate = running\n\tpid = 4242", "active"],
+    ["\tstate = not running\n\tpid = 4242", "active"],
+    ["\tstate = spawn scheduled", "active"],
+    ["", "active"],
+  ] as const) {
+    expect(probeUpdateRestartSupervision(2000, { stat, platform: "darwin", now: () => 100, run: printed(body) })).toBe(expected);
+  }
+});
+// cc-02 / workout-box: an npm install in a container without systemd has no service manager at all.
+test("Linux not booted with systemd has no supervisor to defer to", () => {
+  let runs = 0;
+  const missing = () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); };
+  expect(probeUpdateRestartSupervision(2000, { platform: "linux", now: () => 100, systemdBooted: () => false, stat: missing,
+    run: () => { runs++; return reply(1); } })).toBe("inactive");
+  expect(probeUpdateRestartSupervision(2000, { platform: "linux", now: () => 100, systemdBooted: () => false, stat,
+    run: () => { runs++; return reply(1); } })).toBe("inactive");
+  expect(runs).toBe(0);
+  expect(probeUpdateRestartSupervision(2000, { platform: "linux", now: () => 100, systemdBooted: () => true, stat: missing })).toBe("unknown");
+});
 
 
 test("manager resolution uses only usable trusted locations in preference order", () => {

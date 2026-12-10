@@ -85,6 +85,15 @@ function positivePid(raw: string | null | undefined): number | null {
   return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
+/**
+ * `launchctl print` of a job that is registered but has no process: launchd says "not running" and
+ * names no pid. Such a job owns nothing, and its plist (KeepAlive on an unsuccessful exit only) does
+ * not start it on its own. Anything else, including a scheduled spawn, still counts as live.
+ */
+export function launchdJobStopped(output: string): boolean {
+  return /^\s*state = not running\s*$/m.test(output) && !/^\s*pid = /m.test(output);
+}
+
 export interface GuardedManagerDeps {
   platform?: NodeJS.Platform;
   launchctl?: typeof runLaunchctl;
@@ -117,6 +126,8 @@ export function inspectGuardedManagerTarget(
         const result = run(["print", target]);
         if (result.status === 112 || result.status === 113) continue;
         if (result.status !== 0) return { kind: "unknown", reason: "launchd state is unreadable" };
+        // A registered job without a process (beside OpenCodex Desktop, say) owns no pid to bind.
+        if (launchdJobStopped(`${result.stdout}\n${result.stderr}`)) continue;
         if (managerPid !== null) return { kind: "unknown", reason: "multiple launchd jobs are loaded" };
         const output = `${result.stdout}\n${result.stderr}`;
         if (!output.includes(expected)) return { kind: "unknown", reason: "launchd command differs from registration" };

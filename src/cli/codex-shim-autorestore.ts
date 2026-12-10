@@ -1,4 +1,4 @@
-import { autoRestoreCodexShim, autoRestoreCodexShimAsync } from "../codex/shim";
+import { autoRestoreCodexShim, autoRestoreCodexShimAsync, diagnoseCodexShim, type CodexShimAutoRestoreResult } from "../codex/shim";
 import { codexShimAutoRestoreEnabled, readConfigDiagnostics } from "../config";
 import { skipsCodexShimAutoRestore } from "./preflight-exemptions";
 
@@ -11,6 +11,8 @@ export interface CodexShimAutoRestoreCliDeps {
   warn: (message: string) => void;
   restore: typeof autoRestoreCodexShim;
   readConfig: typeof readConfigDiagnostics;
+  /** The `ocx codex-shim status` health verdict, read only for a legacy Unix shim. */
+  diagnose?: () => Pick<ReturnType<typeof diagnoseCodexShim>, "healthy">;
 }
 
 const DEFAULT_DEPS: CodexShimAutoRestoreCliDeps = {
@@ -18,7 +20,19 @@ const DEFAULT_DEPS: CodexShimAutoRestoreCliDeps = {
   warn: message => console.warn(message),
   restore: autoRestoreCodexShim,
   readConfig: readConfigDiagnostics,
+  diagnose: diagnoseCodexShim,
 };
+
+/**
+ * Whether an auto-restore result is worth a warning before the command runs. A legacy Unix shim that
+ * still works needs no repair, and `ocx codex-shim status` already carries its migration advice, so it
+ * is announced only once its own health check fails (or cannot be read).
+ */
+function warnsBeforeCommand(result: CodexShimAutoRestoreResult, diagnose: CodexShimAutoRestoreCliDeps["diagnose"]): result is Extract<CodexShimAutoRestoreResult, { message?: string }> & { message: string } {
+  if ((result.status !== "deferred" && result.status !== "ineligible") || !result.message) return false;
+  if (!result.legacy || !diagnose) return true;
+  try { return !diagnose().healthy; } catch { return true; }
+}
 
 export function maybeAutoRestoreCodexShim(
   command: string | undefined,
@@ -37,7 +51,7 @@ export function runCodexShimAutoRestore(deps: CodexShimAutoRestoreCliDeps = DEFA
     });
     if (result.status === "restored") {
       deps.warn(`⚠️  ${result.message} (automatic repair after Codex update)`);
-    } else if ((result.status === "deferred" || result.status === "ineligible") && result.message) {
+    } else if (warnsBeforeCommand(result, deps.diagnose)) {
       deps.warn(`⚠️  ${result.message}`);
     }
   } catch (error) {
@@ -59,7 +73,7 @@ export async function runCodexShimAutoRestoreAsync(): Promise<void> {
       enabled: () => codexShimAutoRestoreEnabled(DEFAULT_DEPS.readConfig().config, DEFAULT_DEPS.env),
     });
     if (result.status === "restored") DEFAULT_DEPS.warn(`⚠️  ${result.message} (automatic repair after Codex update)`);
-    else if ((result.status === "deferred" || result.status === "ineligible") && result.message) DEFAULT_DEPS.warn(`⚠️  ${result.message}`);
+    else if (warnsBeforeCommand(result, DEFAULT_DEPS.diagnose)) DEFAULT_DEPS.warn(`⚠️  ${result.message}`);
   } catch (error) {
     DEFAULT_DEPS.warn(`⚠️  Codex shim auto-restore failed; continuing without it: ${error instanceof Error ? error.message : String(error)}. Run 'ocx codex-shim install' after the Codex update finishes.`);
   }

@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { statSync, type Stats } from "node:fs";
+import { lstatSync, statSync, type Stats } from "node:fs";
 import { systemdUserBusEnvironment } from "../service/systemd";
 import { assertLiveServiceManagerAllowed } from "../service/guards";
+import { launchdJobStopped } from "../service/guarded-manager-target";
 import { LABEL, TASK } from "../service/state";
 
 export type UpdateRestartSupervision = "inactive" | "active" | "unknown";
@@ -14,6 +15,8 @@ export interface UpdateRestartSupervisionDeps {
   environment?: NodeJS.ProcessEnv;
   exists?: (path: string) => boolean;
   run?: (command: string, args: string[], timeoutMs: number, environment: NodeJS.ProcessEnv) => UpdateRestartSupervisorReply;
+  /** Whether this Linux host was booted with systemd (sd_booted); without it no unit can supervise. */
+  systemdBooted?: () => boolean;
 }
 const PROBE_TIMEOUT_MS = 2000;
 export const UPDATE_RESTART_SYSTEMD_ARGS = ["--user", "show", "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "FragmentPath", "-p", "NeedDaemonReload", TASK];
@@ -28,6 +31,16 @@ function run(command: string, args: string[], timeout: number, env: NodeJS.Proce
     if (failure.signal || failure.code || !Number.isInteger(failure.status)) throw new Error("update_restart_supervision_unverified");
     return { status: failure.status!, stdout: failure.stdout?.toString() ?? "", stderr: failure.stderr?.toString() ?? "" };
   }
+}
+
+/**
+ * sd_booted(): systemd is the init when `/run/systemd/system` is a directory. Injected platforms (tests)
+ * assume systemd unless they inject `systemdBooted`, so a simulated Linux never reads the host.
+ */
+export function linuxSystemdBooted(deps: UpdateRestartSupervisionDeps = {}): boolean {
+  if (deps.systemdBooted) return deps.systemdBooted();
+  if (deps.platform !== undefined) return true;
+  try { return lstatSync("/run/systemd/system").isDirectory(); } catch { return false; }
 }
 
 /** Ignore PATH; usr-merged systemctl symlinks may resolve to a regular trusted-location target. */
@@ -59,13 +72,18 @@ export function runBoundedUpdateRestartSupervisor(command: string, args: string[
 /** Registration presence is independent of liveness; only positive inactivity admits. */
 export function probeUpdateRestartSupervision(deadlineAt: number, deps: UpdateRestartSupervisionDeps = {}, command = resolveUpdateRestartSupervisor(deps)): UpdateRestartSupervision {
   const platform = deps.platform ?? process.platform;
+  // A container or init without systemd (cc-02, workout-box) has no unit that could own the proxy.
+  if (platform === "linux" && !linuxSystemdBooted(deps)) return "inactive";
   if (!command) return "unknown";
   if (platform === "darwin") {
     const uid = deps.uid ?? process.getuid?.() ?? 0;
     const states = [`gui/${uid}/${LABEL}`, `user/${uid}/${LABEL}`].map(target => {
       try {
         const result = runBoundedUpdateRestartSupervisor(command, ["print", target], deadlineAt, deps);
-        return result.status === 112 || result.status === 113 ? "inactive" : result.status === 0 ? "active" : "unknown";
+        if (result.status === 112 || result.status === 113) return "inactive";
+        if (result.status !== 0) return "unknown";
+        // Loaded but without a process (a LaunchAgent beside OpenCodex Desktop) supervises nothing.
+        return launchdJobStopped(`${result.stdout}\n${result.stderr}`) ? "inactive" : "active";
       } catch { return "unknown"; }
     });
     return states.includes("unknown") ? "unknown" : states.includes("active") ? "active" : "inactive";
