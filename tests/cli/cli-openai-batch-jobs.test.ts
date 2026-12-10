@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBatchClient } from "../../src/cli/openai-batch-wire";
 import { prepareBatch } from "../../src/cli/openai-batch-input";
@@ -167,7 +167,7 @@ describe("offline Batch JSONL export", () => {
         bytes: exported.length,
         sha256: createHash("sha256").update(exported).digest("hex"),
         creation: { endpoint: "/v1/responses", completion_window: "24h", metadata: { source: "ocx-responses-v1" } },
-        output,
+        output: realpathSync(output),
       });
       expect(readFileSync(input, "utf8")).toBe(source);
       expect(readdirSync(home).sort()).toEqual(["batch input.jsonl", "한글 input.txt"]);
@@ -197,6 +197,24 @@ describe("offline Batch JSONL export", () => {
       expect(load).not.toHaveBeenCalled();
       expect(fetcher).not.toHaveBeenCalled();
     } finally { out.mockRestore(); err.mockRestore(); }
+  });
+
+  test.skipIf(process.platform === "win32")("chooses trusted staging for a shared POSIX output directory", async () => {
+    const shared = mkdtempSync(join(home, "shared-"));
+    chmodSync(shared, 0o777);
+    const { batchStageParent } = await import("../../src/cli/openai-batch-stage");
+    try {
+      const candidates = [homedir(), process.cwd()].filter(path => statSync(shared).dev === statSync(path).dev);
+      if (candidates.length) {
+        const chosen = await batchStageParent(shared);
+        expect(candidates.map(path => realpathSync(path))).toContain(chosen);
+        expect(chosen).not.toBe(realpathSync(shared));
+      } else {
+        await expect(batchStageParent(shared)).rejects.toThrow("trusted staging directory");
+      }
+    } finally {
+      chmodSync(shared, 0o700);
+    }
   });
 
   test("rejects --output without --dry-run before preparing input or reading config", async () => {
