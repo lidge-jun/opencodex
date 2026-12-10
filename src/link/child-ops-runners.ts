@@ -11,6 +11,7 @@ import { RESTART_SKIPPED, type ChildJob, type ChildJobItem, type ChildOpsEnv, ty
 import { withoutCarriedFields, type ChildObservation } from "./child-observations";
 import { pinnedSyncRanNothing, RESTART_RESULT_UNKNOWN, syncThenRestart } from "./sync-then-restart";
 import { debChildUpdateHint } from "../update/deb-ownership";
+import { runReplantItem } from "./child-replant";
 
 export const SYNC_TIMEOUT_MS = 180_000;
 /** The --not-after window, counted on the Child's clock from the plan probe (M9). */
@@ -276,8 +277,8 @@ export const runRestartCodexItem: ItemRunner = async (record, job, env) => {
 };
 
 export const runUpdateItem: ItemRunner = async (record, job, env) => {
-  if (record.childKind === "ephemeral") return job.trigger === "manual"     // D10: replant by hand, never an ocx update
-    ? { state: "owner-action", reason: "ocx-child", hint: ocxChildReplantHint(record.id) } : { state: "unsupported", reason: "ephemeral" };
+  // D10: an ocx-child is updated by replanting a verified build (manual only), never by an ocx update.
+  if (record.childKind === "ephemeral") return runReplantItem(record, job, env, env.resolveChildBuild ? { resolveBuild: env.resolveChildBuild } : undefined);
   const offline = unreachable(record, env);
   if (offline) return offline;
   // Revision 4 (4529521925): bind the Child's identity before anything can mutate it. The pinned sync is the Child's own
@@ -391,11 +392,3 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
       hint: postUpdateSyncHint(record.id), ...extra };
 };
 
-/**
- * D10: an ocx-child is updated by planting a new build, not by an ocx update; its route reads replant. A Home-run replant
- * needs an ocx-child command that holds its lifecycle lock across the link check, the swap and the restart, and a running
- * build identity, which no build has yet, so the operator replants by hand. Automatic jobs stay unsupported.
- */
-export function ocxChildReplantHint(linkId: string): string {
-  return "An ocx-child is updated by planting a new build: run ocx link revoke --link-id " + linkId + " --purge, then ocx link add <alias> --plant for this Child.";
-}
