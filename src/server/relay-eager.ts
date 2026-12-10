@@ -163,13 +163,26 @@ export function relaySseEagerBounded(
   const rewriteBudget = opts?.rewriteBudget;
   let frameBuffer = "";
   let frameBufferBytes = 0;
-  /** Frame complete SSE blocks and rewrite each block's data payload in place. */
-  const rewriteOutbound = (value: Uint8Array): Uint8Array => {
-    let out = "";
+  /** Set when the rewrite itself (or its budget) failed, as opposed to the terminal boundary. */
+  let rewriteFault = false;
+  /**
+   * Frame complete SSE blocks, rewrite each one and feed the result to the terminal boundary,
+   * block by block like the tee path's pull relay. Once the boundary has seen a Responses
+   * terminal, later blocks in the same chunk are dropped unrewritten: a rewrite that throws on
+   * them cannot replace the terminal, and stateful rewrites never observe them.
+   */
+  const rewriteThroughBoundary = (value: Uint8Array): Uint8Array => {
+    const out: Uint8Array[] = [];
     const fragment = rewriteDecoder!.decode(value, { stream: true });
     if (rewriteBudget) {
       const nextBytes = frameBufferBytes + rewriteEncoder!.encode(fragment).byteLength;
-      const reservation = rewriteBudget.reserveTransient(nextBytes, { kind: "live_transient" });
+      let reservation: ReturnType<typeof rewriteBudget.reserveTransient>;
+      try {
+        reservation = rewriteBudget.reserveTransient(nextBytes, { kind: "live_transient" });
+      } catch (error) {
+        rewriteFault = true;
+        throw error;
+      }
       try {
         frameBuffer += fragment;
         reservation.commitRetained();
@@ -177,6 +190,7 @@ export function relaySseEagerBounded(
         frameBufferBytes = nextBytes;
       } catch (error) {
         reservation.release();
+        rewriteFault = true;
         throw error;
       }
     } else {
@@ -184,12 +198,23 @@ export function relaySseEagerBounded(
       frameBufferBytes += value.byteLength;
     }
     for (;;) {
+      if (terminalBoundary.terminalSeen()) {
+        frameBuffer = "";
+        break;
+      }
       const next = nextSseBlock(frameBuffer);
       if (!next) break;
-      for (const outBlock of activeRewrite!(next.block)) {
-        out += outBlock + next.delimiter;
+      let outBlocks: readonly string[];
+      try {
+        outBlocks = activeRewrite!(next.block);
+      } catch (error) {
+        rewriteFault = true;
+        throw error;
       }
       frameBuffer = next.rest;
+      let rewritten = "";
+      for (const outBlock of outBlocks) rewritten += outBlock + next.delimiter;
+      if (rewritten.length > 0) out.push(terminalBoundary.feed(rewriteEncoder!.encode(rewritten)));
     }
     if (rewriteBudget) {
       const remaining = rewriteEncoder!.encode(frameBuffer).byteLength;
@@ -198,17 +223,24 @@ export function relaySseEagerBounded(
     } else {
       frameBufferBytes = rewriteEncoder!.encode(frameBuffer).byteLength;
     }
-    return rewriteEncoder!.encode(out);
+    return out.reduce(joinUint8Arrays, new Uint8Array(0));
   };
-  /** Flush any trailing partial block at upstream end (rewrite applied, matching the pull relay). */
+  /**
+   * Flush any trailing partial block at upstream end (rewrite applied, matching the pull relay).
+   * A tail after a terminal the boundary already saw is dropped unrewritten.
+   */
   const flushRewriteTail = (): Uint8Array => {
     if (!activeRewrite) return new Uint8Array(0);
     // Decoder-flushed bytes logically follow everything already decoded.
     let tail = frameBuffer + rewriteDecoder!.decode();
-    const rewritten = activeRewrite(tail);
-    // Multiple emitted blocks must stay separately framed (#893 review);
-    // join places the delimiter only between blocks, never after the last.
-    tail = rewritten.join(tail.includes("\r\n") ? "\r\n\r\n" : "\n\n");
+    if (terminalBoundary.terminalSeen()) {
+      tail = "";
+    } else {
+      const rewritten = activeRewrite(tail);
+      // Multiple emitted blocks must stay separately framed (#893 review);
+      // join places the delimiter only between blocks, never after the last.
+      tail = rewritten.join(tail.includes("\r\n") ? "\r\n\r\n" : "\n\n");
+    }
     frameBuffer = "";
     if (rewriteBudget && frameBufferBytes > 0) {
       rewriteBudget.releaseRetained(frameBufferBytes, { kind: "live_transient" });
@@ -379,22 +411,25 @@ export function relaySseEagerBounded(
         // Same order as the tee path: client rewrites see upstream frames, and the boundary sees
         // their result. A boundary-synthesized terminal (an untyped or bare policy refusal) carries a
         // local retryable:false that a later rewrite would misread as an upstream replay veto.
-        let rewritten: Uint8Array;
+        let outbound: Uint8Array;
         if (activeRewrite) {
           try {
-            rewritten = rewriteOutbound(value);
+            rewriteFault = false;
+            outbound = rewriteThroughBoundary(value);
           } catch (error) {
             // Preserve the first rewrite failure across the teardown flush. A
             // second empty flush may succeed, but the terminal bytes still
             // must not bypass the failed rewrite or become DONE-only output.
-            priorRewriteFailure = true;
-            priorRewriteError = error;
+            // A boundary failure stays a read/framing failure, as before.
+            if (rewriteFault) {
+              priorRewriteFailure = true;
+              priorRewriteError = error;
+            }
             throw error;
           }
         } else {
-          rewritten = value;
+          outbound = terminalBoundary.feed(value);
         }
-        const outbound = terminalBoundary.feed(rewritten);
         if (outbound.byteLength > 0) {
           queuedBytes += outbound.byteLength;
           try {
