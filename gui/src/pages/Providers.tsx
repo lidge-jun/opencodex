@@ -271,6 +271,9 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   }
   /** ChatGPT/Codex login from Add Provider → Accounts (uses /api/codex-auth, not /api/oauth). */
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
+  /** Kiro has no browser OAuth: Add Provider → Accounts opens the same sign-in chooser as the workspace. */
+  const [kiroLogin, setKiroLogin] = useState<{ addAccount: boolean } | null>(null);
+  const kiroLoginTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [modelsRefreshToken, setModelsRefreshToken] = useState(0);
   // `accountId` rides along so acknowledging the warning continues the SAME operation.
   // Without it, a reauth that reached the modal would resume as a plain login and target
@@ -618,6 +621,14 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     }
     // API-key rows have no OAuth login path (catalog hides the button).
     if (config.providers[provider]?.authMode === "oauth" || oauthProviders.includes(provider)) {
+      if (provider === "kiro") {
+        // The generic login only imports a local kiro-cli token or asks for a pasted one, which
+        // leaves a remote dashboard with no way to sign in. Offer the device-code methods instead.
+        const active = document.activeElement;
+        kiroLoginTriggerRef.current = active?.tagName === "BUTTON" ? active as HTMLButtonElement : null;
+        setKiroLogin({ addAccount });
+        return;
+      }
       requestLoginOAuth(provider, addAccount);
     }
   };
@@ -785,6 +796,8 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
           ? Object.entries(config.providers).find(([name, provider]) => name !== removeConfirmName && provider.disabled !== true)?.[0] ?? null
           : null}
         codexLoginOpen={codexLoginOpen}
+        kiroLogin={kiroLogin}
+        kiroLoginTriggerRef={kiroLoginTriggerRef}
         jsonLeaveOpen={jsonLeaveOpen}
         jsonSaving={jsonSaving}
         oauthTosPending={oauthTosPending}
@@ -810,6 +823,9 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
         onAccountManage={onAccountManage}
         onOpenAdd={fetchOauth}
         onCloseCodexLogin={() => setCodexLoginOpen(false)}
+        onCloseKiroLogin={() => setKiroLogin(null)}
+        onKiroCli={addAccount => requestLoginOAuth("kiro", addAccount)}
+        onKiroSettled={onNativeLoginSettled}
         onCodexAdded={(completion) => {
           setCodexLoginOpen(false);
           notifyCodexCompletion(completion);
