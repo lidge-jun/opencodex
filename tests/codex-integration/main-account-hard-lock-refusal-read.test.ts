@@ -8,6 +8,7 @@ import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTra
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import {
   MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS, MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS, refreshMainHardLockBeforeRefusal,
+  readMainHardLockBeforeRefusal, forceMainUsageRead,
   resetMainHardLockRefusalReadForTests,
 } from "../../src/codex/auth-api/main-hard-lock-refusal-read";
 import { advanceCodexCredentialMutationEpoch } from "../../src/codex/credential-mutation-epoch";
@@ -176,6 +177,50 @@ test("a fresh read that still blocks keeps the refusal", async () => {
   expect(error.details.windows[0].resetAt).toBeGreaterThan(clock);
   expect(cooldownErrorResponse(error, clock).headers.get("retry-after")).toBe("3600");
   expect(calls).toEqual([whamUrl]);
+});
+
+test("a partial fresh reading refreshes the refusal even when the oldest window does not change", async () => {
+  observeMainQuotaCredential(mainToken, accountId);
+  setAccountQuotaFromParsed(MAIN, { weeklyPercent: 99, weeklyWindowSeconds: 604_800 }, undefined, captureMainQuotaWriter(accountId));
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  const oldest = getMainPolicyUsageObservedAt();
+  const gate = Promise.withResolvers<void>();
+  const calls = wham(() => usage(98), gate.promise);
+  const outcome = readMainHardLockBeforeRefusal(config());
+  while (!calls.length) await Promise.resolve();
+  const refusal = resolveCodexAuthContext(new Headers(), config(), "pool").catch(error => error);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  gate.resolve();
+  expect(await outcome).toBe("still-blocked");
+  const error = await refusal;
+  expect(error.details.recheck).toBe("still-blocked");
+  expect(error.details.windows.find((window: { kind: string }) => window.kind === "short").resetAt).toBeGreaterThan(clock);
+  expect(getMainPolicyUsageObservedAt()).toBe(oldest);
+});
+
+test("a failed joined read marks a young refusal as failed", async () => {
+  observeMainQuotaCredential(mainToken, accountId);
+  const gate = Promise.withResolvers<void>();
+  const calls = wham(() => new Response("unavailable", { status: 503 }), gate.promise);
+  const flight = forceMainUsageRead(config());
+  while (!calls.length) await Promise.resolve();
+  const outcome = readMainHardLockBeforeRefusal(config());
+  const refusal = resolveCodexAuthContext(new Headers(), config(), "pool").catch(error => error);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  gate.resolve();
+  await flight;
+  expect(await outcome).toBe("failed");
+  const error = await refusal;
+  expect(error.details.recheck).toBe("failed");
+  expect(await cooldownErrorResponse(error, clock).text()).toContain("could not re-check usage just now");
+});
+
+test("an unsuccessful own read is failed and a paced retry is skipped", async () => {
+  wham(() => new Response("unavailable", { status: 503 }));
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  expect(await readMainHardLockBeforeRefusal(config())).toBe("failed");
+  resetQuotaQueryBackoffForTests();
+  expect(await readMainHardLockBeforeRefusal(config())).toBe("skipped");
 });
 
 test("a failed read keeps the refusal, and the main identity is read at most once a minute", async () => {

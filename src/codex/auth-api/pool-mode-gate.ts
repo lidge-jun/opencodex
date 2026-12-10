@@ -204,7 +204,7 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   const credential = getMainQuotaCredentialGeneration();
   // Any main usage read already in flight for this identity and credential answers this sweep too.
   const joined = joinMainUsageReadFlight({ identity, credential });
-  if (joined) return joined;
+  if (joined) { await joined; return; }
   const immediateKey = recheckInstanceKey(status, identity, credential);
   const immediate = options.immediate === true && immediateKey !== undefined && !spentImmediateRechecks.has(immediateKey);
   const previous = mainHardLockRecoveryAttempt;
@@ -219,7 +219,8 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   const claim = claimMainUsageReadFlight({ identity, credential });
   if (!claim) return;
   const lease = tryAcquireNativeMainProfileClaim();
-  if (!lease) { claim.finish(); return; }
+  if (!lease) { claim.finish(false); return; }
+  let published = false;
   const promise = (async () => {
     reconcileMainCodexAccountRuntimeState();
     if ((getMainAccountHardLockStatus(config).state !== "blocked" && !recheckNeeded() && !creditRecoveryNeeded())
@@ -263,6 +264,7 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
     // The passed reset's one immediate read is spent only when a read actually dispatches.
     if (immediate && immediateKey !== undefined) spendImmediateRecheck(immediateKey);
     const result = await fetchMainAccountInfoAttempt(true, 1, lease, false, false, false, config, { passive, preparedToken: prepared });
+    published = result.mainUsagePublished === true;
     // Never charge a replacement credential for a late result from its predecessor.
     if (isMainAccountIdentityGenerationLive(identityGeneration)
       && credential === getMainQuotaCredentialGeneration()) {
@@ -292,7 +294,7 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
     // Best-effort background metadata read; no cooldown/pause or policy clearing on failure.
   }).finally(() => {
     lease.release();
-    claim.finish();
+    claim.finish(published);
     if (mainHardLockRecoveryInFlight?.promise === promise) mainHardLockRecoveryInFlight = null;
   });
   mainHardLockRecoveryInFlight = { promise, identity, credential };

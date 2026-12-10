@@ -20,7 +20,7 @@ import { WHAM_REQUEST_TIMEOUT_MS } from "../quota-recovery-timing";
 import { captureConfigGeneration } from "../../lib/state-store-sweeper";
 import type { AdmissionLease } from "../../lib/admission";
 import { fetchMainAccountInfoAttempt } from "./main-account-probe";
-import { claimMainUsageReadFlight, joinMainUsageReadFlight, resetMainUsageReadFlightForTests } from "./main-usage-read-flight";
+import { claimMainUsageReadFlight, hasMainUsageObservation, joinMainUsageReadFlight, resetMainUsageReadFlightForTests } from "./main-usage-read-flight";
 import { isQuotaDispatchCurrent, nextQuotaDispatchSequence, publishQuotaDispatch } from "./pool-quota-probe";
 
 /** A hard-lock reading younger than this is current enough to refuse on (#8113). */
@@ -91,19 +91,20 @@ export async function readMainHardLockBeforeRefusal(
   // A read already in flight answers this refusal too, even when the cached reading still looks
   // fresh: a passed window's recheck may be about to publish lower usage.
   const joined = joinMainUsageReadFlight({ identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() });
+  let joinedFailed = false;
   if (joined) {
-    const before = getMainPolicyUsageObservedAt();
-    await abortable(joined, signal);
+    const published = await abortable(joined, signal);
     if (!blocked()) return "released";
-    if (getMainPolicyUsageObservedAt() !== before) return "still-blocked";
+    if (published) return "still-blocked";
+    joinedFailed = true;
   }
   // The usage measurement's age, not the snapshot's write time: credits-only merges rewrite the latter.
   const observedAt = getMainPolicyUsageObservedAt();
-  if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return "fresh-enough";
-  const attempted = await readMainUsageOnce(config, signal, caller, now);
+  if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return joinedFailed ? "failed" : "fresh-enough";
+  const outcome = await readMainUsageOnce(config, signal, caller, now);
   if (!blocked()) return "released";
-  if (getMainPolicyUsageObservedAt() !== observedAt) return "still-blocked";
-  return attempted ? "failed" : "skipped";
+  if (outcome === "published") return "still-blocked";
+  return outcome === "failed" ? "failed" : "skipped";
 }
 
 /**
@@ -120,65 +121,63 @@ export async function forceMainUsageRead(
 
 async function readMainUsageOnce(
   config: OcxConfig, signal: AbortSignal | undefined, caller: MainHardLockRefusalCaller | undefined, now: () => number,
-): Promise<boolean> {
+): Promise<"published" | "failed" | "skipped"> {
   const key = { identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() };
   // Join first: a read already in flight for this identity and credential answers this decision too.
   const joined = joinMainUsageReadFlight(key);
-  if (joined) { await abortable(joined, signal); return true; }
+  if (joined) return await abortable(joined, signal) ? "published" : "failed";
   const claim = claimMainUsageReadFlight(key);
-  if (!claim) { await abortable(joinMainUsageReadFlight(key) ?? Promise.resolve(), signal); return true; }
-  let read: Promise<void> | undefined;
+  if (!claim) return await abortable(joinMainUsageReadFlight(key) ?? Promise.resolve(false), signal) ? "published" : "failed";
+  let read: Promise<boolean> | undefined;
   try {
     if (!caller && (isNativeMainTrafficBlocked() || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)
-      || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return false;
+      || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return "skipped";
     const identity = getObservedMainQuotaIdentityKey() ?? "";
     for (const [entry, at] of lastReadAt) {
       if (now() - at >= MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS) lastReadAt.delete(entry);
     }
-    if (lastReadAt.has(identity)) return false;
+    if (lastReadAt.has(identity)) return "skipped";
     const queryAfter = nextCodexUsageQueryAt(`main:${captureConfigGeneration()}:${getMainQuotaCredentialGeneration()}`);
-    if (queryAfter !== undefined && queryAfter > now()) return false;
+    if (queryAfter !== undefined && queryAfter > now()) return "skipped";
     if (caller) {
       // Without a live proof for the caller's credential there is nothing to read; keep the minute.
       const dispatch = captureMainQuotaDispatch(caller.bearer, caller.accountId, captureConfigGeneration());
-      if (!dispatch) return false;
+      if (!dispatch) return "skipped";
       lastReadAt.set(identity, now());
       read = readCallerMainUsage(caller, dispatch);
     } else {
       const lease = tryAcquireNativeMainProfileClaim();
-      if (!lease) return false;
+      if (!lease) return "skipped";
       lastReadAt.set(identity, now());
       read = readMainUsage(config, lease).finally(() => lease.release());
     }
   } finally {
-    if (!read) claim.finish();
+    if (!read) claim.finish(false);
   }
-  const settled = read
-    .catch(() => { /* the refusal stands on the existing observation */ })
-    .finally(() => claim.finish());
-  await abortable(settled, signal);
-  return true;
+  const settled = read.catch(() => false).then(published => { claim.finish(published); return published; });
+  return await abortable(settled, signal) ? "published" : "failed";
 }
 
-async function readMainUsage(config: OcxConfig, lease: AdmissionLease): Promise<void> {
+async function readMainUsage(config: OcxConfig, lease: AdmissionLease): Promise<boolean> {
   reconcileMainCodexAccountRuntimeState();
   const identityGeneration = captureMainAccountIdentityGeneration();
   // Refresh can need an exclusive credential claim, so obtain the token before WHAM's shared claim.
   const prepared = await getValidMainAccountToken({ preserveReauth: true });
-  if (!prepared) return;
+  if (!prepared) return false;
   if (mainAccountTokenQuotaWriter(prepared)) {
-    if (!mainAccountTokenIsCurrent(prepared)) return;
+    if (!mainAccountTokenIsCurrent(prepared)) return false;
   } else observeMainQuotaCredential(prepared.accessToken, prepared.chatgptAccountId);
-  if (!isMainAccountIdentityGenerationLive(identityGeneration) || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
+  if (!isMainAccountIdentityGenerationLive(identityGeneration) || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return false;
   // Paced in every account mode: a failed or Retry-After answer must defer the next read.
-  await fetchMainAccountInfoAttempt(true, 1, lease, false, false, false, config,
+  const result = await fetchMainAccountInfoAttempt(true, 1, lease, false, false, false, config,
     { passive: true, preparedToken: prepared, paced: true });
+  return result.mainUsagePublished === true;
 }
 
 /** Usage read with the caller's own main bearer: no physical credential read, no reauth state. */
 async function readCallerMainUsage(
   caller: MainHardLockRefusalCaller, dispatch: NonNullable<ReturnType<typeof captureMainQuotaDispatch>>,
-): Promise<void> {
+): Promise<boolean> {
   // The dispatch proof also fences credential commits (refresh, reauthentication) that advance the
   // mutation epoch before the observed credential itself changes.
   const writerGeneration = dispatch.configGeneration;
@@ -190,31 +189,33 @@ async function readCallerMainUsage(
     signal: AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS),
   }, undefined, { pacingKey: key });
   // A joined read belongs to another owner, which publishes its own evidence.
-  if (!admission || admission.kind === "joined") return;
+  if (!admission || admission.kind === "joined") return false;
   let usable = false;
   try {
-    if (!admission.response.ok) return;
+    if (!admission.response.ok) return false;
     const data = await admission.response.json() as WhamUsageResponse;
-    if (data === null || typeof data !== "object" || Array.isArray(data)) return;
+    if (data === null || typeof data !== "object" || Array.isArray(data)) return false;
     // The main login may have changed while the read was in flight; never publish across it.
     if (!isMainQuotaDispatchLive(dispatch) || !matchesMainQuotaCredential(caller.bearer, caller.accountId)
-      || writerGeneration !== captureConfigGeneration() || !isQuotaDispatchCurrent(sequence)) return;
+      || writerGeneration !== captureConfigGeneration() || !isQuotaDispatchCurrent(sequence)) return false;
     observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), dispatch.writer, writerGeneration);
     const quota = parseUsageQuota(data);
-    if (!quota) return;
-    setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, parseMainPolicyUsageQuota(data),
+    if (!quota) return false;
+    const policyQuota = parseMainPolicyUsageQuota(data);
+    setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, policyQuota,
       undefined, false, false, isValidWhamHistoryObservation(data) ? quota : null);
     publishQuotaDispatch(sequence);
     usable = true;
+    return hasMainUsageObservation(policyQuota);
   } finally {
     admission.settle(usable);
   }
 }
 
-function abortable(promise: Promise<void>, signal?: AbortSignal): Promise<void> {
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   signal.throwIfAborted();
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
