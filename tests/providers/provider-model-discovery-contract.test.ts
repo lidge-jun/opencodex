@@ -866,6 +866,16 @@ describe("registry-owned provider model discovery", () => {
     expect(request.url).toBe(
       "https://nano-gpt.com/api/v1/models?detailed=true",
     );
+    expect(isRegistryModelDiscoveryUrl("nanogpt", request.url)).toBe(true);
+  });
+
+  test("NanoGPT detailed discovery excludes paused models but keeps unspecified availability", () => {
+    const entry = PROVIDER_REGISTRY.find(row => row.id === "nanogpt")!;
+    const discovery = resolveProviderModelDiscovery(entry.id, providerConfigSeed(entry));
+    const active = { id: "TEE/active", available: true, context_length: 262144, capabilities: { tool_calling: true } };
+    const unspecified = { id: "ordinary" };
+    expect(extractProviderModelItems({ data: [active, { id: "TEE/paused", available: false }, unspecified] }, discovery))
+      .toEqual({ ok: true, rawCount: 3, items: [active, unspecified] });
   });
 });
 

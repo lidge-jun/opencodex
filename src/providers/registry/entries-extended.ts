@@ -793,13 +793,20 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     preserveResponsesReasoningContent: true,
     note: "Domestic BigModel Coding Plan Responses endpoint; static model roster",
   },
-  { id: "nanogpt", label: "NanoGPT", baseUrl: "https://nano-gpt.com/api/v1", adapter: "openai-chat", authKind: "key", dashboardUrl: "https://nano-gpt.com/api", 
+  {
+    id: "nanogpt",
+    label: "NanoGPT",
+    baseUrl: "https://nano-gpt.com/api/v1",
+    adapter: "openai-chat",
+    authKind: "key",
+    dashboardUrl: "https://nano-gpt.com/api",
     modelDiscovery: {
-      query: {
-        // Required to get detailed model metadata from the NanoGPT catalog. Evidence: https://nano-gpt.com/docs/api-reference/models
-        detailed: "true"
-      }
-    }
+      path: "models",
+      // Detailed discovery includes paused models; preserve the default roster by excluding them.
+      // Evidence: https://nano-gpt.com/docs/api-reference/models
+      query: { detailed: "true" },
+      filter: { noneOf: [{ path: ["available"], equalsAny: [false] }] },
+    },
   },
   { id: "synthetic", label: "Synthetic", baseUrl: "https://api.synthetic.new/openai/v1", adapter: "openai-chat", authKind: "key", dashboardUrl: "https://synthetic.new" },
   // SiliconFlow publishes an OpenAI-compatible chat endpoint and a dynamic model catalog. Do not

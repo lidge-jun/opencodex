@@ -659,7 +659,8 @@ export function modelCapabilities(item: ProviderModelsApiItem): string[] | undef
     if (inspectedCapabilityFields > 256 || out.size >= 32) break;
     if (capabilityFields[key] === true) {
       const normalized = normalizedMetadataString(key, 64);
-      if (normalized) out.add(normalized);
+      // NanoGPT detailed rows use tool_calling for the canonical tools capability.
+      if (normalized) out.add(normalized === "tool_calling" ? "tools" : normalized);
     }
   }
   for (const field of ["supports_tools", "supports_tool_calling", "supports_function_calling"] as const) {
