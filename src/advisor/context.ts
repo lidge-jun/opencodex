@@ -409,14 +409,16 @@ export function neutralizeAdvisorMarkers(text: string): string {
  */
 export const ADVISOR_BACKOFF_NOTICE = "Advisor is unavailable. Continue the task independently. Skip repeat Advisor calls and failure updates for this task until the retry window expires, the settings change, or the operator requests a retry.";
 
-export function formatAdvisorUnavailable(kind: "preflight" | "manual" | "limit" | "budget" | "consent", error: string, backoff = false): string {
+export function formatAdvisorUnavailable(kind: "preflight" | "manual" | "limit" | "budget" | "consent" | "setup", error: string, backoff = false): string {
   const lead = kind === "limit"
     ? "Advisor consultation limit reached for this request; no further advice is available."
     : kind === "budget"
       ? "Advisor task consultation budget is exhausted or unavailable, so this consultation was not sent."
       : kind === "consent"
       ? "Advisor context-sharing consent is not current, so this consultation did not run and no task content was sent to an Advisor provider."
-      : "The advisor was consulted but is currently unavailable, so this consultation produced no advice.";
+      : kind === "setup"
+        ? "Advisor setup did not complete, so no consultation request was sent to the proxy."
+        : "The advisor was consulted but is currently unavailable, so this consultation produced no advice.";
   return [
     "<opencodex_advisor_unavailable>",
     lead,

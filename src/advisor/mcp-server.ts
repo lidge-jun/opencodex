@@ -122,8 +122,10 @@ export async function callAdvisorConsultApi(
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), Math.max(0, effectiveWaitMs) + MCP_TRANSPORT_MARGIN_MS);
   const requestSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  let runtimePrepared = false;
   try {
     if (options.prepareRuntime) await waitForPreflight(options.prepareRuntime, requestSignal);
+    runtimePrepared = true;
     const res = await runtimeRequest<Record<string, unknown>>(
       "/api/advisor/consult",
       {
@@ -162,20 +164,23 @@ export async function callAdvisorConsultApi(
         });
     return { content: [{ type: "text", text }] };
   } catch (error) {
+    const kind = runtimePrepared ? "manual" : "setup";
     if (deadline.signal.aborted && !signal?.aborted) {
-      return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable("manual", consultationId
-        ? "The local Advisor request timed out. Poll the same consultationId again."
-        : "The local Advisor request timed out; the consultation may still be running.") }] };
+      const timeout = `The local Advisor ${runtimePrepared ? "request" : "setup"} timed out`;
+      const detail = consultationId ? `${timeout}. Poll the same consultationId again.`
+        : runtimePrepared ? `${timeout}; the consultation may still be running.`
+        : `${timeout}. You can retry after setup completes.`;
+      return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable(kind, detail) }] };
     }
     if (error instanceof RuntimeApiError) {
       const detail = errorMessageFromBody(error.body, error.message);
       const formatted = error.body && typeof error.body === "object" && typeof (error.body as { content?: unknown }).content === "string"
         ? (error.body as { content: string }).content
-        : formatAdvisorUnavailable("manual", detail);
+        : formatAdvisorUnavailable(kind, detail);
       return { isError: true, content: [{ type: "text", text: formatted }] };
     }
     const msg = error instanceof Error ? error.message : String(error);
-    return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable("manual", msg) }] };
+    return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable(kind, msg) }] };
   } finally {
     clearTimeout(timer);
   }

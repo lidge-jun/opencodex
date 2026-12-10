@@ -49,7 +49,10 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
       put(`src/${worker}.ts`, `postMessage(${JSON.stringify(worker)});\n`);
     }
     copyFileSync(repoPath("src", "lib", "worker-embed.ts"), join(root, "src", "lib", "worker-embed.ts"));
-    for (const path of ["src/cli/standalone-entry.ts", "src/cli/launcher-context.ts", "src/update/codex-cli-update-launch-policy.mjs"]) {
+    for (const path of [
+      "src/cli/standalone-entry.ts", "src/cli/launcher-context.ts",
+      "src/config/config-dir.ts", "src/update/codex-cli-update-launch-policy.mjs",
+    ]) {
       put(path, readFileSync(repoPath(path), "utf8"));
     }
     put("src/observe-launch.ts", `
@@ -72,11 +75,12 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
       preflightEvents.push("load native readers");
     `);
     put("src/cli/root.ts", `
+      import { getConfigDir } from "../config/config-dir";
       import { preflightEvents } from "../preflight-events";
       preflightEvents.push("load CLI root");
 
       export async function runCli(args) {
-        preflightEvents.push({ runCli: args });
+        preflightEvents.push({ runCli: args, configDir: getConfigDir() });
         await new Promise(resolve => setImmediate(resolve));
         preflightEvents.push("preflight done");
       }
@@ -91,11 +95,16 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
         let input = "";
         process.stdin.setEncoding("utf8");
         for await (const chunk of process.stdin) input += chunk;
+        if (process.env.OCX_FIXTURE_CONSULT_CWD) process.chdir(process.env.OCX_FIXTURE_CONSULT_CWD);
         const requests = input.trim().split("\\n").map(line => JSON.parse(line));
         const toolRequests = requests.filter(request => request.method === "tools/call");
         const readyRequests = await Promise.all(toolRequests.map(async request => {
-          await prepareRuntime();
-          return { id: request.id, events: [...preflightEvents] };
+          try {
+            await prepareRuntime();
+            return { id: request.id, events: [...preflightEvents] };
+          } catch (error) {
+            return { id: request.id, error: error.message };
+          }
         }));
         console.log(JSON.stringify({ branch: "advisor", ...observeLaunch(), input, startupEvents, preflightEvents, readyRequests }));
       }
@@ -161,12 +170,31 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
     expect(runWithInput(advisorArgs)).toEqual({ ...discovery, managedRelease: null });
     expect(runWithInput([proofArg, ...advisorArgs])).toEqual({ ...discovery, managedRelease: true });
 
-    const concurrentInput = input + [2, 3]
-      .map(id => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call" }) + "\n").join("");
-    const preflightEvents = ["load native readers", "load CLI root", { runCli: advisorArgs }, "preflight done"];
+    const toolCall = (id: number) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call" }) + "\n";
+    const concurrentInput = input + toolCall(2) + toolCall(3);
+    const preflightEvents = ["load native readers", "load CLI root", { runCli: advisorArgs, configDir: configHome }, "preflight done"];
     expect(runWithInput([proofArg, ...advisorArgs], env, concurrentInput)).toEqual({
       ...discovery, managedRelease: true, input: concurrentInput, preflightEvents,
       readyRequests: [{ id: 2, events: preflightEvents }, { id: 3, events: preflightEvents }],
+    });
+    // Moving away from the launch cwd before a tool call must not rebase a
+    // relative home. Windows also exercises this without deleting an open cwd.
+    const movedCwd = join(root, "new-cwd");
+    mkdirSync(movedCwd);
+    const consultInput = input + toolCall(2);
+    expect(runWithInput(advisorArgs, {
+      ...env, OPENCODEX_HOME: "selected-home", OCX_FIXTURE_CONSULT_CWD: movedCwd,
+    }, consultInput)).toEqual({
+      ...discovery, managedRelease: null, configHome: "selected-home", input: consultInput, preflightEvents,
+      readyRequests: [{ id: 2, events: preflightEvents }],
+    });
+    const invalidHome = { ...env, OPENCODEX_HOME: "./undefined" };
+    expect(runWithInput(advisorArgs, invalidHome)).toEqual({
+      ...discovery, managedRelease: null, configHome: "./undefined",
+    });
+    expect(runWithInput(advisorArgs, invalidHome, consultInput)).toEqual({
+      ...discovery, managedRelease: null, configHome: "./undefined", input: consultInput,
+      readyRequests: [{ id: 2, error: 'OPENCODEX_HOME resolved to "undefined"; set it to a config directory' }],
     });
     const failedAdvisor = Bun.spawnSync([binary, ...advisorArgs], {
       cwd: root, env: { ...env, OCX_FIXTURE_ADVISOR_FAIL: "1" }, stdin: "ignore", timeout: 10000,

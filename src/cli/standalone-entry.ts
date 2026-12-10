@@ -7,8 +7,12 @@ if (args.length === 2 && args[0] === "advisor" && args[1] === "mcp"
   && process.env.OCX_UPDATE_RESTART_CHILD === undefined) {
   initializeNodeLauncherContext();
   try {
+    const { getConfigDir } = await import("../config/config-dir");
+    // Cache the config home while the launch directory is still available.
+    try { getConfigDir(); } catch { /* Report path resolution failures through the tool call. */ }
     const { serveAdvisorMcp } = await import("../advisor/mcp-server");
     const preflight = async () => {
+      getConfigDir();
       await import("../lib/process-holder-native");
       const { runCli } = await import("./root");
       await runCli(args);

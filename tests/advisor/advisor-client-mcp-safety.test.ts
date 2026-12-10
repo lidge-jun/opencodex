@@ -42,18 +42,22 @@ describe("Advisor client MCP safety", () => {
     expect(readBoundedTranscriptFile(path)).toBeUndefined();
   });
   test("MCP call bounds a stalled local HTTP response body", async () => {
+    const bodyStarted = Promise.withResolvers<void>();
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = new ReadableStream<Uint8Array>({
-        start(controller) { init?.signal?.addEventListener("abort", () => controller.error(new Error("aborted")), { once: true }); },
+        start(controller) {
+          init?.signal?.addEventListener("abort", () => controller.error(new Error("aborted")), { once: true });
+          bodyStarted.resolve();
+        },
       });
       return new Response(body, { headers: { "content-type": "application/json" } });
     }) as typeof fetch;
     const result = await Promise.race([
       callAdvisorConsultApi({ consultationId: "existing" }, { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 }),
-      Bun.sleep(1500).then(() => null),
+      bodyStarted.promise.then(() => Bun.sleep(1500)).then(() => null),
     ]);
     expect(result?.isError).toBe(true);
-    expect(result?.content[0]?.text).toContain("timed out");
+    expect(result?.content[0]?.text).toContain("Poll the same consultationId again.");
   });
   test("MCP call bounds a stalled fetch and preserves caller cancellation", async () => {
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) =>
@@ -63,7 +67,7 @@ describe("Advisor client MCP safety", () => {
       })) as typeof fetch;
     const result = await callAdvisorConsultApi({ question: "test" }, { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain("timed out");
+    expect(result.content[0]?.text).toContain("the consultation may still be running");
     const caller = new AbortController();
     caller.abort();
     const cancelled = await callAdvisorConsultApi({ question: "test" }, { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 }, caller.signal);
@@ -99,6 +103,24 @@ describe("Advisor client MCP safety", () => {
     } finally {
       release.resolve();
     }
+  });
+  test("a setup deadline reports that the question was never sent and allows a fresh call", async () => {
+    const ready = Promise.withResolvers<void>();
+    let sends = 0;
+    const fetchImpl = (async () => {
+      sends++;
+      return Response.json({ status: "completed", content: "done" });
+    }) as typeof fetch;
+    const options = { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0, prepareRuntime: () => ready.promise };
+    const result = await callAdvisorConsultApi({ question: "review" }, options);
+    ready.resolve();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("setup timed out");
+    expect(result.content[0]?.text).toContain("no consultation request was sent");
+    expect(result.content[0]?.text).not.toContain("may still be running");
+    expect(sends).toBe(0);
+    expect((await callAdvisorConsultApi({ question: "review" }, options)).content[0]?.text).toBe("done");
+    expect(sends).toBe(1);
   });
   test("MCP identifiers scope budgets without selecting local transcripts", async () => {
     const bodies: Array<Record<string, unknown>> = [];
