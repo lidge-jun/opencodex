@@ -86,7 +86,7 @@ interface TurnOptions {
   messages?: unknown[]; tools?: unknown[]; frames?: Rec[]; gptFirst?: boolean; gptOnly?: boolean; nativeRollout?: boolean; requestId?: string;
   spend?: OcxConfig["spend"]; rootId?: string; policyDuringPlan?: OcxConfig["spend"]; proxyAdvisor?: boolean;
   toolChoice?: Rec;
-  visionPort?: number; cacheRetention?: "none"; system?: string;
+  visionPort?: number;
 }
 
 async function claudeTurn(options: TurnOptions = {}): Promise<{ wires: Wire[]; status: number; body: string; logCtx: RequestLogContext }> {
@@ -109,7 +109,7 @@ async function claudeTurn(options: TurnOptions = {}): Promise<{ wires: Wire[]; s
   const anth = { provider: providerName, model: MODEL };
   const gpt = { provider: "gpt", model: "g" };
   const config = {
-    port: options.visionPort ?? 0, defaultProvider: providerName, cacheRetention: options.cacheRetention,
+    port: options.visionPort ?? 0, defaultProvider: providerName,
     spend: options.spend,
     claudeCode: { nativePassthrough: false },
     webSearchSidecar: { enabled: false },
@@ -146,7 +146,7 @@ async function claudeTurn(options: TurnOptions = {}): Promise<{ wires: Wire[]; s
       body: JSON.stringify({
         model: options.model ?? (options.direct ? `${providerName}/${MODEL}` : "combo/waterfall"), max_tokens: 64, stream: options.stream ?? true,
         tools: options.tools ?? [READ, ADVISOR],
-        tool_choice: options.toolChoice, system: options.system,
+        tool_choice: options.toolChoice,
         messages: options.messages ?? [{ role: "user", content: "Plan the shutdown." }],
       }),
     }), config, logCtx, { requestId: options.requestId ?? `advisor-turn-${crypto.randomUUID()}`, start: Date.now() });
@@ -510,38 +510,17 @@ describe("advisor declarations on the translated Messages lane", () => {
     expect(betas(wires[0]!)).toContain(BETA);
   });
 
-  test("a deferred Advisor leaves the breakpoint on the preceding eager tool", async () => {
-    const { wires, status } = await claudeTurn({ tools: [READ, { ...ADVISOR, defer_loading: true }] });
+  test("Claude Code's deferred advisor reaches api.anthropic.com without defer_loading", async () => {
+    const { wires, status } = await claudeTurn({ tools: [{ ...READ, defer_loading: true }, { ...ADVISOR, defer_loading: true }] });
     expect(status).toBe(200);
     const tools = wires[0]!.body.tools as Rec[];
-    expect(tools[0]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
-    expect(tools[1]).toMatchObject({ ...ADVISOR, defer_loading: true });
-    expect(tools[1]!.cache_control).toBeUndefined();
-  });
-
-  test("deferred web search leaves the breakpoint on eager web fetch", async () => {
-    const fetchTool = { type: "web_fetch_20250910", name: "web_fetch" };
-    const search = { type: "web_search_20250305", name: "web_search", defer_loading: true };
-    const { wires, status } = await claudeTurn({ tools: [fetchTool, search] });
-    expect(status).toBe(200);
-    const tools = wires[0]!.body.tools as Rec[];
-    expect(tools[0]).toMatchObject({ ...fetchTool, cache_control: { type: "ephemeral", ttl: "1h" } });
-    expect(tools[1]).toEqual(search);
-  });
-
-  test("all deferred tools leave the breakpoint budget for the system", async () => {
-    const { wires, status } = await claudeTurn({ system: "System instructions", tools: [{ ...ADVISOR, defer_loading: true }] });
-    expect(status).toBe(200);
-    const body = wires[0]!.body;
-    expect(body.tools).toEqual([{ ...ADVISOR, defer_loading: true }]);
-    expect((body.system as Rec[]).some(block => block.cache_control != null)).toBe(true);
-  });
-
-  test("cache retention none preserves deferred tools without breakpoints", async () => {
-    const { wires, status } = await claudeTurn({ cacheRetention: "none", system: "System instructions", tools: [READ, { ...ADVISOR, defer_loading: true }] });
-    expect(status).toBe(200);
-    expect((wires[0]!.body.tools as Rec[])[1]).toMatchObject({ ...ADVISOR, defer_loading: true });
-    expect(JSON.stringify(wires[0]!.body)).not.toContain("cache_control");
+    expect(tools.map(tool => tool.name)).toEqual(["Read", "advisor"]);
+    expect(tools[1]).toMatchObject(ADVISOR);
+    expect(tools.some(tool => "defer_loading" in tool)).toBe(false);
+    // The invalid combination is fixed by dropping deferral, not caching: under first-party default
+    // retention the last tool, the Advisor, still carries the adapter's own 1h breakpoint.
+    expect(tools[1]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(betas(wires[0]!)).toContain(BETA);
   });
 
   test("an Anthropic-compatible gateway does not receive it by default", async () => {

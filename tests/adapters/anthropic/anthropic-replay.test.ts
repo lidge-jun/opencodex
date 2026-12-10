@@ -108,34 +108,3 @@ test("optional capture pressure does not replace a healthy adapter terminal", as
     expect(budget.snapshot().currentBytes).toBe(0);
   } finally { cleanup(); budget.dispose(); }
 });
-
-
-test("an external replay message breakpoint leaves tools and system unmarked", async () => {
-  const response = new Response();
-  const budget = createTranslatorBudget({ maxTurnBytes: 100_000 });
-  const cleanup = enableAnthropicReplayCapture(response);
-  const capture = createAnthropicReplayCapture(response, budget)!;
-  const external = { type: "ephemeral", ttl: "1h" };
-  capture.accept({ type: "message_start" });
-  capture.accept({ type: "content_block_start", index: 0, content_block: { type: "text", text: "prior", cache_control: external } });
-  capture.accept({ type: "content_block_stop", index: 0 });
-  capture.accept({ type: "message_stop" });
-  const done = { type: "done" } as const;
-  capture.finish(done);
-  const snapshot = takeAnthropicReplay(done)!;
-  const message = { role: "assistant" as const, content: [{ type: "text" as const, text: "prior" }], timestamp: 0 };
-  bindAnthropicReplay(message, snapshot);
-  try {
-    const adapter = createAnthropicAdapter({ adapter: "anthropic", baseUrl: "https://api.anthropic.com", apiKey: "fixture" });
-    const request = await adapter.buildRequest({ modelId: "claude-opus-5-5", stream: false, options: {},
-      context: { systemPrompt: ["System"], messages: [message], tools: [{ name: "Read", description: "read", parameters: { type: "object", properties: {} } }] },
-      _anthropicServerTools: [{ type: "advisor_20260301", name: "advisor", model: "claude-opus-4-8", defer_loading: true }],
-    });
-    const body = JSON.parse(String(request.body));
-    expect(body.messages[0].content).toEqual([{ type: "text", text: "prior", cache_control: external }]);
-    expect(body.tools[0].cache_control).toBeUndefined();
-    expect(body.tools[1]).toMatchObject({ defer_loading: true });
-    expect(body.tools[1].cache_control).toBeUndefined();
-    expect(body.system.every((block: Record<string, unknown>) => block.cache_control === undefined)).toBe(true);
-  } finally { snapshot.release(); cleanup(); budget.dispose(); }
-});
