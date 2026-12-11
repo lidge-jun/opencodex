@@ -96,8 +96,8 @@ const KILL_GRACE_MS = 2_000;
 const REAP_TIMEOUT_MS = 5_000;
 
 export type AcquireSlotResult =
-  | { ok: true; release: () => void; markCleanupUnconfirmed?: () => void }
-  | { ok: false; reason: "concurrency_limit" | "workspace_busy" };
+  | { ok: true; release: () => void; markCleanupUnconfirmed?: () => boolean }
+  | { ok: false; reason: "concurrency_limit" | "workspace_busy" | "lock_unavailable" };
 
 export interface AgyDelegationLimiter {
   tryAcquire(limit: number, workspacePath?: string, platform?: NodeJS.Platform): AcquireSlotResult;
@@ -128,6 +128,7 @@ export function createAgyDelegationLimiter(): AgyDelegationLimiter {
         markCleanupUnconfirmed: () => {
           tainted = true;
           if (workspacePath) taintedWorkspaces.add(workspacePath);
+          return true;
         },
         release: () => {
           if (released) return;
@@ -141,8 +142,6 @@ export function createAgyDelegationLimiter(): AgyDelegationLimiter {
   };
 }
 
-const defaultLimiter = createAgyDelegationLimiter();
-
 interface CrossProcessLockEntry {
   id: string;
   pid: number;
@@ -152,6 +151,16 @@ interface CrossProcessLockEntry {
 }
 
 const liveProcessSlotIds = new Set<string>();
+const localTaintedWorkspaces = new Map<string, Set<string>>();
+
+function addLocalTaintedWorkspace(configDir: string, workspacePath: string): void {
+  let set = localTaintedWorkspaces.get(configDir);
+  if (!set) {
+    set = new Set<string>();
+    localTaintedWorkspaces.set(configDir, set);
+  }
+  set.add(workspacePath);
+}
 
 function isPidAlive(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -222,6 +231,14 @@ function acquireCrossProcessSlot(
   workspacePath: string,
   platform: NodeJS.Platform,
 ): AcquireSlotResult {
+  const localTainted = localTaintedWorkspaces.get(configDir);
+  if (localTainted) {
+    for (const held of localTainted) {
+      if (isPathWithinRoot(workspacePath, held, platform) || isPathWithinRoot(held, workspacePath, platform)) {
+        return { ok: false, reason: "workspace_busy" };
+      }
+    }
+  }
   try {
     return withLockMutex(configDir, statePath => {
       const entries = pruneLiveEntries(readLockEntries(statePath));
@@ -242,10 +259,12 @@ function acquireCrossProcessSlot(
       writeFileSync(statePath, JSON.stringify(entries), "utf8");
       let released = false;
       let tainted = false;
+      let taintPersisted = false;
       return {
         ok: true,
         markCleanupUnconfirmed: () => {
           tainted = true;
+          addLocalTaintedWorkspace(configDir, workspacePath);
           try {
             withLockMutex(configDir, p => {
               const cur = pruneLiveEntries(readLockEntries(p)).map(e =>
@@ -253,13 +272,18 @@ function acquireCrossProcessSlot(
               );
               writeFileSync(p, JSON.stringify(cur), "utf8");
             });
+            taintPersisted = true;
+            return true;
           } catch {
-            /* best-effort taint persistence */
+            return false;
           }
         },
         release: () => {
           if (released) return;
           released = true;
+          if (tainted && !taintPersisted) {
+            return;
+          }
           liveProcessSlotIds.delete(id);
           if (tainted) return;
           try {
@@ -274,12 +298,13 @@ function acquireCrossProcessSlot(
       };
     });
   } catch {
-    return defaultLimiter.tryAcquire(limit, workspacePath, platform);
+    return { ok: false, reason: "lock_unavailable" };
   }
 }
 
 /** Clear tainted unconfirmed-cleanup workspace locks after human operator verification/reset. */
 export function clearUnconfirmedDelegationLocks(configDir = getConfigDir()): void {
+  localTaintedWorkspaces.delete(configDir);
   try {
     withLockMutex(configDir, statePath => {
       const cur = pruneLiveEntries(readLockEntries(statePath)).filter(e => !e.unconfirmedCleanup);
@@ -544,6 +569,15 @@ export async function runAgyDelegatedTask(
     ? deps.limiter.tryAcquire(maxConcurrent, workspaceResult.workspacePath, platform)
     : acquireCrossProcessSlot(configDir, maxConcurrent, workspaceResult.workspacePath, platform);
   if (!slot.ok) {
+    if (slot.reason === "lock_unavailable") {
+      return makeFailureResult(
+        startedAt,
+        "unavailable",
+        "delegation_lock_unavailable",
+        "Could not acquire the shared Antigravity delegation lock; refusing to admit overlapping work.",
+        { executionMode: effectiveMode },
+      );
+    }
     return makeFailureResult(
       startedAt,
       "busy",
@@ -732,6 +766,12 @@ export async function runAgyDelegatedTask(
         }
       }
 
+      if (remainingMs() <= 0) {
+        return makeFailureResult(startedAt, "timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`, {
+          executionMode: effectiveMode,
+        });
+      }
+
       try {
         child = spawnChild(executable.path, [...AGY_DELEGATION_ARGS], {
           cwd: workspaceResult.workspacePath,
@@ -741,31 +781,110 @@ export async function runAgyDelegatedTask(
         return makeFailureResult(startedAt, "unavailable", "agy_spawn_failed", AGY_INSTALL_HINT, { executionMode: effectiveMode });
       }
 
-      if (pinnedIdentity) {
-        let identityMatches = false;
-        try {
-          const [postStat, postReal] = await Promise.all([
-            lstat(workspaceResult.workspacePath),
-            realpath(workspaceResult.workspacePath),
-          ]);
-          identityMatches = postStat.isDirectory()
-            && !postStat.isSymbolicLink()
-            && postStat.dev === pinnedIdentity.dev
-            && postStat.ino === pinnedIdentity.ino
-            && postReal === workspaceResult.workspacePath;
-        } catch {
-          identityMatches = false;
+      const activeChild = child;
+      let earlySpawnError: NodeJS.ErrnoException | undefined;
+      let earlyCloseCode: number | null | undefined;
+      const onEarlyError = (error: NodeJS.ErrnoException): void => {
+        earlySpawnError = error;
+        spawnFailed = agySpawnCreatedNoProcess(activeChild, error);
+      };
+      const onEarlyClose = (code: number | null): void => {
+        childClosed = true;
+        earlyCloseCode = code;
+      };
+      activeChild.on("error", onEarlyError);
+      activeChild.on("close", onEarlyClose);
+
+      let postcheckFailed = false;
+      try {
+        if (pinnedIdentity) {
+          let identityMatches = false;
+          try {
+            const [postStat, postReal] = await Promise.all([
+              lstat(workspaceResult.workspacePath),
+              realpath(workspaceResult.workspacePath),
+            ]);
+            identityMatches = postStat.isDirectory()
+              && !postStat.isSymbolicLink()
+              && postStat.dev === pinnedIdentity.dev
+              && postStat.ino === pinnedIdentity.ino
+              && postReal === workspaceResult.workspacePath;
+          } catch {
+            identityMatches = false;
+          }
+          if (!identityMatches) {
+            postcheckFailed = true;
+          }
         }
-        if (!identityMatches) {
-          await reapChild(child, true).catch(() => { /* best-effort reap on identity mismatch */ });
-          return makeFailureResult(startedAt, "invalid_request", "invalid_workspace", "Workspace target changed during child launch.", {
-            executionMode: effectiveMode,
-          });
-        }
+      } finally {
+        activeChild.off("error", onEarlyError);
+        activeChild.off("close", onEarlyClose);
       }
 
-      const activeChild = child;
-      const sessionBudgetMs = Math.max(1, remainingMs());
+      const reapAndBuildCleanupSuffix = async (immediate: boolean): Promise<string> => {
+        if (spawnFailed || (childClosed && platform === "win32")) return "";
+        try {
+          await reapChild(activeChild, immediate);
+          return "";
+        } catch (error) {
+          if (error instanceof AgyAcpCleanupError) {
+            retainTempWorkspace = true;
+            cleanupUnconfirmed = true;
+            cleanupErrorMessage = error.message;
+            const persisted = slot.markCleanupUnconfirmed?.() !== false;
+            return persisted ? error.message : `${error.message}; shared lock persistence failed, workspace remains blocked locally`;
+          }
+          throw error;
+        }
+      };
+
+      if (postcheckFailed) {
+        const cleanupMsg = await reapAndBuildCleanupSuffix(true);
+        return makeFailureResult(
+          startedAt,
+          "invalid_request",
+          "invalid_workspace",
+          cleanupMsg ? `Workspace target changed during child launch. (${cleanupMsg})` : "Workspace target changed during child launch.",
+          { executionMode: effectiveMode, ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) },
+        );
+      }
+
+      if (earlySpawnError) {
+        const cleanupMsg = await reapAndBuildCleanupSuffix(true);
+        return makeFailureResult(
+          startedAt,
+          "unavailable",
+          "agy_spawn_failed",
+          cleanupMsg ? `${AGY_INSTALL_HINT} (${cleanupMsg})` : AGY_INSTALL_HINT,
+          { executionMode: effectiveMode, ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) },
+        );
+      }
+
+      if (earlyCloseCode !== undefined) {
+        const cleanupMsg = await reapAndBuildCleanupSuffix(true);
+        const exitMsg = `Antigravity CLI exited before ACP startup (exit code ${earlyCloseCode ?? "null"}).`;
+        return makeFailureResult(
+          startedAt,
+          "failed",
+          "agy_acp_protocol",
+          cleanupMsg ? `${exitMsg} (${cleanupMsg})` : exitMsg,
+          { executionMode: effectiveMode, ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) },
+        );
+      }
+
+      const sessionBudgetMs = remainingMs();
+      if (sessionBudgetMs <= 0) {
+        const cleanupMsg = await reapAndBuildCleanupSuffix(true);
+        const timeoutMsg = `The delegated task exceeded the ${timeoutMs} ms timeout.`;
+        return makeFailureResult(
+          startedAt,
+          "timed_out",
+          "agy_delegation_timeout",
+          cleanupMsg ? `${timeoutMsg} (${cleanupMsg})` : timeoutMsg,
+          { executionMode: effectiveMode, ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) },
+        );
+      }
+
       const outcome = await driveDelegationSession({
         child: activeChild,
         workspacePath: workspaceResult.workspacePath,
@@ -792,7 +911,10 @@ export async function runAgyDelegatedTask(
             retainTempWorkspace = true;
             cleanupUnconfirmed = true;
             cleanupErrorMessage = error.message;
-            slot.markCleanupUnconfirmed?.();
+            const persisted = slot.markCleanupUnconfirmed?.() !== false;
+            if (!persisted) {
+              cleanupErrorMessage = `${error.message}; shared lock persistence failed, workspace remains blocked locally`;
+            }
             if (outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
               const afterGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit, { platform });
               const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit, undefined, { platform });
@@ -886,7 +1008,7 @@ function classifySessionResult(params: {
   const { startedAt, outcome, gitDiff, effectiveMode, cliVersion, cleanupUnconfirmed, cleanupErrorMessage } = params;
   const agentReportedOutcome = classifyAgentReportedOutcome(outcome.outputText);
   const permissionRefused = outcome.permissionRefusals > 0;
-  const hasEdits = gitDiff.changedFiles.length > 0 || gitDiff.headChanged;
+  const hasEdits = gitDiff.changedFiles.length > 0;
   const hasOutput = outcome.outputText.trim().length > 0;
   const hasPartialWork = hasEdits || hasOutput;
 

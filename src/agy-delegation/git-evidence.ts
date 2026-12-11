@@ -72,16 +72,25 @@ function defaultRunGitCommand(
   });
 }
 
-function normalizePosixPath(p: string): string {
-  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+function normalizeGitPath(p: string): string {
+  return p.replace(/^\.\//, "").replace(/\/+$/, "");
 }
 
-function computeWorkspacePrefix(repoRoot: string, workspaceDir: string, platform: NodeJS.Platform): string {
+function computeWorkspacePrefix(repoRoot: string, workspaceDir: string, platform: NodeJS.Platform): string | null {
   const pathImpl = platform === "win32" ? win32 : posix;
   const rel = pathImpl.relative(repoRoot, workspaceDir);
   if (!rel || rel === ".") return "";
-  if (rel.startsWith("..") || pathImpl.isAbsolute(rel)) return "";
-  return normalizePosixPath(rel);
+  if (
+    rel === ".."
+    || rel.startsWith(`..${pathImpl.sep}`)
+    || rel.startsWith("../")
+    || rel.startsWith("..\\")
+    || pathImpl.isAbsolute(rel)
+  ) {
+    return null;
+  }
+  const normalized = platform === "win32" ? rel.replace(/\\/g, "/") : rel;
+  return normalized.replace(/\/+$/, "");
 }
 
 /** Rebase a repository-root-relative path to the delegated workspace, or return null if outside. */
@@ -90,7 +99,7 @@ export function rebaseRepoPathToWorkspace(
   workspacePrefix: string,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const clean = normalizePosixPath(repoRelPath);
+  const clean = normalizeGitPath(repoRelPath);
   if (!clean) return null;
   if (!workspacePrefix) return clean;
   const prefix = `${workspacePrefix}/`;
@@ -239,11 +248,13 @@ export async function captureGitWorkspaceSnapshot(
       /* keep workspaceDir if realpath unavailable */
     }
     const workspacePrefix = computeWorkspacePrefix(repoRoot, canonicalWorkspace, platform);
+    if (workspacePrefix === null) return null;
+    const scopeArgs = workspacePrefix ? ["--", workspacePrefix] : [];
 
     const [headOut, statusOut, cachedOut, fileModeOut] = await Promise.all([
       runGit(repoRoot, ["rev-parse", "--verify", "HEAD"], timeoutMs),
-      runGit(repoRoot, ["status", "--porcelain=v1", "-z", "-uall"], timeoutMs),
-      runGit(repoRoot, ["diff", "--cached", "--raw", "-z"], timeoutMs),
+      runGit(repoRoot, ["status", "--porcelain=v1", "-z", "-uall", ...scopeArgs], timeoutMs),
+      runGit(repoRoot, ["diff", "--cached", "--raw", "-z", ...scopeArgs], timeoutMs),
       runGit(repoRoot, ["config", "--type=bool", "core.filemode"], timeoutMs),
     ]);
     if (statusOut === null) return null;
@@ -357,9 +368,10 @@ export async function diffGitWorkspaceSnapshots(
 
   const headChanged = before.headSha !== after.headSha;
   if (headChanged && after.headSha) {
+    const scopeArgs = after.workspacePrefix ? ["--", after.workspacePrefix] : [];
     const diffArgs = before.headSha
-      ? ["diff", "--name-only", "--no-renames", "-z", before.headSha, after.headSha]
-      : ["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--root", after.headSha];
+      ? ["diff", "--name-only", "--no-renames", "-z", before.headSha, after.headSha, ...scopeArgs]
+      : ["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--root", after.headSha, ...scopeArgs];
     const committedOut = await runGit(after.repoRoot, diffArgs, timeoutMs);
     if (committedOut === null) {
       incomplete = true;

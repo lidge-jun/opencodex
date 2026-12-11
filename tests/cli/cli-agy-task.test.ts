@@ -285,5 +285,51 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(warnCode).toBe(0);
     expect(sawSignal).toBe(true);
     expect(out.join("\n")).toContain("Observed changed files: unavailable");
+
+    // status skips binary discovery and config refuses unrelated edits when invalidBinaryPath is present
+    out.length = 0;
+    const badBinDiag = {
+      config: { port: 10100, defaultProvider: "openai", providers: {}, agyDelegation: { enabled: true, binaryPath: "relative/agy", allowedWorkspaces: [ws] } },
+      source: "file" as const,
+      path: join(root, "c.json"),
+      error: null,
+    };
+    const badBinStatus = await runAgyTaskCommand(["status", "--json"], {
+      configDir,
+      env: { OPENCODEX_AGY_BIN: process.execPath },
+      readConfig: () => badBinDiag as never,
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(badBinStatus).toBe(0);
+    expect(JSON.parse(out[0]!) as { invalidBinaryPath?: boolean; resolvedBinary: string | null }).toMatchObject({
+      invalidBinaryPath: true,
+      resolvedBinary: null,
+    });
+
+    out.length = 0;
+    const unrelatedEditCode = await runAgyTaskCommand(["config", "--timeout-ms", "120000", "--json"], {
+      configDir,
+      env: {},
+      readConfig: () => badBinDiag as never,
+      saveConfig: () => { throw new Error("should not save"); },
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(unrelatedEditCode).toBe(1);
+    expect((JSON.parse(out[0]!) as { error: string }).error).toBe("invalid_configuration");
+
+    out.length = 0;
+    let savedCleared: unknown;
+    const clearBinCode = await runAgyTaskCommand(["config", "--agy-bin", "-", "--json"], {
+      configDir,
+      env: {},
+      readConfig: () => badBinDiag as never,
+      saveConfig: cfg => { savedCleared = cfg.agyDelegation; },
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(clearBinCode).toBe(0);
+    expect((savedCleared as { binaryPath?: string }).binaryPath).toBeUndefined();
   });
 });

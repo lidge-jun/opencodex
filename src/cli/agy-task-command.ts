@@ -372,6 +372,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   if (!parsed) return printUsageError(stderr);
 
   if (parsed.subcommand === "mcp") {
+    let publishedToDisk = false;
     try {
       const serve = deps.serveMcp ?? (async opts => (await import("../agy-delegation/mcp-server")).serveAgyDelegationMcp(opts));
       await serve({
@@ -395,7 +396,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
     const resolved = configUnavailable
       ? resolveAgyDelegationConfig(undefined)
       : resolveAgyDelegationConfig(diag.config.agyDelegation);
-    const binary = configUnavailable
+    const binary = configUnavailable || resolved.invalidBinaryPath
       ? undefined
       : resolveDelegationBinary({ configBinaryPath: resolved.binaryPath, env });
     const execInfo = binary ? readAgyExecutable(binary) : undefined;
@@ -438,6 +439,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
       return rejectAgentDrivenMutation(parsed.json, env, stdout, stderr);
     }
 
+    let publishedToDisk = false;
     try {
       const preparedWorkspaces: string[] = [];
       const removedWorkspaces = new Set<string>();
@@ -454,7 +456,8 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
         }
         for (const ws of parsed.removeWorkspaces) {
           removedWorkspaces.add(ws);
-          try {
+          let publishedToDisk = false;
+    try {
             removedWorkspaces.add(await realpath(ws));
           } catch {
             /* ignore missing path when removing */
@@ -474,10 +477,12 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
           return { unavailable: diag.error ?? "Configuration could not be read safely." };
         }
         const current = resolveAgyDelegationConfig(diag.config.agyDelegation);
+        const rawBinaryPath = (diag.config.agyDelegation as { binaryPath?: unknown } | undefined)?.binaryPath;
         let next: OcxAgyDelegationConfig;
         if (parsed.subcommand === "disable") {
+          const preservedBinary = typeof rawBinaryPath === "string" ? rawBinaryPath : current.binaryPath;
           next = {
-            ...(current.binaryPath ? { binaryPath: current.binaryPath } : {}),
+            ...(preservedBinary ? { binaryPath: preservedBinary } : {}),
             ...(current.allowedWorkspaces.length ? { allowedWorkspaces: current.allowedWorkspaces } : {}),
             defaultTimeoutMs: current.defaultTimeoutMs,
             maxConcurrentTasks: current.maxConcurrentTasks,
@@ -485,6 +490,9 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
             enabled: false,
           };
         } else if (parsed.subcommand === "enable") {
+          if (current.invalidBinaryPath && parsed.binaryPath === undefined) {
+            throw new Error("Configured agyDelegation.binaryPath is invalid; provide a valid --agy-bin <abs> or clear it explicitly before enabling.");
+          }
           const canonicalWorkspaces = new Set([...current.allowedWorkspaces, ...preparedWorkspaces]);
           if (canonicalWorkspaces.size > MAX_ALLOWED_WORKSPACES) {
             throw new Error(`allowedWorkspaces supports at most ${MAX_ALLOWED_WORKSPACES} entries.`);
@@ -499,13 +507,16 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
             executionMode: parsed.executionMode ?? current.executionMode ?? "default",
           };
         } else {
+          if (current.enabled && current.invalidBinaryPath && parsed.binaryPath === undefined) {
+            throw new Error("Configured agyDelegation.binaryPath is invalid; provide a valid --agy-bin <abs> or clear it with --agy-bin -.");
+          }
           const workspaceSet = new Set(current.allowedWorkspaces);
           for (const ws of preparedWorkspaces) workspaceSet.add(ws);
           for (const ws of removedWorkspaces) workspaceSet.delete(ws);
           if (workspaceSet.size > MAX_ALLOWED_WORKSPACES) {
             throw new Error(`allowedWorkspaces supports at most ${MAX_ALLOWED_WORKSPACES} entries.`);
           }
-          let binaryPath = current.binaryPath;
+          let binaryPath: string | undefined = typeof rawBinaryPath === "string" ? rawBinaryPath : current.binaryPath;
           if (parsed.binaryPath === null) {
             binaryPath = undefined;
           } else if (parsed.binaryPath !== undefined) {
@@ -521,6 +532,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
           };
         }
         save({ ...diag.config, agyDelegation: next });
+        publishedToDisk = true;
         return next;
       });
 
@@ -540,7 +552,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
       return 0;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      if (error instanceof ConfigWritePublishedError) {
+      if (error instanceof ConfigWritePublishedError || publishedToDisk) {
         const message = `${msg} Run \`ocx agy-task status\` to verify the persisted configuration.`;
         if (parsed.json) {
           stdout(JSON.stringify({ ok: false, error: "config_write_published_incomplete", published: true, message }));
@@ -558,6 +570,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   // subcommand === "run"
   let taskText = parsed.task;
   if (parsed.taskStdin) {
+    let publishedToDisk = false;
     try {
       if (deps.readStdin) {
         taskText = await deps.readStdin();
@@ -565,7 +578,8 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
         const reader = Bun.stdin.stream().getReader();
         const decoder = new TextDecoder();
         let text = "";
-        try {
+        let publishedToDisk = false;
+    try {
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;

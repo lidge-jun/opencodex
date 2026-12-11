@@ -1153,5 +1153,60 @@ describe("agy-delegation runner and workspace security", () => {
     expect(blockedByTaint.status).toBe("busy");
     expect(blockedByTaint.diagnostics.code).toBe("workspace_busy");
     clearUnconfirmedDelegationLocks(configDir);
+
+    const { workspace: tempWs4 } = createFakeTempWorkspace(root);
+    const childAfterReset = new FakeAgyChild();
+    attachScriptedAcp(childAfterReset, ({ frameId }) => {
+      setTimeout(() => childAfterReset.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 15);
+    });
+    const admittedAfterReset = await runAgyDelegatedTask(
+      { task: "Allowed after operator reset", workspace: pkgApi },
+      { config: autoCfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => tempWs4,
+        reap: async () => childAfterReset.finishExit(0),
+        spawn: (() => childAfterReset as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+      },
+    );
+    expect(admittedAfterReset.status).toBe("completed");
+
+    // 6. `..notes` subdirectory workspace scoping & POSIX literal backslash preservation
+    const { parseGitPorcelainZ } = await import("../../src/agy-delegation/git-evidence");
+    const posixParsed = parseGitPorcelainZ("?? ..notes/a\\b\0?? out.ts\0", 200, "..notes", "linux");
+    expect([...posixParsed.statuses.keys()]).toEqual(["a\\b"]);
+
+    // 7. Repository-wide HEAD commit outside delegated workspace does NOT turn permission_refused into partial
+    const { workspace: tempWs5 } = createFakeTempWorkspace(root);
+    const childSiblingCommit = new FakeAgyChild();
+    attachScriptedAcp(childSiblingCommit, ({ sessionId, frameId }) => {
+      childSiblingCommit.emitFrame({ jsonrpc: "2.0", id: 77, method: "session/request_permission", params: { sessionId } });
+      setTimeout(() => childSiblingCommit.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "cancelled" } }), 15);
+    });
+    let gitCalls = 0;
+    const siblingCommitRes = await runAgyDelegatedTask(
+      { task: "Refused with sibling commit", workspace: pkgApi },
+      { config: autoCfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => tempWs5,
+        reap: async () => childSiblingCommit.finishExit(0),
+        spawn: (() => childSiblingCommit as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async (_dir, args) => {
+          if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return `${repo}\n`;
+          if (args[0] === "rev-parse" && args[1] === "--verify") {
+            gitCalls++;
+            return gitCalls <= 1 ? "aaa111\n" : "bbb222\n";
+          }
+          return "";
+        },
+      },
+    );
+    expect(siblingCommitRes.status).toBe("permission_refused");
+    expect(siblingCommitRes.completion.partialExecution).toBe(false);
+    expect(siblingCommitRes.observed.headChanged).toBe(true);
   });
 });
