@@ -142,7 +142,7 @@ export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[]
     ? attempts.map((attempt, index) => ({
       provider: attempt.provider,
       model: attempt.model,
-      tokens: usageDisplayTotalTokens(attempt.usage) ?? 0,
+      tokens: usageDisplayTotalTokens(attempt.usage, attempt.totalTokens) ?? 0,
       costUsd: cost.attemptEstimates?.[index]?.cost.total,
       hasUsage: attempt.usage !== undefined,
       requests: index === attempts.length - 1 ? succeeded : 0,

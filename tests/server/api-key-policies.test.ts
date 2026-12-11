@@ -290,6 +290,16 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(entry).map(status => status.used)).toEqual([0, 200, 1, 130]);
   });
 
+  test("a combo attempt that stored only a total still counts its tokens", async () => {
+    const entry = key({ budgets: [{ id: "t", metric: "tokens", limit: 10_000, period: "month", model: "gpt-other" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    const answered = attempt("gpt-other", 1, { totalTokens: 75 });
+    delete answered.usage;
+    recordApiKeyUsage(row({ provider: "combo", model: "pair", usage: undefined, totalTokens: 75, attempts: [answered] }));
+    expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(75);
+  });
+
   test("a usd budget counts priced cost and reports requests it could not price", async () => {
     const entry = key({ budgets: [{ id: "usd", metric: "usd", limit: 1_000, period: "month" }] });
     apiKeyBudgetStatuses(entry);
