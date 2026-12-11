@@ -140,9 +140,6 @@ export default function ApiKeyBudgetsSection({
     ? <code className="mono">{budget.model}</code>
     : targetText(budget);
 
-  const unpriced = budgets.filter(budget => budget.metric === "usd")
-    .reduce((most, budget) => Math.max(most, budget.unpricedRequests), 0);
-
   return (
     <section className="awi-section akp-section" aria-labelledby="akp-budgets-title">
       <div className="akp-section-head">
@@ -205,16 +202,18 @@ export default function ApiKeyBudgetsSection({
                   <span className="muted">{budget.resetsAt
                     ? t("apiKeyPolicy.budget.resets", { date: formatCreatedDate(budget.resetsAt, localeTag) })
                     : t("apiKeyPolicy.budget.neverResets")}</span>
+                  {/* Each budget covers its own requests and period, so each counts its own unpriced ones. */}
+                  {budget.metric === "usd" && budget.unpricedRequests > 0 && (
+                    <span className="muted akp-budget-unpriced">{t(
+                      budget.unpricedRequests === 1 ? "apiKeyPolicy.budgets.unpricedOne" : "apiKeyPolicy.budgets.unpriced",
+                      { count: budget.unpricedRequests },
+                    )}</span>
+                  )}
                 </div>
               </li>
             );
           })}
         </ul>
-      )}
-      {unpriced > 0 && (
-        <p className="muted akp-note">
-          {t(unpriced === 1 ? "apiKeyPolicy.budgets.unpricedOne" : "apiKeyPolicy.budgets.unpriced", { count: unpriced })}
-        </p>
       )}
       {adding && (
         <form

@@ -1166,6 +1166,8 @@
   font-size: var(--text-label);
 }
 .akp-budget-used { font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
+/* A line of its own under the amount and reset date. */
+.akp-budget-unpriced { flex-basis: 100%; }
 
 .akp-budget-form {
   display: grid;

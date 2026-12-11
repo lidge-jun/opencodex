@@ -417,3 +417,18 @@ test("a single unpriced request reads in the singular", async () => {
   expect(text).toContain("1 request has no known price and is not in the estimated cost.");
   expect(text).toContain("1 request this period had no known price and counts as $0.");
 });
+
+test("each cost budget counts its own unpriced requests", async () => {
+  const container = await openDetail(async () => true, {
+    keys: [{ ...friend, budgets: [
+      { ...friend.budgets![0]!, unpricedRequests: 4 },
+      { ...friend.budgets![0]!, id: "b2", period: "day", unpricedRequests: 1 },
+      { ...friend.budgets![0]!, id: "b3", metric: "tokens", limit: 1000, used: 10, unpricedRequests: 7 },
+    ] }],
+  });
+  const rows = [...container.querySelectorAll(".akp-budget")].map(row => row.querySelector(".akp-budget-meta")!.textContent ?? "");
+  expect(rows[0]).toContain("4 requests this period had no known price and count as $0.");
+  expect(rows[1]).toContain("1 request this period had no known price and counts as $0.");
+  expect(rows[2]).not.toContain("no known price");
+  expect(container.querySelectorAll(".akp-budget-unpriced")).toHaveLength(2);
+});
