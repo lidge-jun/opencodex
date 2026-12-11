@@ -354,7 +354,9 @@ describe("reviewed OpenAI Batch input", () => {
       const secondModel = jsonl.replace("item-0001", "item-0002").replace(model, "gpt-4.1");
       const duplicateProperty = jsonl.replace('"store":false', '"store":true,"st\\u006fre":false');
       expect(duplicateProperty).not.toBe(jsonl);
-      for (const invalid of [jsonl + secondModel, duplicateProperty, jsonl + jsonl]) {
+      const oversized = JSON.parse(jsonl);
+      oversized.body.instructions = "x".repeat(65537);
+      for (const invalid of [jsonl + secondModel, duplicateProperty, jsonl + jsonl, JSON.stringify(oversized) + "\n"]) {
         writeFileSync(input, invalid);
         expect(await handleOpenAiBatchCommand(["review", "--input", input, "--project", project], load, fake(transport), human)).toBe(1);
       }
@@ -414,6 +416,19 @@ describe("reviewed OpenAI Batch input", () => {
     } finally { errors.mockRestore(); }
   });
 
+  test("approval still requires the operator's enabled Batch provider and allowed model", async () => {
+    const { input, receiptPath } = artifacts();
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const transport = spyOn({ request: never }, "request");
+    try {
+      for (const config of [{ ...cfg(), openaiBatch: { enabled: false } }, { ...cfg(), deniedModels: [model] }]) {
+        expect(await handleOpenAiBatchCommand(approveArgs(input, receiptPath), () => config, fake(transport), human, async () => true)).toBe(1);
+      }
+      expect(transport).not.toHaveBeenCalled();
+      expect(ledger()).toEqual([]);
+    } finally { errors.mockRestore(); }
+  });
+
   test("list, status, and results carry the explicit project through all fetches", async () => {
     const output = spyOn(console, "log").mockImplementation(() => {});
     const requests: string[] = [];
@@ -433,6 +448,15 @@ describe("reviewed OpenAI Batch input", () => {
       expect(requests.map(url => new URL(url).pathname)).toEqual([
         "/v1/batches", "/v1/batches/batch_abc", "/v1/batches/batch_abc", "/v1/files/file-output/content",
       ]);
+    } finally { output.mockRestore(); }
+  });
+
+  test("the human pagination hint retains the project even on a filtered empty page", async () => {
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    const transport = fake(() => ok({ data: [], has_more: true, last_id: "batch_cursor" }));
+    try {
+      expect(await handleOpenAiBatchCommand(["list", "--project", project], cfg, transport, human)).toBe(0);
+      expect(output.mock.calls.flat()).toContain("Next: ocx batch list --after batch_cursor --project " + project);
     } finally { output.mockRestore(); }
   });
 });

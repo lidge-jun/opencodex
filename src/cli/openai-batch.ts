@@ -151,7 +151,8 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
     }
     if (verb === "list" && !operands.length && (after === undefined || batchId(after))) {
       const page = await client().list(after);
-      return printData(page, json, [...(page.jobs.length ? page.jobs.map(j => [j.id, j.status, j.input_file_id].join("  ")) : ["No OpenCodex batches on this page."]), ...(page.next_after ? ["Next: ocx batch list --after " + page.next_after] : [])]);
+      const scope = project ? " --project " + project : "";
+      return printData(page, json, [...(page.jobs.length ? page.jobs.map(j => [j.id, j.status, j.input_file_id].join("  ")) : ["No OpenCodex batches on this page."]), ...(page.next_after ? ["Next: ocx batch list --after " + page.next_after + scope] : [])]);
     }
     if (operands.length === 1 && batchId(operands[0])) {
       const id = operands[0];
