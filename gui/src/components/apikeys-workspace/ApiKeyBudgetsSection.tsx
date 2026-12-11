@@ -21,7 +21,7 @@ import {
   type ApiKeyPolicySaveFailure,
   type ApiKeyPolicySaveResult,
 } from "../../pages/api-keys-utils";
-import { formatBudgetAmount } from "./api-key-policy-format";
+import { budgetAmountExample, formatBudgetAmount, parseLocaleNumber } from "./api-key-policy-format";
 import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
 const METRICS: ReadonlyArray<{ value: ApiKeyBudgetMetric; label: TKey }> = [
@@ -103,14 +103,14 @@ export default function ApiKeyBudgetsSection({
   const full = budgets.length >= MAX_API_KEY_BUDGETS;
   const fullNoteId = formId + "-full";
 
-  // A plain decimal, with a point or the comma many locales type. A text field, so the browser
-  // adds no number validation of its own that would disagree with the reason shown here.
-  const typedLimit = limit.trim();
-  const parsedLimit = Number(typedLimit.replace(",", "."));
-  const limitIsAmount = /^\d+(?:[.,]\d+)?$/.test(typedLimit) && parsedLimit > 0
+  // A decimal written the way the active locale writes one. A text field, so the browser adds no
+  // number validation of its own that would disagree with the reason shown here.
+  const parsedLimit = parseLocaleNumber(limit.trim(), localeTag);
+  const limitIsAmount = parsedLimit !== undefined && parsedLimit > 0
     && (metric === "usd" || Number.isInteger(parsedLimit));
   const limitValid = limitIsAmount && parsedLimit <= MAX_API_KEY_BUDGET_LIMIT;
   const limitError: string | null = limit === "" || limitValid ? null
+    : parsedLimit === undefined ? t("apiKeyPolicy.budget.limitFormat", { example: budgetAmountExample(metric, localeTag) })
     : limitIsAmount ? t("apiKeyPolicy.budget.limitTooLarge", { max: formatBudgetAmount(metric, MAX_API_KEY_BUDGET_LIMIT, localeTag) })
     : t(metric === "usd" ? "apiKeyPolicy.budget.limitPositive" : "apiKeyPolicy.budget.limitWhole");
   const limitErrorId = formId + "-limit-error";

@@ -79,6 +79,7 @@ async function renderWorkspace(
       models: "http://127.0.0.1:10100/v1/models",
     },
     claudeCodeEnabled: true,
+    localeTag: "en-US",
     newName: "",
     creating: false,
     newKey: null,
@@ -325,7 +326,7 @@ test("a budget limit must be positive, and whole for tokens and requests", async
   expect(button(container, "Add").disabled).toBe(false);
 });
 
-test("a budget limit is a decimal text field that takes a comma and any number of cents", async () => {
+test("a budget limit is a decimal text field read in the locale's format, with any number of cents", async () => {
   const calls: ApiKeyPolicyPatch[] = [];
   const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; });
   await act(async () => { button(container, "Add budget").click(); });
@@ -340,10 +341,61 @@ test("a budget limit is a decimal text field that takes a comma and any number o
     await typeInto(limitInput(container), rejected);
     expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
   }
-  await typeInto(limitInput(container), "12,345");
+  await typeInto(limitInput(container), "12.345");
   expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
   await submitBudget(container);
   expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "usd", limit: 12.345, period: "month" });
+});
+
+test("an English budget limit reads a comma as a thousands separator, never as a decimal point", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; });
+  await act(async () => { button(container, "Add budget").click(); });
+  await typeInto(limitInput(container), "1,000");
+  expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
+  await submitBudget(container);
+  expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "usd", limit: 1000, period: "month" });
+
+  await act(async () => { button(container, "Add budget").click(); });
+  await choose(container, "Measure", "Tokens");
+  await typeInto(limitInput(container), "250,000");
+  await submitBudget(container);
+  expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "tokens", limit: 250000, period: "month" });
+});
+
+test("a malformed budget limit names the expected format instead of asking for a positive amount", async () => {
+  const container = await openDetail(async () => SAVED);
+  await act(async () => { button(container, "Add budget").click(); });
+  const reason = () => container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`)?.textContent;
+  for (const malformed of ["12,5", "1,00", "1e3", "abc"]) {
+    await typeInto(limitInput(container), malformed);
+    expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
+    expect(reason()).toBe("Enter a number written like 1,234.50.");
+    expect(button(container, "Add").disabled).toBe(true);
+  }
+  await choose(container, "Measure", "Tokens");
+  expect(reason()).toBe("Enter a number written like 100,000.");
+});
+
+test("a French budget limit reads a comma as the decimal point and a space as grouping", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; }, { localeTag: "fr-FR" });
+  await act(async () => { button(container, "Add budget").click(); });
+  await typeInto(limitInput(container), "12,5");
+  expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
+  await submitBudget(container);
+  expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "usd", limit: 12.5, period: "month" });
+
+  await act(async () => { button(container, "Add budget").click(); });
+  await typeInto(limitInput(container), "1 000,25");
+  await submitBudget(container);
+  expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "usd", limit: 1000.25, period: "month" });
+
+  await act(async () => { button(container, "Add budget").click(); });
+  await typeInto(limitInput(container), "12.5");
+  expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
+  expect(container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`)?.textContent)
+    .toBe("Enter a number written like 1\u202f234,50.");
 });
 
 test("expiry saves the first instant after the chosen local day, and Never expires clears it", async () => {
