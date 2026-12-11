@@ -19,10 +19,9 @@ export interface CodexRestartController {
 
 export interface CodexRestartOptions {
   /**
-   * Called after any outcome that means no stale app-server remains. This is how
-   * a surface that renders staleness stays correct no matter which button the
-   * user pressed — including the sidebar button, which knows nothing about the
-   * models page.
+   * Re-read staleness after a settled restart or a confirmed stop, including a
+   * stop reported with a warning. Both the Models page and the sidebar use this
+   * callback to refresh the observation.
    */
   onSettled?: (code: CodexRestartCode) => void;
   /** Replacement for a reload trigger removed while the consent dialog is open. */
@@ -144,7 +143,7 @@ export function useCodexRestart(
 
     // Only while mounted: a settled callback typically starts a refresh fetch,
     // and firing it from a page the user already left is work nobody reads.
-    if (mounted.current && notice.tone === "ok" && isRestartSettled(result.code)) onSettled.current?.(result.code);
+    if (mounted.current && (isRestartSettled(result.code) || result.stopped.length > 0)) onSettled.current?.(result.code);
     return result.code;
   }, [apiBase, t]);
 

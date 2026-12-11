@@ -325,8 +325,8 @@ export function codexRestartLines(result: unknown): string[] {
     case "busy":
       lines.push("The SSH Codex app-server changed or another restart is in progress. Check its status before retrying.");
       break;
-    case "replacement_unready":
-      lines.push("The previous SSH Codex app-server exited, but its replacement is not ready. Reconnect the SSH workspace.");
+    case "replacement_unverified":
+      lines.push("The previous SSH Codex app-server exited, but replacement readiness could not be verified. Check the SSH workspace connection.");
       break;
     case "unverified":
       lines.push("The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying.");
@@ -338,8 +338,8 @@ export function codexRestartLines(result: unknown): string[] {
   if (survivors > 0 || (lines.length === 0 && view?.code === "partially_stopped")) {
     lines.push("Some Codex app-servers did not exit; stop them manually if Codex stays stale.");
   }
-  if (view?.code === "enumeration_unavailable" && view.sshAppServer === "restarted") {
-    lines.push("Could not list local Codex app-servers.");
+  if (view?.stateBefore === "unknown" && view.sshAppServer) {
+    lines.push("Could not verify the status of local Codex app-servers.");
   }
   if (lines.length === 0) lines.push(view?.code === "enumeration_unavailable"
     ? "Could not list Codex app-servers, so none were stopped."

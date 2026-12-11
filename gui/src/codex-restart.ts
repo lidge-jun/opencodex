@@ -13,7 +13,7 @@ export function describeCodexRestart(result: CodexRestartResponse, t: TFn): { me
   switch (result.sshAppServer) {
     case "busy": messages.push(t("dash.codexSshRestartBusy")); break;
     case "unverified": messages.push(t("dash.codexSshRestartUnverified")); break;
-    case "replacement_unready": messages.push(t("dash.codexSshReplacementUnready")); break;
+    case "replacement_unverified": messages.push(t("dash.codexSshReplacementUnverified")); break;
     case "restarted":
       messages.push(t(result.sshAppServerForced ? "dash.codexSshRestartForced" : "dash.codexSshRestartDone"));
       break;
@@ -27,7 +27,7 @@ export function describeCodexRestart(result: CodexRestartResponse, t: TFn): { me
   if (surviving > 0 || (!result.sshAppServer && result.code === "partially_stopped")) {
     messages.push(t("dash.codexRestartPartial", { count: String(surviving) }));
   }
-  if (result.code === "enumeration_unavailable" && result.sshAppServer === "restarted") {
+  if (result.stateBefore === "unknown" && result.sshAppServer) {
     messages.push(t("dash.codexRestartLocalUnknown"));
   }
   if (messages.length === 0) {

@@ -77,7 +77,7 @@ export interface CodexRestartResponse {
    */
   desktopApp?: CodexDesktopRestartSummary;
   /** macOS shared SSH app-server result; absent on older proxies and other platforms. */
-  sshAppServer?: "busy" | "unverified" | "replacement_unready" | "restarted";
+  sshAppServer?: "busy" | "unverified" | "replacement_unverified" | "restarted";
   /** Prior SSH server reported in the aggregate PID arrays, when identified. */
   sshAppServerPid?: number;
   sshAppServerForced?: true;
@@ -137,16 +137,16 @@ export function isCodexRestartResponse(value: unknown): value is CodexRestartRes
   // An unsuccessful outcome must name what survived.
   if (!success && surviving.length === 0 && failed.length === 0) return false;
   // Nothing can be reported stopped when the service says nothing was running.
-  const sshStopped = view.sshAppServer === "restarted" || view.sshAppServer === "replacement_unready";
+  const sshStopped = view.sshAppServer === "restarted" || view.sshAppServer === "replacement_unverified";
   if ((code === "nothing_running" && stopped.length > 0)
     || (code === "enumeration_unavailable" && stopped.length > (view.sshAppServer === "restarted" ? 1 : 0))) {
     return false;
   }
   if (view.sshAppServer !== undefined && view.sshAppServer !== "busy"
     && view.sshAppServer !== "unverified" && view.sshAppServer !== "restarted"
-    && view.sshAppServer !== "replacement_unready") return false;
+    && view.sshAppServer !== "replacement_unverified") return false;
   if (sshStopped && stopped.length === 0) return false;
-  if ((view.sshAppServer === "busy" || view.sshAppServer === "replacement_unready") && success) return false;
+  if ((view.sshAppServer === "busy" || view.sshAppServer === "replacement_unverified") && success) return false;
   if (view.sshAppServerPid !== undefined
     && (!view.sshAppServer || !Number.isSafeInteger(view.sshAppServerPid)
       || !(sshStopped ? stopped : surviving).includes(view.sshAppServerPid as number))) return false;

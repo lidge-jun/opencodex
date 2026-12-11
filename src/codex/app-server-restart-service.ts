@@ -193,7 +193,7 @@ function combineMacRestart(local: CodexRestartResponse, ssh: SshAppServerResult)
     surviving: stopped ? local.surviving : [pid, ...local.surviving],
     failed: stopped ? [pid, ...local.failed] : local.failed,
     code: "partially_stopped",
-    sshAppServer: stopped ? "replacement_unready" : ssh.kind === "busy" ? "busy" : "unverified",
+    sshAppServer: stopped ? "replacement_unverified" : ssh.kind === "busy" ? "busy" : "unverified",
     sshAppServerPid: pid,
   };
 }
