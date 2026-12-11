@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n/shared";
-import { requestCodexRestart } from "./codex-restart";
+import { describeCodexRestart, requestCodexRestart } from "./codex-restart";
 import type { CodexRestartCode } from "./codex-restart";
 import { confirmAction } from "./action-dialogs";
 import type { NoticeTone } from "./ui";
@@ -139,26 +139,12 @@ export function useCodexRestart(
     }
 
     const result = outcome.result;
-    if (result.sshAppServer === "busy") {
-      report.current(t("dash.codexSshRestartBusy"), "warn");
-    } else if (result.sshAppServer === "unverified") {
-      report.current(t("dash.codexSshRestartUnverified"), "warn");
-    } else if (result.sshAppServer === "restarted" && result.success) {
-      report.current(t(result.sshAppServerForced ? "dash.codexSshRestartForced" : "dash.codexSshRestartDone"), "ok");
-    } else if (result.code === "stopped") {
-      report.current(t("dash.codexRestartDone", { count: String(result.stopped.length) }), "ok");
-    } else if (result.code === "nothing_running") {
-      report.current(t("dash.codexRestartNothing"), "ok");
-    } else if (result.code === "enumeration_unavailable") {
-      report.current(t("dash.codexRestartUnknown"), "warn");
-    } else {
-      // Degraded, not failed: something is still running, so it must not read as success.
-      report.current(t("dash.codexRestartPartial", { count: String(result.surviving.length) }), "warn");
-    }
+    const notice = describeCodexRestart(result, t);
+    report.current(notice.message, notice.tone);
 
     // Only while mounted: a settled callback typically starts a refresh fetch,
     // and firing it from a page the user already left is work nobody reads.
-    if (mounted.current && isRestartSettled(result.code)) onSettled.current?.(result.code);
+    if (mounted.current && notice.tone === "ok" && isRestartSettled(result.code)) onSettled.current?.(result.code);
     return result.code;
   }, [apiBase, t]);
 

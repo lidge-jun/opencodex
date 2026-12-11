@@ -3,9 +3,40 @@ import type {
   CodexRestartResponse,
 } from "../../src/lib/codex-restart-contract";
 import { isCodexRestartResponse } from "../../src/lib/codex-restart-contract";
+import type { TFn } from "./i18n/shared";
 
 // Re-exported so callers import the vocabulary from one place.
 export type { CodexRestartCode, CodexRestartResponse };
+
+export function describeCodexRestart(result: CodexRestartResponse, t: TFn): { message: string; tone: "ok" | "warn" } {
+  const messages: string[] = [];
+  switch (result.sshAppServer) {
+    case "busy": messages.push(t("dash.codexSshRestartBusy")); break;
+    case "unverified": messages.push(t("dash.codexSshRestartUnverified")); break;
+    case "replacement_unready": messages.push(t("dash.codexSshReplacementUnready")); break;
+    case "restarted":
+      messages.push(t(result.sshAppServerForced ? "dash.codexSshRestartForced" : "dash.codexSshRestartDone"));
+      break;
+  }
+  const sshPid = result.sshAppServerPid ?? (result.sshAppServer === "restarted" ? result.stopped[0] : undefined);
+  const stopped = result.stopped.filter(pid => pid !== sshPid).length;
+  const surviving = result.surviving.filter(pid => pid !== sshPid).length;
+  if (stopped > 0 || (!result.sshAppServer && result.code === "stopped")) {
+    messages.push(t("dash.codexRestartDone", { count: String(stopped) }));
+  }
+  if (surviving > 0 || (!result.sshAppServer && result.code === "partially_stopped")) {
+    messages.push(t("dash.codexRestartPartial", { count: String(surviving) }));
+  }
+  if (result.code === "enumeration_unavailable" && result.sshAppServer === "restarted") {
+    messages.push(t("dash.codexRestartLocalUnknown"));
+  }
+  if (messages.length === 0) {
+    messages.push(t(result.code === "enumeration_unavailable" ? "dash.codexRestartUnknown" : "dash.codexRestartNothing"));
+  }
+  const settled = result.success && result.code !== "enumeration_unavailable"
+    && (result.sshAppServer === undefined || result.sshAppServer === "restarted");
+  return { message: messages.join(" "), tone: settled ? "ok" : "warn" };
+}
 
 // Enumeration can shell out to ps, procfs, or PowerShell CIM, and the request also
 // rewrites the catalog first, so this is slower than an ordinary management call.
