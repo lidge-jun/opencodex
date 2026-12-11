@@ -367,7 +367,12 @@ test("a malformed budget limit names the expected format instead of asking for a
   const container = await openDetail(async () => SAVED);
   await act(async () => { button(container, "Add budget").click(); });
   const reason = () => container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`)?.textContent;
-  for (const malformed of ["12,5", "1,00", "1e3", "abc"]) {
+  for (const ungrouped of ["0.5", "012"]) {
+    await typeInto(limitInput(container), ungrouped);
+    expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
+  }
+  // "0,500" is no grouping anyone writes, so it is not read as five hundred.
+  for (const malformed of ["12,5", "1,00", "0,500", "1e3", "abc"]) {
     await typeInto(limitInput(container), malformed);
     expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
     expect(reason()).toBe("Enter a number written like 1,234.50.");
@@ -410,6 +415,12 @@ test("a German budget limit never reads its grouping point as a decimal point", 
   const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; }, { localeTag: "de-DE" });
   await act(async () => { button(container, "Add budget").click(); });
   await typeInto(limitInput(container), "12.5");
+  expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
+  expect(container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`)?.textContent)
+    .toBe("Enter a number written like 1.234,50.");
+
+  // A quarter typed with the English point would otherwise be read as two hundred and fifty.
+  await typeInto(limitInput(container), "0.250");
   expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
   expect(container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`)?.textContent)
     .toBe("Enter a number written like 1.234,50.");

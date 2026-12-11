@@ -40,12 +40,13 @@ export function budgetAmountExample(metric: ApiKeyBudgetMetric, localeTag?: stri
 
 /**
  * Reads a typed number with the locale's decimal separator, and its grouping separator only in
- * well-formed groups of three, so "1,000" is a thousand in English and "12,5" twelve and a half in
- * French. A phone's decimal keypad may offer the other of "." and ",", so that one is a decimal
- * point too where the locale does not group with it: "12.5" is twelve and a half in French, which
- * groups with spaces. A grouping separator is never read as a decimal point, so "12,5" stays
- * unreadable in English and "12.5" in German. Returns undefined for anything else, including
- * exponents.
+ * well-formed groups of three after a leading group that does not start with 0, so "1,000" is a
+ * thousand in English and "12,5" twelve and a half in French, while "0,500" in English and "0.250"
+ * in German are unreadable. A phone's decimal keypad may offer the other of "." and ",", so that
+ * one is a decimal point too where the locale does not group with it: "12.5" is twelve and a half
+ * in French, which groups with spaces. A grouping separator is never read as a decimal point, so
+ * "12,5" stays unreadable in English and "12.5" in German. Returns undefined for anything else,
+ * including exponents.
  */
 export function parseLocaleNumber(text: string, localeTag?: string): number | undefined {
   const format = new Intl.NumberFormat(localeTag);
@@ -57,7 +58,7 @@ export function parseLocaleNumber(text: string, localeTag?: string): number | un
   const canonical = text.replace(/[^\d-]/g, char => char === decimal ? "."
     : char === group || TYPED_GROUPING.some(typed => typed.test(group) && typed.test(char)) ? ","
     : char === "." || char === "," ? "." : "?");
-  if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(canonical)) return undefined;
+  if (!/^-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(canonical)) return undefined;
   return Number(canonical.replaceAll(",", ""));
 }
 
