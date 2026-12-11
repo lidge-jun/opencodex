@@ -93,7 +93,7 @@ async function mount(props: Partial<ApiKeysWorkspaceProps>): Promise<HTMLDivElem
     onDismissNewKey: () => {},
     onCopyKey: () => {},
     onDelete: async () => true,
-    onRename: async () => true,
+    onRename: async () => ({ ok: true }),
     onModelQueryChange: () => {},
     onRetryModels: () => {},
     onCopyModelId: () => {},

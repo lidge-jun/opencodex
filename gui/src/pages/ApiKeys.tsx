@@ -408,8 +408,8 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
   /** Pessimistic: the name changes on screen only after the server accepts it,
    *  and a failure keeps the draft rather than discarding what was typed.
    *  Bounded for the same reason as delete — it holds the same lock. */
-  const handleRename = async (id: string, name: string): Promise<boolean> => {
-    return (await handlePatch({ id, name })).ok;
+  const handleRename = async (id: string, name: string): Promise<ApiKeyPolicySaveResult> => {
+    return handlePatch({ id, name });
   };
 
   /** One policy edit from a detail section: scope, lifecycle or budgets. Same contract as rename. */

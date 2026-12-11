@@ -104,7 +104,7 @@ async function renderWorkspace(
     onDismissNewKey: () => {},
     onCopyKey: () => {},
     onDelete: async () => true,
-    onRename: async () => true,
+    onRename: async () => ({ ok: true }),
     onUpdatePolicy,
     onModelQueryChange: () => {},
     onRetryModels: () => {},

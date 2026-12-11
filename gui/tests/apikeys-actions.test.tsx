@@ -5,7 +5,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import ApiKeysWorkspace, { type ApiKeysWorkspaceProps } from "../src/components/apikeys-workspace/ApiKeysWorkspace";
 import { LanguageProvider } from "../src/i18n/provider";
-import type { ApiEndpointInfo } from "../src/pages/api-keys-utils";
+import type { ApiEndpointInfo, ApiKeyPolicySaveResult } from "../src/pages/api-keys-utils";
 
 // Phase 4 of the API tab unit: rename, the delete that waits for its own
 // request, and the zero-vs-unavailable attribution distinction.
@@ -93,7 +93,7 @@ async function mount(props: Partial<ApiKeysWorkspaceProps>): Promise<HTMLDivElem
     onDismissNewKey: () => {},
     onCopyKey: () => {},
     onDelete: async () => true,
-    onRename: async () => true,
+    onRename: async () => ({ ok: true }),
     onModelQueryChange: () => {},
     onRetryModels: () => {},
     onCopyModelId: () => {},
@@ -162,13 +162,13 @@ test("the rename editor opens with the current name and the server's length cap"
   expect(container.textContent).toContain("Key details");
 });
 
-test("rename is pessimistic: pending locks, failure keeps the draft, success closes", async () => {
-  let settle!: (ok: boolean) => void;
+test("rename is pessimistic: pending locks, failure keeps the draft, a refusal says why, success closes", async () => {
+  let settle!: (result: ApiKeyPolicySaveResult) => void;
   const calls: Array<[string, string]> = [];
   const container = await mount({
     onRename: (id, name) => {
       calls.push([id, name]);
-      return new Promise<boolean>(resolve => { settle = resolve; });
+      return new Promise<ApiKeyPolicySaveResult>(resolve => { settle = resolve; });
     },
   });
   await openKey(container);
@@ -185,16 +185,23 @@ test("rename is pessimistic: pending locks, failure keeps the draft, success clo
   expect(calls).toEqual([["k1", "renamed"]]);
   expect(container.querySelector<HTMLInputElement>("#awi-key-name")!.disabled).toBe(true);
 
-  // Rejected: the editor, the draft and a local error all survive.
-  await act(async () => { settle(false); await Promise.resolve(); });
+  // Failed: the editor, the draft and a local error all survive.
+  await act(async () => { settle({ ok: false, kind: "failed" }); await Promise.resolve(); });
   const afterFailure = container.querySelector<HTMLInputElement>("#awi-key-name")!;
   expect(afterFailure.value).toBe("renamed");
   expect(afterFailure.disabled).toBe(false);
-  expect(container.querySelector(".awi-rename-error")).not.toBeNull();
+  expect(container.querySelector(".awi-rename [role=alert]")?.textContent).toBe("Could not rename the key. Your draft was kept.");
+
+  // Refused by the server: the editor and the draft survive, and the alert gives the server's reason.
+  await act(async () => { button(container, "Save name").click(); });
+  await act(async () => { settle({ ok: false, kind: "rejected", reason: "name: must not be empty" }); await Promise.resolve(); });
+  expect(container.querySelector<HTMLInputElement>("#awi-key-name")!.value).toBe("renamed");
+  expect(container.querySelector(".awi-rename [role=alert]")?.textContent)
+    .toBe("The server rejected this change. name: must not be empty");
 
   // Accepted: only now does the editor close.
   await act(async () => { button(container, "Save name").click(); });
-  await act(async () => { settle(true); await Promise.resolve(); });
+  await act(async () => { settle({ ok: true }); await Promise.resolve(); });
   expect(container.querySelector("#awi-key-name")).toBeNull();
   expect(container.textContent).toContain("Key details");
 });

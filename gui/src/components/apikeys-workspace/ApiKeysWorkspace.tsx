@@ -89,7 +89,8 @@ export interface ApiKeysWorkspaceProps {
    *  The result discriminates a standing 403 refusal — the list answers it with
    *  the pairing surface, not a retry hint — from a transient failure. */
   onRevealKey?: (id: string) => Promise<RevealKeyResult>;
-  onRename: (id: string, name: string) => Promise<boolean>;
+  /** Same result as a policy edit, so a refusal can say why the server turned the name down. */
+  onRename: (id: string, name: string) => Promise<ApiKeyPolicySaveResult>;
   /** Scope, lifecycle and budget edits from the detail pane; absent renders them read-only. */
   onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<ApiKeyPolicySaveResult>;
   /** Whether budget consumption covers the whole history; absent until a budget exists. */
@@ -172,7 +173,7 @@ export default function ApiKeysWorkspace({
   const [renamePending, setRenamePending] = useState(false);
   /** Scoped to the open editor: a page-level banner outlives the key it is about
    *  and can end up attached to whichever key the user selects next. */
-  const [renameFailed, setRenameFailed] = useState(false);
+  const [renameFailure, setRenameFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const [rotationPending, setRotationPending] = useState(false);
   const [rotationFailed, setRotationFailed] = useState(false);
@@ -280,7 +281,7 @@ export default function ApiKeysWorkspace({
     setSelectedId(null);
     clearDeleteConfirm();
     setRenaming(false);
-    setRenameFailed(false);
+    setRenameFailure(null);
     setDeleteFailed(false);
     setStatusFailure(null);
   };
@@ -320,7 +321,7 @@ export default function ApiKeysWorkspace({
   const startRename = () => {
     if (!selected) return;
     setRenameDraft(selected.name);
-    setRenameFailed(false);
+    setRenameFailure(null);
     setRenaming(true);
   };
 
@@ -332,12 +333,13 @@ export default function ApiKeysWorkspace({
       return;
     }
     setRenamePending(true);
-    setRenameFailed(false);
+    setRenameFailure(null);
     try {
       // Pessimistic: a failure keeps the form and the draft, because retyping a
       // name the user already typed is the rudest possible recovery.
-      if (await onRename(selected.id, next)) setRenaming(false);
-      else setRenameFailed(true);
+      const result = await onRename(selected.id, next);
+      if (result.ok) setRenaming(false);
+      else setRenameFailure(result);
     } finally {
       setRenamePending(false);
     }
@@ -456,9 +458,10 @@ export default function ApiKeysWorkspace({
                     >
                       {t("common.cancel")}
                     </button>
-                    {renameFailed && (
+                    {renameFailure?.kind === "failed" && (
                       <p className="awi-rename-error" role="alert">{t("api.key.renameFailed")}</p>
                     )}
+                    {renameFailure?.kind === "rejected" && <ApiKeyPolicySaveError failure={renameFailure} />}
                   </div>
                 )}
                 {statusFailure && <ApiKeyPolicySaveError failure={statusFailure} />}
@@ -627,7 +630,7 @@ export default function ApiKeysWorkspace({
                       setSelectedId(id);
                       clearDeleteConfirm();
                       setRenaming(false);
-                      setRenameFailed(false);
+                      setRenameFailure(null);
                       setDeleteFailed(false);
                     }}
                   />
