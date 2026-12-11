@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,15 +20,20 @@ import {
   parseBudgetsInput,
 } from "../../src/server/api-key-budgets/policy";
 import {
+  apiKeyBudgetHistoryState,
   apiKeyBudgetStatuses,
   recordApiKeyUsage,
   resetApiKeyBudgetRuntime,
   waitForApiKeyBudgetImportForTests,
 } from "../../src/server/api-key-budgets/runtime";
-import { API_KEY_BUDGETS_DB_FILENAME } from "../../src/server/api-key-budgets/store";
+import { API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore } from "../../src/server/api-key-budgets/store";
 import { clearApiKeyUsageCacheForTests } from "../../src/server/management/api-key-usage";
-import { appendUsageEntry, type PersistedUsageEntry } from "../../src/usage/log";
+import {
+  appendUsageEntry, currentUsageLogRevision, readUsageEntries, usageLogIdentityKey, type PersistedUsageEntry,
+} from "../../src/usage/log";
+import { computeEntryCost } from "../../src/usage/summary";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
+import { chatSuccess } from "../helpers/combo-failover-upstream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const ADMIN_TOKEN = "admin-secret-for-key-policies";
@@ -76,6 +82,48 @@ async function management(server: { url: URL }, method: string, body?: unknown):
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   return { status: res.status, json: await res.json() as Record<string, unknown> };
+}
+
+type Attempt = NonNullable<PersistedUsageEntry["attempts"]>[number];
+
+function attempt(model: string, ordinal: number, overrides: Partial<Attempt> = {}): Attempt {
+  return {
+    ordinal, provider: "test", model, adapter: "openai-chat", status: 200, durationMs: 10, sendCount: 1,
+    recoveryKinds: [], usageStatus: "reported", usage: { inputTokens: 100, outputTokens: 20 }, ...overrides,
+  };
+}
+
+/** A Chat Completions upstream on loopback that answers every model and records which it was asked for. */
+function chatUpstream(): { server: ReturnType<typeof Bun.serve>; baseUrl: string; models: string[] } {
+  const models: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async req => {
+      const model = ((await req.json()) as { model: string }).model;
+      models.push(model);
+      return chatSuccess("ok", model);
+    },
+  });
+  return { server, baseUrl: server.url.toString().replace(/\/$/, "") + "/v1", models };
+}
+
+async function chat(server: { url: URL }, secret: string, model: string): Promise<Response> {
+  const res = await fetch(new URL("/v1/chat/completions", server.url), {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + secret },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }),
+  });
+  await res.text();
+  return res;
+}
+
+async function waitFor(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("condition not reached");
+    await Bun.sleep(10);
+  }
 }
 
 beforeEach(() => {
@@ -148,6 +196,15 @@ describe("API key policy", () => {
     expect(resolveDataPlaneAdmissionSecret(KEY, remoteConfig(key({ disabled: true })))).toBeNull();
     expect(resolveDataPlaneAdmissionSecret(KEY, remoteConfig(key({ expiresAt: "2020-01-01T00:00:00.000Z" })))).toBeNull();
   });
+
+  test("a disabled key's pending rotation secret is refused too", () => {
+    const pending = "ocx_data_policiespending";
+    const pendingRotation = {
+      id: "rotation", key: pending, createdAt: "2026-12-01T00:00:00.000Z", expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    expect(resolveDataPlaneAdmissionSecret(pending, remoteConfig(key({ pendingRotation })))?.kind).toBe("configured");
+    expect(resolveDataPlaneAdmissionSecret(pending, remoteConfig(key({ pendingRotation, disabled: true })))).toBeNull();
+  });
 });
 
 describe("API key budgets", () => {
@@ -210,6 +267,82 @@ describe("API key budgets", () => {
     const [requests, tokens] = apiKeyBudgetStatuses(entry);
     expect(requests?.used).toBe(0);
     expect(tokens?.used).toBe(120);
+  });
+
+  test("a combo row is split per attempt and the request counts on the attempt that answered", async () => {
+    const entry = key({ budgets: [
+      { id: "first-requests", metric: "requests", limit: 10, period: "month", model: "gpt-test" },
+      { id: "first-tokens", metric: "tokens", limit: 10_000, period: "month", model: "gpt-test" },
+      { id: "second-requests", metric: "requests", limit: 10, period: "month", model: "gpt-other" },
+      { id: "second-tokens", metric: "tokens", limit: 10_000, period: "month", model: "gpt-other" },
+    ] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({
+      provider: "combo",
+      model: "pair",
+      usage: { inputTokens: 300, outputTokens: 30 },
+      attempts: [
+        attempt("gpt-test", 1, { status: 500, usage: { inputTokens: 200, outputTokens: 0 } }),
+        attempt("gpt-other", 2, { usage: { inputTokens: 100, outputTokens: 30 } }),
+      ],
+    }));
+    expect(apiKeyBudgetStatuses(entry).map(status => status.used)).toEqual([0, 200, 1, 130]);
+  });
+
+  test("a usd budget counts priced cost and reports requests it could not price", async () => {
+    const entry = key({ budgets: [{ id: "usd", metric: "usd", limit: 1_000, period: "month" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    const priced = row({ provider: "openai", model: "gpt-5.5" });
+    const cost = computeEntryCost(priced).estimate?.cost.total ?? 0;
+    expect(cost).toBeGreaterThan(0);
+    recordApiKeyUsage(priced);
+    recordApiKeyUsage(row({ model: "no-price-for-this-model" }));
+    const [status] = apiKeyBudgetStatuses(entry);
+    expect(status?.used).toBe(Math.round(cost * 1e6) / 1e6);
+    expect(status?.unpricedRequests).toBe(1);
+  });
+
+  test("an import interrupted by a restart starts over without counting its staged rows", async () => {
+    appendUsageEntry(row());
+    const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+    // What a process that stopped halfway through its import leaves behind.
+    const store = ApiKeyBudgetStore.open(testHome, path, { create: true })!;
+    const revision = currentUsageLogRevision();
+    store.setMeta({ import_state: "pending", import_offset: String(revision!.size), import_identity: usageLogIdentityKey(revision) });
+    store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "gpt-test", requests: 7, tokens: 700, costMicroUsd: 0, unpricedRequests: 0 }], "import_days");
+    store.close();
+    const entry = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetHistoryState()).toBe("complete");
+    expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(120);
+  });
+
+  test("an import whose ledger changed identity is marked incomplete and counts nothing", async () => {
+    appendUsageEntry(row());
+    const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+    const store = ApiKeyBudgetStore.open(testHome, path, { create: true })!;
+    // The ledger the offset was measured against has since been compacted or replaced.
+    store.setMeta({ import_state: "pending", import_offset: String(currentUsageLogRevision()!.size), import_identity: "replaced-ledger" });
+    store.close();
+    const entry = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetHistoryState()).toBe("incomplete");
+    expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(0);
+  });
+
+  test("a store that cannot be opened reports its budgets unavailable and closes what they cover", () => {
+    const foreign = new Database(join(testHome, API_KEY_BUDGETS_DB_FILENAME), { create: true });
+    foreign.exec("CREATE TABLE unrelated (value TEXT)");
+    foreign.close();
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 100, period: "day", model: "gpt-test" }] });
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 0, exhausted: true, unavailable: true });
+    const scope = resolveAdmissionModelScope(remoteConfig(entry), { kind: "configured", keyId: "key-one", source: "dedicated" });
+    expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-test" })).toBe(false);
+    expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-other" })).toBe(true);
   });
 });
 
@@ -293,6 +426,61 @@ describe("API key budgets on the data plane", () => {
       expect(ids.some(id => id.endsWith("gpt-test"))).toBe(true);
     } finally {
       await server.stop(true);
+    }
+  });
+
+  test("a finalized request grows the presenting key's bucket and nothing else's", async () => {
+    const upstream = chatUpstream();
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 10, period: "day" }] });
+    const config = remoteConfig(entry);
+    config.providers.test = {
+      adapter: "openai-chat", authMode: "key", apiKey: "synthetic", baseUrl: upstream.baseUrl, allowPrivateNetwork: true, models: ["gpt-test"],
+    };
+    process.env.OPENCODEX_API_AUTH_TOKEN = "ocx_data_policiesenvironment";
+    saveConfig(config);
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    const server = startServer(0);
+    try {
+      expect((await chat(server, KEY, "test/gpt-test")).status).toBe(200);
+      await waitFor(() => apiKeyBudgetStatuses(entry)[0]?.used === 1);
+      // The environment token is not a configured key: its request is logged but counts for no budget.
+      expect((await chat(server, "ocx_data_policiesenvironment", "test/gpt-test")).status).toBe(200);
+      await waitFor(() => readUsageEntries().length === 2);
+      expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(1);
+      expect(upstream.models).toEqual(["gpt-test", "gpt-test"]);
+    } finally {
+      await server.stop(true);
+      await upstream.server.stop(true);
+    }
+  });
+
+  test("a combo skips the target whose budget is exhausted and answers from the next one", async () => {
+    const upstream = chatUpstream();
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "day", model: "gpt-test" }] });
+    const config = remoteConfig(entry);
+    config.providers.test = {
+      adapter: "openai-chat", authMode: "key", apiKey: "synthetic", baseUrl: upstream.baseUrl, allowPrivateNetwork: true,
+      models: ["gpt-test", "gpt-other"],
+    };
+    config.combos = { pair: { strategy: "failover", targets: [{ provider: "test", model: "gpt-test" }, { provider: "test", model: "gpt-other" }] } };
+    saveConfig(config);
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row());
+    const server = startServer(0);
+    try {
+      // Through Responses, where the combo loop checks each target against the key's scope.
+      const res = await fetch(new URL("/v1/responses", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-opencodex-api-key": KEY },
+        body: JSON.stringify({ model: "combo/pair", input: "hi" }),
+      });
+      expect(res.status, await res.text()).toBe(200);
+      expect(upstream.models).toEqual(["gpt-other"]);
+    } finally {
+      await server.stop(true);
+      await upstream.server.stop(true);
     }
   });
 });
