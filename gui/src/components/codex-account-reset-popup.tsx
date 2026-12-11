@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { isApiTargetCaptureCurrent, supportsVerifiedApiTarget, targetFetch, type ApiTargetCapture } from "../api";
-import { readJsonIfOk } from "../fetch-json";
 import { useT } from "../i18n/shared";
 import { redeemResetCredit, type ResetCreditRequest, type ResetCreditResult } from "./codex-account-pool-handlers";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
 import type { CodexResetCredit } from "./codex-account-pool-utils";
 import { CodexAccountResetModal } from "./codex-account-reset-modal";
 
-export type ResetCreditOpening = { account: CodexAccountEntry; capture: ApiTargetCapture };
+/** Missing details are pending, null is a failed read, and an array is a verified inventory. */
+export type ResetCreditOpening = { account: CodexAccountEntry; capture: ApiTargetCapture; details?: CodexResetCredit[] | null };
 export type ResetCreditRefresh = (refresh?: boolean) => Promise<boolean>;
 export type ResetCreditFeedback = (message: string, tone: "ok" | "err") => void;
 
@@ -18,8 +18,6 @@ export function CodexAccountResetPopup({ popup, apiBase, holdScope, countOnlyBus
   const { account, capture } = popup;
   const t = useT();
   const [confirm, setConfirm] = useState(false);
-  const [details, setDetails] = useState<CodexResetCredit[] | null>(null);
-  const [loading, setLoading] = useState(true);
   const [redeeming, setRedeeming] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(false);
@@ -27,23 +25,8 @@ export function CodexAccountResetPopup({ popup, apiBase, holdScope, countOnlyBus
 
   useLayoutEffect(() => {
     mounted.current = true;
-    const abort = new AbortController();
-    async function readDetails() {
-      try {
-        const response = await targetFetch(capture,
-          `${apiBase}/api/codex-auth/reset-credits?accountId=${encodeURIComponent(account.id)}`, { signal: abort.signal }, { requireVerifiedTarget: true });
-        const data = await readJsonIfOk<{ credits?: CodexResetCredit[] }>(response);
-        if (!abort.signal.aborted && isApiTargetCaptureCurrent(capture) && supportsVerifiedApiTarget(capture) && Array.isArray(data?.credits)) {
-          setDetails(data.credits.map(({ id, ...credit }) => typeof id === "string" ? { ...credit, id } : credit));
-        }
-      } catch { /* Failed reads leave the spend disabled. */ }
-      finally {
-        if (!abort.signal.aborted && isApiTargetCaptureCurrent(capture)) setLoading(false);
-      }
-    }
-    void readDetails();
-    return () => { mounted.current = false; abort.abort(); };
-  }, [account.id, apiBase, capture]);
+    return () => { mounted.current = false; };
+  }, []);
 
   async function redeem(request: ResetCreditRequest | undefined): Promise<ResetCreditResult | undefined> {
     if (busy.current || countOnlyBusy) return;
@@ -71,7 +54,7 @@ export function CodexAccountResetPopup({ popup, apiBase, holdScope, countOnlyBus
     }
   }
 
-  return <CodexAccountResetModal resetPopup={account} resetConfirm={confirm} creditDetails={details}
-    creditDetailsLoading={loading} redeeming={redeeming || countOnlyBusy} holdScope={holdScope} onClose={onClose}
+  return <CodexAccountResetModal resetPopup={account} resetConfirm={confirm} creditDetails={popup.details ?? null}
+    creditDetailsLoading={popup.details === undefined} redeeming={redeeming || countOnlyBusy} holdScope={holdScope} onClose={onClose}
     onShowConfirm={() => setConfirm(true)} onCancelConfirm={() => setConfirm(false)} onRedeemCredit={redeem} />;
 }

@@ -33,7 +33,7 @@ type Posted = { route: "consume" | "consume-selected"; accountId?: string; credi
 let posts: Posted[];
 let creditTraffic: { url: string; expectedTarget: string | null }[];
 /** Per-account GET handlers; each returns a promise so a test can hold or reorder answers. */
-let creditsFor: Record<string, () => Promise<Response>>;
+let creditsFor: Record<string, (signal?: AbortSignal | null) => Promise<Response>>;
 let consume: () => Promise<Response>;
 let machineStatus: () => Response;
 
@@ -119,7 +119,7 @@ beforeEach(() => {
       }
       if (path === "/api/codex-auth/reset-credits") {
         const handler = creditsFor[url.searchParams.get("accountId") ?? ""];
-        return handler ? handler() : Response.json({ credits: [] });
+        return handler ? handler(init?.signal) : Response.json({ credits: [] });
       }
       if ((path === "/api/codex-auth/reset-credits/consume" || path === "/api/codex-auth/reset-credits/consume-selected")
         && init?.method === "POST") {
@@ -444,7 +444,11 @@ test("a server without credit ids keeps the count-only spend and says OpenAI pic
 test("nothing can be spent while credit details load, and a late answer for another popup is ignored", async () => {
   let answerA!: () => void;
   let answerB!: () => void;
-  creditsFor["pool-a"] = () => new Promise((resolve) => { answerA = () => resolve(Response.json({ credits: [MIXED[0]] })); });
+  let signalA: AbortSignal | null | undefined;
+  creditsFor["pool-a"] = signal => new Promise((resolve) => {
+    signalA = signal;
+    answerA = () => resolve(Response.json({ credits: [MIXED[0]] }));
+  });
   creditsFor["pool-b"] = () => new Promise((resolve) => { answerB = () => resolve(Response.json({ credits: [MIXED[2]] })); });
   await mountPool([poolAccount("pool-a", "a@example.test"), poolAccount("pool-b", "b@example.test")]);
 
@@ -453,6 +457,7 @@ test("nothing can be spent while credit details load, and a late answer for anot
   await click(buttonByText("Review reset"));
   expect(buttonByText("Redeem 1 reset")).toBeNull();
   await click(host.querySelector('button.modal-backdrop-dismiss'));
+  expect(signalA?.aborted).toBe(true);
 
   await openPopup("b@example.test");
   await act(async () => { answerB(); });
@@ -538,6 +543,21 @@ async function renderTargetPool(target: ReturnType<typeof setTarget>, controller
   });
   await settle();
 }
+
+test("a target switch and pool unmount abort their pending detail reads", async () => {
+  const email = "cancel-read@example.test";
+  const controller = makeController([poolAccount("cancel-read", email)]);
+  const signals: AbortSignal[] = [];
+  creditsFor["cancel-read"] = signal => new Promise(() => { if (signal) signals.push(signal); });
+  await renderTargetPool(setTarget("https://a.example.test", "relay"), controller);
+  await openPopup(email);
+  await renderTargetPool(setTarget("https://b.example.test", "relay"), controller);
+  expect(signals.map(signal => signal.aborted)).toEqual([true]);
+  await openPopup(email);
+  await act(async () => { root!.unmount(); root = null; });
+  expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
+  expect(posts).toEqual([]);
+});
 
 for (const identified of [true, false]) {
   test(`a relay re-pair before confirmation refuses a stale ${identified ? "chosen" : "count-only"} spend`, async () => {
