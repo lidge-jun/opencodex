@@ -240,3 +240,12 @@ A Responses combo advances past a local hosted web-search deadline using a reque
 pick in `src/combos/resolve.ts`. This preserves the primary’s round-robin sticky state
 and leaves target cooldown unchanged. For a committed hosted web-search stream, the combo
 counts a sticky success and clears any matching reprobe cooldown only on successful completion.
+
+## Codex pool health aggregation
+
+`codexPoolHealthEvidence` in `src/routing/health.ts` projects live Codex pool account state for an
+`openai` routing-policy candidate when no deterministic active account is pinned. The pool is
+hard-cooled only when every live account is in cooldown, and degrades to `softAvoidUntilMs` only
+when every distinct live account is unavailable (in cooldown or soft-avoided) with at least one
+soft-avoided account; an account holding both a live cooldown and a live soft-avoid counts once so
+healthy peers keep the pool unpenalized. Coverage: `tests/server/health-scoring.test.ts`.
