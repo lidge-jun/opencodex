@@ -212,7 +212,8 @@ request/trace identifiers out of public PRs and diagnostic reports.
 
 `tests/server/retry-delay-hardening.test.ts` checks that 120-, 900-, 1,800-,
 2,460- and 3,600-second advice survives formatting unchanged; a longer hint stays
-first when a shorter one also exists; and an intervening untimed disconnect does
-not make a later refusal inherit an old delay. These are pure parser/formatter
+first when a shorter one also exists; message-only hints such as
+`Retry-After: 120.` keep their stated delay; and an intervening untimed
+disconnect does not make a later refusal inherit an old delay. These are pure parser/formatter
 checks. They do not wait for an hour, exercise Codex's notification predicate,
 verify an app restart, or prove recovery from a live provider failure.
