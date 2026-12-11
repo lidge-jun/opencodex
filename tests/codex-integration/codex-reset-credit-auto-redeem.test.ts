@@ -210,6 +210,26 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     expect(h.consumed).toEqual([]);
   });
 
+  test("a credit id that disappears before dispatch is not spent", async () => {
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const named = { ...credit(30), id: "credit-soonest" };
+    let reads = 0;
+    const h = harness({ credits: () => { reads += 1; return reads === 1 ? [older, named] : [older, credit(30)]; }, journalFile: join(dir, "id-gone.json") });
+    h.setNow(T0 + 20 * MIN);
+    expect(await h.redeemer.tick()).toEqual({ kind: "skipped", reason: "credit-gone" });
+    expect(h.consumed).toEqual([]);
+  });
+
+  test("an id that appears on the pre-dispatch read names the consume", async () => {
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const named = { ...credit(30), id: "credit-fresh" };
+    let reads = 0;
+    const h = harness({ credits: () => { reads += 1; return reads === 1 ? [older, credit(30)] : [older, named]; }, journalFile: join(dir, "id-fresh.json") });
+    h.setNow(T0 + 20 * MIN);
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed).toEqual([{ id: expect.any(String), creditId: "credit-fresh" }]);
+  });
+
   test("a credit without a usable grant time is never the plan and is never consumed", async () => {
     const undated: ResetCredit = { granted_at: "", expires_at: new Date(T0 + 30 * MIN).toISOString() };
     expect(planAutoRedeem(T0 + 20 * MIN, [undated], { enabled: true, leadTimeMinutes: 10 })).toBeNull();

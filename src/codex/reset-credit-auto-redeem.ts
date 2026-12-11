@@ -86,6 +86,16 @@ export function creditStillPresent(credits: readonly ResetCredit[], plan: Pick<A
 }
 
 /**
+ * The id has to come from the pre-dispatch read. A named plan whose id is no longer on that
+ * credit must not be sent: `null` means stand down. `undefined` means the fresh credit is unnamed.
+ */
+export function confirmedAutoRedeemCreditId(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt" | "creditId">): string | undefined | null {
+  const rows = credits.filter(c => c.granted_at === plan.grantedAt && c.expires_at === plan.expiresAt);
+  if (plan.creditId) return rows.some(c => c.id === plan.creditId) ? plan.creditId : null;
+  return rows.find(c => isCodexResetCreditId(c.id))?.id;
+}
+
+/**
  * An unnamed consume lets upstream pick the credit, and the dashboard tells operators the oldest
  * is used first. A credit granted before the planned one could be spent in its place, so the
  * redeemer stands down. A plan that already carries a validated `creditId` names its own credit
@@ -297,12 +307,15 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
         return { kind: "error", message: error instanceof Error ? error.message : "inspect failed" } as AutoRedeemOutcome;
       }
       if (!creditStillPresent(fresh, plan)) { schedule(idleRecheckMs); return { kind: "skipped", reason: "credit-gone" } as AutoRedeemOutcome; }
-      if (!plan.creditId && olderCreditPrecedes(fresh, plan)) {
+      const confirmedId = confirmedAutoRedeemCreditId(fresh, plan);
+      if (confirmedId === null) { schedule(idleRecheckMs); return { kind: "skipped", reason: "credit-gone" } as AutoRedeemOutcome; }
+      const confirmed = confirmedId ? { ...plan, creditId: confirmedId } : { ...plan, creditId: undefined };
+      if (!confirmed.creditId && olderCreditPrecedes(fresh, confirmed)) {
         log(`[opencodex] reset-credit auto-redeem: an older credit would be consumed first for account ${hashAccountKey(deps.accountId)}; not redeeming automatically`);
         schedule(idleRecheckMs);
         return { kind: "skipped", reason: "order-not-guaranteed" } as AutoRedeemOutcome;
       }
-      return dispatch(plan);
+      return dispatch(confirmed);
     })().finally(() => { inFlight = null; });
     return inFlight;
   };
