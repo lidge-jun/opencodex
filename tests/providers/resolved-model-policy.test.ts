@@ -1091,6 +1091,20 @@ function legacyOnlyFixture(): OcxProviderConfig {
   return configured;
 }
 
+function emptyRowFixture(reverseDeclarationOrder: boolean): OcxProviderConfig {
+  const declarations: Array<[string, ModelCapabilityRow]> = [
+    [LEGACY_MODEL_SPELLING, { ...LEGACY_CAPABILITIES }],
+    [MODEL, {}],
+  ];
+  const orderedDeclarations = reverseDeclarationOrder ? declarations.reverse() : declarations;
+  const configured = provider({
+    modelCapabilities: Object.fromEntries(orderedDeclarations),
+    modelAdapters: { [MODEL]: "openai-responses", [LEGACY_MODEL_SPELLING]: "openai-chat" },
+  });
+  enrichProviderFromRegistry(CAPABILITY_FIXTURE_PROVIDER, configured);
+  return configured;
+}
+
 function observeLegacyProjection(configured: OcxProviderConfig, modelId: string) {
   const policy = captureRouteStaticPolicy(CAPABILITY_FIXTURE_PROVIDER, modelId, configured);
   const catalog = applyProviderConfigHints(
@@ -1176,6 +1190,41 @@ function absentRowParentProjection(modelId: string) {
     adapter: modelId === MODEL ? "openai-responses" : "openai-chat",
   };
 }
+
+function emptyRowParentProjection(modelId: string, reverseDeclarationOrder: boolean) {
+  const canonicalModelId = reverseDeclarationOrder ? MODEL : LEGACY_MODEL_SPELLING;
+  const hasExactLegacyRow = modelId === canonicalModelId;
+  const modalities = hasExactLegacyRow ? ["text", "image"] : undefined;
+  return {
+    policy: {
+      supportsResponsesCustomTools: hasExactLegacyRow ? true : undefined,
+      inputModalities: modalities,
+      supportsReasoning: true,
+      supportsThinkingToggle: true,
+      supportsReasoningEffort: true,
+      defaultThinkingEnabled: false,
+    },
+    catalog: {
+      inputModalities: modalities,
+      supportsReasoning: true,
+      supportsThinkingToggle: true,
+      supportsReasoningEffort: true,
+      defaultThinkingEnabled: false,
+    },
+    adapter: modelId === MODEL ? "openai-responses" : "openai-chat",
+  };
+}
+
+test("legacy policy, catalog, and adapter behavior matches the parent with existing empty rows", () => {
+  for (const reverseDeclarationOrder of [false, true]) {
+    const configured = emptyRowFixture(reverseDeclarationOrder);
+    for (const modelId of [MODEL, LEGACY_MODEL_SPELLING]) {
+      expect(observeLegacyProjection(configured, modelId)).toEqual(
+        emptyRowParentProjection(modelId, reverseDeclarationOrder),
+      );
+    }
+  }
+});
 
 test("legacy fallback from a genuinely absent compatibility row matches the implementation parent", () => {
   const configured = legacyOnlyFixture();
