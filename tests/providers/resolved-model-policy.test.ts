@@ -7,6 +7,7 @@ import { effectiveProviderAliasDecision, resolveModelAlias } from "../../src/pro
 import { resolveOpenAiVirtualModel } from "../../src/providers/openai-virtual-models";
 import { captureRouteStaticPolicy, routedProviderConfig } from "../../src/router";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
+import { mergeModelCapabilities } from "../../src/config/provider-validation";
 import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
 import { declaredModelCapabilities, mergeReasoningModelCapabilities } from "../../src/providers/reasoning-capabilities";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
@@ -1069,16 +1070,23 @@ function enrichedFixture(
   reverseDeclarationOrder = false,
 ): OcxProviderConfig {
   const exactCapabilities: ModelCapabilityRow = axis ? { [axis]: false } : {};
-  const declarations: Array<[string, ModelCapabilityRow]> = [
-    [LEGACY_MODEL_SPELLING, { ...LEGACY_CAPABILITIES }],
-    [MODEL, exactCapabilities],
-  ];
+  const declarations: Array<[string, ModelCapabilityRow]> = [[LEGACY_MODEL_SPELLING, { ...LEGACY_CAPABILITIES }]];
+  if (axis) declarations.push([MODEL, exactCapabilities]);
   const orderedDeclarations = reverseDeclarationOrder ? declarations.reverse() : declarations;
   const configured = provider({
     modelCapabilities: Object.fromEntries(orderedDeclarations),
     modelAdapters: { [MODEL]: "openai-responses", [LEGACY_MODEL_SPELLING]: "openai-chat" },
   });
   // This unknown-provider path is the runtime enrichment used for custom providers.
+  enrichProviderFromRegistry(CAPABILITY_FIXTURE_PROVIDER, configured);
+  return configured;
+}
+
+function legacyOnlyFixture(): OcxProviderConfig {
+  const configured = provider({
+    modelCapabilities: { [LEGACY_MODEL_SPELLING]: { ...LEGACY_CAPABILITIES } },
+    modelAdapters: { [MODEL]: "openai-responses", [LEGACY_MODEL_SPELLING]: "openai-chat" },
+  });
   enrichProviderFromRegistry(CAPABILITY_FIXTURE_PROVIDER, configured);
   return configured;
 }
@@ -1122,37 +1130,17 @@ function observeLegacyProjection(configured: OcxProviderConfig, modelId: string)
   };
 }
 
-test("legacy policy, catalog, and adapter behavior matches the implementation parent", () => {
+test("legacy policy, catalog, and adapter behavior keeps the populated legacy-key precedence", () => {
   for (const reverseDeclarationOrder of [false, true]) {
-    const canonicalModelId = reverseDeclarationOrder ? MODEL : LEGACY_MODEL_SPELLING;
-    const parentLegacyProjection = (modelId: string) => {
-      const hasExactCapabilityRow = modelId === canonicalModelId;
-      const modalities = hasExactCapabilityRow ? ["text", "image"] : undefined;
-      return {
-        policy: {
-          supportsResponsesCustomTools: hasExactCapabilityRow ? true : undefined,
-          inputModalities: modalities,
-          supportsReasoning: true,
-          supportsThinkingToggle: true,
-          supportsReasoningEffort: true,
-          defaultThinkingEnabled: false,
-        },
-        catalog: {
-          inputModalities: modalities,
-          supportsReasoning: true,
-          supportsThinkingToggle: true,
-          supportsReasoningEffort: true,
-          defaultThinkingEnabled: false,
-        },
-        adapter: modelId === MODEL ? "openai-responses" : "openai-chat",
-      };
-    };
     const baseline = enrichedFixture(undefined, reverseDeclarationOrder);
+    for (const modelId of [MODEL, LEGACY_MODEL_SPELLING]) {
+      expect(observeLegacyProjection(baseline, modelId)).toEqual(absentRowParentProjection(modelId));
+    }
 
     for (const axis of RESPONSE_COMPATIBILITY_AXES) {
       const configured = enrichedFixture(axis, reverseDeclarationOrder);
       for (const modelId of [MODEL, LEGACY_MODEL_SPELLING]) {
-        const parentProjection = parentLegacyProjection(modelId);
+        const parentProjection = absentRowParentProjection(modelId);
         expect(observeLegacyProjection(baseline, modelId)).toEqual(parentProjection);
         expect(observeLegacyProjection(configured, modelId)).toEqual(parentProjection);
       }
@@ -1160,7 +1148,88 @@ test("legacy policy, catalog, and adapter behavior matches the implementation pa
       enrichProviderFromRegistry(CAPABILITY_FIXTURE_PROVIDER, configured);
       expect(configured.modelCapabilities).toEqual(onceEnrichedCapabilities);
       for (const modelId of [MODEL, LEGACY_MODEL_SPELLING]) {
-        expect(observeLegacyProjection(configured, modelId)).toEqual(parentLegacyProjection(modelId));
+        expect(observeLegacyProjection(configured, modelId)).toEqual(absentRowParentProjection(modelId));
+      }
+    }
+  }
+});
+
+function absentRowParentProjection(modelId: string) {
+  const hasExactLegacyRow = modelId === LEGACY_MODEL_SPELLING;
+  const modalities = hasExactLegacyRow ? ["text", "image"] : undefined;
+  return {
+    policy: {
+      supportsResponsesCustomTools: hasExactLegacyRow ? true : undefined,
+      inputModalities: modalities,
+      supportsReasoning: true,
+      supportsThinkingToggle: true,
+      supportsReasoningEffort: true,
+      defaultThinkingEnabled: false,
+    },
+    catalog: {
+      inputModalities: modalities,
+      supportsReasoning: true,
+      supportsThinkingToggle: true,
+      supportsReasoningEffort: true,
+      defaultThinkingEnabled: false,
+    },
+    adapter: modelId === MODEL ? "openai-responses" : "openai-chat",
+  };
+}
+
+test("legacy fallback from a genuinely absent compatibility row matches the implementation parent", () => {
+  const configured = legacyOnlyFixture();
+  expect(Object.hasOwn(configured.modelCapabilities ?? {}, MODEL)).toBe(false);
+  for (const modelId of [MODEL, LEGACY_MODEL_SPELLING]) {
+    expect(observeLegacyProjection(configured, modelId)).toEqual(absentRowParentProjection(modelId));
+  }
+});
+
+test("adding and clearing an absent compatibility row preserves parent legacy behavior", () => {
+  for (const axis of RESPONSE_COMPATIBILITY_AXES) {
+    for (const value of [true, false]) {
+      for (const reverseDeclarationOrder of [false, true]) {
+        const baseline = legacyOnlyFixture();
+        expect(Object.hasOwn(baseline.modelCapabilities ?? {}, MODEL)).toBe(false);
+        const legacyRows = Object.entries(baseline.modelCapabilities ?? {});
+        const exactRow: ModelCapabilityRow = { [axis]: value };
+        const declarations: Array<[string, ModelCapabilityRow]> = reverseDeclarationOrder
+          ? [[MODEL, exactRow], ...legacyRows]
+          : [...legacyRows, [MODEL, exactRow]];
+        const configured = provider({
+          modelCapabilities: mergeModelCapabilities(undefined, Object.fromEntries(declarations)),
+          modelAdapters: { [MODEL]: "openai-responses", [LEGACY_MODEL_SPELLING]: "openai-chat" },
+        });
+        enrichProviderFromRegistry(CAPABILITY_FIXTURE_PROVIDER, configured);
+
+        expect(Object.keys(configured.modelCapabilities ?? {})).toEqual([LEGACY_MODEL_SPELLING, MODEL]);
+        for (const modelId of [MODEL, LEGACY_MODEL_SPELLING]) {
+          expect(observeLegacyProjection(configured, modelId)).toEqual(absentRowParentProjection(modelId));
+        }
+        const exactPolicy = captureRouteStaticPolicy(CAPABILITY_FIXTURE_PROVIDER, MODEL, configured);
+        const siblingPolicy = captureRouteStaticPolicy(CAPABILITY_FIXTURE_PROVIDER, LEGACY_MODEL_SPELLING, configured);
+        expect((exactPolicy.model as Record<string, unknown>)[axis]).toBe(value);
+        expect((siblingPolicy.model as Record<string, unknown>)[axis]).toBeUndefined();
+
+        const exactCatalog = applyProviderConfigHints(
+          CAPABILITY_FIXTURE_PROVIDER, configured, { id: MODEL, provider: CAPABILITY_FIXTURE_PROVIDER },
+          undefined, undefined, undefined, undefined, false,
+        );
+        const siblingCatalog = applyProviderConfigHints(
+          CAPABILITY_FIXTURE_PROVIDER, configured, { id: LEGACY_MODEL_SPELLING, provider: CAPABILITY_FIXTURE_PROVIDER },
+          undefined, undefined, undefined, undefined, false,
+        );
+        expect(exactCatalog.webSearchToolType).toBe(axis === "responsesWebSearchContentTypes" && !value ? "text" : undefined);
+        expect(siblingCatalog.webSearchToolType).toBeUndefined();
+
+        const deleted = mergeModelCapabilities(configured.modelCapabilities, { [MODEL]: { [axis]: null } });
+        if (deleted === undefined) delete configured.modelCapabilities;
+        else configured.modelCapabilities = deleted;
+        enrichProviderFromRegistry(CAPABILITY_FIXTURE_PROVIDER, configured);
+        expect(configured.modelCapabilities).toEqual({ [LEGACY_MODEL_SPELLING]: LEGACY_CAPABILITIES });
+        for (const modelId of [MODEL, LEGACY_MODEL_SPELLING]) {
+          expect(observeLegacyProjection(configured, modelId)).toEqual(absentRowParentProjection(modelId));
+        }
       }
     }
   }
