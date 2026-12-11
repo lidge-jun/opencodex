@@ -27,6 +27,7 @@ const USAGE = `Usage:
   ocx system sync [--json]
   ocx system codex-app-server [--json]
   ocx system codex-restart --yes [--json]
+    Exit 1 if the macOS SSH app-server restart is unverified or incomplete.
   ocx system codex-cli-update check [--json]
   ocx system codex-cli-update attest [--json]
   ocx system codex-cli-update attest --candidate <absolute-path> --npm-prefix <absolute-path> --npm-cli <absolute-path> --node <absolute-path> [--json]
@@ -291,7 +292,8 @@ export async function handleSystemCommand(argv: string[], deps: RuntimeApiDeps =
       const result = await runtimeRequest("/api/system/codex-restart", { method: "POST" }, deps);
       printData(result, wantsJson, codexRestartLines(result));
       const outcome = recordValue(result);
-      restartIncomplete = outcome?.success === false || outcome?.code === "enumeration_unavailable";
+      restartIncomplete = outcome?.sshAppServer !== undefined
+        && (outcome.sshAppServer !== "restarted" || outcome.success === false || outcome.code === "enumeration_unavailable");
     } else if (sub === "update") await update(rest, deps);
     else throw new CliUsageError(`unknown system command ${sub}`, USAGE);
   });
@@ -311,35 +313,48 @@ export function codexRestartLines(result: unknown): string[] {
   const why = desktop?.pickerState === "stale"
     ? "its model picker predated the current catalog"
     : "its model picker could not be confirmed current";
-  const stopped = Array.isArray(view?.stopped) ? view.stopped.length : 0;
-  if (view?.sshAppServer === "busy") {
-    return ["The SSH Codex app-server changed or another restart is in progress. Check its status before retrying."];
+  const stopped = Array.isArray(view?.stopped) ? view.stopped.filter(pid => pid !== view.sshAppServerPid).length : 0;
+  const survivors = Array.isArray(view?.surviving) ? view.surviving.filter(pid => pid !== view.sshAppServerPid).length : 0;
+  const lines: string[] = [];
+  switch (view?.sshAppServer) {
+    case "restarted":
+      lines.push(view.sshAppServerForced
+        ? "Forced the previous SSH Codex app-server to exit and connected to its replacement."
+        : "Reconnected to the replacement SSH Codex app-server.");
+      break;
+    case "busy":
+      lines.push("The SSH Codex app-server changed or another restart is in progress. Check its status before retrying.");
+      break;
+    case "replacement_unready":
+      lines.push("The previous SSH Codex app-server exited, but its replacement is not ready. Reconnect the SSH workspace.");
+      break;
+    case "unverified":
+      lines.push("The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying.");
+      break;
   }
-  if (view?.sshAppServer === "unverified") {
-    return ["The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying."];
+  if (stopped > 0 || (lines.length === 0 && view?.code === "stopped")) {
+    lines.push(`Stopped ${stopped} Codex app-server(s); their owners start replacements.`);
   }
-  const appServers = view?.sshAppServer === "restarted" && view?.success === true
-    ? view.sshAppServerForced === true
-      ? "Forced the previous SSH Codex app-server to exit and connected to its replacement."
-      : "Reconnected to the replacement SSH Codex app-server."
-    : view?.code === "stopped"
-      ? `Stopped ${stopped} Codex app-server(s); their owners start replacements.`
-    : view?.code === "partially_stopped"
-      ? "Some Codex app-servers did not exit; stop them manually if Codex stays stale."
-      : view?.code === "enumeration_unavailable"
-        ? "Could not list Codex app-servers, so none were stopped."
-        : "No Codex app-server needed stopping.";
+  if (survivors > 0 || (lines.length === 0 && view?.code === "partially_stopped")) {
+    lines.push("Some Codex app-servers did not exit; stop them manually if Codex stays stale.");
+  }
+  if (view?.code === "enumeration_unavailable" && view.sshAppServer === "restarted") {
+    lines.push("Could not list local Codex app-servers.");
+  }
+  if (lines.length === 0) lines.push(view?.code === "enumeration_unavailable"
+    ? "Could not list Codex app-servers, so none were stopped."
+    : "No Codex app-server needed stopping.");
   if (reason === "picker_current") {
-    return [appServers, "The Codex desktop app was left running: its model picker already shows the current catalog, so unsaved drafts and pending approvals were kept."];
+    return [...lines, "The Codex desktop app was left running: its model picker already shows the current catalog, so unsaved drafts and pending approvals were kept."];
   }
-  if (reason === "no_targets") return [appServers, "The Codex desktop app is not running."];
+  if (reason === "no_targets") return [...lines, "The Codex desktop app is not running."];
   if (desktop?.relaunch === "started") {
-    return [appServers, `The Codex desktop app was quit and relaunched because ${why}. Unsaved composer drafts, model-picker selections, and pending approval prompts may have been lost.`];
+    return [...lines, `The Codex desktop app was quit and relaunched because ${why}. Unsaved composer drafts, model-picker selections, and pending approval prompts may have been lost.`];
   }
   if (desktop?.attempted === true) {
-    return [appServers, `The Codex desktop app restart did not complete (${reason ?? "no outcome reported"}). Unsaved composer drafts, model-picker selections, and pending approval prompts may have been lost.`];
+    return [...lines, `The Codex desktop app restart did not complete (${reason ?? "no outcome reported"}). Unsaved composer drafts, model-picker selections, and pending approval prompts may have been lost.`];
   }
-  return [appServers, `The Codex desktop app was not restarted (${reason ?? "no outcome reported"}).`];
+  return [...lines, `The Codex desktop app was not restarted (${reason ?? "no outcome reported"}).`];
 }
 
 export const SYSTEM_USAGE = USAGE;

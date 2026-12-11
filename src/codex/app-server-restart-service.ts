@@ -165,30 +165,42 @@ export function resetCodexRestartInFlightForTests(): void {
   inFlight = null;
 }
 
-function sharedMacBlocked(
-  result: Exclude<SshAppServerResult, { kind: "absent" } | { kind: "restarted" }>,
-  synced: boolean,
-): CodexRestartResponse {
-  if (result.kind === "unknown") {
-    return { success: true, stateBefore: "unknown", synced, requested: [], stopped: [], surviving: [],
-      failed: [], code: "enumeration_unavailable", sshAppServer: "unverified" };
+function combineMacRestart(local: CodexRestartResponse, ssh: SshAppServerResult): CodexRestartResponse {
+  if (ssh.kind === "absent") return local;
+  if (ssh.kind === "unknown") {
+    return {
+      ...local, sshAppServer: "unverified",
+      code: local.code === "nothing_running" ? "enumeration_unavailable" : local.code,
+    };
   }
-  const { pid } = result;
+  const { pid } = ssh;
+  if (ssh.kind === "restarted") {
+    return {
+      ...local,
+      requested: [pid, ...local.requested],
+      stopped: [pid, ...local.stopped],
+      code: local.code === "nothing_running" ? "stopped" : local.code,
+      sshAppServer: "restarted",
+      sshAppServerPid: pid,
+      ...(ssh.forced ? { sshAppServerForced: true } : {}),
+    };
+  }
+  const stopped = ssh.kind === "unreachable";
   return {
-    success: false, stateBefore: "unknown", synced,
-    requested: result.kind === "busy" ? [] : [pid],
-    stopped: result.kind === "unreachable" ? [pid] : [],
-    surviving: result.kind === "unreachable" ? [] : [pid],
-    failed: result.kind === "unreachable" ? [pid] : [],
+    ...local, success: false,
+    requested: ssh.kind === "busy" ? local.requested : [pid, ...local.requested],
+    stopped: stopped ? [pid, ...local.stopped] : local.stopped,
+    surviving: stopped ? local.surviving : [pid, ...local.surviving],
+    failed: stopped ? [pid, ...local.failed] : local.failed,
     code: "partially_stopped",
-    sshAppServer: result.kind === "busy" ? "busy" : "unverified",
+    sshAppServer: stopped ? "replacement_unready" : ssh.kind === "busy" ? "busy" : "unverified",
+    sshAppServerPid: pid,
   };
 }
 
 async function runMacCodexRestart(io: CodexRestartServiceIo): Promise<CodexRestartResponse> {
   const shared = await inspectMacSshAppServer(io.macSsh);
-  if (shared.kind === "unknown") return sharedMacBlocked(shared, false);
-  let rotated: Extract<SshAppServerResult, { kind: "restarted" }> | undefined;
+  let rotation: SshAppServerResult = shared.kind === "owned" ? { kind: "absent" } : shared;
   const list = io.listProcesses ?? listCodexAppServerProcesses;
   // Desktop children are restarted by their desktop parent when it relaunches.
   // Never signal code-mode workers or unrelated stdio consumers (editors, bots).
@@ -196,27 +208,15 @@ async function runMacCodexRestart(io: CodexRestartServiceIo): Promise<CodexResta
     ...io,
     listProcesses: processIo => list(processIo).filter(isMacDesktopCodexAppServer),
   };
-  const outcome = await runCodexRestart(macIo, async synced => {
-    if (shared.kind !== "owned") return undefined;
-    const restart = await restartMacSshAppServer(shared.owner, io.macSsh);
-    if (restart.kind === "restarted") rotated = restart;
-    else if (restart.kind !== "absent") return sharedMacBlocked(restart, synced);
-    return undefined;
+  const outcome = await runCodexRestart(macIo, async () => {
+    if (shared.kind === "owned") rotation = await restartMacSshAppServer(shared.owner, io.macSsh);
   });
-  if (rotated === undefined) return outcome;
-  return {
-    ...outcome,
-    requested: [rotated.pid, ...outcome.requested],
-    stopped: [rotated.pid, ...outcome.stopped],
-    code: outcome.success ? "stopped" : outcome.code,
-    sshAppServer: "restarted",
-    ...(rotated.forced ? { sshAppServerForced: true } : {}),
-  };
+  return combineMacRestart(outcome, rotation);
 }
 
 async function runCodexRestart(
   io: CodexRestartServiceIo,
-  afterSync?: (synced: boolean) => Promise<CodexRestartResponse | undefined>,
+  restartSsh?: () => Promise<void>,
 ): Promise<CodexRestartResponse> {
   // Refresh the catalog FIRST. A user pressing "restart Codex" wants the new
   // roster; stopping app-servers before the write would hand the replacement the
@@ -231,13 +231,11 @@ async function runCodexRestart(
     // still benefits from the app-server exiting and rereading whatever is on disk.
   }
 
-  const deferred = await afterSync?.(synced);
-  if (deferred) return deferred;
-
   // The classifier memoizes for 5s when every io field is defaulted, so a reading
   // taken before the write above would otherwise be replayed after it.
   (io.resetStateCache ?? resetCodexAppServerCatalogStateCache)();
   const before = (io.collectState ?? collectCodexAppServerCatalogState)(io.processIo ?? {});
+  if (restartSsh) await restartSsh();
 
   // Decided here, before the early returns, because the model picker lives in the DESKTOP
   // app: "no app-server is running" is not a reason to leave a stale roster on screen.

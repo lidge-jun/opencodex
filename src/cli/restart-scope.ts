@@ -5,7 +5,7 @@
  * having `catalog.ts` import it from `dispatch.ts` would make the two files circular.
  */
 import { afterCatalogWriteHandleAppServers } from "../codex/app-server-processes";
-import type { AfterCatalogWriteAppServerResult } from "../codex/app-server-processes";
+import type { AfterCatalogWriteAppServerResult, CodexAppServerProcessIo } from "../codex/app-server-processes";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
 import type { SshAppServerIo } from "../codex/app-server-macos-ssh";
 import type { DesktopAppRestartIo, DesktopAppRestartResult } from "../codex/desktop-app-restart";
@@ -82,6 +82,7 @@ export async function handleRestartScopeAfterWrite(
   scope: RestartScope,
   log: Pick<Console, "log" | "error">,
   macSsh?: SshAppServerIo,
+  processIo?: CodexAppServerProcessIo,
 ): Promise<RestartScopeOutcome> {
   const useMacLifecycle = scope.appServers
     && (macSsh !== undefined || (process.platform === "darwin" && !isTestHomeGuardArmed()));
@@ -89,9 +90,10 @@ export async function handleRestartScopeAfterWrite(
   let restartedSsh = false;
   if (useMacLifecycle) {
     const ssh = await import("../codex/app-server-macos-ssh");
-    filter = ssh.isMacDesktopCodexAppServer;
     const view = await ssh.inspectMacSshAppServer(macSsh);
     const outcome = view.kind === "owned" ? await ssh.restartMacSshAppServer(view.owner, macSsh, scope.allowForce) : view;
+    filter = process => !ssh.usesDefaultMacSshListener(process)
+      && (outcome.kind !== "restarted" || (process.pid !== outcome.pid && process.pid !== outcome.replacementPid));
     if (outcome.kind === "restarted") {
       restartedSsh = true;
       log.log(outcome.forced
@@ -120,7 +122,7 @@ export async function handleRestartScopeAfterWrite(
   // extra interrupted turn.
   const excludePids = scope.desktopApp ? (listCodexDesktopAppPids() ?? []) : [];
   const appServers = afterCatalogWriteHandleAppServers({
-    restart: scope.appServers, log, excludePids, includeProcess: filter,
+    restart: scope.appServers, log, excludePids, includeProcess: filter, io: processIo,
   });
   const desktopApp = scope.desktopApp ? await handleDesktopAppRestart(log) : undefined;
   return {

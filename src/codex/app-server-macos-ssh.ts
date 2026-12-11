@@ -36,7 +36,7 @@ export type SshAppServerResult =
   | { kind: "absent" }
   | { kind: "unknown" }
   | { kind: "busy" | "pending" | "unreachable"; pid: number }
-  | { kind: "restarted"; pid: number; forced: boolean };
+  | { kind: "restarted"; pid: number; replacementPid: number; forced: boolean };
 
 export interface SshAppServerIo {
   owner: () => Promise<OwnerState>;
@@ -50,10 +50,16 @@ export interface SshAppServerIo {
 }
 
 /** The desktop owns its own server. Other consumers (including editors and bots) are independent. */
-export function isMacDesktopCodexAppServer({ commandLine }: CodexAppServerProcess): boolean {
-  const [executable, ...args] = tokenizeCommandLine(commandLine);
-  return executable !== undefined && /\/(?:Codex|ChatGPT)\.app\/Contents\//i.test(executable)
+export function isMacDesktopCodexAppServer({ commandLine, executable }: CodexAppServerProcess): boolean {
+  const [command, ...args] = tokenizeCommandLine(commandLine);
+  return /\/(?:Codex|ChatGPT)\.app\/Contents\//i.test(executable ?? command ?? "")
     && args.includes("app-server") && !args.some(arg => /^(?:--listen=)?unix:\/\//.test(arg));
+}
+
+/** Keep a concurrent default SSH bootstrap out of the generic one-signal restart. */
+export function usesDefaultMacSshListener({ commandLine }: CodexAppServerProcess): boolean {
+  const [, listener] = /(?:^|\s)app-server\b.*(?:^|\s)--listen(?:=|\s+)(unix:\/\/\S*)(?=\s|$)/.exec(commandLine) ?? [];
+  return listener === "unix://" || listener === `unix://${join(getCodexHome(), "app-server-control", "app-server-control.sock")}`;
 }
 
 const sameOwner = (a: SshAppServerOwner, b: SshAppServerOwner): boolean =>
@@ -218,7 +224,9 @@ async function rotate(owner: SshAppServerOwner, io: SshAppServerIo, allowForce: 
     if (replacement.kind === "owned" && !sameOwner(owner, replacement.owner)
       && await io.ready(replacement.owner.socket)) {
       const confirmed = await io.owner();
-      if (confirmed.kind === "owned" && sameOwner(replacement.owner, confirmed.owner)) return { kind: "restarted", pid, forced };
+      if (confirmed.kind === "owned" && sameOwner(replacement.owner, confirmed.owner)) {
+        return { kind: "restarted", pid, replacementPid: confirmed.owner.pid, forced };
+      }
     }
     if (io.now() >= readyDeadline) break;
     await io.sleep(150);

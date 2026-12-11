@@ -106,6 +106,7 @@ function powerShellSingleQuotedIgnoreCaseMatch(patternSource: string): string {
 }
 
 export interface CodexAppServerProcess {
+  executable?: string;
   pid: number;
   commandLine: string;
 }
@@ -641,7 +642,11 @@ export function listCodexAppServerProcesses(io: CodexAppServerProcessIo = {}): C
     if (seen.has(snapshot.pid)) continue;
     if (!isCodexAppServerCommandLine(snapshot.commandLine, snapshot.executable)) continue;
     seen.add(snapshot.pid);
-    matched.push({ pid: snapshot.pid, commandLine: snapshot.commandLine });
+    matched.push({
+      pid: snapshot.pid,
+      commandLine: snapshot.commandLine,
+      ...(snapshot.executable ? { executable: snapshot.executable } : {}),
+    });
   }
   return matched;
 }
