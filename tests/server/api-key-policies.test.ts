@@ -9,9 +9,11 @@ import { startServer } from "../../src/server";
 import {
   AdmissionModelDeniedError,
   admissionModelDeniedBody,
+  intersectAdmissionModelScopes,
   KEY_BUDGET_EXCEEDED,
   resolveAdmissionModelScope,
   routeAllowedByScope,
+  type AdmissionModelScope,
 } from "../../src/server/admission-model-scope";
 import { resolveDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
 import {
@@ -263,6 +265,27 @@ describe("API key budgets", () => {
     expect(body.error.type).toBe("model_not_allowed_for_key");
     expect(body.error.code).toBe(KEY_BUDGET_EXCEEDED);
     expect(body.error.resets_at).toBe(budgetPeriodBounds("day").resetsAt! / 1000);
+  });
+
+  test("a refusal reports when every exhausted budget covering the destination has reset", () => {
+    const route = { providerName: "test", modelId: "gpt-test" };
+    const dayReset = Date.parse("2026-12-12T00:00:00.000Z");
+    const monthReset = Date.parse("2027-01-01T00:00:00.000Z");
+    const refusal = (scope: AdmissionModelScope) => admissionModelDeniedBody(new AdmissionModelDeniedError("gpt-test", route, scope)).error;
+    const daily = { budgetId: "daily", resetsAt: dayReset };
+    const monthly = { budgetId: "monthly", model: "gpt-test", resetsAt: monthReset };
+    // Two overlapping budgets of one key: the model stays closed until the monthly one resets.
+    const overlapping = refusal({ providers: [], models: [], excluded: [daily, monthly] });
+    expect(overlapping.resets_at).toBe(monthReset / 1000);
+    expect(overlapping.message).toContain(new Date(monthReset).toISOString());
+    // The same holds when the exclusions come from a scope and the one it inherits.
+    const inherited = intersectAdmissionModelScopes({ providers: [], models: [], excluded: [daily] }, { providers: [], models: [], excluded: [monthly] });
+    expect(refusal(inherited!).resets_at).toBe(monthReset / 1000);
+    // A total budget never resets, so no reset is promised.
+    const total = refusal({ providers: [], models: [], excluded: [daily, { budgetId: "total", resetsAt: null }] });
+    expect(total.code).toBe(KEY_BUDGET_EXCEEDED);
+    expect(total.resets_at).toBeUndefined();
+    expect(total.message).not.toContain(" until ");
   });
 
   test("a refusal outside the configured scope stays a scope refusal", async () => {

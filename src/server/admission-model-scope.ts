@@ -174,20 +174,32 @@ export function destinationAllowedByScope(
 }
 
 /**
- * The exhausted budget that closes this destination, when that is why the scope refuses it.
- * A destination outside the configured lists is a scope refusal even if a budget also covers it.
+ * When the exhausted budgets closing this destination reopen it, when that is why the scope refuses
+ * it. A destination outside the configured lists is a scope refusal even if a budget also covers it.
+ * Every covering exclusion, in this scope and in each inherited one, has to reset before the
+ * destination reopens, so the latest reset applies, and none when any of them never resets.
  */
-function budgetExclusionClosing(
+function budgetClosing(
   scope: AdmissionModelScope | undefined,
   route: { readonly providerName: string; readonly modelId: string | undefined },
-): BudgetExclusion | undefined {
+): { readonly resetsAt: number | null } | undefined {
   if (!scope) return undefined;
   if (!destinationAllowedByScope(withoutBudgets(scope), route)) return undefined;
-  for (const part of scope.allOf ?? []) {
-    const closing = budgetExclusionClosing(part, route);
-    if (closing) return closing;
-  }
-  return scope.excluded?.find(exclusion => budgetCoversDestination(exclusion, route.providerName, route.modelId));
+  const covering = coveringBudgetExclusions(scope, route);
+  if (covering.length === 0) return undefined;
+  const resets = covering.map(exclusion => exclusion.resetsAt);
+  if (resets.includes(null)) return { resetsAt: null };
+  return { resetsAt: Math.max(...resets.filter(reset => reset !== null)) };
+}
+
+function coveringBudgetExclusions(
+  scope: AdmissionModelScope,
+  route: { readonly providerName: string; readonly modelId: string | undefined },
+): BudgetExclusion[] {
+  return [
+    ...(scope.allOf ?? []).flatMap(part => coveringBudgetExclusions(part, route)),
+    ...(scope.excluded ?? []).filter(exclusion => budgetCoversDestination(exclusion, route.providerName, route.modelId)),
+  ];
 }
 
 function withoutBudgets(scope: AdmissionModelScope): AdmissionModelScope {
@@ -221,7 +233,7 @@ export class AdmissionModelDeniedError extends Error {
    * not allowed.
    */
   constructor(requestedModel: ClientFacingModelLabel, route: ScopedRoute, scope?: AdmissionModelScope) {
-    const closing = budgetExclusionClosing(scope, route.modelId === UNNAMED_DESTINATION_MODEL
+    const closing = budgetClosing(scope, route.modelId === UNNAMED_DESTINATION_MODEL
       ? { providerName: route.providerName, modelId: undefined } : route);
     const label = clientFacingModelText(requestedModel);
     super(closing
