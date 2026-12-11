@@ -26,6 +26,9 @@ import {
   setArchivedCleanupJobTestHooks,
 } from "../../src/storage/cleanup-job";
 import {
+  abortStorageCleanupPolicyJob,
+  getStorageCleanupPolicyJobState,
+  requestStorageCleanupPolicyRun,
   resetStorageCleanupPolicyJobForTestsAsync,
   setStorageCleanupPolicyJobTestHooks,
 } from "../../src/storage/policy-job";
@@ -518,6 +521,51 @@ describe("storage mutation coordinator", () => {
       expect(firstRes.status).toBe(200);
     } finally {
       await stopRaceServer(server);
+    }
+  }, { timeout: 30_000 });
+
+  test("an aborted policy job's finally does not release a newer running job's mutation lease", async () => {
+    const home = isolatedCodexHome!.path;
+    const loadGate = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+    saveConfig({
+      ...baseConfig(),
+      storageCleanupPolicy: {
+        enabled: true,
+        trigger: { archivedBytesOver: 50 },
+        target: { removeOldestPercent: 50 },
+        schedule: "manual",
+        mode: "quarantine",
+      },
+    } as OcxConfig);
+    seedArchivedPair(home);
+
+    try {
+      // Job 1 starts in-process and suspends at `await import("./policy")` while holding its lease.
+      setStorageCleanupPolicyJobTestHooks({ runInProcess: true });
+      const first = requestStorageCleanupPolicyRun({ reason: "manual", codexHome: home });
+      expect(first.accepted).toBe(true);
+
+      // Abort Job 1 synchronously, then immediately start Job 2 in a Worker paused at loadGate.
+      abortStorageCleanupPolicyJob();
+      setStorageCleanupPolicyJobTestHooks({ workerLoadGate: loadGate });
+      const second = requestStorageCleanupPolicyRun({ reason: "manual", codexHome: home });
+      expect(second.accepted).toBe(true);
+
+      // Wait until Worker 2 has loaded policy (and Job 1's microtask + finally have definitely run).
+      await waitForCondition("worker 2 reaches loadGate", () => Atomics.load(loadGate, 0) === 1);
+
+      expect(getStorageCleanupPolicyJobState().status).toBe("running");
+      expect(getActiveStorageMutation(home)?.kind).toBe("policy");
+      // Aborted Job 1 must also skip running policy cleanup after `await import("./policy")`.
+      expect(threadCount(home)).toBe(2);
+
+      const competing = tryBeginStorageMutation("cleanup", home);
+      if (competing.acquired) competing.lease.release();
+      expect(competing.acquired).toBe(false);
+    } finally {
+      Atomics.store(loadGate, 0, 2);
+      Atomics.notify(loadGate, 0);
+      await resetStorageCleanupPolicyJobForTestsAsync();
     }
   }, { timeout: 30_000 });
 });
