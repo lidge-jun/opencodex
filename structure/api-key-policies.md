@@ -36,6 +36,13 @@ the scope therefore enforces budgets too: direct routes, aliases, combo targets 
 closed target), fallbacks, compaction overrides, captured policies of internal hops, and the
 non-routed surfaces through `admissionScopeDenial`.
 
+A destination whose model nobody named, such as a search request that sends no model or a live or Realtime join (see
+[Inbound Compatibility](data-planes/inbound-compat.md)), cannot be shown to fall outside a model
+budget, so `budgetCoversDestination` counts it as covered. An exhausted budget with a `model` and
+no `provider` therefore closes unnamed destinations on every provider, and one that also names a
+provider closes them on that provider. This fails closed in the same way a configured model list
+refuses every unnamed destination.
+
 The refusal keeps the scope contract — 403, `type: model_not_allowed_for_key`, scope presentation —
 so clients and combo failover treat it as a scope refusal. `AdmissionModelDeniedError` takes the
 refusing scope; when an exclusion, and not the configured lists, closed the destination, the body

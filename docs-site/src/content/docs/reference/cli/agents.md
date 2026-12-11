@@ -799,6 +799,12 @@ and tries its next one, and `/v1/models` keeps listing the model. A disabled or
 expired key is refused like an unknown key (401). `--enable` and
 `--expires never` undo those two.
 
+A budget on a model also covers requests that name no model, such as a search
+request without `model` or a join to a live or Realtime session, because they
+cannot be shown to use another model. Once a budget with a model and no
+provider runs out, those requests are refused on every provider until it
+resets. A budget that also names a provider closes them on that provider only.
+
 The holder of a key can read its own policy with `GET /v1/key/info` (dedicated
 header or bearer): name, status, expiry, allowed providers and models, and each
 budget with its consumption and reset date. The response never contains the key

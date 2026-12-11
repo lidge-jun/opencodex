@@ -493,6 +493,8 @@ En `ocx access key list --json` y `ocx access key get --json`, cada clave tiene 
 
 Cuando un presupuesto se agota, las solicitudes a los destinos que cubre se rechazan hasta que se restablece: HTTP 403 con `type: model_not_allowed_for_key`, `code: key_budget_exceeded` y `resets_at` (el restablecimiento en segundos de época, ausente para un presupuesto `total`). Un combo omite el destino cerrado y prueba el siguiente, y `/v1/models` sigue listando el modelo. Una clave desactivada o caducada se rechaza como una clave desconocida (401). `--enable` y `--expires never` deshacen esas dos cosas.
 
+Un presupuesto sobre un modelo también cubre las solicitudes que no nombran ningún modelo, como una búsqueda sin `model` o la unión a una sesión live o Realtime, porque no se puede demostrar que usen otro modelo. Cuando se agota un presupuesto con modelo y sin proveedor, esas solicitudes se rechazan en todos los proveedores hasta que se restablece. Un presupuesto que además nombra un proveedor las cierra solo en ese proveedor.
+
 Quien tiene una clave puede leer su propia política con `GET /v1/key/info` (encabezado dedicado o bearer): nombre, estado, caducidad, proveedores y modelos permitidos, y cada presupuesto con su consumo y su fecha de restablecimiento. La respuesta nunca contiene el id ni el secreto de la clave. Los mismos ajustes se editan en el panel, en **Enrutamiento → Claves**, donde cada clave muestra también su consumo por modelo; consulta [Dashboard web](/es/guides/web-dashboard/#remote-hub-sessions-keys-and-usage).
 
 
