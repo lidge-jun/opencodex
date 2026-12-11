@@ -83,7 +83,9 @@ because Codex and the SDKs retry it.
 model whose budget is exhausted stays listed. The Gemini catalog in `src/server/gemini-inbound.ts`
 (model list, `GET /v1beta/models/{model}` and the local `:countTokens` estimate) and Ollama
 `/api/tags` and `/api/show` in `src/server/ollama-inbound.ts` read the scope the same way, since
-none of them spends anything. Only generation is refused.
+none of them spends anything. Only generation is refused. `/v1/usage/windows` in
+`src/server/hub-usage-windows.ts` reads it that way too: cached quota windows cost nothing, and
+only the configured lists decide which account a key may observe.
 
 ## Internal hops
 
