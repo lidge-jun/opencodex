@@ -91,7 +91,7 @@ export function isOpenAiOperatedResponsesDestination(provider: OcxProviderConfig
 export function supportsPlaintextV2AgentMessages(provider: OcxProviderConfig): boolean {
   return isCanonicalOpenAiForwardProvider(provider)
     || (process.env.OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT === "1"
-      && provider.authMode === "key" && isOpenAiOperatedResponsesDestination(provider));
+      && (provider.authMode ?? "key") === "key" && isOpenAiOperatedResponsesDestination(provider));
 }
 
 /**

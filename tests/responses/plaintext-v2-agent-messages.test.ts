@@ -834,12 +834,14 @@ test("the official API child reply round-trips through flat tool choice and clie
   const flag = "OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT";
   const previous = process.env[flag];
   try {
-    for (const [mode, experiment, path, compiled] of [
-      [true, "1", "/v1/responses", true], [true, "0", "/v1/responses", false],
-      [false, "1", "/v1/responses", false], [true, "1", "/other", false],
+    for (const [mode, experiment, path, compiled, authMode] of [
+      [true, "1", "/v1/responses", true, "key"], [true, "1", "/v1/responses", true, undefined],
+      [true, "0", "/v1/responses", false, "key"], [false, "1", "/v1/responses", false, "key"],
+      [true, "1", "/other", false, "key"], [true, "1", "/v1/responses", false, "oauth"],
+      [true, "1", "/v1/responses", false, "forward"],
     ] as const) {
       process.env[flag] = experiment;
-      const provider = { adapter: "openai-responses", authMode: "key" as const, baseUrl: "https://api.openai.com", responsesPath: path };
+      const provider = { adapter: "openai-responses", ...(authMode ? { authMode } : {}), baseUrl: "https://api.openai.com", responsesPath: path };
       const rawBody = { model: "test", input: "send test receipt", tools: [{ type: "namespace", name: "collaboration",
         tools: [collaborationTool("spawn_agent"), collaborationTool("send_message")] }],
         tool_choice: { type: "function", namespace: "collaboration", name: "send_message" } };
