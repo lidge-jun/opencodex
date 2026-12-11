@@ -793,7 +793,8 @@ same status, lifecycle and budget fields.
 
 When a budget is exhausted, requests to the destinations it covers are refused
 until it resets: HTTP 403 with `type: model_not_allowed_for_key`,
-`code: key_budget_exceeded` and `resets_at`. A combo skips the closed target
+`code: key_budget_exceeded` and `resets_at` (the reset in epoch seconds,
+absent for a `total` budget). A combo skips the closed target
 and tries its next one, and `/v1/models` keeps listing the model. A disabled or
 expired key is refused like an unknown key (401). `--enable` and
 `--expires never` undo those two.

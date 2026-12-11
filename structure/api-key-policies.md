@@ -39,8 +39,9 @@ non-routed surfaces through `admissionScopeDenial`.
 The refusal keeps the scope contract — 403, `type: model_not_allowed_for_key`, scope presentation —
 so clients and combo failover treat it as a scope refusal. `AdmissionModelDeniedError` takes the
 refusing scope; when an exclusion, and not the configured lists, closed the destination, the body
-adds `code: key_budget_exceeded` and `resets_at` and the message names the budget. A 429 is not
-used because Codex and the SDKs retry it.
+adds `code: key_budget_exceeded` and the message names the budget. A budget that resets also adds
+`resets_at` in epoch seconds, the unit of the usage-limit envelope in `src/bridge/errors.ts`; a
+`total` budget has none. A 429 is not used because Codex and the SDKs retry it.
 
 `/v1/models` filters with `resolveAdmissionModelScope(config, admission, { budgets: false })`: a
 model whose budget is exhausted stays listed.
