@@ -345,3 +345,21 @@ test("consumption says when the ledger had records the window could not read", a
   const partial = await openDetail(async () => true);
   expect(partial.querySelector('[aria-labelledby="akp-usage-title"]')!.textContent).toContain(notice);
 });
+
+test("Back stays disabled while a budget, access or expiry save is in flight", async () => {
+  const saves: Array<(ok: boolean) => void> = [];
+  const container = await openDetail(() => new Promise<boolean>(resolve => { saves.push(resolve); }), {
+    keys: [{ ...friend, expiresAt: "2027-01-01T00:00:00.000Z" }],
+  });
+  const back = container.querySelector<HTMLButtonElement>(".awi-back")!;
+  expect(back.disabled).toBe(false);
+
+  await act(async () => { container.querySelector<HTMLButtonElement>(".akp-budget-remove")!.click(); });
+  await act(async () => { button(container, "Change").click(); });
+  await act(async () => { button(container, "Never expires").click(); });
+  expect(back.disabled).toBe(true);
+  await act(async () => { saves[0]!(true); });
+  expect(back.disabled).toBe(true);
+  await act(async () => { saves[1]!(false); });
+  expect(back.disabled).toBe(false);
+});

@@ -176,6 +176,8 @@ export default function ApiKeysWorkspace({
   const [rotationFailed, setRotationFailed] = useState(false);
   const [statusPending, setStatusPending] = useState(false);
   const [statusFailed, setStatusFailed] = useState(false);
+  /** Budget, access and expiry saves still awaiting the server; each section tracks its own. */
+  const [policySavesInFlight, setPolicySavesInFlight] = useState(0);
   const [rotationCopyFailed, setRotationCopyFailed] = useState(false);
   // Fallback "copied" badge for when the host shows the one-time secret without
   // wiring onCopyRotationSecret — records the copied rotation's id so a fresh
@@ -192,7 +194,17 @@ export default function ApiKeysWorkspace({
   // revealed one-time secret. Only an idle key still needs a callable start.
   // Buttons inside keep their own per-handler gating.
   const rotationEnabled = selectedRotationId !== undefined || Boolean(onRotationStart);
-  const mutationPending = deleting || renamePending || rotationPending || statusPending;
+  const mutationPending = deleting || renamePending || rotationPending || statusPending || policySavesInFlight > 0;
+
+  /** The sections' save path: leaving the key mid-save would hide the outcome of the edit. */
+  const updatePolicy = onUpdatePolicy && (async (id: string, patch: ApiKeyPolicyPatch) => {
+    setPolicySavesInFlight(count => count + 1);
+    try {
+      return await onUpdatePolicy(id, patch);
+    } finally {
+      setPolicySavesInFlight(count => count - 1);
+    }
+  });
 
   /** Suspend or re-admit the key. Pessimistic, like rename: the badge moves after the server agrees. */
   const toggleDisabled = async () => {
@@ -489,13 +501,13 @@ export default function ApiKeysWorkspace({
                   models={planModels ?? filteredModels}
                   localeTag={localeTag}
                   budgetHistory={budgetHistory}
-                  onUpdatePolicy={onUpdatePolicy}
+                  onUpdatePolicy={updatePolicy}
                 />
                 <ApiKeyAccessSection
                   key={apiKeyAccessSignature(selected)}
                   entry={selected}
                   models={planModels ?? filteredModels}
-                  onUpdatePolicy={onUpdatePolicy}
+                  onUpdatePolicy={updatePolicy}
                 />
                 <div className="awi-section">
                   <h3 className="awi-section-title">{t("api.workspace.keyDetails")}</h3>
@@ -508,7 +520,7 @@ export default function ApiKeysWorkspace({
                       <dt>{t("api.colCreated")}</dt>
                       <dd>{formatCreatedDate(selected.createdAt, localeTag)}</dd>
                     </div>
-                    <ApiKeyExpiryRow key={selected.id} entry={selected} localeTag={localeTag} onUpdatePolicy={onUpdatePolicy} />
+                    <ApiKeyExpiryRow key={selected.id} entry={selected} localeTag={localeTag} onUpdatePolicy={updatePolicy} />
                   </dl>
                 </div>
                 {rotationEnabled && <div className="awi-section" aria-live="polite">
