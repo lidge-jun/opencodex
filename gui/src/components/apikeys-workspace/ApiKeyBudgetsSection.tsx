@@ -92,6 +92,9 @@ export default function ApiKeyBudgetsSection({
   const parsedLimit = Number(limit.replace(",", "."));
   const limitValid = limit.trim() !== "" && Number.isFinite(parsedLimit) && parsedLimit > 0
     && (metric === "usd" || Number.isInteger(parsedLimit));
+  const limitError: TKey | null = limit === "" || limitValid ? null
+    : metric === "usd" ? "apiKeyPolicy.budget.limitPositive" : "apiKeyPolicy.budget.limitWhole";
+  const limitErrorId = formId + "-limit-error";
 
   const save = async (next: ApiKeyBudget[]): Promise<boolean> => {
     if (!onUpdatePolicy || pending) return false;
@@ -214,12 +217,14 @@ export default function ApiKeyBudgetsSection({
               className="input"
               type="number"
               inputMode="decimal"
-              min={0}
+              min={metric === "usd" ? "0.01" : "1"}
               step={metric === "usd" ? "0.01" : "1"}
               value={limit}
-              aria-invalid={limit !== "" && !limitValid}
+              aria-invalid={limitError !== null}
+              aria-describedby={limitError ? limitErrorId : undefined}
               onChange={event => setLimit(event.target.value)}
             />
+            {limitError && <p id={limitErrorId} className="awi-delete-error">{t(limitError)}</p>}
           </div>
           <div className="akp-field">
             <label className="field-label" htmlFor={formId + "-period"}>{t("apiKeyPolicy.budget.period")}</label>

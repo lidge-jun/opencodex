@@ -245,11 +245,16 @@ test("a budget limit must be positive, and whole for tokens and requests", async
   const calls: ApiKeyPolicyPatch[] = [];
   const container = await openDetail(async (_id, patch) => { calls.push(patch); return true; });
   await act(async () => { button(container, "Add budget").click(); });
+  await typeInto(limitInput(container), "0");
+  expect(container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`)?.textContent)
+    .toBe("Enter an amount greater than zero.");
   await choose(container, "Measure", "Tokens");
 
   for (const rejected of ["1.5", "0", "-3"]) {
     await typeInto(limitInput(container), rejected);
     expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
+    const reason = container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`);
+    expect(reason?.textContent).toBe("Enter a whole number greater than zero.");
     expect(button(container, "Add").disabled).toBe(true);
   }
   await submitBudget(container);
@@ -257,6 +262,7 @@ test("a budget limit must be positive, and whole for tokens and requests", async
 
   await typeInto(limitInput(container), "2");
   expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
+  expect(limitInput(container).hasAttribute("aria-describedby")).toBe(false);
   expect(button(container, "Add").disabled).toBe(false);
 });
 
