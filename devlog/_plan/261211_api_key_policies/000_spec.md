@@ -37,7 +37,7 @@ interface OcxApiKeyEntry {
   // existant : id, name, key, createdAt, pendingRotation,
   //            allowedProviders, allowedModels, allowMeteredComboTargets
   disabled?: boolean;
-  /** Instant ISO 8601 à partir duquel la clé n'est plus admise. */
+  /** Instant ISO 8601 avec Z ou un décalage, à partir duquel la clé n'est plus admise. */
   expiresAt?: string;
   budgets?: OcxApiKeyBudget[];
 }
@@ -114,13 +114,16 @@ logique de combo existants le traitent comme un refus de périmètre. Il ajoute 
 ```json
 { "error": { "type": "model_not_allowed_for_key", "code": "key_budget_exceeded",
   "message": "API key budget exhausted for model X until 2027-01-01T00:00:00.000Z",
-  "model": "X", "resets_at": "2027-01-01T00:00:00.000Z" } }
+  "model": "X", "resets_at": 1798761600 } }
 ```
 
-Le 403 évite les boucles de nouvelle tentative qu'un 429 déclencherait chez Codex et les SDK.
+`resets_at` est en secondes epoch, comme dans l'enveloppe `usage_limit_reached`, et absent pour un
+budget `total`. Le 403 évite les boucles de nouvelle tentative qu'un 429 déclencherait chez Codex
+et les SDK.
 
-`/v1/models` continue de lister le périmètre statique de la clé : un modèle dont le budget est
-épuisé reste visible, et son appel reçoit le refus ci-dessus.
+`/v1/models`, le catalogue Gemini (liste, `GET /v1beta/models/{model}`, `:countTokens`) et Ollama
+`/api/tags` et `/api/show` continuent de lister le périmètre statique de la clé : un modèle dont le
+budget est épuisé reste visible, et seule la génération reçoit le refus ci-dessus.
 
 ## Comptabilité
 
@@ -133,7 +136,8 @@ désinstallation) :
   clé primaire sur les quatre premières colonnes, incrémentée par UPSERT ;
 - `meta` : version de schéma, état et offset de l'import historique.
 
-Le fichier est créé la première fois qu'une clé reçoit un budget. À sa création, l'offset courant
+Le fichier est créé la première fois qu'une clé ayant des budgets est lue : `GET`, `POST` ou
+`PATCH /api/keys`, ou admission d'une requête. À sa création, l'offset courant
 de `usage.jsonl` est relevé de façon synchrone. Les lignes antérieures sont importées par une
 lecture coopérative dans une table de transit, fusionnée en une transaction à la fin. Toutes les
 lignes écrites après la création passent par le hook de finalisation de `request-log.ts`. Les
@@ -144,8 +148,10 @@ l'import est marqué incomplet et l'interface le signale.
 Une fois le fichier présent, chaque requête d'une clé configurée y est enregistrée, même si sa clé
 n'a pas encore de budget : un budget ajouté plus tard part de l'historique réel.
 
-Les états de budget sont mis en cache en mémoire par clé. Le cache est invalidé par chaque
-enregistrement de la clé, par une modification de ses budgets et au début de la période suivante.
+Les états de budget sont mis en cache en mémoire par clé. Chaque enregistrement de la clé met à
+jour son cache en place. Le cache est invalidé par une modification de ses budgets, au début de la
+période suivante et après 60 secondes. Un état mis en cache pendant que le stockage était illisible
+est abandonné.
 
 ## API de gestion
 
@@ -157,7 +163,10 @@ enregistrement de la clé, par une modification de ses budgets et au début de l
   `budgets` et `allowMeteredComboTargets`, appliqués avant la première écriture de la clé.
 - `PATCH /api/keys` : accepte en plus `disabled`, `expiresAt` (`null` efface), `budgets`
   (`null` ou `[]` efface) et `allowMeteredComboTargets`. Un champ non envoyé n'est pas modifié.
-  Un budget envoyé sans `id` en reçoit un.
+  Un budget envoyé sans `id` en reçoit un. Les champs d'état lus par `GET` (`used`,
+  `unpricedRequests`, `periodStart`, `resetsAt`, `exhausted`, `unavailable`) sont ignorés, donc
+  les budgets lus peuvent être renvoyés tels quels. `expiresAt` doit porter `Z` ou un décalage :
+  une date seule est refusée (400).
 
 ## Plan de données
 
@@ -170,8 +179,9 @@ clé n'est pas exposé. Une requête sans clé configurée reçoit un 401.
 `ocx access key set <clé>` accepte en plus :
 
 - `--disable` et `--enable` ;
-- `--expires <date ISO|never>` ;
-- `--budget <metric>:<limit>/<period>[@<provider/model|model>]`, répétable, qui remplace la liste ;
+- `--expires <instant ISO|never>` ;
+- `--budget <metric>:<limit>/<period>[@<provider/model|model>|@provider=<name>]`, répétable, qui
+  remplace la liste ;
 - `--clear-budgets`.
 
 `ocx access key get` affiche le statut, l'expiration et l'état des budgets.
@@ -188,8 +198,8 @@ dans l'ordre de lecture d'un opérateur :
    réinitialisation, plus un formulaire d'ajout (mesure, limite, période, portée).
 4. Accès : modèles (tous, ou une liste choisie dans le catalogue avec recherche), providers,
    autorisation des cibles de combo payantes.
-5. Expiration : aucune ou une date.
-6. Détails et rotation : préfixe, création, rotation existante.
+5. Détails : préfixe, création, et une ligne Expiration (aucune ou une date) modifiable sur place.
+6. Rotation existante.
 
 Chaque section enregistre sa propre modification par un `PATCH` ciblé. La liste des clés affiche
 le statut et, si un budget est posé, la consommation du budget le plus entamé.
@@ -197,7 +207,9 @@ le statut et, si un budget est posé, la consommation du budget le plus entamé.
 ## Documentation et structure
 
 - `structure/api-key-policies.md` décrit ces invariants et revendique `src/server/api-key-budgets/`.
-- `docs-site` : guide des clés API et référence de l'API de gestion mis à jour.
+- `docs-site` : pas de guide séparé des clés API. Le guide du dashboard
+  (`guides/web-dashboard.md`) décrit le détail d'une clé, la référence CLI (`reference/cli/agents.md`)
+  les options et le refus, la référence de l'API de gestion les champs et leur forme.
 
 ## Tests
 
