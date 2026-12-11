@@ -14,7 +14,9 @@ import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
 import { currentUsageLogRevision, usageLogIdentityKey, type PersistedUsageEntry } from "../../usage/log";
 import { computeEntryCost } from "../../usage/summary";
 import { usageDisplayTotalTokens } from "../../usage/totals";
-import { budgetModelKey, budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion } from "./policy";
+import {
+  budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion,
+} from "./policy";
 import { API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageIncrement } from "./store";
 
 /** A budget with its consumption over the current period. */
@@ -178,9 +180,36 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
   try {
     const store = currentStore(false);
     if (!store) return;
-    store.add(usageIncrements(entry));
-    statusCache.delete(entry.apiKeyId);
+    const increments = usageIncrements(entry);
+    store.add(increments);
+    addToCachedStatuses(entry.apiKeyId, increments);
   } catch { /* storage failure: statuses report the store as unavailable */ }
+}
+
+/**
+ * Fold increments just written into a key's cached statuses, so a busy key's next admission does
+ * not re-run every budget's aggregate. Matches what `ApiKeyBudgetStore.totals` would now return.
+ */
+function addToCachedStatuses(keyId: string, increments: readonly KeyUsageIncrement[]): void {
+  const cached = statusCache.get(keyId);
+  if (!cached) return;
+  // Statuses cached while the store was unreadable hold no consumption to add to.
+  if (cached.statuses.some(status => status.unavailable)) {
+    statusCache.delete(keyId);
+    return;
+  }
+  cached.statuses = cached.statuses.map(status => {
+    const sinceDay = status.periodStart === null ? "" : utcDayKey(Date.parse(status.periodStart));
+    let { used, unpricedRequests } = status;
+    for (const increment of increments) {
+      if (increment.day < sinceDay || !budgetCoversDestination(status, increment.provider, increment.model)) continue;
+      // Dollars are summed in micro-dollars, as the store does, so the cached value equals a fresh read.
+      used = status.metric === "usd" ? (Math.round(used * 1e6) + increment.costMicroUsd) / 1e6
+        : used + (status.metric === "tokens" ? increment.tokens : increment.requests);
+      unpricedRequests += increment.unpricedRequests;
+    }
+    return { ...status, used, unpricedRequests, exhausted: used >= status.limit };
+  });
 }
 
 function isoOrNull(value: number | null): string | null {

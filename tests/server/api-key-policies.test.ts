@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -288,6 +288,34 @@ describe("API key budgets", () => {
     const [requests, tokens] = apiKeyBudgetStatuses(entry);
     expect(requests?.used).toBe(0);
     expect(tokens?.used).toBe(120);
+  });
+
+  test("recorded rows update cached statuses without querying them again, as a fresh read would", async () => {
+    const entry = key({ budgets: [
+      { id: "day-requests", metric: "requests", limit: 2, period: "day", model: "gpt-test" },
+      { id: "month-tokens", metric: "tokens", limit: 10_000, period: "month", provider: "test" },
+      { id: "total-usd", metric: "usd", limit: 1_000, period: "total" },
+    ] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    apiKeyBudgetStatuses(entry);
+    const totals = spyOn(ApiKeyBudgetStore.prototype, "totals");
+    try {
+      recordApiKeyUsage(row({ provider: "openai", model: "gpt-5.5" }));
+      recordApiKeyUsage(row({ model: "gpt-other" }));
+      recordApiKeyUsage(row({ model: "no-price-for-this-model" }));
+      // Finalized now, but its day lies before the current day and month.
+      recordApiKeyUsage(row({ timestamp: Date.now() - 40 * 86_400_000 }));
+      recordApiKeyUsage(row());
+      recordApiKeyUsage(row());
+      const cached = apiKeyBudgetStatuses(entry);
+      expect(totals).not.toHaveBeenCalled();
+      expect(cached[0]).toMatchObject({ used: 2, exhausted: true });
+      resetApiKeyBudgetRuntime();
+      expect(apiKeyBudgetStatuses(entry)).toEqual(cached);
+    } finally {
+      totals.mockRestore();
+    }
   });
 
   test("a combo row is split per attempt and the request counts on the attempt that answered", async () => {
