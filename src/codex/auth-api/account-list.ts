@@ -37,7 +37,7 @@ import { getRuntimeConfig, configuredPoolAccount, mapWithConcurrency } from "./r
 import { isPassiveRead } from "../../lib/passive-read";
 import { configuredAdminToken } from "../../lib/admin-secrets";
 import { codexBearerAccountKey, codexUpstreamAccountKey } from "./account-identity";
-import { CODEX_MAIN_DUPLICATE_ACTION, configuredCodexMainDuplicate, getObservedMainCodexCollisionIdentity } from "../collision-identity";
+import { CODEX_MAIN_DUPLICATE_ACTION, configuredCodexMainDuplicate, getObservedMainCodexCollisionIdentity, getObservedMainCodexMember } from "../collision-identity";
 
 export function quotaForPlan<T extends Omit<StoredAccountQuota, "updatedAt"> | StoredAccountQuota | null>(
   quota: T,
@@ -324,7 +324,7 @@ export async function listCodexAuthAccountsSnapshot(
     ? { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO, credentialChecked: false, hasCredential: false,
       identityGeneration: captureMainAccountIdentityGeneration() }
     : await fetchMainAccountInfoAttempt(forceRefresh, 1, undefined, false, forceRefresh, false, runtimeConfig);
-  const observedMainIdentity = getObservedMainCodexCollisionIdentity();
+  const observedMainMember = getObservedMainCodexMember();
   const refreshedPool = await mapWithConcurrency(poolAccounts, POOL_QUOTA_REFRESH_CONCURRENCY, async account => {
     const cred = getCodexAccountCredential(account.id);
     let quotaResult: PoolQuotaResult;
@@ -442,9 +442,8 @@ export async function listCodexAuthAccountsSnapshot(
         ? mainResult.terminalAuthFailure === true && liveQuotaRefresh?.status === "http_error"
           ? "unauthorized" : "refresh_failed"
         : mainHealth.status === "reauth_required" ? mainHealth.reason : undefined;
-    const mainIdentity = mainSnapshotLive && getObservedMainCodexCollisionIdentity() === observedMainIdentity
-      ? observedMainIdentity : undefined;
-    const mainAccountKey = codexUpstreamAccountKey(identitySecret, mainIdentity?.accountId, mainIdentity?.userId);
+    const mainAccountKey = mainSnapshotLive && observedMainMember && getObservedMainCodexMember() === observedMainMember
+      ? codexUpstreamAccountKey(identitySecret, observedMainMember.accountId, observedMainMember.userId) : undefined;
     const main: CodexAuthAccountDto = {
       id: MAIN_CODEX_ACCOUNT_ID,
       slotId: MAIN_CODEX_ACCOUNT_ID,

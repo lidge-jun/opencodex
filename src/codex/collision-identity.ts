@@ -34,12 +34,13 @@ function homeScope(): string {
   return JSON.stringify([process.env.CODEX_HOME, process.env.HOME, process.env.USERPROFILE, process.env.OPENCODEX_HOME]);
 }
 
-let observed: { identity: CodexCollisionIdentity; homeScope: string; generation: number } | undefined;
+type VerifiedMember = Readonly<{ accountId: string; userId: string }>;
+let observed: { identity: CodexCollisionIdentity; member?: VerifiedMember; homeScope: string; generation: number } | undefined;
 
 function suppressObservedUserId(): void {
   if (!observed || observed.homeScope !== homeScope()
     || !isMainAccountIdentityGenerationLive(observed.generation)) return;
-  observed = { ...observed, identity: { ...observed.identity, userId: undefined } };
+  observed = { ...observed, identity: { ...observed.identity, userId: undefined }, member: undefined };
 }
 
 /** Only existing owned lifecycle observations may publish; never call with a request bearer. */
@@ -70,16 +71,28 @@ export function observeMainCodexCollisionIdentity(tokens?: CodexTokens): void {
   const bound = claims.some((claim, index) => claim.accountId === accountId && users[index]?.userId);
   const userId = !idTokenMalformed && !users.some(user => user?.conflict) && bound && userIds.size === 1
     ? [...userIds][0] : undefined;
+  const previousMember = getObservedMainCodexMember();
+  const member = previousMember?.accountId === accountId && previousMember.userId === userId
+    ? previousMember : userId ? { accountId, userId } : undefined;
   observed = { identity: { accountId, email: [...emails][0],
     ...(userId ? { userId } : {}),
     plan: extractChatgptPlanType(tokens.id_token, tokens.access_token) },
-    homeScope: homeScope(), generation: captureMainAccountIdentityGeneration() };
+    member, homeScope: homeScope(), generation: captureMainAccountIdentityGeneration() };
+}
+
+function liveObservation(): typeof observed {
+  return observed?.homeScope === homeScope() && isMainAccountIdentityGenerationLive(observed.generation)
+    ? observed : undefined;
 }
 
 /** Compare known identity only. External logins become visible at the next owned observation. */
 export function getObservedMainCodexCollisionIdentity(): Readonly<CodexCollisionIdentity> | undefined {
-  return observed?.homeScope === homeScope() && isMainAccountIdentityGenerationLive(observed.generation)
-    ? observed.identity : undefined;
+  return liveObservation()?.identity;
+}
+
+/** The same reference while the same account and member remain continuously verified. */
+export function getObservedMainCodexMember(): VerifiedMember | undefined {
+  return liveObservation()?.member;
 }
 
 export function isStoredCodexMainDuplicate(account: CodexAccount): boolean {

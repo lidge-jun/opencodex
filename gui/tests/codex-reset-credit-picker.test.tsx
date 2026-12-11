@@ -31,7 +31,7 @@ let host: HTMLElement;
 let root: Root | null = null;
 let originalFetch: typeof globalThis.fetch;
 
-type Posted = { route: "consume-confirmed"; accountId?: string; accountReceipt?: string; creditId?: string; operationId?: string };
+type Posted = { route: string; accountId?: string; accountReceipt?: string; creditId?: string; operationId?: string };
 let posts: Posted[];
 let creditTraffic: { url: string; expectedTarget: string | null }[];
 /** Per-account GET handlers; each returns a promise so a test can hold or reorder answers. */
@@ -123,8 +123,8 @@ beforeEach(() => {
         const handler = creditsFor[url.searchParams.get("accountId") ?? ""];
         return handler ? handler(init?.signal) : Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [] });
       }
-      if (path === "/api/codex-auth/reset-credits/consume-confirmed" && init?.method === "POST") {
-        const route = "consume-confirmed";
+      if (init?.method === "POST" && path.startsWith("/api/codex-auth/reset-credits/")) {
+        const route = path.slice("/api/codex-auth/reset-credits/".length);
         posts.push({ route, ...(JSON.parse(String(init.body)) as Omit<Posted, "route">) });
         return consume();
       }

@@ -708,8 +708,6 @@ Tiempos de espera de bloqueo de escritura de configuración o actualización de 
 
 Creación y eliminación de credenciales/configuración de confirmación de cuenta antes de la convergencia del catálogo. Un intento de catálogo fallido o diferido nunca hace retroceder la mutación de la cuenta duradera y nunca refleja los detalles internos del proveedor, la cuenta, la ruta o la credencial; los clientes reciben solo el booleano de finalización. La eliminación de una cuenta conserva su enlace selector para rutas exactas fallan cerrado mientras la cuenta está ausente y el mismo selector se restaura si se agrega esa cuenta id nuevo.
 
-<a id="desktop-authorization"></a>
-
 #### Consultar un canje anterior
 
 El cuadro de recuperación muestra el `operationId` y el `creditId` guardados. Mantén abierta esa pestaña. En la máquina que recibió la solicitud original, identifica el directorio `OPENCODEX_HOME` de ese proceso (por defecto, `.opencodex` en el directorio personal del usuario del servicio). Abre el registro existente con la CLI de SQLite en modo de solo lectura, sustituyendo la ruta del ejemplo por la ruta absoluta real:
@@ -730,6 +728,8 @@ SELECT coalesce((
 `reset` indica que se completó el restablecimiento. `already_redeemed` indica que el crédito ya se había canjeado. `nothing_to_reset` y `no_credit` indican que el intento se detuvo. Una vez conocido el resultado definitivo, abre el panel del servidor original en una pestaña nueva y revisa la cuenta y los créditos actuales antes de iniciar otro canje.
 
 Si obtienes `unknown`, falta la base de datos o la tabla, se produce un error de lectura o no puedes identificar el servidor original, el resultado sigue siendo incierto. Conserva la solicitud pendiente y evita enviar otro canje. Una variación en el saldo de créditos no permite saber qué ocurrió con esta operación.
+
+<a id="desktop-authorization"></a>
 
 ## Autorización de Desktop
 
