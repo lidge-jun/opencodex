@@ -479,6 +479,42 @@ describe("Remote Link management relay on the Home", () => {
     expect(admitHubRelayRead(owner, signedRead(wallTime + expiredAt), live, token, expiredAt, wallTime + expiredAt)).toBeNull();
   });
 
+  test("a disabled or expired key is issued no relay lease and its live lease stops at the next read", async () => {
+    const owner = {};
+    const live = config();
+    const entry = live.apiKeys![0]!;
+    const issue = () => issueHubRelayCredential(owner, new Request("http://hub.test/api/hub-relay/credential", {
+      method: "POST",
+      headers: {
+        "x-opencodex-hub-enrollment-id": "other-key",
+        "x-opencodex-hub-enrollment-proof": hubRelayEnrollmentProof(OTHER_KEY, "other-key", "issue", ""),
+      },
+    }), live, 0);
+    const response = issue();
+    expect(response.status).toBe(201);
+    const { token } = await response.json() as { token: string };
+    const target = "/api/hub-relay/read/api/usage";
+    const wallTime = 1_780_000_000_000;
+    const read = () => {
+      const at = String(wallTime);
+      return admitHubRelayRead(owner, new Request("http://hub.test" + target, { headers: {
+        "x-opencodex-hub-enrollment-id": "other-key",
+        "x-opencodex-hub-proof-time": at,
+        "x-opencodex-hub-enrollment-proof": hubRelayEnrollmentProof(OTHER_KEY, "other-key", "read", token, { at, method: "GET", target }),
+      } }), live, token, 1, wallTime);
+    };
+    expect(read()).toBe("other-key");
+    entry.disabled = true;
+    expect(read()).toBeNull();
+    expect(issue().status).toBe(401);
+    delete entry.disabled;
+    entry.expiresAt = new Date(Date.now() - 1).toISOString();
+    expect(read()).toBeNull();
+    expect(issue().status).toBe(401);
+    delete entry.expiresAt;
+    expect(read()).toBe("other-key");
+  });
+
   test("Hub dashboard relay reads a cold quota cache without starting a provider probe", async () => {
     const base = `http://127.0.0.1:${server!.url.port}`;
     externalCalls.length = 0;
