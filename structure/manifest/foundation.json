@@ -1,0 +1,73 @@
+[
+  {
+    "path": "overview.md",
+    "tier": 1,
+    "title": "Overview",
+    "scope": "Product boundary, local state ownership, and the non-negotiable invariants index.",
+    "documents": [
+      "app/",
+      "gui/",
+      "src/companion/",
+      "scripts/",
+      "src/config.ts",
+      "src/lib/"
+    ]
+  },
+  {
+    "path": "runtime.md",
+    "tier": 1,
+    "title": "Runtime",
+    "scope": "Entrypoints, process lifecycle, CLI surface, and the Remote Hub, sideband, and request-compatibility contracts on that path.",
+    "documents": [
+      "bin/",
+      "src/adapters/",
+      "src/chat/",
+      "src/claude/",
+      "src/cli.ts",
+      "src/cli/",
+      "src/client/",
+      "src/codex/",
+      "src/combos/",
+      "src/compatibility/",
+      "src/config.ts",
+      "src/config/",
+      "src/generated/",
+      "src/github/",
+      "src/grok/",
+      "src/images/",
+      "src/index.ts",
+      "src/lab/",
+      "src/lib/",
+      "src/oauth/",
+      "src/providers/",
+      "src/reasoning-effort.ts",
+      "src/remote/",
+      "src/responses/",
+      "src/router.ts",
+      "src/server/",
+      "src/service.ts",
+      "src/service/",
+      "src/stall-timeout.ts",
+      "src/storage/",
+      "src/tray/",
+      "src/types.ts",
+      "src/update/",
+      "src/usage/",
+      "src/vision/",
+      "src/web-search/",
+      "src/config/persisted-mutation.ts"
+    ]
+  },
+  {
+    "path": "routing-policy.md",
+    "tier": 1,
+    "title": "Routing Policy",
+    "scope": "Frozen ResolvedModelPolicy attached to each route, the virtual model identity transition, the hard denylist, blockedModelRedirects and alias resolution.",
+    "documents": [
+      "src/router.ts",
+      "src/cli/alias.ts",
+      "src/providers/default-aliases.ts",
+      "src/server/index/serve-options.ts"
+    ]
+  }
+]

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { loadManifest, renderIndex, runStructureChecks, writeGeneratedIndex, type Manifest } from "../../scripts/structure-ssot";
+import { loadManifest, readManifest, renderIndex, runStructureChecks, writeGeneratedIndex, type Manifest } from "../../scripts/structure-ssot";
 import { fixtureGitEnv } from "../helpers/git-fixture";
 import { repoRoot } from "../helpers/repo-root";
 
@@ -513,7 +513,33 @@ describe("structure/ SSOT", () => {
 
   test("INDEX.md in this repository is the generated file", () => {
     const root = repoRoot();
-    expect(readFileSync(join(root, "structure/INDEX.md"), "utf8").replace(/\r\n/g, "\n")).toBe(renderIndex(manifestOf(root)));
+    const loaded = readManifest(root);
+    if ("error" in loaded) throw new Error(loaded.error);
+    expect(readFileSync(join(root, "structure/INDEX.md"), "utf8").replace(/\r\n/g, "\n")).toBe(renderIndex(loaded.manifest));
+  });
+
+  test("doc entries in a listed doc file count as manifest docs", () => {
+    const root = scaffold();
+    const { docs, ...rest } = manifestOf(root);
+    write(root, "structure/manifest/foundation.json", JSON.stringify(docs, null, 2) + "\n");
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: ["manifest/foundation.json"] }, null, 2) + "\n");
+    expect(runStructureChecks(root)).toEqual([]);
+
+    write(root, "structure/second.md", "# Second\n");
+    fires(root, "structure/second.md is not listed in manifest.json");
+  });
+
+  test("a doc file that is missing or malformed is named in the failure", () => {
+    const root = scaffold();
+    const { docs, ...rest } = manifestOf(root);
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docs, docFiles: ["manifest/ghost.json"] }, null, 2) + "\n");
+    fires(root, "docFiles lists structure/manifest/ghost.json but the file is missing");
+
+    write(root, "structure/manifest/ghost.json", JSON.stringify([{ path: "ghost.md", tier: 1 }]) + "\n");
+    fires(root, "manifest/ghost.json[0].title must be a string");
+
+    write(root, "structure/manifest/ghost.json", "{not json");
+    fires(root, "structure/manifest/ghost.json is not valid JSON");
   });
 
   test("a tracked tree is judged by the index: a case variant is named, not silently accepted", () => {

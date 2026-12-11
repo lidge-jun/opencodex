@@ -35,6 +35,12 @@ export type Manifest = {
   generatedPaths: string[];
   absentPaths: { path: string; reason: string }[];
   tiers: { id: number; name: string; purpose: string }[];
+  /**
+   * Files under structure/ that hold further doc entries, each a JSON array in the shape of `docs`.
+   * Their entries follow the inline `docs`, in the order listed, so the doc map can grow without
+   * pushing manifest.json past the repository's file-size cap.
+   */
+  docFiles?: string[];
   docs: { path: string; tier: number; title: string; scope: string; documents: string[] }[];
   contracts?: {
     version: 1;
@@ -65,8 +71,14 @@ const HISTORICAL_ROOTS = ["src", "tests", "gui", "scripts", "docs", "docs-site",
 const toPosix = (p: string) => p.split("\\").join("/");
 const trimSlash = (p: string) => p.replace(/\/+$/, "");
 
-/** Parse and validate the manifest, so a malformed file is an actionable failure, not a stack trace. */
-export function loadManifest(raw: string): { manifest: Manifest } | { error: string } {
+/**
+ * Parse and validate the manifest, so a malformed file is an actionable failure, not a stack trace.
+ * `readDocFile` returns the body of a `docFiles` entry, or undefined when that file does not exist.
+ */
+export function loadManifest(
+  raw: string,
+  readDocFile: (file: string) => string | undefined = () => undefined,
+): { manifest: Manifest } | { error: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -86,15 +98,45 @@ export function loadManifest(raw: string): { manifest: Manifest } | { error: str
     });
   }
   if (!isArray(m.tiers)) problems.push("tiers must be an array");
-  if (!isArray(m.docs)) problems.push("docs must be an array");
-  else {
-    m.docs.forEach((doc, i) => {
-      if (typeof doc?.path !== "string") problems.push("docs[" + i + "].path must be a string");
-      if (typeof doc?.tier !== "number") problems.push("docs[" + i + "].tier must be a number");
-      if (typeof doc?.title !== "string") problems.push("docs[" + i + "].title must be a string");
-      if (typeof doc?.scope !== "string") problems.push("docs[" + i + "].scope must be a string");
-      if (!isArray(doc?.documents)) problems.push("docs[" + i + "].documents must be an array");
-    });
+  // Each doc entry is validated under the name of the file it came from, so a problem in a doc file
+  // points at that file instead of at an index into the combined list.
+  const docs: { label: string; doc: Manifest["docs"][number] }[] = [];
+  if (m.docs === undefined && m.docFiles === undefined) problems.push("docs must be an array");
+  if (m.docs !== undefined) {
+    if (!isArray(m.docs)) problems.push("docs must be an array");
+    else m.docs.forEach((doc, i) => docs.push({ label: "docs[" + i + "]", doc }));
+  }
+  if (m.docFiles !== undefined) {
+    if (!isArray(m.docFiles)) problems.push("docFiles must be an array");
+    else {
+      m.docFiles.forEach((file, i) => {
+        if (typeof file !== "string") {
+          problems.push("docFiles[" + i + "] must be a string");
+          return;
+        }
+        const body = readDocFile(file);
+        if (body === undefined) {
+          problems.push("docFiles lists structure/" + file + " but the file is missing");
+          return;
+        }
+        let entries: unknown;
+        try {
+          entries = JSON.parse(body);
+        } catch (cause) {
+          problems.push("structure/" + file + " is not valid JSON: " + (cause as Error).message);
+          return;
+        }
+        if (!isArray(entries)) problems.push("structure/" + file + " must be an array of docs");
+        else (entries as Manifest["docs"]).forEach((doc, j) => docs.push({ label: file + "[" + j + "]", doc }));
+      });
+    }
+  }
+  for (const { label, doc } of docs) {
+    if (typeof doc?.path !== "string") problems.push(label + ".path must be a string");
+    if (typeof doc?.tier !== "number") problems.push(label + ".tier must be a number");
+    if (typeof doc?.title !== "string") problems.push(label + ".title must be a string");
+    if (typeof doc?.scope !== "string") problems.push(label + ".scope must be a string");
+    if (!isArray(doc?.documents)) problems.push(label + ".documents must be an array");
   }
   if (m.contracts !== undefined) {
     if (typeof m.contracts !== "object" || m.contracts === null || isArray(m.contracts)) {
@@ -150,7 +192,18 @@ export function loadManifest(raw: string): { manifest: Manifest } | { error: str
     }
   }
   if (problems.length > 0) return { error: "structure/manifest.json is malformed: " + problems.join("; ") };
-  return { manifest: parsed as Manifest };
+  return { manifest: { ...(parsed as Manifest), docs: docs.map((entry) => entry.doc) } };
+}
+
+/** Load structure/manifest.json together with the doc files it lists, which are read relative to structure/. */
+export function readManifest(repoRoot: string): { manifest: Manifest } | { error: string } {
+  const structureDir = join(repoRoot, "structure");
+  const manifestPath = join(structureDir, "manifest.json");
+  if (!existsSync(manifestPath)) return { error: "structure/manifest.json is missing" };
+  return loadManifest(readFileSync(manifestPath, "utf8"), (file) => {
+    const docFile = join(structureDir, file);
+    return existsSync(docFile) ? readFileSync(docFile, "utf8") : undefined;
+  });
 }
 
 function listMarkdown(dir: string, root: string, out: string[] = []): string[] {
@@ -226,10 +279,10 @@ export function renderIndex(manifest: Manifest): string {
   lines.push(BT + "_fin/" + BT + " once closed.");
   lines.push("");
   lines.push(
-    "Generated from " + BT + "structure/manifest.json" + BT + " by " + BT + "bun run structure:index" + BT + ". Do not edit by hand; " +
-      BT + "bun run structure:check" + BT + " fails when this file and the manifest disagree. The rules for changing anything",
+    "Generated from " + BT + "structure/manifest.json" + BT + " and the doc files it lists by " + BT + "bun run structure:index" + BT +
+      ". Do not edit by hand; " + BT + "bun run structure:check" + BT + " fails when this file and the manifest disagree. The rules for",
   );
-  lines.push("in this folder are in [" + BT + "AGENTS.md" + BT + "](AGENTS.md).");
+  lines.push("changing anything in this folder are in [" + BT + "AGENTS.md" + BT + "](AGENTS.md).");
   lines.push("");
   lines.push("## Reading order");
   for (const tier of manifest.tiers) {
@@ -299,9 +352,7 @@ export function runStructureChecks(repoRoot: string): string[] {
   const failures: string[] = [];
   const fail = (message: string) => failures.push(message);
 
-  const manifestPath = join(structureDir, "manifest.json");
-  if (!existsSync(manifestPath)) return ["structure/manifest.json is missing"];
-  const loaded = loadManifest(readFileSync(manifestPath, "utf8"));
+  const loaded = readManifest(repoRoot);
   if ("error" in loaded) return [loaded.error];
   const manifest = loaded.manifest;
 
@@ -649,7 +700,7 @@ export function runStructureChecks(repoRoot: string): string[] {
  * ever ran. Validation failure is an actionable schema diagnostic and leaves INDEX.md untouched.
  */
 export function writeGeneratedIndex(repoRoot: string): { wrote: true } | { error: string } {
-  const loaded = loadManifest(readFileSync(join(repoRoot, "structure", "manifest.json"), "utf8"));
+  const loaded = readManifest(repoRoot);
   if ("error" in loaded) return { error: loaded.error };
   writeFileSync(join(repoRoot, "structure", "INDEX.md"), renderIndex(loaded.manifest), "utf8");
   return { wrote: true };

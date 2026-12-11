@@ -1,0 +1,327 @@
+[
+  {
+    "path": "cli-management.md",
+    "tier": 5,
+    "title": "CLI management and discovery",
+    "scope": "Terminal help and capability metadata, management-client output and the generated operating reference.",
+    "documents": [
+      "src/cli/",
+      "src/providers/cc-switch-import-bytes.ts",
+      "src/providers/cc-switch-import-source.ts",
+      "src/providers/cc-switch-import.ts",
+      "scripts/generate-ocx-skill-surface.ts",
+      "skills/ocx/"
+    ]
+  },
+  {
+    "path": "gui-and-management-api.md",
+    "tier": 5,
+    "title": "GUI And Management API",
+    "scope": "Dashboard serving, authentication boundaries, /api/* ownership, and startup safety.",
+    "documents": [
+      "gui/",
+      "src/companion/",
+      "src/codex/",
+      "src/lib/",
+      "src/server/",
+      "src/usage/",
+      "src/usage/timeline.ts",
+      "src/vision/"
+    ]
+  },
+  {
+    "path": "provider-completion-diagnostic.md",
+    "tier": 5,
+    "title": "Provider Completion Diagnostic",
+    "scope": "Explicit single-model completion test: consent, applicability gate, send-time authority fingerprint, bounded streaming and metadata comparison.",
+    "documents": [
+      "gui/",
+      "src/cli/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "dashboard-and-usage.md",
+    "tier": 5,
+    "title": "Dashboard Surfaces And Usage",
+    "scope": "Dashboard page contracts, usage accounting and request metrics, and per-surface management settings.",
+    "documents": [
+      "gui/",
+      "src/codex/",
+      "src/lib/",
+      "src/quota/",
+      "src/routing/history/",
+      "src/server/",
+      "src/usage/"
+    ]
+  },
+  {
+    "path": "usage-client-attribution.md",
+    "tier": 5,
+    "title": "Usage Client Attribution",
+    "scope": "Privacy-bounded client labels carried from request ingress into usage records.",
+    "documents": [
+      "src/usage/client.ts",
+      "src/usage/source-filter.ts",
+      "src/usage/summary.ts",
+      "src/server/request-log.ts",
+      "src/server/index/",
+      "src/server/management/logs-usage-routes.ts",
+      "src/server/management/usage-aggregate-cache.ts",
+      "src/server/hub-usage.ts",
+      "src/client/link-management-relay.ts",
+      "src/remote/hub-usage.ts",
+      "src/client/hub-client.ts"
+    ]
+  },
+  {
+    "path": "api-key-policies.md",
+    "tier": 5,
+    "title": "API Key Policies",
+    "scope": "Disabled and expired data-plane keys, per-key budgets enforced through the admission scope, the durable budget store and its history import, and the policy surfaces.",
+    "documents": [
+      "src/server/api-key-budgets/",
+      "src/server/admission-model-scope.ts",
+      "src/server/auth-cors.ts",
+      "src/server/request-log.ts",
+      "src/server/management/oauth-account-routes.ts",
+      "src/cli/access.ts"
+    ]
+  },
+  {
+    "path": "quota-pool.md",
+    "tier": 5,
+    "title": "Quota Pool Producer",
+    "scope": "The passive GET /api/quota-pool read GOAT consumes (ocx.quota-pool/1): sources, window mapping, absent-not-zero, and the install identity behind homeId and accountRef.",
+    "documents": [
+      "src/quota-pool/",
+      "src/server/management/quota-pool-routes.ts"
+    ]
+  },
+  {
+    "path": "pricing.md",
+    "tier": 5,
+    "title": "Model Price Overrides",
+    "scope": "User price policies, prompt-length rate selection, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
+    "documents": [
+      "src/config/live-reconcile.ts",
+      "src/cli/models-runtime.ts",
+      "src/types/provider.ts",
+      "src/config/schema/leaf-validators.ts",
+      "src/server/management/model-routes.ts",
+      "src/usage/cost.ts",
+      "src/usage/credit-billing.ts",
+      "src/usage/user-cost-overlays.ts",
+      "src/usage/user-cost-validation.ts",
+      "src/usage/price-catalog.ts",
+      "src/usage/price-catalog-version.ts",
+      "src/server/management/model-row-price.ts",
+      "gui/src/components/ModelPriceDialog.tsx"
+    ]
+  },
+  {
+    "path": "clients/export-model-names.md",
+    "tier": 5,
+    "title": "Client Export Model Names",
+    "scope": "Per-connection naming policy, router-proven aliases and passive export previews.",
+    "documents": [
+      "src/clients/config-export.ts",
+      "src/clients/config-export/",
+      "src/integrations/",
+      "src/cli/",
+      "src/server/management/"
+    ]
+  },
+  {
+    "path": "clients/omo-export-dialect.md",
+    "tier": 5,
+    "title": "omo Client Export Dialect",
+    "scope": "Opt-in Responses dialect for the managed Pi-based omo export and its refresh lifecycle.",
+    "documents": [
+      "src/clients/config-export.ts",
+      "src/types/config.ts",
+      "src/config/schema/leaf-validators.ts",
+      "src/config/schema/config-schema.ts"
+    ]
+  },
+  {
+    "path": "clients/integrations.md",
+    "tier": 5,
+    "title": "Client Integrations",
+    "scope": "Third-party client config ownership, snapshots, refresh, disable, and restore.",
+    "documents": [
+      "src/cli/",
+      "src/clients/",
+      "src/integrations/",
+      "src/lib/"
+    ]
+  },
+  {
+    "path": "clients/codex-desktop.md",
+    "tier": 5,
+    "title": "Codex Desktop Compatibility",
+    "scope": "Windows package activation, restart context, and protected compatibility authority persistence.",
+    "documents": [
+      "src/codex/",
+      "src/cli/"
+    ]
+  },
+  {
+    "path": "clients/chatgpt-desktop.md",
+    "tier": 5,
+    "title": "ChatGPT Desktop",
+    "scope": "Experimental macOS app-server stdout shim, opt-in launch, restore and failure boundaries.",
+    "documents": [
+      "src/chatgpt/",
+      "src/cli/",
+      "src/codex/"
+    ]
+  },
+  {
+    "path": "clients/claude-desktop.md",
+    "tier": 5,
+    "title": "Claude Desktop Integration",
+    "scope": "Claude Desktop profile ownership and config-library resolution.",
+    "documents": [
+      "src/claude/",
+      "src/cli/",
+      "src/client/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "clients/claude-remote-1p.md",
+    "tier": 5,
+    "title": "Claude First-Party Remote & Linked Child Intercept",
+    "scope": "Headless Linux SSH desktop-entrypoint routing, Linked Child 1P intercept, ocx claude remote reverse SSH tunnels and provisioning, and unified 1P doctor diagnostics.",
+    "documents": [
+      "src/claude/",
+      "src/client/",
+      "src/cli/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "clients/connections.md",
+    "tier": 5,
+    "title": "Client Connections",
+    "scope": "Read-only Connections view (desired, observed, owner, drift, restore preview) and the Claude Code first-party preview.",
+    "documents": [
+      "gui/",
+      "src/claude/",
+      "src/codex/",
+      "src/integrations/",
+      "src/lib/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "clients/claude-desktop-config-reads.md",
+    "tier": 5,
+    "title": "Claude Desktop Configuration Reads",
+    "scope": "Verified regular-file reads of Claude Desktop config-library metadata, profiles and snapshots.",
+    "documents": [
+      "src/claude/"
+    ]
+  },
+  {
+    "path": "clients/claude-desktop-model-visibility.md",
+    "tier": 5,
+    "title": "Claude Desktop Model Visibility",
+    "scope": "Per-client selection of the rows the Claude Desktop 3P model list carries.",
+    "documents": [
+      "src/claude/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "clients/antigravity-gateway.md",
+    "tier": 5,
+    "title": "Antigravity Gateway Connect",
+    "scope": "One-click connect and disconnect of the Antigravity app and agy CLI to the OpenCodex gateway: files written, stash and restore, override precedence, refusal rules.",
+    "documents": [
+      "src/integrations/gateway-clients/",
+      "src/server/management/gateway-client-routes.ts",
+      "src/cli/gateway-client-command.ts"
+    ]
+  },
+  {
+    "path": "clients/hermes.md",
+    "tier": 5,
+    "title": "Hermes Profiles",
+    "scope": "Hermes profile discovery, per-profile selection, ownership stores, and boundaries.",
+    "documents": [
+      "src/cli/",
+      "src/integrations/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "clients/qoder.md",
+    "tier": 5,
+    "title": "Qoder Client Integration",
+    "scope": "Qoder settings.json provider and custom-model ownership, export and loopback placeholder rules.",
+    "documents": [
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "clients/client-support-matrix.md",
+    "tier": 5,
+    "title": "Client Support Matrix",
+    "scope": "Generated client support page: registry sources, curated protocol and test claims, drift checks.",
+    "documents": [
+      "scripts/",
+      "docs-site/",
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "clients/t3code.md",
+    "tier": 5,
+    "title": "T3 Code Client Integration",
+    "scope": "T3 Code settings.json Claude provider-instance ownership, proxy environment, custom models and loopback marker rules.",
+    "documents": [
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "companion.md",
+    "tier": 5,
+    "title": "Companion usage",
+    "scope": "Shared timeline filtering, usage/quotas, native and web tray title, and WidgetKit display contracts.",
+    "documents": [
+      "src/companion/",
+      "src/usage/",
+      "gui/",
+      "app/",
+      "desktop/"
+    ]
+  },
+  {
+    "path": "codex-account-controls.md",
+    "tier": 5,
+    "title": "Codex Account Controls",
+    "scope": "Account selection order, custom usage thresholds, and stable account-card editing.",
+    "documents": []
+  },
+  {
+    "path": "telemetry.md",
+    "tier": 5,
+    "title": "Telemetry",
+    "scope": "Anonymous daily usage telemetry contract, consent state, install identity, ledger aggregation, scheduler, management API, CLI, and Cloudflare Worker collector.",
+    "documents": [
+      "src/telemetry/",
+      "src/types/telemetry.ts",
+      "src/server/management/telemetry-routes.ts",
+      "src/cli/telemetry.ts",
+      "src/config/telemetry-carry.ts",
+      "src/server/management/consent-session.ts",
+      "src/server/background-lifecycle.ts",
+      "services/telemetry-collector/"
+    ]
+  }
+]
