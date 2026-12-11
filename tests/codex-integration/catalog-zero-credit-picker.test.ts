@@ -173,6 +173,20 @@ describe("quota-inactive catalog rows (#1711)", () => {
     expect(pickComboTarget(cfg, "paid", { now: NOW })).toBeNull();
   });
 
+  test("a paid native id keeps its exclusion when a free model's alias spells that id", () => {
+    const cfg = goConfig();
+    cfg.providers["opencode-go"]!.modelAliases = { "muse-ember-1.1-free": "kimi-k3" };
+    cfg.combos = {
+      paid: { strategy: "priority", targets: [{ provider: "opencode-go", model: "kimi-k3" }] },
+      free: { strategy: "priority", targets: [{ provider: "opencode-go", model: "muse-ember-1.1-free" }] },
+    } as OcxConfig["combos"];
+    setCachedProviderQuotaForTests("opencode-go", { updatedAt: NOW, weeklyPercent: 100, weeklyResetAt: NOW + 60_000 });
+    expect(pickComboTarget(cfg, "paid", { now: NOW })).toBeNull();
+    expect(comboDestinationQuotaExhausted(cfg, { provider: "opencode-go", model: "kimi-k3" }, NOW)).toBe(true);
+    expect(pickComboTarget(cfg, "free", { now: NOW })?.target.model).toBe("muse-ember-1.1-free");
+    expect(comboDestinationQuotaExhausted(cfg, { provider: "opencode-go", model: "muse-ember-1.1-free" }, NOW)).toBe(false);
+  });
+
   test("an unlimited plan is never out of credit", () => {
     setCachedProviderQuotaForTests("alpha", {
       updatedAt: NOW,

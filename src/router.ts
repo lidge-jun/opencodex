@@ -832,7 +832,7 @@ export function comboDestinationQuotaExhausted(config: OcxConfig, target: { prov
     getCachedProviderRoutingQuota(route.providerName, route.provider, now),
     now,
     route.modelId,
-    { ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(route.provider, route.modelId, config, route.providerName) },
+    { ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(route.provider, route.modelId, config, route.providerName, true) },
   )) {
     return true;
   }
