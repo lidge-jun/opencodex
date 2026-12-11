@@ -121,6 +121,7 @@ import { managementSessionIssuance } from "../management-auth";
 import { resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
 import { captureChatListenerAdmissionPolicy } from "./chat-listener-admission-policy";
+import { codexAccountModelRows } from "./codex-account-model-rows";
 import {
   disableResponsesRequestTimeout,
   handleResponses,
@@ -1094,11 +1095,12 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             ? { contextWindow: tier.defaultWindow, longContextWindow: tier.longWindow }
             : { contextWindow: nativeOpenAiContextWindow(metadataId, nativeLimits) };
         };
-        const nativeModelRow = (id: string, metadataId = id) => ({
+        const nativeModelRow = (id: string, metadataId = id, nativeId?: string) => ({
             id,
             object: "model",
             created: 0,
             owned_by: "openai",
+            ...(nativeId ? { native_id: nativeId } : {}),
             ...grokEffortFields(
               nativeReasoningEfforts(metadataId),
               nativeDefaultReasoningEffort(metadataId),
@@ -1136,12 +1138,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             ? bareSelectorNativeSlugs.filter(slug => !shadowedNativeSlugs.has(slug))
             : visibleNativeSlugs(config)
           : [];
-        const visibleAccountNatives = accountSelectors.flatMap(selector =>
-          (accountNativeSlugsBySelector.get(selector) ?? []).filter(metadataId => !disabledNatives.has(metadataId)).flatMap(metadataId => {
-            const id = `${selector}/${metadataId}`;
-            return disabledModels.has(id) ? [] : [{ id, metadataId }];
-          })
-        );
+        const visibleAccountNatives = codexAccountModelRows(accountSelectors, accountNativeSlugsBySelector, disabledNatives, disabledModels);
         // What a scoped key may see, filtered by the same predicate that refuses
         // it on the data plane, so the catalog and the send path cannot disagree.
         // This is a convenience, never the boundary: hiding a row only stops a
@@ -1171,9 +1168,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const cursorEffortTable = effortRowsEnabled
           ? (deps.managementApi?.loadCursorEffortTable ?? loadCursorEffortTable)(privateInference)
           : null;
-        const expandedNativeModelRow = (id: string, metadataId = id) => {
+        const expandedNativeModelRow = (id: string, metadataId = id, nativeId?: string) => {
           const reasoningEfforts = nativeReasoningEfforts(metadataId);
-          return expandCursorEffortRow(nativeModelRow(id, metadataId), reasoningEfforts, config, {
+          return expandCursorEffortRow(nativeModelRow(id, metadataId, nativeId), reasoningEfforts, config, {
             knownIds: effortRowKnownIds,
             table: cursorEffortTable,
             supportsReasoning: reasoningEfforts.length > 0,
@@ -1252,7 +1249,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             .flatMap(id => expandedNativeModelRow(id)),
           ...visibleAccountNatives
             .filter(({ metadataId }) => listAllows(OPENAI_CODEX_PROVIDER_ID, metadataId))
-            .flatMap(({ id, metadataId }) => expandedNativeModelRow(id, metadataId)),
+            .flatMap(({ id, metadataId, nativeId }) => expandedNativeModelRow(id, metadataId, nativeId)),
           ...routedRows.flat(),
         ];
         return jsonResponse({ object: "list", data }, 200, req, policy);
