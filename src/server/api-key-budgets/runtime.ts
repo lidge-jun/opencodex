@@ -48,12 +48,14 @@ const statusCache = new Map<string, { signature: string; validUntil: number; sta
 /**
  * The store for the current home. With `create`, a missing store is created and its history import
  * starts. Without it, a missing store answers null, and that answer is remembered for the home.
+ * A store that exists but failed to open is retried after UNAVAILABLE_RETRY_MS either way, so
+ * recording resumes once it can be read.
  */
 function currentStore(create: boolean): ApiKeyBudgetStore | null {
   const home = getConfigDir();
   if (slot && slot.home !== home) resetApiKeyBudgetRuntime();
   if (slot?.store) return slot.store;
-  if (slot && !create) return null;
+  if (slot && slot.failedAt === undefined && !create) return null;
   if (slot?.failedAt !== undefined && Date.now() - slot.failedAt < UNAVAILABLE_RETRY_MS) return null;
   const path = join(home, API_KEY_BUDGETS_DB_FILENAME);
   try {

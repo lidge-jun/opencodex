@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
@@ -374,6 +374,27 @@ describe("API key budgets", () => {
     const scope = resolveAdmissionModelScope(remoteConfig(entry), { kind: "configured", keyId: "key-one", source: "dedicated" });
     expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-test" })).toBe(false);
     expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-other" })).toBe(true);
+  });
+
+  test("recording retries a store that failed to open once the retry delay has passed", () => {
+    const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+    const foreign = new Database(path, { create: true });
+    foreign.exec("CREATE TABLE unrelated (value TEXT)");
+    foreign.close();
+    recordApiKeyUsage(row());
+    // The file becomes readable: the same store, its import already done.
+    rmSync(path);
+    const store = ApiKeyBudgetStore.open(testHome, path, { create: true })!;
+    store.setMeta({ import_state: "complete" });
+    store.close();
+    try {
+      setSystemTime(new Date(Date.now() + 10_000));
+      recordApiKeyUsage(row());
+    } finally {
+      setSystemTime();
+    }
+    const entry = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total" }] });
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 120, exhausted: false });
   });
 });
 
