@@ -565,13 +565,13 @@ export function contextPrincipalIdOf(admission: DataPlaneAdmission | undefined):
 
 /**
  * Whether an admission resolved earlier still admits now. A connection that outlives its
- * handshake asks before each new turn: a configured key disabled, expired or deleted since then
- * is refused like an unknown key, as a fresh request presenting its secret would be.
+ * handshake asks before each new turn: a configured key disabled, expired or deleted since then,
+ * or whose secret was rotated away, is refused like an unknown key, as a fresh request presenting
+ * the handshake's secret would be. The principal names that secret, so it answers all four.
  */
 export function isAdmissionCurrent(admission: DataPlaneAdmission | undefined, config: Pick<OcxConfig, "apiKeys">): boolean {
   if (admission?.kind !== "configured") return true;
-  const entry = (config.apiKeys ?? []).find(key => key.id === admission.keyId);
-  return entry !== undefined && apiKeyStatus(entry) === "active";
+  return isContextPrincipalCurrent(admission.contextPrincipalId, config);
 }
 
 /**
