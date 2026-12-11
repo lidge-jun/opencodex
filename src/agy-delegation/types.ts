@@ -1,5 +1,7 @@
 import type { OcxUsage } from "../types/request";
 
+export type AgyDelegationExecutionMode = "default" | "plan" | "accept-edits" | "auto";
+
 /**
  * Persisted configuration for opt-in local Antigravity task delegation (`config.agyDelegation`).
  * Separate from the `antigravity-acp` model provider and disabled by default.
@@ -18,12 +20,18 @@ export interface OcxAgyDelegationConfig {
   defaultTimeoutMs?: number;
   /** Maximum concurrent delegated Antigravity tasks (1 - 4; default 2). */
   maxConcurrentTasks?: number;
+  /**
+   * Maximum native Antigravity ACP execution mode authorized by the human operator.
+   * Defaults to `"default"` (prompts for edits/commands, which OpenCodex refuses).
+   */
+  executionMode?: AgyDelegationExecutionMode;
 }
 
 export type AgyDelegationEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export type AgyDelegationStatus =
   | "completed"
+  | "partial"
   | "failed"
   | "cancelled"
   | "timed_out"
@@ -49,19 +57,41 @@ export interface AgyDelegationTaskRequest {
   reasoningEffort?: AgyDelegationEffort;
   /** Optional execution timeout override in milliseconds. */
   timeoutMs?: number;
+  /** Optional execution mode narrowing override (cannot exceed configured `executionMode`). */
+  mode?: AgyDelegationExecutionMode;
 }
 
 export interface AgyDelegationObservedEvidence {
   gitRepo: boolean;
-  /** Workspace-relative paths whose git status changed or appeared during the run. */
+  /** Workspace-relative paths whose git status, staged blob, worktree digest, or commit changed during the run. */
   changedFiles: string[];
   changedFilesStatus: "observed" | "unavailable" | "truncated";
+  /** True when HEAD moved (e.g. a commit was created) during the delegated run. */
+  headChanged: boolean;
+  /** True when the workspace had more dirty/untracked entries than the bounded snapshot cap. */
+  snapshotTruncated: boolean;
+  /** Clarifies that observed workspace deltas are not process-isolated from concurrent external edits. */
+  attribution: "workspace_delta_not_process_isolated";
   /** Number of tool-call updates emitted by Antigravity inside its own execution loop. */
   toolCallsObserved: number;
   /** Number of `session/request_permission` requests refused by OpenCodex. */
   permissionRefusals: number;
   /** OpenCodex itself does not execute tests on behalf of the delegated agent. */
   verificationExecutedByOpenCodex: false;
+}
+
+export interface AgyDelegationCompletionSemantics {
+  /** True when ACP finished with `end_turn` or `max_tokens`. */
+  protocolCompleted: boolean;
+  stopReason?: string;
+  /** Conservative classification of the agent's own text report (never treated as verified truth). */
+  agentReportedOutcome: "claimed_complete" | "reported_blocked" | "unknown";
+  /** True when at least one `session/request_permission` request was refused during the run. */
+  permissionRefused: boolean;
+  /** True when execution stopped with partial work (e.g. permission refusal with output/edits, or `max_tokens`). */
+  partialExecution: boolean;
+  /** Always false: Codex or the operator must independently verify edits and tests. */
+  independentlyVerified: false;
 }
 
 export interface AgyDelegationAgentReport {
@@ -74,6 +104,7 @@ export interface AgyDelegationDiagnostics {
   code: string;
   message: string;
   outputTruncated: boolean;
+  executionMode?: AgyDelegationExecutionMode;
   model?: string;
   cliVersion?: string;
 }
@@ -84,6 +115,7 @@ export interface AgyDelegationTaskResult {
   /** Independently observed changed files when determinable (empty if unavailable). */
   changedFiles: string[];
   observed: AgyDelegationObservedEvidence;
+  completion: AgyDelegationCompletionSemantics;
   agentReported: AgyDelegationAgentReport;
   diagnostics: AgyDelegationDiagnostics;
   durationMs: number;

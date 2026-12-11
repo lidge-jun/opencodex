@@ -15,6 +15,7 @@ const DELEGATE_INPUT_SCHEMA = {
   model: z.string().min(1).optional().describe("Optional supported Antigravity model identifier."),
   reasoningEffort: z.enum(["minimal", "low", "medium", "high", "xhigh", "max"]).optional().describe("Optional reasoning effort level."),
   timeoutMs: z.number().int().min(5_000).max(1_800_000).optional().describe("Optional bounded execution timeout in milliseconds."),
+  mode: z.enum(["default", "plan", "accept-edits", "auto"]).optional().describe("Optional execution mode narrowing override (cannot exceed human-configured agyDelegation.executionMode)."),
 };
 
 export interface AgyDelegationMcpOptions {
@@ -132,7 +133,7 @@ export function createAgyDelegationMcpServer(
       try {
         const result = await taskPromise;
         return {
-          isError: result.status !== "completed",
+          isError: result.status !== "completed" && result.status !== "partial",
           content: [{ type: "text" as const, text: JSON.stringify(result) }],
         };
       } finally {

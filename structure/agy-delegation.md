@@ -4,7 +4,7 @@
 
 ## Opt-in configuration and consent boundary
 
-- `config.agyDelegation` (`src/types/config.ts`, `src/agy-delegation/config.ts`) defaults to disabled (`enabled: false`, empty `allowedWorkspaces`, `defaultTimeoutMs: 300_000`, `maxConcurrentTasks: 2`).
+- `config.agyDelegation` (`src/types/config.ts`, `src/agy-delegation/config.ts`) defaults to disabled (`enabled: false`, empty `allowedWorkspaces`, `defaultTimeoutMs: 300_000`, `maxConcurrentTasks: 2`, `executionMode: "default"`).
 - `src/config/schema/config-schema.ts` uses `.optional().catch(undefined)` so a malformed hand-edit disables delegation rather than discarding unrelated provider configuration; `src/config/diagnostics.ts` rejects invalid `agyDelegation` writes via `validateAgyDelegationConfigCandidate`.
 - `src/cli/agy-task-command.ts` enforces `isAgentDriven()` (`src/cli/agent-driven.ts`) on `enable`, `disable`, and `config`: agent-driven and CI runs are refused with `agent_consent_required` so coding agents cannot self-enable delegation, widen `allowedWorkspaces`, or override `binaryPath`. `ocx agy-task run` never accepts a `--agy-bin` flag.
 - `src/cli/dispatch.ts` dynamically imports `agy-task` without adding lines to `src/cli/index.ts`; `src/cli/preflight-exemptions.ts` exempts `agy-task` from Codex shim auto-restore.
@@ -16,9 +16,9 @@
   - Verifies `agy --version >= 1.5.3` offline in a private temp directory (`createTurnWorkspace` + `agyAcpProbeEnv`).
   - Launches `agy acp --sandbox` directly (`shell: false`, never `--dangerously-skip-permissions`) with `cwd` set to the canonical authorized workspace, `clientCapabilities: {}`, and `mcpServers: []`.
   - Antigravity owns its complete execution loop inside `session/prompt`; `tool_call` updates are counted only as progress heartbeats (`observed.toolCallsObserved`) and never captured as Codex tool calls.
-  - Every `session/request_permission` request is answered with `permissionCancelledFrame`; turns ending after a refusal report `permission_refused` rather than `completed`.
-  - Enforces `maxConcurrentTasks` (`createAgyDelegationLimiter`), `timeoutMs`, `AbortSignal` (`session/cancel` + 1.5s grace), bounded output (`MAX_OUTPUT_CHARS`), secret redaction (`AcpTurnOutput`), and process-tree cleanup (`reapProcessTree` + `trackAgyChild`, handling Windows natural exit when the leader has already closed).
-  - Captures read-only pre/post git status snapshots (`src/agy-delegation/git-evidence.ts`) to separate independently observed `changedFiles` from `agentReported` claims.
+  - Every `session/request_permission` request is answered with `permissionCancelledFrame`; turns with permission refusals never report `completed` (they return `permission_refused` when blocked or `partial` when partial output/edits occurred), and `completion` explicitly separates `protocolCompleted`, `permissionRefused`, `partialExecution`, `agentReportedOutcome`, and `independentlyVerified: false`.
+  - Enforces `maxConcurrentTasks` and per-workspace overlap locking (`createAgyDelegationLimiter`), `executionMode` privilege ceiling (`plan` < `default` < `accept-edits` < `auto`) via official ACP `mode` config option, TOCTOU workspace re-validation before spawn, `timeoutMs`, `AbortSignal` (`session/cancel` + 1.5s grace), bounded output (`MAX_OUTPUT_CHARS`), secret redaction (`AcpTurnOutput`), and process-tree cleanup (`reapProcessTree` + `trackAgyChild`, handling Windows natural exit when the leader has already closed).
+  - Captures bounded read-only pre/post workspace snapshots (`src/agy-delegation/git-evidence.ts`: `HEAD`, staged index blobs, and SHA-256 digests of dirty/untracked worktree files) to detect content edits on already-dirty files and separate independently observed `changedFiles` (`attribution: "workspace_delta_not_process_isolated"`) from `agentReported` claims.
 
 ## Local stdio MCP surface
 

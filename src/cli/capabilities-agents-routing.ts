@@ -60,7 +60,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["agy-task", "enable"],
-    usage: "ocx agy-task enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--json]",
+    usage: "ocx agy-task enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]",
     summary: "Enable explicit Antigravity task delegation and authorize workspace roots (human terminal only).",
     routes: [],
     flags: [
@@ -68,6 +68,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
       { name: "--agy-bin", value: "string", summary: "Optional absolute path to `agy` or `agy.exe`." },
       { name: "--timeout-ms", value: "number", summary: "Default timeout in ms (5000-1800000)." },
       { name: "--max-concurrent", value: "number", summary: "Maximum concurrent tasks (1-4)." },
+      { name: "--mode", value: "string", summary: "Maximum authorized ACP execution mode (default|plan|accept-edits|auto)." },
       { name: "--json", value: "boolean", summary: "Emit structured JSON." },
     ],
     mutates: true,
@@ -86,7 +87,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["agy-task", "config"],
-    usage: "ocx agy-task config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--json]",
+    usage: "ocx agy-task config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]",
     summary: "Update authorized workspaces, binary path, timeout, or concurrency for Antigravity task delegation (human terminal only).",
     routes: [],
     flags: [
@@ -95,6 +96,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
       { name: "--agy-bin", value: "string", summary: "Set absolute `agy` binary path, or `-` to clear." },
       { name: "--timeout-ms", value: "number", summary: "Default timeout in ms (5000-1800000)." },
       { name: "--max-concurrent", value: "number", summary: "Maximum concurrent tasks (1-4)." },
+      { name: "--mode", value: "string", summary: "Maximum authorized ACP execution mode (default|plan|accept-edits|auto)." },
       { name: "--json", value: "boolean", summary: "Emit structured JSON." },
     ],
     mutates: true,
@@ -103,7 +105,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["agy-task", "run"],
-    usage: "ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--json]",
+    usage: "ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]",
     summary: "Delegate one complete engineering task to the official Antigravity CLI inside an authorized workspace.",
     routes: [],
     flags: [
@@ -115,6 +117,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
       { name: "--model", value: "string", summary: "Optional supported Antigravity model identifier." },
       { name: "--effort", value: "string", summary: "Optional reasoning effort (minimal|low|medium|high|xhigh|max)." },
       { name: "--timeout-ms", value: "number", summary: "Execution timeout in ms (5000-1800000)." },
+      { name: "--mode", value: "string", summary: "Optional narrowing execution mode (cannot exceed configured executionMode)." },
       { name: "--json", value: "boolean", summary: "Emit structured task result JSON." },
     ],
     mutates: true,

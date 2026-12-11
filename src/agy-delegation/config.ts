@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { resolveAgyBinary } from "../adapters/agy-acp/binary";
-import type { OcxAgyDelegationConfig } from "./types";
+import type { AgyDelegationExecutionMode, OcxAgyDelegationConfig } from "./types";
 
 export const DEFAULT_DELEGATION_TIMEOUT_MS = 300_000;
 export const MIN_DELEGATION_TIMEOUT_MS = 5_000;
@@ -9,12 +9,21 @@ export const DEFAULT_MAX_CONCURRENT_TASKS = 2;
 export const MAX_CONCURRENT_TASKS_LIMIT = 4;
 export const MAX_ALLOWED_WORKSPACES = 64;
 
+export const EXECUTION_MODE_VALUES = ["default", "plan", "accept-edits", "auto"] as const;
+const EXECUTION_MODE_RANK: Record<AgyDelegationExecutionMode, number> = {
+  plan: 0,
+  default: 1,
+  "accept-edits": 2,
+  auto: 3,
+};
+
 export interface ResolvedAgyDelegationConfig {
   enabled: boolean;
   binaryPath?: string;
   allowedWorkspaces: string[];
   defaultTimeoutMs: number;
   maxConcurrentTasks: number;
+  executionMode: AgyDelegationExecutionMode;
 }
 
 function hasControlChars(value: string): boolean {
@@ -32,6 +41,18 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
   return Math.max(min, Math.min(max, value));
 }
 
+export function isExecutionMode(value: unknown): value is AgyDelegationExecutionMode {
+  return typeof value === "string" && Object.hasOwn(EXECUTION_MODE_RANK, value);
+}
+
+/** True when `requested` does not exceed the human-configured `ceiling` privilege level. */
+export function isExecutionModeAllowed(
+  requested: AgyDelegationExecutionMode,
+  ceiling: AgyDelegationExecutionMode,
+): boolean {
+  return EXECUTION_MODE_RANK[requested] <= EXECUTION_MODE_RANK[ceiling];
+}
+
 /**
  * Pure fail-closed reader for `config.agyDelegation`.
  * Malformed or missing fields degrade to safe defaults without altering unrelated config.
@@ -43,6 +64,7 @@ export function resolveAgyDelegationConfig(raw: unknown): ResolvedAgyDelegationC
       allowedWorkspaces: [],
       defaultTimeoutMs: DEFAULT_DELEGATION_TIMEOUT_MS,
       maxConcurrentTasks: DEFAULT_MAX_CONCURRENT_TASKS,
+      executionMode: "default",
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -66,6 +88,7 @@ export function resolveAgyDelegationConfig(raw: unknown): ResolvedAgyDelegationC
     allowedWorkspaces,
     defaultTimeoutMs: clampInt(obj.defaultTimeoutMs, DEFAULT_DELEGATION_TIMEOUT_MS, MIN_DELEGATION_TIMEOUT_MS, MAX_DELEGATION_TIMEOUT_MS),
     maxConcurrentTasks: clampInt(obj.maxConcurrentTasks, DEFAULT_MAX_CONCURRENT_TASKS, 1, MAX_CONCURRENT_TASKS_LIMIT),
+    executionMode: isExecutionMode(obj.executionMode) ? obj.executionMode : "default",
   };
 }
 
@@ -112,6 +135,7 @@ export function validateAgyDelegationConfigCandidate(raw: unknown): AgyDelegatio
     "allowedWorkspaces",
     "defaultTimeoutMs",
     "maxConcurrentTasks",
+    "executionMode",
   ]);
   for (const key of Object.keys(obj)) {
     if (!knownKeys.has(key as keyof OcxAgyDelegationConfig)) {
@@ -171,6 +195,12 @@ export function validateAgyDelegationConfigCandidate(raw: unknown): AgyDelegatio
         message: `maxConcurrentTasks must be an integer between 1 and ${MAX_CONCURRENT_TASKS_LIMIT}`,
       });
     }
+  }
+  if (obj.executionMode !== undefined && !isExecutionMode(obj.executionMode)) {
+    issues.push({
+      path: ["agyDelegation", "executionMode"],
+      message: `executionMode must be one of ${EXECUTION_MODE_VALUES.join(", ")}`,
+    });
   }
   return issues;
 }

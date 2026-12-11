@@ -36,15 +36,20 @@ describe("agyDelegation config schema, Windows path support, and agy-acp policy 
     if (!candidate.ok) expect(candidate.error).toContain("agyDelegation.binaryPath");
   });
 
-  test("accepts valid Windows custom agy.exe path and workspace allowlist", () => {
+  test("accepts valid Windows custom agy.exe path, executionMode, and workspace allowlist", () => {
     const issues = validateAgyDelegationConfigCandidate({
       enabled: true,
       binaryPath: "C:\\Program Files\\Antigravity\\agy.exe",
       allowedWorkspaces: ["D:\\Worktrees\\opencodex-fix"],
       defaultTimeoutMs: 180_000,
       maxConcurrentTasks: 2,
+      executionMode: "accept-edits",
     });
     expect(issues).toEqual([]);
+
+    const badMode = validateAgyDelegationConfigCandidate({ executionMode: "unsafe" });
+    expect(badMode.length).toBe(1);
+    expect(badMode[0]?.path).toEqual(["agyDelegation", "executionMode"]);
   });
 
   test("preserves existing agy-acp interactive-only and local-only routing guards regardless of delegation config", () => {

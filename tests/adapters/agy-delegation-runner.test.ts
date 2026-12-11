@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters/agy-acp/process";
+import { captureGitWorkspaceSnapshot, diffGitWorkspaceSnapshots } from "../../src/agy-delegation/git-evidence";
 import { createAgyDelegationLimiter, runAgyDelegatedTask, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { isPathWithinRoot, validateAuthorizedWorkspace } from "../../src/agy-delegation/workspace";
@@ -58,6 +59,19 @@ const DEFAULT_CONFIG_OPTIONS = [
       { value: "low", name: "Low" },
       { value: "medium", name: "Medium" },
       { value: "high", name: "High" },
+    ],
+  },
+  {
+    id: "mode",
+    name: "Mode",
+    category: "mode",
+    type: "select",
+    currentValue: "default",
+    options: [
+      { value: "default", name: "Default" },
+      { value: "plan", name: "Plan" },
+      { value: "accept-edits", name: "Accept edits" },
+      { value: "auto", name: "Auto" },
     ],
   },
 ];
@@ -449,7 +463,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(0),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(res.status).toBe("cancelled");
@@ -472,7 +486,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(0),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(res.status).toBe("timed_out");
@@ -489,7 +503,7 @@ describe("agy-delegation runner and workspace security", () => {
         { limiter },
       );
       expect(busy.status).toBe("busy");
-      hold?.();
+      if (hold.ok) hold.release();
     }
 
     // 4. Quota banner & Secret redaction
@@ -516,7 +530,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(0),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(quotaRes.status).toBe("quota_exhausted");
@@ -549,7 +563,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(0),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(redactedRes.status).toBe("completed");
@@ -573,7 +587,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(0),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(authRes.status).toBe("login_required");
@@ -595,7 +609,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(1),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(badFrameRes.status).toBe("failed");
@@ -623,7 +637,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(1),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(crashRes.status).toBe("failed");
@@ -654,7 +668,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs,
           reap: async () => child.finishExit(0),
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(truncRes.status).toBe("completed");
@@ -681,7 +695,7 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs1,
           reap: async () => { reapCount1++; },
           spawn: (() => child1 as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(winNatural.status).toBe("completed");
@@ -703,11 +717,257 @@ describe("agy-delegation runner and workspace security", () => {
           createTempWorkspace: async () => tempWs2,
           reap: async () => { reapCount2++; child2.finishExit(0); },
           spawn: (() => child2 as unknown as AgyAcpChild) as AgyAcpSpawn,
-          runGitStatus: async () => null,
+          runGit: async () => null,
         },
       );
       expect(winLive.status).toBe("completed");
+      expect(winLive.completion.protocolCompleted).toBe(true);
+      expect(winLive.completion.independentlyVerified).toBe(false);
       expect(reapCount2).toBe(1);
+    }
+  });
+
+  test("detects content edits on already-dirty tracked/untracked files, staged changes, creations, deletions, renames, and HEAD commits without false attribution", async () => {
+    const root = makeTempDir("ocx-agy-git-");
+    const repoDir = join(root, "repo");
+    mkdirSync(repoDir, { recursive: true });
+    execFileSync("git", ["init"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir, stdio: "ignore" });
+
+    writeFileSync(join(repoDir, "dirty-edited.ts"), "export const a = 1;\n");
+    writeFileSync(join(repoDir, "dirty-untouched.ts"), "export const b = 1;\n");
+    writeFileSync(join(repoDir, "staged.ts"), "export const c = 1;\n");
+    writeFileSync(join(repoDir, "to-delete.ts"), "export const d = 1;\n");
+    writeFileSync(join(repoDir, "old-name.ts"), "export const e = 1;\n");
+    writeFileSync(join(repoDir, "to-commit.ts"), "export const f = 1;\n");
+    execFileSync("git", ["add", "."], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "ignore" });
+
+    // Pre-existing dirty state before delegation begins
+    writeFileSync(join(repoDir, "dirty-edited.ts"), "export const a = 2;\n");
+    writeFileSync(join(repoDir, "dirty-untouched.ts"), "export const b = 2;\n");
+    writeFileSync(join(repoDir, "untracked-edited.txt"), "v1\n");
+    writeFileSync(join(repoDir, "untracked-untouched.txt"), "stay\n");
+    writeFileSync(join(repoDir, "staged.ts"), "export const c = 2;\n");
+    execFileSync("git", ["add", "staged.ts"], { cwd: repoDir, stdio: "ignore" });
+
+    const before = await captureGitWorkspaceSnapshot(repoDir);
+    expect(before).not.toBeNull();
+
+    // Modifications occurring during delegation
+    writeFileSync(join(repoDir, "dirty-edited.ts"), "export const a = 3;\n");
+    writeFileSync(join(repoDir, "untracked-edited.txt"), "v2\n");
+    writeFileSync(join(repoDir, "staged.ts"), "export const c = 3;\n");
+    execFileSync("git", ["add", "staged.ts"], { cwd: repoDir, stdio: "ignore" });
+    writeFileSync(join(repoDir, "created.ts"), "export const created = true;\n");
+    unlinkSync(join(repoDir, "to-delete.ts"));
+    execFileSync("git", ["mv", "old-name.ts", "new-name.ts"], { cwd: repoDir, stdio: "ignore" });
+    writeFileSync(join(repoDir, "to-commit.ts"), "export const f = 2;\n");
+    execFileSync("git", ["add", "to-commit.ts"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "agent commit"], { cwd: repoDir, stdio: "ignore" });
+
+    const after = await captureGitWorkspaceSnapshot(repoDir);
+    const diff = await diffGitWorkspaceSnapshots(before, after);
+
+    expect(diff.gitRepo).toBe(true);
+    expect(diff.headChanged).toBe(true);
+    expect(diff.changedFiles).toContain("dirty-edited.ts");
+    expect(diff.changedFiles).toContain("untracked-edited.txt");
+    expect(diff.changedFiles).toContain("staged.ts");
+    expect(diff.changedFiles).toContain("created.ts");
+    expect(diff.changedFiles).toContain("to-delete.ts");
+    expect(diff.changedFiles).toContain("old-name.ts");
+    expect(diff.changedFiles).toContain("new-name.ts");
+    expect(diff.changedFiles).toContain("to-commit.ts");
+    expect(diff.changedFiles).not.toContain("dirty-untouched.ts");
+    expect(diff.changedFiles).not.toContain("untracked-untouched.txt");
+  });
+
+  test("classifies nonempty output after permission refusal as partial and max_tokens as partial", async () => {
+    const root = makeTempDir("ocx-agy-partial-");
+    const ws = join(root, "ws");
+    mkdirSync(ws, { recursive: true });
+    const config = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] });
+    const configDir = join(root, "home");
+
+    // 1. Permission refusal + end_turn + nonempty output -> partial (never completed)
+    {
+      const { workspace: tempWs } = createFakeTempWorkspace(root);
+      const child = new FakeAgyChild();
+      attachScriptedAcp(child, ({ sessionId, frameId }) => {
+        child.emitFrame({
+          jsonrpc: "2.0",
+          id: 77,
+          method: "session/request_permission",
+          params: { sessionId, toolCall: { name: "run_command" } },
+        });
+        child.emitFrame({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I inspected the code and completed partial analysis." } },
+          },
+        });
+        setTimeout(() => {
+          child.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } });
+        }, 10);
+      });
+      const res = await runAgyDelegatedTask(
+        { task: "Inspect and test", workspace: ws },
+        { config, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs,
+          reap: async () => child.finishExit(0),
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+        },
+      );
+      expect(res.status).toBe("partial");
+      expect(res.completion.protocolCompleted).toBe(true);
+      expect(res.completion.permissionRefused).toBe(true);
+      expect(res.completion.partialExecution).toBe(true);
+      expect(res.completion.independentlyVerified).toBe(false);
+    }
+
+    // 2. max_tokens -> partial
+    {
+      const { workspace: tempWs } = createFakeTempWorkspace(root);
+      const child = new FakeAgyChild();
+      attachScriptedAcp(child, ({ sessionId, frameId }) => {
+        child.emitFrame({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Truncated answer..." } },
+          },
+        });
+        child.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "max_tokens" } });
+      });
+      const res = await runAgyDelegatedTask(
+        { task: "Long task", workspace: ws },
+        { config, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs,
+          reap: async () => child.finishExit(0),
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+        },
+      );
+      expect(res.status).toBe("partial");
+      expect(res.completion.partialExecution).toBe(true);
+      expect(res.completion.stopReason).toBe("max_tokens");
+    }
+  });
+
+  test("enforces executionMode ceiling, official ACP mode selection, per-workspace overlap locking, and TOCTOU check", async () => {
+    const root = makeTempDir("ocx-agy-mode-");
+    const ws = join(root, "ws");
+    const sub = join(ws, "sub");
+    mkdirSync(sub, { recursive: true });
+    const configDir = join(root, "home");
+
+    // 1. Disallow mode escalation above configured ceiling
+    const defaultCfg = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws], executionMode: "default" });
+    const escalated = await runAgyDelegatedTask(
+      { task: "Edit files", workspace: ws, mode: "auto" },
+      { config: defaultCfg, configDir },
+    );
+    expect(escalated.status).toBe("invalid_request");
+    expect(escalated.diagnostics.code).toBe("mode_not_authorized");
+
+    // 2. Allow configured auto mode & send set_config_option mode
+    const autoCfg = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws], executionMode: "auto" });
+    {
+      const { workspace: tempWs } = createFakeTempWorkspace(root);
+      const child = new FakeAgyChild();
+      const setCalls: Array<{ configId: unknown; value: unknown }> = [];
+      let buf = "";
+      let currentOpts = structuredClone(DEFAULT_CONFIG_OPTIONS);
+      child.stdin.setEncoding("utf8");
+      child.stdin.on("data", (chunk: string) => {
+        buf += chunk;
+        let idx: number;
+        while ((idx = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          const msg = JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> };
+          if (msg.method === "initialize") {
+            child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+          } else if (msg.method === "session/new") {
+            child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-mode", configOptions: currentOpts } });
+          } else if (msg.method === "session/set_config_option") {
+            setCalls.push({ configId: msg.params?.configId, value: msg.params?.value });
+            currentOpts = currentOpts.map(o => (o.id === msg.params?.configId ? { ...o, currentValue: msg.params?.value } : o));
+            child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { configOptions: currentOpts } });
+          } else if (msg.method === "session/prompt") {
+            child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+          }
+        }
+      });
+      const res = await runAgyDelegatedTask(
+        { task: "Fix bug", workspace: ws, mode: "accept-edits" },
+        { config: autoCfg, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs,
+          reap: async () => child.finishExit(0),
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+        },
+      );
+      expect(res.status).toBe("completed");
+      expect(setCalls).toContainEqual({ configId: "mode", value: "accept-edits" });
+    }
+
+    // 3. Per-workspace overlap lock (same or nested workspace rejected with workspace_busy)
+    {
+      const limiter = createAgyDelegationLimiter();
+      const held = limiter.tryAcquire(2, realpathSync(ws));
+      expect(held.ok).toBe(true);
+      const nestedBusy = await runAgyDelegatedTask(
+        { task: "Nested task", workspace: sub },
+        { config: autoCfg, configDir },
+        { limiter },
+      );
+      expect(nestedBusy.status).toBe("busy");
+      expect(nestedBusy.diagnostics.code).toBe("workspace_busy");
+      if (held.ok) held.release();
+    }
+
+    // 4. TOCTOU workspace swap between initial check and spawn
+    {
+      const { workspace: tempWs } = createFakeTempWorkspace(root);
+      let realpathCalls = 0;
+      const toctouRes = await runAgyDelegatedTask(
+        { task: "TOCTOU check", workspace: ws },
+        { config: autoCfg, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs,
+          workspaceFs: {
+            realpath: async target => {
+              if (target === ws) {
+                realpathCalls++;
+                return realpathCalls <= 2 ? realpathSync(ws) : realpathSync(sub);
+              }
+              return realpathSync(target);
+            },
+            isDirectory: async () => true,
+          },
+        },
+      );
+      expect(toctouRes.status).toBe("invalid_request");
+      expect(toctouRes.diagnostics.code).toBe("invalid_workspace");
     }
   });
 });

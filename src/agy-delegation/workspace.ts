@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, posix, win32 } from "node:path";
+import { isAbsolute, posix, win32 } from "node:path";
 
 export type WorkspaceValidationResult =
   | { ok: true; workspacePath: string; workspaceName: string }
@@ -120,7 +120,7 @@ export async function validateAuthorizedWorkspace(
     if (isFilesystemRoot(resolvedAllowed, platform)) continue;
     if (resolvedConfigDir && isPathWithinRoot(resolvedAllowed, resolvedConfigDir, platform)) continue;
     if (isPathWithinRoot(resolvedTarget, resolvedAllowed, platform)) {
-      const name = basename(resolvedTarget) || "workspace";
+      const name = pathImpl.basename(resolvedTarget) || "workspace";
       return { ok: true, workspacePath: resolvedTarget, workspaceName: name };
     }
   }

@@ -237,7 +237,7 @@ Drives no management route.
 
 ### `ocx agy-task enable`
 
-Usage: `ocx agy-task enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--json]`
+Usage: `ocx agy-task enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]`
 
 Enable explicit Antigravity task delegation and authorize workspace roots (human terminal only).
 
@@ -251,6 +251,7 @@ Drives no management route.
 | `--agy-bin` | string | Optional absolute path to `agy` or `agy.exe`. |
 | `--timeout-ms` | number | Default timeout in ms (5000-1800000). |
 | `--max-concurrent` | number | Maximum concurrent tasks (1-4). |
+| `--mode` | string | Maximum authorized ACP execution mode (default\|plan\|accept-edits\|auto). |
 | `--json` | boolean | Emit structured JSON. |
 
 - Refuses agent-driven and CI runs with agent_consent_required.
@@ -273,7 +274,7 @@ Drives no management route.
 
 ### `ocx agy-task config`
 
-Usage: `ocx agy-task config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--json]`
+Usage: `ocx agy-task config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]`
 
 Update authorized workspaces, binary path, timeout, or concurrency for Antigravity task delegation (human terminal only).
 
@@ -288,13 +289,14 @@ Drives no management route.
 | `--agy-bin` | string | Set absolute `agy` binary path, or `-` to clear. |
 | `--timeout-ms` | number | Default timeout in ms (5000-1800000). |
 | `--max-concurrent` | number | Maximum concurrent tasks (1-4). |
+| `--mode` | string | Maximum authorized ACP execution mode (default\|plan\|accept-edits\|auto). |
 | `--json` | boolean | Emit structured JSON. |
 
 - Refuses agent-driven and CI runs with agent_consent_required.
 
 ### `ocx agy-task run`
 
-Usage: `ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--json]`
+Usage: `ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]`
 
 Delegate one complete engineering task to the official Antigravity CLI inside an authorized workspace.
 
@@ -312,6 +314,7 @@ Drives no management route.
 | `--model` | string | Optional supported Antigravity model identifier. |
 | `--effort` | string | Optional reasoning effort (minimal\|low\|medium\|high\|xhigh\|max). |
 | `--timeout-ms` | number | Execution timeout in ms (5000-1800000). |
+| `--mode` | string | Optional narrowing execution mode (cannot exceed configured executionMode). |
 | `--json` | boolean | Emit structured task result JSON. |
 
 - Requires human opt-in and an authorized workspace. Launches `agy acp --sandbox` directly and never enables `--dangerously-skip-permissions`.

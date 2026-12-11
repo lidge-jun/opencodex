@@ -42,17 +42,18 @@ In a Codex chat, ask Codex to delegate a bounded task:
 
 > "Use `delegate_antigravity_task` in `/path/to/your/worktree` to fix the parser bug and run its unit tests, then review the changed files and test evidence."
 
-Codex invokes `delegate_antigravity_task` with `{ task, workspace, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs? }`. OpenCodex validates the request, launches `agy acp --sandbox` in that canonical workspace, and returns:
+Codex invokes `delegate_antigravity_task` with `{ task, workspace, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs?, mode? }`. OpenCodex validates the request, launches `agy acp --sandbox` in that canonical workspace, and returns:
 
-- `status`: `completed`, `failed`, `cancelled`, `timed_out`, `permission_refused`, `unavailable`, `login_required`, `quota_exhausted`, `invalid_request`, or `busy`
-- `changedFiles` and `observed`: workspace-relative git status changes captured before and after the run (`verificationExecutedByOpenCodex: false`)
+- `status`: `completed`, `partial`, `failed`, `cancelled`, `timed_out`, `permission_refused`, `unavailable`, `login_required`, `quota_exhausted`, `invalid_request`, or `busy`
+- `changedFiles` and `observed`: workspace-relative changes captured from pre/post git `HEAD`, staged index blobs, and worktree file SHA-256 digests (`attribution: "workspace_delta_not_process_isolated"`, `verificationExecutedByOpenCodex: false`)
+- `completion`: separates `protocolCompleted`, `permissionRefused`, `partialExecution`, `agentReportedOutcome`, and `independentlyVerified: false`
 - `agentReported`: redacted summary, claimed files, and verification claims from Antigravity
-- `diagnostics`: sanitized status code, message, CLI version, and truncation flag
+- `diagnostics`: sanitized status code, message, CLI version, `executionMode`, and truncation flag
 
 ## Workspace boundaries, permissions, and cancellation
 
-- **Canonical workspace allowlist:** OpenCodex resolves symlinks and Windows NTFS junctions before checking `allowedWorkspaces`. Filesystem roots and `OPENCODEX_HOME` are always refused.
-- **Permission engine preserved:** OpenCodex never passes `--dangerously-skip-permissions`. Any `session/request_permission` prompt from `agy` is answered with `cancelled`, and turns that stop after a refusal return `permission_refused` rather than `completed`.
+- **Canonical workspace allowlist:** OpenCodex resolves symlinks and Windows NTFS junctions before checking `allowedWorkspaces`, re-validates before launch, and blocks overlapping concurrent tasks in the same or nested workspace (`workspace_busy`). Filesystem roots and `OPENCODEX_HOME` are always refused.
+- **Native ACP execution modes and permissions:** OpenCodex never passes `--dangerously-skip-permissions` and always refuses interactive `session/request_permission` prompts with `cancelled`. `executionMode` defaults to `"default"`. A human operator can authorize Antigravity's native ACP `accept-edits` or `auto` mode (`ocx agy-task enable --workspace ... --mode auto`); per-task `mode` requests can narrow privileges (for example to `plan` or `default`) but cannot exceed the configured ceiling. Any run with a permission refusal returns `permission_refused` or `partial`, never `completed`.
 - **Timeout and cancellation:** Tasks are bounded by `defaultTimeoutMs` (default `300000` ms, max `1800000` ms) and `maxConcurrentTasks` (default `2`, max `4`). Caller aborts or timeouts send `session/cancel` and clean up the child process tree.
 - **Direct CLI invocation:** You can also run a single task directly from a terminal:
 

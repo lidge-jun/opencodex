@@ -1,4 +1,5 @@
-import type { AgyDelegationAgentReport, AgyDelegationEffort, AgyDelegationTaskRequest } from "./types";
+import { isExecutionMode } from "./config";
+import type { AgyDelegationAgentReport, AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskRequest } from "./types";
 
 export const MAX_TASK_CHARS = 65_536;
 export const MAX_CONSTRAINTS = 32;
@@ -86,6 +87,14 @@ export function validateTaskRequest(input: unknown): TaskValidationResult {
     timeoutMs = obj.timeoutMs;
   }
 
+  let mode: AgyDelegationExecutionMode | undefined;
+  if (obj.mode !== undefined) {
+    if (!isExecutionMode(obj.mode)) {
+      return { ok: false, message: "mode must be one of default, plan, accept-edits, auto." };
+    }
+    mode = obj.mode;
+  }
+
   return {
     ok: true,
     request: {
@@ -96,6 +105,7 @@ export function validateTaskRequest(input: unknown): TaskValidationResult {
       ...(model ? { model } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(mode ? { mode } : {}),
     },
   };
 }
@@ -128,6 +138,19 @@ export function buildDelegationPrompt(request: AgyDelegationTaskRequest, workspa
 }
 
 const VERIFICATION_LINE = /\b(?:pass(?:ed)?|fail(?:ed)?|exit(?:\s+code)?|test(?:s)?|typecheck|lint|build|bun\s+test|pytest|cargo\s+test)\b/i;
+const BLOCKED_OUTCOME_LINE = /\b(?:cannot|could not|unable to|blocked|permission(?:s)? (?:denied|refused|required)|did not complete|failed to)\b/i;
+const COMPLETE_OUTCOME_LINE = /\b(?:completed|fixed|resolved|updated|passed|implemented|all tests pass)\b/i;
+
+/** Conservatively classify the agent's prose report without treating it as verified truth. */
+export function classifyAgentReportedOutcome(
+  redactedText: string,
+): "claimed_complete" | "reported_blocked" | "unknown" {
+  const trimmed = redactedText.trim();
+  if (!trimmed) return "unknown";
+  if (BLOCKED_OUTCOME_LINE.test(trimmed)) return "reported_blocked";
+  if (COMPLETE_OUTCOME_LINE.test(trimmed)) return "claimed_complete";
+  return "unknown";
+}
 
 /** Conservatively extract agent-reported claims from redacted final text. */
 export function extractAgentReport(redactedText: string): AgyDelegationAgentReport {

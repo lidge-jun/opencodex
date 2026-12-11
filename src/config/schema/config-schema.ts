@@ -152,6 +152,7 @@ export const configSchema = z.object({
     allowedWorkspaces: z.array(z.string().min(1)).max(64).optional(),
     defaultTimeoutMs: z.number().int().min(5_000).max(1_800_000).optional(),
     maxConcurrentTasks: z.number().int().min(1).max(4).optional(),
+    executionMode: z.enum(["default", "plan", "accept-edits", "auto"]).optional(),
   }).strict().optional().catch(undefined),
   telemetry: telemetryConfigSchema.optional().catch(undefined),
   // Same contract as metricsExport: a malformed hand edit leaves recovery off; live writes reject it.

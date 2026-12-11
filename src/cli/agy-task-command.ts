@@ -4,6 +4,7 @@ import { AGY_ACP_MIN_VERSION, readAgyExecutable } from "../adapters/agy-acp/bina
 import {
   DEFAULT_DELEGATION_TIMEOUT_MS,
   DEFAULT_MAX_CONCURRENT_TASKS,
+  isExecutionMode,
   MAX_ALLOWED_WORKSPACES,
   MAX_CONCURRENT_TASKS_LIMIT,
   MAX_DELEGATION_TIMEOUT_MS,
@@ -12,7 +13,7 @@ import {
   resolveDelegationBinary,
 } from "../agy-delegation/config";
 import { runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions } from "../agy-delegation/runner";
-import type { AgyDelegationEffort, AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
+import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
 import { isFilesystemRoot, isPathWithinRoot } from "../agy-delegation/workspace";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { saveConfigPreservingClaudeCode } from "../config/live-reconcile";
@@ -30,6 +31,7 @@ export type ParsedAgyTaskCommand =
     binaryPath?: string;
     timeoutMs?: number;
     maxConcurrent?: number;
+    executionMode?: AgyDelegationExecutionMode;
     json: boolean;
   }
   | { subcommand: "disable"; json: boolean }
@@ -40,6 +42,7 @@ export type ParsedAgyTaskCommand =
     binaryPath?: string | null;
     timeoutMs?: number;
     maxConcurrent?: number;
+    executionMode?: AgyDelegationExecutionMode;
     json: boolean;
   }
   | {
@@ -52,6 +55,7 @@ export type ParsedAgyTaskCommand =
     model?: string;
     reasoningEffort?: AgyDelegationEffort;
     timeoutMs?: number;
+    mode?: AgyDelegationExecutionMode;
     json: boolean;
   }
   | {
@@ -96,6 +100,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
     let binaryPath: string | undefined;
     let timeoutMs: number | undefined;
     let maxConcurrent: number | undefined;
+    let executionMode: AgyDelegationExecutionMode | undefined;
     let json = false;
     for (let i = 1; i < argv.length; i++) {
       const flag = argv[i]!;
@@ -120,6 +125,9 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
         const parsed = parseIntArg(val, 1, MAX_CONCURRENT_TASKS_LIMIT);
         if (maxConcurrent !== undefined || parsed === undefined) return null;
         maxConcurrent = parsed;
+      } else if (flag === "--mode") {
+        if (executionMode !== undefined || !isExecutionMode(val)) return null;
+        executionMode = val;
       } else {
         return null;
       }
@@ -130,6 +138,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
       ...(binaryPath ? { binaryPath } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+      ...(executionMode ? { executionMode } : {}),
       json,
     };
   }
@@ -140,6 +149,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
     let binaryPath: string | null | undefined;
     let timeoutMs: number | undefined;
     let maxConcurrent: number | undefined;
+    let executionMode: AgyDelegationExecutionMode | undefined;
     let json = false;
     for (let i = 1; i < argv.length; i++) {
       const flag = argv[i]!;
@@ -172,6 +182,9 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
         const parsed = parseIntArg(val, 1, MAX_CONCURRENT_TASKS_LIMIT);
         if (maxConcurrent !== undefined || parsed === undefined) return null;
         maxConcurrent = parsed;
+      } else if (flag === "--mode") {
+        if (executionMode !== undefined || !isExecutionMode(val)) return null;
+        executionMode = val;
       } else {
         return null;
       }
@@ -182,6 +195,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
       && binaryPath === undefined
       && timeoutMs === undefined
       && maxConcurrent === undefined
+      && executionMode === undefined
     ) {
       return null;
     }
@@ -192,6 +206,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
       ...(binaryPath !== undefined ? { binaryPath } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+      ...(executionMode ? { executionMode } : {}),
       json,
     };
   }
@@ -205,6 +220,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
     let model: string | undefined;
     let reasoningEffort: AgyDelegationEffort | undefined;
     let timeoutMs: number | undefined;
+    let mode: AgyDelegationExecutionMode | undefined;
     let json = false;
     for (let i = 1; i < argv.length; i++) {
       const flag = argv[i]!;
@@ -242,6 +258,9 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
         const parsed = parseIntArg(val, MIN_DELEGATION_TIMEOUT_MS, MAX_DELEGATION_TIMEOUT_MS);
         if (timeoutMs !== undefined || parsed === undefined) return null;
         timeoutMs = parsed;
+      } else if (flag === "--mode") {
+        if (mode !== undefined || !isExecutionMode(val)) return null;
+        mode = val;
       } else {
         return null;
       }
@@ -257,6 +276,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
       ...(model ? { model } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(mode ? { mode } : {}),
       json,
     };
   }
@@ -314,10 +334,10 @@ function printUsageError(stderr: (text: string) => void): number {
   stderr(
     "Usage: ocx agy-task <status|enable|disable|config|run|mcp> [options]\n"
     + "  status [--json]\n"
-    + "  enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--json]\n"
+    + "  enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]\n"
     + "  disable [--json]\n"
-    + "  config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--json]\n"
-    + "  run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--json]\n"
+    + "  config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]\n"
+    + "  run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]\n"
     + "  mcp [--agy-bin <abs>] [--allow-workspace <abs>]...",
   );
   return 64;
@@ -379,6 +399,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
       minAgyVersion: AGY_ACP_MIN_VERSION.join("."),
       defaultTimeoutMs: resolved.defaultTimeoutMs,
       maxConcurrentTasks: resolved.maxConcurrentTasks,
+      executionMode: resolved.executionMode,
       codexMcpConfig: {
         table: "mcp_servers.opencodex_agy_task",
         command: "ocx",
@@ -391,7 +412,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
       stdout(`Antigravity task delegation: ${resolved.enabled ? "enabled" : "disabled"}`);
       stdout(`Allowed workspaces (${resolved.allowedWorkspaces.length}): ${resolved.allowedWorkspaces.length ? resolved.allowedWorkspaces.join(", ") : "(none)"}`);
       stdout(`Resolved agy binary: ${execInfo?.path ?? "not found (set config.agyDelegation.binaryPath or OPENCODEX_AGY_BIN)"}`);
-      stdout(`Default timeout: ${resolved.defaultTimeoutMs} ms | Max concurrent: ${resolved.maxConcurrentTasks}`);
+      stdout(`Execution mode: ${resolved.executionMode} | Default timeout: ${resolved.defaultTimeoutMs} ms | Max concurrent: ${resolved.maxConcurrentTasks}`);
       stdout("Codex config.toml snippet:\n  [mcp_servers.opencodex_agy_task]\n  command = \"ocx\"\n  args = [\"agy-task\", \"mcp\"]");
     }
     return 0;
@@ -418,6 +439,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
           ...(current.allowedWorkspaces.length ? { allowedWorkspaces: current.allowedWorkspaces } : {}),
           defaultTimeoutMs: current.defaultTimeoutMs,
           maxConcurrentTasks: current.maxConcurrentTasks,
+          executionMode: current.executionMode,
           enabled: false,
         };
       } else if (parsed.subcommand === "enable") {
@@ -438,6 +460,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
           allowedWorkspaces: [...canonicalWorkspaces],
           defaultTimeoutMs: parsed.timeoutMs ?? current.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS,
           maxConcurrentTasks: parsed.maxConcurrent ?? current.maxConcurrentTasks ?? DEFAULT_MAX_CONCURRENT_TASKS,
+          executionMode: parsed.executionMode ?? current.executionMode ?? "default",
         };
       } else {
         const workspaceSet = new Set(current.allowedWorkspaces);
@@ -470,6 +493,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
           allowedWorkspaces: [...workspaceSet],
           defaultTimeoutMs: parsed.timeoutMs ?? current.defaultTimeoutMs,
           maxConcurrentTasks: parsed.maxConcurrent ?? current.maxConcurrentTasks,
+          executionMode: parsed.executionMode ?? current.executionMode,
         };
       }
 
@@ -515,6 +539,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
     ...(parsed.model ? { model: parsed.model } : {}),
     ...(parsed.reasoningEffort ? { reasoningEffort: parsed.reasoningEffort } : {}),
     ...(parsed.timeoutMs !== undefined ? { timeoutMs: parsed.timeoutMs } : {}),
+    ...(parsed.mode ? { mode: parsed.mode } : {}),
   };
 
   const execute = deps.runTask ?? ((req, opts) => runAgyDelegatedTask(req, opts, deps.runnerDeps));

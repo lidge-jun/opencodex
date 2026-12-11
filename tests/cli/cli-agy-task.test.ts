@@ -25,6 +25,13 @@ afterEach(() => {
 describe("ocx agy-task CLI and MCP server", () => {
   test("parses subcommands strictly and rejects --agy-bin on run", () => {
     expect(parseAgyTaskArgs(["status", "--json"])).toEqual({ subcommand: "status", json: true });
+    expect(parseAgyTaskArgs(["enable", "--workspace", "/tmp/repo", "--mode", "accept-edits"])).toEqual({
+      subcommand: "enable",
+      workspaces: ["/tmp/repo"],
+      executionMode: "accept-edits",
+      json: false,
+    });
+    expect(parseAgyTaskArgs(["enable", "--workspace", "/tmp/repo", "--mode", "bogus"])).toBeNull();
     expect(parseAgyTaskArgs(["run", "--workspace", "/tmp/repo", "--task", "fix", "--agy-bin", "/tmp/agy"])).toBeNull();
     expect(parseAgyTaskArgs(["run", "--workspace", "relative/dir", "--task", "fix"])).toBeNull();
     expect(parseAgyTaskArgs(["mcp", "--allow-workspace", "relative/dir"])).toBeNull();
@@ -68,14 +75,15 @@ describe("ocx agy-task CLI and MCP server", () => {
 
     const enableOut: string[] = [];
     const enableCode = await runAgyTaskCommand(
-      ["enable", "--workspace", ws, "--timeout-ms", "120000", "--max-concurrent", "2", "--json"],
+      ["enable", "--workspace", ws, "--timeout-ms", "120000", "--max-concurrent", "2", "--mode", "accept-edits", "--json"],
       { env: {}, configDir, readConfig, saveConfig, stdout: t => enableOut.push(t) },
     );
     expect(enableCode).toBe(0);
-    const enabledPayload = JSON.parse(enableOut.join("\n")) as { ok: boolean; agyDelegation: { enabled: boolean; allowedWorkspaces: string[] } };
+    const enabledPayload = JSON.parse(enableOut.join("\n")) as { ok: boolean; agyDelegation: { enabled: boolean; allowedWorkspaces: string[]; executionMode: string } };
     expect(enabledPayload.ok).toBe(true);
     expect(enabledPayload.agyDelegation.enabled).toBe(true);
     expect(enabledPayload.agyDelegation.allowedWorkspaces.length).toBe(1);
+    expect(enabledPayload.agyDelegation.executionMode).toBe("accept-edits");
 
     const statusOut: string[] = [];
     const statusCode = await runAgyTaskCommand(
@@ -83,8 +91,9 @@ describe("ocx agy-task CLI and MCP server", () => {
       { env: {}, configDir, readConfig, stdout: t => statusOut.push(t) },
     );
     expect(statusCode).toBe(0);
-    const statusPayload = JSON.parse(statusOut.join("\n")) as { enabled: boolean; codexMcpConfig: { command: string; args: string[] } };
+    const statusPayload = JSON.parse(statusOut.join("\n")) as { enabled: boolean; executionMode: string; codexMcpConfig: { command: string; args: string[] } };
     expect(statusPayload.enabled).toBe(true);
+    expect(statusPayload.executionMode).toBe("accept-edits");
     expect(statusPayload.codexMcpConfig.command).toBe("ocx");
     expect(statusPayload.codexMcpConfig.args).toEqual(["agy-task", "mcp"]);
 
@@ -116,9 +125,20 @@ describe("ocx agy-task CLI and MCP server", () => {
               gitRepo: true,
               changedFiles: ["src/index.ts"],
               changedFilesStatus: "observed",
+              headChanged: false,
+              snapshotTruncated: false,
+              attribution: "workspace_delta_not_process_isolated",
               toolCallsObserved: 2,
               permissionRefusals: 0,
               verificationExecutedByOpenCodex: false,
+            },
+            completion: {
+              protocolCompleted: true,
+              stopReason: "end_turn",
+              agentReportedOutcome: "claimed_complete",
+              permissionRefused: false,
+              partialExecution: false,
+              independentlyVerified: false,
             },
             agentReported: {
               summary: `Completed: ${req.task}`,
