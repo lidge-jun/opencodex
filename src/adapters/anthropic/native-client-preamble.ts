@@ -1,7 +1,8 @@
 /** Preserve an observed native client's existing prefix; never create or sign billing text. */
 import { hasObservedAnthropicClientIdentity, type AnthropicClientIdentity } from "./client-identity";
 
-const NATIVE_IDENTITIES = new Set([
+/** Claude Code / Agent SDK identity lines, verbatim. Shared with the key-auth system guard. */
+export const NATIVE_IDENTITIES: ReadonlySet<string> = new Set([
   "You are Claude Code, Anthropic's official CLI for Claude.",
   "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK.",
   "You are a Claude agent, built on Anthropic's Claude Agent SDK.",

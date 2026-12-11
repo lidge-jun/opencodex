@@ -44,6 +44,7 @@ import { resolveReasoningCapabilities } from "../providers/reasoning-capabilitie
 import { declaresThinkingToggleWire, reasoningControlsAreUnsupported } from "./reasoning-controls";
 import { applyAgentRouterLanguageFraming, isAgentRouterEndpoint } from "./agentrouter";
 import { anthropicCacheWrite1hTokens, resolveAnthropicCacheRetention, type AnthropicCacheRetention } from "./anthropic/cache-retention";
+import { padIdentityOnlyKeySystem } from "./anthropic/key-identity-system";
 import { advisorServerExchange, advisorServerToolDestination, hostedAdvisorCredentials, planAnthropicServerTools } from "./anthropic/advisor-tool";
 import { applyAnthropicPerMessageEffort } from "./anthropic/per-message-effort";
 import { claudeFamilyVersion, rejectsCombinedSampling, rejectsForcedToolChoice, rejectsSamplingParameters, supportsExplicitThinkingDisable, usesAdaptiveThinking, usesBetweenToolsFloor } from "./anthropic-model-contract";
@@ -1120,7 +1121,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
           relocatedCallerSystem = true;
         }
       } else if (system.length > 0) {
-        body.system = system.map(text => ({ type: "text", text }));
+        // An identity-only system on an API key is refused as a credit failure (key-identity-system.ts).
+        body.system = padIdentityOnlyKeySystem(system).map(text => ({ type: "text", text }));
       }
       if (tools) body.tools = tools;
       if (parsed.options.temperature !== undefined) body.temperature = parsed.options.temperature;

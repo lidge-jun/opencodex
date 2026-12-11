@@ -224,3 +224,37 @@ describe("anthropic oauth caller system shape", () => {
     expect(texts(body.messages[0]?.content)).toEqual(["hello"]);
   });
 });
+
+describe("API-key identity-only system", () => {
+  const keyProvider = () => provider({ authMode: "key", apiKey: "sk-fixture" });
+  const hi = (): OcxMessage[] => [{ role: "user", content: "Hi", timestamp: 0 }];
+  const identities = [
+    "You are Claude Code, Anthropic's official CLI for Claude.",
+    "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK.",
+    "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
+  ];
+
+  for (const identity of identities) {
+    test(`pads a lone identity line with one newline: ${identity}`, async () => {
+      // Anthropic refuses this exact system on an API key as "credit balance is too low".
+      const body = await bodyOf(parsed(hi(), [identity]), keyProvider());
+      expect(texts(body.system)).toEqual([`${identity}\n`]);
+    });
+  }
+
+  test("an identity line followed by more system blocks is sent unchanged", async () => {
+    const body = await bodyOf(parsed(hi(), [identities[0]!, "Workspace instructions"]), keyProvider());
+    // The adapter joins caller blocks; the identity is no longer the whole system, so no padding.
+    expect(texts(body.system)).toEqual([`${identities[0]}\n\nWorkspace instructions`]);
+  });
+
+  test("a different lone system line is sent unchanged", async () => {
+    const body = await bodyOf(parsed(hi(), [CALLER_SYSTEM]), keyProvider());
+    expect(texts(body.system)).toEqual([CALLER_SYSTEM]);
+  });
+
+  test("OAuth requests are not padded", async () => {
+    const body = await bodyOf(parsed(hi(), [identities[0]!]));
+    expect(texts(body.system).some(text => text?.endsWith("\n"))).toBe(false);
+  });
+});
