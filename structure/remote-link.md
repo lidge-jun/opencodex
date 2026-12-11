@@ -394,7 +394,7 @@ own lease digest and cannot remove a replacement lease.
 
 ## Home route intent and Child receipts
 
-The v1 client roster and its order are fixed independently of the local export registry. Connected client selection uses that same roster. Local-only integrations such as [GitHub Copilot Desktop App](clients/github-copilot-app.md) are not sent to Children or included in their receipts or digests.
+`src/clients/client-ids.ts` declares the v1 client roster and its order independently of the local export registry. Connected client selection uses that same roster without importing the Link runtime. Local-only integrations such as [GitHub Copilot Desktop App](clients/github-copilot-app.md) are not sent to Children or included in their receipts or digests.
 
 Home-initiated route sync treats generic pinned sync success as `pending` until Child parity confirms the effective desired route digest, computed by `routeToDeviceStatus` including initial intent. A known Child version older than 2.100.3 is `unsupported` with upgrade guidance; the selected SSH executable version and authenticated peer observation supply version evidence. Status warns about old or unverified Children. Parity is asynchronous and in-memory, so an absent or mismatched digest remains pending without blocking the request. Coverage: `tests/routing/route-to-sync-child.test.ts`, `tests/server/route-to-routes.test.ts`.
 

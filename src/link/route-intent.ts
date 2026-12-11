@@ -1,16 +1,10 @@
 /** Home policy only. No filesystem paths, listener facts, credentials or profile slots. */
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
+import { ROUTE_CLIENT_IDS, type RouteClientId } from "../clients/client-ids";
 import type { OcxConfig } from "../types";
 
-// Membership and order are part of the v1 wire contract, not the local export registry.
-export const ROUTE_CLIENT_IDS = [
-  "codex", "claude", "claude-desktop", "grok", "qoder", "qoder-cn", "workbuddy",
-  "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae",
-  "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo",
-  "cline", "kilo", "droid", "gentle-shell", "t3code",
-] as const;
-export type RouteClientId = (typeof ROUTE_CLIENT_IDS)[number];
+export { ROUTE_CLIENT_IDS, type RouteClientId } from "../clients/client-ids";
 export interface RouteClientIntent {
   enabled: boolean;
   modelNames?: "alias" | "routed";
