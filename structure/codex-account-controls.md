@@ -127,9 +127,10 @@ to a routed model: the pre-turn compaction on the previous model after a mid-thr
 records, per caller (admitted principal, or the loopback lineage scope of an unidentified local caller)
 and per own thread, the selection of the last turn with affirmative user or spawned-child provenance
 (turn metadata `request_kind: "turn"` with `thread_source: "user"`, or a `collab_spawn` child; per-frame
-metadata on WebSocket). A concrete selector routed off canonical OpenAI records `routed`; a bare native
-selection records `native`; combo and policy selections, helper turns, side requests and combo children
-record nothing. The record is process-local, bounded (2048 threads, 6 hours) and never persisted; a
+metadata on WebSocket). A concrete routed selector of at most 512 UTF-8 bytes retains its model name.
+Native and unproven selections retain only their kind, sequence and timestamp. A newer unproven
+selection supersedes the previous route. Helper turns and side requests leave the record alone.
+The record is process-local, bounded (2048 threads, 6 hours) and never persisted; a
 request whose metadata is malformed, disagrees between copies or names another thread than its headers
 is not captured.
 
