@@ -176,11 +176,15 @@ marks it `incomplete`. Once the file exists every configured-key row is recorded
 `GET /api/keys` reports `budgetHistory` (`complete`, `importing`, `incomplete`), read after the
 key views, so the request that creates the store already reports it.
 
-Budget statuses are cached per key until a budget edit, the earliest period reset, or 60 seconds.
-`recordApiKeyUsage` folds each recorded row's increments into that key's cached statuses in place,
-with the same coverage, aliases included, and micro-dollar sums as a fresh read, so a busy key does
-not re-run its aggregates. Statuses cached while the store was unavailable hold no consumption and are dropped
-instead. A store that cannot be opened reports every budget as `unavailable` and exhausted, so the
+A fresh read of a key's statuses loads the key's aliases once and groups its buckets by provider
+and model once per distinct period start. Each budget then sums the groups it covers, directly or
+through its own aliases (`budgetCountsBucket`), so a key costs at most four grouped scans however
+many budgets it has. Budget statuses are cached per key, with those aliases, until a budget edit,
+the earliest period reset, or 60 seconds. `recordApiKeyUsage` folds each recorded row's
+increments into that key's cached statuses in place, through the same `budgetCountsBucket` and
+with the same micro-dollar sums as a fresh read, so a busy key does not read the store again.
+Statuses cached while the store was unavailable hold no consumption and are dropped instead. A
+store that cannot be opened reports every budget as `unavailable` and exhausted, so the
 covered destinations fail closed, and both reads and recording retry the open after five seconds.
 
 ## Surfaces

@@ -18,7 +18,8 @@ import {
   budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion,
 } from "./policy";
 import {
-  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageAlias, type KeyUsageIncrement,
+  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageAlias, type KeyUsageBucket,
+  type KeyUsageIncrement, type KeyUsageTotals,
 } from "./store";
 
 /** A budget with its consumption over the current period. */
@@ -47,7 +48,13 @@ interface StoreSlot {
 
 let slot: StoreSlot | null = null;
 let importRun: Promise<void> | null = null;
-const statusCache = new Map<string, { signature: string; validUntil: number; statuses: ApiKeyBudgetStatus[] }>();
+/** Per key: its statuses, and the aliases they were read with so recorded rows can be folded in. */
+const statusCache = new Map<string, {
+  signature: string;
+  validUntil: number;
+  statuses: ApiKeyBudgetStatus[];
+  aliases: readonly KeyUsageAlias[];
+}>();
 
 /**
  * The store for the current home. With `create`, a missing store is created and its history import
@@ -185,16 +192,48 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
     if (!store) return;
     const increments = usageIncrements(entry);
     store.add(increments);
-    addToCachedStatuses(store, entry.apiKeyId, increments);
+    addToCachedStatuses(entry.apiKeyId, increments);
   } catch { /* storage failure: statuses report the store as unavailable */ }
 }
 
 /**
- * Fold increments just written into a key's cached statuses, so a busy key's next admission does
- * not re-run every budget's aggregate. Matches what `ApiKeyBudgetStore.totals` would now return.
- * An increment counts once for a budget covering any identity that budget's aliases give it.
+ * Every identity a bucket recorded under `provider` and `model` counts as through these aliases,
+ * its own first. An alias applies to an identity its `from` fields match, an absent field matching
+ * any value, and replaces the fields its `to` names. Aliases therefore chain, so a provider renamed
+ * and then a model renamed on the new provider reach the identity both name. An identity already
+ * reached is not added again, which also ends a cycle.
  */
-function addToCachedStatuses(store: ApiKeyBudgetStore, keyId: string, increments: readonly KeyUsageIncrement[]): void {
+function aliasedIdentities(aliases: readonly KeyUsageAlias[], provider: string, model: string): Array<{ provider: string; model: string }> {
+  const identities = [{ provider, model }];
+  for (let index = 0; index < identities.length; index++) {
+    const identity = identities[index]!;
+    for (const alias of aliases) {
+      if (alias.from.provider !== undefined && alias.from.provider !== identity.provider) continue;
+      if (alias.from.model !== undefined && alias.from.model !== identity.model) continue;
+      const next = { provider: alias.to.provider ?? identity.provider, model: alias.to.model ?? identity.model };
+      if (identities.some(known => known.provider === next.provider && known.model === next.model)) continue;
+      identities.push(next);
+    }
+  }
+  return identities;
+}
+
+/**
+ * Whether a budget covers consumption recorded under `provider` and `model`, or an identity that
+ * the budget's own aliases among the key's `aliases` map it to. Fresh statuses and the cached
+ * update both decide through here, so they agree.
+ */
+function budgetCountsBucket(budget: OcxApiKeyBudget, aliases: readonly KeyUsageAlias[], provider: string, model: string): boolean {
+  const budgetAliases = aliases.filter(alias => alias.budgetId === budget.id);
+  return aliasedIdentities(budgetAliases, provider, model)
+    .some(identity => budgetCoversDestination(budget, identity.provider, identity.model));
+}
+
+/**
+ * Fold increments just written into a key's cached statuses, so a busy key's next admission does
+ * not read the store again. Matches what a fresh read would now return.
+ */
+function addToCachedStatuses(keyId: string, increments: readonly KeyUsageIncrement[]): void {
   const cached = statusCache.get(keyId);
   if (!cached) return;
   // Statuses cached while the store was unreadable hold no consumption to add to.
@@ -207,8 +246,7 @@ function addToCachedStatuses(store: ApiKeyBudgetStore, keyId: string, increments
     let { used, unpricedRequests } = status;
     for (const increment of increments) {
       if (increment.day < sinceDay) continue;
-      const identities = store.identities(keyId, status.id, increment.provider, increment.model);
-      if (!identities.some(identity => budgetCoversDestination(status, identity.provider, identity.model))) continue;
+      if (!budgetCountsBucket(status, cached.aliases, increment.provider, increment.model)) continue;
       // Dollars are summed in micro-dollars, as the store does, so the cached value equals a fresh read.
       used = status.metric === "usd" ? (Math.round(used * 1e6) + increment.costMicroUsd) / 1e6
         : used + (status.metric === "tokens" ? increment.tokens : increment.requests);
@@ -222,7 +260,11 @@ function isoOrNull(value: number | null): string | null {
   return value === null ? null : new Date(value).toISOString();
 }
 
-/** Every budget of a key with its consumption over the current period. Creates the store if needed. */
+/**
+ * Every budget of a key with its consumption over the current period. Creates the store if needed.
+ * The key's buckets are read once per distinct period start, grouped by provider and model, and
+ * each budget sums the groups it counts.
+ */
 export function apiKeyBudgetStatuses(
   entry: Pick<OcxApiKeyEntry, "id" | "budgets">,
   now = Date.now(),
@@ -234,21 +276,25 @@ export function apiKeyBudgetStatuses(
   if (cached && cached.signature === signature && now < cached.validUntil) return cached.statuses;
   const store = currentStore(true);
   let unavailable = store === null;
+  let aliases: readonly KeyUsageAlias[] | undefined;
+  const bucketsBySinceDay = new Map<string | null, readonly KeyUsageBucket[]>();
   const statuses = budgets.map((budget): ApiKeyBudgetStatus => {
     const bounds = budgetPeriodBounds(budget.period, now);
     const base = { ...budget, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt) };
     try {
       if (!store) throw new Error("api-key budget storage unavailable");
-      const totals = store.totals({
-        keyId: entry.id,
-        budgetId: budget.id,
-        sinceDay: bounds.start === null ? null : utcDayKey(bounds.start),
-        ...(budget.provider !== undefined ? { provider: budgetProviderKey(budget.provider) } : {}),
-        ...(budget.model !== undefined ? { model: budgetModelKey(budget.model) } : {}),
-      });
-      const used = budget.metric === "usd" ? totals.costMicroUsd / 1e6
-        : budget.metric === "tokens" ? totals.tokens : totals.requests;
-      return { ...base, used, unpricedRequests: totals.unpricedRequests, exhausted: used >= budget.limit };
+      const keyAliases = aliases ??= store.aliases(entry.id);
+      const sinceDay = bounds.start === null ? null : utcDayKey(bounds.start);
+      let buckets = bucketsBySinceDay.get(sinceDay);
+      if (!buckets) {
+        buckets = store.buckets(entry.id, sinceDay);
+        bucketsBySinceDay.set(sinceDay, buckets);
+      }
+      const counted = buckets.filter(bucket => budgetCountsBucket(budget, keyAliases, bucket.provider, bucket.model));
+      const sum = (field: keyof KeyUsageTotals) => counted.reduce((total, bucket) => total + bucket[field], 0);
+      const used = budget.metric === "usd" ? sum("costMicroUsd") / 1e6
+        : sum(budget.metric === "tokens" ? "tokens" : "requests");
+      return { ...base, used, unpricedRequests: sum("unpricedRequests"), exhausted: used >= budget.limit };
     } catch {
       unavailable = true;
       return { ...base, used: 0, unpricedRequests: 0, exhausted: true, unavailable: true };
@@ -256,7 +302,7 @@ export function apiKeyBudgetStatuses(
   });
   const nextReset = Math.min(...statuses.map(status => status.resetsAt === null ? Infinity : Date.parse(status.resetsAt)));
   const ttl = unavailable ? UNAVAILABLE_RETRY_MS : STATUS_CACHE_TTL_MS;
-  statusCache.set(entry.id, { signature, validUntil: Math.min(now + ttl, nextReset), statuses });
+  statusCache.set(entry.id, { signature, validUntil: Math.min(now + ttl, nextReset), statuses, aliases: aliases ?? [] });
   return statuses;
 }
 

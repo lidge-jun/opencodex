@@ -19,18 +19,6 @@ const SCHEMA_VERSION = "1";
 const BUSY_TIMEOUT_MS = 250;
 const RETAINED_WAL_LIMIT_BYTES = 1024 * 1024;
 
-/** One request's contribution to one bucket. Provider and model are already budget keys. */
-export interface KeyUsageIncrement {
-  keyId: string;
-  day: string;
-  provider: string;
-  model: string;
-  requests: number;
-  tokens: number;
-  costMicroUsd: number;
-  unpricedRequests: number;
-}
-
 export interface KeyUsageTotals {
   requests: number;
   tokens: number;
@@ -38,15 +26,16 @@ export interface KeyUsageTotals {
   unpricedRequests: number;
 }
 
-/** Which buckets a budget counts. Provider and model are budget keys; absent means any. */
-export interface KeyUsageQuery {
+/** Consumption recorded under one provider and model. Both are budget keys. */
+export interface KeyUsageBucket extends KeyUsageTotals {
+  provider: string;
+  model: string;
+}
+
+/** One request's contribution to one bucket. */
+export interface KeyUsageIncrement extends KeyUsageBucket {
   keyId: string;
-  /** The budget whose aliases apply. */
-  budgetId: string;
-  /** First UTC day counted, or null for every day. */
-  sinceDay: string | null;
-  provider?: string;
-  model?: string;
+  day: string;
 }
 
 /**
@@ -98,19 +87,6 @@ CREATE INDEX IF NOT EXISTS usage_aliases_key ON usage_aliases (key_id, budget_id
 `;
 
 type BucketTable = "usage_days" | "import_days";
-
-/**
- * The recursive step of an `identities(provider, model, at_provider, at_model)` table: every
- * identity (`at_`) a recorded provider and model also counts as, through one more alias of key
- * ?1 and budget ?5. A NULL `from` field matches any value and a NULL `to` field keeps it, so
- * aliases chain: a provider renamed and then a model renamed on the new provider reach the identity
- * both name. `UNION` drops identities already reached, which also ends a cycle.
- */
-const ALIAS_STEP = `
-  SELECT i.provider, i.model, COALESCE(a.to_provider, i.at_provider), COALESCE(a.to_model, i.at_model)
-  FROM identities i JOIN usage_aliases a ON a.key_id = ?1 AND a.budget_id = ?5
-    AND (a.from_provider IS NULL OR a.from_provider = i.at_provider)
-    AND (a.from_model IS NULL OR a.from_model = i.at_model)`;
 
 /**
  * Register the store and the WAL sidecars that persist beside it, as the usage filter index does.
@@ -209,46 +185,39 @@ export class ApiKeyBudgetStore {
   }
 
   /**
-   * Consumption a budget counts: every bucket whose recorded identity, or an identity the budget's
-   * aliases map it to, the budget covers. A bucket counts once however many of its identities
-   * match. Model matching mirrors `budgetCoversDestination`.
+   * A key's consumption since `sinceDay` (null for every day), summed per recorded provider and
+   * model. Every budget of the key over the same period reads it, and the runtime decides which
+   * of these a budget counts.
    */
-  totals(query: KeyUsageQuery): KeyUsageTotals {
-    const row = this.db.query<{ requests: number; tokens: number; cost: number; unpriced: number },
-      [string, string, string | null, string | null, string]>(`
-      WITH RECURSIVE identities(provider, model, at_provider, at_model) AS (
-        SELECT DISTINCT provider, model, provider, model FROM usage_days WHERE key_id = ?1 AND day >= ?2
-        UNION ${ALIAS_STEP}
-      )
-      SELECT COALESCE(SUM(requests), 0) AS requests, COALESCE(SUM(tokens), 0) AS tokens,
-             COALESCE(SUM(cost_micro_usd), 0) AS cost, COALESCE(SUM(unpriced_requests), 0) AS unpriced
-      FROM usage_days u
-      WHERE u.key_id = ?1 AND u.day >= ?2 AND EXISTS (
-        SELECT 1 FROM identities i
-        WHERE i.provider = u.provider AND i.model = u.model
-          AND (?3 IS NULL OR i.at_provider = ?3)
-          AND (?4 IS NULL OR i.at_model = ?4 OR i.at_provider || '/' || i.at_model = ?4))`)
-      .get(query.keyId, query.sinceDay ?? "", query.provider ?? null, query.model ?? null, query.budgetId);
-    return {
-      requests: row?.requests ?? 0,
-      tokens: row?.tokens ?? 0,
-      costMicroUsd: row?.cost ?? 0,
-      unpricedRequests: row?.unpriced ?? 0,
-    };
+  buckets(keyId: string, sinceDay: string | null): KeyUsageBucket[] {
+    return this.db.query<KeyUsageBucket, [string, string]>(`
+      SELECT provider, model, SUM(requests) AS requests, SUM(tokens) AS tokens,
+             SUM(cost_micro_usd) AS costMicroUsd, SUM(unpriced_requests) AS unpricedRequests
+      FROM usage_days WHERE key_id = ? AND day >= ?
+      GROUP BY provider, model`)
+      .all(keyId, sinceDay ?? "");
   }
 
-  /**
-   * Every identity a bucket of this key recorded under `provider` and `model` counts as for one
-   * budget, its own first, as `totals` resolves them.
-   */
-  identities(keyId: string, budgetId: string, provider: string, model: string): Array<{ provider: string; model: string }> {
-    return this.db.query<{ provider: string; model: string }, [string, string, string, null, string]>(`
-      WITH RECURSIVE identities(provider, model, at_provider, at_model) AS (
-        SELECT ?2, ?3, ?2, ?3
-        UNION ${ALIAS_STEP}
-      )
-      SELECT at_provider AS provider, at_model AS model FROM identities`)
-      .all(keyId, provider, model, null, budgetId);
+  /** Every alias recorded for a key's budgets. */
+  aliases(keyId: string): KeyUsageAlias[] {
+    const rows = this.db.query<{
+      budgetId: string; fromProvider: string | null; fromModel: string | null; toProvider: string | null; toModel: string | null;
+    }, [string]>(`
+      SELECT budget_id AS budgetId, from_provider AS fromProvider, from_model AS fromModel,
+             to_provider AS toProvider, to_model AS toModel
+      FROM usage_aliases WHERE key_id = ?`).all(keyId);
+    return rows.map(row => ({
+      keyId,
+      budgetId: row.budgetId,
+      from: {
+        ...(row.fromProvider !== null ? { provider: row.fromProvider } : {}),
+        ...(row.fromModel !== null ? { model: row.fromModel } : {}),
+      },
+      to: {
+        ...(row.toProvider !== null ? { provider: row.toProvider } : {}),
+        ...(row.toModel !== null ? { model: row.toModel } : {}),
+      },
+    }));
   }
 
   /**
