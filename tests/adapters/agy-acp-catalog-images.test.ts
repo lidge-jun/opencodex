@@ -17,7 +17,7 @@ import {
 import {
   ACP_IMAGE_BUDGET_NOTE, ACP_IMAGE_TOO_LARGE_NOTE, fitAcpImages,
 } from "../../src/adapters/agy-acp/images";
-import { recordedEmittedPosition } from "../../src/adapters/anthropic-image-codec";
+import { recordedEmittedPosition, TIER_SPECS } from "../../src/adapters/anthropic-image-codec";
 import { resetNormalizeStateForTests } from "../../src/adapters/anthropic-image-normalize";
 import type { OcxParsedRequest, OcxTool } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -276,6 +276,34 @@ describe("inline images fitted to the ACP encoded byte caps", () => {
     const developer = parsed();
     developer.context.messages = [{ role: "developer", timestamp: 0, content: [{ type: "image", imageUrl: big }] }];
     expect(await fitAcpImages(developer)).toBe(developer);
+  });
+
+  test("ACP image fitting stops after the first encode when the caller aborts", async () => {
+    // One 1x1 PNG with enough metadata to reach the fitter, with no native encode.
+    const image = paddedPng(MAX_ACP_IMAGE_ENCODED_BYTES * 3 / 4);
+    const controller = new AbortController();
+    const reason = new Error("ACP image fitting cancelled");
+    const entered = Promise.withResolvers<void>();
+    const encoded = { data: "AAAA", mediaType: "image/jpeg" };
+    const firstEncode = Promise.withResolvers<typeof encoded>();
+    const qualities: number[] = [];
+    const firstTier = TIER_SPECS[0];
+    const result = fitAcpImages(imageRequest(dataUrl(image)), controller.signal, {
+      encode: async (_input, _tier, quality) => {
+        qualities.push(quality);
+        if (qualities.length !== 1) return encoded;
+        entered.resolve();
+        return firstEncode.promise;
+      },
+      validate: async () => {},
+    });
+
+    await entered.promise;
+    controller.abort(reason);
+    firstEncode.resolve({ ...encoded, data: "A".repeat(firstTier.hardCap + 4) });
+
+    await expect(result).rejects.toBe(reason);
+    expect(qualities).toEqual([firstTier.qualities[0]]);
   });
 
   test("stops before decoding when the caller aborts", async () => {
