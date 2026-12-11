@@ -285,7 +285,7 @@ describe("reviewed OpenAI Batch input", () => {
     } finally { output.mockRestore(); }
   });
 
-  test("approval rejects cancellation, project mismatch, and marked agent runs before config or network", async () => {
+  test("approval requires fresh operator consent and an unsubmitted matching receipt before config or network", async () => {
     const { input, receiptPath, receipt } = artifacts();
     const errors = spyOn(console, "error").mockImplementation(() => {});
     const approve = approveArgs(input, receiptPath);
@@ -301,7 +301,11 @@ describe("reviewed OpenAI Batch input", () => {
         expect(await handleOpenAiBatchCommand(approve, load, fake(transport), env, unexpected)).toBe(1);
       }
       writeFileSync(receiptPath, JSON.stringify({ ...receipt, approved: true }));
-      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), { CI: "true" }, unexpected)).toBe(1);
+      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), human, decline)).toBe(1);
+      expect(decline).toHaveBeenCalledTimes(2);
+      writeFileSync(receiptPath, JSON.stringify({ ...receipt, submitted: true }));
+      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), human, unexpected)).toBe(1);
+      expect(errors).toHaveBeenLastCalledWith(expect.stringContaining("Batch review receipt does not match"));
       expect(unexpected).not.toHaveBeenCalled();
       expect(load).not.toHaveBeenCalled();
       expect(transport).not.toHaveBeenCalled();

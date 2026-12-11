@@ -39,7 +39,13 @@ Los comandos que contactan con OpenAI se conectan directamente a `api.openai.com
 
 ### Revisar y aprobar un archivo JSONL existente
 
-Usa un archivo JSONL en UTF-8 con una solicitud de Responses de solo texto por línea con un salto de línea final y sin marca de orden de bytes. Usa el mismo modelo nativo compatible con Batch para todas las solicitudes, un `custom_id` único como `item-0001` y `store: false`. Por ejemplo, `requests.jsonl` puede contener esta línea:
+Usa un archivo regular JSONL en UTF-8 de hasta 16 MiB con una solicitud de Responses de solo texto por línea, sin marca de orden de bytes y con un salto de línea final (LF). El archivo admite hasta 500 solicitudes.
+
+- Cada línea debe contener exactamente `custom_id`, `method` (la cadena `"POST"`), `url` (la cadena `"/v1/responses"`) y `body` (un objeto).
+- Cada `custom_id` debe ser único en el archivo y ajustarse a `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`. Escribe `item-` seguido de cuatro dígitos ASCII y, opcionalmente, un guion y entre 1 y 20 letras o números Unicode, puntos, guiones bajos o guiones.
+- Cada `body` debe incluir `model` (el mismo modelo nativo compatible con Batch en todas las líneas), `input` (una cadena de hasta 2 MiB en UTF-8 con algún carácter distinto de un espacio en blanco) y `store` (el booleano `false`). El único campo opcional es `instructions`, una cadena de hasta 64 KiB en UTF-8. Se rechazan las propiedades JSON duplicadas.
+
+Por ejemplo, `requests.jsonl` puede contener esta línea:
 
 ```jsonl
 {"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
@@ -60,7 +66,7 @@ Después de confirmar, el comando vuelve a comprobar ambos archivos e incluye el
 
 Más tarde usa `ocx batch status BATCH_ID --project PROJECT` u `ocx batch results BATCH_ID --project PROJECT --json` en el mismo proyecto de la API. Los resultados, incluidos los errores, se asocian con cada identificador de entrada. `ocx batch list --project PROJECT` muestra los lotes de OpenCodex de ese proyecto. Añade `--after BATCH_ID` para leer la página siguiente. La opción de proyecto es opcional para estas consultas. Los archivos del lote están sujetos a la política de conservación del proyecto.
 
-El comando intenta crear el lote una sola vez. Si un error proporciona un `input_file_id`, compara ese identificador con `ocx batch list --project PROJECT` antes de considerar otro envío. Si perdiste el comprobante de envío y no conservas ni el identificador del lote ni el del archivo de entrada, consulta los posibles identificadores con `status` y `results` y compara sus detalles y resultados con la tarea original. Si la coincidencia sigue siendo incierta, no vuelvas a enviar el mismo trabajo.
+Puedes reutilizar el comprobante de revisión sin conexión en otro comando `approve` que confirmes explícitamente. Cada comando confirmado intenta crear el lote como máximo una vez, así que comprueba si el intento anterior creó un lote antes de reintentar. Si un error proporciona un `input_file_id`, compara ese identificador con `ocx batch list --project PROJECT` antes de considerar otro envío. Si perdiste el comprobante de envío y no conservas ni el identificador del lote ni el del archivo de entrada, consulta los posibles identificadores con `status` y `results` y compara sus detalles y resultados con la tarea original. Si la coincidencia sigue siendo incierta, no vuelvas a enviar el mismo trabajo.
 
 Los errores de argumento sobrante de `account list`, `account current`, perfiles principales nativos y comandos de proveedor redactan valores de opciones de credenciales, incluidos `--code`, `--token`, `--api-key`, `--key`, `--secret`, `--password` y `--admin-token`, en ambos formularios `--option value` y `--option=value`. El registro de proveedores locales utiliza `ocx provider add <name> --api-key <key>`; se rechaza un `--api-key=<key>` en línea con su valor editado. `ocx provider edit` no acepta `--api-key`.
 

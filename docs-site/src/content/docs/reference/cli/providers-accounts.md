@@ -35,7 +35,13 @@ Batch commands that contact OpenAI connect directly to `api.openai.com`. If a pr
 
 ### Review and approve an existing JSONL file
 
-Use a UTF-8 JSONL file with one text-only Responses request per line and a final line feed and no byte order mark. Each request uses the same native Batch-capable model, a unique `custom_id` such as `item-0001`, and `store: false`. For example, `requests.jsonl` can contain this single line:
+Use a regular UTF-8 JSONL file of at most 16 MiB with one text-only Responses request per line, no byte order mark, and a final line feed. A file can contain up to 500 requests.
+
+- Each row must contain exactly `custom_id`, `method` (the string `"POST"`), `url` (the string `"/v1/responses"`), and `body` (an object).
+- Each `custom_id` must be unique in the file and match `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`. Use `item-` followed by four ASCII digits and, optionally, a hyphen and 1–20 Unicode letters, numbers, periods, underscores, or hyphens.
+- Each `body` must contain `model` (the same native Batch-capable model in every row), `input` (a nonblank text string at most 2 MiB in UTF-8), and `store` (the boolean `false`). The only optional field is `instructions`, a text string at most 64 KiB in UTF-8. Duplicate JSON properties are rejected.
+
+For example, `requests.jsonl` can contain this single line:
 
 ```jsonl
 {"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
@@ -56,7 +62,7 @@ The CLI checks both files again after confirmation and sends the project ID in t
 
 Use `ocx batch status BATCH_ID --project PROJECT` or `ocx batch results BATCH_ID --project PROJECT --json` later with the same API project. Results are matched to item IDs, including failures. `ocx batch list --project PROJECT` lists that project's OpenCodex jobs. Add `--after BATCH_ID` to read the next page. The project flag is optional for these reads. Job files remain subject to the project's retention policy.
 
-The CLI makes one create attempt. If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list --project PROJECT` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not resubmit the same work.
+The offline review receipt can be reused by another explicitly confirmed `approve` command. Each confirmed command makes at most one create attempt, so check whether an earlier attempt created a batch before retrying. If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list --project PROJECT` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not resubmit the same work.
 
 Leftover-argument errors from `account list`, `account current`, native main profiles,
 and provider commands redact values of credential options, including `--code`, `--token`,

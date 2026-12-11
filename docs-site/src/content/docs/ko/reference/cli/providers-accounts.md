@@ -35,7 +35,13 @@ OpenAI와 통신하는 Batch 명령은 `api.openai.com`에 직접 연결합니�
 
 ### 기존 JSONL 파일 검토 및 승인
 
-줄마다 텍스트 전용 Responses 요청 하나가 들어 있고 BOM 없이 줄바꿈으로 끝나는 UTF-8 JSONL 파일을 사용하세요. 모든 요청에 같은 Batch 지원 모델과 `store: false`를 지정하고, `item-0001`처럼 고유한 `custom_id`를 지정하세요. `requests.jsonl`의 한 줄 예시는 다음과 같습니다.
+줄마다 텍스트 전용 Responses 요청 하나가 들어 있는 16 MiB 이하의 일반 UTF-8 JSONL 파일을 사용하세요. BOM 없이 줄바꿈 문자(LF)로 끝나야 하며, 파일당 최대 500건을 담을 수 있습니다.
+
+- 각 줄에는 `custom_id`, `method`(문자열 `"POST"`), `url`(문자열 `"/v1/responses"`), `body`(객체)만 있어야 합니다.
+- `custom_id`는 파일 안에서 고유해야 하며 `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`와 일치해야 합니다. `item-` 뒤에 ASCII 숫자 네 자리를 붙입니다. 접미사를 붙이려면 하이픈 뒤에 유니코드 문자·숫자, 마침표, 밑줄, 하이픈을 1~20개 사용하세요.
+- 각 `body`에는 `model`(모든 줄에 공통으로 쓰는 Batch 지원 네이티브 모델), `input`(공백만으로 이루어지지 않은 2 MiB 이하의 UTF-8 문자열), `store`(불리언 `false`)가 필요합니다. 유일한 선택 항목은 64 KiB 이하의 UTF-8 문자열인 `instructions`입니다. JSON 속성 이름이 중복되면 파일을 거부합니다.
+
+`requests.jsonl`의 한 줄 예시는 다음과 같습니다.
 
 ```jsonl
 {"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
@@ -56,7 +62,7 @@ CLI는 확인 후 두 파일을 다시 검사하고, 업로드와 작업 생성 
 
 나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID --project PROJECT` 또는 `ocx batch results BATCH_ID --project PROJECT --json`을 실행하면 상태와 항목 ID별 성공·실패 결과를 볼 수 있습니다. `ocx batch list --project PROJECT`는 해당 프로젝트의 OpenCodex 작업 목록을 보여줍니다. `--after BATCH_ID`를 붙이면 다음 페이지를 읽습니다. 조회 명령에서 프로젝트 지정은 선택 사항입니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
 
-CLI는 작업 생성을 한 번만 시도합니다. 생성 오류가 `input_file_id`를 알려주면 `ocx batch list --project PROJECT`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 후보 접수 번호를 `status`와 `results`로 조회해 세부 정보와 출력을 원래 작업과 비교하세요. 일치 여부를 확인할 수 없으면 같은 작업을 다시 제출하지 마세요.
+오프라인 검토 영수증은 다시 명시적으로 확인한 `approve` 명령에서 재사용할 수 있습니다. 확인한 명령마다 작업 생성을 최대 한 번 시도하므로, 재시도 전에 이전 시도로 배치가 생성됐는지 확인하세요. 생성 오류가 `input_file_id`를 알려주면 `ocx batch list --project PROJECT`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 후보 접수 번호를 `status`와 `results`로 조회해 세부 정보와 출력을 원래 작업과 비교하세요. 일치 여부를 확인할 수 없으면 같은 작업을 다시 제출하지 마세요.
 
 ## 제공자
 
