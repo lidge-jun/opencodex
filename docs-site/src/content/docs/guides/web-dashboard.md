@@ -430,7 +430,7 @@ they have been synchronized. See
 
 ## Remote Hub sessions, keys, and usage
 
-In **Connect → API Keys**, the key table marks a disabled or expired key and, for a key with budgets, shows its most used budget. Every row of the key table has its own delete button, which asks for confirmation in place. Clicking a key can show its full value with a **Copy** button only from an independently authorized session.
+In **Route → API Keys**, the key table marks a disabled or expired key and, for a key with budgets, shows its most used budget. Every row of the key table has its own delete button, which asks for confirmation in place. Clicking a key can show its full value with a **Copy** button only from an independently authorized session.
 
 The selected key's header has **Disable** (or **Enable**) beside **Rename** and **Delete key**. A disabled or expired key is refused like an unknown key until it is enabled again or its expiry is moved. **Consumption** shows the key's requests, input and output tokens and estimated cost over 7 days, 30 days or all time, with a table by model and provider. **Budgets** lists each budget with its progress, limit and reset date and adds one by measure (estimated cost, tokens or requests), limit, UTC period and the provider or model it applies to. When a budget runs out, the requests it covers are refused until it resets, and a combo moves on to its next target. **Access** chooses the models and providers the key may reach and whether a combo may use targets marked as metered. The **Expires** row of **Key details** sets or clears the expiry date. Each section saves its own change. The CLI equivalents are under [Limit what a shared key may reach and spend](/reference/cli/agents/#limit-what-a-shared-key-may-reach-and-spend).
 
