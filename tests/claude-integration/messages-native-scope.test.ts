@@ -246,12 +246,14 @@ describe("exhausted budgets on a key without a model list", () => {
   test("an Advisor model whose budget is exhausted is refused", () => {
     const denial = nativeMessagesToolScopeDenial(exhausted(ADVISOR), "operator-anth", EXECUTOR, { tools: [advisor()] });
     expect(denial?.deniedModel).toBe(ADVISOR);
+    // The refusal says a budget closed it, so the body carries key_budget_exceeded.
+    expect(denial?.budget).toEqual({ resetsAt: null });
     expect(nativeMessagesToolScopeDenial(exhausted(ADVISOR), "operator-anth", EXECUTOR, { tools: [advisor(EXECUTOR)] })).toBeUndefined();
   });
 
   test("an Advisor without a model is refused while any model budget is exhausted", () => {
     const unnamed = { tools: [{ type: "advisor_20260301", name: "advisor" }] };
-    expect(nativeMessagesToolScopeDenial(exhausted("other-model"), "operator-anth", EXECUTOR, unnamed)).toBeDefined();
+    expect(nativeMessagesToolScopeDenial(exhausted("other-model"), "operator-anth", EXECUTOR, unnamed)?.budget).toEqual({ resetsAt: null });
     expect(nativeMessagesToolScopeDenial({ providers: [], models: [] }, "operator-anth", EXECUTOR, unnamed)).toBeUndefined();
   });
 });
