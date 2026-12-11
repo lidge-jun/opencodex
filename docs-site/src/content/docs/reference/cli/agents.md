@@ -756,9 +756,10 @@ ocx access key list --json
 ```
 
 Use an actual unique ID or unambiguous name. Rename sends only `{id,name}` and
-preserves provider/model scopes; it does not rotate/delete a key. The response
+preserves provider/model scopes; it does not rotate/delete a key. Its output
 contains id/name/createdAt and optional allowedProviders/allowedModels, never
-plaintext or a prefix. List remains masked. Names are control-free, trimmed,
+plaintext or a prefix. Read the key's status, expiry and budgets with
+`ocx access key get`. List remains masked. Names are control-free, trimmed,
 nonempty and at most 64 JavaScript string units. The read/rename sequence is not
 CAS; inspect the masked roster after an unknown outcome before retrying. The
 root `api-key rename` alias uses the same command.
@@ -779,6 +780,16 @@ followed by `@<model>` (bare or `provider/model`) or `@provider=<name>`.
 Periods are UTC calendar periods and weeks start on Monday. `usd` is the
 dashboard's estimated cost, `tokens` its displayed input-plus-output total, and
 `requests` counts requests that ended below status 400.
+
+In `ocx access key list --json` and `ocx access key get --json`, each key has a
+`status` (`active`, `disabled` or `expired`), `disabled: true` and
+`expiresAt` when set, and `budgets` when it has any. Each budget repeats its
+`id`, `metric`, `limit`, `period`, `provider` and `model`, and adds `used`
+in its own unit, `unpricedRequests` (requests with usage but no known price,
+counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
+`total` budget), `exhausted`, and `unavailable: true` when budget storage
+cannot be read. `ocx access key set --json` prints the updated key with the
+same status, lifecycle and budget fields.
 
 When a budget is exhausted, requests to the destinations it covers are refused
 until it resets: HTTP 403 with `type: model_not_allowed_for_key`,

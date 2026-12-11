@@ -473,7 +473,7 @@ ocx access key rename key-example 'Research client' --json
 ocx access key list --json
 ```
 
-Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. La respuesta contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
+Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. Su salida contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. El estado, la caducidad y los presupuestos de la clave se leen con `ocx access key get`. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
 
 <a id="limit-what-a-shared-key-may-reach-and-spend"></a>
 
@@ -488,6 +488,8 @@ ocx access key get friend
 ```
 
 Un presupuesto se escribe `<usd|tokens|requests>:<limit>/<day|week|month|total>`, seguido opcionalmente de `@<model>` (simple o `provider/model`) o de `@provider=<name>`. `--budget` reemplaza la lista completa de presupuestos; `--clear-budgets` la elimina. Los períodos son períodos del calendario UTC y las semanas empiezan el lunes. `usd` es el coste estimado del panel, `tokens` su total mostrado de entrada más salida, y `requests` cuenta las solicitudes que terminaron con un estado inferior a 400.
+
+En `ocx access key list --json` y `ocx access key get --json`, cada clave tiene un `status` (`active`, `disabled` o `expired`), `disabled: true` y `expiresAt` cuando están definidos, y `budgets` cuando tiene alguno. Cada presupuesto repite su `id`, `metric`, `limit`, `period`, `provider` y `model`, y añade `used` en su propia unidad, `unpricedRequests` (solicitudes con uso pero sin precio conocido, contadas como $0), `periodStart` y `resetsAt` (instantes ISO, `null` para un presupuesto `total`), `exhausted`, y `unavailable: true` cuando no se puede leer el almacenamiento de presupuestos. `ocx access key set --json` imprime la clave actualizada con los mismos campos de estado, ciclo de vida y presupuestos.
 
 Cuando un presupuesto se agota, las solicitudes a los destinos que cubre se rechazan hasta que se restablece: HTTP 403 con `type: model_not_allowed_for_key`, `code: key_budget_exceeded` y `resets_at`. Un combo omite el destino cerrado y prueba el siguiente, y `/v1/models` sigue listando el modelo. Una clave desactivada o caducada se rechaza como una clave desconocida (401). `--enable` y `--expires never` deshacen esas dos cosas.
 
