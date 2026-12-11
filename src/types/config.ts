@@ -694,6 +694,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * the generated native tier on the next catalog write.
    */
   ultraFastTier?: boolean;
+  /** Optional subset of roster-confirmed accounts for Ultra Fast Pool requests. */
+  ultraFastAccountIds?: string[];
   /**
    * Stop new identity-matched main-account requests at configured window usage (#5694).
    *

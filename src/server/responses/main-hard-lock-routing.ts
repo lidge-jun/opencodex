@@ -8,9 +8,10 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import {
   getMainAccountHardLockStatus,
   resolveMainAccountHardLockFallback,
+  type MainAccountHardLockFallback,
 } from "../../codex/main-account-hard-lock";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
-import { getEligiblePoolAccounts } from "../../codex/routing/selection";
+import { eligibleCodexPoolAccountIdsForModel, getEligiblePoolAccounts } from "../../codex/routing/selection";
 import type { MainHardLockCallerProof } from "../../codex/auth-context";
 import { OPENAI_CODEX_PROVIDER_ID, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -88,10 +89,12 @@ export async function applyMainHardLockFallbackOverride(
   now?: number,
   callerCheck?: MainHardLockCallerCheck,
   admission?: FallbackAdmission,
+  /** A proven session destination (hard-lock side reroute) instead of the configured fallback; every guard below still applies. */
+  target?: MainAccountHardLockFallback,
 ): Promise<MainHardLockFallbackOverride | null> {
   const parsed = rawModelOf(body);
   if (!parsed) return null;
-  const fallback = resolveMainAccountHardLockFallback(config);
+  const fallback = target ?? resolveMainAccountHardLockFallback(config);
   if (!fallback) return null;
   if (targetsBlockedCanonicalOpenAi(config, fallback.model)) return null;
   if (!isBareOpenAiFamilyModel(parsed.model)
@@ -104,14 +107,16 @@ export async function applyMainHardLockFallbackOverride(
   const blocked = () => getMainAccountHardLockStatus(config, now ?? Date.now()).state === "blocked";
   let proof: MainHardLockCallerProof | null = null;
   let entitled: ReadonlySet<string> | undefined;
+  let readRefusals: (() => ReadonlySet<string> | undefined) | undefined;
   if (accountMode === "direct") {
     // Direct may forward a different caller's healthy credential. Only stored-main substitution
     // or an observed-main match owes this lock. Recheck usage after the startup binding wait.
     proof = callerCheck ? await callerCheck(parsed.model) : null;
     if (!proof?.owns() || !blocked()) return null;
   } else {
-    entitled = await modelEntitledAccountIds(config, parsed.model);
-    if (!blocked() || poolAlternativeExists(config, parsed.model, now, entitled)) return null;
+    entitled = await modelEntitledAccountIds(config, parsed.model, parsed.raw.service_tier === "ultrafast");
+    readRefusals = await loadModelRefusalReader(parsed.model, now);
+    if (!blocked() || poolAlternativeExists(config, parsed.model, now, entitled, readRefusals?.())) return null;
   }
   // A stale blocking reading gets the same one fresh read a refusal gets (#8113) before it may
   // reroute: a reset redeemed elsewhere must release the lock, not move the request. Pool has no
@@ -119,7 +124,7 @@ export async function applyMainHardLockFallbackOverride(
   const { refreshMainHardLockBeforeRefusal } = await import("../../codex/auth-api/main-hard-lock-refusal-read");
   if (await refreshMainHardLockBeforeRefusal(config, config, proof?.signal, proof?.refusalCaller)) return null;
   // Everything from here to the rewrite is synchronous, so these rechecks cannot go stale before it.
-  if (accountMode === "direct" ? !proof?.owns() || !blocked() : !blocked() || poolAlternativeExists(config, parsed.model, now, entitled)) return null;
+  if (accountMode === "direct" ? !proof?.owns() || !blocked() : !blocked() || poolAlternativeExists(config, parsed.model, now, entitled, readRefusals?.())) return null;
 
   // Combos and policies keep their own dispatch admission and declared failover/evidence.
   // Other chosen targets must resolve now; a removed qualifier cannot become a default send.
@@ -216,14 +221,35 @@ function hardLockTargetOf(config: OcxConfig, model: string): FallbackTarget {
  * The accounts entitled to an account-gated model, from the same snapshot authentication consults;
  * undefined for ungated models or when entitlement is unknown, which keeps every eligible account.
  */
-async function modelEntitledAccountIds(config: OcxConfig, model: string): Promise<ReadonlySet<string> | undefined> {
-  if (!ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model)) return undefined;
+async function modelEntitledAccountIds(config: OcxConfig, model: string, ultraFast: boolean): Promise<ReadonlySet<string> | undefined> {
+  if (!ultraFast && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model)) return undefined;
   try {
     const { entitledCodexAccountIdsForModel, resolveCodexModelEntitlements } = await import("../../codex/model-entitlements");
     // Only pool accounts can stand in for the locked main; never read main's own credential here.
-    return entitledCodexAccountIdsForModel(await resolveCodexModelEntitlements(config, {
+    const snapshot = await resolveCodexModelEntitlements(config, {
       excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
-    }), model);
+    });
+    const entitledAccountIds = ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model) ? entitledCodexAccountIdsForModel(snapshot, model) : undefined;
+    return ultraFast ? eligibleCodexPoolAccountIdsForModel(config, {
+      entitledAccountIds, excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
+      ultraFastModelId: model, ultraFastModelsByAccount: snapshot.ultraFastModelsByAccount,
+    }) : entitledAccountIds;
+  } catch {
+    return ultraFast ? new Set() : undefined;
+  }
+}
+
+/**
+ * Pool accounts holding a current, observed upstream refusal of this exact model. Automatic Pool
+ * selection will not resend to them, so they cannot stand in for the locked main either.
+ */
+async function loadModelRefusalReader(model: string, now: number | undefined): Promise<(() => ReadonlySet<string> | undefined) | undefined> {
+  try {
+    const { cachedDeniedCodexAccountIdsForModel } = await import("../../codex/model-entitlements");
+    return () => cachedDeniedCodexAccountIdsForModel(model, now ?? Date.now(), {
+      excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
+      observedOnly: true,
+    });
   } catch {
     return undefined;
   }
@@ -231,10 +257,16 @@ async function modelEntitledAccountIds(config: OcxConfig, model: string): Promis
 
 /**
  * Whether the pool can serve the request itself: an eligible account under the model's quota scope
- * that is also entitled to the model. An account the model is not granted to cannot stand in for the
- * locked main, so it must not suppress the fallback.
+ * that is entitled to the model and has not refused it, unless explicitly pinned by the operator.
  */
-function poolAlternativeExists(config: OcxConfig, model: string, now: number | undefined, entitled: ReadonlySet<string> | undefined): boolean {
+function poolAlternativeExists(
+  config: OcxConfig,
+  model: string,
+  now: number | undefined,
+  entitled: ReadonlySet<string> | undefined,
+  refused: ReadonlySet<string> | undefined,
+): boolean {
   const eligible = getEligiblePoolAccounts(config, undefined, now ?? Date.now(), codexQuotaScopeForModel(model));
-  return eligible.some(accountId => entitled === undefined || entitled.has(accountId));
+  return eligible.some(accountId => (entitled === undefined || entitled.has(accountId))
+    && (config.activeCodexAccountPinned === accountId || !refused?.has(accountId)));
 }

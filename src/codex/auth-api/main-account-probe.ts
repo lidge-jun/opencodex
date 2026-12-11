@@ -28,6 +28,7 @@ import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { WHAM_REQUEST_TIMEOUT_MS } from "../quota-recovery-timing";
 import { withNativeMainCredentialClaim, isNativeMainObservationUnavailable } from "./http";
 import { readMainAuthErrorCode, currentQuotaDispatchSequence, nextQuotaDispatchSequence, isQuotaDispatchCurrent, publishQuotaDispatch } from "./pool-quota-probe";
+import { hasMainUsageObservation } from "./main-usage-read-flight";
 
 /**
  * Last reset-credit count this process parsed for the main account, tagged with the
@@ -121,6 +122,8 @@ export interface MainAccountInfoFetchResult {
   identityGeneration?: number;
   /** Freshly parsed usage from the current credential; stale ordinary return values are excluded. */
   freshQuota?: Omit<StoredAccountQuota, "updatedAt">;
+  /** A measured main policy window was published under the current writer fence. */
+  mainUsagePublished?: true;
   /** Current-credential response's `rate_limit_reset_credits.available_count`, when present. */
   freshResetCredits?: number;
 }
@@ -452,6 +455,7 @@ export async function fetchMainAccountInfoWhileOwned(
         credentialChecked: true,
         hasCredential: true,
         ...(quota ? { freshQuota: quota } : {}),
+        ...(quota && mainQuotaWriter && hasMainUsageObservation(policyQuota) ? { mainUsagePublished: true as const } : {}),
         ...(quota && mainQuotaWriter && credentialIsCurrent()
           ? { resetRecoveryProof: { writer: mainQuotaWriter, credentialGeneration: mainQuotaCredentialGeneration, dispatchSequence } }
           : {}),

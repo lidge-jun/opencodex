@@ -85,7 +85,9 @@ protects:
 - `getEligiblePoolAccounts` is consulted under the request model's quota scope whenever canonical
   `openai` is in Pool mode, so "the Pool can serve it" shares the dispatch's own eligibility and
   scoped-cooldown rules. An empty eligible list permits fallback; the lock excludes the main
-  account from that list itself.
+  account from that list itself. Ultra Fast requests additionally require the sibling's roster
+  grant, operator allowlist and usage window eligibility; ordinary requests retain their existing
+  model entitlement rules. Coverage: `tests/codex-integration/codex-ultrafast-hard-lock-interplay.test.ts`.
 - Direct does not consult stored Pool accounts. Fallback applies only when the original source
   route's credential ownership selects stored-main substitution, or the caller's bearer and
   effective workspace match the currently observed main credential. Caller-owned checks wait
@@ -93,8 +95,8 @@ protects:
   rewriting. Other callers retain their native route; a missing caller bearer keeps its normal
   authentication refusal.
 - Only bare Codex-native selectors qualify. Provider-qualified rows, combos, account namespaces
-  (including `nativeAlias` combos), compaction triggers, shadow-intercepted helper calls and policy
-  routes name their own destination on purpose, and Luna Reserve keeps its own admission. A
+  (including `nativeAlias` combos), compaction triggers (except the routed-session side reroute
+  below), shadow-intercepted helper calls and policy routes name their own destination on purpose, and Luna Reserve keeps its own admission. A
   Codex-native fallback target (bare `gpt-*` or canonical `openai/gpt-*`) never applies — rerouting
   to the same blocked route would re-enter the refusal, so the honest behavior is the refusal.
 - Rewritten turns mark a credential-domain rewrite, strip foreign reasoning ciphertext, preserve
@@ -113,7 +115,66 @@ protects:
   bounded by the usage request timeout). Ownership, the blocked state and pool eligibility are rechecked
   after that await with no further await before the rewrite. For account-gated models the "Pool can serve
   it" answer counts only eligible accounts entitled to the model (the snapshot authentication uses, never
-  reading main's own credential); unknown entitlement keeps every eligible account.
+  reading main's own credential); unknown entitlement keeps every eligible account. An account holding a
+  current observed refusal of the exact model is not counted unless it is the operator's explicit pin:
+  automatic Pool selection will not resend to it, so with every unpinned account refused the fallback applies.
+
+### Native side requests of routed sessions
+
+While the lock reads `blocked`, Codex still sends native side requests during a session the user moved
+to a routed model: the pre-turn compaction on the previous model after a mid-thread switch, and a
+`compactionRouting` destination that is itself native. `src/server/responses/hard-lock-session-provenance.ts`
+records, per caller (admitted principal, or the loopback lineage scope of an unidentified local caller)
+and per own thread, the selection of the last turn with affirmative user or spawned-child provenance
+(turn metadata `request_kind: "turn"` with `thread_source: "user"`, or a `collab_spawn` child; per-frame
+metadata on WebSocket). A concrete selector routed off canonical OpenAI records `routed`; a bare native
+selection records `native`; combo and policy selections, helper turns, side requests and combo children
+record nothing. The record is process-local, bounded (2048 threads, 6 hours) and never persisted; a
+request whose metadata is malformed, disagrees between copies or names another thread than its headers
+is not captured.
+
+`src/server/responses/hard-lock-side-reroute.ts` runs in `request-prepare.ts` before the bare-model combo
+recall (#3891) and in `compact.ts` after `applyCompactionRoutingOverride`. A request with an affirmative
+compaction marker (`compaction_trigger`, turn metadata `request_kind: "compaction"`, or `/responses/compact`)
+whose own thread has a current `routed` record is rewritten to that selector through
+`applyMainHardLockFallbackOverride` with an explicit target, so every bound above still applies (blocked
+lock, Pool eligibility or Direct caller ownership, bare native selectors only, fallback-policy hop
+admission). The configured fallback applies only when the proven selector no longer resolves; a policy
+refusal is returned as is. A `native` record, a missing or foreign record, a request matched by an enabled
+shadow intercept, or a request without a marker keeps the refusal. The rewrite carries a compaction
+override built by `compactionRerouteOverride` (original source selector, recalled source combo, target
+combo), so identity, ciphertext stripping and the credential-domain rewrite follow the existing
+cross-provider compaction path, and `requestedModel` logs the conversation's own selector. A pre-turn
+compaction after a native-to-routed switch with no earlier routed turn on that thread is not inferred: it
+keeps the `usage_limit_reached` refusal, which current Codex clients retry on the newly selected model.
+Coverage: `tests/codex-integration/main-account-hard-lock-side-reroute.test.ts`.
+
+The same reroute covers an auto-review request (`x-openai-subagent: guardian` or `thread_source:
+"guardian_review"`), a review or compact maintenance agent (`x-openai-subagent: review | compact`) and a
+helper feature thread (`thread_source` `thread_title`, `ambient_suggestions` or `composer_predictions`;
+other sources, including the user-facing side chat and automations, are no marker). Metadata naming an
+ordinary turn (`user`, `subagent`) outranks the connection-level `x-openai-subagent` header. These follow the record of the thread that started them when they name a parent
+(`x-codex-parent-thread-id` or metadata `parent_thread_id`), else their own thread, and carry only the
+hard-lock override (they are rewritten turns, not compactions). Memory requests carry no thread identity
+and missing, malformed or unknown metadata is no marker, so neither is rerouted. A spawned child running
+a native model is never rewritten: its wire cannot show whether the model came from the roster or from
+an explicit request. Instead, `src/server/responses/hard-lock-roster-guidance.ts` leaves native rows out
+of the injected subagent roster guidance (`subagentModels`, `subagentModelFallback`, a native
+`injectionModel`) that Pool selection cannot serve under that model's quota scope (rows pinned to a
+non-main account always stay) for a routed request while the lock blocks, so agents pick
+routed children; a routed child's own turns record `routed` for its thread. A native
+`default_subagent_model` the operator configured stays unchanged. Coverage:
+`tests/codex-integration/main-account-hard-lock-side-reroute-subagents.test.ts`.
+
+Codex's built-in web search (`/v1/alpha/search`) copies bytes to the ChatGPT search endpoint whenever a
+forward provider exists, so the lock refuses it too. `src/server/hard-lock-search.ts` runs when that relay
+is refused with `CodexMainAccountHardLockError`: if the search's own thread (from the turn metadata the
+request carries) has a `routed` record, the search model is not account-qualified, and the operator named
+a ready non-OpenAI `webSearchSidecar` backend, the search is served by that backend through the existing
+alpha-search fallback (never a backend the operator did not name). Otherwise the refusal stays. The search
+request carries a copy of its turn's user metadata, so this path only reads provenance and never records a
+selection. The vision sidecar's backend is explicit as well and has no named alternative when `openai` is
+chosen, so it keeps the lock behavior. Coverage: `tests/codex-integration/main-account-hard-lock-side-reroute-search.test.ts`.
 
 The dashboard row mirrors the shadow-call row: the model pick, the effort and the switch each
 save immediately, and the switch writes `enabled: false` — a remembered pause that keeps the
@@ -175,6 +236,10 @@ arrived. Coverage:
 
 ## Main-account hard lock
 
+`src/cli/system-settings-main-hard-lock.ts` parses the `ocx system settings` threshold and
+per-window unlock/resume options. Unlock and resume are sent alone; the CLI reads the same
+proxy's settings after a write and reports requested windows that it cannot verify.
+
 `src/codex/main-account-hard-lock.ts` judges each governing window on its own: the 5h window and the weekly
 window (monthly only on a monthly-only account) each block at their threshold, 98% by default for both
 (integers 80-100, short <= long). The status reports every window (`windows[]`: `ready`, `blocked`, `unknown`,
@@ -210,3 +275,7 @@ observations can still reach the limit.
 Coverage: `tests/codex-integration/main-account-hard-lock-release.test.ts`, `main-account-hard-lock-override.test.ts`,
 `main-account-hard-lock-release-recovery.test.ts`, `main-account-hard-lock-fallback-fresh-read.test.ts` and
 `tests/config/main-account-hard-lock-config-issues.test.ts`.
+## Hard-lock refusal presentation
+
+The main-account hard-lock refusal reports the blocking windows and their observed usage, thresholds and reset times without account identifiers. A missing reset receives a 60-second retry hint without a predicted reset. The request mode determines the available remedies, and a fresh refusal-time usage read updates the reported windows. Messages clients receive the same local guidance as an Anthropic `rate_limit_error`; Responses clients receive `usage_limit_reached`. An in-process marker identifies the final refusal in request logs; the Responses body logger records it on EOF, leaving cancellation and read failures to their own outcomes.
+

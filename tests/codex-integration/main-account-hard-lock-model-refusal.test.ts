@@ -131,7 +131,7 @@ test.each([
   expect(response.status).toBe(429);
   const { error } = await response.json() as { error: Record<string, unknown> };
   expect(error).toMatchObject({ type: "usage_limit_reached", resets_at: shortResetAt });
-  expect(String(error.message)).toContain("main-account quota policy");
+  expect(String(error.message)).toContain("OpenCodex paused the ChatGPT main account");
 });
 
 test("a main login held at its usage limit with credits off answers the same way", async () => {

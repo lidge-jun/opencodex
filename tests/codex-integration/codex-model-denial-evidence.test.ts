@@ -273,6 +273,20 @@ describe("upstream refusal as per-account model denial evidence", () => {
     expect(cachedDeniedCodexAccountIdsForModel(ASTRA, now)).toBeUndefined();
   });
 
+  test("observed-only evidence ignores roster absence and retains expiry and later grants", () => {
+    const now = 1_800_000_000_000;
+    const options = { observedOnly: true };
+    seedCodexModelEntitlementsForTests("free", [], now, TEST_CLIENT_VERSION);
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now)).toEqual(new Set(["free"]));
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now, options)).toBeUndefined();
+    recordCodexModelDenialEvidence("free", SOL, GEN, now);
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now, options)).toEqual(new Set(["free"]));
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now + 7 * 3600_000, options)).toBeUndefined();
+    recordCodexModelDenialEvidence("free", SOL, GEN, now);
+    seedCodexModelEntitlementsForTests("free", [SOL], now, TEST_CLIENT_VERSION);
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now, options)).toBeUndefined();
+  });
+
   test("a confirmed roster grant outranks an earlier refusal", () => {
     const now = 1_800_000_000_000;
     recordCodexModelDenialEvidence("plus", ASTRA, GEN, now);

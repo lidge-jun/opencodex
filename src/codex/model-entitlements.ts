@@ -16,7 +16,7 @@ import {
   MAIN_CODEX_ACCOUNT_ID,
   type NativeMainRefreshDependencies,
 } from "./main-account";
-import { tryAcquireNativeMainProfileClaim, withNativeMainCredentialAdmission } from "./native-main-admission";
+import { isNativeMainCredentialUnavailableError, tryAcquireNativeMainProfileClaim, withNativeMainCredentialAdmission } from "./native-main-admission";
 import { DAYBREAK_BLUE_ALIAS, rosterDaybreakModels, selectCodexDaybreakModel, sortCodexDaybreakModels } from "./daybreak-model-choice";
 import {
   ACCOUNT_GATED_NATIVE_OPENAI_MODELS,
@@ -418,6 +418,7 @@ interface CachedAccountModels {
   readonly models: ReadonlySet<string>;
   readonly accessProgramsByModel?: ReadonlyMap<string, CodexAvailableAccessPrograms>;
   readonly availabilityNuxByModel?: ReadonlyMap<string, { message: string }>;
+  readonly ultraFastModels?: ReadonlySet<string>;
   readonly capabilitiesByModel?: ReadonlyMap<string, NativeRosterCapabilities>;
   readonly confirmed: boolean;
   readonly provenance?: CodexModelEntitlementProvenance;
@@ -427,6 +428,7 @@ export interface CodexModelEntitlementSnapshot {
   readonly modelsByAccount: ReadonlyMap<string, ReadonlySet<string>>;
   readonly accessProgramsByAccount?: ReadonlyMap<string, ReadonlyMap<string, CodexAvailableAccessPrograms>>;
   readonly availabilityNuxByAccount?: ReadonlyMap<string, ReadonlyMap<string, { message: string }>>;
+  readonly ultraFastModelsByAccount?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly capabilitiesByAccount?: ReadonlyMap<string, ReadonlyMap<string, NativeRosterCapabilities>>;
   readonly clientVersionByAccount: ReadonlyMap<string, string>;
   readonly confirmedAccountIds: ReadonlySet<string>;
@@ -719,6 +721,7 @@ function boundedAvailabilityMessage(message: string): string {
 /** Keep valid roster slugs while dropping malformed program and availability metadata. */
 function parseAccountModels(text: string): {
   discoveredRows: Record<string, unknown>[];
+  ultraFastModels: ReadonlySet<string>;
   models: ReadonlySet<string>;
   accessProgramsByModel: ReadonlyMap<string, CodexAvailableAccessPrograms>;
   availabilityNuxByModel: ReadonlyMap<string, { message: string }>;
@@ -730,10 +733,15 @@ function parseAccountModels(text: string): {
     const accessProgramsByModel = new Map<string, CodexAvailableAccessPrograms>();
     const availabilityNuxByModel = new Map<string, { message: string }>();
     const capabilitiesByModel = new Map<string, NativeRosterCapabilities>();
+    const ultraFastModels = new Set<string>();
     const models = payload.models.flatMap(entry => {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
       const row = entry as Record<string, unknown>;
       if (typeof row.slug !== "string" || row.supported_in_api !== true || row.visibility === "hide") return [];
+      if ((Array.isArray(row.service_tiers) && row.service_tiers.some(tier => tier?.id === "ultrafast"))
+        || (Array.isArray(row.additional_speed_tiers) && row.additional_speed_tiers.includes("ultrafast"))) {
+        ultraFastModels.add(row.slug);
+      }
       if (BUILT_IN_NATIVE_OPENAI_MODELS.includes(row.slug)) capabilitiesByModel.set(row.slug, nativeRosterCapabilities(row));
       const nux = row.availability_nux;
       if (nux && typeof nux === "object" && !Array.isArray(nux)) {
@@ -753,7 +761,7 @@ function parseAccountModels(text: string): {
       }
       return [row.slug];
     });
-    return { models: new Set(models), accessProgramsByModel, availabilityNuxByModel, capabilitiesByModel,
+    return { models: new Set(models), ultraFastModels, accessProgramsByModel, availabilityNuxByModel, capabilitiesByModel,
       discoveredRows: validateDiscoveredNativeRows(payload.models) };
   } catch {
     return null;
@@ -853,6 +861,7 @@ async function fetchAccountModels(
       models,
       accessProgramsByModel,
       availabilityNuxByModel,
+      ultraFastModels: parsed.ultraFastModels,
       capabilitiesByModel: parsed.capabilitiesByModel,
       confirmed: true,
       credentialFingerprint: credentialFingerprint(credential),
@@ -1421,8 +1430,16 @@ export async function resolveCodexModelEntitlements(
   const credentialSnapshot = options.credentialSnapshot ?? accountCredentialSnapshot;
   const credentials = options.credentials
     ? [...options.credentials].filter(credential => !options.excludeAccountIds?.has(credential.accountId))
-    : (await Promise.all(allowedAccountIds.map(accountId => credentialSnapshot(accountId, options))))
-      .filter((value): value is CodexModelEntitlementCredentialSnapshot => value !== null);
+    : (await Promise.all(allowedAccountIds.map(async accountId => {
+      try {
+        return await credentialSnapshot(accountId, options);
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        // An unavailable stored main contributes no grants to this snapshot.
+        if (accountId === MAIN_CODEX_ACCOUNT_ID && isNativeMainCredentialUnavailableError(error)) return null;
+        throw error;
+      }
+    }))).filter((value): value is CodexModelEntitlementCredentialSnapshot => value !== null);
   // The credential phase is the only part the native-main lease fences. The
   // real snapshot releases it as soon as the main token settles; this boundary
   // release keeps the guarantee when a seam snapshot never invokes it.
@@ -1448,6 +1465,8 @@ export async function resolveCodexModelEntitlements(
   }));
   const snapshot: CodexModelEntitlementSnapshot = {
     modelsByAccount: new Map(results.map(({ credential, result }) => [credential.accountId, result.models])),
+    ultraFastModelsByAccount: new Map(results.flatMap(({ credential, result }) =>
+      result.confirmed && result.ultraFastModels ? [[credential.accountId, result.ultraFastModels] as const] : [])),
     capabilitiesByAccount: new Map(results.flatMap(({ credential, result }) => (
       result.confirmed && result.capabilitiesByModel
         ? [[credential.accountId, result.capabilitiesByModel] as const] : []
@@ -1593,6 +1612,15 @@ export function cachedCodexDaybreakModelOptions(config: OcxConfig): string[] {
   return sortCodexDaybreakModels(result);
 }
 
+/** Confirm the tier from the exact caller credential, without reading a stored profile. */
+export async function isDirectCallerEntitledToUltraFast(headers: Headers, modelId: string): Promise<boolean> {
+  const credential = directCallerCredential(headers);
+  if (!credential) return false;
+  const version = resolveCodexEntitlementClientVersion();
+  const result = await modelsForCredential(credential, fetch, Date.now(), version, version);
+  return result.confirmed && !retiredAccountModels.has(result) && result.ultraFastModels?.has(modelId) === true;
+}
+
 /** Fail-closed entitlement check for a Direct request's own forwarded ChatGPT credential. */
 export async function isDirectCallerEntitledToCodexModel(
   headers: Headers,
@@ -1682,15 +1710,16 @@ export const ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS: ReadonlySet<string> = n
  * selection must be left exactly as it was.
  *
  * Roster absence counts only for the legacy preferred set; all registered ungated natives also
- * read exact upstream refusals. `unknown` covers an unconfirmed account or a roster under a client
- * version too old to return the model, and an expired or credential-stale entry; none of those is
+ * read exact upstream refusals. `observedOnly` limits the result to those exact refusals while
+ * still allowing a current roster grant to clear them. `unknown` covers an unconfirmed account or
+ * a roster under a client version too old to return the model, and an expired or credential-stale entry; none of those is
  * proof that the account lacks the model, and treating them as proof is how 2.36.0 removed
  * sol/terra/luna from accounts that owned them (#3022).
  */
 export function cachedDeniedCodexAccountIdsForModel(
   modelId: string | undefined,
   now = Date.now(),
-  options: { excludeAccountIds?: ReadonlySet<string> } = {},
+  options: { excludeAccountIds?: ReadonlySet<string>; observedOnly?: boolean } = {},
 ): ReadonlySet<string> | undefined {
   if (!modelId || !SUPPORTED_NATIVE_OPENAI_SLUGS.has(modelId) || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(modelId)) return undefined;
   const denied = new Set<string>();
@@ -1725,7 +1754,7 @@ export function cachedDeniedCodexAccountIdsForModel(
       modelId,
     );
     if (state === "granted") granted.add(accountId);
-    else if (state === "denied" && ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS.has(modelId)) denied.add(accountId);
+    else if (!options.observedOnly && state === "denied" && ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS.has(modelId)) denied.add(accountId);
   }
   // The roster is not the only evidence, and on this path it is usually the weaker one. A cached
   // roster expires in five minutes and nothing on the flagship request path refetches it, so
@@ -1910,3 +1939,24 @@ export function seedCodexModelEntitlementsForTests(
     confirmed: true,
   });
 }
+
+export const REPEATED_MODEL_REFUSAL_MESSAGE = "The automatically selected Codex account previously refused this model and no usable alternative was selected. Refresh model access or select an account explicitly.";
+
+/**
+ * An automatic selection (no fixed selector, not the operator's pin) that landed on an account
+ * with current, observed refusal evidence for this exact model would only resend into that
+ * refusal, so the caller answers with a model-availability error instead.
+ */
+export function repeatsObservedModelRefusal(
+  fixedAccountId: string | undefined,
+  pinnedAccountId: string | undefined,
+  accountId: string,
+  deniedModelAccountIds: ReadonlySet<string> | undefined,
+  observedDeniedModelAccountIds: ReadonlySet<string> | undefined,
+): boolean {
+  return fixedAccountId === undefined && pinnedAccountId !== accountId
+    && deniedModelAccountIds?.has(accountId) === true && observedDeniedModelAccountIds?.has(accountId) === true;
+}
+
+/** Refusal when an Ultra Fast turn has no eligible Pool account; names every remedy. */
+export const ULTRA_FAST_UNAVAILABLE_MESSAGE = "No eligible Codex account is available for Ultra Fast. Check the account roster grant, ultraFastAccountIds allowlist, and exhausted usage windows.";

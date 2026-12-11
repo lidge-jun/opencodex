@@ -76,3 +76,13 @@ proves it across a flush and restart.
 
 `tests/codex-integration/codex-request-owned-affinity.test.ts`, `tests/codex-integration/reserve-auth-context.test.ts`,
 `tests/responses/compact-transient-alternate.test.ts`, `tests/responses/responses-alternate-main-cancellation.test.ts`.
+
+Automatic stored-account selection checks exact model refusal evidence before dispatch.
+The lookup retains the native-main read exclusion for request-owned callers and profile drains.
+
+Model-refusal affinity replacements in ordinary and model-specific lanes exclude accounts at the failure threshold. A remembered transient detour with an exact refusal yields to alternate selection with failure-threshold filtering before every pool strategy and priority tier, subject to manual pins and uploaded-file account scope.
+
+A first model-scoped refusal replacement and an expired transient-detour replacement bind only the requested model lane when a model-scoped selection is supplied. Ordinary selections rebind ordinary affinity. Refusal replacement runs before expired-detour promotion.
+Preview retains the same expired serving detour when uploaded-file scope prevents refusal-driven movement. Native-main previews reconcile the physical identity under the same read fence as final authentication before consulting refusal evidence.
+
+Exact-refusal routing applies failure-threshold filtering in the shared eligible-candidate builder, covering both bound detours and unbound requests across every pool strategy. Roster-only hints keep their existing eligibility behavior.

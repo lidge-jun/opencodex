@@ -422,7 +422,7 @@ catalog-state gates still apply; stale or unknown catalog state suppresses proxy
 V1 uses the shared `MULTI_AGENT_MODE_HINT_RECOMMENDATION.text` inside `<multi_agent_mode>`
 at `max` or `ultra`. Only the separate explicit delegation-request trigger changes; user,
 authority, task-scope and collaboration-tool rules remain applicable. This is guidance,
-not an enforcement mechanism or a change to native settings or tool access.
+not an enforcement mechanism or a change to native settings or tool access. While the main-account hard lock blocks, a routed request's guidance omits native rows ([hard-lock side requests](codex-account-controls.md#native-side-requests-of-routed-sessions)).
 
 Both guidance paths start from `collabSurface()`, which reads only what the request declares. A
 directly declared `spawn_agent` and its companions decide the surface as before. Codex

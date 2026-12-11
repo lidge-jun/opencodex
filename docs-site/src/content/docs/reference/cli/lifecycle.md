@@ -442,7 +442,15 @@ For help, run `ocx help uninstall` or `ocx help remove`.
 Status and `ocx doctor` compare this CLI's version with the running proxy. If the CLI is newer,
 restart the proxy using the intended current installation; for a background service, run
 `ocx service restart`. On macOS, a version skew leaves the service definition byte-identical, so
-`ocx service repair` would reload nothing and keep the old process serving. If the proxy is newer, upgrade the CLI
+`ocx service repair` would reload nothing and keep the old process serving. On a Windows Child connected
+over a Remote Link under Task Scheduler, `ocx service restart` refuses, so `ocx status` (not `ocx doctor`)
+names the order that works instead: for a link the Home added, `ocx link revoke --link-id <id>` on the Home
+(or `ocx disconnect --expect-link <id>` on the Child when the Home no longer lists it), then
+`ocx service restart` and adding the link again; for a link the Child started, `ocx disconnect` on the
+Child, then `ocx service restart` and connecting again. When the Child's link records cannot be read and
+neither names the link, it is not known who started it and `--expect-link` would refuse, so the advice names
+no disconnect and asks you to check the link with `ocx connect status --json` on the Child and
+`ocx link status` on the Home first. On a Desktop installation, the remedy from the existing Desktop advice is kept instead. If the proxy is newer, upgrade the CLI
 or resolve `PATH` to the intended installation. These diagnostics do not repair the service or
 change whether requests are allowed.
 

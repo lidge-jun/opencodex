@@ -1073,6 +1073,14 @@ export function getMainPolicyUsageObservedAt(): number | undefined {
   return oldest;
 }
 
+/** When the current main identity's policy reading last measured one window, if it ever did. */
+export function getMainPolicyWindowObservedAt(period: "short" | "weekly" | "monthly"): number | undefined {
+  hydrateAccountQuotasFromDisk();
+  if (!mainPolicyQuota || mainPolicyQuota.identityKey !== getObservedMainQuotaIdentityKey()) return undefined;
+  if (mainPolicyUsageObservation?.identityKey !== mainPolicyQuota.identityKey) return undefined;
+  return mainPolicyUsageObservation.at[(period + "Percent") as PolicyUsageWindow];
+}
+
 /** An owned identity observation may retire legacy main quota only when its retained policy tag proves replacement. */
 export function discardMismatchedMainQuota(): void {
   hydrateAccountQuotasFromDisk();
