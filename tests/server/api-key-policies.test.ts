@@ -689,6 +689,30 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(config.apiKeys![0]!)[0]?.used).toBe(120);
   });
 
+  test.each([
+    ["an injected writer saves it", (config: OcxConfig) => runModelRenameStartupMigration(config, { project: projectModelRenames, save: () => {} })],
+    // No config file in the test home: the renames apply in memory for the run.
+    ["persistence is unavailable", (config: OcxConfig) => runModelRenameStartupMigration(config)],
+  ])("the model rename startup migration carries the consumption of re-pointed budgets when %s", async (_branch, migrate) => {
+    const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
+    const config: OcxConfig = {
+      port: 0,
+      providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
+      apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" }] })],
+    };
+    apiKeyBudgetStatuses(config.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview" }));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      migrate(config);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max");
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!)[0]?.used).toBe(120);
+  });
+
   test("a model rename keeps the consumption of every budget, re-pointed or kept on the retired id", async () => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
     const config: OcxConfig = {
