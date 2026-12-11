@@ -96,8 +96,10 @@ credential, but its consumption belongs to the request that caused it.
 secret, and a nested hop passes it on. The hop's usage row records it, so its consumption is
 logged under, and counted against the budgets of, the originating key. A hop no caller admitted
 is the local operator's own: Codex role sizing (`src/server/management/codex-role-auto-assign.ts`)
-is captured that way, logged as loopback, charged to no key, and held to the operator's loopback
-paid-combo consent.
+is captured that way, logged as loopback and charged to no key. Its paid-combo consent is the
+operator's on every bind, so it reaches a metered target only through a combo whose own
+`allowMeteredTargets` is true. As for an Advisor consult, a self-fetch key it presents must also have
+`allowMeteredComboTargets` ([Cross-provider consultation](advisor.md#cross-provider-consultation)).
 
 The self-fetch key's budgets never apply to another caller's hop. `captureSelfFetchCredentialPolicy`
 reads that key's scope with `budgets: false`, and `resolveAdmissionModelScope` leaves out the
