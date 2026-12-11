@@ -64,7 +64,7 @@ describe("ocx system codex-restart confirmation", () => {
     [0, { success: false, code: "partially_stopped" }],
     [1, { success: true, code: "enumeration_unavailable", sshAppServer: "unverified" }],
     [1, { success: true, code: "enumeration_unavailable", sshAppServer: "restarted" }],
-    [1, { success: false, code: "partially_stopped", sshAppServer: "replacement_unready" }],
+    [1, { success: false, code: "partially_stopped", sshAppServer: "replacement_unverified" }],
   ] as const)("reports exit %i for %j", async (exitCode, result) => {
     const { deps } = fakeRuntime(() => result);
     const output = spyOn(console, "log").mockImplementation(() => {});

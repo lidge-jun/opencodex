@@ -17,8 +17,10 @@ import type { CodexRestartServiceIo } from "../../src/codex/app-server-restart-s
 import { resetCodexAppServerCatalogStateCache } from "../../src/codex/app-server-processes";
 import type { CodexAppServerProcess } from "../../src/codex/app-server-processes";
 import type { SshAppServerIo, SshAppServerOwner } from "../../src/codex/app-server-macos-ssh";
+import { areLoadedSshThreadsIdle } from "../../src/codex/app-server-macos-ssh";
 import { handleRestartScopeAfterWrite } from "../../src/cli/restart-scope";
 import { isCodexRestartResponse } from "../../src/lib/codex-restart-contract";
+import { MAX_LOCAL_RPC_PENDING } from "../../src/messaging/rpc";
 
 function proc(pid: number, commandLine = `/opt/codex app-server --pid ${pid}`): CodexAppServerProcess {
   return { pid, commandLine };
@@ -711,6 +713,8 @@ describe("desktop picker freshness decides the desktop restart (#4761)", () => {
 
 
 describe("macOS dashboard restart of the SSH control socket", () => {
+  const noLocalServers = { platform: "darwin", listSnapshots: () => [] } as const;
+
   function fixture() {
     const owner: SshAppServerOwner = { pid: 41, startedAtMs: 100, socket: "/tmp/control.sock" };
     const replacement: SshAppServerOwner = { ...owner, pid: 42, startedAtMs: 200 };
@@ -745,16 +749,44 @@ describe("macOS dashboard restart of the SSH control socket", () => {
     return { owner, replacement, ssh, io, events, now: () => now, setOwner: (candidate: SshAppServerOwner | null) => { current = candidate; } };
   }
 
-  test("CLI post-write restart refuses an app-server whose ownership is unknown", async () => {
+  test("CLI post-write restart continues locally when SSH ownership is unknown", async () => {
     const { ssh, events } = fixture();
     ssh.owner = async () => ({ kind: "unknown" });
     const messages: string[] = [];
     const result = await handleRestartScopeAfterWrite({ appServers: true, desktopApp: true }, {
       log: value => messages.push(String(value)), error: value => messages.push(String(value)),
-    }, ssh);
-    expect(events).toEqual([]);
-    expect(result).toEqual({ restartIncomplete: true });
+    }, ssh, {
+      platform: "darwin", getuid: () => 501,
+      listSnapshots: () => [
+        { pid: 41, uid: 501, commandLine: "/tmp/codex app-server --listen unix:///tmp/control.sock" },
+        { pid: 60, uid: 501, commandLine: "/usr/local/bin/codex app-server --listen stdio://" },
+      ],
+      kill: (pid, signal) => events.push(`stop:${pid}:${signal}`),
+      isAlive: () => true, waitExit: () => true,
+    });
+    expect(events).toEqual(["stop:60:SIGTERM"]);
+    expect(result.restartIncomplete).toBe(true);
+    expect(result.appServers?.restart?.stopped).toEqual([60]);
+    expect(result.desktopApp).toBeDefined();
     expect(messages.join(" ")).toContain("could not be verified");
+  });
+
+  test("checks more idle SSH threads than the transport allows in flight at once", async () => {
+    const ids = ["1", "2", "3", "4", "5", "6"];
+    const checked: string[] = [];
+    let inFlight = 0;
+    const connection = {
+      loadedPage: async () => ({ data: ids, nextCursor: null }),
+      readThread: async (id: string) => {
+        expect(++inFlight).toBeLessThanOrEqual(MAX_LOCAL_RPC_PENDING);
+        await Promise.resolve();
+        inFlight -= 1;
+        checked.push(id);
+        return { id, name: null, status: "idle" as const };
+      },
+    };
+    expect(await areLoadedSshThreadsIdle(connection)).toBe(true);
+    expect(checked).toEqual(ids);
   });
 
   test("syncs before replacing the idle SSH server and waits for readiness", async () => {
@@ -842,7 +874,7 @@ describe("macOS dashboard restart of the SSH control socket", () => {
     ssh.idle = async () => false;
     const result = await handleRestartScopeAfterWrite({ appServers: true, desktopApp: false, allowForce: false }, {
       log() {}, error() {},
-    }, ssh);
+    }, ssh, noLocalServers);
     expect(events).toEqual([]);
     expect(result.restartIncomplete).toBe(true);
   });
@@ -852,7 +884,7 @@ describe("macOS dashboard restart of the SSH control socket", () => {
     ssh.stop = ({ pid }, signal) => { events.push(`stop:${pid}:${signal}`); };
     const result = await handleRestartScopeAfterWrite({ appServers: true, desktopApp: false, allowForce: false }, {
       log() {}, error() {},
-    }, ssh);
+    }, ssh, noLocalServers);
     expect(events).toEqual(["stop:41:SIGTERM"]);
     expect(now()).toBe(6_000);
     expect(result.restartIncomplete).toBe(true);
@@ -868,7 +900,7 @@ describe("macOS dashboard restart of the SSH control socket", () => {
     };
     const result = await performCodexRestart(io);
     expect(result.success).toBe(false);
-    expect(result.sshAppServer).toBe("replacement_unready");
+    expect(result.sshAppServer).toBe("replacement_unverified");
     expect(result.desktopApp?.relaunch).toBe("started");
     expect(events.at(-1)).toBe("desktop");
     expect(result.failed).toEqual([41]);

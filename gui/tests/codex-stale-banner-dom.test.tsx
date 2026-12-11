@@ -157,6 +157,21 @@ test("a restart from the PAGE-HEAD button refreshes staleness", async () => {
   expect(reloads).toBe(1);
 });
 
+test("refreshes staleness after local stops even when SSH could not be verified", async () => {
+  let reloads = 0;
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async () => new Response(JSON.stringify(restartBody({ sshAppServer: "unverified" })), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  render(<Harness initialState="stale" onReload={() => { reloads += 1; }} />);
+  await clickAndAnswer(host.querySelector('[data-testid="head"]') as HTMLButtonElement, "accept");
+  expect(reloads).toBe(1);
+  expect(reports[0]?.tone).toBe("warn");
+});
+
 test("a restart from the BANNER button refreshes staleness through the same path", async () => {
   let reloads = 0;
   Object.defineProperty(globalThis, "fetch", {

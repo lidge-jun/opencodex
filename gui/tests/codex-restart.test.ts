@@ -30,12 +30,19 @@ describe("dashboard restart notices", () => {
   });
 
   test("distinguishes unavailable local enumeration and an unready SSH replacement", () => {
-    expect(describeCodexRestart({ ...ssh, code: "enumeration_unavailable" }, t)).toEqual({
+    expect(describeCodexRestart({ ...ssh, stateBefore: "unknown", code: "enumeration_unavailable" }, t)).toEqual({
       message: "dash.codexSshRestartDone dash.codexRestartLocalUnknown", tone: "warn",
     });
-    expect(describeCodexRestart({ ...ssh, sshAppServer: "replacement_unready", success: false, code: "partially_stopped", failed: [4242] }, t)).toEqual({
-      message: "dash.codexSshReplacementUnready", tone: "warn",
+    expect(describeCodexRestart({ ...ssh, sshAppServer: "replacement_unverified", success: false, code: "partially_stopped", failed: [4242] }, t)).toEqual({
+      message: "dash.codexSshReplacementUnverified", tone: "warn",
     });
+  });
+
+  test("reports an unverified local state even when the SSH outcome is busy", () => {
+    expect(describeCodexRestart({
+      ...STOPPED, stateBefore: "unknown", sshAppServer: "busy", sshAppServerPid: 4242,
+      code: "partially_stopped", success: false, stopped: [], surviving: [4242],
+    }, t)).toEqual({ message: "dash.codexSshRestartBusy dash.codexRestartLocalUnknown", tone: "warn" });
   });
 });
 
