@@ -1,7 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { costResult } from "../../src/server/management/shared";
-import { estimateRequestCost, resolveMatchedPrice } from "../../src/usage/cost";
+import { aggregateAttemptUsage } from "../../src/server/request-log-attempt-usage";
+import { estimateAttemptCost, estimateComboCost, estimateRequestCost, resolveMatchedPrice } from "../../src/usage/cost";
+import { normalizePersistedUsageRow, type PersistedUsageAttempt } from "../../src/usage/log";
 import { refreshPriceCatalogs } from "../../src/usage/price-catalog";
+import { registerProviderPricing } from "../../src/usage/provider-pricing";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import type { OcxConfig } from "../../src/types";
 import { installCatalogSandbox, MODELS_DEV_URL } from "../helpers/price-catalog-fixtures";
@@ -80,6 +83,106 @@ describe("price resolution tiers", () => {
     expect(resolveMatchedPrice("acme", "openai/zephyr-flash-2")).toBeNull();
     expect(resolveMatchedPrice("acme", "zd/zephyr-flash-2")).toBeNull();
     expect(resolveMatchedPrice("acme", "qwen3:8b")).toBeNull();
+  });
+});
+
+describe("provider pricing", () => {
+  const MODEL = "zephyr-flash-2";
+  const REFERENCE = { provider: "anthropic", modelId: "claude-haiku-5-5" };
+  const BILL = { input: 0.25, output: 0.5, cacheRead: 0, cacheWrite: 0 };
+  let unregister: (() => void) | undefined;
+  afterEach(() => unregister?.());
+
+  test("uses the referenced compiled rate and prompt band ahead of the online catalog", async () => {
+    configure({ acme: {}, anthropic: { modelCosts: { [REFERENCE.modelId]: ZERO } } });
+    await loadCatalog();
+    expect(resolveMatchedPrice("acme", MODEL)?.source).toBe("models-dev");
+    unregister = registerProviderPricing("acme", { priceReference: id => id === MODEL ? REFERENCE : undefined });
+    expect(resolveMatchedPrice("other-relay", MODEL)?.source).toBe("models-dev");
+    expect(resolveMatchedPrice("acme", MODEL, undefined, undefined, { allowModelLevelFallback: false })).toBeNull();
+    expect(resolveMatchedPrice("acme", MODEL)).toMatchObject({
+      provider: "acme", modelId: MODEL, reference: REFERENCE, cost4: { input: 0.1, output: 0.5 },
+    });
+
+    const input = {
+      provider: "acme", model: MODEL, usageStatus: "reported" as const,
+      usage: { inputTokens: 150_000, outputTokens: 1_000, providerCost: BILL },
+    };
+    const request = estimateRequestCost(input);
+    expect(request?.contextTier).toBe("long");
+    expect(request?.cost.total).toBeCloseTo(0.0775, 9);
+    expect(estimateAttemptCost({ ...input, ordinal: 1 })).toMatchObject({ contextTier: "long", cost: request!.cost });
+    expect(estimateRequestCost({ ...input, usage: { ...input.usage, inputTokens: 100_000 } })?.contextTier).toBeUndefined();
+
+    configure({ acme: { modelCosts: { [MODEL]: ZERO } } });
+    expect(estimateRequestCost(input)?.cost.total).toBe(0);
+    expect(resolveMatchedPrice("acme", MODEL)?.source).toBe("user");
+    configure({ acme: {} });
+    unregister();
+    expect(resolveMatchedPrice("acme", MODEL)?.source).toBe("models-dev");
+  });
+
+  test("reads only the named compiled vendor and falls through when the reference is missing", async () => {
+    configure({ acme: {}, "other-relay": { modelCosts: { [MODEL]: ZERO } } });
+    await loadCatalog();
+    unregister = registerProviderPricing("acme", { priceReference: () => ({ provider: "other-relay", modelId: MODEL }) });
+    expect(resolveMatchedPrice("acme", MODEL)?.source).toBe("models-dev");
+    const detachPrevious = unregister;
+    unregister = registerProviderPricing("acme", {
+      priceReference: () => ({ provider: "other-relay", modelId: REFERENCE.modelId }),
+      skipOnlineCatalog: true,
+    });
+    detachPrevious();
+    expect(resolveMatchedPrice("acme", MODEL)).toBeNull();
+  });
+
+  test("uses a measured reported charge only for an opted-in provider without a matched rate", async () => {
+    configure({ acme: { priceMultiplier: 2 } });
+    await loadCatalog();
+    const input = { provider: "acme-p123abc", model: MODEL, usageStatus: "reported" as const, usage: { ...USAGE, providerCost: BILL } };
+    expect(estimateRequestCost(input)?.price?.source).toBe("models-dev");
+    unregister = registerProviderPricing("acme", { skipOnlineCatalog: true });
+    expect(estimateRequestCost(input)).toBeNull();
+    unregister = registerProviderPricing("acme", { skipOnlineCatalog: true, acceptReportedCost: true });
+    const expected = { cost: { ...BILL, total: 0.75 }, estimated: true };
+    expect(estimateRequestCost(input)).toMatchObject(expected);
+    const attempt = { ...input, ordinal: 1 };
+    expect(estimateAttemptCost(attempt)).toMatchObject(expected);
+    expect(estimateComboCost([attempt, { ...attempt, ordinal: 2 }])?.cost.total).toBe(1.5);
+    expect(estimateRequestCost({ ...input, provider: "other-relay", model: "unknown-model-9" })).toBeNull();
+    expect(estimateRequestCost({ ...input, usageStatus: "unreported" })).toBeNull();
+    expect(estimateRequestCost({ ...input, usage: USAGE })).toBeNull();
+    expect(estimateRequestCost({ ...input, usage: { ...USAGE, providerCost: ZERO } })?.cost.total).toBe(0);
+    for (const providerCost of [
+      { ...BILL, input: -1 },
+      { ...BILL, output: NaN },
+      { ...BILL, output: Infinity },
+      { ...BILL, input: Number.MAX_VALUE, output: Number.MAX_VALUE },
+    ]) {
+      expect(estimateRequestCost({ ...input, usage: { ...USAGE, providerCost } })).toBeNull();
+    }
+    expect(estimateAttemptCost(attempt, undefined, undefined, undefined, new Map([["acme", 1]]))).toMatchObject(expected);
+    const creditAttempt = { ...attempt, usage: { ...attempt.usage, providerCredits: 1 } };
+    expect(estimateAttemptCost(creditAttempt, undefined, undefined, undefined, new Map([["acme", 1]]))).toBeNull();
+  });
+
+  test("persists complete charges on requests and attempts and drops incomplete aggregates", () => {
+    const attempt: PersistedUsageAttempt = {
+      ordinal: 1, provider: "acme", model: MODEL, adapter: "openai-chat", status: 200, durationMs: 1,
+      sendCount: 1, recoveryKinds: [], usageStatus: "reported", usage: { ...USAGE, providerCost: BILL },
+    };
+    const row = {
+      requestId: "acme-1", timestamp: 1, provider: attempt.provider, model: MODEL, status: 200,
+      durationMs: 1, usageStatus: "reported", usage: attempt.usage, attempts: [attempt],
+    };
+    const persisted = normalizePersistedUsageRow(row);
+    expect(persisted?.usage?.providerCost).toEqual(BILL);
+    expect(persisted?.attempts?.[0]?.usage?.providerCost).toEqual(BILL);
+    expect(normalizePersistedUsageRow({ ...row, usage: { ...USAGE, providerCost: { input: 1 } } })?.usage).toEqual(USAGE);
+    expect(aggregateAttemptUsage([attempt, { ...attempt, ordinal: 2 }]).usage?.providerCost)
+      .toEqual({ input: 0.5, output: 1, cacheRead: 0, cacheWrite: 0 });
+    expect(aggregateAttemptUsage([attempt, { ...attempt, ordinal: 2, usage: undefined }]).usage?.providerCost).toBeUndefined();
+    expect(aggregateAttemptUsage([attempt, { ...attempt, ordinal: 2, sendCount: 0, usage: undefined }]).usage?.providerCost).toEqual(BILL);
   });
 });
 

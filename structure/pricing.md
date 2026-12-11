@@ -152,13 +152,34 @@ Renamed Anthropic API-key providers inherit Fast opt-in for the official HTTPS o
 
 Price resolution in `src/usage/cost.ts` runs in a fixed order and `MatchedPrice.source` records the
 winner: `user` (`providers.<name>.modelCosts`, shown as manual) > `expected` or `jawcode` (verified
-official override, bundled jawcode bundle, expected overlay, jawcode model-level vendor price, shown
-as official) > `models-dev` > `openrouter` > unknown. The last two tiers run only where the
-model-level fallback would otherwise return null, and only when the caller leaves
+official override, bundled jawcode bundle, expected overlay, jawcode model-level vendor price,
+optional provider reference, shown as official) > `models-dev` > `openrouter` > unknown. The online
+tiers run only where the model-level fallback would otherwise return null, and only when the caller leaves
 `allowModelLevelFallback` on. A catalog price has `status: "verified-derived"`, so `estimated` is
 true; `sourceRef` is the feed URL and `verifiedAt` the fetch time. A user price, including explicit
 all-zero rates, is never replaced or scaled. Routing traces can identify an online price source,
 but treat its amount as unknown for cost caps and scoring.
+
+### Provider pricing registrations
+
+`registerProviderPricing` in `src/usage/provider-pricing.ts` installs a policy for one usage pricing
+namespace. After the operator and local catalog lookups, it can map a model to an exact compiled
+vendor row. The row's prompt-length band follows the reference. Tiers and multipliers that price
+the route still use the routed provider and model. The reference lookup reads compiled rows only.
+It does not use the referenced provider's operator rates, lookup hook or online catalog.
+`skipOnlineCatalog` disables the online fallback for the namespace. A caller that disables
+`allowModelLevelFallback` also disables reference lookup.
+
+If no rate resolves, `acceptReportedCost` lets request and attempt estimates use the USD buckets
+in measured `OcxUsage.providerCost` with normalized tokens. A configured credit charge keeps its
+existing precedence. The estimator uses the reported amount as received, without applying the
+route's tier or multiplier. `src/usage/provider-cost.ts` validates the four nonnegative finite
+buckets and their sum. The usage log retains valid charges on request and attempt rows and
+aggregates them only when every dispatched attempt reports a complete charge.
+Registering or detaching a policy changes `userCostOverlayVersion()` so memoized prices and usage
+totals pick up the change.
+
+### Online catalogs
 
 `src/usage/price-catalog.ts` owns the two public lists. A model matches a row by
 `priceCatalogKey`: only the known `cn:` channel prefix, case, dots versus hyphens and a `[...]`

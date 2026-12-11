@@ -1,5 +1,6 @@
 import { usageTotalTokens, type PersistedUsageAttempt, type UsageStatus } from "../usage/log";
 import { sumCreditReadings } from "../usage/credit-billing";
+import { sumProviderCosts } from "../usage/provider-cost";
 import type { OcxUsage } from "../types";
 
 interface FinalizedUsageResult {
@@ -48,7 +49,9 @@ export function aggregateAttemptUsage(
   const cacheCreationInputTokens = sumOptional("cacheCreationInputTokens");
   const cacheCreation1hInputTokens = sumOptional("cacheCreation1hInputTokens");
   const reasoningOutputTokens = sumOptional("reasoningOutputTokens");
-  const providerCredits = sumCreditReadings(attempts.filter(dispatched).map(attempt => attempt.usage?.providerCredits));
+  const sent = attempts.filter(dispatched);
+  const providerCredits = sumCreditReadings(sent.map(attempt => attempt.usage?.providerCredits));
+  const providerCost = sumProviderCosts(sent.map(attempt => attempt.usage?.providerCost));
   const totalTokens = usages.reduce(
     (sum, usage) => sum + (usageTotalTokens(usage) ?? 0),
     0,
@@ -63,6 +66,7 @@ export function aggregateAttemptUsage(
     ...(cacheCreation1hInputTokens !== undefined ? { cacheCreation1hInputTokens } : {}),
     ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     ...(providerCredits !== undefined ? { providerCredits } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(status === "estimated" ? { estimated: true } : {}),
     ...(usages.every(usage => usage.upstreamReported) ? { upstreamReported: true as const } : {}),
   };
