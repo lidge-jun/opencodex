@@ -51,6 +51,13 @@ describe("classifyExternalModel", () => {
     expect(row.id).toBe("SEK-glm-4.7-flash");
     expect(row.nativeId).toBe("seek/glm-4.7-flash");
   });
+
+  test("keeps the policy destination of an account-qualified row", () => {
+    const row = classifyExternalModel({ id: "work/gpt-5.5", owned_by: "openai", policy_id: "openai/gpt-5.5" });
+    expect(row.id).toBe("work/gpt-5.5");
+    expect(row.policyId).toBe("openai/gpt-5.5");
+    expect(row.nativeId).toBeUndefined();
+  });
 });
 
 describe("policyDestinations", () => {
@@ -76,6 +83,20 @@ describe("policyDestinations", () => {
   test("keeps an id with a double dash when no listed base explains it", () => {
     const rows = [classifyExternalModel({ id: "local/model--v2", owned_by: "local" })];
     expect(policyDestinations(rows)).toEqual([{ id: "local/model--v2", provider: "local" }]);
+  });
+
+  test("names account-qualified rows and their effort and fast siblings by policy_id", () => {
+    const rows = [
+      { id: "work/gpt-5.5", owned_by: "openai", policy_id: "openai/gpt-5.5" },
+      { id: "work/gpt-5.5--high", owned_by: "openai", policy_id: "openai/gpt-5.5" },
+      { id: "work/gpt-5.5--fast", owned_by: "openai", policy_id: "openai/gpt-5.5" },
+      { id: "home/gpt-5.5", owned_by: "openai", policy_id: "openai/gpt-5.5" },
+      { id: "home/gpt-5.4-mini", owned_by: "openai", policy_id: "openai/gpt-5.4-mini" },
+    ].map(classifyExternalModel);
+    expect(policyDestinations(rows)).toEqual([
+      { id: "openai/gpt-5.5", provider: "openai" },
+      { id: "openai/gpt-5.4-mini", provider: "openai" },
+    ]);
   });
 });
 
