@@ -87,7 +87,6 @@ export type {
   StorageCleanupPolicy,
   OcxCustomModel,
   OcxApiKeyEntry,
-  OcxApiKeyBudget,
   OcxClientIntegrationsConfig,
   OcxOpencodeClientExportConfig,
   OcxConfigRebaseProvenance,
@@ -166,3 +165,4 @@ export type {
 } from "./types/accounts";
 
 export type { OcxTelemetryConfig, OcxTelemetryDecision } from "./types/telemetry";
+export type { OcxApiKeyBudget } from "./types/api-key-policy";
