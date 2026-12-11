@@ -13,7 +13,7 @@ import {
 } from "../api-access-models";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { createBoundedFetch } from "../bounded-fetch";
-import { invalidateClientResource } from "../client-resource";
+import { invalidateClientResource, setClientResourceData } from "../client-resource";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { useKeyDisclosure } from "../use-key-disclosure";
@@ -124,6 +124,18 @@ function validPendingRotation(value: ApiKeyEntry["pendingRotation"] | unknown): 
   return typeof pending.id === "string" && !!pending.id
     && typeof pending.createdAt === "string" && !Number.isNaN(Date.parse(pending.createdAt))
     && typeof pending.expiresAt === "string" && !Number.isNaN(Date.parse(pending.expiresAt));
+}
+
+/**
+ * A key after the server accepted a PATCH. The answer carries its name and whole policy view, and
+ * a policy field it omits is cleared; prefix, usage and pending rotation stay as last read.
+ */
+function withSavedPolicy(entry: ApiKeyEntry, saved: Partial<ApiKeyEntry>): ApiKeyEntry {
+  const {
+    status: _status, allowedProviders: _providers, allowedModels: _models, allowMeteredComboTargets: _metered,
+    disabled: _disabled, expiresAt: _expiresAt, budgets: _budgets, ...kept
+  } = entry;
+  return { ...kept, ...saved };
 }
 
 /**
@@ -262,6 +274,9 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
   const keysState = keysResource.state;
   const modelsState = modelsResource.state;
   const keysData = keysState.data ?? cachedKeys;
+  /** The key list as last rendered, read after an await, when the closure's copy may be stale. */
+  const latestKeysData = useRef(keysData);
+  useLayoutEffect(() => { latestKeysData.current = keysData; }, [keysData]);
   const models = modelsState.data ?? cachedModels ?? EMPTY_MODELS;
   const keys = keysData?.keys ?? [];
   const endpoints = keysData?.endpoints ?? seedEndpointsFromApiBase(apiBase);
@@ -404,6 +419,19 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       // The detail pane renders this failure next to the draft it concerns; a
       // page-level banner would say it twice and outlive the key.
       if (!res.ok) return false;
+      if (currentApiBase.current !== apiBase) {
+        invalidateClientResource(keysResourceKey);
+        return true;
+      }
+      // Publish the server's answer before the save resolves. An editor that builds its next
+      // change from the whole list (budgets) must never start from the list before this save.
+      const saved = await readJsonIfOk<Partial<ApiKeyEntry>>(res);
+      const current = latestKeysData.current;
+      if (saved?.id === body.id && typeof saved.name === "string" && current) {
+        const next = { ...current, keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, saved) : key) };
+        writeSessionListCacheEntry(keysCacheKey, next);
+        setClientResourceData(keysResourceKey, next);
+      }
       refreshKeys();
       return true;
     } catch {

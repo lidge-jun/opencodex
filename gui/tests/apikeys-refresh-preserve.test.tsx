@@ -236,3 +236,89 @@ test("successful key delete keeps last-good keys visible when follow-up refresh 
     testWindow.close();
   }
 });
+
+test("a budget edit starts from the list the server confirmed, not from a refresh still in flight", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const budget = (id: string, limit: number) => ({
+    id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  });
+  const patches: Array<Record<string, unknown>> = [];
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) {
+        return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active", budgets: [budget("b1", 10), budget("b2", 20)] }] });
+      }
+      // The follow-up refresh never lands: only the PATCH answer can tell the pane what was saved.
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as { id: string; budgets: Array<{ id: string; limit: number }> | null };
+      patches.push(body);
+      const kept = (body.budgets ?? []).map(entry => budget(entry.id, entry.limit));
+      return Response.json({
+        id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt, status: "active",
+        ...(kept.length > 0 ? { budgets: kept } : {}),
+      });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    const removeButtons = () => [...container.querySelectorAll<HTMLButtonElement>(".akp-budget-remove")];
+    expect(removeButtons()).toHaveLength(2);
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(patches.at(-1)?.budgets).toEqual([{ id: "b2", metric: "usd", limit: 20, period: "month" }]);
+    expect(removeButtons()).toHaveLength(1);
+
+    // Removing the last budget sends an empty list; building it from the pre-save entry
+    // would resurrect the budget removed a moment ago.
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(patches.at(-1)?.budgets).toBeNull();
+    expect(removeButtons()).toHaveLength(0);
+    expect(container.textContent).toContain("No budget. This key can spend without limit.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
