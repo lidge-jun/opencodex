@@ -814,7 +814,12 @@ until it resets: HTTP 403 with `type: model_not_allowed_for_key`,
 `code: key_budget_exceeded` and `resets_at` (in epoch seconds, when the
 destination reopens: the latest reset among the exhausted budgets covering it,
 absent when one of them is a `total` budget). A combo skips the closed target
-and tries its next one. `/v1/models`, the Gemini model list, model lookup and
+and tries its next one. When every target of a combo is closed, the combo
+answers with the refusal of the target that reopens first among those a budget
+closed, with that target's `resets_at`. A target closed by a `total` budget
+decides only when no other target reopens. A combo with no target closed by a
+budget gets a plain scope refusal, without `code` or `resets_at`.
+`/v1/models`, the Gemini model list, model lookup and
 `:countTokens`, and Ollama `/api/tags` and `/api/show` keep listing the model,
 and only generation is refused. A disabled or
 expired key is refused like an unknown key (401). `--enable` and

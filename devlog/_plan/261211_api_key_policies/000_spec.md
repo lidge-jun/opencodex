@@ -122,6 +122,11 @@ la destination rouvre : la réinitialisation la plus tardive parmi les budgets �
 couvrent, et il est absent si l'un d'eux est un budget `total`. Le 403 évite les boucles de
 nouvelle tentative qu'un 429 déclencherait chez Codex et les SDK.
 
+Un combo dont toutes les cibles sont fermées répond avec le refus de la cible qui rouvre le plus
+tôt parmi celles qu'un budget a fermées, avec son `resets_at`. Une cible fermée par un budget
+`total` ne décide que si aucune autre cible ne rouvre. Un combo dont aucune cible n'est fermée
+par un budget reçoit un refus de périmètre simple, sans `code` ni `resets_at`.
+
 `/v1/models`, le catalogue Gemini (liste, `GET /v1beta/models/{model}`, `:countTokens`) et Ollama
 `/api/tags` et `/api/show` continuent de lister le périmètre statique de la clé : un modèle dont le
 budget est épuisé reste visible, et seule la génération reçoit le refus ci-dessus.
