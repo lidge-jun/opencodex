@@ -254,3 +254,20 @@ describe("the credential a loopback-bind self-fetch presents", () => {
     } finally { registration.release(); }
   });
 });
+
+describe("the credential a self-fetch presents to a bind that requires admission", () => {
+  const FLEET_KEY = "ocx_data_" + "e".repeat(40);
+  test.each([
+    ["disabled", { disabled: true }],
+    ["expired", { expiresAt: "2026-01-02T00:00:00.000Z" }],
+  ] as const)("a first key that is %s is never offered; the first active key carries the consult", async (_label, inactive) => {
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra",
+      apiKeys: [key("host", HOST_KEY, inactive), key("fleet", FLEET_KEY), key("caller", CALLER_KEY)] });
+    const serve = listener(h.config);
+    const seen = routeSelfFetch(h.config, serve, false);
+    await workerTurn(serve, CALLER_KEY);
+    expect(seen).toEqual([{ status: 200, presented: FLEET_KEY }]);
+    expect(h.expertCalls).toBe(1);
+    expect(h.workerBodies[1]!).toContain(ADVICE);
+  });
+});

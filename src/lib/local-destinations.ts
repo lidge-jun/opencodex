@@ -41,6 +41,7 @@ import { isIP } from "node:net";
 import { effectiveLoopbackListenerPort, isLoopbackHostname, isWildcardHostname, shouldInjectApiAuthHeader } from "../codex/loopback-target";
 import { probeHostname } from "../server/proxy-liveness";
 import { resolveDataPlaneAdmissionSecret } from "../server/auth-cors";
+import { apiKeyStatus } from "../server/api-key-budgets/policy";
 import { loadServiceTokenFromFile, serviceApiTokenFilePath } from "./service-secrets";
 import type { OcxConfig } from "../types";
 
@@ -157,6 +158,7 @@ export function localAdmissionToken(
 function localAdmissionTokenCandidates(
   config: Pick<OcxConfig, "apiKeys"> | undefined,
   env: NodeJS.ProcessEnv,
+  configuredKeys: OcxConfig["apiKeys"] = config?.apiKeys,
 ): string[] {
   const candidates: string[] = [];
   const envToken = env.OPENCODEX_API_AUTH_TOKEN?.trim();
@@ -170,7 +172,7 @@ function localAdmissionTokenCandidates(
   // by something that is not a credential at all, and sending that as one leaks file contents
   // into a request header. Configured keys are never checked, so no existing key can be broken.
   if (fileToken && ADMISSION_TOKEN_SHAPE.test(fileToken)) candidates.push(fileToken);
-  const configured = config?.apiKeys?.find(entry => entry.key.trim().length > 0)?.key.trim();
+  const configured = configuredKeys?.find(entry => entry.key.trim().length > 0)?.key.trim();
   if (configured) candidates.push(configured);
   return candidates;
 }
@@ -183,13 +185,16 @@ function localAdmissionTokenCandidates(
  * applies that key's limits to an internal hop a loopback listener admitted without reading it
  * (#7894). An unrecognized one, such as a hub client key a loopback bind deliberately left out of
  * its admission credentials, is not sent: Chat refuses any credential it cannot resolve.
+ * A disabled or expired configured key is never offered: the data plane refuses it like an
+ * unknown key, so the ladder takes the first active one instead.
  */
 export function selfFetchAdmissionToken(
   config: Pick<OcxConfig, "apiKeys"> | undefined,
   destination: Pick<LocalInferenceDestination, "requiresAdmissionToken">,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  const candidates = localAdmissionTokenCandidates(config, env);
+  const activeKeys = config?.apiKeys?.filter(entry => apiKeyStatus(entry) === "active");
+  const candidates = localAdmissionTokenCandidates(config, env, activeKeys);
   if (destination.requiresAdmissionToken) return candidates[0];
   return candidates.find(token => resolveDataPlaneAdmissionSecret(token, config ?? {}) !== null);
 }

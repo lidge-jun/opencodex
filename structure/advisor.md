@@ -249,9 +249,11 @@ the data plane does not recognize is refused. Other loopback callers keep plain 
 Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the
 unchanged ladder where the destination requires admission, otherwise only the first ladder credential
 this data plane recognizes, so a hub client key a loopback bind left out of its admission credentials
-is not sent. When a loopback listener admitted the hop, `selfFetchHostPolicy` takes paid-combo
-consent from the validated key instead of the loopback default a public bind always refuses; the
-combo's own opt-in and the caller's consent still bind, and the hop keeps loopback transport identity.
+is not sent. Neither branch offers a disabled or expired configured key: the ladder takes the first
+active one, so disabling or expiring `apiKeys[0]` does not refuse every internal hop. When a
+loopback listener admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the
+validated key instead of the loopback default a public bind always refuses; the combo's own opt-in
+and the caller's consent still bind, and the hop keeps loopback transport identity.
 `tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
 
 The host keeps its admission identity and adds the captured caller constraints. Shared scope,
