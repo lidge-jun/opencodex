@@ -72,6 +72,20 @@ describe("access capability workflows preserve consent and handler grammar", () 
       { method: "GET", path: "/api/keys", body: null },
     ]);
   });
+  test("key list prints each key's status so disabled and expired keys stand out", async () => {
+    const io = transport({ keys: [
+      { id: "live-id", name: "live", status: "active", prefix: "p" },
+      { id: "off-id", name: "off", status: "disabled", prefix: "p" },
+      { id: "old-id", name: "old", status: "expired", prefix: "p" },
+      { id: "legacy-id", name: "legacy", prefix: "p" },
+    ] });
+    expect(await handleAccessCommand(["key", "list"], io.deps)).toBe(0);
+    const lines = output.mock.calls.map(call => String(call[0])).join("\n").split("\n");
+    expect(lines[0]).toMatch(/^ID\s+NAME\s+STATUS\s+PREFIX/);
+    const statusOf = (id: string) => lines.find(line => line.startsWith(id + " "))?.split(/\s+/)[2];
+    expect([statusOf("live-id"), statusOf("off-id"), statusOf("old-id"), statusOf("legacy-id")])
+      .toEqual(["active", "disabled", "expired", "-"]);
+  });
   test("scope set replaces named dimensions and preserves repeatable values", async () => {
     const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
     const leaf = capability("access key set");

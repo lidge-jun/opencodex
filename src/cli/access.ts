@@ -55,9 +55,12 @@ function isUtcIsoInstant(value: unknown): value is string {
  * `attributionSince` and `historyTruncated` describe the DATA SET, not a key, so they print
  * once as a footer. Without `attributionSince`, an absent `lastUsedAt` is unreadable: it
  * could mean "never used" or "nothing is attributable yet".
+ *
+ * STATUS is the server's `active`, `disabled` or `expired`. A proxy that predates key
+ * lifecycle sends none, which prints `-` rather than a guessed `active`.
  */
 function formatKeyRows(payload: Record<string, unknown>, keys: Array<Record<string, unknown>>): string[] {
-  const cells: string[][] = [["ID", "NAME", "PREFIX", "REQ 7D", "TOTAL", "LAST USED"]];
+  const cells: string[][] = [["ID", "NAME", "STATUS", "PREFIX", "REQ 7D", "TOTAL", "LAST USED"]];
   // A string that is not an ISO-8601 UTC instant is not attribution data: treat it like an
   // absent field so malformed payloads still render "unavailable" instead of usage values.
   const attributionSince = isUtcIsoInstant(payload.attributionSince) ? payload.attributionSince : undefined;
@@ -69,6 +72,7 @@ function formatKeyRows(payload: Record<string, unknown>, keys: Array<Record<stri
     cells.push([
       String(entry.id ?? ""),
       String(entry.name ?? ""),
+      typeof entry.status === "string" ? entry.status : "-",
       String(entry.prefix ?? ""),
       // One marker spanning both numeric columns: the union guarantees neither exists.
       !usageAvailable ? "unavailable" : ambiguous ? "ambiguous" : num(usage.requests7d),
