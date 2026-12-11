@@ -24,7 +24,19 @@ export function intersectAdmissionPolicies(host: CapturedAdmissionPolicy, caller
     allowMeteredComboTargets: host.allowMeteredComboTargets && caller.allowMeteredComboTargets,
     meteredRequiresComboOptIn: host.meteredRequiresComboOptIn || caller.meteredRequiresComboOptIn,
     fallbackPolicies: [...host.fallbackPolicies, ...caller.fallbackPolicies],
+    usageAttribution: caller.usageAttribution,
   });
+}
+
+/**
+ * Who an internal child's consumption belongs to: the request that caused it. An internal
+ * admission passes on the attribution it inherited, so a nested child still names the original
+ * caller. No admission is the local operator, which consent already treats as loopback.
+ */
+function usageAttributionOf(admission: DataPlaneAdmission | undefined): CapturedAdmissionPolicy["usageAttribution"] {
+  if (admission?.callerPolicy) return admission.callerPolicy.usageAttribution;
+  if (admission?.kind === "configured") return { admissionKind: "configured", apiKeyId: admission.keyId };
+  return { admissionKind: admission?.kind ?? "loopback" };
 }
 
 export function captureAdmissionPolicy(
@@ -41,6 +53,7 @@ export function captureAdmissionPolicy(
       ...(admission?.callerPolicy?.fallbackPolicies ?? []),
       { config: { fallback: config.fallback }, deviceIds: fallbackDeviceIds(config, admission) },
     ],
+    usageAttribution: usageAttributionOf(admission),
   });
 }
 

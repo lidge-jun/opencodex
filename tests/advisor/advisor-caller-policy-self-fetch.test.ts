@@ -27,8 +27,10 @@ import { registerAdvisorAdmissionPolicy, SIDECAR_ADMISSION_POLICY_HEADER, SIDECA
 import { captureAdmissionPolicy } from "../../src/server/capture-admission-policy";
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { apiKeyBudgetStatuses, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests } from "../../src/server/api-key-budgets/runtime";
 import { collectSse } from "../helpers/responses-conformance";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
@@ -269,5 +271,42 @@ describe("the credential a self-fetch presents to a bind that requires admission
     expect(seen).toEqual([{ status: 200, presented: FLEET_KEY }]);
     expect(h.expertCalls).toBe(1);
     expect(h.workerBodies[1]!).toContain(ADVICE);
+  });
+});
+
+describe("whose budget a self-fetch's consumption counts against", () => {
+  const previousHome = process.env.OPENCODEX_HOME;
+  let budgetHome = "";
+  beforeEach(() => {
+    budgetHome = mkdtempSync(join(tmpdir(), "ocx-self-fetch-budgets-"));
+    // The spend lease follows the home: take it again inside this one.
+    releaseSpendHome?.();
+    process.env.OPENCODEX_HOME = budgetHome;
+    releaseSpendHome = acquireOwnedSpendHome();
+    resetApiKeyBudgetRuntime();
+  });
+  afterEach(async () => {
+    releaseSpendHome?.();
+    releaseSpendHome = undefined;
+    await waitForApiKeyBudgetImportForTests();
+    resetApiKeyBudgetRuntime();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(budgetHome);
+  });
+
+  test("a consult the caller's key caused counts against that key, never the self-fetch key", async () => {
+    const expertBudget = () => [{ id: "expert", metric: "requests" as const, limit: 10, period: "month" as const, provider: "expert" }];
+    const host = key("host", HOST_KEY, { budgets: expertBudget() });
+    const caller = key("caller", CALLER_KEY, { budgets: expertBudget() });
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host, caller] });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const serve = listener(h.config);
+    const seen = routeSelfFetch(h.config, serve, false);
+    await workerTurn(serve, CALLER_KEY);
+    // The consult was admitted with the self-fetch key, but the caller's turn caused it.
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    expect(apiKeyBudgetStatuses(caller)[0]?.used).toBe(1);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
   });
 });

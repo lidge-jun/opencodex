@@ -245,22 +245,20 @@ reading any token, so that snapshot carries no key limits. After the capability 
 are validated, Chat therefore also resolves the `x-opencodex-api-key` the self-fetch presents and
 intersects that key's scope, paid-combo consent and fallback device identity; a presented credential
 the data plane does not recognize is refused. Other loopback callers keep plain loopback admission.
-That key's budgets are not imported (`captureSelfFetchCredentialPolicy` resolves its scope with
-`budgets: false`, as routed vision's helper selection in `src/vision/plan.ts` does): the proxy chose
-the key, so its exhausted budget must not close destinations for every caller's internal hops. The
-caller's captured policy already carries the caller's own budget exclusions.
+The proxy chose that key, so its budgets stay out (`budgets: false`, routed vision's check too).
 `tests/advisor/advisor-caller-policy-host-key.test.ts` drives both loopback ingress shapes.
 Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the
 unchanged ladder where the destination requires admission, otherwise only the first ladder credential
 this data plane recognizes, so a hub client key a loopback bind left out of its admission credentials
-is not sent. Neither branch offers a disabled or expired configured key: the ladder takes the first
-active one, so disabling or expiring `apiKeys[0]` does not refuse every internal hop. When a
-loopback listener admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the
-validated key instead of the loopback default a public bind always refuses; the combo's own opt-in
-and the caller's consent still bind, and the hop keeps loopback transport identity.
+is not sent. Neither branch offers a disabled or expired key, taking the first active one. When a loopback
+listener admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the validated key
+instead of the loopback default a public bind always refuses; the combo's own opt-in and the caller's
+consent still bind, and the hop keeps loopback transport identity.
 `tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
 
-The host keeps its admission identity and adds the captured caller constraints. Shared scope,
+The host keeps its admission identity and adds the captured caller constraints. Usage rows do not:
+Chat logs the hop under the policy's `usageAttribution` (the originating admission kind and key id,
+kept through nested hops), so the caller's key, never the self-fetch key, is charged. Shared scope,
 metered-consent and fallback guards require the intersection of caller and host policy for every
 resolved destination, combo pick (including router-collapsed picks), proactive/reactive fallback
 and child invocation. Nested JEV decision turns retain that same admission. Scope intersection
