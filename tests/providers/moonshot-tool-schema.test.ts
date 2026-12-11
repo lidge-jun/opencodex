@@ -123,6 +123,32 @@ describe("Moonshot tool schema normalization (issue #2673)", () => {
     });
   });
 
+  test("treats property names that match schema keywords as names, not keywords", async () => {
+    const member = { $ref: "#/$defs/Str", description: "d" };
+    const parameters = await emittedParameters("https://api.moonshot.ai/v1", {
+      name: "keyword_named_properties",
+      description: "Properties named like schema keywords.",
+      parameters: {
+        type: "object",
+        properties: {
+          value: structuredClone(member),
+          default: structuredClone(member),
+          enum: structuredClone(member),
+          properties: structuredClone(member),
+        },
+        $defs: { Str: { type: "string", minLength: 1 } },
+      },
+    });
+
+    const properties = parameters?.properties as Record<string, unknown>;
+    const expected = { type: "string", minLength: 1, description: "d" };
+    // Every member is a schema and is repaired the same way, whatever its name.
+    for (const name of ["value", "default", "enum", "properties"]) expect(properties[name]).toEqual(expected);
+    // The name map itself gains no keywords, so no phantom parameter appears.
+    expect(Object.keys(properties).sort()).toEqual(["default", "enum", "properties", "value"]);
+    expect(siblingRefPaths(parameters)).toEqual([]);
+  });
+
   test("leaves a bare $ref pointing at its definition", async () => {
     const parameters = await emittedParameters("https://api.kimi.com/coding/v1", {
       name: "automation_update",
