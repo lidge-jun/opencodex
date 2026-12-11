@@ -136,6 +136,23 @@ describe("access capability workflows preserve consent and handler grammar", () 
     expect(await handleAccessCommand(["key", "set", "Fixture", "--budget", "euros:5/month", "--json"], refused.deps)).toBe(2);
     expect(refused.requests).toEqual([]);
   });
+  test("enable, an expiry instant and clear-budgets reach the PATCH as sent", async () => {
+    const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+    expect(await handleAccessCommand([
+      "key", "set", "Fixture", "--enable", "--expires", "2027-01-31T00:00:00+01:00", "--clear-budgets", "--json",
+    ], io.deps)).toBe(0);
+    // The server parses and normalizes the instant; the CLI passes it through untouched.
+    expect(io.requests[1]).toEqual({ method: "PATCH", path: "/api/keys", body: {
+      id: "fixture-id", disabled: false, expiresAt: "2027-01-31T00:00:00+01:00", budgets: null,
+    } });
+  });
+  test("contradictory lifecycle or budget options refuse before any request", async () => {
+    for (const flags of [["--disable", "--enable"], ["--budget", "usd:5/day", "--clear-budgets"]]) {
+      const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+      expect(await handleAccessCommand(["key", "set", "Fixture", ...flags, "--json"], io.deps)).toBe(2);
+      expect(io.requests).toEqual([]);
+    }
+  });
   test("ambiguous key name refuses without changing either key", async () => {
     const io = transport({ keys: [{ id: "one", name: "same" }, { id: "two", name: "same" }] });
     expect(capability("access key set").mutates).toBe(true);
