@@ -60,6 +60,20 @@ describe("ocx system codex-restart confirmation", () => {
   });
 
   test.each([
+    [0, { success: true, code: "enumeration_unavailable" }],
+    [0, { success: false, code: "partially_stopped" }],
+    [1, { success: true, code: "enumeration_unavailable", sshAppServer: "unverified" }],
+    [1, { success: true, code: "enumeration_unavailable", sshAppServer: "restarted" }],
+    [1, { success: false, code: "partially_stopped", sshAppServer: "replacement_unready" }],
+  ] as const)("reports exit %i for %j", async (exitCode, result) => {
+    const { deps } = fakeRuntime(() => result);
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await handleSystemCommand(["codex-restart", "--yes"], deps)).toBe(exitCode);
+    } finally { output.mockRestore(); }
+  });
+
+  test.each([
     [{ code: "stopped", stopped: [1, 2], desktopApp: { attempted: false, relaunch: "skipped", reason: "picker_current" } },
       ["Stopped 2 Codex app-server(s)", "left running", "unsaved drafts and pending approvals were kept"], ["may have been lost"]],
     [{ code: "stopped", stopped: [1], desktopApp: { attempted: true, relaunch: "started", stopped: [9], surviving: [], pickerState: "stale" } },

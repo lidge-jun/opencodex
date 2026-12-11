@@ -759,8 +759,13 @@ describe("macOS dashboard restart of the SSH control socket", () => {
 
   test("syncs before replacing the idle SSH server and waits for readiness", async () => {
     const { io, events } = fixture();
+    io.collectState = () => {
+      events.push("classify");
+      return { state: "stale", catalogMtimeMs: 120, processes: [{ pid: 41, startedAtMs: 100 }] };
+    };
     const result = await performCodexRestart(io);
-    expect(events).toEqual(["sync", "stop:41:SIGTERM", "start", "ready"]);
+    expect(events).toEqual(["sync", "classify", "stop:41:SIGTERM", "start", "ready"]);
+    expect(result.stateBefore).toBe("stale");
     expect(result.success).toBe(true);
     expect(result.stopped).toEqual([41]);
     expect(result.sshAppServer).toBe("restarted");
@@ -854,12 +859,74 @@ describe("macOS dashboard restart of the SSH control socket", () => {
   });
 
   test("does not claim success if the replacement is unreachable", async () => {
-    const { ssh, io } = fixture();
+    const { ssh, io, events } = fixture();
     ssh.ready = async () => false;
+    io.desktopPickerState = async () => "stale";
+    io.restartDesktopApp = async () => {
+      events.push("desktop");
+      return { attempted: true, relaunch: "started", stopped: [60], surviving: [] };
+    };
     const result = await performCodexRestart(io);
     expect(result.success).toBe(false);
+    expect(result.sshAppServer).toBe("replacement_unready");
+    expect(result.desktopApp?.relaunch).toBe("started");
+    expect(events.at(-1)).toBe("desktop");
     expect(result.failed).toEqual([41]);
     expect(isCodexRestartResponse(result)).toBe(true);
+  });
+
+  test("retains unknown local enumeration alongside a verified SSH replacement", async () => {
+    const { io } = fixture();
+    io.collectState = () => ({ state: "unknown", catalogMtimeMs: null, processes: [] });
+    const result = await performCodexRestart(io);
+    expect(result.stateBefore).toBe("unknown");
+    expect(result.code).toBe("enumeration_unavailable");
+    expect(result.stopped).toEqual([41]);
+    expect(result.sshAppServer).toBe("restarted");
+    expect(isCodexRestartResponse(result)).toBe(true);
+  });
+
+  test("still syncs and restarts an independent stale desktop when SSH ownership is unknown", async () => {
+    const { ssh, io, events } = fixture();
+    ssh.owner = async () => ({ kind: "unknown" });
+    io.desktopPickerState = async () => "stale";
+    io.restartDesktopApp = async () => {
+      events.push("desktop");
+      return { attempted: true, relaunch: "started", stopped: [60], surviving: [] };
+    };
+    const result = await performCodexRestart(io);
+    expect(events).toEqual(["sync", "desktop"]);
+    expect(result.sshAppServer).toBe("unverified");
+    expect(result.desktopApp?.relaunch).toBe("started");
+  });
+
+  test("uses the executable from process discovery for a desktop bundle in a path with spaces", async () => {
+    const { io } = fixture();
+    const executable = "/Volumes/My Disk/Applications/Codex.app/Contents/Resources/codex";
+    io.listProcesses = () => [{ ...proc(60, `${executable} app-server --listen stdio://`), executable }];
+    io.readStartMs = () => new Map([[60, 1]]);
+    io.restart = targets => ({ requested: targets.map(p => p.pid), stopped: targets.map(p => p.pid), surviving: [], failed: [] });
+    const result = await performCodexRestart(io);
+    expect(result.stopped).toEqual([41, 60]);
+    expect(result.sshAppServerPid).toBe(41);
+  });
+
+  test("explicit CLI sync preserves non-bundle app-server targets and excludes the new SSH listener", async () => {
+    const { ssh, events } = fixture();
+    const result = await handleRestartScopeAfterWrite({ appServers: true, desktopApp: false }, {
+      log() {}, error() {},
+    }, ssh, {
+      platform: "darwin", getuid: () => 501,
+      listSnapshots: () => [
+        { pid: 42, uid: 501, commandLine: "/tmp/codex app-server --listen unix://" },
+        { pid: 60, uid: 501, commandLine: "/usr/local/bin/node /usr/local/bin/codex app-server" },
+      ],
+      kill: (pid, signal) => events.push(`stop:${pid}:${signal}`),
+      isAlive: () => true, waitExit: () => true,
+    });
+    expect(result.sshAppServerRestarted).toBe(true);
+    expect(result.appServers?.restart?.stopped).toEqual([60]);
+    expect(events).toEqual(["stop:41:SIGTERM", "start", "ready", "stop:60:SIGTERM"]);
   });
 
   test("reuses a replacement started by an SSH client during reconnect", async () => {
