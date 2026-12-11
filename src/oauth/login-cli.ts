@@ -5,6 +5,7 @@ import { openUrl } from "../lib/open-url";
 import { createBrowserLaunchReport } from "../lib/browser-launch-notice";
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
 import { loadConfig, saveConfig } from "../config";
+import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { findLiveProxy } from "../server/proxy-liveness";
 import {
   requestBoundLocalProviderReload,
@@ -46,6 +47,8 @@ export interface LoginCliDeps {
   isInteractive?: () => boolean;
   /** Whether a coding agent or CI runner drives this process. Defaults to isAgentDriven(). */
   agentDriven?: () => boolean;
+  /** Test seam: runs after a key is validated and before the config lock for its write is taken. */
+  beforeKeyLoginCommit?: () => void;
 }
 
 /**
@@ -360,6 +363,31 @@ export async function commitKeyLoginProvider(
 }
 
 /**
+ * Persist a key-login row only if the saved row still points where the person confirmed.
+ * The read, the comparison and the write share one config-mutation lock, so a write that lands
+ * after an earlier read (validation, prompts) is seen here and never overwritten.
+ */
+export function persistKeyLoginProviderIfUnchanged(
+  name: string,
+  provider: OcxProviderConfig,
+  confirmedDestination: string | undefined,
+): { merged: OcxProviderConfig } | { refusal: string } {
+  return withConfigMutationLockSync(() => {
+    const config = loadConfig();
+    if (config.providers[name]?.baseUrl !== confirmedDestination) {
+      return { refusal: `The "${name}" provider changed while the key was being checked. Nothing saved; run the login again.` };
+    }
+    const collision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, name);
+    if (collision) return { refusal: `Error: ${collision}.` };
+    const merged = mergeKeyLoginProviderRow(provider, config.providers[name]);
+    initializeProviderModelSelection(name, merged, config.providers[name], config);
+    config.providers[name] = merged;
+    saveConfig(config);
+    return { merged };
+  });
+}
+
+/**
  * The base URL of a saved row that a key login would move to another destination, or null.
  * A same-named custom provider (for example a self-hosted gateway saved as `atlara`) must not be
  * replaced by the preset's URL just because someone ran `ocx login <name>`.
@@ -429,19 +457,15 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
     process.exit(1);
   }
   const provider = providerConfigFromKeyLoginProvider(def, key, baseUrl);
-  const config = loadConfig();
-  // Re-check at the write: the row may have changed while the key was being validated.
-  if (config.providers[name]?.baseUrl !== confirmedDestination) {
-    console.error(`The "${name}" provider changed while the key was being checked. Nothing saved; run the login again.`);
+  deps.beforeKeyLoginCommit?.();
+  // Re-check at the write, under the config lock: the row may have changed since it was last read.
+  const persisted = persistKeyLoginProviderIfUnchanged(name, provider, confirmedDestination);
+  if ("refusal" in persisted) {
+    console.error(persisted.refusal);
     process.exit(1);
   }
-  const commitCollision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, name);
-  if (commitCollision) {
-    console.error(`Error: ${commitCollision}.`);
-    process.exit(1);
-  }
-  let reload: LocalProviderReloadResult | null = null;
-  await commitKeyLoginProvider(config, name, provider, result => { reload = result; });
+  // Push the same row to a running proxy, as commitKeyLoginProvider does, after the lock is released.
+  const reload: LocalProviderReloadResult | null = await notifyRunningProxy(name);
   console.log(`✅ ${def.label} added. Try: ocx sync`);
   for (const line of modelSelectionGuidance(name)) console.log(line);
   warnIfLiveReloadSkipped(reload);

@@ -198,4 +198,31 @@ describe("Atlara key login keeps a same-named custom destination", () => {
     expect(exit).toBe("exit 1");
     expect(loadConfig().providers.atlara).toMatchObject({ baseUrl: moved, apiKey: "sk-custom" });
   });
+
+  test("a row that changes after validation, before the config lock is taken, is not overwritten", async () => {
+    const moved = "https://competing.example.test/v1";
+    globalThis.fetch = (async () => Response.json({ data: [] })) as unknown as typeof fetch;
+    const answers = ["sk-new", "y"];
+    const exit = await login({
+      ask: async () => answers.shift() ?? "",
+      isInteractive: () => true,
+      beforeKeyLoginCommit: () => saveCustomRow(moved),
+    });
+    expect(exit).toBe("exit 1");
+    expect(loadConfig().providers.atlara).toMatchObject({ baseUrl: moved, apiKey: "sk-custom" });
+  });
+
+  test("an unchanged row is replaced under the lock and keeps the confirmed destination check", async () => {
+    globalThis.fetch = (async () => Response.json({ data: [] })) as unknown as typeof fetch;
+    const answers = ["sk-new", "y"];
+    let calls = 0;
+    const exit = await login({
+      ask: async () => answers.shift() ?? "",
+      isInteractive: () => true,
+      beforeKeyLoginCommit: () => { calls += 1; },
+    });
+    expect(exit).toBeNull();
+    expect(calls).toBe(1);
+    expect(loadConfig().providers.atlara).toMatchObject({ baseUrl, apiKey: "sk-new" });
+  });
 });
