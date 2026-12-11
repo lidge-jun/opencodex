@@ -95,6 +95,7 @@
       "src/server/hub-usage-windows.ts",
       "src/server/index/key-scoped-reads.ts",
       "src/server/index/websocket-handler.ts",
+      "src/server/index/live-sideband-admission.ts",
       "src/server/index/optional-listeners.ts",
       "src/server/hub-relay-auth.ts",
       "src/server/capture-admission-policy.ts",

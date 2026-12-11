@@ -36,6 +36,14 @@ Only the in-process self-fetch (`selfFetchAdmissionToken`) skips an inactive key
   or the secret the socket presented was rotated away (a pending rotation that expired included),
   a new turn gets a 401 `invalid_api_key` error frame; a turn in flight finishes. A socket opened
   with the replacement secret keeps working.
+- A live or Realtime sideband socket (a native join, a Realtime standalone session, an external live
+  call, dictation) admitted with a configured key asks `isAdmissionCurrent` before it relays each
+  client frame, and `src/server/index/live-sideband-admission.ts` re-checks every such socket on a
+  30-second sweep while one is open. Once the key is disabled, expired or deleted, or the secret the
+  socket presented was rotated away, the socket stops relaying and both sides close with 4401
+  `api key revoked`. A call carrying only upstream traffic can therefore run up to 30 seconds past
+  the revocation. Loopback and environment-token sockets are not tracked. The admission at the
+  upgrade follows the [live sideband handshake](runtime.md#live-sideband-handshake).
 - A link proves itself with its key's fingerprints, and `keyFingerprints` in
   `src/server/index/optional-listeners.ts` returns none for a key that is not active. Its link
   sockets are fenced and closed with 4401 at their next frame or the sweep, as
