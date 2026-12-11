@@ -54,6 +54,10 @@ and an optional `provider` and `model`. `model` uses the `allowedModels` grammar
 `apiKeyBudgetSchema` in `src/config/schema/leaf-validators.ts` is strict and never `.catch`ed, like
 the scope lists: a damaged budget, `disabled` or `expiresAt` drops the key rather than lifting the
 limit. At most 32 budgets, with unique ids.
+Provider-id migrations (`rewriteProviderReferences` in `src/providers/provider-id-rewrite.ts`) and
+registry model renames (`src/providers/model-rename-migration.ts`) re-point a budget's `provider`
+and `model` with the same comparison as enforcement, so a ceiling follows its destination, and
+`ocx provider import-cc-switch --restore` keeps a provider a budget names.
 
 A budget is exhausted when its consumption over the current period reaches the limit. Enforcement
 is soft: requests already in flight may carry it past the limit.

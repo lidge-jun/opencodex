@@ -22,6 +22,7 @@ import { PROVIDER_REGISTRY, normalizedProviderEndpoint } from "./registry";
 import { KIMI_API_K31_REASONING_EFFORT_MAP, MINIMAX_M31_FLASH, MINIMAX_M31_FLASH_PREVIEW_RETIRED } from "./registry/model-seeds";
 import { MODEL_KEYED_RECORDS, MODEL_ID_LISTS, MODEL_ID_SCALARS, MODEL_NESTED_RECORDS } from "./model-rename-fields";
 import { providerConfigSeed } from "./derive";
+import { budgetCoversDestination } from "../server/api-key-budgets/policy";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 
 export interface ModelRename {
@@ -324,6 +325,26 @@ function renameDisabledModels(config: OcxConfig, rename: ModelRename): boolean {
 }
 
 /**
+ * API-key budgets that cover the retired id on this provider, bare or as `provider/model`.
+ *
+ * The budget follows the model onto the supported id. Left on the retired id it would cover none
+ * of this provider's traffic once the saved row names the supported id, silently lifting the ceiling.
+ */
+function renameBudgetModels(config: OcxConfig, rename: ModelRename): boolean {
+  let renamed = false;
+  for (const keyEntry of config.apiKeys ?? []) {
+    for (const budget of keyEntry.budgets ?? []) {
+      if (budget.model === undefined || !budgetCoversDestination(budget, rename.provider, rename.from)) continue;
+      const model = budget.model.trim();
+      // Both forms end in the retired id; keep the budget's own `provider/` prefix, if any.
+      budget.model = model.slice(0, model.length - rename.from.length) + rename.to;
+      renamed = true;
+    }
+  }
+  return renamed;
+}
+
+/**
  * Only migrate a row that still points at the registry's own endpoint. A user who
  * repointed `baseUrl` at a different vendor owns their model ids.
  */
@@ -478,6 +499,7 @@ export function projectModelRenames(
       touched = true;
     }
     if (renameDisabledModels(config, rename)) touched = true;
+    if (renameBudgetModels(config, rename)) touched = true;
     if (touched && refreshTargetSeed(row, rename, savedBefore)) touched = true;
 
     if (touched) {

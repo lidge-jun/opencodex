@@ -92,6 +92,47 @@ describe("registry model rename migration (#1610)", () => {
     expect(config.disabledModels).toEqual(["other/model"]);
   });
 
+  test("moves API-key budgets on the retired id onto the supported id, on this provider only", () => {
+    const stale = staleConfig();
+    const budget = (id: string, scope: { provider?: string; model: string }) => ({
+      id, metric: "requests" as const, limit: 1, period: "day" as const, ...scope,
+    });
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      budget("bare", { model: "qwen3.8-max-preview" }),
+      budget("pinned", { provider: RENAME.provider, model: "qwen3.8-max-preview" }),
+      budget("qualified", { model: "Alibaba-Token-Plan-Intl/qwen3.8-max-preview" }),
+      budget("elsewhere", { provider: "other", model: "qwen3.8-max-preview" }),
+      budget("foreign", { model: "other/qwen3.8-max-preview" }),
+    ] }];
+    const { config } = projectModelRenames(stale, [RENAME]);
+    expect(config.apiKeys![0]!.budgets!.map(entry => entry.model)).toEqual([
+      "qwen3.8-max",
+      "qwen3.8-max",
+      "Alibaba-Token-Plan-Intl/qwen3.8-max",
+      "qwen3.8-max-preview",
+      "other/qwen3.8-max-preview",
+    ]);
+  });
+
+  test("a budget on the retired id alone is enough to migrate", () => {
+    const clean = staleConfig();
+    const prov = clean.providers["alibaba-token-plan-intl"]!;
+    prov.models = ["qwen3.8-max", "qwen3.7-max"];
+    for (const field of ["modelContextWindows", "modelInputModalities", "modelReasoningEfforts", "modelDefaultReasoningEfforts"] as const) {
+      prov[field] = {};
+    }
+    for (const field of ["preserveReasoningContentModels", "thinkingBudgetModels", "inlineThinkTagModels", "retainModels"] as const) {
+      prov[field] = [];
+    }
+    clean.disabledModels = [];
+    clean.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "b1", metric: "usd", limit: 5, period: "month", model: "qwen3.8-max-preview" },
+    ] }];
+    const { config, changed } = projectModelRenames(clean, [RENAME]);
+    expect(changed).toBe(true);
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max");
+  });
+
   test("promotes a defaultModel that names the retired id", () => {
     const stale = staleConfig();
     stale.providers["alibaba-token-plan-intl"]!.defaultModel = "qwen3.8-max-preview";

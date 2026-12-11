@@ -629,6 +629,7 @@ export function isProviderReferencedInConfig(config: OcxConfig, name: string): b
     }
   }
   for (const keyEntry of config.apiKeys ?? []) {
+    // Budget providers and models are references too; the rewrite probe above counts them.
     if ((keyEntry.allowedProviders ?? []).includes(name)) return true;
     if ((keyEntry.allowedModels ?? []).some(startsWithPrefix)) return true;
   }
