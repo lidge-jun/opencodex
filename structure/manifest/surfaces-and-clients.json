@@ -82,18 +82,26 @@
     "documents": [
       "src/server/api-key-budgets/",
       "src/types/api-key-policy.ts",
+      "src/config/schema/leaf-validators.ts",
       "src/server/admission-model-scope.ts",
       "src/server/auth-cors.ts",
+      "src/lib/local-destinations.ts",
       "src/server/request-log.ts",
       "src/server/request-log-usage-row.ts",
+      "src/server/gemini-inbound.ts",
+      "src/server/ollama-inbound.ts",
+      "src/server/hub-usage-windows.ts",
       "src/server/index/key-scoped-reads.ts",
       "src/server/index/websocket-handler.ts",
       "src/server/index/optional-listeners.ts",
       "src/server/hub-relay-auth.ts",
       "src/server/capture-admission-policy.ts",
       "src/types/admission-policy.ts",
+      "src/server/management/codex-role-auto-assign.ts",
       "src/server/management/oauth-account-routes.ts",
-      "src/cli/access.ts"
+      "src/cli/access.ts",
+      "gui/src/components/apikeys-workspace/",
+      "gui/src/api-access-models.ts"
     ]
   },
   {
