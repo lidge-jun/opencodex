@@ -9,7 +9,7 @@
  */
 import { join } from "node:path";
 import { getConfigDir } from "../../config/paths";
-import type { OcxApiKeyBudget, OcxApiKeyEntry } from "../../types";
+import type { OcxApiKeyBudget, OcxApiKeyEntry, OcxConfig } from "../../types";
 import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
 import { currentUsageLogRevision, usageLogIdentityKey, type PersistedUsageEntry } from "../../usage/log";
 import { computeEntryCost } from "../../usage/summary";
@@ -17,7 +17,9 @@ import { usageDisplayTotalTokens } from "../../usage/totals";
 import {
   budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion,
 } from "./policy";
-import { API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageIncrement } from "./store";
+import {
+  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageIncrement, type KeyUsageMove,
+} from "./store";
 
 /** A budget with its consumption over the current period. */
 export interface ApiKeyBudgetStatus extends OcxApiKeyBudget {
@@ -268,6 +270,69 @@ export function apiKeyBudgetExclusions(
     ...(status.model !== undefined ? { model: budgetModelKey(status.model) } : {}),
     resetsAt: status.resetsAt === null ? null : Date.parse(status.resetsAt),
   }));
+}
+
+/**
+ * The bucket moves that keep one re-pointed budget's consumption. A changed provider, or a changed
+ * `provider/` prefix of its model, takes the key's buckets on the old provider. A changed model id
+ * takes the key's buckets of the old id, on the budget's provider when it names one.
+ */
+function budgetUsageMoves(keyId: string, before: OcxApiKeyBudget, after: OcxApiKeyBudget): KeyUsageMove[] {
+  const moves: KeyUsageMove[] = [];
+  const moveProvider = (from: string, to: string) => {
+    if (from !== to) moves.push({ keyId, from: { provider: from }, to: { provider: to } });
+  };
+  if (before.provider !== undefined && after.provider !== undefined) {
+    moveProvider(budgetProviderKey(before.provider), budgetProviderKey(after.provider));
+  }
+  if (before.model === undefined || after.model === undefined) return moves;
+  const from = budgetModelKey(before.model);
+  const to = budgetModelKey(after.model);
+  if (from === to) return moves;
+  const fromSlash = from.indexOf("/");
+  const toSlash = to.indexOf("/");
+  if (fromSlash > 0 && toSlash > 0) {
+    const provider = to.slice(0, toSlash);
+    moveProvider(from.slice(0, fromSlash), provider);
+    const fromId = from.slice(fromSlash + 1);
+    const toId = to.slice(toSlash + 1);
+    if (fromId !== toId) moves.push({ keyId, from: { provider, model: fromId }, to: { model: toId } });
+    return moves;
+  }
+  const provider = after.provider === undefined ? {} : { provider: budgetProviderKey(after.provider) };
+  moves.push({ keyId, from: { ...provider, model: from }, to: { model: to } });
+  return moves;
+}
+
+/**
+ * Carry recorded consumption across a migration that re-pointed budgets (a provider-id migration
+ * through `rewriteProviderReferences`, a registry model rename), so every re-pointed budget reports
+ * the same `used` before and after. `before` and `after` are the config on either side of the
+ * migration. Call it once `after` is committed, and never for a projection that may be discarded.
+ * A missing store stays missing. Never throws: when the store cannot be written, the buckets stay
+ * where they were and a warning says so.
+ */
+export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
+  const moves: KeyUsageMove[] = [];
+  for (const entry of after.apiKeys ?? []) {
+    const previous = before.apiKeys?.find(candidate => candidate.id === entry.id)?.budgets ?? [];
+    for (const budget of entry.budgets ?? []) {
+      const old = previous.find(candidate => candidate.id === budget.id);
+      if (old) moves.push(...budgetUsageMoves(entry.id, old, budget));
+    }
+  }
+  if (moves.length === 0) return;
+  try {
+    const store = currentStore(false);
+    if (!store && slot?.failedAt !== undefined) throw new Error("api-key budget storage unavailable");
+    store?.move(moves);
+  } catch (error) {
+    console.warn(
+      "[api-key-budgets] recorded consumption stayed under the previous provider or model of re-pointed budgets: "
+      + (error instanceof Error ? error.message : String(error)),
+    );
+  }
+  statusCache.clear();
 }
 
 /** Whether the history import is done, running, or could not be trusted. Undefined without a store. */

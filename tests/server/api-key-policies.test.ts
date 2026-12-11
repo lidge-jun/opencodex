@@ -39,6 +39,7 @@ import {
 import {
   apiKeyBudgetHistoryState,
   apiKeyBudgetStatuses,
+  carryApiKeyBudgetUsage,
   recordApiKeyUsage,
   resetApiKeyBudgetRuntime,
   waitForApiKeyBudgetImportForTests,
@@ -49,6 +50,10 @@ import {
   appendUsageEntry, currentUsageLogRevision, readUsageEntries, usageLogIdentityKey, type PersistedUsageEntry,
 } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
+import { projectAlibabaRegionMigration } from "../../src/providers/alibaba-region-migration";
+import { providerConfigSeed } from "../../src/providers/derive";
+import { MODEL_RENAMES, projectModelRenames } from "../../src/providers/model-rename-migration";
+import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 import { chatStream, chatSuccess } from "../helpers/combo-failover-upstream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -463,6 +468,15 @@ describe("API key budgets", () => {
     const scope = resolveAdmissionModelScope(remoteConfig(entry), { kind: "configured", keyId: "key-one", source: "dedicated" });
     expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-test" })).toBe(false);
     expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-other" })).toBe(true);
+    // A migration carrying consumption into it warns instead of failing startup.
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const renamed = key({ budgets: [{ ...entry.budgets![0]!, model: "gpt-renamed" }] });
+      expect(() => carryApiKeyBudgetUsage({ apiKeys: [entry] }, { apiKeys: [renamed] })).not.toThrow();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("recording retries a store that failed to open once the retry delay has passed", () => {
@@ -505,6 +519,67 @@ describe("API key budgets", () => {
     writeFileSync(path, "", { mode: 0o600 });
     ApiKeyBudgetStore.open(testHome, path, { create: true })!.close();
     expect(owned()).toEqual([API_KEY_BUDGETS_DB_FILENAME, API_KEY_BUDGETS_DB_FILENAME + "-shm", API_KEY_BUDGETS_DB_FILENAME + "-wal"]);
+  });
+
+  test("a provider-id migration carries the consumption its re-pointed budgets recorded", async () => {
+    const before: OcxConfig = { providers: { "alibaba-token-plan": {
+      adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", authMode: "key", apiKey: "sk-test",
+    } }, apiKeys: [key({ budgets: [
+      { id: "total", metric: "tokens", limit: 10_000, period: "total", provider: "alibaba-token-plan" },
+      { id: "qualified", metric: "requests", limit: 10, period: "month", model: "alibaba-token-plan/qwen3.8-max" },
+    ] })] };
+    const migrated = projectAlibabaRegionMigration(before).config;
+    expect(migrated.apiKeys![0]!.budgets!.map(budget => budget.provider ?? budget.model)).toEqual([
+      "alibaba-token-plan-intl", "alibaba-token-plan-intl/qwen3.8-max",
+    ]);
+    // Without a store there is nothing to carry, and nothing is created.
+    carryApiKeyBudgetUsage(before, migrated);
+    expect(existsSync(join(testHome, API_KEY_BUDGETS_DB_FILENAME))).toBe(false);
+
+    apiKeyBudgetStatuses(before.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan", model: "qwen3.8-max" }));
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan", model: "qwen3.8-flash", timestamp: Date.now() - 40 * 86_400_000 }));
+    const used = apiKeyBudgetStatuses(before.apiKeys![0]!).map(status => status.used);
+    expect(used).toEqual([240, 1]);
+    carryApiKeyBudgetUsage(before, migrated);
+    expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!).map(status => status.used)).toEqual(used);
+  });
+
+  test("a model rename carries the consumption its re-pointed budgets recorded, merging same-day buckets", async () => {
+    const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
+    const before: OcxConfig = {
+      providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
+      apiKeys: [key({ budgets: [
+        { id: "total", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" },
+        { id: "pinned", metric: "requests", limit: 10, period: "month", provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview" },
+      ] })],
+    };
+    const renames = MODEL_RENAMES.filter(rename => rename.provider === "alibaba-token-plan-intl" && rename.from === "qwen3.8-max-preview");
+    const migrated = projectModelRenames(structuredClone(before), renames).config;
+    expect(migrated.apiKeys![0]!.budgets!.map(budget => budget.model)).toEqual(["qwen3.8-max", "qwen3.8-max"]);
+
+    apiKeyBudgetStatuses(before.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview" }));
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview", timestamp: Date.now() - 40 * 86_400_000 }));
+    const used = apiKeyBudgetStatuses(before.apiKeys![0]!).map(status => status.used);
+    expect(used).toEqual([240, 1]);
+    carryApiKeyBudgetUsage(before, migrated);
+    expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!).map(status => status.used)).toEqual(used);
+
+    // A bucket already under the new id on the same day takes the moved one's counts.
+    const store = ApiKeyBudgetStore.open(testHome, join(testHome, API_KEY_BUDGETS_DB_FILENAME), { create: false })!;
+    try {
+      store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "old", requests: 1, tokens: 10, costMicroUsd: 5, unpricedRequests: 0 }]);
+      store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "new", requests: 2, tokens: 20, costMicroUsd: 7, unpricedRequests: 1 }]);
+      store.move([{ keyId: "key-one", from: { provider: "test", model: "old" }, to: { model: "new" } }]);
+      expect(store.totals({ keyId: "key-one", sinceDay: null, model: "old" }).requests).toBe(0);
+      expect(store.totals({ keyId: "key-one", sinceDay: null, model: "new" }))
+        .toEqual({ requests: 3, tokens: 30, costMicroUsd: 12, unpricedRequests: 1 });
+    } finally {
+      store.close();
+    }
   });
 });
 

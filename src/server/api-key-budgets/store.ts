@@ -46,6 +46,17 @@ export interface KeyUsageQuery {
   model?: string;
 }
 
+/**
+ * One key's buckets re-keyed after a migration re-pointed its budgets. Provider and model are
+ * budget keys. `from` selects the buckets (absent means any); `to` replaces the fields it names,
+ * which `from` names too with a different value.
+ */
+export interface KeyUsageMove {
+  keyId: string;
+  from: { provider?: string; model?: string };
+  to: { provider?: string; model?: string };
+}
+
 export type BudgetImportState = "pending" | "complete" | "incomplete";
 
 /** A file at the store's path that is not this store. It is never modified. */
@@ -182,6 +193,33 @@ export class ApiKeyBudgetStore {
       costMicroUsd: row?.cost ?? 0,
       unpricedRequests: row?.unpriced ?? 0,
     };
+  }
+
+  /**
+   * Re-key buckets, merging each into a bucket already under its new provider and model, in one
+   * transaction. A moved bucket never matches its own `from`, so the delete leaves the merged rows.
+   */
+  move(moves: readonly KeyUsageMove[]): void {
+    if (moves.length === 0) return;
+    assertPrivateSqliteSidecars(this.path);
+    const matching = "key_id = ?1 AND (?2 IS NULL OR provider = ?2) AND (?3 IS NULL OR model = ?3)";
+    const copy = this.db.query(`
+      INSERT INTO usage_days (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
+      SELECT key_id, day, COALESCE(?4, provider), COALESCE(?5, model), requests, tokens, cost_micro_usd, unpriced_requests
+      FROM usage_days WHERE ${matching}
+      ON CONFLICT(key_id, day, provider, model) DO UPDATE SET
+        requests = requests + excluded.requests,
+        tokens = tokens + excluded.tokens,
+        cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
+        unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
+    const remove = this.db.query(`DELETE FROM usage_days WHERE ${matching}`);
+    this.db.transaction(() => {
+      for (const move of moves) {
+        const selected = [move.keyId, move.from.provider ?? null, move.from.model ?? null] as const;
+        copy.run(...selected, move.to.provider ?? null, move.to.model ?? null);
+        remove.run(...selected);
+      }
+    })();
   }
 
   /** Forget a staged import, so an interrupted one can start over without double counting. */
