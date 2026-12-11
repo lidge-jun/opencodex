@@ -64,7 +64,12 @@ the scope lists: a damaged budget, `disabled` or `expiresAt` drops the key rathe
 limit. At most 32 budgets, with unique ids.
 Provider-id migrations (`rewriteProviderReferences` in `src/providers/provider-id-rewrite.ts`) and
 registry model renames (`src/providers/model-rename-migration.ts`) re-point a budget's `provider`
-and `model` with the same comparison as enforcement, so a ceiling follows its destination, and
+and `model` with the same comparison as enforcement, so a ceiling follows its destination. The
+consumption already recorded for the budget in `api-key-budgets.sqlite` is re-keyed to the new
+provider and model in the same step, so its `used` is the same before and after. Without a store
+there is nothing to re-key. A registry rename rewrites a budget with a bare `model` and no
+`provider` only when every configured provider serving the retired id renames it to the same
+target. Otherwise the budget is left unchanged and a warning names the key and the budget.
 `ocx provider import-cc-switch --restore` keeps a provider a budget names.
 
 A budget is exhausted when its consumption over the current period reaches the limit. Enforcement
