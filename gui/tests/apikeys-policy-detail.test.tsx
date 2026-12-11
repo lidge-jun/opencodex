@@ -156,7 +156,8 @@ async function choose(container: HTMLElement, label: string, option: string): Pr
 }
 
 function limitInput(container: HTMLElement): HTMLInputElement {
-  return container.querySelector<HTMLInputElement>('.akp-budget-form input[type="number"]')!;
+  const forId = [...container.querySelectorAll("label")].find(candidate => candidate.textContent === "Limit")!.htmlFor;
+  return document.getElementById(forId) as HTMLInputElement;
 }
 
 /** happy-dom does not submit a form from its submit button, so dispatch the submit itself. */
@@ -270,6 +271,27 @@ test("a budget limit must be positive, and whole for tokens and requests", async
   expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
   expect(limitInput(container).hasAttribute("aria-describedby")).toBe(false);
   expect(button(container, "Add").disabled).toBe(false);
+});
+
+test("a budget limit is a decimal text field that takes a comma and any number of cents", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return true; });
+  await act(async () => { button(container, "Add budget").click(); });
+  const input = limitInput(container);
+  // No native number field: its step and minimum would refuse 12.345 behind the reason shown here.
+  expect(input.type).toBe("text");
+  expect(input.inputMode).toBe("decimal");
+  expect(input.hasAttribute("step")).toBe(false);
+  expect(input.hasAttribute("min")).toBe(false);
+
+  for (const rejected of ["abc", "1e3", "1,5,0", "-2"]) {
+    await typeInto(limitInput(container), rejected);
+    expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
+  }
+  await typeInto(limitInput(container), "12,345");
+  expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
+  await submitBudget(container);
+  expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "usd", limit: 12.345, period: "month" });
 });
 
 test("expiry saves the first instant after the chosen local day, and Never expires clears it", async () => {

@@ -96,8 +96,11 @@ export default function ApiKeyBudgetsSection({
   const [failed, setFailed] = useState(false);
   const options = useMemo(() => targetOptions(entry, models, t), [entry, models, t]);
 
-  const parsedLimit = Number(limit.replace(",", "."));
-  const limitValid = limit.trim() !== "" && Number.isFinite(parsedLimit) && parsedLimit > 0
+  // A plain decimal, with a point or the comma many locales type. A text field, so the browser
+  // adds no number validation of its own that would disagree with the reason shown here.
+  const typedLimit = limit.trim();
+  const parsedLimit = Number(typedLimit.replace(",", "."));
+  const limitValid = /^\d+(?:[.,]\d+)?$/.test(typedLimit) && parsedLimit > 0
     && (metric === "usd" || Number.isInteger(parsedLimit));
   const limitError: TKey | null = limit === "" || limitValid ? null
     : metric === "usd" ? "apiKeyPolicy.budget.limitPositive" : "apiKeyPolicy.budget.limitWhole";
@@ -231,10 +234,9 @@ export default function ApiKeyBudgetsSection({
             <input
               id={formId + "-limit"}
               className="input"
-              type="number"
+              type="text"
               inputMode="decimal"
-              min={metric === "usd" ? "0.01" : "1"}
-              step={metric === "usd" ? "0.01" : "1"}
+              autoComplete="off"
               value={limit}
               aria-invalid={limitError !== null}
               aria-describedby={limitError ? limitErrorId : undefined}
