@@ -85,6 +85,7 @@ import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
 import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
 import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
+import { codexUltraFastDispatchEligible } from "./ultra-fast-dispatch";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
@@ -247,7 +248,7 @@ export function previewCodexPoolLineage(
 
 export type CodexAuthContext =
   | {
-      kind: "main"; accountId: null; reserveAuthorization?: MainReserveAuthorization; affinityKey?: string; conversationStateKey?: string; affinityDecision?: CodexAffinityDecision; affinityBindingSnapshot?: RequestOwnedBindingSnapshot;
+      kind: "main"; accountId: null; reserveAuthorization?: MainReserveAuthorization; affinityKey?: string; conversationStateKey?: string; affinityDecision?: CodexAffinityDecision; affinityBindingSnapshot?: RequestOwnedBindingSnapshot; ultraFast?: true;
       /** Captured for the observed main credential actually selected for upstream. */
       mainQuotaDispatch?: MainQuotaDispatch;
     }
@@ -260,7 +261,7 @@ export type CodexAuthContext =
       accessToken: string;
       chatgptAccountId: string;
       /** Bypass Pool selection and suppress quota/transient failover for an exact selector. */
-      fixedAccount?: boolean;
+      fixedAccount?: boolean; ultraFast?: true;
       /** Pool binding key; the Desktop fallback is an opaque process-local HMAC. */
       affinityKey?: string; conversationStateKey?: string;
       /**
@@ -295,7 +296,7 @@ export type CodexAuthContext =
       accessToken: string;
       chatgptAccountId: string;
       /** Bypass Pool selection and suppress quota/transient failover for an exact selector. */
-      fixedAccount?: boolean;
+      fixedAccount?: boolean; ultraFast?: true;
       affinityKey?: string; conversationStateKey?: string; // See `pool.affinityKey`.
       /** See `pool.probeLeaseId`. */
       probeLeaseId?: string;
@@ -596,7 +597,7 @@ export class CodexRecoveryWithheldError extends CodexAccountCooldownError {
 export type CodexAuthPolicyConfig = Readonly<Pick<OcxConfig,
   "codexMainAccountHardLock" | "codexMainAccountHardLockThresholds" | "codexDesktopAuthless" | "codexReserveEnabled"
   | "codexReserveMigration" | "runtimeRole" | "pausedCodexAccountIds"
-  | "creditCodexAccountIds" | "codexAccounts" | "codexUseRemainingQuotaAccountIds"
+  | "creditCodexAccountIds" | "codexAccounts" | "codexUseRemainingQuotaAccountIds" | "ultraFastAccountIds"
 >>;
 
 interface CodexAuthMaterializationOptions {
@@ -709,11 +710,7 @@ export function unwrapUpstreamRetryEvidenceError(error: unknown): unknown {
   return error;
 }
 
-/**
- * When the main login's full window ends, if credits are off for it and a window is full (#6334).
- * Same evidence the hard lock reads, and no plan lookup: the plan can live in the physical auth
- * file, which several callers are forbidden to open, so every long window counts instead.
- */
+/** Main credit dispatch uses hard-lock evidence without reading a physical plan; every long window counts (#6334). */
 /** Recheck live account policy at the physical send, after pacing or retry backoff. */
 export function createCodexAuthDispatchGuard(
   ctx: CodexAuthContext,
@@ -723,10 +720,11 @@ export function createCodexAuthDispatchGuard(
   terminalHelper = false,
 ): ((headers: Headers) => void) | undefined {
   const reserveGuard = createCodexReserveDispatchGuard(ctx, config, modelId, admission, terminalHelper);
-  if (ctx.kind !== "pool" && ctx.kind !== "main-pool") return reserveGuard;
+  if (ctx.kind !== "pool" && ctx.kind !== "main-pool" && ctx.ultraFast !== true) return reserveGuard;
   return headers => {
-    if (config.pausedCodexAccountIds?.includes(ctx.accountId)) throw new CodexPoolAuthenticationError("Selected Codex account is paused; resume it in account settings");
-    if (ctx.kind === "main-pool") { reserveGuard?.(headers); return; }
+    if ((ctx.kind === "pool" || ctx.kind === "main-pool") && config.pausedCodexAccountIds?.includes(ctx.accountId)) throw new CodexPoolAuthenticationError("Selected Codex account is paused; resume it in account settings");
+    if (!codexUltraFastDispatchEligible(ctx, config, headers)) throw new CodexModelAvailabilityError("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE);
+    if (ctx.kind !== "pool") { reserveGuard?.(headers); return; }
     assertPoolAccountCredits(ctx.accountId, poolContextCreditHoldResetAt(ctx, config), poolContextCreditRecoveryNeeded(ctx, config), ctx.quotaScope);
     reserveGuard?.(headers);
   };
@@ -1102,7 +1100,9 @@ async function resolveCodexAuthContextWithHint(
   // Filled by the inner resolver with the request's own fenced model evidence, so the hint obeys it.
   const eligibility: RecoveryHintEligibility = {};
   try {
-    return await resolveCodexAuthContextUnannotated(headers, config, mode, options, eligibility);
+    const context = await resolveCodexAuthContextUnannotated(headers, config, mode, options, eligibility);
+    if (mode === "pool" && options.serviceTier === "ultrafast") context.ultraFast = true;
+    return context;
   } catch (error) {
     if (error instanceof CodexMainAccountHardLockError && mode === "pool" && options.accountId === undefined
       && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
