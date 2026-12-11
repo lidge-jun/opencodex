@@ -130,6 +130,36 @@ describe("registry model rename migration (#1610)", () => {
     expect(warnings.filter(warning => warning.includes('API key "friend" budget "bare"'))).toHaveLength(1);
   });
 
+  test("a start after the rename keeps the bare budget on the retired id without warning again", () => {
+    const stale = staleConfig();
+    stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1", models: ["qwen3.8-max-preview"] };
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "requests", limit: 1, period: "total", model: "qwen3.8-max-preview" },
+    ] }];
+    const first = projectModelRenames(stale, [RENAME]);
+    expect(first.warnings.some(warning => warning.includes("API key"))).toBe(true);
+    // Only the gateway serves the retired id now, and it does not rename it.
+    const { config, warnings } = projectModelRenames(first.config, [RENAME]);
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max-preview");
+    expect(warnings.some(warning => warning.includes("API key"))).toBe(false);
+  });
+
+  test("a bare budget follows the only provider still serving the retired id, and stays silently once none does", () => {
+    const config = (kimiModel: string) => ({ providers: {
+      kimi: { adapter: "openai-chat", baseUrl: "https://api.kimi.com/coding/v1", authMode: "key", defaultModel: kimiModel, models: [kimiModel] },
+      moonshot: { adapter: "openai-chat", baseUrl: "https://api.moonshot.ai/v1", defaultModel: "kimi-k3.1-pro", models: ["kimi-k3.1-pro"] },
+    }, apiKeys: [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "usd", limit: 5, period: "month", model: "kimi-k2.5" },
+    ] }] }) as unknown as OcxConfig;
+    const followed = projectModelRenames(config("kimi-k2.5"));
+    expect(followed.config.apiKeys![0]!.budgets![0]!.model).toBe("kimi-for-coding");
+    expect(followed.warnings.some(warning => warning.includes("API key"))).toBe(false);
+    // Neither provider serves the retired id, and their renames disagree.
+    const kept = projectModelRenames(config("kimi-for-coding"));
+    expect(kept.config.apiKeys![0]!.budgets![0]!.model).toBe("kimi-k2.5");
+    expect(kept.warnings.some(warning => warning.includes("API key"))).toBe(false);
+  });
+
   test("a bare budget stays on the retired id while a provider serves it only through live discovery", () => {
     const stale = staleConfig();
     stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1" };
