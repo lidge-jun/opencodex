@@ -368,7 +368,8 @@ describe("API key budgets", () => {
     apiKeyBudgetStatuses(entry);
     await waitForApiKeyBudgetImportForTests();
     apiKeyBudgetStatuses(entry);
-    const totals = spyOn(ApiKeyBudgetStore.prototype, "totals");
+    const buckets = spyOn(ApiKeyBudgetStore.prototype, "buckets");
+    const aliases = spyOn(ApiKeyBudgetStore.prototype, "aliases");
     try {
       recordApiKeyUsage(row({ provider: "openai", model: "gpt-5.5" }));
       recordApiKeyUsage(row({ model: "gpt-other" }));
@@ -378,12 +379,14 @@ describe("API key budgets", () => {
       recordApiKeyUsage(row());
       recordApiKeyUsage(row());
       const cached = apiKeyBudgetStatuses(entry);
-      expect(totals).not.toHaveBeenCalled();
+      expect(buckets).not.toHaveBeenCalled();
+      expect(aliases).not.toHaveBeenCalled();
       expect(cached[0]).toMatchObject({ used: 2, exhausted: true });
       resetApiKeyBudgetRuntime();
       expect(apiKeyBudgetStatuses(entry)).toEqual(cached);
     } finally {
-      totals.mockRestore();
+      buckets.mockRestore();
+      aliases.mockRestore();
     }
   });
 
