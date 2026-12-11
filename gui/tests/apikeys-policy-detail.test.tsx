@@ -177,6 +177,9 @@ test("the key detail shows status, consumption, budgets and access", async () =>
   const progress = container.querySelector('[role="progressbar"]')!;
   expect(progress.getAttribute("aria-valuenow")).toBe("5");
   expect(progress.getAttribute("aria-valuemax")).toBe("20");
+  const name = progress.getAttribute("aria-labelledby")!.split(" ").map(id => container.querySelector(`#${id}`)?.textContent);
+  expect(name).toEqual(["All models", "Per month"]);
+  expect(container.querySelector(".akp-budget-remove")!.getAttribute("aria-label")).toBe("Remove budget: All models, Per month");
 });
 
 test("detail edits send one targeted policy patch each", async () => {

@@ -125,11 +125,13 @@ export default function ApiKeyBudgetsSection({
     void save(budgets.filter(budget => budget.id !== id).map(storedBudget));
   };
 
+  const targetText = (budget: ApiKeyBudgetStatus) => budget.model
+    ?? (budget.provider !== undefined
+      ? t("apiKeyPolicy.budget.providerTarget", { provider: budget.provider })
+      : t("apiKeyPolicy.budget.allModels"));
   const targetLabel = (budget: ApiKeyBudgetStatus) => budget.model !== undefined
     ? <code className="mono">{budget.model}</code>
-    : budget.provider !== undefined
-      ? t("apiKeyPolicy.budget.providerTarget", { provider: budget.provider })
-      : t("apiKeyPolicy.budget.allModels");
+    : targetText(budget);
 
   const unpriced = budgets.filter(budget => budget.metric === "usd")
     .reduce((most, budget) => Math.max(most, budget.unpricedRequests), 0);
@@ -157,17 +159,20 @@ export default function ApiKeyBudgetsSection({
             const level = budget.exhausted ? "over" : ratio >= 0.8 ? "warn" : "ok";
             const used = formatBudgetAmount(budget.metric, budget.used, localeTag);
             const limitText = formatBudgetAmount(budget.metric, budget.limit, localeTag);
+            const periodText = t(PERIODS.find(option => option.value === budget.period)!.label);
+            const targetId = formId + "-" + budget.id + "-target";
+            const periodId = formId + "-" + budget.id + "-period";
             return (
               <li key={budget.id} className="akp-budget">
                 <div className="akp-budget-head">
-                  <span className="akp-budget-target">{targetLabel(budget)}</span>
-                  <span className="muted">{t(PERIODS.find(option => option.value === budget.period)!.label)}</span>
+                  <span id={targetId} className="akp-budget-target">{targetLabel(budget)}</span>
+                  <span id={periodId} className="muted">{periodText}</span>
                   {budget.exhausted && <span className="badge akp-badge-danger">{t("apiKeyPolicy.budget.exhausted")}</span>}
                   {onUpdatePolicy && (
                     <button
                       type="button"
                       className="btn-icon akp-budget-remove"
-                      aria-label={t("apiKeyPolicy.budget.remove")}
+                      aria-label={t("apiKeyPolicy.budget.removeNamed", { target: targetText(budget), period: periodText })}
                       title={t("apiKeyPolicy.budget.remove")}
                       disabled={pending}
                       onClick={() => remove(budget.id)}
@@ -180,6 +185,7 @@ export default function ApiKeyBudgetsSection({
                   className="usage-bar akp-bar"
                   data-level={level}
                   role="progressbar"
+                  aria-labelledby={targetId + " " + periodId}
                   aria-valuemin={0}
                   aria-valuemax={budget.limit}
                   aria-valuenow={Math.min(budget.used, budget.limit)}
