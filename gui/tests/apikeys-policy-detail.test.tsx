@@ -375,3 +375,15 @@ test("Back stays disabled while a budget, access or expiry save is in flight", a
   await act(async () => { saves[1]!(false); });
   expect(back.disabled).toBe(false);
 });
+
+test("with only providers chosen, budget targets list just the models on those providers", async () => {
+  const container = await openDetail(async () => true, {
+    keys: [{ ...friend, allowedModels: undefined, allowedProviders: ["Test"] }],
+    planModels: [
+      { id: "test/gpt-test", displayName: "test/gpt-test", provider: "test", custom: true },
+      { id: "other/gpt-other", displayName: "other/gpt-other", provider: "other", custom: true },
+    ],
+  });
+  await act(async () => { button(container, "Add budget").click(); });
+  expect(await selectOptions(container, "Applies to")).toEqual(["All models", "All Test models", "test/gpt-test"]);
+});

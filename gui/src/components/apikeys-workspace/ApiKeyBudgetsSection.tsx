@@ -44,16 +44,23 @@ function storedBudget(budget: ApiKeyBudgetStatus): ApiKeyBudget {
   };
 }
 
-/** Destinations a new budget can cover: the whole key, one provider, or one model it may reach. */
+/**
+ * Destinations a new budget can cover: the whole key, or one provider or model the key may reach.
+ * A chosen model list is offered as written. Otherwise the catalog offers its models, limited to
+ * the chosen providers, which the server compares case-insensitively.
+ */
 function targetOptions(entry: ApiKeyEntry, models: readonly ExternalModelRow[], t: (key: TKey, vars?: Record<string, string | number>) => string) {
-  const reachable = policyDestinations(models);
-  const allowedModels = entry.allowedModels?.length ? new Set(entry.allowedModels.map(model => model.toLowerCase())) : null;
-  const modelIds = allowedModels
-    ? [...entry.allowedModels!]
-    : reachable.map(model => model.id);
+  const destinations = policyDestinations(models);
+  const allowedProviders = new Set(entry.allowedProviders?.map(provider => provider.trim().toLowerCase()));
+  const reachable = allowedProviders.size > 0
+    ? destinations.filter(destination => allowedProviders.has(destination.provider.toLowerCase()))
+    : destinations;
+  const modelIds = entry.allowedModels?.length
+    ? entry.allowedModels
+    : reachable.map(destination => destination.id);
   const providers = entry.allowedProviders?.length
-    ? [...entry.allowedProviders]
-    : [...new Set(reachable.map(model => model.provider))];
+    ? entry.allowedProviders
+    : destinations.map(destination => destination.provider);
   return [
     { value: "all", label: t("apiKeyPolicy.budget.allModels") },
     ...[...new Set(providers)].sort().map(provider => ({
