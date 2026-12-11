@@ -141,7 +141,7 @@ async function fit(
     const leave = await enterImageDecode(signal);
     try {
       if (signal?.aborted) aborted(signal);
-      const result = await processAt(slot.source, pos, slot.mediaType, encode, validate);
+      const result = await processAt(slot.source, pos, slot.mediaType, encode, validate, signal);
       if (signal?.aborted) aborted(signal);
       if (result.kind === "failed") throw new Unfittable();
       const previousSize = slot.size;

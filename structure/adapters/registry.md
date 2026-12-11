@@ -139,7 +139,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   work, aggregate accounting is incremental, and one request shares a fixed codec-work budget across its delta and a
   possible full replay. A retained session fits its delta first; full history is fitted only if resume actually falls
   back to `session/new`. Pending full-replay fitting is cancelled when its continuation settles, including while it
-  waits for a shared codec slot. Session keys keep using the raw request.
+  waits for a shared codec slot. An in-flight codec attempt may finish, then fitting stops before another quality
+  or tier attempt. Session keys keep using the raw request.
   Inline user and tool-result images require ACP image capability and enforce per-image and aggregate
   encoded byte limits before sending `session/prompt`. System and client-tool instructions travel on
   `session/new` when the server advertises either `sessionCapabilities.systemPrompt` or
