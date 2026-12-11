@@ -17,6 +17,13 @@ import {
 } from "../../src/server/admission-model-scope";
 import { resolveDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
 import {
+  registerAdvisorAdmissionPolicy,
+  SIDECAR_ADMISSION_POLICY_HEADER,
+  SIDECAR_INTERNAL_CAPABILITY_HEADER,
+} from "../../src/server/advisor-admission-scope";
+import { captureAdmissionPolicy } from "../../src/server/capture-admission-policy";
+import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
+import {
   apiKeyStatus,
   budgetCoversDestination,
   budgetPeriodBounds,
@@ -37,7 +44,7 @@ import {
 } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
-import { chatSuccess } from "../helpers/combo-failover-upstream";
+import { chatStream, chatSuccess } from "../helpers/combo-failover-upstream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const ADMIN_TOKEN = "admin-secret-for-key-policies";
@@ -104,9 +111,9 @@ function chatUpstream(): { server: ReturnType<typeof Bun.serve>; baseUrl: string
     hostname: "127.0.0.1",
     port: 0,
     fetch: async req => {
-      const model = ((await req.json()) as { model: string }).model;
-      models.push(model);
-      return chatSuccess("ok", model);
+      const body = (await req.json()) as { model: string; stream?: boolean };
+      models.push(body.model);
+      return body.stream === true ? chatStream("ok") : chatSuccess("ok", body.model);
     },
   });
   return { server, baseUrl: server.url.toString().replace(/\/$/, "") + "/v1", models };
@@ -644,6 +651,66 @@ describe("API key budgets on the data plane", () => {
       });
       expect(res.status, await res.text()).toBe(200);
       expect(upstream.models).toEqual(["gpt-other"]);
+    } finally {
+      await server.stop(true);
+      await upstream.server.stop(true);
+    }
+  });
+
+  test("an internal hop on a keyed bind spends its caller's budgets, never those of the key the proxy chose", async () => {
+    const upstream = chatUpstream();
+    const gptTestDaily = (limit: number) => [{ id: "b1", metric: "requests" as const, limit, period: "day" as const, model: "gpt-test" }];
+    const selfFetchKey = key({ budgets: gptTestDaily(1) });
+    const caller = key({ id: "key-caller", name: "caller", key: "ocx_data_policiescaller", budgets: gptTestDaily(2) });
+    const config = remoteConfig(selfFetchKey);
+    config.apiKeys!.push(caller);
+    config.providers.test = {
+      adapter: "openai-chat", authMode: "key", apiKey: "synthetic", baseUrl: upstream.baseUrl, allowPrivateNetwork: true,
+      models: ["gpt-test", "gpt-other"],
+    };
+    config.combos = { pair: { strategy: "failover", targets: [{ provider: "test", model: "gpt-test" }, { provider: "test", model: "gpt-other" }] } };
+    saveConfig(config);
+    apiKeyBudgetStatuses(selfFetchKey);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row());
+    expect(apiKeyBudgetStatuses(selfFetchKey)[0]?.exhausted).toBe(true);
+    // What a routed helper sends: the key the proxy chose, the process capability and the caller's
+    // registered policy, captured when the caller was admitted.
+    const hop = async (model: string): Promise<Response> => {
+      const registration = registerAdvisorAdmissionPolicy(
+        captureAdmissionPolicy(config, { kind: "configured", keyId: caller.id, source: "dedicated" }),
+      );
+      try {
+        return await fetch(new URL("/v1/chat/completions", server.url), {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-opencodex-api-key": KEY,
+            [SIDECAR_INTERNAL_CAPABILITY_HEADER]: internalCallCapability(),
+            [SIDECAR_ADMISSION_POLICY_HEADER]: registration.token,
+          },
+          body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }),
+        });
+      } finally {
+        registration.release();
+      }
+    };
+    const server = startServer(0);
+    try {
+      const answered = await hop("test/gpt-test");
+      expect(answered.status, await answered.text()).toBe(200);
+      await waitFor(() => apiKeyBudgetStatuses(caller)[0]?.used === 1);
+      // A combo re-checks each target against the live scope of the hop's admission.
+      const combo = await hop("combo/pair");
+      expect(combo.status, await combo.text()).toBe(200);
+      expect(upstream.models).toEqual(["gpt-test", "gpt-test"]);
+      // The hops are charged to the caller, whose own budget they have now spent.
+      await waitFor(() => apiKeyBudgetStatuses(caller)[0]?.used === 2);
+      expect(apiKeyBudgetStatuses(selfFetchKey)[0]?.used).toBe(1);
+      const refused = await hop("test/gpt-test");
+      expect(refused.status).toBe(403);
+      expect(((await refused.json()) as { error?: { code?: string } }).error?.code).toBe(KEY_BUDGET_EXCEEDED);
+      expect(upstream.models).toEqual(["gpt-test", "gpt-test"]);
     } finally {
       await server.stop(true);
       await upstream.server.stop(true);

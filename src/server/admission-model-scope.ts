@@ -97,6 +97,10 @@ export function admissionModelScopeOf(
  * Only a configured key carries a scope. The environment token and loopback
  * admission have no stored record to attach one to, so they stay unrestricted;
  * an operator who wants them narrowed issues a configured key instead.
+ *
+ * An internal hop's admission (one carrying `callerPolicy`) is the credential the proxy chose for
+ * it. That key's lists bind the hop, but its budgets are not the caller's to spend; the caller
+ * policy carries the caller's own.
  */
 export function resolveAdmissionModelScope(
   config: Pick<OcxConfig, "apiKeys">,
@@ -105,7 +109,8 @@ export function resolveAdmissionModelScope(
 ): AdmissionModelScope | undefined {
   const entry = admission?.kind === "configured"
     ? (config.apiKeys ?? []).find(key => key.id === admission.keyId) : undefined;
-  return intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, options) : undefined, admission?.callerPolicy?.modelScope);
+  const entryOptions = admission?.callerPolicy ? { ...options, budgets: false } : options;
+  return intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, entryOptions) : undefined, admission?.callerPolicy?.modelScope);
 }
 
 export function intersectAdmissionModelScopes(a: AdmissionModelScope | undefined, b: AdmissionModelScope | undefined): AdmissionModelScope | undefined {
