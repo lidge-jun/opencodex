@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import {
   attachLiveSidebandUpstream,
+  clientCloseForUpstream,
   closeLiveSideband,
   closeLiveSidebandBeforeUpgrade,
 } from "../../src/server/index/live-sideband";
@@ -185,4 +186,26 @@ test.each(["missing", "throws", "still closing", "closed"] as const)("terminatio
       expect(owner.releasedStates).toEqual([WebSocket.CLOSED]);
     }
   } finally { for (const { upstream } of cases) upstream.finish(); }
+});
+
+describe("clientCloseForUpstream", () => {
+  test("preserves protocol fault close code 1002 while rewriting non-sendable codes to 1000", () => {
+    expect(clientCloseForUpstream(1002, "protocol fault")).toEqual({ code: 1002, reason: "protocol fault" });
+    expect(clientCloseForUpstream(1001, "going away")).toEqual({ code: 1001, reason: "going away" });
+    expect(clientCloseForUpstream(1011, "internal error")).toEqual({ code: 1011, reason: "internal error" });
+    expect(clientCloseForUpstream(1005, "no status")).toEqual({ code: 1000, reason: "no status" });
+    expect(clientCloseForUpstream(1006, "abnormal")).toEqual({ code: 1000, reason: "abnormal" });
+    expect(clientCloseForUpstream(1015, "tls")).toEqual({ code: 1000, reason: "tls" });
+  });
+
+  test("truncates multibyte close reasons to 123 UTF-8 bytes without splitting surrogate pairs", () => {
+    const crossing = `${"a".repeat(120)}🔥`;
+    const truncated = clientCloseForUpstream(1000, crossing);
+    expect(Buffer.byteLength(truncated.reason)).toBeLessThanOrEqual(123);
+    expect(truncated.reason).toBe("a".repeat(120));
+    expect(truncated.reason.isWellFormed()).toBe(true);
+
+    const exactFit = `${"a".repeat(119)}🔥`;
+    expect(clientCloseForUpstream(1000, exactFit).reason).toBe(exactFit);
+  });
 });
