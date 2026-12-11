@@ -4,6 +4,9 @@
 quotas for restart recovery. The Codex snapshot also carries bounded observation history
 and separately identity-bound main-policy evidence; provider snapshots include Kiro's
 identity-bound exhaustion verdicts. Their existing hydration and expiry rules govern readers.
+Codex reset timestamps retain their seconds-or-milliseconds representation only when normalization
+lands inside JavaScript Date's supported range. Ingestion and hydration discard an unrepresentable
+reset as unknown while preserving the associated percentage and policy decision.
 Accepted Anthropic usage probes schedule a snapshot even when they only retire the monthly fallback.
 The v1 snapshot stores Anthropic credential ownership in `anthropicCredentialKeys`, alongside
 `rows`. Older readers can still project those quota rows into account responses.

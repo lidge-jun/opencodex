@@ -68,10 +68,24 @@ export function hasSpendableCodexCredits(
  * value and cannot import the disk-cache owner.
  */
 const RESET_AT_SECONDS_MAX = 10_000_000_000;
+/** Inclusive millisecond limit supported by JavaScript Date. */
+const MAX_DATE_TIMESTAMP_MS = 8_640_000_000_000_000;
 
 /** Normalize a stored reset instant to milliseconds. */
 export function resetAtToMs(resetAt: number): number {
   return resetAt < RESET_AT_SECONDS_MAX ? resetAt * 1000 : resetAt;
+}
+
+/** Whether an already-millisecond timestamp is safe for Date and Intl formatters. */
+export function isValidDateTimestampMs(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_DATE_TIMESTAMP_MS;
+}
+
+/** Normalize seconds-or-milliseconds only when the result is a representable nonnegative date. */
+export function validResetAtToMs(resetAt: unknown): number | undefined {
+  if (typeof resetAt !== "number" || !Number.isFinite(resetAt) || resetAt < 0) return undefined;
+  const milliseconds = resetAtToMs(resetAt);
+  return isValidDateTimestampMs(milliseconds) ? milliseconds : undefined;
 }
 
 /** Only a valid reset at or before now proves a short-window reading has elapsed. */

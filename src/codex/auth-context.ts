@@ -9,7 +9,7 @@ import { bindPoolCreditPolicy, poolCreditHoldResetAt, poolContextCreditHoldReset
 import { nextQuotaQueryDelay } from "./quota-query-backoff";
 import { noteMainAccountActivity } from "./main-account-external-usage";
 import { codexAccountPriorityFailbackEnabled } from "./account-priority";
-import type { PoolQuotaWriter } from "./quota-types";
+import { isValidDateTimestampMs, type PoolQuotaWriter } from "./quota-types";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   CodexCredentialGenerationConflictError,
@@ -493,10 +493,11 @@ export class CodexMainAccountHardLockError extends CodexAccountCooldownError {
   poolRecoveryAt?: number;
   details: MainHardLockRefusalDetails;
   constructor(resetAt?: number, thresholds = resolveMainAccountHardLockThresholds(undefined), details?: MainHardLockRefusalDetails) {
-    super(MAIN_CODEX_ACCOUNT_ID, resetAt ?? 0);
+    const validResetAt = isValidDateTimestampMs(resetAt) ? resetAt : undefined;
+    super(MAIN_CODEX_ACCOUNT_ID, validResetAt ?? 0);
     this.name = "CodexMainAccountHardLockError";
-    this.resetAt = resetAt;
-    this.details = details ?? { windows: [{ kind: "short", period: "short", threshold: thresholds.short, resetAt }], mode: "direct", recheck: "not-needed" };
+    this.resetAt = validResetAt;
+    this.details = details ?? { windows: [{ kind: "short", period: "short", threshold: thresholds.short, resetAt: validResetAt }], mode: "direct", recheck: "not-needed" };
     this.message = formatMainHardLockMessage(this.details, Date.now());
   }
 }

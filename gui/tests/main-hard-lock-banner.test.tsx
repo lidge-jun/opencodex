@@ -92,6 +92,19 @@ test("parses window and override data without invalid values", () => {
   expect(parseHardLockOverrides([{ window: "short", expiresAt: 123, suspended: true }, { window: "bad", expiresAt: 123 }])).toEqual([{ window: "short", expiresAt: 123, suspended: true }]);
 });
 
+test("renders a known override expiry when the policy has no reset date", async () => {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const shortOverride = { ...short, state: "unlocked" as const, unlockedBy: "override" as const, resetAt: undefined };
+  const longOverride = { ...long, state: "unlocked" as const, unlockedBy: "override" as const, resetAt: undefined };
+  const date = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(tomorrow);
+  await interact([shortOverride, longOverride], async ({ host }) => {
+    expect(host.textContent).toContain("5-hour: Using this window to 100% until");
+    expect(host.textContent).toContain(date);
+    expect(host.textContent).toContain("Weekly: Waiting for a usage reading");
+  }, { overrides: [{ window: "short", expiresAt: tomorrow.getTime() }] });
+});
+
 test("resumes both active overrides together", async () => {
   const overrides = [{ window: "short", expiresAt: short.resetAt }, { window: "long", expiresAt: long.resetAt }];
   await interact([{ ...short, state: "unlocked", unlockedBy: "override" }, { ...long, state: "unlocked", unlockedBy: "override" }], async ({ click, writes }) => {
