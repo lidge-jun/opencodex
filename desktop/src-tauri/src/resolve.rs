@@ -38,6 +38,7 @@ pub struct Liveness {
     pub status: Status,
     pub pid: Option<u32>,
     pub port: Option<u16>,
+    pub source: Option<String>,
     /// The bind address that answered. Absent on a proven absence, because nothing answered.
     pub hostname: Option<String>,
     pub version: Option<String>,
@@ -139,6 +140,9 @@ pub struct Resolved {
     /// than the field and when nothing is live; absent never means "no service".
     #[serde(default)]
     pub service: Option<ServiceRecord>,
+    /// The CLI verified that a loaded LaunchAgent for this bundle owns the old proxy.
+    #[serde(default)]
+    pub restart_bundled_service: bool,
 }
 
 /// Whether a registered service's recorded executable is this app's bundled CLI.

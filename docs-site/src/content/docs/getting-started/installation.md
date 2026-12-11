@@ -7,6 +7,13 @@ opencodex installs two equivalent command names, `ocx` and `opencodex`. Both lau
 local HTTP server (built on Bun). Model requests go to the provider selected by routing; optional
 vision and web-search sidecars can also use your ChatGPT login when a routed model needs them.
 
+## Updating OpenCodex Desktop on macOS
+
+After an update, opening OpenCodex Desktop automatically restarts a verified launchd service
+that still runs the previous version of the app's bundled proxy. The dashboard opens after
+the replacement serves the new version on the same port. If the restart cannot be verified,
+the startup page shows the manual recovery command and a Retry button.
+
 ## Desktop terminal command
 
 A stable OpenCodex Desktop install configures `ocx` for new terminals when the app starts. Open a new terminal and run `ocx status` or `ocx doctor` to inspect the first executable on PATH. On macOS and Linux deb installs, a managed block at the end of zsh, bash and fish startup files puts `~/.opencodex-desktop/bin` first on PATH and uses the Desktop-owned shim. Windows puts the bundled `ocx.exe` install directory first in the user `Path`. Existing terminals, aliases, shell caches and later PATH changes can still select another command; a conflicting Windows system PATH entry can also win. Use the app’s Terminal command settings to repair, disable or remove this configuration. AppImage is excluded.

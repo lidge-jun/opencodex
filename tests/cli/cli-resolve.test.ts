@@ -781,3 +781,50 @@ test("resolve projects the registered service and whether it runs this CLI's exe
   expect(await serviceWith(() => { throw new Error("EACCES"); })).toEqual({ state: "unknown" });
 });
 
+
+test("resolve authorizes automatic restart only for an older proxy bound to this macOS bundle's service", async () => {
+  const bundle = {
+    ocx: "/Applications/OpenCodex.app/Contents/MacOS/ocx",
+    desktop: "/Applications/OpenCodex.app/Contents/MacOS/opencodex-desktop",
+    platform: "darwin" as const,
+  };
+  const state = {
+    version: 2, codexHome: "/c", opencodexHome: "/h", bunPath: bundle.ocx, cliPath: null,
+  } as const;
+  const registered = { kind: "state", revision: 2, needsRepair: false, state } as const;
+  const bound = { kind: "bound", backend: "launchd", managerPid: 4242, pid: 4242, childNeedsSeparateStop: false } as const;
+  type Io = NonNullable<Parameters<typeof runResolve>[1]>;
+  async function check(overrides: Io, expected: true | undefined, managerProbed: boolean) {
+    const lines: string[] = [];
+    let probes = 0;
+    const inspectManager: NonNullable<Io["inspectManager"]> = (pid, port, deps) => {
+      probes++;
+      expect([pid, port, deps?.platform]).toEqual([4242, 10110, "darwin"]);
+      return overrides.inspectManager ? overrides.inspectManager(pid, port, deps) : bound;
+    };
+    expect(await runResolve({ json: true }, {
+      ...ioOwnership(), configDir: () => "/h", cliVersion: () => "2.100.21",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      findLive: async () => fakeLive({ version: "2.100.17" }),
+      inspectSupervision: () => ({ kind: "none" }),
+      resolveOwnership: () => OWNERSHIP_NONE,
+      resolveState: () => registered,
+      desktopBundle: () => bundle,
+      execPath: () => bundle.ocx,
+      ...overrides,
+      inspectManager,
+      stdout: { log: line => lines.push(line) },
+    })).toBe(0);
+    expect(JSON.parse(lines[0]!).restartBundledService).toBe(expected);
+    expect(probes).toBe(managerProbed ? 1 : 0);
+  }
+  await check({}, true, true);
+  await check({ inspectManager: () => ({ kind: "unknown", reason: "job does not own proxy PID" }) }, undefined, true);
+  await check({ findLive: async () => fakeLive({ version: "2.100.22" }) }, undefined, false);
+  await check({ findLive: async () => fakeLive({ version: "2.100.21" }) }, undefined, false);
+  await check({ findLive: async () => fakeLive({ version: "2.100.17", source: "config" }) }, undefined, false);
+  await check({ resolveOwnership: () => OWNERSHIP_OWNED }, undefined, false);
+  await check({ resolveState: () => ({ ...registered, state: { ...state, opencodexHome: "/other" } }) }, undefined, false);
+  await check({ resolveState: () => ({ ...registered, state: { ...state, bunPath: "/usr/local/bin/ocx" } }) }, undefined, false);
+  await check({ desktopBundle: () => ({ ...bundle, platform: "linux" }) }, undefined, false);
+});
