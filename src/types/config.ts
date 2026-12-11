@@ -513,7 +513,7 @@ export interface OcxRemoteGuiConfig {
   allowInsecureHttp?: boolean;
 }
 
-export type OcxConnectedClientId = "codex" | "claude" | "claude-desktop" | "grok" | import("../clients/client-ids").ExportClientId;
+export type OcxConnectedClientId = import("../link/route-intent").RouteClientId;
 
 /**
  * Redaction policy for management and CLI projections (#3859).

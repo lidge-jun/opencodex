@@ -2,6 +2,8 @@
 
 `github-copilot-app` targets the desktop application's existing `~/.copilot/data.db`, not the GitHub Copilot CLI's `providers.json`. `src/clients/config-export/github-copilot-app.ts` builds the Responses custom provider and model rows. The export is reference JSON, not a database or a file the app imports. Apply and export require unauthenticated loopback admission; the provider carries no secret, admission header, or account ID.
 
+Apply, restore and catalog refresh operate on the machine that runs the local proxy. On a Home with linked Children, these operations do not record a [route-intent decision](../remote-link.md#home-route-intent-and-child-receipts). Linking or disconnecting a Child does not apply or remove this integration.
+
 ## Row ownership
 
 `src/integrations/github-copilot-app-io.ts` validates the observed SQLite tables, managed columns and regular-file paths. It projects only the `opencodex` custom provider and its model rows into the common preview, ownership, snapshot and journal flow in [Client Integrations](integrations.md#data-flow). A non-custom or account-bound provider named `opencodex`, or duplicate matching providers, are treated as unsafe. A single existing custom provider named `opencodex` (case-insensitive, `account_id IS NULL`) is classified as an unowned conflict and can be explicitly adopted with `overwrite` while preserving its `model_providers.id` so existing sessions stay linked. Changes to the managed settings and rows participate in drift detection; timestamps are maintained separately. Snapshots contain managed row values, not the database, WAL, sessions or unrelated providers. Undo restores those values and row IDs, not historical timestamps.

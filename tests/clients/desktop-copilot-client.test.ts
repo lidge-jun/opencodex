@@ -9,11 +9,13 @@ import {
 import { handleExportCommand } from "../../src/cli/export-command";
 import { refreshOwnedCatalogIntegrations } from "../../src/integrations/catalog-refresh";
 import { previewIntegration } from "../../src/integrations/mutation-plan";
+import { cleanupRouteIntent, materializeRouteIntent } from "../../src/integrations/route-intent";
 import { readIntegrationState } from "../../src/integrations/state";
 import { createIntegrationStateStore } from "../../src/integrations/store";
 import {
   applyIntegration, disableIntegration, overwriteIntegration, restoreIntegration, type IntegrationWriteInput,
 } from "../../src/integrations/writer";
+import { projectHomeRouteIntent } from "../../src/link/route-intent";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -227,4 +229,28 @@ test("detects a late session inside the write transaction and leaves SQLite and 
   expect(store.listOperations(input.clientId)).toHaveLength(1);
   expect(app.query("SELECT count(*) AS n FROM provider_models WHERE provider_id = ?").get(PROVIDER)).toEqual({ n: 3 });
   expect(readIntegrationState(input)).toMatchObject({ state: "current" });
+});
+
+test("Child route apply and disconnect leave locally owned Copilot Desktop settings alone", async () => {
+  const { path, input, store } = fixture();
+  expect(applyIntegration(input)).toMatchObject({ ok: true, changed: true });
+  const app = openFixtureDb(path);
+  const rows = () => app.query("SELECT * FROM provider_models ORDER BY model_id").all();
+  const before = rows();
+  const bound = {
+    ...input, models, statePath: join(input.home!, "route-intent"),
+    linkId: "lnk_0123456789abcdef",
+    document: projectHomeRouteIntent(input.config, "test", "lnk_0123456789abcdef"),
+  };
+  const receipt = await materializeRouteIntent({
+    ...bound, applyNative: async client => ({ client, outcome: "current" }),
+  });
+  expect(receipt.appliedRouteIntentDigest).not.toBeNull();
+  expect(receipt.outcomes.map(row => row.client)).not.toContain("github-copilot-app");
+  expect(rows()).toEqual(before);
+  const outcomes = await cleanupRouteIntent(bound);
+  expect(outcomes.map(row => row.client)).not.toContain("github-copilot-app");
+  expect(readIntegrationState(input).state).toBe("current");
+  expect(store.listOperations(input.clientId)).toHaveLength(1);
+  expect(rows()).toEqual(before);
 });

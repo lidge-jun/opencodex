@@ -18,12 +18,14 @@ export type { RouteClientOutcome, RouteIntentApplyInput, RouteIntentReceipt } fr
 
 const flights = new Set<string>();
 
+type RouteFileClientId = RouteClientId & IntegrationClientId;
+
 function project(client: RouteClientId, result: WriteOutcome, target: string): RouteClientOutcome {
   return { client, target, outcome: result.ok ? "current" : result.reason === "not_installed" ? "not_installed"
     : result.state === "conflict" ? "conflict" : "failed", message: result.message };
 }
 
-async function writeClient(input: RouteIntentApplyInput, bound: IntegrationWriteInput, intent: RouteClientIntent): Promise<RouteClientOutcome> {
+async function writeClient(input: RouteIntentApplyInput, bound: IntegrationWriteInput & { clientId: RouteFileClientId }, intent: RouteClientIntent): Promise<RouteClientOutcome> {
   const state = readIntegrationState(bound);
   // An off intent never adopts an unowned block, including foreign blocks.
   if (!intent.enabled && !bound.store?.readRecords()[bound.clientId]) {
@@ -180,7 +182,7 @@ export async function materializeRouteIntent(input: RouteIntentApplyInput): Prom
  * Put a standalone integration back: one still owned, or one the person changed (their own block),
  * is kept as is; one the link disabled is applied again. An uninstalled client has nothing to do.
  */
-async function restoreStandaloneClient(input: RouteIntentApplyInput, client: IntegrationClientId, modelNames?: "alias" | "routed"): Promise<RouteClientOutcome> {
+async function restoreStandaloneClient(input: RouteIntentApplyInput, client: RouteFileClientId, modelNames?: "alias" | "routed"): Promise<RouteClientOutcome> {
   const bound: IntegrationWriteInput = { clientId: client, config: input.config, port: input.config.port, models: input.models,
     env: input.env, home: input.home, store: input.store, modelNames };
   const state = readIntegrationState(bound);
@@ -199,10 +201,10 @@ export async function cleanupRouteIntent(input: RouteIntentApplyInput,
   if (!receipt) return [];
   const document = structuredClone(receipt.document);
   for (const id of ROUTE_CLIENT_IDS) document.clients[id].enabled = false;
-  const kept = ROUTE_CLIENT_IDS.filter((id): id is IntegrationClientId => isIntegrationClientId(id) && id !== "aside" && Object.hasOwn(standalone, id));
+  const kept = ROUTE_CLIENT_IDS.filter((id): id is RouteFileClientId => isIntegrationClientId(id) && id !== "aside" && Object.hasOwn(standalone, id));
   const outcomes = (await materializeRouteIntent({ ...input, document, overwriteConflict: false,
-    onlyClients: ROUTE_CLIENT_IDS.filter(id => isIntegrationClientId(id) && !(kept as readonly string[]).includes(id)) }))
-    .outcomes.filter(row => isIntegrationClientId(row.client) && !(kept as readonly string[]).includes(row.client));
+    onlyClients: ROUTE_CLIENT_IDS.filter(id => isIntegrationClientId(id) && !kept.includes(id)) }))
+    .outcomes.filter(row => isIntegrationClientId(row.client) && !kept.includes(row.client));
   const store = input.store ?? createIntegrationStateStore();
   for (const client of kept) {
     const restore = () => restoreStandaloneClient({ ...input, store }, client, standalone[client]?.modelNames);
