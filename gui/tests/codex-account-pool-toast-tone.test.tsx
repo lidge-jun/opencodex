@@ -51,6 +51,7 @@ const legacyAccount: LegacyCodexAccountEntry = {
 };
 const account: CodexAccountEntry = {
   ...legacyAccount,
+  upstreamAccountKey: `uai1_${"c".repeat(64)}`,
   quotaAutoRefresh: {
     fiveHourAvailable: false,
     weeklyAvailable: false,
@@ -143,13 +144,13 @@ beforeEach(() => {
     configurable: true,
     value: async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/codex-auth/reset-credits" && !url.pathname.endsWith("/consume")) {
-        return Response.json({ credits: [
+      if (url.pathname === "/api/codex-auth/reset-credits" && url.searchParams.get("confirmAccount") === "1") {
+        return Response.json({ accountReceipt: account.upstreamAccountKey, available_count: 2, credits: [
           { granted_at: "2026-01-01T00:00:00Z", expires_at: null, title: "Redeemed reset fixture", status: "redeemed" },
           { granted_at: "2026-01-02T00:00:00Z", expires_at: "2030-01-02T02:00:00Z", title: availableResetTitle, status: "available" },
         ] });
       }
-      if (url.pathname === "/api/codex-auth/reset-credits/consume" && (init?.method ?? "GET") === "POST") {
+      if (url.pathname === "/api/codex-auth/reset-credits/consume-confirmed" && (init?.method ?? "GET") === "POST") {
         resetConsumeCalls++;
         consumedResetTitle = availableResetTitle;
         resetConsumeBody = JSON.parse(String(init?.body));
@@ -565,7 +566,7 @@ test("confirmation stays generic when the available reset changes and success cl
   await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
   expect(resetConsumeCalls).toBe(1);
   expect(consumedResetTitle).toBe("Weekly reset");
-  expect(resetConsumeBody).toEqual({ accountId: account.id });
+  expect(resetConsumeBody).toEqual({ accountId: account.id, accountReceipt: account.upstreamAccountKey });
 
   expect(host.querySelector(".codex-auth-page-head__feedback.is-err")).toBeNull();
   expect(host.querySelector(".codex-auth-page-head__feedback.is-ok")).toBeTruthy();
