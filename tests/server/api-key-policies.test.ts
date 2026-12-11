@@ -687,6 +687,61 @@ describe("API key budgets on the data plane", () => {
     }
   });
 
+  test("a combo whose every target is closed reports the earliest reopening among the budget-closed ones", async () => {
+    const entry = key({
+      allowedModels: ["gpt-test", "gpt-other", "gpt-third"],
+      budgets: [
+        { id: "daily", metric: "requests", limit: 1, period: "day", model: "gpt-test" },
+        { id: "monthly", metric: "requests", limit: 1, period: "month", model: "gpt-other" },
+        { id: "lifetime", metric: "requests", limit: 1, period: "total", model: "gpt-third" },
+      ],
+    });
+    const config = remoteConfig(entry);
+    config.providers.test = {
+      adapter: "openai-chat", authMode: "key", apiKey: "synthetic", baseUrl: "https://provider.example/v1",
+      models: ["gpt-test", "gpt-other", "gpt-third", "gpt-unlisted"],
+    };
+    const failover = (...models: string[]) => ({ strategy: "failover" as const, targets: models.map(model => ({ provider: "test", model })) });
+    config.combos = {
+      budgets: failover("gpt-test", "gpt-other", "gpt-third"),
+      lifetime: failover("gpt-third"),
+      listedLast: failover("gpt-test", "gpt-unlisted"),
+      listedFirst: failover("gpt-unlisted", "gpt-test"),
+      unlisted: failover("gpt-unlisted"),
+    };
+    saveConfig(config);
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    for (const model of ["gpt-test", "gpt-other", "gpt-third"]) recordApiKeyUsage(row({ model }));
+    const server = startServer(0);
+    const refusal = async (combo: string) => {
+      const res = await fetch(new URL("/v1/responses", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-opencodex-api-key": KEY },
+        body: JSON.stringify({ model: "combo/" + combo, input: "hi" }),
+      });
+      expect(res.status).toBe(403);
+      return ((await res.json()) as { error: { type?: string; code?: string; resets_at?: number } }).error;
+    };
+    try {
+      const dailyReset = budgetPeriodBounds("day").resetsAt! / 1000;
+      // The day budget reopens first; neither the month budget nor the total one decides it.
+      expect(await refusal("budgets")).toMatchObject({ code: KEY_BUDGET_EXCEEDED, resets_at: dailyReset });
+      const lifetime = await refusal("lifetime");
+      expect(lifetime.code).toBe(KEY_BUDGET_EXCEEDED);
+      expect(lifetime.resets_at).toBeUndefined();
+      // A target outside allowedModels never reopens, wherever the combo lists it.
+      for (const combo of ["listedLast", "listedFirst"]) {
+        expect(await refusal(combo)).toMatchObject({ code: KEY_BUDGET_EXCEEDED, resets_at: dailyReset });
+      }
+      const unlisted = await refusal("unlisted");
+      expect(unlisted.type).toBe("model_not_allowed_for_key");
+      expect(unlisted.code).toBeUndefined();
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   test("an internal hop on a keyed bind spends its caller's budgets, never those of the key the proxy chose", async () => {
     const upstream = chatUpstream();
     const gptTestDaily = (limit: number) => [{ id: "b1", metric: "requests" as const, limit, period: "day" as const, model: "gpt-test" }];

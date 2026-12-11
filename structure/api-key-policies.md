@@ -82,6 +82,9 @@ seconds like the usage-limit envelope in `src/bridge/errors.ts`, is when the des
 the latest reset among the exhausted budgets covering it, in the key's scope and in every scope it
 inherits. It is absent when one of them is a `total` budget, which never resets. A 429 is not used
 because Codex and the SDKs retry it.
+A combo whose every target the scope skips answers with the refusal of the target that reopens
+first (`earliestReopeningRefusal`): a target closed by a `total` budget decides only when no other
+budget-closed target reopens, and with no target closed by a budget the refusal is a plain scope refusal.
 
 `/v1/models` filters with `resolveAdmissionModelScope(config, admission, { budgets: false })`: a
 model whose budget is exhausted stays listed. The Gemini catalog in `src/server/gemini-inbound.ts`

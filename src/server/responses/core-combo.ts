@@ -26,7 +26,7 @@ import {
   isDeclaredReasoningEffort,
   resolveEffortAtOrBelow,
 } from "../../reasoning-effort";
-import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
+import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, earliestReopeningRefusal, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { recordAttemptRequestedEffort } from "../request-log";
 import { bindLinkTurnChild, failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
 import {
@@ -1123,6 +1123,8 @@ export async function executeComboResponses(
   const callerOutputCeilingTokens = logCtx.spendOutputCeilingTokens
     ?? (typeof callerBudget === "number" && Number.isFinite(callerBudget) && callerBudget > 0
       ? Math.trunc(callerBudget) : undefined);
+  // Every target the key's scope skipped, so a ladder that ends on them reports the earliest reopening.
+  const scopeRefusals: AdmissionModelDeniedError[] = [];
   while (pick) {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
     const firstComboTarget = comboTargetsDispatched === 0;
@@ -1136,6 +1138,7 @@ export async function executeComboResponses(
     const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
     if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
       if (scopeAllowed && combo.quotaOnlyFallback) return comboMeteredConsentRefused();
+      if (!scopeAllowed && targetRoute !== null) scopeRefusals.push(new AdmissionModelDeniedError(clientModelLabel, targetRoute, dispatchScope));
       const skipped: ComboPick = pick;
       pick = combo.quotaOnlyFallback ? null : await pickWithWait({
         exclude: skipped.attempted,
@@ -1147,8 +1150,7 @@ export async function executeComboResponses(
       if (!pick) {
         // A scope refusal keeps the child's own 403; a consent refusal ends like any exhausted ladder.
         if (!scopeAllowed && targetRoute !== null) {
-          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(
-            new AdmissionModelDeniedError(clientModelLabel, targetRoute, dispatchScope), logCtx));
+          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
         }
         // A member that was permitted and attempted owns the answer here: the policy refusal
         // belongs to a ladder with no permitted destination left, so lastFailure comes first.

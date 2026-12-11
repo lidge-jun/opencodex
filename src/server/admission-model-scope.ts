@@ -253,6 +253,19 @@ export class AdmissionModelDeniedError extends Error {
   }
 }
 
+/**
+ * The refusal for a combo whose every target the scope closed, given each target's refusal in pick
+ * order. Each target a budget closed reopens on its own, so the combo can answer again at the
+ * earliest of those reopenings; a target closed by a `total` budget counts only when none of the
+ * others reopens. With no target closed by a budget, the last refusal stands as a plain scope refusal.
+ */
+export function earliestReopeningRefusal(refusals: readonly AdmissionModelDeniedError[]): AdmissionModelDeniedError {
+  const closedByBudget = refusals.filter(refusal => refusal.budget !== undefined);
+  if (closedByBudget.length === 0) return refusals.at(-1)!;
+  const reopensAt = (refusal: AdmissionModelDeniedError): number => refusal.budget?.resetsAt ?? Number.POSITIVE_INFINITY;
+  return closedByBudget.reduce((earliest, refusal) => reopensAt(refusal) < reopensAt(earliest) ? refusal : earliest);
+}
+
 /** Stable wire type for a scope refusal. */
 export const MODEL_NOT_ALLOWED_FOR_KEY = "model_not_allowed_for_key";
 
