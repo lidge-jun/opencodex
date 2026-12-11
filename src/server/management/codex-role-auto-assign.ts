@@ -38,7 +38,7 @@ export function publicSizingError(error: string): string {
 }
 
 async function completeThroughProxy(call: RoleSizingCall, config: OcxConfig) {
-  const [{ postLocalChatCompletion }, { captureAdmissionPolicy }] = await Promise.all([
+  const [{ postLocalChatCompletion }, { captureAdmissionPolicy, immutableAdmissionPolicy }] = await Promise.all([
     import("../../lib/local-chat-completion"),
     import("../capture-admission-policy"),
   ]);
@@ -51,8 +51,15 @@ async function completeThroughProxy(call: RoleSizingCall, config: OcxConfig) {
     boundWhileStreaming: true,
     // The operator asked through the management API, which carries no data-plane admission. The
     // call is captured as theirs, so it is logged as loopback and never charged to the key the
-    // self-fetch presents to a bind that requires admission.
-    admissionPolicy: captureAdmissionPolicy(config, undefined),
+    // self-fetch presents to a bind that requires admission. Its paid-combo consent is the
+    // operator's on every bind: a metered target is reachable through a combo that opted in with
+    // allowMeteredTargets. The loopback default would refuse every one on a bind that requires
+    // admission, though the management API already authenticated the operator.
+    admissionPolicy: immutableAdmissionPolicy({
+      ...captureAdmissionPolicy(config, undefined),
+      allowMeteredComboTargets: true,
+      meteredRequiresComboOptIn: true,
+    }),
     body: {
       model: call.model,
       messages: [{ role: "system", content: call.system }, { role: "user", content: call.user }],

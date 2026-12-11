@@ -340,4 +340,25 @@ describe("whose budget a self-fetch's consumption counts against", () => {
     expect(sizing.map(entry => [entry.admissionKind, entry.apiKeyId])).toEqual([["loopback", undefined]]);
     expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
   });
+
+  test("role sizing on a keyed public bind reaches a metered target only through a combo that opted in", async () => {
+    const host = key("host", HOST_KEY, { allowMeteredComboTargets: true,
+      budgets: [{ id: "expert", metric: "requests", limit: 10, period: "month", provider: "expert" }] });
+    const meteredTarget = [{ provider: "expert", model: "m", metered: true }];
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host],
+      combos: { opted: { allowMeteredTargets: true, targets: meteredTarget }, closed: { targets: meteredTarget } } });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const seen = routeSelfFetch(h.config, listener(h.config), false);
+    const size = (sizingModel: string) =>
+      proposeDelegationModel({ config: h.config, work: "Fix the failing auth tests", offered: [], models: [], sizingModel });
+    await size("combo/opted");
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    expect(h.expertCalls).toBe(1);
+    await size("combo/closed");
+    expect(seen.length).toBe(2);
+    expect(seen[1]!.status).not.toBe(200);
+    expect(h.expertCalls).toBe(1);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
+  });
 });
