@@ -5,6 +5,7 @@ import { ConfigMutationLockError, withConfigMutationLockSync } from "../config";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import { registerOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
+import { isCodexResetCreditId } from "./reset-credit-recovery";
 import type { OcxConfig } from "../types";
 
 /**
@@ -41,12 +42,16 @@ export interface ResetCredit {
   granted_at: string;
   /** Null for a credit that does not expire; never planned, but it can still be consumed first. */
   expires_at: string | null;
+  /** Opaque upstream id, present only when it is safe to forward as `credit_id`. */
+  id?: string;
 }
 
 export interface AutoRedeemPlan {
   /** Stable identity of the credit being protected. */
   grantedAt: string;
   expiresAt: string;
+  /** Present when the planned credit can be named, so an older unnamed credit does not block it. */
+  creditId?: string;
   /** Epoch ms at which the redeem should be attempted. */
   dueAt: number;
 }
@@ -64,7 +69,14 @@ export function planAutoRedeem(now: number, credits: readonly ResetCredit[], set
     if (!Number.isFinite(expires) || expires <= now) continue;
     const dueAt = expires - settings.leadTimeMinutes * 60_000;
     const expiresAt = credit.expires_at;
-    if (!best || expires < Date.parse(best.expiresAt)) best = { grantedAt: credit.granted_at, expiresAt, dueAt };
+    if (!best || expires < Date.parse(best.expiresAt)) {
+      best = {
+        grantedAt: credit.granted_at,
+        expiresAt,
+        dueAt,
+        ...(isCodexResetCreditId(credit.id) ? { creditId: credit.id } : {}),
+      };
+    }
   }
   return best;
 }
@@ -74,9 +86,10 @@ export function creditStillPresent(credits: readonly ResetCredit[], plan: Pick<A
 }
 
 /**
- * Consume names no credit, and the dashboard tells operators the oldest is used first. A credit
- * granted before the planned one (a non-expiring one, or any with a later expiry) could be spent
- * in its place while the planned credit still expires, so the redeemer stands down instead.
+ * An unnamed consume lets upstream pick the credit, and the dashboard tells operators the oldest
+ * is used first. A credit granted before the planned one could be spent in its place, so the
+ * redeemer stands down. A plan that already carries a validated `creditId` names its own credit
+ * and does not use this check.
  */
 export function olderCreditPrecedes(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt">): boolean {
   const planned = Date.parse(plan.grantedAt);
@@ -98,6 +111,8 @@ interface JournalEntry {
   accountKey: string;
   grantedAt: string;
   expiresAt: string;
+  /** Absent on entries written before a credit could be named; replay then stays unnamed. */
+  creditId?: string;
   redeemRequestId: string;
   state: "dispatched" | "settled";
   updatedAt: number;
@@ -136,7 +151,7 @@ export interface AutoRedeemDeps {
   /** Fresh upstream read of the credit list; throws on auth/transport failure. */
   inspect: () => Promise<{ credits: ResetCredit[] }>;
   /** Consume with a caller-owned idempotency key. Returns the upstream code. */
-  consume: (redeemRequestId: string) => Promise<{ code: string }>;
+  consume: (redeemRequestId: string, creditId?: string) => Promise<{ code: string }>;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -202,7 +217,15 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
         const journal = readJournal(path);
         const existing = journal.entries.find(e => e.accountKey === accountKey && e.grantedAt === plan.grantedAt && e.expiresAt === plan.expiresAt);
         if (existing) return existing;
-        const created: JournalEntry = { accountKey, grantedAt: plan.grantedAt, expiresAt: plan.expiresAt, redeemRequestId: randomUUID(), state: "dispatched", updatedAt: now() };
+        const created: JournalEntry = {
+          accountKey,
+          grantedAt: plan.grantedAt,
+          expiresAt: plan.expiresAt,
+          ...(plan.creditId ? { creditId: plan.creditId } : {}),
+          redeemRequestId: randomUUID(),
+          state: "dispatched",
+          updatedAt: now(),
+        };
         journal.entries.push(created);
         // Journal BEFORE the network call: a crash after this line replays the same request id.
         writeJournal(path, journal, created.updatedAt);
@@ -220,7 +243,7 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
     log(`[opencodex] reset-credit auto-redeem: dispatching for account ${accountKey} (credit expires ${plan.expiresAt})`);
     let result: { code: string };
     try {
-      result = await deps.consume(entry.redeemRequestId);
+      result = await deps.consume(entry.redeemRequestId, entry.creditId);
     } catch (error) {
       log(`[opencodex] reset-credit auto-redeem: consume uncertain for account ${accountKey}; will retry with the same request id`);
       schedule(60_000);
@@ -274,7 +297,7 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
         return { kind: "error", message: error instanceof Error ? error.message : "inspect failed" } as AutoRedeemOutcome;
       }
       if (!creditStillPresent(fresh, plan)) { schedule(idleRecheckMs); return { kind: "skipped", reason: "credit-gone" } as AutoRedeemOutcome; }
-      if (olderCreditPrecedes(fresh, plan)) {
+      if (!plan.creditId && olderCreditPrecedes(fresh, plan)) {
         log(`[opencodex] reset-credit auto-redeem: an older credit would be consumed first for account ${hashAccountKey(deps.accountId)}; not redeeming automatically`);
         schedule(idleRecheckMs);
         return { kind: "skipped", reason: "order-not-guaranteed" } as AutoRedeemOutcome;

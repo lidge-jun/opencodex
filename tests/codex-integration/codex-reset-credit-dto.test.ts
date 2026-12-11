@@ -60,8 +60,8 @@ describe("reset-credit safe DTO", () => {
   test("auto-redeemer sees every row, non-expiring ones included, without display fields", async () => {
     const result = await createResetCreditWhamClient(config, "dto-pool").inspect();
     expect(result.credits).toEqual([
-      { granted_at: granted, expires_at: null },
-      { granted_at: granted, expires_at: expires },
+      { id: "fixture-credit-1", granted_at: granted, expires_at: null },
+      { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
       { granted_at: granted, expires_at: null },
       // No usable grant time: passed on as unorderable so the redeemer stands down.
       { granted_at: "", expires_at: expires },
