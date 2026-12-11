@@ -53,15 +53,21 @@ adds `code: key_budget_exceeded` and the message names the budget. A budget that
 `total` budget has none. A 429 is not used because Codex and the SDKs retry it.
 
 `/v1/models` filters with `resolveAdmissionModelScope(config, admission, { budgets: false })`: a
-model whose budget is exhausted stays listed.
+model whose budget is exhausted stays listed. The Gemini catalog in `src/server/gemini-inbound.ts`
+(model list, `GET /v1beta/models/{model}` and the local `:countTokens` estimate) and Ollama
+`/api/tags` and `/api/show` in `src/server/ollama-inbound.ts` read the scope the same way, since
+none of them spends anything. Only generation is refused.
 
 ## Counting
 
 `api-key-budgets.sqlite` in the config directory (`src/server/api-key-budgets/store.ts`) holds one row
 per key, UTC day, provider and model with requests, tokens, micro-dollars and unpriced requests.
 `usage.jsonl` cannot serve: it may be compacted and its indexes are rebuilt from it. The file is
-private (0600, Windows ACL hardening), registered for uninstall with its WAL sidecars, keeps its WAL
-across closes like the usage filter index, and refuses to touch a foreign database at its path.
+private (0600, Windows ACL hardening), keeps its WAL across closes like the usage filter index, and
+refuses to touch a foreign database at its path. Creation registers the file for uninstall with
+the sidecar names it is about to create, and never adopts a sidecar that already existed. Every
+open that classifies the file as this store and switches it to WAL also registers the file and
+the `-wal` and `-shm` beside it, so a file a crash left before its first open is still removed.
 
 `usageIncrements` turns one finalized usage row into increments: tokens from
 `usageDisplayTotalTokens`, dollars from `computeEntryCost` (per attempt for a combo), one request on
@@ -69,17 +75,21 @@ the answering attempt when the status is below 400, and one unpriced request whe
 without a price. `recordApiKeyUsage` is called from `addRequestLog` in `src/server/request-log.ts`
 before the ledger append, for configured admissions only, and never throws.
 
-The store is created the first time a key with budgets is read (management `GET`/`PATCH`, or
-admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
+The store is created the first time a key with budgets is read (management `GET`, `POST` or
+`PATCH`, or admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
 rows below that offset are imported into a staging table by a cooperative scan and merged in one
 transaction, rows after it are recorded live, so nothing is counted twice. An import interrupted by
 a restart starts over from an empty staging table. A ledger whose identity changed during the import
 marks it `incomplete`. Once the file exists every configured-key row is recorded, budgeted or not.
-`GET /api/keys` reports `budgetHistory` (`complete`, `importing`, `incomplete`).
+`GET /api/keys` reports `budgetHistory` (`complete`, `importing`, `incomplete`), read after the
+key views, so the request that creates the store already reports it.
 
-Budget statuses are cached per key until the next recorded row for that key, a budget edit, the
-earliest period reset, or 60 seconds. A store that cannot be opened reports every budget as
-`unavailable` and exhausted, so the covered destinations fail closed.
+Budget statuses are cached per key until a budget edit, the earliest period reset, or 60 seconds.
+`recordApiKeyUsage` folds each recorded row's increments into that key's cached statuses in place,
+with the same coverage and micro-dollar sums as a fresh read, so a busy key does not re-run its
+aggregates. Statuses cached while the store was unavailable hold no consumption and are dropped
+instead. A store that cannot be opened reports every budget as `unavailable` and exhausted, so the
+covered destinations fail closed, and both reads and recording retry the open after five seconds.
 
 ## Surfaces
 
