@@ -130,6 +130,18 @@ describe("registry model rename migration (#1610)", () => {
     expect(warnings.filter(warning => warning.includes('API key "friend" budget "bare"'))).toHaveLength(1);
   });
 
+  test("a bare budget stays on the retired id while a provider serves it only through live discovery", () => {
+    const stale = staleConfig();
+    stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1" };
+    stale.modelDiscovery = { knownModels: { gw: { ids: ["qwen3.8-max-preview"], removed: [], updatedAt: "2026-12-01T00:00:00.000Z" } } };
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "requests", limit: 1, period: "total", model: "qwen3.8-max-preview" },
+    ] }];
+    const { config, warnings } = projectModelRenames(stale, [RENAME]);
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max-preview");
+    expect(warnings.filter(warning => warning.includes('API key "friend" budget "bare"'))).toHaveLength(1);
+  });
+
   test("a bare budget stays on the retired id when two providers rename it to different ids", () => {
     const stale = { providers: {
       kimi: { adapter: "openai-chat", baseUrl: "https://api.kimi.com/coding/v1", authMode: "key", defaultModel: "kimi-k2.5", models: ["kimi-k2.5"] },

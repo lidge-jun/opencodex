@@ -348,12 +348,13 @@ function renameBudgetModels(config: OcxConfig, rename: ModelRename, bareTargets:
   return renamed;
 }
 
-/** Whether a provider's saved row, or a custom model on it, names this model id. */
+/** Whether a provider's saved row, a custom model on it, or its live model discovery names this model id. */
 function providerNamesModel(config: OcxConfig, name: string, prov: OcxProviderConfig, id: string): boolean {
   const row = prov as unknown as Record<string, unknown>;
   return MODEL_ID_SCALARS.some(field => row[field] === id)
     || [...MODEL_ID_LISTS, ...MODEL_KEYED_RECORDS].some(field => publishes(row[field], id))
-    || (config.customModels ?? []).some(model => model.provider === name && model.modelId === id);
+    || (config.customModels ?? []).some(model => model.provider === name && model.modelId === id)
+    || (config.modelDiscovery?.knownModels?.[name]?.ids ?? []).includes(id);
 }
 
 /**

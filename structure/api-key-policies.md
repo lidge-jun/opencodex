@@ -76,7 +76,9 @@ so a provider renamed and then a model renamed on it lead to the budget both re-
 store nothing is recorded. Aliases apply when consumption is read, so history a pending import
 commits later counts the same way. A registry rename rewrites a budget with a bare `model` and no
 `provider` only when every configured provider serving the retired id renames it to the same
-target. Otherwise the budget is left unchanged and a warning names the key and the budget.
+target. A provider serves an id its saved row or a custom model names, or that its live model
+discovery (`modelDiscovery.knownModels`) reports. Otherwise the budget is left unchanged and a
+warning names the key and the budget.
 `ocx provider import-cc-switch --restore` keeps a provider a budget names.
 
 A budget is exhausted when its consumption over the current period reaches the limit. Enforcement
