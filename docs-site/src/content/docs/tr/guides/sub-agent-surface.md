@@ -309,7 +309,9 @@ Codex sunduğu en fazla beş yuvayı katalogdan önceliğe göre doldurur. Beşt
 
 ### Mod değişiklikleri çalışan oturumları etkiler mi?
 
-Hayır. Modu değiştirdikten sonra yeni bir Codex oturumu başlatın. Uzun süredir
+Katalog seçimi yeni oturumlara uygulanır; çalışan bir oturum başladığı arayüzü korur. Düz metin
+derleyicisi farklıdır: mevcut V2 oturumlarındakiler dahil sonraki uygun isteklerde geçerli ayarı
+izler. Katalog modunu değiştirdikten sonra yeni bir Codex oturumu başlatın. Uzun süredir
 çalışan bir App ana bilgisayarı hala eski katalog durumunu gösteriyorsa `ocx
 sync` çalıştırın ve bu Codex arayüzünü yeniden başlatın.
 

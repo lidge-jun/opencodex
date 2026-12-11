@@ -275,7 +275,7 @@ Codex completa hasta cinco posiciones según la prioridad de las filas del catá
 
 ### ¿Los cambios de modo afectan a las sesiones en ejecución?
 
-No. Inicie una nueva sesión Codex después de cambiar el modo. Si un host de aplicaciones de larga duración aún muestra un estado de catálogo obsoleto, ejecute `ocx sync` y reinicie esa superficie Codex.
+La selección del catálogo se aplica a sesiones nuevas; una sesión en ejecución conserva la superficie con la que empezó. El compilador de texto sin cifrar es distinto: sigue la configuración actual en solicitudes aptas posteriores, incluidas las de sesiones V2 existentes. Inicie una nueva sesión Codex después de cambiar el modo del catálogo. Si un host de aplicaciones de larga duración aún muestra un estado de catálogo obsoleto, ejecute `ocx sync` y reinicie esa superficie Codex.
 
 <a id="what-happens-when-opencodex-cannot-trust-the-catalog"></a>
 

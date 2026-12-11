@@ -287,7 +287,7 @@ Codex remplit jusqu'à cinq emplacements annoncés à partir du catalogue, par p
 
 ### Les changements de mode affectent-ils les sessions en cours ?
 
-Non. Démarrez une nouvelle session Codex après avoir changé de mode. Si un hôte App de longue durée affiche toujours des informations obsolètes
+La sélection du catalogue s’applique aux nouvelles sessions ; une session en cours conserve la surface avec laquelle elle a démarré. Le compilateur en clair est différent : il suit le réglage actuel pour les requêtes admissibles suivantes, y compris celles des sessions V2 existantes. Démarrez une nouvelle session Codex après avoir changé le mode du catalogue. Si un hôte App de longue durée affiche toujours des informations obsolètes
 état du catalogue, exécutez `ocx sync` et redémarrez cette surface Codex.
 
 ### Que se passe-t-il lorsqu’opencodex ne peut pas considérer le catalogue comme fiable ?

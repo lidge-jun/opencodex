@@ -386,7 +386,10 @@ featured models, the next rows take the remaining slots; see
 
 ### Do mode changes affect running sessions?
 
-No. Start a new Codex session after changing the mode. If a long-running App host still shows stale
+Catalog selection applies to new sessions; a running session keeps the surface it started with.
+The plaintext compiler is different: it follows the current setting for later eligible requests,
+including those from existing V2 sessions. Start a new Codex session after changing the catalog
+mode. If a long-running App host still shows stale
 catalog state, run `ocx sync` and restart that Codex surface.
 
 ### What happens when opencodex cannot trust the catalog?
