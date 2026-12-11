@@ -50,7 +50,7 @@ afterEach(() => {
   }
 });
 
-async function openDetail(
+async function renderWorkspace(
   onUpdatePolicy: ApiKeysWorkspaceProps["onUpdatePolicy"],
   overrides: Partial<ApiKeysWorkspaceProps> = {},
 ): Promise<HTMLElement> {
@@ -109,11 +109,23 @@ async function openDetail(
     root = createRoot(container);
     root.render(<LanguageProvider><ApiKeysWorkspace {...props} /></LanguageProvider>);
   });
+  return container;
+}
+
+async function openDetail(
+  onUpdatePolicy: ApiKeysWorkspaceProps["onUpdatePolicy"],
+  overrides: Partial<ApiKeysWorkspaceProps> = {},
+): Promise<HTMLElement> {
+  const container = await renderWorkspace(onUpdatePolicy, overrides);
   const name = container.querySelector<HTMLButtonElement>(".awi-keylist-name")!;
   await act(async () => { name.click(); });
   // Let the consumption read resolve.
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  await settle();
   return container;
+}
+
+async function settle(): Promise<void> {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
 function button(container: HTMLElement, label: string): HTMLButtonElement {
@@ -134,6 +146,23 @@ async function selectOptions(container: HTMLElement, label: string): Promise<str
   const forId = [...container.querySelectorAll("label")].find(candidate => candidate.textContent === label)!.htmlFor;
   await act(async () => { document.getElementById(forId)!.click(); });
   return [...document.querySelectorAll('[role="option"]')].map(option => option.textContent ?? "");
+}
+
+async function choose(container: HTMLElement, label: string, option: string): Promise<void> {
+  await selectOptions(container, label);
+  const found = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(candidate => candidate.textContent === option);
+  if (!found) throw new Error("no option " + option);
+  await act(async () => { found.click(); });
+}
+
+function limitInput(container: HTMLElement): HTMLInputElement {
+  return container.querySelector<HTMLInputElement>('.akp-budget-form input[type="number"]')!;
+}
+
+/** happy-dom does not submit a form from its submit button, so dispatch the submit itself. */
+async function submitBudget(container: HTMLElement): Promise<void> {
+  const form = container.querySelector<HTMLFormElement>(".akp-budget-form")!;
+  await act(async () => { form.dispatchEvent(new testWindow.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event); });
 }
 
 test("the key detail shows status, consumption, budgets and access", async () => {
@@ -190,3 +219,114 @@ test("the pickers offer routed destinations, never alias, Fast or effort selecto
   ]);
 });
 
+
+test("adding a budget sends the saved list with a provider- or model-scoped budget appended", async () => {
+  const calls: Array<[string, ApiKeyPolicyPatch]> = [];
+  const container = await openDetail(async (id, patch) => { calls.push([id, patch]); return true; });
+  const saved = { id: "b1", metric: "usd", limit: 20, period: "month" };
+
+  await act(async () => { button(container, "Add budget").click(); });
+  await typeInto(limitInput(container), "12.5");
+  await choose(container, "Applies to", "All test models");
+  await submitBudget(container);
+  expect(calls.at(-1)).toEqual(["k1", { budgets: [saved, { metric: "usd", limit: 12.5, period: "month", provider: "test" }] }]);
+  expect(container.querySelector(".akp-budget-form")).toBeNull();
+
+  await act(async () => { button(container, "Add budget").click(); });
+  await choose(container, "Measure", "Tokens");
+  await typeInto(limitInput(container), "100000");
+  await choose(container, "Period", "Per day");
+  await choose(container, "Applies to", "test/gpt-test");
+  await submitBudget(container);
+  expect(calls.at(-1)).toEqual(["k1", { budgets: [saved, { metric: "tokens", limit: 100000, period: "day", model: "test/gpt-test" }] }]);
+});
+
+test("a budget limit must be positive, and whole for tokens and requests", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return true; });
+  await act(async () => { button(container, "Add budget").click(); });
+  await choose(container, "Measure", "Tokens");
+
+  for (const rejected of ["1.5", "0", "-3"]) {
+    await typeInto(limitInput(container), rejected);
+    expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
+    expect(button(container, "Add").disabled).toBe(true);
+  }
+  await submitBudget(container);
+  expect(calls).toEqual([]);
+
+  await typeInto(limitInput(container), "2");
+  expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
+  expect(button(container, "Add").disabled).toBe(false);
+});
+
+test("expiry saves the first instant after the chosen local day, and Never expires clears it", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return true; }, {
+    keys: [{ ...friend, status: "active", disabled: undefined, expiresAt: "2027-01-01T00:00:00.000Z" }],
+  });
+
+  await act(async () => { button(container, "Change").click(); });
+  await typeInto(container.querySelector<HTMLInputElement>('input[type="date"]')!, "2027-03-15");
+  await act(async () => { button(container, "Save date").click(); });
+  expect(calls.at(-1)).toEqual({ expiresAt: new Date(2027, 2, 16).toISOString() });
+
+  await act(async () => { button(container, "Change").click(); });
+  await act(async () => { button(container, "Never expires").click(); });
+  expect(calls.at(-1)).toEqual({ expiresAt: null });
+});
+
+test("a failed consumption read offers a retry that loads it again", async () => {
+  let usageReads = 0;
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async (input: string) => {
+      if (!String(input).includes("/api/usage")) return Response.json({});
+      usageReads += 1;
+      return usageReads === 1 ? new Response(null, { status: 500 }) : Response.json(usageBody);
+    },
+  });
+  const container = await openDetail(async () => true);
+  expect(container.textContent).toContain("Could not load this key's consumption.");
+
+  await act(async () => { button(container, "Retry").click(); });
+  await settle();
+  expect(usageReads).toBe(2);
+  expect(container.textContent).not.toContain("Could not load this key's consumption.");
+  expect(container.querySelector(".akp-stats")!.textContent).toContain("1,200");
+});
+
+test("the key list shows a key's status and its most used budget", async () => {
+  const active: ApiKeyEntry = {
+    ...friend,
+    id: "k2",
+    name: "teammate",
+    status: "active",
+    disabled: undefined,
+    budgets: [
+      { ...friend.budgets![0]!, id: "b2", limit: 100, used: 10 },
+      { ...friend.budgets![0]!, id: "b3", metric: "requests", limit: 50, used: 50, exhausted: true },
+    ],
+  };
+  const container = await renderWorkspace(async () => true, { keys: [friend, active] });
+  const rows = [...container.querySelectorAll<HTMLElement>(".awi-keylist-row")];
+  expect(rows[0]!.querySelector(".badge")?.textContent).toBe("Disabled");
+  expect(rows[0]!.querySelector(".akp-list-budget")?.textContent).toBe("Budget $5.00 / $20.00");
+  // An active key shows no badge, and the budget closest to its limit is the one listed.
+  expect(rows[1]!.querySelector(".badge")).toBeNull();
+  const budget = rows[1]!.querySelector(".akp-list-budget")!;
+  expect(budget.textContent).toBe("Budget 50 / 50");
+  expect(budget.classList.contains("is-exhausted")).toBe(true);
+});
+
+test("without onUpdatePolicy the detail is read-only", async () => {
+  const container = await openDetail(undefined, {
+    keys: [{ ...friend, expiresAt: "2027-01-01T00:00:00.000Z" }],
+  });
+  const labels = [...container.querySelectorAll("button")].map(candidate => candidate.textContent?.trim());
+  for (const action of ["Add budget", "Enable", "Disable", "Change", "Save access"]) expect(labels).not.toContain(action);
+  expect(container.querySelector(".akp-budget-remove")).toBeNull();
+  expect(container.textContent).toContain("$5.00 of $20.00");
+  expect(button(container, "All models").disabled).toBe(true);
+  expect(container.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+});
