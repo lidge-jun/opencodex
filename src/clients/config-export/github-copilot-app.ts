@@ -13,6 +13,8 @@ export function githubCopilotAppConfigPath(home = homedir()): string {
 }
 
 export interface CopilotAppProvider {
+  /** Present only in the private SQLite projection, not the reference export. */
+  id?: string;
   name: string;
   type: "custom";
   account_id: null;
@@ -49,25 +51,29 @@ function eligibleModels(ctx: ExportContext) {
 }
 
 function githubCopilotAppDocument(ctx: ExportContext, preserveActive = false): CopilotAppDocument {
+  const current = preserveActive && ctx.document && typeof ctx.document === "object"
+    ? ctx.document as CopilotAppDocument : undefined;
   const rows: Record<string, CopilotAppModel> = {};
   for (const model of eligibleModels(ctx)) {
-    const prompt = authoritativeContextWindow(model.contextWindow);
+    const context = authoritativeContextWindow(model.contextWindow);
+    const input = authoritativeContextWindow(model.maxInputTokens);
     const output = authoritativeContextWindow(model.maxTokens);
+    const remaining = context !== undefined && output !== undefined && context > output ? context - output : undefined;
+    const prompt = input === undefined || remaining === undefined ? input ?? remaining : Math.min(input, remaining);
     const efforts = model.reasoningEfforts?.filter(effort => EFFORTS.has(effort));
     rows[model.namespaced] = {
       id: modelRowId(model.namespaced),
       wire_model: model.namespaced,
       display_name: exportModelLabel(model),
-      max_prompt_tokens: prompt !== undefined && output !== undefined && prompt > output
-        ? Math.max(16_384, prompt - output) : null,
+      max_prompt_tokens: prompt ?? null,
       max_output_tokens: output ?? null,
       wire_api_override: null,
       supported_reasoning_efforts: efforts === undefined ? null : JSON.stringify([...new Set(efforts)]),
       supports_vision: model.inputModalities?.includes("image") ? 1 : 0,
     };
   }
-  if (preserveActive && ctx.activeSessionModels && ctx.document && typeof ctx.document === "object") {
-    const existing = (ctx.document as CopilotAppDocument).provider_models?.opencodex;
+  if (ctx.activeSessionModels && current) {
+    const existing = current.provider_models?.opencodex;
     if (existing) {
       for (const modelId of ctx.activeSessionModels) {
         if (typeof modelId !== "string" || Object.hasOwn(rows, modelId) || !Object.hasOwn(existing, modelId)) continue;
@@ -79,6 +85,9 @@ function githubCopilotAppDocument(ctx: ExportContext, preserveActive = false): C
   const ordered = Object.fromEntries(Object.entries(rows).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return {
     model_providers: { opencodex: {
+      ...(preserveActive ? {
+        id: current?.model_providers?.opencodex?.id ?? COPILOT_APP_PROVIDER_ID,
+      } : {}),
       name: COPILOT_APP_PROVIDER_NAME,
       type: "custom",
       account_id: null,

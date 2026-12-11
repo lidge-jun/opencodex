@@ -5,7 +5,7 @@
  * the dialog. Each row owns its own request, so one client's 503 cannot disable
  * the other's buttons — the failure boundary is the row, not the panel.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "../../i18n/shared";
 import ClientMark from "../ClientMark";
 import { CLIENT_LABEL_KEYS, CLIENT_MARKS, type ClientConfigEnvelope, type ExportClientId } from "./client-config-clients";
@@ -78,6 +78,9 @@ export default function ClientConfigRow({
 
   const label = t(CLIENT_LABEL_KEYS[client]);
   const mark = CLIENT_MARKS[client];
+  const referenceOnly = client === "github-copilot-app";
+  const warningId = useId();
+  const showWarning = referenceOnly && data !== null;
   // The server renders the client's own format; re-serializing as JSON here
   // would hand a TOML or YAML client bytes its parser cannot read.
   const json = data?.text ?? "";
@@ -105,8 +108,11 @@ export default function ClientConfigRow({
             ? t("api.clientConfig.loading")
             : failed || !data
               ? <span role="alert">{t("api.clientConfig.rowError", { client: label })}</span>
-              : t("api.clientConfig.rowMeta", { destination: data.destination, count: data.modelCount })}
+              : referenceOnly
+                ? t("api.clientConfig.modelCount", { count: data.modelCount })
+                : t("api.clientConfig.rowMeta", { destination: data.destination, count: data.modelCount })}
         </span>
+        {showWarning && <span id={warningId} className="muted text-label">{t("api.clientConfig.copilotReferenceWarning")}</span>}
       </span>
 
       <span className="awi-clientconfig-row-actions">
@@ -120,6 +126,7 @@ export default function ClientConfigRow({
               type="button"
               className="btn btn-primary btn-sm"
               aria-label={t("api.clientConfig.copyAria", { client: label })}
+              aria-describedby={showWarning ? warningId : undefined}
               disabled={!data}
               onClick={() => { if (data) onCopy(client, json); }}
             >
@@ -129,6 +136,7 @@ export default function ClientConfigRow({
               type="button"
               className="btn btn-sm"
               aria-label={t("api.clientConfig.downloadAria", { client: label })}
+              aria-describedby={showWarning ? warningId : undefined}
               disabled={!data}
               onClick={() => { if (data) onDownload(client, data, json); }}
             >

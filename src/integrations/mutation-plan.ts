@@ -27,7 +27,7 @@ import {
 import { createClineIO, ClineTransactionError } from "./cline-io";
 import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { parseClineDocument } from "./cline-document";
-import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
+import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
 import {
   INTEGRATION_CLIENTS,
   boundIntegrationConfigPath,
@@ -56,7 +56,7 @@ import { matchesOperationResult, type JournalEntry } from "./journal";
 export type RefusalReason =
   | "not_installed"
   | "conflict"
-  | "unsafe"
+  | IntegrationWriteRefusal["reason"]
   | "non_loopback"
   | "superseded_store"
   | "drift_requires_confirm"
@@ -766,7 +766,7 @@ export function previewIntegration(input: IntegrationWriteInput, request: Previe
       Object.fromEntries(observed.contribution.fragments.map(({ path, value }) => [path[0], { [path[1]!]: value }])),
     );
     const refusal = observed.io.validateWrite(observed.before, next);
-    if (refusal) return unboundPlan(input.clientId, request.operation, observationFailure("unsafe", "unsafe", refusal), request.profileId);
+    if (refusal) return unboundPlan(input.clientId, request.operation, observationFailure(refusal.reason, "unsafe", refusal.message), request.profileId);
   }
   return plan;
 }
@@ -813,8 +813,8 @@ function previewRestore(input: IntegrationWriteInput, request: PreviewRequest): 
   );
   if (observed.failed) return unboundPlan(input.clientId, "restore", observed.failed, request.profileId);
   if (!observed.driftsFromResult || request.confirmDrift) {
-    const message = observed.io.validateWrite?.(observed.before, observed.snapshotText);
-    if (message) return refusal(message);
+    const invalid = observed.io.validateWrite?.(observed.before, observed.snapshotText);
+    if (invalid) return unboundPlan(input.clientId, "restore", { ...invalid, state: "unsafe" }, request.profileId);
   }
 
   /*

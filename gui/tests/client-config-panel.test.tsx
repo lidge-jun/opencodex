@@ -16,6 +16,7 @@ import {
   CLIENTS,
   CLIENT_LABEL_KEYS,
 } from "../src/components/apikeys-workspace/client-config-clients";
+import { loadLocaleCatalog } from "../src/i18n/loader";
 import { LanguageProvider } from "../src/i18n/provider";
 import ClientConfigPanel from "../src/components/apikeys-workspace/ClientConfigPanel";
 
@@ -92,6 +93,17 @@ const KIMI_ENVELOPE = {
   text: '[providers.opencodex]\ntype = "openai"\nbase_url = "http://127.0.0.1:10100/v1"\n',
   config: { providers: { opencodex: { type: "openai", base_url: "http://127.0.0.1:10100/v1" } } },
 };
+
+const COPILOT_ENVELOPE = {
+  ...OPENCODE_ENVELOPE,
+  client: "github-copilot-app",
+  filename: "github-copilot-app.json",
+  destination: "~/.copilot/data.db",
+  apiKeyEnv: "",
+  exportHint: "Reference only. Do not write to data.db.",
+};
+const COPILOT_FR_LABEL = "Application de bureau GitHub Copilot";
+const COPILOT_FR_WARNING = "JSON fourni à titre de référence uniquement. Ne le fusionnez jamais avec la base SQLite (data.db) et ne remplacez pas la base par ce fichier. Utilisez l’intégration gérée.";
 
 beforeEach(() => {
   previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
@@ -399,6 +411,73 @@ test("a superseded response never replaces a newer one", async () => {
   expect(container.textContent).not.toContain("/stale/path.json");
 
   await act(async () => { root.unmount(); });
+});
+
+test("direct Copilot download announces the localized reference-only warning", async () => {
+  await loadLocaleCatalog("fr");
+  localStorage.setItem("ocx-lang", "fr");
+  stubRoute(client => Response.json(client === "github-copilot-app" ? COPILOT_ENVELOPE : OPENCODE_ENVELOPE));
+  const { root, container } = await mountPanel();
+  try {
+    await act(async () => { rowButton(container, COPILOT_FR_LABEL, "Télécharger").click(); });
+
+    expect(container.querySelector("[aria-live='polite']")?.textContent)
+      .toBe(`github-copilot-app.json téléchargé. ${COPILOT_FR_WARNING}`);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test("the Copilot row shows and associates the localized warning before either export action", async () => {
+  await loadLocaleCatalog("fr");
+  localStorage.setItem("ocx-lang", "fr");
+  stubRoute(client => Response.json(client === "github-copilot-app" ? COPILOT_ENVELOPE : OPENCODE_ENVELOPE));
+  const { root, container } = await mountPanel();
+  try {
+    const copilot = row(container, COPILOT_FR_LABEL);
+    for (const action of ["Copier la configuration", "Télécharger"]) {
+      const control = rowButton(container, COPILOT_FR_LABEL, action);
+      expect(control.disabled).toBe(false);
+      const warning = document.getElementById(control.getAttribute("aria-describedby") ?? "");
+      expect(copilot.contains(warning)).toBe(true);
+      expect(warning?.textContent).toBe(COPILOT_FR_WARNING);
+      expect((warning?.compareDocumentPosition(control) ?? 0) & testWindow.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(copilot.textContent).not.toContain(COPILOT_ENVELOPE.destination);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test("Copilot Details shows localized guidance instead of the server export hint", async () => {
+  await loadLocaleCatalog("fr");
+  localStorage.setItem("ocx-lang", "fr");
+  stubRoute(client => Response.json(client === "github-copilot-app" ? COPILOT_ENVELOPE : OPENCODE_ENVELOPE));
+  const { root, container } = await mountPanel();
+  try {
+    await act(async () => { rowButton(container, COPILOT_FR_LABEL, "Détails").click(); });
+    const dialog = container.querySelector("dialog")!;
+    expect(dialog.textContent).toContain(COPILOT_FR_WARNING);
+    expect(dialog.textContent).not.toContain(COPILOT_ENVELOPE.exportHint);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test("Copilot Details announces downloads inside the active modal", async () => {
+  await loadLocaleCatalog("fr");
+  localStorage.setItem("ocx-lang", "fr");
+  stubRoute(client => Response.json(client === "github-copilot-app" ? COPILOT_ENVELOPE : OPENCODE_ENVELOPE));
+  const { root, container } = await mountPanel();
+  try {
+    await act(async () => { rowButton(container, COPILOT_FR_LABEL, "Détails").click(); });
+    const dialog = container.querySelector("dialog")!;
+    await act(async () => { button(dialog, "Télécharger").click(); });
+    expect(dialog.querySelector("[aria-live='polite']")?.textContent)
+      .toBe(`github-copilot-app.json téléchargé. ${COPILOT_FR_WARNING}`);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
 });
 
 test("download emits the fetched config under the server-provided filename and never says applied", async () => {

@@ -131,7 +131,7 @@ A generated contribution that raises `UnrepresentableSelectorError` produces an 
 
 Status and mutation must use the same classifier. A special case added only to a status endpoint
 would let refresh or disable disagree; a special case added only to a writer would bypass the state users saw.
-[GitHub Copilot Desktop App](github-copilot-app.md) uses the same lifecycle with a logical row snapshot instead of file bytes; unrelated app state is never restored.
+[GitHub Copilot Desktop App](github-copilot-app.md#row-ownership) uses the same lifecycle with a logical row snapshot instead of file bytes. Its distinct preview and HTTP 409 refusal reasons distinguish linked sessions, active model use, and settings that cannot be safely backed up.
 
 ## Read-only mutation plans
 

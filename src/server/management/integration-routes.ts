@@ -618,7 +618,8 @@ function writerFailureResponse(
     ...(result.residual ? { residual: true } : {}),
   };
 
-  if (result.reason === "unsafe") {
+  if (result.reason === "unsafe" || result.reason === "copilot_linked_sessions"
+    || result.reason === "copilot_active_models" || result.reason === "copilot_unsafe_settings") {
     return jsonResponse({
       error: "integration config is unsafe",
       code: "integration_unsafe",

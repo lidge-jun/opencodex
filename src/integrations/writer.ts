@@ -496,7 +496,7 @@ function applyOrRefreshIntegration(
   }
 
   const writeRefusal = io.validateWrite?.(before, text);
-  if (writeRefusal) return refuse(clientId, "unsafe", "unsafe", writeRefusal);
+  if (writeRefusal) return refuse(clientId, writeRefusal.reason, "unsafe", writeRefusal.message);
   const opId = newOpId();
   const snapshot = store.captureSnapshot(clientId, opId, before);
   const at = new Date(io.now()).toISOString();
@@ -654,7 +654,9 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
       if (patched === null) return refuse(clientId, "unsafe", "unsafe", tomlRefusalReason(configPath, "nothing was removed"));
       text = patched;
     } else {
-      text = clientId === "cline" ? serializeClineDocument(doc) : serializeDocument(doc, target.format);
+      // The Copilot projection contains only our rows, including when adopted.
+      text = clientId === "github-copilot-app" ? "{}\n"
+        : clientId === "cline" ? serializeClineDocument(doc) : serializeDocument(doc, target.format);
     }
   } catch (error) {
     if (!(error instanceof UnserializableValueError)) throw error;
@@ -669,7 +671,7 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
   }
 
   const writeRefusal = io.validateWrite?.(before, text);
-  if (writeRefusal) return refuse(clientId, "unsafe", "unsafe", writeRefusal);
+  if (writeRefusal) return refuse(clientId, writeRefusal.reason, "unsafe", writeRefusal.message);
   const opId = newOpId();
   const snapshot = store.captureSnapshot(clientId, opId, before);
   const at = new Date(io.now()).toISOString();
@@ -778,7 +780,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   // first, so a confirmed drift-restore never destroys the newer edits.
   const restoredText = snapshot.kind === "none" ? null : snapshot.text;
   const writeRefusal = io.validateWrite?.(current, restoredText);
-  if (writeRefusal) return refuse(clientId, "unsafe", "unsafe", writeRefusal);
+  if (writeRefusal) return refuse(clientId, writeRefusal.reason, "unsafe", writeRefusal.message);
   const opId = newOpId();
   const preSnapshot = store.captureSnapshot(clientId, opId, current);
 
@@ -786,7 +788,8 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   // exact bytes when the snapshot was taken. Re-deriving it from the file would
   // mean guessing which entries are ours, and a wrong guess deletes a user's.
   const restoredRecord = entry.priorRecord;
-  let restoredDocument = clientId === "droid" && restoredText !== null ? parseConfig(restoredText, "json") : undefined;
+  let restoredDocument = (clientId === "droid" || clientId === "github-copilot-app") && restoredText !== null
+    ? parseConfig(restoredText, "json") : undefined;
   if (clientId === "commandcode" && restoredText !== null) {
     const parsed = parseConfig(restoredText, "json");
     // Restoring raw snapshot bytes must remain possible even when they are not parseable.

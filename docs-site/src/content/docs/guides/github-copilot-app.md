@@ -8,7 +8,7 @@ This integration configures **GitHub Copilot Desktop App**, not the GitHub Copil
 Open **Integrations → GitHub Copilot Desktop App** in the OpenCodex dashboard to preview and enable the provider, or run:
 
 ```sh
-ocx integration client preview --client github-copilot-app
+ocx integration client preview --client github-copilot-app --operation apply
 ocx integration client enable --client github-copilot-app
 ```
 
@@ -16,6 +16,8 @@ In the desktop app, select an `opencodex` model. Reopen the app if its model pic
 
 Setup and catalog refresh are local to the machine running the OpenCodex proxy. If you use Remote Link, your Home does not apply this integration or sync its settings to linked Children.
 
-To disconnect, run `ocx integration client disable --client github-copilot-app`, or use the dashboard toggle. If a change would remove models while an OpenCodex session is active, archive those sessions in the desktop app and retry. The dashboard's operation history lets you undo a change to the managed provider and catalog. Undo does not replace the database or revert other providers, settings, or sessions.
+To disconnect, run `ocx integration client disable --client github-copilot-app`, or use the dashboard toggle. OpenCodex won't remove the provider while it is linked to any session, even an archived one. Leave the integration enabled if you need to keep those associations. Archiving only lets a catalog refresh prune obsolete models that are no longer used by active sessions.
 
-`ocx export --client github-copilot-app` prints reference JSON. Do not copy it over `data.db`; use the managed integration to write the database.
+If an `opencodex` provider already exists, preview an overwrite before adopting it. OpenCodex refuses to overwrite settings that it cannot safely back up and restore. The dashboard's operation history can undo changes to the managed provider and model rows only. It is not a backup of `data.db` and does not restore other providers or sessions.
+
+`ocx export --client github-copilot-app` prints reference JSON. Do not import it, merge it into SQLite, or use it to replace `data.db`; use the managed integration instead.

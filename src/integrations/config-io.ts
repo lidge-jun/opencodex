@@ -215,6 +215,11 @@ function lstatKind(path: string): StatKind {
   }
 }
 
+export interface IntegrationWriteRefusal {
+  reason: "unsafe" | "copilot_linked_sessions" | "copilot_active_models" | "copilot_unsafe_settings";
+  message: string;
+}
+
 export interface IntegrationIO {
   /**
    * ONLY a missing file yields `missing`. Every other failure (EACCES, EPERM,
@@ -226,8 +231,8 @@ export interface IntegrationIO {
   /** Optional no-follow probe for paired-file clients. */
   lstatKind?: (path: string) => StatKind;
   writeText: (path: string, text: string, expected?: string | null) => void;
-  /** Logical targets can refuse a row deletion after observing associated state. */
-  validateWrite?: (before: string | null, next: string | null) => string | null;
+  /** Logical targets can refuse mutations that cannot safely be journaled or applied. */
+  validateWrite?: (before: string | null, next: string | null) => IntegrationWriteRefusal | null;
   /** Read-only active-session model IDs observed during the latest readText. */
   readActiveModels?: () => readonly string[];
   removeFile: (path: string) => void;

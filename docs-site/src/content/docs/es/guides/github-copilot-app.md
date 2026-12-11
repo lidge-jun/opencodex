@@ -8,7 +8,7 @@ Esta integración configura **GitHub Copilot Desktop App**, no la CLI de GitHub 
 Abre **Integraciones → Aplicación de escritorio de GitHub Copilot** en el panel de OpenCodex para previsualizar y activar el proveedor. También puedes ejecutar:
 
 ```sh
-ocx integration client preview --client github-copilot-app
+ocx integration client preview --client github-copilot-app --operation apply
 ocx integration client enable --client github-copilot-app
 ```
 
@@ -16,6 +16,8 @@ En la aplicación de escritorio, selecciona un modelo de `opencodex`. Si el sele
 
 La configuración y la actualización del catálogo se realizan en el equipo donde se ejecuta el proxy de OpenCodex. Si usas Remote Link, el equipo Home no aplica esta integración ni sincroniza su configuración con los equipos Child vinculados.
 
-Para desconectar el proveedor, ejecuta `ocx integration client disable --client github-copilot-app` o usa el interruptor del panel. Si un cambio eliminaría modelos mientras hay una sesión activa de OpenCodex, archiva esas sesiones en la aplicación de escritorio y vuelve a intentarlo. El historial de operaciones del panel permite deshacer cambios en el proveedor y el catálogo gestionados. Deshacer no reemplaza la base de datos ni revierte otros proveedores, ajustes o sesiones.
+Para desconectar el proveedor, ejecuta `ocx integration client disable --client github-copilot-app` o usa el interruptor del panel. OpenCodex no elimina el proveedor si está vinculado a alguna sesión, aunque esté archivada. Deja la integración activada si necesitas conservar esos vínculos. Archivar sesiones solo permite que, al actualizar el catálogo, se retiren los modelos obsoletos que ya no usa ninguna sesión activa.
 
-`ocx export --client github-copilot-app` genera JSON de referencia. No lo copies sobre `data.db`; usa la integración gestionada para escribir en la base de datos.
+Si ya existe un proveedor `opencodex`, revisa la vista previa de la sobrescritura antes de adoptarlo. OpenCodex no sobrescribe ajustes que no puede respaldar y restaurar de forma segura. El historial de operaciones del panel solo permite deshacer cambios en las filas del proveedor y los modelos gestionados. No es una copia de seguridad de `data.db` y no restaura otros proveedores ni sesiones.
+
+`ocx export --client github-copilot-app` genera JSON de referencia. No lo importes ni lo combines con SQLite, ni lo uses para sustituir `data.db`; utiliza la integración gestionada.

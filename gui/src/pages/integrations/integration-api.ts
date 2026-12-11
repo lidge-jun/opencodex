@@ -46,6 +46,9 @@ export type IntegrationRefusalReason =
   | "not_installed"
   | "conflict"
   | "unsafe"
+  | "copilot_linked_sessions"
+  | "copilot_active_models"
+  | "copilot_unsafe_settings"
   | "non_loopback"
   | "superseded_store"
   | "drift_requires_confirm"
@@ -256,6 +259,9 @@ const REFUSAL_REASONS: ReadonlySet<string> = new Set<IntegrationRefusalReason>([
   "not_installed",
   "conflict",
   "unsafe",
+  "copilot_linked_sessions",
+  "copilot_active_models",
+  "copilot_unsafe_settings",
   "non_loopback",
   "superseded_store",
   "drift_requires_confirm",

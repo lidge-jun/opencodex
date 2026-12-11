@@ -22,6 +22,8 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const config = {
   port: 10100, hostname: "127.0.0.1", defaultProvider: "mock", providers: {},
 } as OcxConfig;
+const CUSTOM_PROVIDER = "26185c5a-574b-4b56-9708-cbb176db027c";
+const SAFE_SETTINGS = '{"baseUrl":"http://127.0.0.1:10100/v1","wireApi":"responses","authKind":"none","headersJson":"{}"}';
 const models = [
   { namespaced: "mock/a", provider: "mock", id: "a", contextWindow: 24_000, maxTokens: 10_000,
     reasoningEfforts: ["none", "low", "xhigh", "ultra", "max"], inputModalities: ["text", "image"] },
@@ -41,7 +43,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) removeTreeWithRetry(root);
 });
 
-function fixture(install = true) {
+function fixture(install = true, onDelete: "SET NULL" | "CASCADE" = "SET NULL") {
   const home = mkdtempSync(join(tmpdir(), "ocx-copilot-app-"));
   roots.push(home);
   const path = githubCopilotAppConfigPath(home);
@@ -62,7 +64,7 @@ function fixture(install = true) {
       );
       CREATE TABLE sessions (
         id TEXT PRIMARY KEY,
-        provider_id TEXT NULL REFERENCES model_providers(id) ON DELETE SET NULL,
+        provider_id TEXT NULL REFERENCES model_providers(id) ON DELETE ${onDelete},
         model TEXT,
         archived_at TEXT
       );
@@ -88,7 +90,7 @@ test("exports GitHub Copilot Desktop App Responses settings and filters the cata
   const rows = exported.provider_models!.opencodex;
   expect(Object.keys(rows)).toEqual(["combo/auto", "mock/a", "mock/no-limit"]);
   expect(rows["combo/auto"]).toMatchObject({ max_prompt_tokens: 184_000, wire_model: "combo/auto" });
-  expect(rows["mock/a"]).toMatchObject({ wire_model: "mock/a", max_prompt_tokens: 16_384, max_output_tokens: 10_000,
+  expect(rows["mock/a"]).toMatchObject({ wire_model: "mock/a", max_prompt_tokens: 14_000, max_output_tokens: 10_000,
     supported_reasoning_efforts: '["none","low","xhigh","max"]', supports_vision: 1 });
   expect(rows["mock/no-limit"]!.max_prompt_tokens).toBeNull();
   expect(() => buildGithubCopilotAppClientConfig({ baseUrl, models, config: { ...config, hostname: "0.0.0.0" } })).toThrow("loopback");
@@ -96,6 +98,22 @@ test("exports GitHub Copilot Desktop App Responses settings and filters the cata
   const { path } = fixture(false);
   expect(await handleExportCommand(["--client", "github-copilot-app", "--out", path, "--force"])).not.toBe(0);
   expect(existsSync(path)).toBe(false);
+});
+
+test("exports only proven prompt ceilings, respecting explicit input limits and small contexts", () => {
+  const rows = buildGithubCopilotAppClientConfig({
+    config, baseUrl: "http://127.0.0.1:10100/v1",
+    models: [
+      { namespaced: "mock/explicit", provider: "mock", id: "explicit", contextWindow: 100_000, maxTokens: 4096, maxInputTokens: 20_000 },
+      { namespaced: "mock/small", provider: "mock", id: "small", contextWindow: 8192, maxTokens: 4096, maxInputTokens: 6000 },
+      { namespaced: "mock/input-only", provider: "mock", id: "input-only", maxInputTokens: 10_000 },
+      { namespaced: "mock/unknown", provider: "mock", id: "unknown", contextWindow: 32_000, maxInputTokens: -1 },
+    ],
+  }).provider_models!.opencodex;
+  expect(rows["mock/explicit"]?.max_prompt_tokens).toBe(20_000);
+  expect(rows["mock/small"]?.max_prompt_tokens).toBe(4096);
+  expect(rows["mock/input-only"]).toMatchObject({ max_prompt_tokens: 10_000, max_output_tokens: null });
+  expect(rows["mock/unknown"]).toMatchObject({ max_prompt_tokens: null, max_output_tokens: null });
 });
 
 test("uses WAL transactions for preview, enable, owned refresh, disable and undo without copying other rows", async () => {
@@ -140,7 +158,7 @@ test("uses WAL transactions for preview, enable, owned refresh, disable and undo
   expect(owned()).toEqual(firstRows);
 });
 
-test("preserves active-session models across refresh, refuses provider disable and active restores, and disables cleanly after archive", async () => {
+test("preserves active-session models across refresh and prunes them after archive without removing the linked provider", async () => {
   const { path, input, store } = fixture();
   const app = openFixtureDb(path);
   const enabled = applyIntegration(input);
@@ -148,30 +166,30 @@ test("preserves active-session models across refresh, refuses provider disable a
   app.query("INSERT INTO sessions (id, provider_id, model) VALUES (?, ?, ?)").run("active", PROVIDER, `${PROVIDER}/mock/a`);
   // Provider disable and restore that drops the active model are still refused.
   expect(previewIntegration(input, { operation: "disable" }).canApply).toBe(false);
-  expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "unsafe" });
+  expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "copilot_linked_sessions" });
   const opId = enabled.opId!;
   expect(previewIntegration(input, { operation: "restore", opId }).canApply).toBe(false);
-  expect(restoreIntegration({ ...input, opId })).toMatchObject({ ok: false, reason: "unsafe" });
+  expect(restoreIntegration({ ...input, opId })).toMatchObject({ ok: false, reason: "copilot_linked_sessions" });
   // Disabling mock/a and mock/no-limit while adding mock/new preserves mock/a (active) and prunes mock/no-limit (inactive).
   const refreshed = { ...input, models: [models[1]!, { namespaced: "mock/new", id: "new", provider: "mock" }] };
   expect(await refreshOwnedCatalogIntegrations(refreshed, [input.clientId])).toMatchObject([{ ok: true, changed: true }]);
   expect(app.query("SELECT model_id FROM provider_models WHERE provider_id = ? ORDER BY model_id").all(PROVIDER))
     .toEqual([{ model_id: "combo/auto" }, { model_id: "mock/a" }, { model_id: "mock/new" }]);
   expect(readIntegrationState(refreshed)).toMatchObject({ state: "current" });
-  // Archiving the session makes mock/a prunable on the next refresh and allows clean disable with ON DELETE SET NULL.
+  // Archiving makes mock/a prunable on refresh, but does not unlink the session.
   app.exec("UPDATE sessions SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = 'active'");
   expect(readIntegrationState(refreshed)).toMatchObject({ state: "stale" });
   expect(await refreshOwnedCatalogIntegrations(refreshed, [input.clientId])).toMatchObject([{ ok: true, changed: true }]);
   expect(app.query("SELECT model_id FROM provider_models WHERE provider_id = ? ORDER BY model_id").all(PROVIDER))
     .toEqual([{ model_id: "combo/auto" }, { model_id: "mock/new" }]);
-  expect(disableIntegration(refreshed)).toMatchObject({ ok: true, changed: true, state: "absent" });
-  expect(app.query("SELECT id, provider_id FROM sessions WHERE id = 'active'").get()).toEqual({ id: "active", provider_id: null });
-  expect(store.listOperations(input.clientId).length).toBeGreaterThanOrEqual(3);
+  expect(disableIntegration(refreshed)).toMatchObject({ ok: false, reason: "copilot_linked_sessions" });
+  expect(app.query("SELECT id, provider_id FROM sessions WHERE id = 'active'").get()).toEqual({ id: "active", provider_id: PROVIDER });
+  expect(store.listOperations(input.clientId)).toHaveLength(3);
 });
 
 test("adopts an existing custom OpenCodex provider only via explicit overwrite while preserving its provider_id", () => {
   const { path, input } = fixture();
-  const customId = "26185c5a-574b-4b56-9708-cbb176db027c";
+  const customId = CUSTOM_PROVIDER;
   const app = openFixtureDb(path);
   app.query("INSERT INTO model_providers (id, name, type, settings_json, account_id) VALUES (?, 'OpenCodex', 'custom', ?, NULL)")
     .run(customId, JSON.stringify({ baseUrl: "http://127.0.0.1:10100/v1", wireApi: "responses", authKind: "none", headersJson: "{}" }));
@@ -182,12 +200,112 @@ test("adopts an existing custom OpenCodex provider only via explicit overwrite w
   expect(readIntegrationState(input)).toMatchObject({ state: "conflict", reason: "unowned-key" });
   expect(applyIntegration(input)).toMatchObject({ ok: false, reason: "conflict" });
   // Explicit overwrite adopts the existing provider_id in place, keeps active-session model, and adds catalog models.
-  expect(overwriteIntegration(input)).toMatchObject({ ok: true, changed: true, state: "current" });
+  const adopted = overwriteIntegration(input);
+  expect(adopted).toMatchObject({ ok: true, changed: true, state: "current" });
+  if (!adopted.ok || !adopted.opId) throw new Error(adopted.message);
   expect(app.query("SELECT id, name FROM model_providers WHERE lower(name) = 'opencodex'").all())
     .toEqual([{ id: customId, name: "opencodex" }]);
   expect(app.query("SELECT model_id FROM provider_models WHERE provider_id = ? ORDER BY model_id").all(customId))
     .toEqual([{ model_id: "combo/auto" }, { model_id: "legacy/chat" }, { model_id: "mock/a" }, { model_id: "mock/no-limit" }]);
   expect(app.query("SELECT provider_id FROM sessions WHERE id = 'keep-session'").get()).toEqual({ provider_id: customId });
+  const updated = applyIntegration({ ...input, models: [models[0]!] });
+  if (!updated.ok || !updated.opId) throw new Error(updated.message);
+  expect(restoreIntegration({ ...input, opId: updated.opId })).toMatchObject({ ok: true, state: "current" });
+  expect(readIntegrationState(input)).toMatchObject({ state: "current" });
+  app.query("INSERT INTO sessions (id, provider_id, model) VALUES ('combo-session', ?, ?)").run(customId, `${customId}/combo/auto`);
+  expect(previewIntegration(input, { operation: "restore", opId: adopted.opId }))
+    .toMatchObject({ canApply: false, refusalReason: "copilot_active_models" });
+  expect(restoreIntegration({ ...input, opId: adopted.opId }))
+    .toMatchObject({ ok: false, reason: "copilot_active_models" });
+});
+
+test("Undo and failed disable bookkeeping recreate the adopted provider and its models under the original UUID", () => {
+  const { path, input, store } = fixture();
+  const app = openFixtureDb(path);
+  const previousSettings = SAFE_SETTINGS.replace("127.0.0.1:10100", "localhost:80");
+  app.query("INSERT INTO model_providers (id, name, type, settings_json) VALUES (?, 'OpenCodex', 'custom', ?)")
+    .run(CUSTOM_PROVIDER, previousSettings);
+  const previousProvider = () => app.query("SELECT name, settings_json FROM model_providers WHERE id = ?").get(CUSTOM_PROVIDER);
+  const original = { name: "OpenCodex", settings_json: previousSettings };
+  const append = store.appendJournal;
+  store.appendJournal = () => { throw new Error("fixture journal unavailable"); };
+  expect(overwriteIntegration(input)).toMatchObject({ ok: false, reason: "write_failed", message: expect.stringContaining("rolled back") });
+  expect(previousProvider()).toEqual(original);
+  store.appendJournal = append;
+  const adopted = overwriteIntegration(input);
+  if (!adopted.ok || !adopted.opId) throw new Error(adopted.message);
+  expect(restoreIntegration({ ...input, opId: adopted.opId })).toMatchObject({ ok: true, state: "conflict" });
+  expect(previousProvider()).toEqual(original);
+  expect(overwriteIntegration(input)).toMatchObject({ ok: true, changed: true });
+  const owned = () => ({
+    provider: app.query("SELECT id FROM model_providers WHERE name = 'opencodex'").get(),
+    models: app.query("SELECT id, provider_id FROM provider_models WHERE provider_id <> 'other' ORDER BY model_id").all(),
+  });
+
+  const before = owned();
+  expect(before.provider).toEqual({ id: CUSTOM_PROVIDER });
+  const disabled = disableIntegration(input);
+  if (!disabled.ok) throw new Error(disabled.message);
+  expect(restoreIntegration({ ...input, opId: disabled.opId! })).toMatchObject({ ok: true, state: "current" });
+  expect(owned()).toEqual(before);
+  store.appendJournal = () => { throw new Error("fixture journal unavailable"); };
+  const refused = disableIntegration(input);
+  store.appendJournal = append;
+  expect(refused).toMatchObject({ ok: false, reason: "write_failed", message: expect.stringContaining("rolled back") });
+  expect(owned()).toEqual(before);
+  expect(readIntegrationState(input)).toMatchObject({ state: "current" });
+});
+
+test("refuses to overwrite a provider whose previous settings cannot safely be restored", () => {
+  const { path, input, store } = fixture();
+  const app = openFixtureDb(path);
+  app.query("INSERT INTO model_providers (id, name, type, settings_json) VALUES (?, 'OpenCodex', 'custom', '{}')")
+    .run(CUSTOM_PROVIDER);
+  const update = app.query("UPDATE model_providers SET settings_json = ? WHERE id = ?");
+  for (const settings of ["{}", "{", SAFE_SETTINGS.replace("127.0.0.1", "192.0.2.1"),
+    SAFE_SETTINGS.replace('"none"', '"bearer"'), `{"authKind":"fixture-only",${SAFE_SETTINGS.slice(1)}`,
+  ]) {
+    update.run(settings, CUSTOM_PROVIDER);
+    expect(previewIntegration(input, { operation: "overwrite" })).toMatchObject({
+      canApply: false, refusalReason: "copilot_unsafe_settings",
+    });
+    expect(overwriteIntegration(input)).toMatchObject({ ok: false, reason: "copilot_unsafe_settings" });
+    expect(app.query("SELECT settings_json FROM model_providers WHERE id = ?").get(CUSTOM_PROVIDER)).toEqual({ settings_json: settings });
+    expect(store.countSnapshots(input.clientId)).toBe(0);
+    expect(store.listOperations(input.clientId)).toEqual([]);
+  }
+});
+
+for (const onDelete of ["SET NULL", "CASCADE"] as const) {
+  test(`refuses to delete a provider linked by archived sessions with ON DELETE ${onDelete}`, () => {
+    const { path, input, store } = fixture(true, onDelete);
+    const app = openFixtureDb(path);
+    const enabled = applyIntegration(input);
+    if (!enabled.ok || !enabled.opId) throw new Error(enabled.message);
+    app.query("INSERT INTO sessions (id, provider_id, model, archived_at) VALUES ('archived', ?, 'mock/a', '2026-01-01')").run(PROVIDER);
+    expect(previewIntegration(input, { operation: "disable" })).toMatchObject({
+      canApply: false, refusalReason: "copilot_linked_sessions",
+    });
+    expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "copilot_linked_sessions" });
+    expect(previewIntegration(input, { operation: "restore", opId: enabled.opId })).toMatchObject({
+      canApply: false, refusalReason: "copilot_linked_sessions",
+    });
+    expect(restoreIntegration({ ...input, opId: enabled.opId })).toMatchObject({ ok: false, reason: "copilot_linked_sessions" });
+    expect(app.query("SELECT provider_id FROM sessions WHERE id = 'archived'").get()).toEqual({ provider_id: PROVIDER });
+    expect(store.listOperations(input.clientId)).toHaveLength(1);
+    expect(readIntegrationState(input)).toMatchObject({ state: "current" });
+  });
+}
+
+test("rolls back unexpected foreign-key changes even when no session uses the provider", () => {
+  const { path, input } = fixture();
+  const app = openFixtureDb(path);
+  expect(applyIntegration(input)).toMatchObject({ ok: true, changed: true });
+  app.exec("CREATE TABLE unrelated (id TEXT REFERENCES model_providers(id) ON DELETE CASCADE)");
+  app.query("INSERT INTO unrelated VALUES (?)").run(PROVIDER);
+  expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "write_failed" });
+  expect(app.query("SELECT id FROM unrelated").all()).toEqual([{ id: PROVIDER }]);
+  expect(readIntegrationState(input)).toMatchObject({ state: "current" });
 });
 
 test("does not create a database or adopt an incompatible or foreign provider store", () => {
@@ -222,12 +340,14 @@ test("detects a late session inside the write transaction and leaves SQLite and 
   expect(applyIntegration(input)).toMatchObject({ ok: true });
   const capture = store.captureSnapshot.bind(store);
   store.captureSnapshot = (...args) => {
-    app.query("INSERT INTO sessions (id, provider_id, model) VALUES (?, ?, ?)").run("late", PROVIDER, `${PROVIDER}/mock/a`);
+    app.query("INSERT INTO sessions (id, provider_id, model, archived_at) VALUES (?, ?, ?, '2026-01-01')")
+      .run("late", PROVIDER, `${PROVIDER}/mock/a`);
     return capture(...args);
   };
   expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "write_failed" });
   expect(store.listOperations(input.clientId)).toHaveLength(1);
   expect(app.query("SELECT count(*) AS n FROM provider_models WHERE provider_id = ?").get(PROVIDER)).toEqual({ n: 3 });
+  expect(app.query("SELECT provider_id FROM sessions WHERE id = 'late'").get()).toEqual({ provider_id: PROVIDER });
   expect(readIntegrationState(input)).toMatchObject({ state: "current" });
 });
 
