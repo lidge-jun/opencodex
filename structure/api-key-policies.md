@@ -16,6 +16,15 @@ not active before comparing secrets, so a disabled or expired key, and its pendi
 refused exactly like an unknown key on every surface that admits through it. Its secret still has
 the `ocx_data_` prefix, so `isProxyAdmissionSecret` keeps it from ever being forwarded upstream.
 
+Local client configurations the proxy writes take the first `apiKeys` entry without reading its
+status: the Claude Code environment (`src/server/system-env.ts`, through `localAdmissionToken` in
+`src/lib/local-destinations.ts`, whose ladder ends at that entry), the Claude Desktop profile
+(`src/cli/claude-desktop.ts`) and OpenCode (`src/cli/opencode.ts`). On a non-loopback bind,
+disabling or expiring that key therefore refuses those clients as well. The operator keeps a key
+of their own first; recovery is enabling it again, moving its expiry, or moving an active key
+ahead of it, after which a configuration written earlier keeps its key until it is written again.
+Only the in-process self-fetch (`selfFetchAdmissionToken`) skips an inactive key.
+
 ## Budgets
 
 A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd`, `tokens` or

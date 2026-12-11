@@ -489,6 +489,8 @@ ocx access key get friend
 
 Estos límites se aplican a quienes el proxy admite con la clave, lo que ocurre en un enlace no loopback y para las personas que llaman vinculadas. Un enlace loopback admite a quienes llaman localmente sin leer ninguna clave, así que para ellos nunca se comprueban el ámbito, los presupuestos, la caducidad ni la desactivación de la clave.
 
+Las configuraciones de clientes locales que escribe el proxy, como el entorno de Claude Code, el perfil de Claude Desktop y el proveedor de OpenCode, presentan la primera clave de `apiKeys` sea cual sea su estado. En un enlace no loopback, desactivar esa clave o dejarla caducar también rechaza a esos clientes locales. Mantén primero en la lista una clave para tu propia máquina y pon los límites en las claves que compartes. Para recuperarte, vuelve a activar la primera clave o borra su caducidad (`--enable`, `--expires never`), o coloca una clave activa delante de ella en `config.json`; una configuración de cliente conserva la clave con la que se escribió hasta que se vuelve a escribir.
+
 Un presupuesto se escribe `<usd|tokens|requests>:<limit>/<day|week|month|total>`, seguido opcionalmente de `@<model>` (simple o `provider/model`) o de `@provider=<name>`. `--budget` reemplaza la lista completa de presupuestos; `--clear-budgets` la elimina. Los períodos son períodos del calendario UTC y las semanas empiezan el lunes. `usd` es el coste estimado del panel, `tokens` su total mostrado de entrada más salida, y `requests` cuenta las solicitudes que terminaron con un estado inferior a 400.
 
 `--expires` recibe un instante ISO 8601 con `Z` o un desfase, como `2027-01-31T00:00:00Z`. Una fecha sola como `2027-01-31` se rechaza con 400, y `never` borra la caducidad.

@@ -779,6 +779,15 @@ non-loopback bind and for linked callers. A loopback bind admits local callers
 without reading any key, so the key's scope, budgets, expiry and disabled state
 are never checked for them.
 
+Local client configurations the proxy writes, such as the Claude Code
+environment, the Claude Desktop profile and the OpenCode provider, present the
+first key in `apiKeys` whatever its status. On a non-loopback bind, disabling or
+expiring that key also refuses those local clients. Keep a key for your own
+machine first in the list and put limits on the keys you share. To recover,
+enable the first key again or clear its expiry (`--enable`, `--expires never`),
+or move an active key ahead of it in `config.json`; a client configuration
+keeps the key it was written with until it is written again.
+
 A budget is `<usd|tokens|requests>:<limit>/<day|week|month|total>`, optionally
 followed by `@<model>` (bare or `provider/model`) or `@provider=<name>`.
 `--budget` replaces the whole budget list; `--clear-budgets` removes it.
