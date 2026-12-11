@@ -76,7 +76,10 @@ earliest period reset, or 60 seconds. A store that cannot be opened reports ever
 - `POST`/`PATCH /api/keys` (`src/server/management/oauth-account-routes.ts`) accept the policy fields
   through `applyApiKeyPolicyInput`; a field not sent is untouched and `null` clears it. `POST` writes
   the policy with the key in its first save. Responses use `apiKeyPolicyView`
-  (`src/server/api-key-budgets/view.ts`).
+  (`src/server/api-key-budgets/view.ts`). `budgets` replaces the whole list, `[]` or `null`
+  clears it, and a budget without an `id` gets one. `PATCH` ignores the read-only state a budget
+  carries in a response (`used`, `unpricedRequests`, `periodStart`, `resetsAt`, `exhausted`,
+  `unavailable`), so the `budgets` of `GET /api/keys` can be sent back with one entry edited.
 - `GET /v1/key/info` (`src/server/api-key-budgets/key-info.ts`, listed in `AUTH_MATRIX`) returns the
   presenting key's name, status, expiry, scope and budget statuses, never its id or secret.
 - `ocx access key set` (`src/cli/access.ts`) adds `--disable`, `--enable`, `--expires`,
