@@ -34,18 +34,23 @@ export function budgetAmountExample(metric: ApiKeyBudgetMetric, localeTag?: stri
 /**
  * Reads a typed number with the locale's decimal separator, and its grouping separator only in
  * well-formed groups of three, so "1,000" is a thousand in English and "12,5" twelve and a half in
- * French. A grouping separator is never read as a decimal point. Returns undefined for anything
- * else, including exponents and a separator the locale does not use.
+ * French. A phone's decimal keypad may offer the other of "." and ",", so that one is a decimal
+ * point too where the locale does not group with it: "12.5" is twelve and a half in French, which
+ * groups with spaces. A grouping separator is never read as a decimal point, so "12,5" stays
+ * unreadable in English and "12.5" in German. Returns undefined for anything else, including
+ * exponents.
  */
 export function parseLocaleNumber(text: string, localeTag?: string): number | undefined {
   const format = new Intl.NumberFormat(localeTag);
   const decimal = format.formatToParts(1.1).find(part => part.type === "decimal")?.value ?? ".";
   const group = format.formatToParts(1_000_000).find(part => part.type === "group")?.value ?? ",";
-  // Characters other than digits and a minus sign become "." for the locale's decimal separator,
-  // "," for its grouping separator and "?" for anything else. French and others group with a
-  // narrow or no-break space, which people type as any space.
+  // Characters other than digits and a minus sign become "." for a decimal separator, "," for the
+  // locale's grouping separator and "?" for anything else. The grouping test comes first, so a "."
+  // or "," the locale groups with never reaches the decimal reading. French and others group with
+  // a narrow or no-break space, which people type as any space.
   const canonical = text.replace(/[^\d-]/g, char => char === decimal ? "."
-    : char === group || (/\s/.test(group) && /\s/.test(char)) ? "," : "?");
+    : char === group || (/\s/.test(group) && /\s/.test(char)) ? ","
+    : char === "." || char === "," ? "." : "?");
   if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(canonical)) return undefined;
   return Number(canonical.replaceAll(",", ""));
 }
