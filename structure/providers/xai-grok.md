@@ -12,6 +12,17 @@ Native steering follows [the shared WebSocket contract](../transports/streaming-
 xAI uses the same shared credential and delivery policies through the Responses
 [core module ownership](../transports/responses.md#core-module-ownership). This surface retains its existing behavior.
 
+### Grok Build Responses SSE
+
+On Grok Build-marked Responses streams, `src/server/grok-responses-control-frame.ts` filters four
+control types that the strict decoder cannot accept: `codex.rate_limits`,
+`codex.response.metadata`, `response.metadata`, and `keepalive`. It recognizes the final SSE
+`event:` name or the JSON `type`. The explicit list preserves other Responses events and comment
+heartbeats. The proxy observes the original stream before this rewrite, and ordinary Responses
+delivery is unchanged. The same Grok-only module normalizes nested `response.created_at` and
+`response.completed_at` to integer form on `response.*` events when the value is a nonnegative safe
+integer, preserving invalid or already-canonical payloads.
+
 One Responses capability is seeded for xAI alone: `requiresPairedResponsesToolResults`, which
 answers a replayed tool call whose output never arrived. It is deliberately not the same flag as
 `requiresAdjacentResponsesToolResults`, which xAI also carries and shares with the Kimi presets.

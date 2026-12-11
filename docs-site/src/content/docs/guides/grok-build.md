@@ -89,6 +89,10 @@ traces reach Grok natively as Responses reasoning items. Set `reasoning.summary:
 a client wants the model to think without returning the trace. An explicit `reasoning.summary`
 wins over the route default.
 
+To keep Grok Build's strict stream decoder working with routed models, opencodex removes
+unsupported metadata and named keepalive events from Grok Build's Responses stream. Ordinary
+Responses requests still receive these upstream events.
+
 ## Authentication note
 
 Grok Build requires a non-empty API key for custom models even on loopback. The injected
