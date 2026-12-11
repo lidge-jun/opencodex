@@ -21,6 +21,10 @@ function hasLegacyCapabilityField(row: ModelCapabilities): boolean {
     !RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.includes(field as ResponseCompatibilityCapability));
 }
 
+function isLegacyCapabilityRow(row: ModelCapabilities): boolean {
+  return !hasResponseCompatibilityField(row) || hasLegacyCapabilityField(row);
+}
+
 function legacyCapabilities(row: ModelCapabilities): ModelCapabilities {
   const legacy = structuredClone(row);
   for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) delete legacy[field];
@@ -46,7 +50,7 @@ export function mergeReasoningModelCapabilities(
   const legacyByModel = new Map<string, {
     key: string;
     capabilities: Partial<ModelCapabilities>;
-    hasLegacy: boolean;
+    hasLegacyRow: boolean;
   }>();
   const exactRows = new Map<string, Partial<ModelCapabilities>>();
   for (const rows of [registry, explicit]) {
@@ -54,12 +58,12 @@ export function mergeReasoningModelCapabilities(
       const normalizedId = id.toLowerCase();
       const legacy = legacyCapabilities(row);
       const previous = legacyByModel.get(normalizedId);
-      const rowHasLegacy = hasLegacyCapabilityField(row);
+      const rowIsLegacy = isLegacyCapabilityRow(row);
       legacyByModel.set(normalizedId, {
-        // An exact-only row must not take the spelling chosen by populated legacy declarations.
-        key: previous?.hasLegacy ? previous.key : rowHasLegacy ? id : previous?.key ?? id,
+        // Empty legacy rows retain their key; rows with only exact axes do not.
+        key: previous?.hasLegacyRow ? previous.key : rowIsLegacy ? id : previous?.key ?? id,
         capabilities: { ...previous?.capabilities, ...legacy },
-        hasLegacy: previous?.hasLegacy || rowHasLegacy,
+        hasLegacyRow: previous?.hasLegacyRow || rowIsLegacy,
       });
       for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
         const value = row[field];
