@@ -147,8 +147,8 @@ function safeResetCreditConsumeDto(input: unknown): { code: string } {
  * Throws on any auth or upstream failure; the caller treats a throw on consume as ambiguous.
  */
 export function createResetCreditWhamClient(config: OcxConfig, accountId: string): {
-  inspect: () => Promise<{ credits: { granted_at: string; expires_at: string | null }[] }>;
-  consume: (redeemRequestId: string) => Promise<{ code: string }>;
+  inspect: () => Promise<{ credits: { granted_at: string; expires_at: string | null; id?: string }[] }>;
+  consume: (redeemRequestId: string, creditId?: string) => Promise<{ code: string }>;
 } {
   const run = async <T>(operation: (auth: ResetCreditAuth) => Promise<T>): Promise<T> => {
     const result = await withResetCreditAuth(getRuntimeConfig(config), accountId, operation);
@@ -173,10 +173,11 @@ export function createResetCreditWhamClient(config: OcxConfig, accountId: string
         return {
           granted_at: typeof credit.granted_at === "string" ? credit.granted_at : "",
           expires_at: typeof credit.expires_at === "string" ? credit.expires_at : null,
+          ...(isCodexResetCreditId(credit.id) ? { id: credit.id } : {}),
         };
       }) };
     }),
-    consume: redeemRequestId => run(async auth => {
+    consume: (redeemRequestId, creditId) => run(async auth => {
       const resp = await codexAccountFetch(auth.isMain ? null : accountId)("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume", {
         method: "POST",
         headers: {
@@ -184,7 +185,10 @@ export function createResetCreditWhamClient(config: OcxConfig, accountId: string
           "ChatGPT-Account-Id": auth.chatgptAccountId,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ redeem_request_id: redeemRequestId }),
+        body: JSON.stringify({
+          redeem_request_id: redeemRequestId,
+          ...(creditId === undefined ? {} : { credit_id: creditId }),
+        }),
         signal: AbortSignal.timeout(10_000),
       });
       if (!resp.ok) { await resp.body?.cancel().catch(() => {}); throw new Error(`upstream ${resp.status}`); }

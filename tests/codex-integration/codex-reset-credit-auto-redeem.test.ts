@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createResetCreditAutoRedeemer,
+  hashAccountKey,
   planAutoRedeem,
   resolveResetCreditAutoRedeemSettings,
   type ResetCredit,
@@ -25,16 +26,16 @@ const credit = (expiresInMin: number, grantedAt = "2026-09-01T00:00:00Z"): Reset
 function harness(opts: { credits: () => ResetCredit[]; enabled?: () => boolean; lead?: number; journalFile: string; accountId?: string; consumeCode?: string; consumeThrows?: boolean; consume?: (id: string) => Promise<{ code: string }> }) {
   let now = T0;
   let pending: { fn: () => void; at: number } | null = null;
-  const consumed: string[] = [];
+  const consumed: Array<{ id: string; creditId?: string }> = [];
   const logs: string[] = [];
   let inspects = 0;
   const redeemer = createResetCreditAutoRedeemer({
     accountId: opts.accountId ?? "acct-main",
     settings: () => ({ enabled: opts.enabled ? opts.enabled() : true, leadTimeMinutes: opts.lead ?? 10 }),
     inspect: async () => { inspects += 1; return { credits: opts.credits() }; },
-    consume: async id => {
+    consume: async (id, creditId) => {
       if (opts.consumeThrows) throw new Error("socket hangup");
-      consumed.push(id);
+      consumed.push({ id, ...(creditId === undefined ? {} : { creditId }) });
       if (opts.consume) return opts.consume(id);
       return { code: opts.consumeCode ?? "reset" };
     },
@@ -116,7 +117,7 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     // initial + intermediate re-check + (plan + pre-dispatch re-read) on the due tick
     expect(h.inspects()).toBe(4);
     const journal = JSON.parse(readFileSync(journalFile, "utf8")) as { entries: Array<{ redeemRequestId: string; state: string }> };
-    expect(journal.entries[0]!.redeemRequestId).toBe(h.consumed[0]!);
+    expect(journal.entries[0]!.redeemRequestId).toBe(h.consumed[0]!.id);
     expect(journal.entries[0]!.state).toBe("settled");
     expect(h.logs.join("\n")).not.toContain("acct-main");
   });
@@ -163,11 +164,11 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     resumed.setNow(T0 + 21 * MIN);
     const second = await resumed.redeemer.tick();
     expect(second).toEqual({ kind: "dispatched", code: "already_redeemed", redeemRequestId: id });
-    expect(resumed.consumed).toEqual([id]);
+    expect(resumed.consumed).toEqual([{ id }]);
 
     // Settled: a third tick with the credit still listed does not spend again.
     expect(await resumed.redeemer.tick()).toEqual({ kind: "skipped", reason: "credit-gone" });
-    expect(resumed.consumed).toEqual([id]);
+    expect(resumed.consumed).toEqual([{ id }]);
   });
 
   test("an older non-expiring credit blocks dispatch, since consume cannot name the planned one", async () => {
@@ -182,6 +183,118 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     const h2 = harness({ credits: () => [{ granted_at: "2026-09-02T00:00:00Z", expires_at: null }, credit(30)], journalFile: join(dir, "j2.json") });
     h2.setNow(T0 + 20 * MIN);
     expect((await h2.redeemer.tick()).kind).toBe("dispatched");
+  });
+
+  test("a named planned credit dispatches past an older unnamed credit and replays that id", async () => {
+    const journalFile = join(dir, "named.json");
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const named = { ...credit(30), id: "credit-soonest" };
+    const crashy = harness({ credits: () => [older, named], journalFile, consumeThrows: true });
+    crashy.setNow(T0 + 20 * MIN);
+    const first = await crashy.redeemer.tick();
+    expect(first.kind).toBe("ambiguous");
+    const id = (first as { redeemRequestId: string }).redeemRequestId;
+    expect(JSON.parse(readFileSync(journalFile, "utf8")).entries[0]).toMatchObject({ creditId: "credit-soonest", redeemRequestId: id });
+
+    const resumed = harness({ credits: () => [older, named], journalFile, consumeCode: "already_redeemed" });
+    resumed.setNow(T0 + 21 * MIN);
+    expect(await resumed.redeemer.tick()).toEqual({ kind: "dispatched", code: "already_redeemed", redeemRequestId: id });
+    expect(resumed.consumed).toEqual([{ id, creditId: "credit-soonest" }]);
+  });
+
+  test("an invalid credit id is unnamed, so an older credit still blocks dispatch", async () => {
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const invalid = { ...credit(30), id: "has space" };
+    const h = harness({ credits: () => [older, invalid], journalFile: join(dir, "invalid-id.json") });
+    h.setNow(T0 + 20 * MIN);
+    expect(await h.redeemer.tick()).toEqual({ kind: "skipped", reason: "order-not-guaranteed" });
+    expect(h.consumed).toEqual([]);
+  });
+
+  test("a credit id that disappears before dispatch is not spent", async () => {
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const named = { ...credit(30), id: "credit-soonest" };
+    let reads = 0;
+    const h = harness({ credits: () => { reads += 1; return reads === 1 ? [older, named] : [older, credit(30)]; }, journalFile: join(dir, "id-gone.json") });
+    h.setNow(T0 + 20 * MIN);
+    expect(await h.redeemer.tick()).toEqual({ kind: "skipped", reason: "credit-gone" });
+    expect(h.consumed).toEqual([]);
+  });
+
+  test("an id that appears on the pre-dispatch read names the consume", async () => {
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const named = { ...credit(30), id: "credit-fresh" };
+    let reads = 0;
+    const h = harness({ credits: () => { reads += 1; return reads === 1 ? [older, credit(30)] : [older, named]; }, journalFile: join(dir, "id-fresh.json") });
+    h.setNow(T0 + 20 * MIN);
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed).toEqual([{ id: expect.any(String), creditId: "credit-fresh" }]);
+  });
+
+  test("two credits with the same timestamps keep separate reservations", async () => {
+    const journalFile = join(dir, "twins-named.json");
+    const first = { ...credit(30), id: "credit-a" };
+    const second = { ...credit(30), id: "credit-b" };
+    let rows = [first, second];
+    const h = harness({ credits: () => rows, journalFile });
+    h.setNow(T0 + 20 * MIN);
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed[0]).toMatchObject({ creditId: "credit-a" });
+    rows = [second];
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed[1]).toMatchObject({ creditId: "credit-b" });
+    expect(h.consumed[1]!.id).not.toBe(h.consumed[0]!.id);
+  });
+
+  test("an unsettled reservation for one id does not redeem a different id", async () => {
+    const journalFile = join(dir, "other-id.json");
+    const kept = { ...credit(30), id: "credit-b" };
+    writeFileSync(journalFile, JSON.stringify({ version: 1, entries: [{
+      accountKey: hashAccountKey("acct-main"),
+      grantedAt: kept.granted_at,
+      expiresAt: kept.expires_at,
+      creditId: "credit-a",
+      redeemRequestId: "11111111-1111-4111-8111-111111111111",
+      state: "dispatched",
+      updatedAt: T0,
+    }] }));
+    const h = harness({ credits: () => [kept], journalFile });
+    h.setNow(T0 + 20 * MIN);
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed).toEqual([{ id: expect.any(String), creditId: "credit-b" }]);
+    expect(h.consumed[0]!.id).not.toBe("11111111-1111-4111-8111-111111111111");
+  });
+
+  test("a legacy unnamed reservation stays unnamed and still stands down for an older credit", async () => {
+    const journalFile = join(dir, "legacy.json");
+    const named = { ...credit(30), id: "credit-soonest" };
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const requestId = "22222222-2222-4222-8222-222222222222";
+    writeFileSync(journalFile, JSON.stringify({ version: 1, entries: [{
+      accountKey: hashAccountKey("acct-main"),
+      grantedAt: named.granted_at,
+      expiresAt: named.expires_at,
+      redeemRequestId: requestId,
+      state: "dispatched",
+      updatedAt: T0,
+    }] }));
+    const blocked = harness({ credits: () => [older, named], journalFile });
+    blocked.setNow(T0 + 20 * MIN);
+    expect(await blocked.redeemer.tick()).toEqual({ kind: "skipped", reason: "order-not-guaranteed" });
+    expect(blocked.consumed).toEqual([]);
+
+    const open = harness({ credits: () => [named], journalFile: join(dir, "legacy-open.json") });
+    writeFileSync(join(dir, "legacy-open.json"), JSON.stringify({ version: 1, entries: [{
+      accountKey: hashAccountKey("acct-main"),
+      grantedAt: named.granted_at,
+      expiresAt: named.expires_at,
+      redeemRequestId: requestId,
+      state: "dispatched",
+      updatedAt: T0,
+    }] }));
+    open.setNow(T0 + 20 * MIN);
+    expect((await open.redeemer.tick()).kind).toBe("dispatched");
+    expect(open.consumed).toEqual([{ id: requestId }]);
   });
 
   test("a credit without a usable grant time is never the plan and is never consumed", async () => {
@@ -253,7 +366,7 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     expect((await first).kind).toBe("dispatched");
     const entries = JSON.parse(readFileSync(journalFile, "utf8")).entries as Array<{ redeemRequestId: string; state: string }>;
     expect(entries).toHaveLength(2);
-    expect(entries.map(entry => entry.redeemRequestId).sort()).toEqual([...a.consumed, ...b.consumed].sort());
+    expect(entries.map(entry => entry.redeemRequestId).sort()).toEqual([...a.consumed, ...b.consumed].map(entry => entry.id).sort());
     expect(entries.every(entry => entry.state === "settled")).toBe(true);
     expect((await b.redeemer.tick()).kind).toBe("skipped");
     expect(b.consumed).toHaveLength(1);
@@ -280,7 +393,7 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     expect(h.consumed).toHaveLength(1);
     const entries = JSON.parse(readFileSync(journalFile, "utf8")).entries;
     expect(entries).toHaveLength(1);
-    expect(entries[0].redeemRequestId).toBe(h.consumed[0]);
+    expect(entries[0].redeemRequestId).toBe(h.consumed[0]!.id);
     expect(entries[0].state).toBe("settled");
   });
 
@@ -317,7 +430,7 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
       try { if (reader.inTransaction) reader.exec("ROLLBACK"); } finally { reader.close(); }
     }
     expect(await h.advanceAndFire()).toEqual({ kind: "dispatched", code: "reset", redeemRequestId: reservationId });
-    expect(h.consumed).toEqual([reservationId]);
+    expect(h.consumed).toEqual([{ id: reservationId }]);
     const entries = JSON.parse(readFileSync(journalFile, "utf8")).entries;
     expect(entries).toHaveLength(1);
     expect(entries[0].redeemRequestId).toBe(reservationId);
@@ -539,11 +652,11 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     const outcome = await peer.advanceAndFire();
     expect(outcome).toEqual({ kind: "dispatched", code: "reset", redeemRequestId: expect.any(String) });
     expect(peer.consumed).toHaveLength(1);
-    expect(peer.consumed[0]).not.toBe(first.consumed[0]);
+    expect(peer.consumed[0]!.id).not.toBe(first.consumed[0]!.id);
     const entries = JSON.parse(readFileSync(journalFile, "utf8")).entries;
     expect(entries).toHaveLength(2);
-    expect(entries.map((entry: { redeemRequestId: string }) => entry.redeemRequestId).sort()).toEqual([...first.consumed, ...peer.consumed].sort());
-    expect(entries.find((entry: { redeemRequestId: string }) => entry.redeemRequestId === peer.consumed[0])).toMatchObject({
+    expect(entries.map((entry: { redeemRequestId: string }) => entry.redeemRequestId).sort()).toEqual([...first.consumed, ...peer.consumed].map(entry => entry.id).sort());
+    expect(entries.find((entry: { redeemRequestId: string }) => entry.redeemRequestId === peer.consumed[0]!.id)).toMatchObject({
       grantedAt: futureCredit.granted_at, expiresAt: futureCredit.expires_at, state: "settled",
     });
   });
@@ -565,7 +678,7 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
       const entries = JSON.parse(readFileSync(journalFile, "utf8")).entries;
       expect(entries).toHaveLength(1);
       expect(entries[0].state).toBe("dispatched");
-      expect(entries[0].redeemRequestId).toBe(h.consumed[0]);
+      expect(entries[0].redeemRequestId).toBe(h.consumed[0]!.id);
       expect(h.pendingAt()).toBe(T0 + 20 * MIN + 1_000);
     } finally {
       if (holder) {
@@ -576,7 +689,7 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     h.setNow(T0 + 20 * MIN + 1_000);
     expect((await h.redeemer.tick()).kind).toBe("dispatched");
     expect(h.consumed).toHaveLength(2);
-    expect(h.consumed[0]).toBe(h.consumed[1]);
+    expect(h.consumed[0]!.id).toBe(h.consumed[1]!.id);
     expect(JSON.parse(readFileSync(journalFile, "utf8")).entries[0].state).toBe("settled");
   });
 
