@@ -51,10 +51,12 @@ async function completeThroughProxy(call: RoleSizingCall, config: OcxConfig) {
     boundWhileStreaming: true,
     // The operator asked through the management API, which carries no data-plane admission. The
     // call is captured as theirs, so it is logged as loopback and never charged to the key the
-    // self-fetch presents to a bind that requires admission. Its paid-combo consent is the
-    // operator's on every bind: a metered target is reachable through a combo that opted in with
-    // allowMeteredTargets. The loopback default would refuse every one on a bind that requires
-    // admission, though the management API already authenticated the operator.
+    // self-fetch presents to a bind that requires admission. Its own paid-combo consent is the
+    // operator's on every bind, which the loopback default would withhold on a bind that requires
+    // admission, though the management API already authenticated the operator. A metered target
+    // is still reachable only through a combo whose own allowMeteredTargets is true, and on a
+    // bind that requires admission only when the key the self-fetch presents also has
+    // allowMeteredComboTargets (structure/api-key-policies.md, "Internal hops").
     admissionPolicy: immutableAdmissionPolicy({
       ...captureAdmissionPolicy(config, undefined),
       allowMeteredComboTargets: true,
