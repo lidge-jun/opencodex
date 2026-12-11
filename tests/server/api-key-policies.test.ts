@@ -441,6 +441,30 @@ describe("API key management and key info", () => {
       await server.stop(true);
     }
   });
+
+  test("an invalid policy changes nothing: PATCH leaves the key as it was and POST issues no key", async () => {
+    saveConfig(remoteConfig(key({ allowedModels: ["gpt-test"] })));
+    const server = startServer(0);
+    try {
+      const before = await management(server, "GET");
+      // Every field but the last is valid; none of them may land.
+      const patched = await management(server, "PATCH", {
+        id: "key-one", name: "renamed", disabled: true, allowedModels: null, expiresAt: "2030-01-01",
+      });
+      expect(patched.status).toBe(400);
+      const created = await management(server, "POST", {
+        name: "second", allowedModels: ["gpt-test"], budgets: [{ metric: "requests", limit: -1, period: "day" }],
+      });
+      expect(created.status).toBe(400);
+      const after = await management(server, "GET");
+      expect(after.json.keys).toEqual(before.json.keys);
+      expect((after.json.keys as Array<Record<string, unknown>>)[0]).toMatchObject({
+        name: "friend", status: "active", allowedModels: ["gpt-test"],
+      });
+    } finally {
+      await server.stop(true);
+    }
+  });
 });
 
 describe("API key budgets on the data plane", () => {
