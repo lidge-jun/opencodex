@@ -10,10 +10,12 @@ import { useT } from "../../i18n/shared";
 import type { ExternalModelRow, GatewayInboundProtocol } from "../../api-access-models";
 import {
   API_KEY_NAME_MAX_LENGTH,
+  apiKeyAccessSignature,
   formatCreatedDate,
   type ApiAuthMatrixRow,
   type ApiEndpointInfo,
   type ApiKeyEntry,
+  type ApiKeyPolicyPatch,
   type ApiSurfacesInfo,
   type ModelTests,
   type RevealKeyResult,
@@ -30,6 +32,11 @@ import type { UsageReadMetadata } from "../../usage-summary-resource";
 import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { DictationPanel, LiveVoicePanel } from "./AudioApiPanel";
 import { ProtocolPlanPanel } from "../protocols/ProtocolPlanPanel";
+import ApiKeyUsageSection from "./ApiKeyUsageSection";
+import ApiKeyBudgetsSection from "./ApiKeyBudgetsSection";
+import ApiKeyAccessSection from "./ApiKeyAccessSection";
+import ApiKeyExpiryRow from "./ApiKeyExpiryRow";
+import ApiKeyStatusBadge from "./ApiKeyStatusBadge";
 
 export interface ApiKeysWorkspaceProps {
   keys: ApiKeyEntry[];
@@ -81,6 +88,10 @@ export interface ApiKeysWorkspaceProps {
    *  the pairing surface, not a retry hint — from a transient failure. */
   onRevealKey?: (id: string) => Promise<RevealKeyResult>;
   onRename: (id: string, name: string) => Promise<boolean>;
+  /** Scope, lifecycle and budget edits from the detail pane; absent renders them read-only. */
+  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<boolean>;
+  /** Whether budget consumption covers the whole history; absent until a budget exists. */
+  budgetHistory?: "complete" | "importing" | "incomplete";
   onRotationStart?: (id: string) => Promise<boolean>;
   onRotationCommit?: (id: string, rotationId: string) => Promise<boolean>;
   onRotationAbort?: (id: string, rotationId: string) => Promise<boolean>;
@@ -134,6 +145,8 @@ export default function ApiKeysWorkspace({
   onDelete,
   onRevealKey,
   onRename,
+  onUpdatePolicy,
+  budgetHistory,
   onRotationStart,
   onRotationCommit,
   onRotationAbort,
@@ -161,6 +174,8 @@ export default function ApiKeysWorkspace({
   const [deleteFailed, setDeleteFailed] = useState(false);
   const [rotationPending, setRotationPending] = useState(false);
   const [rotationFailed, setRotationFailed] = useState(false);
+  const [statusPending, setStatusPending] = useState(false);
+  const [statusFailed, setStatusFailed] = useState(false);
   const [rotationCopyFailed, setRotationCopyFailed] = useState(false);
   // Fallback "copied" badge for when the host shows the one-time secret without
   // wiring onCopyRotationSecret — records the copied rotation's id so a fresh
@@ -177,7 +192,19 @@ export default function ApiKeysWorkspace({
   // revealed one-time secret. Only an idle key still needs a callable start.
   // Buttons inside keep their own per-handler gating.
   const rotationEnabled = selectedRotationId !== undefined || Boolean(onRotationStart);
-  const mutationPending = deleting || renamePending || rotationPending;
+  const mutationPending = deleting || renamePending || rotationPending || statusPending;
+
+  /** Suspend or re-admit the key. Pessimistic, like rename: the badge moves after the server agrees. */
+  const toggleDisabled = async () => {
+    if (!selected || !onUpdatePolicy || statusPending) return;
+    setStatusPending(true);
+    setStatusFailed(false);
+    try {
+      if (!await onUpdatePolicy(selected.id, { disabled: selected.disabled !== true })) setStatusFailed(true);
+    } finally {
+      setStatusPending(false);
+    }
+  };
 
   // When the host did not wire a copy handler, the one-time secret still needs
   // a way off the screen — a disabled button would strand it. Falls back to a
@@ -240,6 +267,7 @@ export default function ApiKeysWorkspace({
     setRenaming(false);
     setRenameFailed(false);
     setDeleteFailed(false);
+    setStatusFailed(false);
   };
 
   useEffect(() => {
@@ -319,7 +347,10 @@ export default function ApiKeysWorkspace({
               </div>
               <div className="awi-detail-body">
                 <div className="awi-detail-head">
-                  <h2 className="awi-detail-title">{selected.name}</h2>
+                  <div className="akp-title-row">
+                    <h2 className="awi-detail-title">{selected.name}</h2>
+                    <ApiKeyStatusBadge status={selected.status} />
+                  </div>
                   <span className="awi-detail-actions">
                     {confirmDelete ? (
                       <>
@@ -347,6 +378,17 @@ export default function ApiKeysWorkspace({
                         >
                           {t("api.key.rename")}
                         </button>
+                        {onUpdatePolicy && (
+                          <button
+                            key="toggle-disabled"
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => { void toggleDisabled(); }}
+                            disabled={statusPending}
+                          >
+                            {selected.disabled ? t("apiKeyPolicy.enable") : t("apiKeyPolicy.disable")}
+                          </button>
+                        )}
                         <button
                           key="request-delete"
                           type="button"
@@ -404,6 +446,57 @@ export default function ApiKeysWorkspace({
                     )}
                   </div>
                 )}
+                {statusFailed && (
+                  <p className="awi-delete-error" role="alert">{t("apiKeyPolicy.saveFailed")}</p>
+                )}
+                <ApiKeyUsageSection key={selected.id} apiBase={apiBase} keyId={selected.id} localeTag={localeTag}>
+                  <div className="akp-attribution" aria-live="polite">
+                    <h4 className="akp-subtitle">{t("api.attribution.title")}</h4>
+                    <UsageIncompleteNotice data={usageMetadata} />
+                    {/* Branch on the DATASET field, not on `usage`: a key with zero
+                        requests under a live dataset really was used zero times,
+                        which is not the same as having nothing to attribute. */}
+                    {!attributionSince ? (
+                      <p className="muted">{t("api.attribution.unavailableDetail")}</p>
+                    ) : selected.usage.ambiguous ? (
+                      <p className="muted">{t("api.attribution.ambiguous")}</p>
+                    ) : (
+                      <dl className="awi-kv">
+                        <div className="awi-kv-row">
+                          <dt>{t("api.attribution.requests7d")}</dt>
+                          <dd>{selected.usage.requests7d.toLocaleString(localeTag)}</dd>
+                        </div>
+                        <div className="awi-kv-row">
+                          <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.totalRequestsAvailable") : t("api.attribution.totalRequests")}</dt>
+                          <dd>{selected.usage.totalRequests.toLocaleString(localeTag)}</dd>
+                        </div>
+                        <div className="awi-kv-row">
+                          <dt>{t("api.attribution.lastUsed")}</dt>
+                          <dd>{selected.usage.lastUsedAt
+                            ? formatCreatedDate(selected.usage.lastUsedAt, localeTag)
+                            : t(usageMetadata?.usageIncomplete ? "api.attribution.noRecordedUse" : "api.attribution.neverUsed")}</dd>
+                        </div>
+                        <div className="awi-kv-row">
+                          <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.sinceAvailable") : t("api.attribution.since")}</dt>
+                          <dd>{formatCreatedDate(attributionSince, localeTag)}</dd>
+                        </div>
+                      </dl>
+                    )}
+                  </div>
+                </ApiKeyUsageSection>
+                <ApiKeyBudgetsSection
+                  entry={selected}
+                  models={planModels ?? filteredModels}
+                  localeTag={localeTag}
+                  budgetHistory={budgetHistory}
+                  onUpdatePolicy={onUpdatePolicy}
+                />
+                <ApiKeyAccessSection
+                  key={apiKeyAccessSignature(selected)}
+                  entry={selected}
+                  models={planModels ?? filteredModels}
+                  onUpdatePolicy={onUpdatePolicy}
+                />
                 <div className="awi-section">
                   <h3 className="awi-section-title">{t("api.workspace.keyDetails")}</h3>
                   <dl className="awi-kv">
@@ -415,6 +508,7 @@ export default function ApiKeysWorkspace({
                       <dt>{t("api.colCreated")}</dt>
                       <dd>{formatCreatedDate(selected.createdAt, localeTag)}</dd>
                     </div>
+                    <ApiKeyExpiryRow key={selected.id} entry={selected} localeTag={localeTag} onUpdatePolicy={onUpdatePolicy} />
                   </dl>
                 </div>
                 {rotationEnabled && <div className="awi-section" aria-live="polite">
@@ -465,39 +559,6 @@ export default function ApiKeysWorkspace({
                   )}
                   {rotationFailed && <p className="awi-delete-error" role="alert">{t("api.rotation.failed")}</p>}
                 </div>}
-                <div className="awi-section">
-                  <h3 className="awi-section-title">{t("api.attribution.title")}</h3>
-                  <UsageIncompleteNotice data={usageMetadata} />
-                  {/* Branch on the DATASET field, not on `usage`: a key with zero
-                      requests under a live dataset really was used zero times,
-                      which is not the same as having nothing to attribute. */}
-                  {!attributionSince ? (
-                    <p className="muted">{t("api.attribution.unavailableDetail")}</p>
-                  ) : selected.usage.ambiguous ? (
-                    <p className="muted">{t("api.attribution.ambiguous")}</p>
-                  ) : (
-                    <dl className="awi-kv">
-                      <div className="awi-kv-row">
-                        <dt>{t("api.attribution.requests7d")}</dt>
-                        <dd>{selected.usage.requests7d.toLocaleString(localeTag)}</dd>
-                      </div>
-                      <div className="awi-kv-row">
-                        <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.totalRequestsAvailable") : t("api.attribution.totalRequests")}</dt>
-                        <dd>{selected.usage.totalRequests.toLocaleString(localeTag)}</dd>
-                      </div>
-                      <div className="awi-kv-row">
-                        <dt>{t("api.attribution.lastUsed")}</dt>
-                        <dd>{selected.usage.lastUsedAt
-                          ? formatCreatedDate(selected.usage.lastUsedAt, localeTag)
-                          : t(usageMetadata?.usageIncomplete ? "api.attribution.noRecordedUse" : "api.attribution.neverUsed")}</dd>
-                      </div>
-                      <div className="awi-kv-row">
-                        <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.sinceAvailable") : t("api.attribution.since")}</dt>
-                        <dd>{formatCreatedDate(attributionSince, localeTag)}</dd>
-                      </div>
-                    </dl>
-                  )}
-                </div>
               </div>
             </div>
           ) : (

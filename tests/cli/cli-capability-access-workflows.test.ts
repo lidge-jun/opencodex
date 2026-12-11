@@ -76,12 +76,34 @@ describe("access capability workflows preserve consent and handler grammar", () 
     const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
     const leaf = capability("access key set");
     expect(leaf.routes).toEqual([{ method: "GET", path: "/api/keys" }, { method: "PATCH", path: "/api/keys" }]);
-    expect(leaf.flags.map(flag => flag.name)).toEqual(["--allow-provider", "--allow-model", "--clear", "--json"]);
+    expect(leaf.flags.map(flag => flag.name)).toEqual([
+      "--allow-provider", "--allow-model", "--clear", "--disable", "--enable", "--expires", "--budget", "--clear-budgets", "--json",
+    ]);
     expect(await handleAccessCommand(["key", "set", "Fixture", "--clear", "--allow-provider", "p1", "--allow-provider", "p2", "--json"], io.deps)).toBe(0);
     expect(io.requests).toEqual([
       { method: "GET", path: "/api/keys", body: null },
       { method: "PATCH", path: "/api/keys", body: { id: "fixture-id", allowedProviders: ["p1", "p2"], allowedModels: null } },
     ]);
+  });
+  test("lifecycle and budget options become one PATCH without touching the scope", async () => {
+    const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+    expect(await handleAccessCommand([
+      "key", "set", "Fixture", "--disable", "--expires", "never",
+      "--budget", "usd:20/month", "--budget", "tokens:500000/day@p/model", "--budget", "requests:10/week@provider=p", "--json",
+    ], io.deps)).toBe(0);
+    expect(io.requests[1]).toEqual({ method: "PATCH", path: "/api/keys", body: {
+      id: "fixture-id",
+      disabled: true,
+      expiresAt: null,
+      budgets: [
+        { metric: "usd", limit: 20, period: "month" },
+        { metric: "tokens", limit: 500000, period: "day", model: "p/model" },
+        { metric: "requests", limit: 10, period: "week", provider: "p" },
+      ],
+    } });
+    const refused = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+    expect(await handleAccessCommand(["key", "set", "Fixture", "--budget", "euros:5/month", "--json"], refused.deps)).toBe(2);
+    expect(refused.requests).toEqual([]);
   });
   test("ambiguous key name refuses without changing either key", async () => {
     const io = transport({ keys: [{ id: "one", name: "same" }, { id: "two", name: "same" }] });

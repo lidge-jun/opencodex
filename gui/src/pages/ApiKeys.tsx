@@ -29,6 +29,7 @@ import {
   type ApiSurfacesInfo,
   type ApiAuthMatrixRow,
   type ApiKeyEntry,
+  type ApiKeyPolicyPatch,
   type ModelTestResult,
   type ModelTests,
   type RevealKeyResult,
@@ -42,6 +43,7 @@ interface KeysResponse extends UsageReadMetadata {
   keys?: Array<Omit<ApiKeyEntry, "usage"> & { usage?: ApiKeyEntry["usage"] }>;
   attributionSince?: string;
   historyTruncated?: boolean;
+  budgetHistory?: unknown;
   authMatrix?: unknown;
   endpoint?: string;
   baseUrl?: string;
@@ -73,6 +75,8 @@ type CachedKeysShape = UsageReadMetadata & {
    *  different statement from a key whose counters are zero. */
   attributionSince?: string;
   historyTruncated?: boolean;
+  /** Whether budget consumption covers the whole history; absent until a budget exists. */
+  budgetHistory?: "complete" | "importing" | "incomplete";
   authMatrix: ApiAuthMatrixRow[];
 };
 
@@ -197,6 +201,8 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       ...(surfaces ? { surfaces } : {}),
       ...(data.attributionSince ? { attributionSince: data.attributionSince } : {}),
       ...(data.historyTruncated === true ? { historyTruncated: true } : {}),
+      ...(data.budgetHistory === "complete" || data.budgetHistory === "importing" || data.budgetHistory === "incomplete"
+        ? { budgetHistory: data.budgetHistory } : {}),
       ...readUsageMetadata(data),
       authMatrix: data.authMatrix,
     };
@@ -377,13 +383,22 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
    *  and a failure keeps the draft rather than discarding what was typed.
    *  Bounded for the same reason as delete — it holds the same lock. */
   const handleRename = async (id: string, name: string): Promise<boolean> => {
+    return handlePatch({ id, name });
+  };
+
+  /** One policy edit from a detail section: scope, lifecycle or budgets. Same contract as rename. */
+  const handleUpdatePolicy = async (id: string, patch: ApiKeyPolicyPatch): Promise<boolean> => {
+    return handlePatch({ id, ...patch });
+  };
+
+  const handlePatch = async (body: { id: string; name?: string } & ApiKeyPolicyPatch): Promise<boolean> => {
     setActionError(null);
     const bounded = createBoundedFetch(MUTATION_TIMEOUT_MS);
     try {
       const res = await fetch(`${apiBase}/api/keys`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, name }),
+        body: JSON.stringify(body),
         signal: bounded.signal,
       });
       // The detail pane renders this failure next to the draft it concerns; a
@@ -630,6 +645,8 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
         onDelete={handleDelete}
         onRevealKey={handleReveal}
         onRename={handleRename}
+        onUpdatePolicy={handleUpdatePolicy}
+        budgetHistory={keysData?.budgetHistory}
         {...(isConnectedRuntime() ? {
           // Key rotation is a connected-client operation: it swaps the data key this
           // machine uses against its hub, with a commit/abort handshake the hub arbitrates.

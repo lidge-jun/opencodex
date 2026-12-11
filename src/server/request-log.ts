@@ -37,6 +37,7 @@ import type { RequestSpendSettlement } from "./responses/request-spend";
 import type { AdapterTierMetadata } from "../providers/fastwire";
 import { UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../lib/upstream-retry";
 import { redactSecretString, sanitizeLogMetadataString } from "../lib/redact";
+import { recordApiKeyUsage } from "./api-key-budgets/runtime";
 export { registerCommittedTerminalCooldownHandler } from "./request-log-committed-terminal";
 import { reportCommittedTerminalCooldown, type CommittedComboLogFields } from "./request-log-committed-terminal";
 import type { UpstreamCondition } from "../lib/upstream-condition";
@@ -746,7 +747,7 @@ export function addRequestLog(entry: RequestLogEntry) {
         ...(entry.rateLimitResetAt !== undefined ? { rateLimitResetAt: entry.rateLimitResetAt } : {}),
       }
       : {};
-    appendUsageEntry({
+    const persisted: PersistedUsageEntry = {
       requestId: entry.requestId,
       ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
       timestamp: entry.timestamp,
@@ -818,7 +819,11 @@ export function addRequestLog(entry: RequestLogEntry) {
       ...(entry.conversationStateScrub === "account-change"
         ? { conversationStateScrub: "account-change" }
         : {}),
-    });
+    };
+    // Before the ledger append, and independent of it: an exhausted budget must stay exhausted
+    // even when usage.jsonl could not take the row.
+    recordApiKeyUsage(persisted);
+    appendUsageEntry(persisted);
   } catch {
     /* request logging must never fail a user request */
   }

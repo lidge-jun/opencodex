@@ -913,6 +913,29 @@ const pendingApiKeyRotationSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }),
 }).strict();
 
+/** Ceiling on budgets per key, so a hand-edited list cannot make every admission scan grow without bound. */
+export const MAX_API_KEY_BUDGETS = 32;
+
+/**
+ * One API-key budget. Strict and never `.catch`ed: a budget that silently degraded to absent
+ * would lift a spending ceiling the operator set.
+ */
+export const apiKeyBudgetSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  metric: z.enum(["usd", "tokens", "requests"]),
+  limit: z.number().positive().max(1e12),
+  period: z.enum(["day", "week", "month", "total"]),
+  provider: z.string().trim().min(1).max(256).optional(),
+  model: z.string().trim().min(1).max(256).optional(),
+}).strict().refine(budget => budget.metric === "usd" || Number.isInteger(budget.limit), {
+  message: "token and request limits must be whole numbers",
+});
+
+export const apiKeyBudgetsSchema = z.array(apiKeyBudgetSchema).max(MAX_API_KEY_BUDGETS)
+  .refine(budgets => new Set(budgets.map(budget => budget.id)).size === budgets.length, {
+    message: "budget ids must be unique",
+  });
+
 export const apiKeyEntrySchema = z.object({
   key: z.string().refine(isUsableApiKeySecret),
   // Degrades to "" here; every schema consumer then runs `normalizeApiKeyIds`,
@@ -931,6 +954,11 @@ export const apiKeyEntrySchema = z.object({
   allowedModels: z.array(z.string().trim().min(1).max(256)).optional(),
   // Not `.catch`ed for the same reason: a damaged value must not grant metered spend.
   allowMeteredComboTargets: z.boolean().optional(),
+  // Lifecycle and budgets are permission fields too: a damaged value drops the key instead of
+  // re-enabling it, extending its life or lifting its ceilings.
+  disabled: z.boolean().optional(),
+  expiresAt: z.string().datetime({ offset: true }).optional(),
+  budgets: apiKeyBudgetsSchema.optional(),
 }).passthrough();
 
 /**

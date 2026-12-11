@@ -1,0 +1,90 @@
+# API Key Policies
+
+What a configured data-plane key (`config.apiKeys[]`, `ocx_data_…`) may reach and spend, how its
+lifecycle is enforced, and how its consumption is counted. Scope lists predate this document and
+are evaluated in `src/server/admission-model-scope.ts`; this document owns what budgets, expiry and
+disablement add to them.
+
+## Lifecycle
+
+`src/server/api-key-budgets/policy.ts` derives a key's status: `disabled` when `disabled === true`,
+`expired` when `expiresAt` is at or before now (an unreadable instant also reads as expired), else
+`active`. `resolveDataPlaneAdmissionSecret` in `src/server/auth-cors.ts` skips every entry that is
+not active before comparing secrets, so a disabled or expired key, and its pending rotation, is
+refused exactly like an unknown key on every surface that admits through it. Its secret still has
+the `ocx_data_` prefix, so `isProxyAdmissionSecret` keeps it from ever being forwarded upstream.
+
+## Budgets
+
+A budget (`OcxApiKeyBudget` in `src/types/config.ts`) has a metric (`usd`, `tokens` or
+`requests`), a limit, a UTC calendar period (`day`, ISO `week` from Monday, `month`, or `total`)
+and an optional `provider` and `model`. `model` uses the `allowedModels` grammar: a bare id or
+`provider/model`. Providers compare after `baseProviderLabel`, case-insensitively.
+`apiKeyBudgetSchema` in `src/config/schema/leaf-validators.ts` is strict and never `.catch`ed, like
+the scope lists: a damaged budget, `disabled` or `expiresAt` drops the key rather than lifting the
+limit. At most 32 budgets, with unique ids.
+
+A budget is exhausted when its consumption over the current period reaches the limit. Enforcement
+is soft: requests already in flight may carry it past the limit.
+
+### Enforcement through the scope
+
+`admissionModelScopeOf` adds one `excluded` entry per exhausted budget to the key's
+`AdmissionModelScope`, read from `src/server/api-key-budgets/runtime.ts`. `routeAllowedByScope` and
+the unnamed-destination check refuse a destination any exclusion covers. Every site that enforces
+the scope therefore enforces budgets too: direct routes, aliases, combo targets (a combo skips the
+closed target), fallbacks, compaction overrides, captured policies of internal hops, and the
+non-routed surfaces through `admissionScopeDenial`.
+
+The refusal keeps the scope contract — 403, `type: model_not_allowed_for_key`, scope presentation —
+so clients and combo failover treat it as a scope refusal. `AdmissionModelDeniedError` takes the
+refusing scope; when an exclusion, and not the configured lists, closed the destination, the body
+adds `code: key_budget_exceeded` and `resets_at` and the message names the budget. A 429 is not
+used because Codex and the SDKs retry it.
+
+`/v1/models` filters with `resolveAdmissionModelScope(config, admission, { budgets: false })`: a
+model whose budget is exhausted stays listed.
+
+## Counting
+
+`api-key-budgets.sqlite` in the config directory (`src/server/api-key-budgets/store.ts`) holds one row
+per key, UTC day, provider and model with requests, tokens, micro-dollars and unpriced requests.
+`usage.jsonl` cannot serve: it may be compacted and its indexes are rebuilt from it. The file is
+private (0600, Windows ACL hardening), registered for uninstall with its WAL sidecars, keeps its WAL
+across closes like the usage filter index, and refuses to touch a foreign database at its path.
+
+`usageIncrements` turns one finalized usage row into increments: tokens from
+`usageDisplayTotalTokens`, dollars from `computeEntryCost` (per attempt for a combo), one request on
+the answering attempt when the status is below 400, and one unpriced request when usage exists
+without a price. `recordApiKeyUsage` is called from `addRequestLog` in `src/server/request-log.ts`
+before the ledger append, for configured admissions only, and never throws.
+
+The store is created the first time a key with budgets is read (management `GET`/`PATCH`, or
+admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
+rows below that offset are imported into a staging table by a cooperative scan and merged in one
+transaction, rows after it are recorded live, so nothing is counted twice. An import interrupted by
+a restart starts over from an empty staging table. A ledger whose identity changed during the import
+marks it `incomplete`. Once the file exists every configured-key row is recorded, budgeted or not.
+`GET /api/keys` reports `budgetHistory` (`complete`, `importing`, `incomplete`).
+
+Budget statuses are cached per key until the next recorded row for that key, a budget edit, the
+earliest period reset, or 60 seconds. A store that cannot be opened reports every budget as
+`unavailable` and exhausted, so the covered destinations fail closed.
+
+## Surfaces
+
+- `POST`/`PATCH /api/keys` (`src/server/management/oauth-account-routes.ts`) accept the policy fields
+  through `applyApiKeyPolicyInput`; a field not sent is untouched and `null` clears it. `POST` writes
+  the policy with the key in its first save. Responses use `apiKeyPolicyView`
+  (`src/server/api-key-budgets/view.ts`).
+- `GET /v1/key/info` (`src/server/api-key-budgets/key-info.ts`, listed in `AUTH_MATRIX`) returns the
+  presenting key's name, status, expiry, scope and budget statuses, never its id or secret.
+- `ocx access key set` (`src/cli/access.ts`) adds `--disable`, `--enable`, `--expires`,
+  `--budget` and `--clear-budgets`.
+- The dashboard key detail (`gui/src/components/apikeys-workspace/`) shows consumption by model from
+  `/api/usage?apiKeyId=`, budgets with progress, access and expiry editors, and a status action.
+
+`tests/server/api-key-policies.test.ts` covers status, periods, matching, input parsing, admission of
+disabled and expired keys, import without double counting, scope exclusion and refusal bodies on
+Chat Completions and Responses, the management API and `/v1/key/info`.
+

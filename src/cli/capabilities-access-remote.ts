@@ -50,12 +50,12 @@ export const ACCESS_REMOTE_CAPABILITIES: readonly Capability[] = [
     details: ["Case-insensitive ID takes precedence over name; ambiguous names are refused."],
   },
   {
-    command: ["access", "key", "set"], summary: "Replace selected provider/model scope dimensions.",
-    usage: "ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--json]",
+    command: ["access", "key", "set"], summary: "Replace selected scope dimensions, lifecycle and budgets of a key.",
+    usage: "ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <date|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--json]",
     routes: [{"method": "GET", "path": "/api/keys"}, {"method": "PATCH", "path": "/api/keys"}],
-    flags: [{"name": "--allow-provider", "value": "string", "summary": "Provider scope; repeatable, replaces that dimension."}, {"name": "--allow-model", "value": "string", "summary": "Model scope; repeatable, replaces that dimension."}, {"name": "--clear", "value": "boolean", "summary": "Clear both dimensions; submitted allow options then override their dimension."}, {"name": "--json", "value": "boolean", "summary": "Emit the result as JSON."}],
+    flags: [{"name": "--allow-provider", "value": "string", "summary": "Provider scope; repeatable, replaces that dimension."}, {"name": "--allow-model", "value": "string", "summary": "Model scope; repeatable, replaces that dimension."}, {"name": "--clear", "value": "boolean", "summary": "Clear both dimensions; submitted allow options then override their dimension."}, {"name": "--disable", "value": "boolean", "summary": "Suspend the key; it is refused like an unknown key."}, {"name": "--enable", "value": "boolean", "summary": "Re-admit a disabled key."}, {"name": "--expires", "value": "string", "summary": "ISO 8601 expiry instant, or never to clear it."}, {"name": "--budget", "value": "string", "summary": "<usd|tokens|requests>:<limit>/<day|week|month|total>[@<model>|@provider=<name>]; repeatable, replaces the budget list."}, {"name": "--clear-budgets", "value": "boolean", "summary": "Remove every budget of the key."}, {"name": "--json", "value": "boolean", "summary": "Emit the result as JSON."}],
     mutates: true, json: "payload",
-    details: ["At least one scope option is required. Unspecified dimensions are preserved; this command does not rename keys."],
+    details: ["At least one scope, lifecycle or budget option is required. Unspecified fields are preserved; this command does not rename keys."],
   },
   {
     command: ["access", "key", "rotate", "commit"], summary: "Commit a pending key rotation.",

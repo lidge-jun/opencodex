@@ -1714,7 +1714,7 @@ export async function prepareResponsesRequest(
     parsed._responseModelId = clientFacingModelText(options.clientResponseModelLabel ?? inboundSelector);
   }
   if (!routeAllowedByScope(admissionScope, scopedDestination)) {
-    return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination), logCtx));
+    return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, admissionScope), logCtx));
   }
   // A typed Advisor runs its own model server-side on this provider (#8448). An out-of-scope
   // declaration is withheld. A named selection also needs that declaration on the final route.
@@ -1821,7 +1821,7 @@ export async function prepareResponsesRequest(
       daybreakDestination = { providerName: route.providerName, modelId: parsed.modelId };
       if (!routeAllowedByScope(admissionScope, daybreakDestination)) {
         releaseCodexAuthContextProbeLease(admissionState.authCtx);
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination, admissionScope), logCtx));
       }
       const concreteLimit = inputRefusal();
       if (concreteLimit) {
@@ -1905,10 +1905,10 @@ export async function prepareResponsesRequest(
       const liveScope = intersectAdmissionModelScopes(admissionScope, resolveAdmissionModelScope(liveConfig, admission));
       // A key listed at admission and removed since has no live scope left to intersect.
       if ((keyListedAtAdmission && !admittedKeyListed(liveConfig)) || !routeAllowedByScope(liveScope, scopedDestination)) {
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, liveScope), logCtx));
       }
       if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination, liveScope), logCtx));
       }
       if (!collapsedPick) return undefined;
       // A pinned continuation must reach the target that issued its calls. Its selector is re-resolved from

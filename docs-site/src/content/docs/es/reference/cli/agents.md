@@ -475,6 +475,23 @@ ocx access key list --json
 
 Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. La respuesta contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
 
+### Limitar lo que una clave compartida puede alcanzar y gastar
+
+```bash
+ocx access key set friend --allow-model openai/gpt-5-mini --allow-model anthropic/claude-sonnet-4-5 --json
+ocx access key set friend --budget usd:20/month --budget tokens:2000000/week@claude-sonnet-4-5 --json
+ocx access key set friend --expires 2027-01-31T00:00:00Z --json
+ocx access key set friend --disable --json
+ocx access key get friend
+```
+
+Un presupuesto se escribe `<usd|tokens|requests>:<limit>/<day|week|month|total>`, seguido opcionalmente de `@<model>` (simple o `provider/model`) o de `@provider=<name>`. `--budget` reemplaza la lista completa de presupuestos; `--clear-budgets` la elimina. Los períodos son períodos del calendario UTC y las semanas empiezan el lunes. `usd` es el coste estimado del panel, `tokens` su total mostrado de entrada más salida, y `requests` cuenta las solicitudes que terminaron con un estado inferior a 400.
+
+Cuando un presupuesto se agota, las solicitudes a los destinos que cubre se rechazan hasta que se restablece: HTTP 403 con `type: model_not_allowed_for_key`, `code: key_budget_exceeded` y `resets_at`. Un combo omite el destino cerrado y prueba el siguiente, y `/v1/models` sigue listando el modelo. Una clave desactivada o caducada se rechaza como una clave desconocida (401). `--enable` y `--expires never` deshacen esas dos cosas.
+
+Quien tiene una clave puede leer su propia política con `GET /v1/key/info` (encabezado dedicado o bearer): nombre, estado, caducidad, proveedores y modelos permitidos, y cada presupuesto con su consumo y su fecha de restablecimiento. La respuesta nunca contiene el id ni el secreto de la clave. Los mismos ajustes se editan en el panel, en Routing > API keys, donde cada clave muestra también su consumo por modelo.
+
+
 <a id="explicit-key-model-and-audio-checks"></a>
 
 ### Modelo de clave explícita y comprobaciones de audio

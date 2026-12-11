@@ -254,6 +254,7 @@
     "api-key-scope-images.test.ts": "server",
     "api-key-scope-live.test.ts": "server",
     "api-key-selection-capture.test.ts": "providers", "cache-affinity.test.ts": "providers",
+    "api-key-policies.test.ts": "server",
     "api-keys-routes.test.ts": "server",
     "api-storage-cleanup.test.ts": "storage",
     "api-storage-policy-already-running.test.ts": "storage",

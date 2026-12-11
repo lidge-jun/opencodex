@@ -20,6 +20,7 @@ import {
   sanitizeModelCostsForDisplay,
 } from "../config";
 import { priceMultiplierConfigError } from "../config/schema/leaf-validators";
+import { apiKeyStatus } from "./api-key-budgets/policy";
 import {
   apiKeyTransportConfigError,
   projectContextConfigError,
@@ -530,6 +531,10 @@ export function resolveDataPlaneAdmissionSecret(
   }
   for (const k of config.apiKeys ?? []) {
     if (options.linkIngress && !options.linkIngress.has(k.id)) continue;
+    // A disabled or expired key is refused exactly like an unknown one, so a holder learns
+    // nothing from the answer. Skipping it before the comparison keeps every surface consistent:
+    // they all admit through this loop.
+    if (apiKeyStatus(k) !== "active") continue;
     if (secretEquals(actual, k.key)) {
       return { kind: "configured", keyId: k.id, source, contextPrincipalId: mintContextPrincipal("configured", k.id, actual) };
     }
@@ -714,6 +719,8 @@ export const AUTH_MATRIX: readonly ApiAuthMatrixRow[] = [
   { endpoint: "/v1/usage", bearer: "rejected", dedicated: "accepted", xApiKey: "rejected" },
   // Usage windows require a configured, single-provider key with full model scope.
   { endpoint: "/v1/usage/windows", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
+  // The presenting key's own policy and budget state; requires a configured key identity.
+  { endpoint: "/v1/key/info", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
 ];
 
 /** Whether `token` is the environment-provided management secret. */

@@ -5,6 +5,8 @@ import type { DataPlaneAdmission } from "./auth-cors";
 import { isApiAuthRequired } from "./auth-cors";
 import type { OcxApiKeyEntry, OcxConfig } from "../types";
 import { markLocalRefusalNonReplayable } from "../lib/upstream-retry";
+import { budgetCoversDestination, type BudgetExclusion } from "./api-key-budgets/policy";
+import { apiKeyBudgetExclusions } from "./api-key-budgets/runtime";
 
 /**
  * Per-admission-key model and provider scope.
@@ -34,6 +36,11 @@ export interface AdmissionModelScope {
   readonly providers: readonly string[];
   /** Resolved destinations this key may reach. Empty means every model. */
   readonly models: readonly string[];
+  /**
+   * Destinations an exhausted budget closes until its period resets. Checked after the two lists
+   * above, by the same predicate, so every site that enforces the scope enforces the budget too.
+   */
+  readonly excluded?: readonly BudgetExclusion[];
 }
 
 /** The resolved destination a scope decision is made about. */
@@ -51,6 +58,7 @@ function providerAllowedByScope(scope: AdmissionModelScope, providerName: string
 
 function unnamedDestinationAllowedByScope(scope: AdmissionModelScope, providerName: string): boolean {
   return providerAllowedByScope(scope, providerName) && scope.models.length === 0
+    && !scope.excluded?.some(exclusion => budgetCoversDestination(exclusion, providerName, undefined))
     && (scope.allOf?.every(part => unnamedDestinationAllowedByScope(part, providerName)) ?? true);
 }
 
@@ -65,11 +73,22 @@ function normalizedList(values: readonly string[] | undefined): readonly string[
   return [...seen];
 }
 
-/** Read the scope a stored key declares. An entry with neither list is unrestricted. */
-export function admissionModelScopeOf(entry: Pick<OcxApiKeyEntry, "allowedProviders" | "allowedModels">): AdmissionModelScope | undefined {
+/**
+ * Read the scope a stored key declares, including what its exhausted budgets close. An entry with
+ * neither list and no exhausted budget is unrestricted. `budgets: false` reads the configured
+ * lists alone, which is what a catalog listing shows.
+ */
+export function admissionModelScopeOf(
+  entry: Pick<OcxApiKeyEntry, "allowedProviders" | "allowedModels"> & Partial<Pick<OcxApiKeyEntry, "id" | "budgets">>,
+  options: { budgets?: boolean } = {},
+): AdmissionModelScope | undefined {
   const providers = normalizedList(entry.allowedProviders);
   const models = normalizedList(entry.allowedModels);
-  return providers.length === 0 && models.length === 0 ? undefined : { providers, models };
+  const excluded = options.budgets !== false && entry.id !== undefined
+    ? apiKeyBudgetExclusions({ id: entry.id, budgets: entry.budgets })
+    : undefined;
+  if (providers.length === 0 && models.length === 0 && !excluded) return undefined;
+  return { providers, models, ...(excluded ? { excluded } : {}) };
 }
 
 /**
@@ -82,10 +101,11 @@ export function admissionModelScopeOf(entry: Pick<OcxApiKeyEntry, "allowedProvid
 export function resolveAdmissionModelScope(
   config: Pick<OcxConfig, "apiKeys">,
   admission: DataPlaneAdmission | undefined,
+  options: { budgets?: boolean } = {},
 ): AdmissionModelScope | undefined {
   const entry = admission?.kind === "configured"
     ? (config.apiKeys ?? []).find(key => key.id === admission.keyId) : undefined;
-  return intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry) : undefined, admission?.callerPolicy?.modelScope);
+  return intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, options) : undefined, admission?.callerPolicy?.modelScope);
 }
 
 export function intersectAdmissionModelScopes(a: AdmissionModelScope | undefined, b: AdmissionModelScope | undefined): AdmissionModelScope | undefined {
@@ -133,9 +153,42 @@ export function routeAllowedByScope(
   if (scope.allOf?.some(part => !routeAllowedByScope(part, route))) return false;
   const model = normalize(route.modelId);
   if (!providerAllowedByScope(scope, route.providerName)) return false;
+  if (scope.excluded?.some(exclusion => budgetCoversDestination(exclusion, route.providerName, route.modelId))) return false;
   if (scope.models.length === 0) return true;
   return scope.models.includes(model) || scope.models.includes(normalize(route.providerName) + "/" + model);
 }
+
+/**
+ * The exhausted budget that closes this destination, when that is why the scope refuses it.
+ * A destination outside the configured lists is a scope refusal even if a budget also covers it.
+ */
+function budgetExclusionClosing(
+  scope: AdmissionModelScope | undefined,
+  route: { readonly providerName: string; readonly modelId: string | undefined },
+): BudgetExclusion | undefined {
+  if (!scope) return undefined;
+  const configured = withoutBudgets(scope);
+  const listed = route.modelId === undefined
+    ? unnamedDestinationAllowedByScope(configured, route.providerName)
+    : routeAllowedByScope(configured, { providerName: route.providerName, modelId: route.modelId });
+  if (!listed) return undefined;
+  for (const part of scope.allOf ?? []) {
+    const closing = budgetExclusionClosing(part, route);
+    if (closing) return closing;
+  }
+  return scope.excluded?.find(exclusion => budgetCoversDestination(exclusion, route.providerName, route.modelId));
+}
+
+function withoutBudgets(scope: AdmissionModelScope): AdmissionModelScope {
+  return {
+    providers: scope.providers,
+    models: scope.models,
+    ...(scope.allOf ? { allOf: scope.allOf.map(withoutBudgets) } : {}),
+  };
+}
+
+/** Wire code of a refusal caused by an exhausted API-key budget. The type stays the scope type. */
+export const KEY_BUDGET_EXCEEDED = "key_budget_exceeded";
 
 /**
  * A request that asked for a destination its key may not reach.
@@ -149,12 +202,26 @@ export class AdmissionModelDeniedError extends Error {
   readonly requestedModel: string;
   readonly deniedProvider: string;
   readonly deniedModel: string;
-  constructor(requestedModel: ClientFacingModelLabel, route: ScopedRoute) {
-    super("model " + clientFacingModelText(requestedModel) + " is not allowed for this API key");
+  /** Set when an exhausted budget, not the configured lists, closed the destination. */
+  readonly budget?: { readonly resetsAt: number | null };
+  /**
+   * `scope` is the scope that refused the route. Passing it lets the refusal say that a budget
+   * ran out, and when it resets, instead of reporting a model the key may normally reach as
+   * not allowed.
+   */
+  constructor(requestedModel: ClientFacingModelLabel, route: ScopedRoute, scope?: AdmissionModelScope) {
+    const closing = budgetExclusionClosing(scope, route.modelId === UNNAMED_DESTINATION_MODEL
+      ? { providerName: route.providerName, modelId: undefined } : route);
+    const label = clientFacingModelText(requestedModel);
+    super(closing
+      ? "API key budget exhausted for model " + label
+        + (closing.resetsAt === null ? "" : " until " + new Date(closing.resetsAt).toISOString())
+      : "model " + label + " is not allowed for this API key");
     this.name = "AdmissionModelDeniedError";
-    this.requestedModel = clientFacingModelText(requestedModel);
+    this.requestedModel = label;
     this.deniedProvider = route.providerName;
     this.deniedModel = route.modelId;
+    if (closing) this.budget = { resetsAt: closing.resetsAt };
   }
 }
 
@@ -171,15 +238,24 @@ export const MODEL_NOT_ALLOWED_FOR_KEY = "model_not_allowed_for_key";
  */
 export const UNNAMED_DESTINATION_MODEL = "(unnamed)";
 
-/** The HTTP body a scope refusal returns. 403: authenticated, not permitted. */
+/**
+ * The HTTP body a scope refusal returns. 403: authenticated, not permitted.
+ *
+ * A budget refusal keeps the scope type, so clients and combo failover that already understand a
+ * scope refusal treat it the same way, and adds `code` and `resets_at` for those that want to say
+ * why. It is not a 429: Codex and the SDKs retry a 429, and an exhausted budget does not come
+ * back before its reset.
+ */
 export function admissionModelDeniedBody(error: AdmissionModelDeniedError): {
-  error: { type: string; message: string; model: string };
+  error: { type: string; message: string; model: string; code?: string; resets_at?: string };
 } {
   return {
     error: {
       type: MODEL_NOT_ALLOWED_FOR_KEY,
       message: error.message,
       model: error.requestedModel,
+      ...(error.budget ? { code: KEY_BUDGET_EXCEEDED } : {}),
+      ...(error.budget && error.budget.resetsAt !== null ? { resets_at: new Date(error.budget.resetsAt).toISOString() } : {}),
     },
   };
 }
@@ -223,7 +299,7 @@ export function assertRouteAllowedByScope(
   route: ScopedRoute,
 ): void {
   if (!routeAllowedByScope(scope, route)) {
-    throw new AdmissionModelDeniedError(requestedModel, route);
+    throw new AdmissionModelDeniedError(requestedModel, route, scope);
   }
 }
 
@@ -263,5 +339,6 @@ export function admissionScopeDenial(
       providerName: destination.providerName,
       modelId: destination.modelId ?? UNNAMED_DESTINATION_MODEL,
     },
+    scope,
   ));
 }

@@ -1319,6 +1319,20 @@
       ]
     },
     {
+      "path": "api-key-policies.md",
+      "tier": 5,
+      "title": "API Key Policies",
+      "scope": "Disabled and expired data-plane keys, per-key budgets enforced through the admission scope, the durable budget store and its history import, and the policy surfaces.",
+      "documents": [
+        "src/server/api-key-budgets/",
+        "src/server/admission-model-scope.ts",
+        "src/server/auth-cors.ts",
+        "src/server/request-log.ts",
+        "src/server/management/oauth-account-routes.ts",
+        "src/cli/access.ts"
+      ]
+    },
+    {
       "path": "quota-pool.md",
       "tier": 5,
       "title": "Quota Pool Producer",

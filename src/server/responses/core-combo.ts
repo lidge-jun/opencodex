@@ -1148,7 +1148,7 @@ export async function executeComboResponses(
         // A scope refusal keeps the child's own 403; a consent refusal ends like any exhausted ladder.
         if (!scopeAllowed && targetRoute !== null) {
           return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(
-            new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
+            new AdmissionModelDeniedError(clientModelLabel, targetRoute, dispatchScope), logCtx));
         }
         // A member that was permitted and attempted owns the answer here: the policy refusal
         // belongs to a ladder with no permitted destination left, so lastFailure comes first.
@@ -1463,7 +1463,7 @@ export async function executeComboResponses(
         || !pinnedRouteStillResolves(liveConfig, targetKey(admittedTarget), pinnedRouteIdentity);
       const sendRefusal = (): Response | undefined => {
         if ((keyListedAtAdmission && !admittedKeyListed()) || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
-          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
+          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute, currentAdmissionScope()), logCtx));
         }
         if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();
         // The model lock also covers the model the bridge child settled on.

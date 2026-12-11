@@ -1,0 +1,263 @@
+/**
+ * API-key budget runtime: records consumption, reports budget status, and turns exhausted
+ * budgets into scope exclusions.
+ *
+ * The store is opened lazily. A process whose config carries no budget, and whose home never had
+ * one, opens nothing: recording checks for the file once and then stops looking. The first key
+ * that gets a budget creates the store and imports the history `usage.jsonl` still holds.
+ * See structure/api-key-policies.md.
+ */
+import { join } from "node:path";
+import { getConfigDir } from "../../config/paths";
+import type { OcxApiKeyBudget, OcxApiKeyEntry } from "../../types";
+import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
+import { currentUsageLogRevision, usageLogIdentityKey, type PersistedUsageEntry } from "../../usage/log";
+import { computeEntryCost } from "../../usage/summary";
+import { usageDisplayTotalTokens } from "../../usage/totals";
+import { budgetModelKey, budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion } from "./policy";
+import { API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageIncrement } from "./store";
+
+/** A budget with its consumption over the current period. */
+export interface ApiKeyBudgetStatus extends OcxApiKeyBudget {
+  /** In the budget's own unit: dollars, tokens or requests. */
+  used: number;
+  /** Requests with usage but no known price; counted as zero dollars. */
+  unpricedRequests: number;
+  periodStart: string | null;
+  resetsAt: string | null;
+  exhausted: boolean;
+  /** Storage could not be read. The budget is enforced as exhausted until it can. */
+  unavailable?: true;
+}
+
+const STATUS_CACHE_TTL_MS = 60_000;
+const UNAVAILABLE_RETRY_MS = 5_000;
+const IMPORT_BATCH_SIZE = 500;
+
+interface StoreSlot {
+  home: string;
+  store: ApiKeyBudgetStore | null;
+  /** When opening failed; a later open is retried only after UNAVAILABLE_RETRY_MS. */
+  failedAt?: number;
+}
+
+let slot: StoreSlot | null = null;
+let importRun: Promise<void> | null = null;
+const statusCache = new Map<string, { signature: string; validUntil: number; statuses: ApiKeyBudgetStatus[] }>();
+
+/**
+ * The store for the current home. With `create`, a missing store is created and its history import
+ * starts. Without it, a missing store answers null, and that answer is remembered for the home.
+ */
+function currentStore(create: boolean): ApiKeyBudgetStore | null {
+  const home = getConfigDir();
+  if (slot && slot.home !== home) resetApiKeyBudgetRuntime();
+  if (slot?.store) return slot.store;
+  if (slot && !create) return null;
+  if (slot?.failedAt !== undefined && Date.now() - slot.failedAt < UNAVAILABLE_RETRY_MS) return null;
+  const path = join(home, API_KEY_BUDGETS_DB_FILENAME);
+  try {
+    const store = ApiKeyBudgetStore.open(home, path, { create });
+    slot = { home, store };
+    if (!store) return null;
+    const state = store.getMeta("import_state") as BudgetImportState | undefined;
+    if (state === undefined) {
+      // Captured in the same synchronous turn that created the store. Every row before this
+      // offset is imported; every row after it reaches `recordApiKeyUsage`. Nothing is counted twice.
+      const revision = currentUsageLogRevision();
+      store.setMeta({
+        import_state: "pending",
+        import_offset: String(revision?.size ?? 0),
+        import_identity: usageLogIdentityKey(revision),
+      });
+      startImport(store);
+    } else if (state === "pending") {
+      // An import a previous process did not finish starts over from its staging table.
+      startImport(store);
+    }
+    return store;
+  } catch {
+    slot = { home, store: null, failedAt: Date.now() };
+    return null;
+  }
+}
+
+function startImport(store: ApiKeyBudgetStore): void {
+  const run = (async () => {
+    store.clearImport();
+    const offset = Number(store.getMeta("import_offset") ?? "0");
+    if (!Number.isSafeInteger(offset) || offset <= 0) {
+      store.commitImport();
+      return;
+    }
+    let pending: KeyUsageIncrement[] = [];
+    const flush = () => {
+      store.add(pending, "import_days");
+      pending = [];
+    };
+    const scan = await scanUsageLedgerCooperatively({
+      onEntry: (entry, rowStartBytes) => {
+        if (rowStartBytes >= offset) return;
+        pending.push(...usageIncrements(entry));
+        if (pending.length >= IMPORT_BATCH_SIZE) flush();
+      },
+    });
+    flush();
+    if (slot?.store !== store) return;
+    // A compacted or replaced ledger shifted its offsets: the rows below the recorded offset are no
+    // longer the rows that predate the store, so the import cannot be trusted.
+    if (usageLogIdentityKey(scan.revision) !== store.getMeta("import_identity")) {
+      store.clearImport();
+      store.setMeta({ import_state: "incomplete" });
+      return;
+    }
+    store.commitImport();
+  })().catch(() => {
+    try {
+      store.clearImport();
+      store.setMeta({ import_state: "incomplete" });
+    } catch { /* the store itself is unavailable; statuses report it */ }
+  }).finally(() => {
+    if (importRun === run) importRun = null;
+    statusCache.clear();
+  });
+  importRun = run;
+}
+
+/**
+ * The bucket increments one finalized usage row contributes. A combo row is split per attempt so
+ * each model's budget sees its own tokens and cost; the request itself counts on the attempt that
+ * answered, and only when it succeeded.
+ */
+export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[] {
+  if (entry.admissionKind !== "configured" || !entry.apiKeyId) return [];
+  const timestamp = entry.timestamp;
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || Number.isNaN(new Date(timestamp).getTime())) return [];
+  const keyId = entry.apiKeyId;
+  const day = utcDayKey(timestamp);
+  const cost = computeEntryCost(entry);
+  const succeeded = entry.status < 400 ? 1 : 0;
+  const attempts = entry.attempts ?? [];
+  const parts = attempts.length > 0
+    ? attempts.map((attempt, index) => ({
+      provider: attempt.provider,
+      model: attempt.model,
+      tokens: usageDisplayTotalTokens(attempt.usage) ?? 0,
+      costUsd: cost.attemptEstimates?.[index]?.cost.total,
+      hasUsage: attempt.usage !== undefined,
+      requests: index === attempts.length - 1 ? succeeded : 0,
+    }))
+    : [{
+      provider: entry.provider,
+      model: entry.model,
+      tokens: usageDisplayTotalTokens(entry.usage, entry.totalTokens) ?? 0,
+      costUsd: cost.estimate?.cost.total,
+      hasUsage: entry.usage !== undefined,
+      requests: succeeded,
+    }];
+  return parts.map(part => ({
+    keyId,
+    day,
+    provider: budgetProviderKey(part.provider),
+    model: budgetModelKey(part.model),
+    requests: part.requests,
+    tokens: Number.isFinite(part.tokens) ? Math.max(0, Math.round(part.tokens)) : 0,
+    costMicroUsd: part.costUsd !== undefined && Number.isFinite(part.costUsd) ? Math.max(0, Math.round(part.costUsd * 1e6)) : 0,
+    unpricedRequests: part.costUsd === undefined && part.hasUsage ? 1 : 0,
+  }));
+}
+
+/**
+ * Record one finalized usage row. Called by the request log after the row is persisted. Never
+ * throws: budget accounting must not fail the request it accounts for.
+ */
+export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
+  if (entry.admissionKind !== "configured" || !entry.apiKeyId) return;
+  try {
+    const store = currentStore(false);
+    if (!store) return;
+    store.add(usageIncrements(entry));
+    statusCache.delete(entry.apiKeyId);
+  } catch { /* storage failure: statuses report the store as unavailable */ }
+}
+
+function isoOrNull(value: number | null): string | null {
+  return value === null ? null : new Date(value).toISOString();
+}
+
+/** Every budget of a key with its consumption over the current period. Creates the store if needed. */
+export function apiKeyBudgetStatuses(
+  entry: Pick<OcxApiKeyEntry, "id" | "budgets">,
+  now = Date.now(),
+): ApiKeyBudgetStatus[] {
+  const budgets = entry.budgets ?? [];
+  if (budgets.length === 0) return [];
+  const signature = JSON.stringify(budgets);
+  const cached = statusCache.get(entry.id);
+  if (cached && cached.signature === signature && now < cached.validUntil) return cached.statuses;
+  const store = currentStore(true);
+  let unavailable = store === null;
+  const statuses = budgets.map((budget): ApiKeyBudgetStatus => {
+    const bounds = budgetPeriodBounds(budget.period, now);
+    const base = { ...budget, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt) };
+    try {
+      if (!store) throw new Error("api-key budget storage unavailable");
+      const totals = store.totals({
+        keyId: entry.id,
+        sinceDay: bounds.start === null ? null : utcDayKey(bounds.start),
+        ...(budget.provider !== undefined ? { provider: budgetProviderKey(budget.provider) } : {}),
+        ...(budget.model !== undefined ? { model: budgetModelKey(budget.model) } : {}),
+      });
+      const used = budget.metric === "usd" ? totals.costMicroUsd / 1e6
+        : budget.metric === "tokens" ? totals.tokens : totals.requests;
+      return { ...base, used, unpricedRequests: totals.unpricedRequests, exhausted: used >= budget.limit };
+    } catch {
+      unavailable = true;
+      return { ...base, used: 0, unpricedRequests: 0, exhausted: true, unavailable: true };
+    }
+  });
+  const nextReset = Math.min(...statuses.map(status => status.resetsAt === null ? Infinity : Date.parse(status.resetsAt)));
+  const ttl = unavailable ? UNAVAILABLE_RETRY_MS : STATUS_CACHE_TTL_MS;
+  statusCache.set(entry.id, { signature, validUntil: Math.min(now + ttl, nextReset), statuses });
+  return statuses;
+}
+
+/** Destinations this key's exhausted budgets close, or undefined when nothing is closed. */
+export function apiKeyBudgetExclusions(
+  entry: Pick<OcxApiKeyEntry, "id" | "budgets">,
+  now = Date.now(),
+): readonly BudgetExclusion[] | undefined {
+  if (!entry.budgets?.length) return undefined;
+  const exhausted = apiKeyBudgetStatuses(entry, now).filter(status => status.exhausted);
+  if (exhausted.length === 0) return undefined;
+  return exhausted.map(status => ({
+    budgetId: status.id,
+    ...(status.provider !== undefined ? { provider: budgetProviderKey(status.provider) } : {}),
+    ...(status.model !== undefined ? { model: budgetModelKey(status.model) } : {}),
+    resetsAt: status.resetsAt === null ? null : Date.parse(status.resetsAt),
+  }));
+}
+
+/** Whether the history import is done, running, or could not be trusted. Undefined without a store. */
+export function apiKeyBudgetHistoryState(): "complete" | "importing" | "incomplete" | undefined {
+  try {
+    const state = currentStore(false)?.getMeta("import_state");
+    if (state === "pending") return "importing";
+    return state === "complete" || state === "incomplete" ? state : undefined;
+  } catch {
+    return "incomplete";
+  }
+}
+
+/** Close the store and forget cached state. Also used when the config home changes. */
+export function resetApiKeyBudgetRuntime(): void {
+  slot?.store?.close();
+  slot = null;
+  statusCache.clear();
+}
+
+/** Test seam: resolves once the running history import, if any, has finished. */
+export async function waitForApiKeyBudgetImportForTests(): Promise<void> {
+  await importRun;
+}
+

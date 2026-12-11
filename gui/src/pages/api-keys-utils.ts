@@ -18,6 +18,69 @@ export interface ApiKeyEntry {
   /** Always present from the server; zeroes are a real answer. Whether anything
    *  is attributable at all is the response-level `attributionSince`. */
   usage: ApiKeyUsage;
+  /** Absent from a server that predates key policies; read as active. */
+  status?: ApiKeyStatus;
+  allowedProviders?: string[];
+  allowedModels?: string[];
+  allowMeteredComboTargets?: boolean;
+  disabled?: boolean;
+  expiresAt?: string;
+  budgets?: ApiKeyBudgetStatus[];
+}
+
+export type ApiKeyStatus = "active" | "disabled" | "expired";
+export type ApiKeyBudgetMetric = "usd" | "tokens" | "requests";
+export type ApiKeyBudgetPeriod = "day" | "week" | "month" | "total";
+
+/** A budget as `PATCH /api/keys` accepts it. */
+export interface ApiKeyBudget {
+  id?: string;
+  metric: ApiKeyBudgetMetric;
+  limit: number;
+  period: ApiKeyBudgetPeriod;
+  provider?: string;
+  model?: string;
+}
+
+/** A budget as `GET /api/keys` reports it, with its consumption over the current period. */
+export interface ApiKeyBudgetStatus extends ApiKeyBudget {
+  id: string;
+  used: number;
+  unpricedRequests: number;
+  periodStart: string | null;
+  resetsAt: string | null;
+  exhausted: boolean;
+  unavailable?: boolean;
+}
+
+/** The policy fields a detail section edits. `null` clears a field. */
+export interface ApiKeyPolicyPatch {
+  allowedProviders?: string[] | null;
+  allowedModels?: string[] | null;
+  allowMeteredComboTargets?: boolean;
+  disabled?: boolean;
+  expiresAt?: string | null;
+  budgets?: ApiKeyBudget[] | null;
+}
+
+/** Budgets the GUI can render; a malformed list from an unexpected server renders as none. */
+export function readBudgetStatuses(value: unknown): ApiKeyBudgetStatus[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((budget): budget is ApiKeyBudgetStatus => !!budget && typeof budget === "object"
+    && typeof (budget as ApiKeyBudgetStatus).id === "string"
+    && typeof (budget as ApiKeyBudgetStatus).limit === "number"
+    && typeof (budget as ApiKeyBudgetStatus).used === "number"
+    && ["usd", "tokens", "requests"].includes((budget as ApiKeyBudgetStatus).metric)
+    && ["day", "week", "month", "total"].includes((budget as ApiKeyBudgetStatus).period));
+}
+
+/** The budget closest to its limit, which the key list shows as the key's headline. */
+export function mostUsedBudget(budgets: readonly ApiKeyBudgetStatus[]): ApiKeyBudgetStatus | undefined {
+  let best: ApiKeyBudgetStatus | undefined;
+  for (const budget of budgets) {
+    if (!best || budget.used / budget.limit > best.used / best.limit) best = budget;
+  }
+  return best;
 }
 
 /**
@@ -188,4 +251,8 @@ export function formatCreatedDate(iso: string, localeTag?: string): string {
   const parsed = new Date(iso);
   if (!iso || Number.isNaN(parsed.getTime())) return "—";
   return parsed.toLocaleDateString(localeTag);
+}
+/** Identity of a key's saved access. The access section remounts on a change, resetting its draft. */
+export function apiKeyAccessSignature(entry: ApiKeyEntry): string {
+  return JSON.stringify([entry.id, entry.allowedModels ?? [], entry.allowedProviders ?? [], entry.allowMeteredComboTargets === true]);
 }

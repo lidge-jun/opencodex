@@ -87,6 +87,7 @@ export type {
   StorageCleanupPolicy,
   OcxCustomModel,
   OcxApiKeyEntry,
+  OcxApiKeyBudget,
   OcxClientIntegrationsConfig,
   OcxOpencodeClientExportConfig,
   OcxConfigRebaseProvenance,

@@ -857,6 +857,11 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return handleHubUsageWindows(req, config, policy);
       }
 
+      if (url.pathname === "/v1/key/info" && req.method === "GET") {
+        const { handleApiKeyInfo } = await import("../api-key-budgets/key-info");
+        return handleApiKeyInfo(req, config, policy);
+      }
+
       if (url.pathname === "/v1/hub-state" && (req.method === "GET" || req.method === "HEAD")) {
         // #4236: a connected client had no way to learn which providers this hub can actually
         // serve, so `ocx status` on the client reported the CLIENT's empty credential store as
@@ -1155,7 +1160,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         // Filtering happens where the resolved provider and model are still in
         // hand -- a published id is a selector, and re-resolving one here would
         // re-run combo selection just to render a list.
-        const listScope = resolveAdmissionModelScope(config, admission);
+        // Budgets stay out of the listing: a model whose budget ran out is still the key's to call
+        // after the reset, and its refusal says so. Hiding it would read as a scope change.
+        const listScope = resolveAdmissionModelScope(config, admission, { budgets: false });
         const listAllows = (providerName: string, modelId: string): boolean =>
           routeAllowedByScope(listScope, { providerName, modelId });
         // The projection is opt-in. Keep the default path free of Cursor install detection,

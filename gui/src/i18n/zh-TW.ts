@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -165,6 +166,7 @@ export const zhTW: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("zh-TW"),
   ...remoteLinkChildCopy("zh-TW"),
   ...gatewayClientsCopy("zh-TW"),
+  ...apiKeyPoliciesCopy("zh-TW"),
   ...connectionsCopy("zh-TW"),
   ...modelsV2Copy("zh-TW"),
   ...modelsOverallCopy("zh-TW"),

@@ -763,6 +763,36 @@ nonempty and at most 64 JavaScript string units. The read/rename sequence is not
 CAS; inspect the masked roster after an unknown outcome before retrying. The
 root `api-key rename` alias uses the same command.
 
+### Limit what a shared key may reach and spend
+
+```bash
+ocx access key set friend --allow-model openai/gpt-5-mini --allow-model anthropic/claude-sonnet-4-5 --json
+ocx access key set friend --budget usd:20/month --budget tokens:2000000/week@claude-sonnet-4-5 --json
+ocx access key set friend --expires 2027-01-31T00:00:00Z --json
+ocx access key set friend --disable --json
+ocx access key get friend
+```
+
+A budget is `<usd|tokens|requests>:<limit>/<day|week|month|total>`, optionally
+followed by `@<model>` (bare or `provider/model`) or `@provider=<name>`.
+`--budget` replaces the whole budget list; `--clear-budgets` removes it.
+Periods are UTC calendar periods and weeks start on Monday. `usd` is the
+dashboard's estimated cost, `tokens` its displayed input-plus-output total, and
+`requests` counts requests that ended below status 400.
+
+When a budget is exhausted, requests to the destinations it covers are refused
+until it resets: HTTP 403 with `type: model_not_allowed_for_key`,
+`code: key_budget_exceeded` and `resets_at`. A combo skips the closed target
+and tries its next one, and `/v1/models` keeps listing the model. A disabled or
+expired key is refused like an unknown key (401). `--enable` and
+`--expires never` undo those two.
+
+The holder of a key can read its own policy with `GET /v1/key/info` (dedicated
+header or bearer): name, status, expiry, allowed providers and models, and each
+budget with its consumption and reset date. The response never contains the key
+id or secret. The same settings are editable in the dashboard under
+Routing > API keys, where each key also shows its consumption by model.
+
 ### Explicit-key model and audio checks
 
 Discover the installed syntax without contacting upstream:
