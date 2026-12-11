@@ -277,13 +277,15 @@ export default function ApiKeysWorkspace({
     setConfirmArmed(false);
   };
 
-  const showOverview = () => {
-    setSelectedId(null);
+  /** Opens a key, or the overview for null. An open editor or a failure alert belongs to the key it was about. */
+  const selectKey = (id: string | null) => {
+    setSelectedId(id);
     clearDeleteConfirm();
     setRenaming(false);
     setRenameFailure(null);
     setDeleteFailed(false);
     setStatusFailure(null);
+    setRotationFailed(false);
   };
 
   useEffect(() => {
@@ -308,8 +310,7 @@ export default function ApiKeysWorkspace({
       // failure surfaced as a page-level banner detached from the key it was
       // about, with the pane already gone.
       if (await onDelete(selected.id)) {
-        clearDeleteConfirm();
-        setSelectedId(null);
+        selectKey(null);
       } else {
         setDeleteFailed(true);
       }
@@ -357,7 +358,7 @@ export default function ApiKeysWorkspace({
           {selected ? (
             <div className="awi-detail">
               <div className="awi-detail-toolbar">
-                <button type="button" className="awi-back" onClick={showOverview} disabled={mutationPending}>
+                <button type="button" className="awi-back" onClick={() => selectKey(null)} disabled={mutationPending}>
                   <IconChevron className="awi-back-chevron" aria-hidden="true" />
                   {t("modal.back")}
                 </button>
@@ -626,13 +627,7 @@ export default function ApiKeysWorkspace({
                     busy={mutationPending}
                     onDelete={onDelete}
                     onReveal={onRevealKey}
-                    onSelect={id => {
-                      setSelectedId(id);
-                      clearDeleteConfirm();
-                      setRenaming(false);
-                      setRenameFailure(null);
-                      setDeleteFailed(false);
-                    }}
+                    onSelect={selectKey}
                   />
                 </div>
                 {/* Transport before reference: "where do I point a client" is the

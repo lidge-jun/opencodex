@@ -226,6 +226,39 @@ test("stale selected key falls back to overview when list refreshes without it",
   await act(async () => { root.unmount(); });
 });
 
+test("a failed Disable alert stays with its key when the next one opens", async () => {
+  const deleted: string[] = [];
+  const { root, container, rerender } = await mountWorkspace({
+    onUpdatePolicy: async () => ({ ok: false, kind: "failed" }),
+    onDelete: async (id) => { deleted.push(id); return true; },
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find(el => el.textContent?.trim() === label)!;
+  const failDisable = async () => {
+    await act(async () => { button("Disable").click(); });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Could not save the change. Try again.");
+  };
+
+  // The key leaves the list on a refresh.
+  await act(async () => { keyButton(container, "alpha").click(); });
+  await failDisable();
+  await rerender({ keys: [sampleKeys[1]!] });
+  await act(async () => { keyButton(container, "beta").click(); });
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+
+  // The key is deleted.
+  await rerender({ keys: sampleKeys });
+  await failDisable();
+  await act(async () => { button("Delete key").click(); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+  await act(async () => { button("Confirm").click(); });
+  expect(deleted).toEqual(["k2"]);
+  await act(async () => { keyButton(container, "alpha").click(); });
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+
+  await act(async () => { root.unmount(); });
+});
+
 test("capped API-key history qualifies total requests and attribution date in the rendered detail", async () => {
   const { root, container, rerender } = await mountWorkspace({ historyTruncated: true });
   await act(async () => { keyButton(container, "alpha").click(); });
