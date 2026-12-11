@@ -1762,6 +1762,18 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
             ...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}),
           }]);
         }
+        // Any other error envelope is still an error: falling through would find no `content` and
+        // report an empty success. Mirror the streaming `error` frame instead.
+        const err = json.error ?? json.last_error;
+        const errRecord = isAnthropicRecord(err) ? err : undefined;
+        return finishWithEvents([{
+          type: "error",
+          message: typeof errRecord?.message === "string" ? errRecord.message : "Anthropic error",
+          ...(typeof errRecord?.type === "string" ? { errorType: errRecord.type } : {}),
+          ...(typeof errRecord?.code === "string" ? { code: errRecord.code } : {}),
+          ...(typeof errRecord?.status === "number" && Number.isInteger(errRecord.status)
+            && errRecord.status >= 400 && errRecord.status <= 599 ? { status: errRecord.status } : {}),
+        }]);
       }
       const rawContent: unknown = json.content;
       // `content` is claimed model output inside a well-formed response, so it is governed by the
