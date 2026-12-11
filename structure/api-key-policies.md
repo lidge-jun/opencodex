@@ -155,6 +155,9 @@ covered destinations fail closed, and both reads and recording retry the open af
   `--budget` and `--clear-budgets`.
 - The dashboard key detail (`gui/src/components/apikeys-workspace/`) shows consumption by model from
   `/api/usage?apiKeyId=`, budgets with progress, access and expiry editors, and a status action.
+  Its access and budget editors take destinations from `/v1/models` through `policyDestinations`
+  in `gui/src/api-access-models.ts`, which counts a row published under another id, an alias or an
+  account-qualified `<selector>/<model>` row, as the model its `native_id` names.
 
 `tests/server/api-key-policies.test.ts` covers status, periods, matching, input parsing, admission of
 disabled and expired keys, import without double counting, scope exclusion and refusal bodies on
