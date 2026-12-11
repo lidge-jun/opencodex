@@ -244,8 +244,10 @@ counts a sticky success and clears any matching reprobe cooldown only on success
 ## Codex pool health aggregation
 
 `codexPoolHealthEvidence` in `src/routing/health.ts` projects live Codex pool account state for an
-`openai` routing-policy candidate when no deterministic active account is pinned. The pool is
-hard-cooled only when every live account is in cooldown, and degrades to `softAvoidUntilMs` only
-when every distinct live account is unavailable (in cooldown or soft-avoided) with at least one
+`openai` routing-policy candidate when `getEffectiveActiveCodexAccountId` returns no effective
+active account (including any runtime active cursor; when an effective active account is present,
+its cooldown or soft-avoid state is returned directly). When aggregating across live accounts, the
+pool is hard-cooled only when every live account is in cooldown, and degrades to `softAvoidUntilMs`
+only when every distinct live account is unavailable (in cooldown or soft-avoided) with at least one
 soft-avoided account; an account holding both a live cooldown and a live soft-avoid counts once so
 healthy peers keep the pool unpenalized. Coverage: `tests/server/health-scoring.test.ts`.
