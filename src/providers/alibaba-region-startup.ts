@@ -1,4 +1,5 @@
 import { saveConfig } from "../config";
+import { carryApiKeyBudgetUsage } from "../server/api-key-budgets/runtime";
 import { backupConfigBeforeAlibabaRegionMigration } from "./alibaba-region-backup";
 import { projectAlibabaRegionMigration } from "./alibaba-region-migration";
 import type { OcxConfig } from "../types";
@@ -32,5 +33,6 @@ export function runAlibabaRegionStartupMigration(
   // Strictly before the save: the snapshot must describe the config as it was.
   deps.backup();
   deps.save(projection.config);
+  carryApiKeyBudgetUsage(config, projection.config);
   return projection.config;
 }

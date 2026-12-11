@@ -308,7 +308,8 @@ function budgetUsageMoves(keyId: string, before: OcxApiKeyBudget, after: OcxApiK
  * Carry recorded consumption across a migration that re-pointed budgets (a provider-id migration
  * through `rewriteProviderReferences`, a registry model rename), so every re-pointed budget reports
  * the same `used` before and after. `before` and `after` are the config on either side of the
- * migration. Call it once `after` is committed, and never for a projection that may be discarded.
+ * migration. Call it once `after` is committed, or adopted for the run when the config cannot be
+ * persisted, and never for a projection that may be discarded.
  * A missing store stays missing. Never throws: when the store cannot be written, the buckets stay
  * where they were and a warning says so.
  */

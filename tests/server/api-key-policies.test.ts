@@ -51,8 +51,11 @@ import {
 } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
 import { projectAlibabaRegionMigration } from "../../src/providers/alibaba-region-migration";
+import { runAlibabaRegionStartupMigration } from "../../src/providers/alibaba-region-startup";
 import { providerConfigSeed } from "../../src/providers/derive";
+import { runDevinProviderMergeStartupMigration } from "../../src/providers/devin-provider-merge-migration";
 import { MODEL_RENAMES, projectModelRenames } from "../../src/providers/model-rename-migration";
+import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 import { chatStream, chatSuccess } from "../helpers/combo-failover-upstream";
@@ -580,6 +583,69 @@ describe("API key budgets", () => {
     } finally {
       store.close();
     }
+  });
+
+  test("the Alibaba region startup migration carries the consumption of the budgets it re-points", async () => {
+    const before: OcxConfig = { port: 0, providers: { "alibaba-token-plan": {
+      adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", authMode: "key", apiKey: "sk-test",
+    } }, apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", provider: "alibaba-token-plan" }] })] };
+    saveConfig(before);
+    apiKeyBudgetStatuses(before.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan", model: "qwen3.8-max" }));
+    expect(apiKeyBudgetStatuses(before.apiKeys![0]!)[0]?.used).toBe(120);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    let migrated: OcxConfig;
+    try {
+      migrated = runAlibabaRegionStartupMigration(before);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(migrated.apiKeys![0]!.budgets![0]!.provider).toBe("alibaba-token-plan-intl");
+    expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!)[0]?.used).toBe(120);
+  });
+
+  test("the Devin provider merge at startup carries the consumption of the budgets it re-points", async () => {
+    const before = { port: 0, providers: {
+      "devin-cli": { adapter: "devin", baseUrl: "https://server.codeium.com", authMode: "oauth" },
+    }, apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", provider: "devin-cli" }] })] } as OcxConfig;
+    saveConfig(before);
+    apiKeyBudgetStatuses(before.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "devin-cli", model: "swe-2" }));
+    expect(apiKeyBudgetStatuses(before.apiKeys![0]!)[0]?.used).toBe(120);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    let migrated: OcxConfig;
+    try {
+      migrated = runDevinProviderMergeStartupMigration(before);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(migrated.apiKeys![0]!.budgets![0]!.provider).toBe("devin");
+    expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!)[0]?.used).toBe(120);
+  });
+
+  test("the model rename startup migration carries the consumption of the budgets it re-points", async () => {
+    const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
+    const config: OcxConfig = {
+      port: 0,
+      providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
+      apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" }] })],
+    };
+    saveConfig(config);
+    apiKeyBudgetStatuses(config.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview" }));
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!)[0]?.used).toBe(120);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Persisted through the shared config mutation, and the live config adopts the result.
+      runModelRenameStartupMigration(config);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max");
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!)[0]?.used).toBe(120);
   });
 });
 
