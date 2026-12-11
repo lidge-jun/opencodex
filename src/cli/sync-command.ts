@@ -93,7 +93,10 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
             if (row.outcome !== "not_installed") process.exitCode = 1;
           }
         }
-        await handleConnectedSyncCatalogWrite(result, restartScope);
+        // The same pinned Link Child command is used by the unattended scheduler.
+        const scope = expectation ? { ...restartScope, allowForce: false } : restartScope;
+        const restart = await handleConnectedSyncCatalogWrite(result, scope);
+        if (restart?.restartIncomplete) process.exitCode = 1;
         if (result.applyRecordFailed) {
           console.error("The Home's Codex settings were applied, but the apply record could not be written; the client runtime was not restarted. Run 'ocx sync' again.");
           process.exitCode = 1;
@@ -177,7 +180,8 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
     const requestedConfigRestart = (restartScope.appServers || restartScope.desktopApp)
       && synced.ok && synced.configChanged === true;
     if (synced.catalogWritten || synced.cacheSynced || requestedConfigRestart) {
-      await handleRestartScopeAfterWrite(restartScope, console);
+      const restart = await handleRestartScopeAfterWrite(restartScope, console);
+      if (restart.restartIncomplete) code = 1;
     }
     // `ocx sync` is a direct CLI path; it does not call the management
     // `/api/sync` route. Refresh already-connected file integrations here too,
@@ -294,7 +298,7 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
 async function handleConnectedSyncCatalogWrite(
   result: { catalogWritten: boolean; cacheSynced: boolean },
   scope: RestartScope,
-): Promise<void> {
+) {
   if (!result.catalogWritten && !result.cacheSynced) return;
-  await handleRestartScopeAfterWrite(scope, console);
+  return await handleRestartScopeAfterWrite(scope, console);
 }

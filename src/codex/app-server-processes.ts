@@ -1437,6 +1437,8 @@ export interface AfterCatalogWriteAppServerOptions {
    * wrong one leaves a stale app-server serving a roster that no longer exists.
    */
   excludePids?: readonly number[];
+  /** Restrict a stop to another lifecycle owner after handling the SSH server. */
+  includeProcess?: (process: CodexAppServerProcess) => boolean;
 }
 
 export interface AfterCatalogWriteAppServerResult {
@@ -1471,7 +1473,7 @@ export function afterCatalogWriteHandleAppServers(
     return { processes: staleProcesses, warned: true, hint };
   }
   const processes = listCodexAppServerProcesses(options.io)
-    .filter(process => !excluded.has(process.pid));
+    .filter(process => !excluded.has(process.pid) && (options.includeProcess?.(process) ?? true));
   if (processes.length === 0) {
     return { processes, warned: false, hint };
   }

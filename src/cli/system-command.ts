@@ -261,7 +261,8 @@ export async function handleSystemCommand(argv: string[], deps: RuntimeApiDeps =
     const { handleCodexCliUpdateCommand } = await import("./codex-cli-update");
     return await handleCodexCliUpdateCommand(rest);
   }
-  return runCliAction(async () => {
+  let restartIncomplete = false;
+  const exitCode = await runCliAction(async () => {
     if (sub === "status") await status(rest, deps);
     else if (sub === "settings") await settings(rest, deps);
     else if (sub === "startup") await startup(rest, deps);
@@ -289,9 +290,12 @@ export async function handleSystemCommand(argv: string[], deps: RuntimeApiDeps =
       rejectArgs(args, USAGE);
       const result = await runtimeRequest("/api/system/codex-restart", { method: "POST" }, deps);
       printData(result, wantsJson, codexRestartLines(result));
+      const outcome = recordValue(result);
+      restartIncomplete = outcome?.success === false || outcome?.code === "enumeration_unavailable";
     } else if (sub === "update") await update(rest, deps);
     else throw new CliUsageError(`unknown system command ${sub}`, USAGE);
   });
+  return exitCode || (restartIncomplete ? 1 : 0);
 }
 
 /**
@@ -308,8 +312,18 @@ export function codexRestartLines(result: unknown): string[] {
     ? "its model picker predated the current catalog"
     : "its model picker could not be confirmed current";
   const stopped = Array.isArray(view?.stopped) ? view.stopped.length : 0;
-  const appServers = view?.code === "stopped"
-    ? `Stopped ${stopped} Codex app-server(s); their owners start replacements.`
+  if (view?.sshAppServer === "busy") {
+    return ["The SSH Codex app-server changed or another restart is in progress. Check its status before retrying."];
+  }
+  if (view?.sshAppServer === "unverified") {
+    return ["The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying."];
+  }
+  const appServers = view?.sshAppServer === "restarted" && view?.success === true
+    ? view.sshAppServerForced === true
+      ? "Forced the previous SSH Codex app-server to exit and connected to its replacement."
+      : "Reconnected to the replacement SSH Codex app-server."
+    : view?.code === "stopped"
+      ? `Stopped ${stopped} Codex app-server(s); their owners start replacements.`
     : view?.code === "partially_stopped"
       ? "Some Codex app-servers did not exit; stop them manually if Codex stays stale."
       : view?.code === "enumeration_unavailable"

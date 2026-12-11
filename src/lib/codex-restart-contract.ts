@@ -76,6 +76,9 @@ export interface CodexRestartResponse {
    * to an older proxy has to keep working.
    */
   desktopApp?: CodexDesktopRestartSummary;
+  /** macOS shared SSH app-server result; absent on older proxies and other platforms. */
+  sshAppServer?: "busy" | "unverified" | "restarted";
+  sshAppServerForced?: true;
 }
 
 const APP_SERVER_STATES: readonly string[] = ["fresh", "stale", "not_running", "unknown"];
@@ -135,6 +138,12 @@ export function isCodexRestartResponse(value: unknown): value is CodexRestartRes
   if ((code === "nothing_running" || code === "enumeration_unavailable") && stopped.length > 0) {
     return false;
   }
+  if (view.sshAppServer !== undefined && view.sshAppServer !== "busy"
+    && view.sshAppServer !== "unverified" && view.sshAppServer !== "restarted") return false;
+  if (view.sshAppServer === "restarted" && stopped.length === 0) return false;
+  if (view.sshAppServer === "busy" && success) return false;
+  if (view.sshAppServerForced !== undefined
+    && (view.sshAppServerForced !== true || view.sshAppServer !== "restarted")) return false;
   if ("desktopApp" in view && view.desktopApp !== undefined) {
     const desktop = view.desktopApp;
     if (typeof desktop !== "object" || desktop === null) return false;
