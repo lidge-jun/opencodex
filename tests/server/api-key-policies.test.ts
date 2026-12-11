@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { initializeConfigOwnership } from "../../src/lib/config-ownership";
 import { startServer } from "../../src/server";
 import {
   AdmissionModelDeniedError,
@@ -423,6 +424,27 @@ describe("API key budgets", () => {
     }
     const entry = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total" }] });
     expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 120, exhausted: false });
+  });
+
+  test("the store registers a file a crash left and its kept sidecars, never a sidecar it found", () => {
+    expect(initializeConfigOwnership(testHome)).toBe(true);
+    const owned = () => (JSON.parse(readFileSync(join(testHome, ".opencodex-uninstall.json"), "utf8")) as { paths: string[] }).paths
+      .filter(path => path.startsWith(API_KEY_BUDGETS_DB_FILENAME)).sort();
+    const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+    // Something else's file at a sidecar name before the store exists.
+    writeFileSync(path + "-journal", "", { mode: 0o600 });
+    ApiKeyBudgetStore.open(testHome, path, { create: true })!.close();
+    expect(owned()).not.toContain(API_KEY_BUDGETS_DB_FILENAME + "-journal");
+    expect(owned()).toContain(API_KEY_BUDGETS_DB_FILENAME);
+
+    // An empty file left between the private create and the first open is still this store.
+    for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
+    const manifestPath = join(testHome, ".opencodex-uninstall.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { paths: string[] };
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, paths: manifest.paths.filter(entry => !entry.startsWith(API_KEY_BUDGETS_DB_FILENAME)) }));
+    writeFileSync(path, "", { mode: 0o600 });
+    ApiKeyBudgetStore.open(testHome, path, { create: true })!.close();
+    expect(owned()).toEqual([API_KEY_BUDGETS_DB_FILENAME, API_KEY_BUDGETS_DB_FILENAME + "-shm", API_KEY_BUDGETS_DB_FILENAME + "-wal"]);
   });
 });
 

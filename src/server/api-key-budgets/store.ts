@@ -75,6 +75,20 @@ CREATE TABLE IF NOT EXISTS import_days (${BUCKET_COLUMNS}) WITHOUT ROWID;
 
 type BucketTable = "usage_days" | "import_days";
 
+/**
+ * Register the store and the WAL sidecars that persist beside it, as the usage filter index does.
+ * Creation registers names up front, but an existing file skips that: one left by a crash between
+ * the private create and the first open was never recorded, and its kept sidecars would survive
+ * uninstall. Called once the file classified as this store and was written in WAL mode, so every
+ * sidecar present is its own.
+ */
+function registerKeptSidecars(configDir: string, path: string): void {
+  recordOwnedConfigPath(configDir, path);
+  for (const suffix of ["-wal", "-shm"] as const) {
+    if (existsSync(path + suffix)) recordOwnedConfigPath(configDir, path + suffix);
+  }
+}
+
 export class ApiKeyBudgetStore {
   private constructor(private readonly db: Database, readonly path: string) {}
 
@@ -98,8 +112,12 @@ export class ApiKeyBudgetStore {
       db.fileControl(sqliteConstants.SQLITE_FCNTL_PERSIST_WAL, 1);
       db.exec(`PRAGMA journal_size_limit = ${RETAINED_WAL_LIMIT_BYTES}`);
       if (!existed) {
+        // Register only names this store is about to create; an existing sidecar may belong to
+        // something else and is never adopted.
         recordOwnedConfigPath(configDir, path);
-        for (const suffix of SQLITE_SIDECAR_SUFFIXES) recordOwnedConfigPath(configDir, path + suffix);
+        for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+          if (!existsSync(path + suffix)) recordOwnedConfigPath(configDir, path + suffix);
+        }
         if (process.platform !== "win32") {
           try { chmodSync(path, 0o600); } catch { /* platform may ignore chmod */ }
         }
@@ -108,6 +126,7 @@ export class ApiKeyBudgetStore {
       db.exec("PRAGMA journal_mode = WAL");
       db.exec(SCHEMA);
       db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
+      registerKeptSidecars(configDir, path);
       return new ApiKeyBudgetStore(db, path);
     } catch (error) {
       try { db.close(); } catch { /* already closed */ }
