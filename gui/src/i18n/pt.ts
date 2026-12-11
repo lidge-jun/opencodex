@@ -3297,6 +3297,8 @@ export const pt: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "Aguardando o crédito escolhido antes",
   "codexAuth.resetCreditRetrySame": "Repetir a mesma solicitação",
   "codexAuth.resetCreditConflict": "Outra solicitação de crédito de reset desta conta ainda não foi resolvida, então nada foi gasto. Repita essa solicitação primeiro.",
+  "codexAuth.resetCreditPreviousServerUnknown": "O servidor de uma solicitação de redefinição anterior não foi registrado. Confira o resultado no servidor que você usou. Se precisar de outra redefinição, abra uma nova aba.",
+  "codexAuth.resetCreditRelayUpgrade": "Este retransmissor não pode verificar o servidor para o resgate do crédito. Atualize o retransmissor ou abra o painel diretamente no servidor desejado.",
   "grokCoupon.badgeAria": "{count} cupom(ns) de reset do Grok",
   "grokCoupon.badgeErrorAria": "Não foi possível ler os cupons de reset do Grok",
   "grokCoupon.title": "Cupons de reset do Grok",

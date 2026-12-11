@@ -15,12 +15,10 @@ import CodexAutoSwitchSetting from "./CodexAutoSwitchSetting";
 import CodexPoolStrategySetting from "./CodexPoolStrategySetting";
 import CodexAuthAdvancedSettings from "./CodexAuthAdvancedSettings";
 import { useCodexAutoSwitch } from "../hooks/useCodexAutoSwitch";
-import { readJsonIfOk } from "../fetch-json";
 import { CodexAccountPoolCards, CodexAccountPoolReauthBanner } from "./codex-account-pool-cards";
 import { CodexAccountSwitchModal } from "./codex-account-switch-modal";
-import { CodexAccountResetModal } from "./codex-account-reset-modal";
+import { useCodexResetCreditPopup } from "./use-codex-reset-credit-popup";
 import { CodexAccountPoolActions, CodexAccountPoolLoadStates, CodexAccountPoolMainCard, CodexAccountPoolPageHead } from "./codex-account-pool-main-card";
-import { redeemResetCredit, type ResetCreditRequest, type ResetCreditResult } from "./codex-account-pool-handlers";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
 import { accountNeedsReauth } from "../oauth-health-display";
 import { useCopyFeedback } from "./use-copy-feedback";
@@ -31,6 +29,7 @@ import CodexQuotaAutoRefreshSetting from "./CodexQuotaAutoRefreshSetting";
 import { CodexCreditSpendSwitch } from "./CodexCreditSpend";
 import { creditSpendSummary } from "../codex-credit-spend";
 import { quotaActivationWindows, readQuotaActivationSettings, type QuotaAutoRefreshSettings } from "../codex-quota-activation";
+import { useRenderTargetCapture } from "../use-render-target-capture";
 
 // Single definition lives with the controller that owns this data (WP3).
 export type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
@@ -46,8 +45,9 @@ const DOCTOR_CMD = "ocx doctor";
  * (the Codex Auth page passes its mode banner); `embedded` (WP090) omits page
  * title chrome while retaining the shared account actions in the Providers workspace.
  */
-export default function CodexAccountPool({ apiBase, accountModeState = null, banner = null, embedded = false, onActiveNeedsReauthChange, controller: injectedController, advancedExtras = null, hasMainHardLockSetting = false }: {
+export default function CodexAccountPool({ apiBase, targetKey, accountModeState = null, banner = null, embedded = false, onActiveNeedsReauthChange, controller: injectedController, advancedExtras = null, hasMainHardLockSetting = false }: {
   apiBase: string;
+  targetKey?: string;
   accountModeState?: CodexAccountModeState | null;
   banner?: ReactNode;
   embedded?: boolean;
@@ -64,6 +64,7 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
   controller?: CodexAccountPoolController;
 }) {
   const t = useT();
+  const renderCapture = useRenderTargetCapture(apiBase, targetKey);
   const autoSwitch = useCodexAutoSwitch(apiBase, {
     updated: t("codexAuth.autoSwitchUpdated"),
     updateFailed: t("codexAuth.autoSwitchUpdateFailed"),
@@ -75,7 +76,7 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
   const { beginServerRead, acceptServerRead, rejectServerRead, hydrateServerValue } = autoSwitch;
   // A hook cannot be called conditionally, so the fallback instance is always created
   // but stays inert (no load, no polling) whenever a shared controller was injected.
-  const ownController = useCodexAccountPool(apiBase, !injectedController);
+  const ownController = useCodexAccountPool(apiBase, !injectedController, targetKey);
   const controller = injectedController ?? ownController;
   const { accounts, activeId, loadState, refreshFailed, switchingId, pauseUpdatingId, priorityUpdatingId, autoSwitchUpdatingId, pausingExhausted, activePinnedId, load } = controller;
   // #3898: the native-main device reauth drives the dedicated namespace; a
@@ -136,13 +137,6 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
     setQuotaBusyScope(null);
     setQuotaFeedback(null);
   }
-  const [resetPopup, setResetPopup] = useState<CodexAccountEntry | null>(null);
-  const [resetConfirm, setResetConfirm] = useState(false);
-  const [redeeming, setRedeeming] = useState(false);
-  const [creditDetails, setCreditDetails] = useState<{ granted_at: string; expires_at: string }[] | null>(null);
-  const [creditDetailsLoading, setCreditDetailsLoading] = useState(false);
-  const resetReadRef = useRef(0);
-  const redeemingRef = useRef(false);
   const doctorCopy = useCopyFeedback<string>();
 
   const showActionFeedback = useCallback((text: string, tone: NoticeTone = "ok") => {
@@ -452,44 +446,7 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
       : t("codexAuth.pauseExhaustedFailed"), result.ok ? "ok" : "err");
   };
 
-  const openResetPopup = async (account: CodexAccountEntry) => {
-    const read = ++resetReadRef.current;
-    setResetPopup(account);
-    setResetConfirm(false);
-    setCreditDetails(null);
-    setCreditDetailsLoading(true);
-    try {
-      const resp = await fetch(`${apiBase}/api/codex-auth/reset-credits?accountId=${encodeURIComponent(account.id)}`);
-      const data = await readJsonIfOk<{ credits?: { granted_at: string; expires_at: string }[] }>(resp);
-      if (data && read === resetReadRef.current) {
-        const sorted = (data.credits ?? []).sort((a, b) =>
-          new Date(a.granted_at).getTime() - new Date(b.granted_at).getTime()
-        );
-        setCreditDetails(sorted);
-      }
-    } catch { /* detail fetch is non-blocking */ }
-    finally { if (read === resetReadRef.current) setCreditDetailsLoading(false); }
-  };
-
-  const handleRedeem = async (accountId: string, request: ResetCreditRequest | undefined): Promise<ResetCreditResult | undefined> => {
-    if (redeemingRef.current) return undefined;
-    redeemingRef.current = true;
-    setRedeeming(true);
-    try {
-      const result = await redeemResetCredit(apiBase, accountId, t, load, request);
-      if (result.close) {
-        setResetPopup(current => (current?.id === accountId ? null : current));
-        setResetConfirm(false);
-      }
-      if (result.toast) {
-        showActionFeedback(result.toast, result.ok ? "ok" : "err");
-      }
-      return result;
-    } finally {
-      redeemingRef.current = false;
-      setRedeeming(false);
-    }
-  };
+  const { openResetPopup, resetDialog } = useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback);
 
   const main = accounts.find(a => a.isMain);
   const pool = accounts.filter(a => !a.isMain);
@@ -716,21 +673,7 @@ export default function CodexAccountPool({ apiBase, accountModeState = null, ban
         />
       )}
 
-      {resetPopup && (
-        <CodexAccountResetModal
-          key={resetPopup.id}
-          resetPopup={resetPopup}
-          resetConfirm={resetConfirm}
-          creditDetails={creditDetails}
-          creditDetailsLoading={creditDetailsLoading}
-          redeeming={redeeming}
-          onClose={() => { setResetPopup(null); setResetConfirm(false); setCreditDetails(null); }}
-          onShowConfirm={() => setResetConfirm(true)}
-          onCancelConfirm={() => setResetConfirm(false)}
-          onRedeemCredit={request => handleRedeem(resetPopup.id, request)}
-          holdScope={apiBase}
-        />
-      )}
+      {resetDialog}
 
       {showAdd && (
         <AddCodexAccountModal

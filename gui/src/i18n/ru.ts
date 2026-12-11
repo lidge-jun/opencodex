@@ -3241,6 +3241,8 @@ export const ru: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "Ожидается результат по ранее выбранному кредиту",
   "codexAuth.resetCreditRetrySame": "Повторить тот же запрос",
   "codexAuth.resetCreditConflict": "Другой запрос кредита сброса для этого аккаунта ещё не завершён, поэтому ничего не потрачено. Сначала повторите тот запрос.",
+  "codexAuth.resetCreditPreviousServerUnknown": "Для предыдущего запроса на сброс не сохранились сведения о сервере. Проверьте результат на сервере, которым вы пользовались. Если нужен ещё один сброс, откройте новую вкладку.",
+  "codexAuth.resetCreditRelayUpgrade": "Это реле не может проверить, на каком сервере будет использован кредит для сброса. Обновите реле или откройте панель управления непосредственно на нужном сервере.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "Купонов сброса Grok: {count}",

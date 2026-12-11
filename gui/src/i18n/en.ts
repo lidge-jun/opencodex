@@ -3336,6 +3336,8 @@ export const en = {
   "codexAuth.resetCreditHeldWhich": "Waiting on the credit chosen earlier",
   "codexAuth.resetCreditRetrySame": "Retry same request",
   "codexAuth.resetCreditConflict": "Another reset-credit request for this account is still unresolved, so nothing was spent. Retry that request first.",
+  "codexAuth.resetCreditPreviousServerUnknown": "An earlier reset request did not record its server. Check the outcome on the server you used. If another reset is needed, open a fresh tab.",
+  "codexAuth.resetCreditRelayUpgrade": "This relay cannot verify the server for a credit reset. Update the relay or open the dashboard directly on the intended server.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} Grok reset coupon(s)",

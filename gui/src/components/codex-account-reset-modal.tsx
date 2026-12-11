@@ -159,7 +159,8 @@ export function CodexAccountResetModal({
     }
     setHold(next);
     const result = await onRedeemCredit(request);
-    if (!result?.attempt || result.attempt === "unknown") return;
+    // Refusing a retry before dispatch cannot settle the earlier, unanswered attempt.
+    if (!result?.attempt || result.attempt === "unknown" || (result.attempt === "rejected" && hold)) return;
     writeResetCreditHold(holdScope, resetPopup.id, null);
     setHold(null);
     if (result.attempt === "rejected") return;

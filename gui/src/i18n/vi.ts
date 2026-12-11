@@ -3267,6 +3267,8 @@ export const vi: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "Đang chờ kết quả của credit đã chọn trước đó",
   "codexAuth.resetCreditRetrySame": "Thử lại cùng yêu cầu",
   "codexAuth.resetCreditConflict": "Một yêu cầu reset credit khác của tài khoản này vẫn chưa có kết quả nên chưa có gì bị dùng. Hãy thử lại yêu cầu đó trước.",
+  "codexAuth.resetCreditPreviousServerUnknown": "Một yêu cầu đặt lại trước đó không ghi lại thông tin máy chủ. Hãy kiểm tra kết quả trên máy chủ bạn đã dùng. Nếu cần đặt lại lần nữa, hãy mở một thẻ mới.",
+  "codexAuth.resetCreditRelayUpgrade": "Máy chủ chuyển tiếp này không thể xác minh máy chủ sẽ dùng tín dụng để đặt lại. Hãy cập nhật máy chủ chuyển tiếp hoặc mở bảng điều khiển trực tiếp trên máy chủ bạn muốn dùng.",
   "grokCoupon.badgeAria": "{count} phiếu đặt lại Grok",
   "grokCoupon.badgeErrorAria": "Không thể đọc phiếu đặt lại Grok",
   "grokCoupon.title": "Phiếu đặt lại Grok",

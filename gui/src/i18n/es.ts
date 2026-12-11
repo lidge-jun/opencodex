@@ -3315,6 +3315,8 @@ export const es = {
   "codexAuth.resetCreditHeldWhich": "Esperando el crédito elegido antes",
   "codexAuth.resetCreditRetrySame": "Reintentar la misma solicitud",
   "codexAuth.resetCreditConflict": "Otra solicitud de crédito de restablecimiento de esta cuenta sigue sin resolverse, así que no se gastó nada. Reintenta primero esa solicitud.",
+  "codexAuth.resetCreditPreviousServerUnknown": "Una solicitud de restablecimiento anterior no registró el servidor. Comprueba el resultado en el servidor que usaste. Si necesitas otro restablecimiento, abre una pestaña nueva.",
+  "codexAuth.resetCreditRelayUpgrade": "Este relé no puede verificar el servidor para el canje de créditos. Actualiza el relé o abre el panel directamente en el servidor que quieres usar.",
 
   "grokCoupon.badgeAria": "{count} Grok reset cupón (es)",
   "grokCoupon.badgeErrorAria": "Los cupones de restablecimiento Grok no se pueden leer",

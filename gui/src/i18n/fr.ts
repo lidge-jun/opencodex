@@ -3252,6 +3252,8 @@ export const fr: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "En attente du crédit choisi précédemment",
   "codexAuth.resetCreditRetrySame": "Réessayer la même requête",
   "codexAuth.resetCreditConflict": "Une autre requête de crédit de réinitialisation pour ce compte n’est pas encore résolue : rien n’a été consommé. Réessayez d’abord cette requête.",
+  "codexAuth.resetCreditPreviousServerUnknown": "Le serveur utilisé pour une précédente demande de réinitialisation n’a pas été enregistré. Vérifiez le résultat sur le serveur utilisé. Si une autre réinitialisation est nécessaire, ouvrez un nouvel onglet.",
+  "codexAuth.resetCreditRelayUpgrade": "Ce relais ne peut pas vérifier le serveur sur lequel utiliser le crédit. Mettez à jour le relais ou ouvrez le tableau de bord directement sur le serveur souhaité.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} coupon(s) de réinitialisation Grok",

@@ -667,6 +667,10 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 
 Para el consumo de crédito de reposición, se suministra un `operationId` diferente mientras que la misma cuenta física tiene una operación inconclusa que se une a esa operación como un alias. Su reintento utiliza el ID de solicitud de flujo ascendente original y registra el resultado bajo esa misma identidad, por lo que las solicitudes posteriores con el ID original o un alias conocido reproducen el resultado almacenado sin otra solicitud de consumo. Una identificación nunca antes vista proporcionada después de la liquidación inicia un nuevo canje explícito; los clientes que reintententan una acción existente deben mantener su identificación.
 
+Si cambias de servidor en el panel antes de confirmar, vuelve a abrir el selector de créditos en el servidor deseado y revisa la cuenta y el crédito. Si el relé no puede verificar el servidor, actualiza el relé o abre el panel directamente en el servidor deseado.
+
+Una versión anterior del panel puede haber guardado un canje pendiente sin identificar el servidor. Si ves este aviso, comprueba el resultado en el servidor que usaste. Abre una pestaña nueva solo si necesitas otro restablecimiento.
+
 `creditId` y `operationId` son independientes: `creditId` elige qué crédito se gasta,
 `operationId` identifica los reintentos, y ninguno sustituye al otro. Envía un crédito elegido
 solo a `/consume-selected`: un servidor anterior a esa ruta ignora `creditId` en

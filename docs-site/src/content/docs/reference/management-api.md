@@ -1098,6 +1098,10 @@ requests with the original ID or a known alias replay the stored result without 
 consume request. A previously unseen ID supplied after settlement starts a new explicit
 redemption; clients retrying an existing action should keep its ID.
 
+If you switch servers in the dashboard before confirming, reopen the credit picker on the intended server and review the account and credit again. If a relay cannot verify the server, update the relay or open the intended server's dashboard directly.
+
+An older dashboard may have saved an unresolved redemption without the server identity. If you see this warning, check the outcome on the server you used. Open a fresh tab only if another reset is needed.
+
 `creditId` and `operationId` are independent: `creditId` selects which credit to spend,
 `operationId` identifies retries, and neither stands in for the other. Send a chosen credit
 only to `/consume-selected`: a server from before that route ignores `creditId` on
