@@ -259,6 +259,28 @@ test("a failed Disable alert stays with its key when the next one opens", async 
   await act(async () => { root.unmount(); });
 });
 
+test("a failed rotation start alert stays with its key when the next one opens", async () => {
+  const started: string[] = [];
+  const { root, container } = await mountWorkspace({
+    onRotationStart: async (id) => { started.push(id); return false; },
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find(el => el.textContent?.trim() === label)!;
+
+  await act(async () => { keyButton(container, "alpha").click(); });
+  await act(async () => { button("Start rotation").click(); });
+  expect(started).toEqual(["k1"]);
+  expect(container.querySelector('[role="alert"]')?.textContent)
+    .toBe("The rotation action did not complete. Refresh before retrying.");
+
+  await act(async () => { overviewButton(container).click(); });
+  await act(async () => { keyButton(container, "beta").click(); });
+  expect(button("Start rotation")).toBeDefined();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+
+  await act(async () => { root.unmount(); });
+});
+
 test("capped API-key history qualifies total requests and attribution date in the rendered detail", async () => {
   const { root, container, rerender } = await mountWorkspace({ historyTruncated: true });
   await act(async () => { keyButton(container, "alpha").click(); });
