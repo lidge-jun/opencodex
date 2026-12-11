@@ -140,6 +140,9 @@ désinstallation) :
 
 - `usage_days(key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)`,
   clé primaire sur les quatre premières colonnes, incrémentée par UPSERT ;
+- `import_days`, de même forme que `usage_days`, table de transit de l'import historique ;
+- `usage_aliases(key_id, budget_id, from_provider, from_model, to_provider, to_model)`, les
+  anciennes identités des budgets qu'une migration a déplacés ;
 - `meta` : version de schéma, état et offset de l'import historique.
 
 Le fichier est créé la première fois qu'une clé ayant des budgets est lue : `GET`, `POST` ou
@@ -153,6 +156,13 @@ l'import est marqué incomplet et l'interface le signale.
 
 Une fois le fichier présent, chaque requête d'une clé configurée y est enregistrée, même si sa clé
 n'a pas encore de budget : un budget ajouté plus tard part de l'historique réel.
+
+Les migrations d'identifiant de fournisseur et les renommages de modèles du registre déplacent le
+`provider` et le `model` des budgets vers leur nouvelle destination. La consommation enregistrée
+n'est jamais réécrite. Pour chaque budget déplacé, la migration ajoute dans `usage_aliases` un
+alias propre à ce budget, de l'ancien fournisseur (avec tous ses modèles) ou de l'ancien modèle vers
+le nouveau. Le budget déplacé continue ainsi de compter les lignes enregistrées sous son ancienne
+identité, et les autres budgets de la clé comptent exactement ce qu'ils comptaient avant.
 
 Les états de budget sont mis en cache en mémoire par clé. Chaque enregistrement de la clé met à
 jour son cache en place. Le cache est invalidé par une modification de ses budgets, au début de la
