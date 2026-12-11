@@ -157,7 +157,7 @@ usage is charged to that key.
 
 `api-key-budgets.sqlite` in the config directory (`src/server/api-key-budgets/store.ts`) holds one row
 per key, UTC day, provider and model with requests, tokens, micro-dollars and unpriced requests,
-and the key aliases migrations record ([Budgets](#budgets)).
+and the aliases migrations record for the budgets they re-pointed ([Budgets](#budgets)).
 `usage.jsonl` cannot serve: it may be compacted and its indexes are rebuilt from it. The file is
 private (0600, Windows ACL hardening), keeps its WAL across closes like the usage filter index, and
 refuses to touch a foreign database at its path. Creation registers the file for uninstall with
