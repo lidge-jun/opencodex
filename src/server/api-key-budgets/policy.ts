@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { apiKeyBudgetsSchema, apiKeyEntrySchema } from "../../config/schema/leaf-validators";
 import { baseProviderLabel } from "../../providers/label";
 import type { OcxApiKeyBudget, OcxApiKeyEntry } from "../../types";
+import type { ApiKeyBudgetStatus } from "./runtime";
 
 export type ApiKeyStatus = "active" | "disabled" | "expired";
 
@@ -100,17 +101,34 @@ export function budgetCoversDestination(
 export type ParsedField<T> = { value: T } | { error: string };
 
 /**
+ * The read-only fields `GET` adds to a budget. Input ignores them, so a budget read back from a
+ * listing can be sent again unchanged. Keyed by every status field, so a new one cannot be missed.
+ */
+const BUDGET_STATUS_FIELDS: Record<Exclude<keyof ApiKeyBudgetStatus, keyof OcxApiKeyBudget>, true> = {
+  used: true,
+  unpricedRequests: true,
+  periodStart: true,
+  resetsAt: true,
+  exhausted: true,
+  unavailable: true,
+};
+
+/**
  * Management input for `budgets`. `null` and `[]` clear the list. A budget without an `id`
- * gets one, so a client can append without inventing identifiers.
+ * gets one, so a client can append without inventing identifiers. Status fields are dropped;
+ * any other unknown field is refused.
  */
 export function parseBudgetsInput(value: unknown): ParsedField<OcxApiKeyBudget[] | undefined> {
   if (value === null) return { value: undefined };
   if (!Array.isArray(value)) return { error: "budgets must be a list" };
-  const withIds = value.map(item => (item && typeof item === "object" && !Array.isArray(item)
-    && (item as { id?: unknown }).id === undefined)
-    ? { ...item, id: randomUUID().slice(0, 8) }
-    : item);
-  const parsed = apiKeyBudgetsSchema.safeParse(withIds);
+  const budgets = value.map(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const budget: Record<string, unknown> = { ...item };
+    for (const field of Object.keys(BUDGET_STATUS_FIELDS)) delete budget[field];
+    if (budget.id === undefined) budget.id = randomUUID().slice(0, 8);
+    return budget;
+  });
+  const parsed = apiKeyBudgetsSchema.safeParse(budgets);
   if (!parsed.success) return { error: "budgets: " + (parsed.error.issues[0]?.message ?? "invalid budget") };
   return { value: parsed.data.length === 0 ? undefined : parsed.data as OcxApiKeyBudget[] };
 }

@@ -191,6 +191,15 @@ describe("API key policy", () => {
     expect(parseBudgetsInput(null)).toEqual({ value: undefined });
   });
 
+  test("management input ignores the status fields a listed budget carries", () => {
+    const listed = {
+      id: "b1", metric: "tokens", limit: 1000, period: "month", used: 12, unpricedRequests: 0,
+      periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false, unavailable: true,
+    };
+    expect(parseBudgetsInput([listed])).toEqual({ value: [{ id: "b1", metric: "tokens", limit: 1000, period: "month" }] });
+    expect(parseBudgetsInput([{ ...listed, spent: 12 }])).toHaveProperty("error");
+  });
+
   test("management input accepts only an expiry instant the config schema stores", () => {
     expect(parseExpiresAtInput("2030-01-01T02:00:00+02:00")).toEqual({ value: "2030-01-01T00:00:00.000Z" });
     expect(parseExpiresAtInput("2030-01-01T00:00:00Z")).toEqual({ value: "2030-01-01T00:00:00.000Z" });
@@ -406,6 +415,10 @@ describe("API key management and key info", () => {
       const listedKey = (listed.json.keys as Array<Record<string, unknown>>).find(entry => entry.id === id)!;
       expect(listedKey.status).toBe("disabled");
       expect((listedKey.budgets as Array<Record<string, unknown>>)[0]).toMatchObject({ metric: "requests", limit: 5, used: 0, exhausted: false });
+      // A budget read from the listing is sent back as it came.
+      const resent = await management(server, "PATCH", { id, budgets: listedKey.budgets });
+      expect(resent.status).toBe(200);
+      expect((resent.json.budgets as Array<Record<string, unknown>>)[0]).toMatchObject({ id: (listedKey.budgets as Array<{ id: string }>)[0]!.id, limit: 5 });
 
       const cleared = await management(server, "PATCH", { id, disabled: false, budgets: null, expiresAt: null });
       expect(cleared.json.status).toBe("active");
