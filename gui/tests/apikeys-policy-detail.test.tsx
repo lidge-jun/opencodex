@@ -361,6 +361,20 @@ test("consumption says when the ledger had records the window could not read", a
   expect(partial.querySelector('[aria-labelledby="akp-usage-title"]')!.textContent).toContain(notice);
 });
 
+test("consumption says its usage is incomplete once, whichever read missed records", async () => {
+  const notices = (container: HTMLElement) => [...container.querySelectorAll('[aria-labelledby="akp-usage-title"] .notice')]
+    .filter(element => element.textContent?.includes("Some usage records could not be included."));
+  const listOnly = await openDetail(async () => true, { usageMetadata: { usageIncomplete: true } });
+  expect(notices(listOnly)).toHaveLength(1);
+
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async () => Response.json({ ...usageBody, usageIncomplete: true }),
+  });
+  const both = await openDetail(async () => true, { usageMetadata: { usageIncomplete: true } });
+  expect(notices(both)).toHaveLength(1);
+});
+
 test("Back stays disabled while a budget, access or expiry save is in flight", async () => {
   const saves: Array<(ok: boolean) => void> = [];
   const container = await openDetail(() => new Promise<boolean>(resolve => { saves.push(resolve); }), {

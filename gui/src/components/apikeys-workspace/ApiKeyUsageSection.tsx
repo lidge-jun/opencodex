@@ -60,11 +60,14 @@ export default function ApiKeyUsageSection({
   apiBase,
   keyId,
   localeTag,
+  attributionMetadata,
   children,
 }: {
   apiBase: string;
   keyId: string;
   localeTag?: string;
+  /** Gaps in the key list's read, which the lifetime attribution below the totals comes from. */
+  attributionMetadata?: UsageReadMetadata;
   /** Lifetime attribution details shown under the window totals. */
   children?: ReactNode;
 }) {
@@ -76,6 +79,9 @@ export default function ApiKeyUsageSection({
   const request = keyId + "|" + range + "|" + reload;
   const usage = result?.usage ?? null;
   const state = result?.request !== request ? "loading" : usage ? "ready" : "failed";
+  // The window and the lifetime attribution are two reads of one ledger; either missing records
+  // makes the section incomplete, and it says so once.
+  const windowIncomplete = state === "ready" && usage?.metadata.usageIncomplete === true;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -137,7 +143,7 @@ export default function ApiKeyUsageSection({
           </div>
         </div>
       )}
-      {usage && state === "ready" && <UsageIncompleteNotice data={usage.metadata} />}
+      <UsageIncompleteNotice data={windowIncomplete ? usage?.metadata : attributionMetadata} />
       {usage && state === "ready" && usage.unpricedRequests > 0 && (
         <p className="muted akp-note">
           {t(usage.unpricedRequests === 1 ? "apiKeyPolicy.usage.unpricedOne" : "apiKeyPolicy.usage.unpriced", { count: usage.unpricedRequests })}

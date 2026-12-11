@@ -29,7 +29,6 @@ import {
 import ClientConfigPanel from "./ClientConfigPanel";
 import ApiKeysListPanel from "./ApiKeysListPanel";
 import type { UsageReadMetadata } from "../../usage-summary-resource";
-import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { DictationPanel, LiveVoicePanel } from "./AudioApiPanel";
 import { ProtocolPlanPanel } from "../protocols/ProtocolPlanPanel";
 import ApiKeyUsageSection from "./ApiKeyUsageSection";
@@ -461,10 +460,15 @@ export default function ApiKeysWorkspace({
                 {statusFailed && (
                   <p className="awi-delete-error" role="alert">{t("apiKeyPolicy.saveFailed")}</p>
                 )}
-                <ApiKeyUsageSection key={selected.id} apiBase={apiBase} keyId={selected.id} localeTag={localeTag}>
+                <ApiKeyUsageSection
+                  key={selected.id}
+                  apiBase={apiBase}
+                  keyId={selected.id}
+                  localeTag={localeTag}
+                  attributionMetadata={usageMetadata}
+                >
                   <div className="akp-attribution" aria-live="polite">
                     <h4 className="akp-subtitle">{t("api.attribution.title")}</h4>
-                    <UsageIncompleteNotice data={usageMetadata} />
                     {/* Branch on the DATASET field, not on `usage`: a key with zero
                         requests under a live dataset really was used zero times,
                         which is not the same as having nothing to attribute. */}
