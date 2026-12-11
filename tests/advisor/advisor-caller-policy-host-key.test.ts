@@ -8,6 +8,9 @@
  * drives the real listener (createServeOptions) on both loopback ingress shapes.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { activateAdvisor } from "../../src/lib/advisor-activation";
 import { createServeOptions, type ServeOptionsContext } from "../../src/server/index/serve-options";
 import { requestPolicyView } from "../../src/server/auth-cors";
@@ -18,9 +21,13 @@ import { registerAdvisorAdmissionPolicy, ADVISOR_ADMISSION_POLICY_HEADER } from 
 import { captureAdmissionPolicy, captureSelfFetchCredentialPolicy, intersectAdmissionPolicies } from "../../src/server/capture-admission-policy";
 import { ADVISOR_INTERNAL_CAPABILITY_HEADER, internalCallCapability } from "../../src/lib/local-internal-call-capability";
 import { MODEL_NOT_ALLOWED_FOR_KEY } from "../../src/server/admission-model-scope";
+import { apiKeyBudgetStatuses, recordApiKeyUsage, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests } from "../../src/server/api-key-budgets/runtime";
 import { collectSse } from "../helpers/responses-conformance";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
-import type { OcxConfig } from "../../src/types";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { planVisionSidecar } from "../../src/vision";
+import type { PersistedUsageEntry } from "../../src/usage/log";
+import type { OcxApiKeyEntry, OcxConfig, OcxParsedRequest } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
 const savedEnv = { token: process.env.OPENCODEX_API_AUTH_TOKEN, file: process.env.OCX_API_TOKEN_FILE };
@@ -122,9 +129,10 @@ function routeSelfFetch(h: Harness, serve: ReturnType<typeof listener>, ingress:
   }) as typeof fetch;
 }
 
-async function runCallerTurn(ingress: Ingress, hostAllowsExpert: boolean) {
+async function runCallerTurn(ingress: Ingress, hostAllowsExpert: boolean, prepare?: (h: Harness) => Promise<void>) {
   releaseSpendHome = acquireOwnedSpendHome();
   const h = harness(ingress, hostAllowsExpert);
+  await prepare?.(h);
   const serve = listener(h.config);
   const consults: number[] = [];
   routeSelfFetch(h, serve, ingress, consults);
@@ -208,5 +216,60 @@ describe("Advisor self-fetch credential host policy on the real listener (#7894)
     const merged = intersectAdmissionPolicies(listenerOnly, presented);
     expect(merged.allowMeteredComboTargets).toBe(false);
     expect(merged.fallbackPolicies.flatMap(policy => policy.deviceIds)).toEqual(["host"]);
+  });
+});
+
+describe("budgets on the real listener's Advisor self-fetch", () => {
+  const previousHome = process.env.OPENCODEX_HOME;
+  let budgetHome = "";
+  beforeEach(() => {
+    budgetHome = mkdtempSync(join(tmpdir(), "ocx-host-key-budgets-"));
+    process.env.OPENCODEX_HOME = budgetHome;
+    resetApiKeyBudgetRuntime();
+  });
+  afterEach(async () => {
+    // The spend lease lives in this home: release it before the directory goes.
+    releaseSpendHome?.();
+    releaseSpendHome = undefined;
+    await waitForApiKeyBudgetImportForTests();
+    resetApiKeyBudgetRuntime();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(budgetHome);
+  });
+
+  /** One expert request spends the key's whole monthly expert budget. */
+  async function exhaustExpertBudget(entry: OcxApiKeyEntry): Promise<void> {
+    entry.budgets = [{ id: "expert-month", metric: "requests", limit: 1, period: "month", provider: "expert" }];
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage({
+      requestId: "ocx-expert-spent-" + entry.id, timestamp: Date.now(), provider: "expert", model: "gpt-6-astra",
+      status: 200, durationMs: 10, usageStatus: "reported", usage: { inputTokens: 1, outputTokens: 1 },
+      apiKeyId: entry.id, admissionKind: "configured",
+    } as PersistedUsageEntry);
+    expect(apiKeyBudgetStatuses(entry)[0]?.exhausted).toBe(true);
+  }
+
+  test("the self-fetch key's exhausted budget does not close the consult for another caller", async () => {
+    const { h, consults } = await runCallerTurn("primary", true, h => exhaustExpertBudget(h.config.apiKeys![0]!));
+    expect(consults).toEqual([200]);
+    expect(h.expertCalls).toBe(1);
+    expect(h.workerBodies[1]!).toContain(ADVICE);
+  });
+
+  test("the caller's own exhausted budget still closes its consult", async () => {
+    const { h, consults } = await runCallerTurn("secondary", true, h => exhaustExpertBudget(h.config.apiKeys![1]!));
+    expect(consults).toEqual([403]);
+    expect(h.expertCalls).toBe(0);
+    expect(h.workerBodies[1]!).toContain("opencodex_advisor_unavailable");
+  });
+
+  test("routed vision still selects its helper when only the self-fetch key's budget is exhausted", async () => {
+    const h = harness("primary", true);
+    await exhaustExpertBudget(h.config.apiKeys![0]!);
+    h.config.visionSidecar = { enabled: true, backend: "routed", model: "expert/gpt-6-astra" };
+    h.config.providers.worker!.noVisionModels = ["deepseek-v4"];
+    const parsed = { context: { messages: [{ role: "user", content: [{ type: "image", url: "https://example.test/image.png" }] }] } } as unknown as OcxParsedRequest;
+    expect(planVisionSidecar(h.config, h.config.providers.worker!, "deepseek-v4", parsed, undefined, { providerName: "worker" })?.backend).toBe("routed");
   });
 });

@@ -60,6 +60,10 @@ export function inheritAdmissionPolicy(
  * device fallback identity. Call only after the internal capability and policy registration have
  * been validated. Returns undefined when no credential is presented, and null when the data plane
  * does not recognize it, which the caller must refuse rather than treat as unrestricted.
+ *
+ * The proxy chose that credential, so its budgets are not the caller's to spend: importing their
+ * exclusions would let one key's exhausted budget close destinations for every caller's internal
+ * hops. The caller's own captured policy already carries the caller's budget exclusions.
  */
 export function captureSelfFetchCredentialPolicy(
   req: Request,
@@ -68,7 +72,11 @@ export function captureSelfFetchCredentialPolicy(
   const presented = req.headers.get("x-opencodex-api-key")?.trim();
   if (!presented) return undefined;
   const admission = resolveDataPlaneAdmissionSecret(presented, config, "dedicated");
-  return admission ? captureAdmissionPolicy(config, admission) : null;
+  if (!admission) return null;
+  // An unscoped key resolves to undefined, which would select the budgeted default scope below;
+  // the empty scope is the unrestricted value captureAdmissionPolicy stores for it.
+  const modelScope = resolveAdmissionModelScope(config, admission, { budgets: false }) ?? { providers: [], models: [] };
+  return captureAdmissionPolicy(config, admission, modelScope);
 }
 
 /**

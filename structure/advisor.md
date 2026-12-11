@@ -245,6 +245,10 @@ reading any token, so that snapshot carries no key limits. After the capability 
 are validated, Chat therefore also resolves the `x-opencodex-api-key` the self-fetch presents and
 intersects that key's scope, paid-combo consent and fallback device identity; a presented credential
 the data plane does not recognize is refused. Other loopback callers keep plain loopback admission.
+That key's budgets are not imported (`captureSelfFetchCredentialPolicy` resolves its scope with
+`budgets: false`, as routed vision's helper selection in `src/vision/plan.ts` does): the proxy chose
+the key, so its exhausted budget must not close destinations for every caller's internal hops. The
+caller's captured policy already carries the caller's own budget exclusions.
 `tests/advisor/advisor-caller-policy-host-key.test.ts` drives both loopback ingress shapes.
 Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the
 unchanged ladder where the destination requires admission, otherwise only the first ladder credential
