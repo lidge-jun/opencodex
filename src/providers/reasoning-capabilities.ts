@@ -43,17 +43,23 @@ export function mergeReasoningModelCapabilities(
   explicit: Record<string, ModelCapabilities> | undefined,
 ): Record<string, ModelCapabilities> | undefined {
   if (!registry && !explicit) return undefined;
-  const legacyByModel = new Map<string, { key: string; capabilities: Partial<ModelCapabilities> }>();
+  const legacyByModel = new Map<string, {
+    key: string;
+    capabilities: Partial<ModelCapabilities>;
+    hasLegacy: boolean;
+  }>();
   const exactRows = new Map<string, Partial<ModelCapabilities>>();
   for (const rows of [registry, explicit]) {
     for (const [id, row] of Object.entries(rows ?? {})) {
       const normalizedId = id.toLowerCase();
       const legacy = legacyCapabilities(row);
-      // Preserve the first declared spelling even when this row contains only exact axes.
       const previous = legacyByModel.get(normalizedId);
+      const rowHasLegacy = hasLegacyCapabilityField(row);
       legacyByModel.set(normalizedId, {
-        key: previous?.key ?? id,
+        // An exact-only row must not take the spelling chosen by populated legacy declarations.
+        key: previous?.hasLegacy ? previous.key : rowHasLegacy ? id : previous?.key ?? id,
         capabilities: { ...previous?.capabilities, ...legacy },
+        hasLegacy: previous?.hasLegacy || rowHasLegacy,
       });
       for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
         const value = row[field];
