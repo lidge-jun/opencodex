@@ -5,11 +5,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice } from "../../ui";
-import { readUsageMetadata, type UsageReadMetadata } from "../../usage-summary-resource";
+import { withFetchDeadline } from "../../bounded-fetch";
+import { readUsageMetadata, readUsageResponseJson, type UsageReadMetadata } from "../../usage-summary-resource";
 import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { formatCount, formatUsd } from "./api-key-policy-format";
 
 type UsageRange = "7d" | "30d" | "all";
+
+/** A read that has not answered by then lands in the failed state, where Retry is offered. */
+const USAGE_READ_TIMEOUT_MS = 30_000;
 
 const RANGES: ReadonlyArray<{ value: UsageRange; label: TKey }> = [
   { value: "7d", label: "apiKeyPolicy.usage.range7d" },
@@ -86,13 +90,15 @@ export default function ApiKeyUsageSection({
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams({ range, apiKeyId: keyId });
-    fetch(`${apiBase}/api/usage?${query.toString()}`, { signal: controller.signal })
-      .then(async res => {
-        const parsed = res.ok ? readKeyUsage(await res.json()) : null;
-        if (!controller.signal.aborted) setResult({ request, usage: parsed });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResult({ request, usage: null });
+    // The deadline covers the body as well as the headers; only a replaced request or an unmount
+    // aborts `controller`, so a timeout still lands as a failure.
+    withFetchDeadline(USAGE_READ_TIMEOUT_MS, controller.signal, async signal => {
+      const res = await fetch(`${apiBase}/api/usage?${query.toString()}`, { signal });
+      return readKeyUsage(await readUsageResponseJson<unknown>(res));
+    })
+      .catch(() => null)
+      .then(usage => {
+        if (!controller.signal.aborted) setResult({ request, usage });
       });
     return () => controller.abort();
   }, [apiBase, keyId, range, request]);

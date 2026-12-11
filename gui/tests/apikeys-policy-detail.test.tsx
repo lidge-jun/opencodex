@@ -308,6 +308,37 @@ test("a failed consumption read offers a retry that loads it again", async () =>
   expect(container.querySelector(".akp-stats")!.textContent).toContain("1,200");
 });
 
+test("a consumption read that never answers times out into the failed state with Retry", async () => {
+  const timeout = AbortSignal.timeout;
+  // The read's deadline, shortened so the test does not wait it out.
+  AbortSignal.timeout = () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), 10);
+    return controller.signal;
+  };
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: (input: string) => String(input).includes("/api/usage") ? new Promise<Response>(() => {}) : Promise.resolve(Response.json({})),
+  });
+  try {
+    const container = await openDetail(async () => true);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    expect(container.textContent).toContain("Could not load this key's consumption.");
+    expect(button(container, "Retry")).toBeTruthy();
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
+});
+
+test("a consumption read answering with the legacy read failure reads as failed", async () => {
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async () => Response.json({ ...usageBody, error: "read_failed" }),
+  });
+  const container = await openDetail(async () => true);
+  expect(container.textContent).toContain("Could not load this key's consumption.");
+});
+
 test("the key list shows a key's status and its most used budget", async () => {
   const active: ApiKeyEntry = {
     ...friend,
