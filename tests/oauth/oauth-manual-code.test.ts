@@ -461,4 +461,65 @@ describe("OAuth manual login code fallback", () => {
       else process.env.OPENCODEX_API_AUTH_TOKEN = previousDataToken;
     }
   });
+
+  test("aborting waitForManualLoginCode clears its waiter slot so later pastes reach the next waiter", async () => {
+    const flowKey = "xai:waiter-abort-regression";
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    loginState.set(flowKey, {
+      provider: "xai",
+      startedAt: Date.now(),
+      done: false,
+      mode: "browser",
+      abort: new AbortController(),
+    });
+    try {
+      const firstWait = waitForManualLoginCode(flowKey, ac1.signal);
+      ac1.abort("first waiter cancelled");
+      await expect(firstWait).rejects.toThrow(/first waiter cancelled/);
+
+      // A paste arriving after the first waiter aborted must be stashed in
+      // pendingInput rather than swallowed by the dead waiter's closure.
+      expect(submitManualLoginCode("xai", "recovered-code")).toEqual({ ok: true });
+
+      const secondWait = waitForManualLoginCode(flowKey, ac2.signal);
+      const outcome = await Promise.race([
+        secondWait,
+        Bun.sleep(200).then(() => "TIMED_OUT"),
+      ]);
+      expect(outcome).toBe("recovered-code");
+    } finally {
+      ac2.abort();
+      clearLoginState("xai");
+    }
+  });
+
+  test("aborting a superseded waiter does not clear a newer waiter's slot", async () => {
+    const flowKey = "xai:waiter-supersede-regression";
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    loginState.set(flowKey, {
+      provider: "xai",
+      startedAt: Date.now(),
+      done: false,
+      mode: "browser",
+      abort: new AbortController(),
+    });
+    try {
+      const firstWait = waitForManualLoginCode(flowKey, ac1.signal);
+      const secondWait = waitForManualLoginCode(flowKey, ac2.signal);
+      ac1.abort("superseded waiter cancelled");
+      await expect(firstWait).rejects.toThrow(/superseded waiter cancelled/);
+
+      expect(submitManualLoginCode("xai", "newer-waiter-code")).toEqual({ ok: true });
+      const outcome = await Promise.race([
+        secondWait,
+        Bun.sleep(200).then(() => "TIMED_OUT"),
+      ]);
+      expect(outcome).toBe("newer-waiter-code");
+    } finally {
+      ac2.abort();
+      clearLoginState("xai");
+    }
+  });
 });
