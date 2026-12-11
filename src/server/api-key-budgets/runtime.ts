@@ -172,8 +172,9 @@ export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[]
 }
 
 /**
- * Record one finalized usage row. Called by the request log after the row is persisted. Never
- * throws: budget accounting must not fail the request it accounts for.
+ * Record one finalized usage row. Called by `persistUsageRow` (src/server/request-log-usage-row.ts)
+ * before the row is appended to usage.jsonl, so consumption counts even when the append fails.
+ * Never throws: budget accounting must not fail the request it accounts for, nor skip the append.
  */
 export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
   if (entry.admissionKind !== "configured" || !entry.apiKeyId) return;
