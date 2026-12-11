@@ -2,7 +2,8 @@
 
 This file applies to `structure/` and inherits the repository-wide rules in [`AGENTS.md`](../AGENTS.md).
 [`INDEX.md`](INDEX.md) is the reading order and the source-to-doc map; it is generated from
-[`manifest.json`](manifest.json), so it is never the file you edit to record something.
+[`manifest.json`](manifest.json) and the per-tier doc files under [`manifest/`](manifest/) that it
+lists, so it is never the file you edit to record something.
 
 ## What belongs here
 
