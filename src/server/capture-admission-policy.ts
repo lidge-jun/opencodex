@@ -1,7 +1,7 @@
 import type { OcxConfig } from "../types";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
 import type { DataPlaneAdmission } from "./auth-cors";
-import { resolveDataPlaneAdmissionSecret } from "./auth-cors";
+import { admissionLogFields, resolveDataPlaneAdmissionSecret } from "./auth-cors";
 import { admissionMayUseMeteredComboTargets, intersectAdmissionModelScopes, resolveAdmissionModelScope } from "./admission-model-scope";
 import { fallbackDeviceIds } from "../routing/fallback-policy";
 
@@ -35,8 +35,7 @@ export function intersectAdmissionPolicies(host: CapturedAdmissionPolicy, caller
  */
 function usageAttributionOf(admission: DataPlaneAdmission | undefined): CapturedAdmissionPolicy["usageAttribution"] {
   if (admission?.callerPolicy) return admission.callerPolicy.usageAttribution;
-  if (admission?.kind === "configured") return { admissionKind: "configured", apiKeyId: admission.keyId };
-  return { admissionKind: admission?.kind ?? "loopback" };
+  return admissionLogFields(admission ?? { kind: "loopback", source: "loopback" });
 }
 
 export function captureAdmissionPolicy(

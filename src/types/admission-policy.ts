@@ -1,4 +1,5 @@
 import type { AdmissionModelScope } from "../server/admission-model-scope";
+import type { DataPlaneAdmission } from "../server/auth-cors";
 import type { OcxFallbackConfig } from "./fallback";
 
 /** Credential-free, immutable decision inputs captured for an internal child. */
@@ -17,7 +18,7 @@ export interface CapturedAdmissionPolicy {
    * never a secret.
    */
   readonly usageAttribution?: {
-    readonly admissionKind: "configured" | "environment" | "loopback";
+    readonly admissionKind: DataPlaneAdmission["kind"];
     readonly apiKeyId?: string;
   };
 }

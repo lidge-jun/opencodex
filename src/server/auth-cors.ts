@@ -672,18 +672,24 @@ export function isDataPlaneAdmissionSecret(token: string, config: OcxConfig): bo
  * configured entry to name, and folding them into the id as sentinel strings
  * would collide with a hand-edited entry that happens to be called `loopback` —
  * ids are only validated as non-empty strings.
- *
- * Every admitted data-plane path builds its log context here, so this is also where the request's
- * caller is recorded for turn-state handle binding (src/server/turn-state-handles.ts).
  */
-export function admissionFields(admission: DataPlaneAdmission): {
+export function admissionLogFields(admission: DataPlaneAdmission): {
   admissionKind: DataPlaneAdmission["kind"];
   apiKeyId?: string;
 } {
-  noteTurnStateCaller(admission);
   return admission.kind === "configured"
     ? { admissionKind: "configured", apiKeyId: admission.keyId }
     : { admissionKind: admission.kind };
+}
+
+/**
+ * `admissionLogFields` for the request being admitted. Every admitted data-plane path builds its
+ * log context here, so this is also where the request's caller is recorded for turn-state handle
+ * binding (src/server/turn-state-handles.ts).
+ */
+export function admissionFields(admission: DataPlaneAdmission): ReturnType<typeof admissionLogFields> {
+  noteTurnStateCaller(admission);
+  return admissionLogFields(admission);
 }
 
 export type ApiAuthDisposition = "required" | "accepted" | "rejected";
