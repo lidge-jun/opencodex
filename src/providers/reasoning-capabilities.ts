@@ -12,6 +12,21 @@ export const RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS = [
 ] as const;
 export type ResponseCompatibilityCapability = typeof RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS[number];
 
+function hasResponseCompatibilityField(row: ModelCapabilities): boolean {
+  return RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.some(field => Object.hasOwn(row, field));
+}
+
+function hasLegacyCapabilityField(row: ModelCapabilities): boolean {
+  return Object.keys(row).some(field =>
+    !RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.includes(field as ResponseCompatibilityCapability));
+}
+
+function legacyCapabilities(row: ModelCapabilities): ModelCapabilities {
+  const legacy = structuredClone(row);
+  for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) delete legacy[field];
+  return legacy;
+}
+
 /** Read a Responses compatibility declaration only from the exact model id. */
 export function exactModelCapability(
   rows: Readonly<Record<string, ModelCapabilities>> | undefined,
@@ -22,7 +37,7 @@ export function exactModelCapability(
   return typeof value === "boolean" ? value : undefined;
 }
 
-/** Legacy axes merge case-insensitively; Responses compatibility axes stay on exact model ids. */
+/** Keep legacy fields on the folded row and overlay Responses declarations at exact model ids. */
 export function mergeReasoningModelCapabilities(
   registry: Record<string, ModelCapabilities> | undefined,
   explicit: Record<string, ModelCapabilities> | undefined,
@@ -33,9 +48,8 @@ export function mergeReasoningModelCapabilities(
   for (const rows of [registry, explicit]) {
     for (const [id, row] of Object.entries(rows ?? {})) {
       const normalizedId = id.toLowerCase();
-      const legacy = structuredClone(row);
-      for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) delete legacy[field];
-      // Keep the folded legacy base separate so one exact overlay cannot seed another spelling.
+      const legacy = legacyCapabilities(row);
+      // Preserve the first declared spelling even when this row contains only exact axes.
       const previous = legacyByModel.get(normalizedId);
       legacyByModel.set(normalizedId, {
         key: previous?.key ?? id,
@@ -51,21 +65,26 @@ export function mergeReasoningModelCapabilities(
   const merged: Record<string, ModelCapabilities> = {};
   for (const { key, capabilities } of legacyByModel.values()) merged[key] = { ...capabilities };
   for (const [id, exact] of exactRows) {
-    const legacy = legacyByModel.get(id.toLowerCase())?.capabilities;
-    merged[id] = { ...legacy, ...exact };
+    merged[id] = { ...(merged[id] ?? {}), ...exact };
   }
   return merged;
 }
 
-/** Match a declared model case-insensitively, without inheriting suffix or family aliases. */
+/** Match legacy fields case-insensitively while keeping Responses declarations on exact rows. */
 export function declaredModelCapabilities(rows: Readonly<Record<string, ModelCapabilities>> | undefined, modelId: string): ModelCapabilities | undefined {
   const exact = rows?.[modelId];
-  if (exact) return exact;
-  const folded = Object.entries(rows ?? {}).find(([id]) => id.toLowerCase() === modelId.toLowerCase())?.[1];
-  if (!folded || !RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.some(field => Object.hasOwn(folded, field))) return folded;
-  const legacy = structuredClone(folded);
-  for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) delete legacy[field];
-  return Object.keys(legacy).length ? legacy : undefined;
+  if (exact) {
+    if (hasLegacyCapabilityField(exact) || !hasResponseCompatibilityField(exact)) return exact;
+    const folded = Object.entries(rows ?? {}).find(([id, row]) => id !== modelId
+      && id.toLowerCase() === modelId.toLowerCase()
+      && (hasLegacyCapabilityField(row) || !hasResponseCompatibilityField(row)))?.[1];
+    return folded ? { ...legacyCapabilities(folded), ...exact } : exact;
+  }
+  const folded = Object.entries(rows ?? {}).find(([id, row]) => id.toLowerCase() === modelId.toLowerCase()
+    && (hasLegacyCapabilityField(row) || !hasResponseCompatibilityField(row)))?.[1];
+  if (!folded || !hasResponseCompatibilityField(folded)) return folded;
+  const legacy = legacyCapabilities(folded);
+  return hasLegacyCapabilityField(legacy) ? legacy : undefined;
 }
 
 /** Captured-policy variant: never reads the live registry after admission. */
