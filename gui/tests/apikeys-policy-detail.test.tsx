@@ -330,7 +330,7 @@ test("the key list shows a key's status and its most used budget", async () => {
 
 test("without onUpdatePolicy the detail is read-only", async () => {
   const container = await openDetail(undefined, {
-    keys: [{ ...friend, expiresAt: "2027-01-01T00:00:00.000Z" }],
+    keys: [{ ...friend, allowedProviders: ["test"], expiresAt: "2027-01-01T00:00:00.000Z" }],
   });
   const labels = [...container.querySelectorAll("button")].map(candidate => candidate.textContent?.trim());
   for (const action of ["Add budget", "Enable", "Disable", "Change", "Save access"]) expect(labels).not.toContain(action);
@@ -338,6 +338,9 @@ test("without onUpdatePolicy the detail is read-only", async () => {
   expect(container.textContent).toContain("$5.00 of $20.00");
   expect(button(container, "All models").disabled).toBe(true);
   expect(container.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+  const checkboxes = [...container.querySelectorAll<HTMLInputElement>('.akp-check input, .akp-chip input')];
+  expect(checkboxes.map(checkbox => checkbox.closest("label")!.textContent)).toEqual(["test/gpt-test", "test"]);
+  expect(checkboxes.every(checkbox => checkbox.disabled)).toBe(true);
 });
 
 test("consumption says when the ledger had records the window could not read", async () => {

@@ -150,6 +150,7 @@ export default function ApiKeyAccessSection({
                     <input
                       type="checkbox"
                       checked={draft.models.includes(id)}
+                      disabled={!onUpdatePolicy}
                       onChange={() => setDraft(current => ({ ...current, models: toggled(current.models, id) }))}
                     />
                     <code className="mono">{id}</code>
@@ -180,6 +181,7 @@ export default function ApiKeyAccessSection({
                 <input
                   type="checkbox"
                   checked={draft.providers.includes(id)}
+                  disabled={!onUpdatePolicy}
                   onChange={() => setDraft(current => ({ ...current, providers: toggled(current.providers, id) }))}
                 />
                 {id}
