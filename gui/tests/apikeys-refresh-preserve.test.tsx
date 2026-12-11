@@ -322,3 +322,71 @@ test("a budget edit starts from the list the server confirmed, not from a refres
   }
 });
 
+
+test("while budget history is importing the page reads the key list again until it completes", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const budget = {
+    id: "b1", metric: "usd", limit: 10, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  };
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      return Response.json({
+        ...KEYS_OK,
+        keys: [{ ...EXISTING_KEY, status: "active", budgets: [budget] }],
+        budgetHistory: keysGets === 1 ? "importing" : "complete",
+      });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const importing = "Counting this key's earlier usage.";
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const wait = (ms: number) => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, ms));
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await wait(0);
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await wait(0);
+    expect(container.textContent).toContain(importing);
+
+    // One poll interval later the re-read reports the import finished.
+    await wait(2_500);
+    expect(keysGets).toBe(2);
+    expect(container.textContent).not.toContain(importing);
+
+    // Once complete, the list is not read again on a timer.
+    await wait(2_500);
+    expect(keysGets).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+}, 15_000);

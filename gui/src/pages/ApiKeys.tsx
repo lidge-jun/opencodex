@@ -13,7 +13,7 @@ import {
 } from "../api-access-models";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { createBoundedFetch } from "../bounded-fetch";
-import { invalidateClientResource, setClientResourceData } from "../client-resource";
+import { invalidateClientResource, setClientResourceData, useClientResource } from "../client-resource";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { useKeyDisclosure } from "../use-key-disclosure";
@@ -86,6 +86,9 @@ const EMPTY_MODELS: ExternalModelRow[] = [];
  *  so they cannot be allowed to hang forever. Generous enough that a slow but
  *  live proxy still lands, short enough that a dead socket gives the UI back. */
 const MUTATION_TIMEOUT_MS = 15_000;
+
+/** How often the key list is read again while the server counts earlier usage into new budgets. */
+const BUDGET_HISTORY_POLL_MS = 2_000;
 
 /** Seed copyable endpoints only when apiBase has a usable origin/host. */
 function seedEndpointsFromApiBase(apiBase: string): ApiEndpointInfo {
@@ -274,6 +277,13 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
   const keysState = keysResource.state;
   const modelsState = modelsResource.state;
   const keysData = keysState.data ?? cachedKeys;
+  // The server counts a key's earlier usage into its first budget in the background. A second
+  // subscription re-reads the list until it reports that count complete or incomplete, so the
+  // importing notice and the figures it qualifies do not stay as first read.
+  useClientResource(keysResourceKey, fetchKeys, {
+    enabled: active && keysData?.budgetHistory === "importing",
+    pollMs: BUDGET_HISTORY_POLL_MS,
+  });
   /** The key list as last rendered, read after an await, when the closure's copy may be stale. */
   const latestKeysData = useRef(keysData);
   useLayoutEffect(() => { latestKeysData.current = keysData; }, [keysData]);
