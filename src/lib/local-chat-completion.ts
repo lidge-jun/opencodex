@@ -7,10 +7,13 @@
  *
  * Destination: the unauthenticated loopback listener when one is enabled, otherwise the bind
  * address (#4236), resolved by localInferenceDestination rather than composing 127.0.0.1 by hand.
- * Admission: selfFetchAdmissionToken (env token, hardened service token file, first apiKeys entry;
- * only a recognized one when the destination requires no admission), sent as x-opencodex-api-key
- * and never Authorization, because an admission secret in a forwardable header is a forwarding
- * hazard. Never the admin token.
+ * Admission: selfFetchAdmissionToken (env token, hardened service token file, first active apiKeys
+ * entry; only a recognized one when the destination requires no admission), sent as
+ * x-opencodex-api-key and never Authorization, because an admission secret in a forwardable header
+ * is a forwarding hazard. Never the admin token. That credential only admits the call: an
+ * `admissionPolicy` captured from the caller is registered for the request and sent with the
+ * internal capability, so the caller's scope, budgets and paid-combo consent bind the call and its
+ * usage is attributed to the caller.
  */
 import type { OcxConfig } from "../types";
 import { localInferenceDestination, selfFetchAdmissionToken } from "./local-destinations";
