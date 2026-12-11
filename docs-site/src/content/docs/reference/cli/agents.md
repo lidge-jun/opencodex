@@ -803,7 +803,8 @@ The holder of a key can read its own policy with `GET /v1/key/info` (dedicated
 header or bearer): name, status, expiry, allowed providers and models, and each
 budget with its consumption and reset date. The response never contains the key
 id or secret. The same settings are editable in the dashboard under
-Routing > API keys, where each key also shows its consumption by model.
+**Route → API Keys**, where each key also shows its consumption by model; see
+[Web Dashboard](/guides/web-dashboard/#remote-hub-sessions-keys-and-usage).
 
 ### Explicit-key model and audio checks
 

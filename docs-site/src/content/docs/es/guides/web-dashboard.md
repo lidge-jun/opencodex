@@ -258,7 +258,9 @@ Ninguno de los controles es un router de generación de modelos cruzados del lad
 
 ## Sesiones, claves y uso de Remote Hub
 
-En **Conectar → Claves API**, cada fila tiene un botón para eliminar su clave tras pedir confirmación. Al pulsar una clave, una sesión autorizada de forma independiente puede mostrar su valor completo y un botón **Copiar**.
+En **Conectar → Claves API**, la tabla de claves muestra el estado de cada clave y, si la clave tiene presupuestos, el presupuesto más consumido. Cada fila tiene un botón para eliminar su clave tras pedir confirmación. Al pulsar una clave, una sesión autorizada de forma independiente puede mostrar su valor completo y un botón **Copiar**.
+
+El encabezado de la clave seleccionada tiene **Desactivar** (o **Activar**) junto a **Renombrar** y **Eliminar clave**. Una clave desactivada o caducada se rechaza como una clave desconocida hasta que se vuelve a activar o se cambia su caducidad. **Consumo** muestra las solicitudes, los tokens de entrada y de salida y el coste estimado de la clave en 7 días, 30 días o todo el período, con una tabla por modelo y proveedor. **Presupuestos** lista cada presupuesto con su progreso, su límite y su fecha de restablecimiento, y añade uno por medida (coste estimado, tokens o solicitudes), límite, período UTC y el proveedor o modelo al que se aplica. Cuando un presupuesto se agota, las solicitudes que cubre se rechazan hasta que se restablece, y un combo pasa a su siguiente destino. **Acceso** elige los modelos y proveedores que la clave puede alcanzar y si un combo puede usar destinos marcados como de pago por uso. La fila **Caduca** de **Detalles clave** fija o borra la fecha de caducidad. Cada sección guarda su propio cambio. Los equivalentes de la CLI están en [Limitar lo que una clave compartida puede alcanzar y gastar](/es/reference/cli/agents/#limit-what-a-shared-key-may-reach-and-spend).
 
 <a id="applying-a-codex-cli-update-over-http"></a>
 <a id="applying-a-codex-cli-update-from-the-dashboard"></a>
