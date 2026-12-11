@@ -475,6 +475,8 @@ ocx access key list --json
 
 Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. La respuesta contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
 
+<a id="limit-what-a-shared-key-may-reach-and-spend"></a>
+
 ### Limitar lo que una clave compartida puede alcanzar y gastar
 
 ```bash
