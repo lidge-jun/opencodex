@@ -15,7 +15,13 @@ import {
   routeAllowedByScope,
   type AdmissionModelScope,
 } from "../../src/server/admission-model-scope";
-import { resolveDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
+import {
+  ForwardAdmissionCredentialError,
+  isProxyAdmissionSecret,
+  resolveDataPlaneAdmissionSecret,
+  validateForwardAdmissionCredential,
+} from "../../src/server/auth-cors";
+import { initializeManagementAuthState } from "../../src/server/management-auth";
 import {
   registerAdvisorAdmissionPolicy,
   SIDECAR_ADMISSION_POLICY_HEADER,
@@ -235,6 +241,30 @@ describe("API key policy", () => {
     };
     expect(resolveDataPlaneAdmissionSecret(pending, remoteConfig(key({ pendingRotation })))?.kind).toBe("configured");
     expect(resolveDataPlaneAdmissionSecret(pending, remoteConfig(key({ pendingRotation, disabled: true })))).toBeNull();
+  });
+
+  test("a disabled or expired hand-written key is still recognised as the proxy's own secret", () => {
+    // Without the ocx_ prefix only the configured entry says the secret is ours.
+    const secret = "team-secret-0123456789";
+    const pending = "team-pending-0123456789";
+    const pendingRotation = {
+      id: "rotation", key: pending, createdAt: "2026-12-01T00:00:00.000Z", expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    const cases: Array<[string, OcxApiKeyEntry]> = [
+      [secret, key({ key: secret, disabled: true })],
+      [secret, key({ key: secret, expiresAt: "2020-01-01T00:00:00.000Z" })],
+      [pending, key({ key: secret, pendingRotation, disabled: true })],
+    ];
+    for (const [presented, entry] of cases) {
+      const config = remoteConfig(entry);
+      expect(resolveDataPlaneAdmissionSecret(presented, config)).toBeNull();
+      expect(isProxyAdmissionSecret(presented, config)).toBe(true);
+      expect(() => validateForwardAdmissionCredential(new Headers({ authorization: "Bearer " + presented }), config))
+        .toThrow(ForwardAdmissionCredentialError);
+      process.env.OPENCODEX_ADMIN_AUTH_TOKEN = presented;
+      expect(initializeManagementAuthState(config))
+        .toEqual({ available: false, reason: "management credential conflicts with a data-plane credential" });
+    }
   });
 });
 

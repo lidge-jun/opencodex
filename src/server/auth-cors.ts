@@ -533,7 +533,8 @@ export function resolveDataPlaneAdmissionSecret(
     if (options.linkIngress && !options.linkIngress.has(k.id)) continue;
     // A disabled or expired key is refused exactly like an unknown one, so a holder learns
     // nothing from the answer. Skipping it before the comparison keeps every surface consistent:
-    // they all admit through this loop.
+    // they all admit through this loop. Whether a secret is ours at all is a different question,
+    // answered by isConfiguredDataPlaneSecret whatever the key's status.
     if (apiKeyStatus(k) !== "active") continue;
     if (secretEquals(actual, k.key)) {
       return { kind: "configured", keyId: k.id, source, contextPrincipalId: mintContextPrincipal("configured", k.id, actual) };
@@ -660,9 +661,24 @@ export function resolveDurableReplayPrincipal(
     .digest("hex");
 }
 
-/** Whether `token` is a data-plane admission secret. */
+/** Whether `token` admits a data-plane request now. */
 export function isDataPlaneAdmissionSecret(token: string, config: OcxConfig): boolean {
   return resolveDataPlaneAdmissionSecret(token, config) !== null;
+}
+
+/**
+ * Whether `token` is a data-plane secret this proxy holds: the environment token, or a configured
+ * key's secret or pending rotation, whatever the key's status or the rotation's expiry.
+ *
+ * Recognition must not lapse with admission. A disabled or expired key's secret, hand-written
+ * without the `ocx_` prefix, is still ours: it must not be forwarded upstream, must not survive a
+ * client environment cleanup, and must not be accepted as the management token.
+ */
+export function isConfiguredDataPlaneSecret(token: string, config: Pick<OcxConfig, "apiKeys">): boolean {
+  const actual = token.trim();
+  if (!actual) return false;
+  if (secretEquals(actual, configuredApiAuthToken(config))) return true;
+  return (config.apiKeys ?? []).some(k => secretEquals(actual, k.key) || secretEquals(actual, k.pendingRotation?.key));
 }
 
 /**
@@ -751,7 +767,7 @@ export function isProxyAdmissionSecret(token: string, config: OcxConfig): boolea
   const actual = token.trim();
   if (!actual) return false;
   if (/^ocx_(?:data|admin|session)_/.test(actual) || /^ocx_[0-9a-f]{40}$/.test(actual)) return true;
-  return isDataPlaneAdmissionSecret(actual, config) || isManagementAdmissionSecret(actual);
+  return isConfiguredDataPlaneSecret(actual, config) || isManagementAdmissionSecret(actual);
 }
 
 export class ForwardAdmissionCredentialError extends Error {

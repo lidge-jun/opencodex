@@ -13,8 +13,12 @@ disablement add to them.
 a bare date or a local time with 400, as the config schema does.
 `resolveDataPlaneAdmissionSecret` in `src/server/auth-cors.ts` skips every entry that is
 not active before comparing secrets, so a disabled or expired key, and its pending rotation, is
-refused exactly like an unknown key on every surface that admits through it. Its secret still has
-the `ocx_data_` prefix, so `isProxyAdmissionSecret` keeps it from ever being forwarded upstream.
+refused exactly like an unknown key on every surface that admits through it. Recognising a secret
+as the proxy's own ignores status: `isConfiguredDataPlaneSecret` matches every configured secret and
+pending rotation, including a hand-written one without the `ocx_` prefix, so
+`isProxyAdmissionSecret` still keeps an inactive key's secret off every upstream that
+`validateForwardAdmissionCredential` or a native header filter guards, the management token may not
+equal it, and the Claude Code environment cleanup still removes it.
 
 Local client configurations the proxy writes take the first `apiKeys` entry without reading its
 status: the Claude Code environment (`src/server/system-env.ts`, through `localAdmissionToken` in
@@ -165,6 +169,6 @@ covered destinations fail closed, and both reads and recording retry the open af
   as the model its `policy_id` names, and a row published under an alias as its `native_id`.
 
 `tests/server/api-key-policies.test.ts` covers status, periods, matching, input parsing, admission of
-disabled and expired keys, import without double counting, scope exclusion and refusal bodies on
-Chat Completions and Responses, the management API and `/v1/key/info`.
+disabled and expired keys and recognition of their secrets, import without double counting, scope
+exclusion and refusal bodies on Chat Completions and Responses, the management API and `/v1/key/info`.
 
