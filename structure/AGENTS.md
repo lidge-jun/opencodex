@@ -130,7 +130,8 @@ violated is worse than admitting the gap: it converts an open question into fals
 `bun run structure:check` — also run by `tests/ci-workflows/structure-ssot.test.ts`, so it blocks CI —
 verifies that:
 
-- every doc on disk is in the manifest and every manifest doc exists, exactly once;
+- every doc on disk is in the manifest and every manifest doc exists, exactly once, with a failure
+  naming the manifest file that holds the entry;
 - file names are kebab-case, letter-initial, and at most one directory deep;
 - no doc exceeds the line budget, and no grace entry outlives the split it promised;
 - every relative link resolves, including its `#anchor`;
@@ -151,6 +152,9 @@ verifies that:
   and every dependent links its declared authority without listing the owner as a dependent;
 - the manifest and every doc file it lists parse and have the shape the gate expects, reported as a
   failure rather than a stack trace;
+- doc entries sit inline in `manifest.json` or in the files `docFiles` lists, never both; each of
+  those files holds one tier, they are listed in tier order, and every JSON file under `manifest/`
+  is listed;
 - `overview.md` exists, because its absence would otherwise silence every invariant check at once;
 - `INDEX.md` matches what the manifest generates, compared after newline normalisation so a CRLF
   checkout is not a failure.
