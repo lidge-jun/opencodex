@@ -336,7 +336,7 @@ test("exact account disables affect only the matching OpenAI and Codex discovery
   const server = await startDiscoveryServer();
   try {
     const plain = await fetch(new URL("/v1/models", server.url)).then(response => response.json()) as {
-      data: Array<{ id: string; reasoning_efforts?: unknown[]; native_id?: string }>;
+      data: Array<{ id: string; reasoning_efforts?: unknown[]; native_id?: string; policy_id?: string }>;
     };
     const plainIds = plain.data.map(model => model.id);
     expect(plainIds).toContain("gpt-5.5");
@@ -345,9 +345,12 @@ test("exact account disables affect only the matching OpenAI and Codex discovery
     expect(plainIds.some(id => id.startsWith("removed/"))).toBe(false);
     expect(plain.data.find(model => model.id === "desktop/gpt-5.5")?.reasoning_efforts)
       .toEqual(plain.data.find(model => model.id === "gpt-5.5")?.reasoning_efforts);
-    // A selector is no provider: the account row bills the native OpenAI model and names it.
-    expect(plain.data.find(model => model.id === "desktop/gpt-5.5")?.native_id).toBe("openai/gpt-5.5");
-    expect(plain.data.find(model => model.id === "gpt-5.5")?.native_id).toBeUndefined();
+    // A selector is no provider: the account row names the native OpenAI model key policies match,
+    // and leaves native_id, which route projections read, to the selector's own route.
+    const accountRow = plain.data.find(model => model.id === "desktop/gpt-5.5");
+    expect(accountRow?.policy_id).toBe("openai/gpt-5.5");
+    expect(accountRow?.native_id).toBeUndefined();
+    expect(plain.data.find(model => model.id === "gpt-5.5")?.policy_id).toBeUndefined();
 
     const catalog = await fetch(new URL("/v1/models?client_version=1.0.0", server.url))
       .then(response => response.json()) as {

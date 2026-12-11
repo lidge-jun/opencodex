@@ -1095,12 +1095,12 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             ? { contextWindow: tier.defaultWindow, longContextWindow: tier.longWindow }
             : { contextWindow: nativeOpenAiContextWindow(metadataId, nativeLimits) };
         };
-        const nativeModelRow = (id: string, metadataId = id, nativeId?: string) => ({
+        const nativeModelRow = (id: string, metadataId = id, policyId?: string) => ({
             id,
             object: "model",
             created: 0,
             owned_by: "openai",
-            ...(nativeId ? { native_id: nativeId } : {}),
+            ...(policyId ? { policy_id: policyId } : {}),
             ...grokEffortFields(
               nativeReasoningEfforts(metadataId),
               nativeDefaultReasoningEffort(metadataId),
@@ -1168,9 +1168,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const cursorEffortTable = effortRowsEnabled
           ? (deps.managementApi?.loadCursorEffortTable ?? loadCursorEffortTable)(privateInference)
           : null;
-        const expandedNativeModelRow = (id: string, metadataId = id, nativeId?: string) => {
+        const expandedNativeModelRow = (id: string, metadataId = id, policyId?: string) => {
           const reasoningEfforts = nativeReasoningEfforts(metadataId);
-          return expandCursorEffortRow(nativeModelRow(id, metadataId, nativeId), reasoningEfforts, config, {
+          return expandCursorEffortRow(nativeModelRow(id, metadataId, policyId), reasoningEfforts, config, {
             knownIds: effortRowKnownIds,
             table: cursorEffortTable,
             supportsReasoning: reasoningEfforts.length > 0,
@@ -1249,7 +1249,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             .flatMap(id => expandedNativeModelRow(id)),
           ...visibleAccountNatives
             .filter(({ metadataId }) => listAllows(OPENAI_CODEX_PROVIDER_ID, metadataId))
-            .flatMap(({ id, metadataId, nativeId }) => expandedNativeModelRow(id, metadataId, nativeId)),
+            .flatMap(({ id, metadataId, policyId }) => expandedNativeModelRow(id, metadataId, policyId)),
           ...routedRows.flat(),
         ];
         return jsonResponse({ object: "list", data }, 200, req, policy);
