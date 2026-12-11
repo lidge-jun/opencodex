@@ -174,6 +174,9 @@ test("the key detail shows status, consumption, budgets and access", async () =>
   expect(text).toContain("$5.00 of $20.00");
   expect(text).toContain("Per month");
   expect(button(container, "Selected models").getAttribute("aria-pressed")).toBe("true");
+  // Segmented buttons carry their own translated name, as the design system asks.
+  expect(button(container, "Selected models").getAttribute("aria-label")).toBe("Selected models");
+  expect(button(container, "30 days").getAttribute("aria-label")).toBe("30 days");
   const progress = container.querySelector('[role="progressbar"]')!;
   expect(progress.getAttribute("aria-valuenow")).toBe("5");
   expect(progress.getAttribute("aria-valuemax")).toBe("20");

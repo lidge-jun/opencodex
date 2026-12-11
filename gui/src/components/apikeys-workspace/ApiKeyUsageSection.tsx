@@ -101,6 +101,7 @@ export default function ApiKeyUsageSection({
               key={option.value}
               type="button"
               className={`usage-segmented-btn${range === option.value ? " active" : ""}`}
+              aria-label={t(option.label)}
               aria-pressed={range === option.value}
               onClick={() => setRange(option.value)}
             >

@@ -109,6 +109,7 @@ export default function ApiKeyAccessSection({
           key={String(option)}
           type="button"
           className={`usage-segmented-btn${all === option ? " active" : ""}`}
+          aria-label={option ? labels[0] : labels[1]}
           aria-pressed={all === option}
           disabled={!onUpdatePolicy}
           onClick={() => onChange(option)}
