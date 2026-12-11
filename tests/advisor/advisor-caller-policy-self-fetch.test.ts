@@ -28,6 +28,7 @@ import { captureAdmissionPolicy } from "../../src/server/capture-admission-polic
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { apiKeyBudgetStatuses, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests } from "../../src/server/api-key-budgets/runtime";
+import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import { collectSse } from "../helpers/responses-conformance";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -143,13 +144,13 @@ function routeSelfFetch(config: OcxConfig, serve: ReturnType<typeof listener>, v
   return seen;
 }
 
-async function workerTurn(serve: ReturnType<typeof listener>, callerKey?: string) {
+async function workerTurn(serve: ReturnType<typeof listener>, callerKey?: string, ingress = publicServer) {
   const response = await serve.fetch(new Request("http://localhost/v1/responses", {
     method: "POST",
     headers: { "content-type": "application/json", "thread-id": "thread-r3-" + crypto.randomUUID(),
       ...(callerKey ? { "x-opencodex-api-key": callerKey } : {}) },
     body: JSON.stringify({ model: "worker/deepseek-v4", input: "Fix the failing auth tests", stream: true }),
-  }), publicServer as unknown as ServerArg);
+  }), ingress as unknown as ServerArg);
   expect(response.status).toBe(200);
   const frames = await collectSse(response.body!);
   expect(frames.some(frame => frame.event === "response.completed")).toBe(true);
@@ -284,6 +285,7 @@ describe("whose budget a self-fetch's consumption counts against", () => {
     process.env.OPENCODEX_HOME = budgetHome;
     releaseSpendHome = acquireOwnedSpendHome();
     resetApiKeyBudgetRuntime();
+    clearRequestLogsForTests();
   });
   afterEach(async () => {
     releaseSpendHome?.();
@@ -307,6 +309,21 @@ describe("whose budget a self-fetch's consumption counts against", () => {
     // The consult was admitted with the self-fetch key, but the caller's turn caused it.
     expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
     expect(apiKeyBudgetStatuses(caller)[0]?.used).toBe(1);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
+  });
+
+  test("a consult a loopback caller caused is logged as loopback and charges nothing to the self-fetch key", async () => {
+    const host = key("host", HOST_KEY, { budgets: [{ id: "expert", metric: "requests", limit: 10, period: "month", provider: "expert" }] });
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host] });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const serve = listener(h.config);
+    const seen = routeSelfFetch(h.config, serve, false);
+    await workerTurn(serve, undefined, loopbackServer);
+    // The bind requires admission, so the consult presented the self-fetch key to the public listener.
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    const consult = getRequestLogEntries().filter(entry => entry.provider === "expert");
+    expect(consult.map(entry => [entry.admissionKind, entry.apiKeyId])).toEqual([["loopback", undefined]]);
     expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
   });
 });
