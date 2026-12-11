@@ -1064,7 +1064,8 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
-  min-height: 32px;
+  /* Holds the height of the small header action, so a head without one lines up. */
+  min-height: var(--control-sm);
 }
 
 .akp-note {
@@ -1154,7 +1155,6 @@
 
 .akp-budget-remove { margin-left: auto; }
 
-.akp-bar { height: 6px; }
 .akp-bar[data-level="warn"] .usage-bar-fill { background: var(--amber); }
 .akp-bar[data-level="over"] .usage-bar-fill { background: var(--red); }
 
@@ -1289,7 +1289,7 @@
 
 .akp-list-budget {
   display: block;
-  margin-top: 2px;
+  margin-top: var(--space-0-5);
   font-size: var(--text-caption);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
