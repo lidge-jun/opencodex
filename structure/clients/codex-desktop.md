@@ -19,6 +19,18 @@ evidence, because injection rewrites identical bytes.
 `src/cli/capabilities.ts` and `src/cli/system-command.ts` warn that unsaved client state
 may be lost and report which outcome happened.
 The unconfirmed path sends no restart request; JSON output preserves refused outcomes.
+
+On macOS the explicit dashboard restart handles the default SSH control socket separately.
+The listener PID, its start time and the socket are rechecked before every signal.
+The request gives Codex five seconds to drain, sends a second TERM for Codex's forced
+shutdown, and after another three seconds uses SIGKILL only if the same server still owns
+the socket. It waits up to another 1.5 seconds to confirm exit after SIGKILL. Pinned Link
+Child calls can run unattended: they require observed idle state and send at most one TERM,
+waiting up to five seconds for exit.
+The request verifies the replacement listener before reporting success; it reuses an SSH
+reconnect or starts Codex through its own daemon manager after the old process exits.
+Code-mode children and other apps' stdio servers are outside this operation.
+
 `tests/codex-integration/codex-app-server-restart-service.test.ts` and
 `tests/clients/desktop-app-restart.test.ts` cover the decision.
 
