@@ -42,6 +42,17 @@ For example, the error reported for `claude-fable-5-2` required Claude Code 2.1.
 the profile in this version of OpenCodex presents 2.1.321. A newer upstream requirement may need
 a later OpenCodex profile. Updating the profile does not grant model access or change subscription limits.
 
+## Switching a session to an Anthropic API-key model
+
+Before a mid-session model switch, Claude Code sends a check request whose system prompt is only
+its identity line. Anthropic refuses that exact shape on an API key with "Your credit balance is
+too low", which OpenCodex reports as "The provider account has no remaining quota or credits",
+even when the organization has credit. For API-key providers, the adapter appends one trailing
+newline when the whole system prompt is exactly a Claude Code or Agent SDK identity line, and the
+switch is then served. OAuth requests and any longer system prompt are sent unchanged. This
+compatibility adjustment does not resolve a genuine quota or billing failure: if new sessions on
+the same key also fail, check the key's organization balance.
+
 ## Tier defaults for CLI and external launchers
 
 In the Claude Code tab, select an Opus, Sonnet, Haiku or Fable default and **Save**.
