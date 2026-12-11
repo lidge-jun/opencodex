@@ -219,6 +219,7 @@ import { dispatchOllamaRoute } from "./ollama-routes";
 import { isGeminiNativePath } from "../gemini-native-paths";
 import { geminiError } from "../gemini-inbound";
 import { dispatchGeminiRoute } from "./gemini-routes";
+import { dispatchKeyScopedRead } from "./key-scoped-reads";
 
 import { readyProtocolMetadata } from "../../remote/protocol";
 import { homeInstanceId, stampServedBy } from "../../remote/served-by";
@@ -847,20 +848,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         );
       }
 
-      if (url.pathname === "/v1/usage" && req.method === "GET") {
-        const { handleHubUsage } = await import("../hub-usage");
-        return handleHubUsage(req, config, policy);
-      }
-
-      if (url.pathname === "/v1/usage/windows" && req.method === "GET") {
-        const { handleHubUsageWindows } = await import("../hub-usage-windows");
-        return handleHubUsageWindows(req, config, policy);
-      }
-
-      if (url.pathname === "/v1/key/info" && req.method === "GET") {
-        const { handleApiKeyInfo } = await import("../api-key-budgets/key-info");
-        return handleApiKeyInfo(req, config, policy);
-      }
+      const keyScopedRead = dispatchKeyScopedRead(req, url, config, policy);
+      if (keyScopedRead) return keyScopedRead;
 
       if (url.pathname === "/v1/hub-state" && (req.method === "GET" || req.method === "HEAD")) {
         // #4236: a connected client had no way to learn which providers this hub can actually
