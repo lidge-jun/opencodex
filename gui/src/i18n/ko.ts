@@ -2638,7 +2638,9 @@ export const ko: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "앞서 선택한 크레딧의 결과를 기다리는 중",
   "codexAuth.resetCreditRetrySame": "같은 요청 다시 시도",
   "codexAuth.resetCreditConflict": "이 계정의 다른 리셋 크레딧 요청이 아직 확정되지 않아 아무것도 사용되지 않았습니다. 그 요청을 먼저 다시 시도하세요.",
-  "codexAuth.resetCreditPreviousServerUnknown": "이전 초기화 요청에는 서버 정보가 없습니다. 사용했던 서버에서 처리 결과를 확인하세요. 추가 초기화가 필요하면 새 탭을 여세요.",
+  "codexAuth.resetCreditPreviousServerUnknown": "이 요청을 보낸 서버나 계정을 확인할 수 없습니다. 아래 작업 ID를 복사한 뒤 요청을 보낸 서버에서 처리 결과를 조회하세요. 결과를 확인할 때까지 이 탭을 열어 두세요.",
+  "codexAuth.resetCreditOutcomeGuide": "기록된 처리 결과 조회 방법",
+  "codexAuth.resetCreditAccountUnverified": "서버에서 이 크레딧이 화면에 표시된 계정의 것인지 확인할 수 없습니다. 계정 목록을 새로 고친 뒤 이 창을 다시 여세요. 이전 버전의 서버는 업데이트가 필요할 수 있습니다.",
   "codexAuth.resetCreditRelayUpgrade": "이 릴레이에서는 크레딧 초기화를 처리할 서버를 확인할 수 없습니다. 릴레이를 업데이트하거나 사용하려는 서버의 대시보드를 직접 여세요.",
 
   // grok reset coupons (xAI account rows)

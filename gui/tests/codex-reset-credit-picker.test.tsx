@@ -19,6 +19,8 @@ import type { TFn } from "../src/i18n/shared";
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ACCOUNT_RECEIPT = "uai1_" + "a".repeat(64);
+const OTHER_RECEIPT = "uai1_" + "b".repeat(64);
 const DAY = 86_400_000;
 const inDays = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 
@@ -29,7 +31,7 @@ let host: HTMLElement;
 let root: Root | null = null;
 let originalFetch: typeof globalThis.fetch;
 
-type Posted = { route: "consume" | "consume-selected"; accountId?: string; creditId?: string; operationId?: string };
+type Posted = { route: "consume-confirmed"; accountId?: string; accountReceipt?: string; creditId?: string; operationId?: string };
 let posts: Posted[];
 let creditTraffic: { url: string; expectedTarget: string | null }[];
 /** Per-account GET handlers; each returns a promise so a test can hold or reorder answers. */
@@ -39,7 +41,7 @@ let machineStatus: () => Response;
 
 const quotaAutoRefresh = { fiveHourAvailable: false, weeklyAvailable: false, fiveHourEnabled: false, weeklyEnabled: false };
 const poolAccount = (id: string, email: string): CodexAccountEntry => ({
-  id, email, isMain: false, paused: false, priority: 0, autoSwitchThresholdOverride: null,
+  id, email, upstreamAccountKey: ACCOUNT_RECEIPT, isMain: false, paused: false, priority: 0, autoSwitchThresholdOverride: null,
   hasCredential: true, quota: { resetCredits: 3, updatedAt: 1 }, quotaAutoRefresh,
 });
 
@@ -119,11 +121,10 @@ beforeEach(() => {
       }
       if (path === "/api/codex-auth/reset-credits") {
         const handler = creditsFor[url.searchParams.get("accountId") ?? ""];
-        return handler ? handler(init?.signal) : Response.json({ credits: [] });
+        return handler ? handler(init?.signal) : Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [] });
       }
-      if ((path === "/api/codex-auth/reset-credits/consume" || path === "/api/codex-auth/reset-credits/consume-selected")
-        && init?.method === "POST") {
-        const route = url.pathname.endsWith("/consume-selected") ? "consume-selected" : "consume";
+      if (path === "/api/codex-auth/reset-credits/consume-confirmed" && init?.method === "POST") {
+        const route = "consume-confirmed";
         posts.push({ route, ...(JSON.parse(String(init.body)) as Omit<Posted, "route">) });
         return consume();
       }
@@ -202,7 +203,7 @@ test("usable credits sort by actual expiry, undated and unparseable last, ties s
 });
 
 test("choosing a non-default credit posts its id only after the final confirmation", async () => {
-  creditsFor["pool-a"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   await mountPool([poolAccount("pool-a", "a@example.test")]);
   await openPopup("a@example.test");
 
@@ -223,14 +224,14 @@ test("choosing a non-default credit posts its id only after the final confirmati
 
   await click(buttonByText("Redeem 1 reset"));
   expect(posts).toHaveLength(1);
-  expect(posts[0]!.route).toBe("consume-selected");
+  expect(posts[0]!.route).toBe("consume-confirmed");
   expect(posts[0]!.accountId).toBe("pool-a");
   expect(posts[0]!.creditId).toBe("cr-late");
   expect(posts[0]!.operationId).toMatch(UUID);
 });
 
 test("cancelling the confirmation or closing the dialog posts nothing", async () => {
-  creditsFor["pool-a"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   await mountPool([poolAccount("pool-a", "a@example.test")]);
   await openPopup("a@example.test");
   await click(buttonByText("Review reset"));
@@ -242,7 +243,7 @@ test("cancelling the confirmation or closing the dialog posts nothing", async ()
 });
 
 test("a double click on the final confirmation posts once", async () => {
-  creditsFor["pool-a"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   let release!: () => void;
   consume = () => new Promise((resolve) => { release = () => resolve(Response.json({ code: "reset", remaining: 2 })); });
   await mountPool([poolAccount("pool-a", "a@example.test")]);
@@ -260,7 +261,7 @@ test("a double click on the final confirmation posts once", async () => {
 });
 
 test("an in-flight selected request is persisted before dispatch", async () => {
-  creditsFor["pool-flight"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-flight"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   consume = () => new Promise(() => {});
   await mountPool([poolAccount("pool-flight", "flight@example.test")]);
   await openPopup("flight@example.test");
@@ -278,7 +279,7 @@ test("an in-flight selected request is persisted before dispatch", async () => {
 });
 
 test("a selected request is not dispatched when session storage cannot persist it", async () => {
-  creditsFor["pool-storage"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-storage"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   await mountPool([poolAccount("pool-storage", "storage@example.test")]);
   await openPopup("storage@example.test");
   await click(buttonByText("Review reset"));
@@ -289,7 +290,7 @@ test("a selected request is not dispatched when session storage cannot persist i
 });
 
 test("an unknown outcome holds the chosen credit across close and reopen, and retries only that same request", async () => {
-  creditsFor["pool-retry"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-retry"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   consume = async () => new Response("upstream", { status: 502 });
   await mountPool([poolAccount("pool-retry", "r@example.test")]);
   await openPopup("r@example.test");
@@ -310,11 +311,11 @@ test("an unknown outcome holds the chosen credit across close and reopen, and re
   await click(buttonByText("Retry same request"));
   expect(posts).toHaveLength(2);
   expect(posts[1]).toEqual(posts[0]!);
-  expect(posts[0]).toEqual(expect.objectContaining({ route: "consume-selected", creditId: "cr-mid" }));
+  expect(posts[0]).toEqual(expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, creditId: "cr-mid" }));
 });
 
 test("a held retry reports storage failure without sending another request", async () => {
-  creditsFor["pool-held-storage"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-held-storage"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   consume = async () => new Response("upstream", { status: 502 });
   await mountPool([poolAccount("pool-held-storage", "held-storage@example.test")]);
   await openPopup("held-storage@example.test");
@@ -328,25 +329,25 @@ test("a held retry reports storage failure without sending another request", asy
 });
 
 test("a 404 from the targeted route is reported as unknown, held, and never retried as a generic spend", async () => {
-  creditsFor["pool-404"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-404"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   consume = async () => Response.json({ error: "Not found" }, { status: 404 });
   await mountPool([poolAccount("pool-404", "nf@example.test")]);
   await openPopup("nf@example.test");
   await click(buttonByText("Review reset"));
   await click(buttonByText("Redeem 1 reset"));
-  expect(posts.map((p) => p.route)).toEqual(["consume-selected"]);
+  expect(posts.map((p) => p.route)).toEqual(["consume-confirmed"]);
   expect(host.textContent).toContain("answered HTTP 404, so it is unknown whether the chosen credit was used");
   expect(host.textContent).not.toContain("was not used");
   expect(heldId()).toBe("cr-soon");
   await click(buttonByText("Retry same request"));
-  expect(posts.map((p) => p.route)).toEqual(["consume-selected", "consume-selected"]);
+  expect(posts.map((p) => p.route)).toEqual(["consume-confirmed", "consume-confirmed"]);
   expect(posts[1]).toEqual(posts[0]!);
 });
 
 test("ambiguous spend of B, then B unlisted at zero count: no spend on open, same-id retry of B, then A is choosable", async () => {
   const B = MIXED[3]!; // cr-mid
   const A = MIXED[0]!; // cr-late
-  creditsFor["pool-amb"] = async () => Response.json({ credits: [A, B] });
+  creditsFor["pool-amb"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [A, B] });
   consume = async () => { throw new TypeError("network timeout"); };
   const withCount = (count: number) => [{ ...poolAccount("pool-amb", "amb@example.test"), quota: { resetCredits: count, updatedAt: 1 } }];
   await mountPool(withCount(3));
@@ -356,12 +357,12 @@ test("ambiguous spend of B, then B unlisted at zero count: no spend on open, sam
   await click(buttonByText("Redeem 1 reset"));
   expect(heldId()).toBe("cr-mid");
   const first = posts[0]!;
-  expect(first).toEqual(expect.objectContaining({ route: "consume-selected", creditId: "cr-mid" }));
+  expect(first).toEqual(expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, creditId: "cr-mid" }));
   expect(first.operationId).toMatch(UUID);
   await click(buttonByText("Close"));
 
   // The refresh shows B gone and a zero balance; the badge still opens the pending retry.
-  creditsFor["pool-amb"] = async () => Response.json({ credits: [A] });
+  creditsFor["pool-amb"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [A] });
   await remountPool(withCount(0));
   await openPopup("amb@example.test", 0);
   expect(posts).toHaveLength(1);
@@ -382,12 +383,12 @@ test("ambiguous spend of B, then B unlisted at zero count: no spend on open, sam
   await click(buttonByText("Review reset"));
   await click(buttonByText("Redeem 1 reset"));
   expect(posts).toHaveLength(3);
-  expect(posts[2]).toEqual(expect.objectContaining({ route: "consume-selected", creditId: "cr-late" }));
+  expect(posts[2]).toEqual(expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, creditId: "cr-late" }));
   expect(posts[2]!.operationId).not.toBe(first.operationId);
 });
 
 test("an upstream 400 after dispatch is held, and B is retried with the same UUID", async () => {
-  creditsFor["pool-u400"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-u400"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   consume = async () => Response.json({ error: "Upstream error 400" }, { status: 400 });
   await mountPool([poolAccount("pool-u400", "u400@example.test")]);
   await openPopup("u400@example.test");
@@ -401,12 +402,12 @@ test("an upstream 400 after dispatch is held, and B is retried with the same UUI
   consume = async () => Response.json({ code: "reset", replayed: true });
   await click(buttonByText("Retry same request"));
   expect(posts).toEqual([posts[0]!, posts[0]!]);
-  expect(posts[0]).toEqual(expect.objectContaining({ route: "consume-selected", creditId: "cr-mid" }));
+  expect(posts[0]).toEqual(expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, creditId: "cr-mid" }));
   expect(host.querySelector("dialog")).toBeNull();
 });
 
 test("a definite no_credit ends the attempt and a pre-dispatch refusal keeps the same id", async () => {
-  creditsFor["pool-def"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-def"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   consume = async () => Response.json({ code: "capacity", error: "reset_credit_ledger_capacity" }, { status: 503 });
   await mountPool([poolAccount("pool-def", "d@example.test")]);
   await openPopup("d@example.test");
@@ -424,7 +425,7 @@ test("a definite no_credit ends the attempt and a pre-dispatch refusal keeps the
 });
 
 test("a server without credit ids keeps the count-only spend and says OpenAI picks the credit", async () => {
-  creditsFor["pool-a"] = async () => Response.json({ credits: [
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [
     { granted_at: "2026-10-01T00:00:00Z", expires_at: inDays(20) },
     { granted_at: "2026-11-01T00:00:00Z", expires_at: inDays(3) },
   ] });
@@ -438,7 +439,7 @@ test("a server without credit ids keeps the count-only spend and says OpenAI pic
   expect(host.textContent).not.toContain("will be used");
   expect(host.textContent).toContain("This uses one available reset to restore eligible usage limits.");
   await click(buttonByText("Redeem 1 reset"));
-  expect(posts).toEqual([{ route: "consume", accountId: "pool-a" }]);
+  expect(posts).toEqual([{ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-a" }]);
 });
 
 test("nothing can be spent while credit details load, and a late answer for another popup is ignored", async () => {
@@ -447,9 +448,9 @@ test("nothing can be spent while credit details load, and a late answer for anot
   let signalA: AbortSignal | null | undefined;
   creditsFor["pool-a"] = signal => new Promise((resolve) => {
     signalA = signal;
-    answerA = () => resolve(Response.json({ credits: [MIXED[0]] }));
+    answerA = () => resolve(Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [MIXED[0]] }));
   });
-  creditsFor["pool-b"] = () => new Promise((resolve) => { answerB = () => resolve(Response.json({ credits: [MIXED[2]] })); });
+  creditsFor["pool-b"] = () => new Promise((resolve) => { answerB = () => resolve(Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [MIXED[2]] })); });
   await mountPool([poolAccount("pool-a", "a@example.test"), poolAccount("pool-b", "b@example.test")]);
 
   await openPopup("a@example.test");
@@ -468,7 +469,7 @@ test("nothing can be spent while credit details load, and a late answer for anot
   expect(host.querySelector(".card-sub")?.textContent).toContain("b@example.test");
   await click(buttonByText("Review reset"));
   await click(buttonByText("Redeem 1 reset"));
-  expect(posts).toEqual([expect.objectContaining({ route: "consume-selected", accountId: "pool-b", creditId: "cr-soon" })]);
+  expect(posts).toEqual([expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-b", creditId: "cr-soon" })]);
 });
 
 /** Shared-modal checks. The current and the classic pool render this same component with the same props. */
@@ -477,7 +478,7 @@ async function renderModal(props: Partial<Parameters<typeof CodexAccountResetMod
   const { createRoot } = await import("react-dom/client");
   const account = poolAccount("pool-a", "a@example.test");
   const base = {
-    resetPopup: account, resetConfirm: false, creditDetails: MIXED, creditDetailsLoading: false, redeeming: false,
+    resetPopup: account, resetConfirm: false, creditDetails: MIXED, creditDetailsLoading: false, redeeming: false, accountReceipt: ACCOUNT_RECEIPT,
     onClose: () => {}, onShowConfirm: () => {}, onCancelConfirm: () => {},
     onRedeemCredit: async () => undefined, holdScope: "modal-test",
   };
@@ -539,7 +540,7 @@ async function renderTargetPool(target: ReturnType<typeof setTarget>, controller
   const { createRoot } = await import("react-dom/client");
   await act(async () => {
     root ??= createRoot(host);
-    root.render(<LanguageProvider><CodexAccountPool {...target} controller={controller} /></LanguageProvider>);
+    root.render(<LanguageProvider><CodexAccountPool key={target.targetKey} {...target} controller={controller} /></LanguageProvider>);
   });
   await settle();
 }
@@ -563,7 +564,7 @@ for (const identified of [true, false]) {
   test(`a relay re-pair before confirmation refuses a stale ${identified ? "chosen" : "count-only"} spend`, async () => {
     const email = "relay@example.test";
     const controller = makeController([poolAccount("pool-relay", email)]);
-    creditsFor["pool-relay"] = async () => Response.json({ credits: identified ? MIXED : NO_IDS });
+    creditsFor["pool-relay"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: identified ? MIXED : NO_IDS });
     const first = setTarget("https://a.example.test", "relay");
     await renderTargetPool(first, controller);
     await openPopup(email);
@@ -581,8 +582,8 @@ for (const identified of [true, false]) {
     await click(buttonByText("Review reset"));
     await click(buttonByText("Redeem 1 reset"));
     expect(posts).toEqual([identified
-      ? expect.objectContaining({ route: "consume-selected", accountId: "pool-relay", creditId: "cr-mid", operationId: expect.stringMatching(UUID) })
-      : { route: "consume", accountId: "pool-relay" }]);
+      ? expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-relay", creditId: "cr-mid", operationId: expect.stringMatching(UUID) })
+      : { route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-relay" }]);
     expect(creditTraffic.map((r) => r.expectedTarget)).toEqual([first.targetKey, second.targetKey, second.targetKey]);
   });
 }
@@ -591,7 +592,7 @@ test("a late detail response cannot enable a stale dialog during the relay rende
   const email = "late-read@example.test";
   let release!: () => void;
   creditsFor["pool-late-read"] = () => new Promise((resolve) => {
-    release = () => resolve(Response.json({ credits: MIXED }));
+    release = () => resolve(Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED }));
   });
   const controller = makeController([poolAccount("pool-late-read", email)]);
   await renderTargetPool(setTarget("https://a.example.test", "relay"), controller);
@@ -608,7 +609,7 @@ test("an older relay cannot read credit details, and a same-hub downgrade cannot
   const email = "legacy-relay@example.test";
   const origin = "https://a.example.test";
   const controller = makeController([poolAccount("pool-legacy-relay", email)]);
-  creditsFor["pool-legacy-relay"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-legacy-relay"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   const old = setTarget(origin, "relay", false);
   await renderTargetPool(old, controller);
   await openPopup(email);
@@ -629,7 +630,7 @@ test("a detail response received after a same-hub capability downgrade cannot en
   const email = "downgrade-read@example.test";
   const origin = "https://a.example.test";
   let release!: () => void;
-  creditsFor["pool-downgrade-read"] = () => new Promise(resolve => { release = () => resolve(Response.json({ credits: MIXED })); });
+  creditsFor["pool-downgrade-read"] = () => new Promise(resolve => { release = () => resolve(Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED })); });
   await renderTargetPool(setTarget(origin, "relay"), makeController([poolAccount("pool-downgrade-read", email)]));
   await openPopup(email);
   setTarget(origin, "relay", false);
@@ -645,18 +646,24 @@ test("an old relay-URL hold has no proven hub and cannot be retried or replaced"
   const account = poolAccount("pool-legacy-hold", email);
   const target = setTarget("https://a.example.test", "relay");
   const key = JSON.stringify([target.apiBase, account.id]);
-  const stored = JSON.stringify({ [key]: { creditId: "cr-mid", operationId: crypto.randomUUID() } });
+  const operationId = crypto.randomUUID();
+  const stored = JSON.stringify({ [key]: { creditId: "cr-mid", operationId } });
   win.sessionStorage.setItem("ocx.codexResetCreditHolds.v1", stored);
   await renderTargetPool(target, makeController([account]));
   await openPopup(email);
-  expect(host.textContent).toContain(en["codexAuth.resetCreditPreviousServerUnknown"]);
-  expect(host.querySelector("dialog")).toBeNull();
+  expect(host.querySelector("dialog")?.textContent).toContain(operationId);
+  expect(host.querySelector("dialog")?.textContent).toContain("cr-mid");
+  const guide = host.querySelector("dialog a")?.getAttribute("href");
+  expect(guide).toContain("/reference/management-api/#");
+  expect(guide).not.toContain(operationId);
+  expect(guide).not.toContain("cr-mid");
+  expect(buttonByText("Retry same request")).toBeNull();
   expect(creditTraffic).toEqual([]);
   expect(win.sessionStorage.getItem("ocx.codexResetCreditHolds.v1")).toBe(stored);
   const controller = makeController([account]);
   await renderTargetPool(setTarget(target.targetKey, "direct"), controller);
   await openPopup(email);
-  expect(host.querySelector("dialog")).toBeNull();
+  expect(host.querySelector("dialog")?.textContent).toContain(operationId);
   expect(creditTraffic).toEqual([]);
   expect(win.sessionStorage.getItem("ocx.codexResetCreditHolds.v1")).toBe(stored);
 });
@@ -665,7 +672,7 @@ test("a refused retry preserves the original held credit across a same-target re
   const email = "retry-guard@example.test";
   const target = setTarget("https://a.example.test", "relay");
   const controller = makeController([poolAccount("pool-guard", email)]);
-  creditsFor["pool-guard"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-guard"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   consume = async () => new Response(null, { status: 502 });
   await renderTargetPool(target, controller);
   await openPopup(email);
@@ -689,7 +696,7 @@ test("a late direct-target spend cannot refresh or close a replacement dialog fo
   const controller = makeController([poolAccount("pool-direct", email)]);
   const refreshes: boolean[] = [];
   controller.load = async (refresh) => { if (refresh) refreshes.push(refresh); return true; };
-  creditsFor["pool-direct"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-direct"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   let release!: () => void;
   consume = () => new Promise((resolve) => { release = () => resolve(Response.json({ code: "reset", remaining: 2 })); });
   const first = setTarget("https://a.example.test", "direct");
@@ -711,7 +718,7 @@ test("a late direct-target spend cannot refresh or close a replacement dialog fo
 
 test("closing and reopening before settlement keeps the original request recoverable without settling the new opening", async () => {
   const email = "reopen@example.test";
-  creditsFor["pool-reopen"] = async () => Response.json({ credits: MIXED });
+  creditsFor["pool-reopen"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
   let release!: () => void;
   consume = () => new Promise((resolve) => { release = () => resolve(Response.json({ code: "reset" })); });
   await mountPool([poolAccount("pool-reopen", email)]);
@@ -735,7 +742,7 @@ test("a count-only spend stays locked across reopen and releases only its origin
   const controller = makeController([poolAccount("pool-count-reopen", email)]);
   const refreshes: boolean[] = [];
   controller.load = async (refresh) => { if (refresh) refreshes.push(refresh); return true; };
-  creditsFor["pool-count-reopen"] = async () => Response.json({ credits: NO_IDS });
+  creditsFor["pool-count-reopen"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: NO_IDS });
   let release!: () => void;
   consume = () => new Promise(resolve => { release = () => resolve(Response.json({ code: "reset", remaining: 2 })); });
   const first = setTarget("https://a.example.test", "relay");
@@ -747,7 +754,7 @@ test("a count-only spend stays locked across reopen and releases only its origin
   await openPopup(email);
   expect(buttonByText("Review reset")?.disabled).toBe(true);
   await click(buttonByText("Review reset"));
-  expect(posts).toEqual([{ route: "consume", accountId: "pool-count-reopen" }]);
+  expect(posts).toEqual([{ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-count-reopen" }]);
 
   await renderTargetPool(setTarget("https://b.example.test", "relay"), controller);
   await openPopup(email);
@@ -763,11 +770,244 @@ test("a count-only spend stays locked across reopen and releases only its origin
   consume = async () => Response.json({ code: "reset", remaining: 1 });
   await click(buttonByText("Redeem 1 reset"));
   expect(posts).toEqual([posts[0]!, posts[0]!]);
-  expect(creditTraffic.filter(r => r.url.endsWith("/consume")).map(r => r.expectedTarget))
+  expect(creditTraffic.filter(r => r.url.endsWith("/consume-confirmed")).map(r => r.expectedTarget))
     .toEqual([first.targetKey, first.targetKey]);
 });
 
 const NO_IDS = MIXED.map(({ id: _id, ...credit }) => credit);
+
+test("returning to a remounted relay pool waits for its pending count-only POST before reading inventory", async () => {
+  const account = poolAccount("pool-roundtrip", "roundtrip@example.test");
+  const controller = makeController([account]);
+  const a = "https://a.example.test", b = "https://b.example.test";
+  const refreshes: boolean[] = [];
+  controller.load = async refresh => { if (refresh) refreshes.push(true); return true; };
+  creditsFor[account.id] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: NO_IDS });
+  let release!: () => void;
+  consume = () => new Promise(resolve => { release = () => resolve(Response.json({ code: "reset" })); });
+  await renderTargetPool(setTarget(a, "relay"), controller);
+  await openPopup(account.email!);
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  await renderTargetPool(setTarget(b, "relay"), controller);
+  await openPopup(account.email!);
+  expect(buttonByText("Review reset")?.disabled).toBe(false);
+  await renderTargetPool(setTarget(a, "relay"), controller);
+  await openPopup(account.email!);
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  expect(creditTraffic.map(r => r.expectedTarget)).toEqual([a, a, b]);
+  await click(buttonByText("Review reset"));
+  expect(posts).toHaveLength(1);
+  creditsFor[account.id] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
+  await act(async () => { release(); });
+  await settle();
+  expect(creditTraffic.map(r => r.expectedTarget)).toEqual([a, a, b, a]);
+  expect(checkedId()).toBe("cr-soon");
+  expect(refreshes).toEqual([]);
+  expect(host.textContent).not.toContain(en["codexAuth.resetSuccessGeneric"]);
+});
+
+test("a dismissed count-only spend refreshes and reports once while a new opening waits for fresh inventory", async () => {
+  const account = poolAccount("pool-dismissed", "dismissed@example.test");
+  const controller = makeController([account]);
+  let reads = 0, refreshes = 0;
+  creditsFor[account.id] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: ++reads === 1 ? NO_IDS : MIXED });
+  let finishPost!: () => void, finishRefresh!: () => void;
+  consume = () => new Promise(resolve => { finishPost = () => resolve(Response.json({ code: "reset", remaining: 2 })); });
+  controller.load = async refresh => {
+    if (refresh) { refreshes++; await new Promise<void>(resolve => { finishRefresh = resolve; }); }
+    return true;
+  };
+  await renderTargetPool(setTarget("https://a.example.test", "direct"), controller);
+  await openPopup(account.email!);
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  await click(host.querySelector("button.modal-backdrop-dismiss"));
+  await openPopup(account.email!);
+  await act(async () => { finishPost(); });
+  await settle();
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  expect([reads, refreshes]).toEqual([1, 1]);
+  await act(async () => { finishRefresh(); });
+  await settle();
+  expect([reads, refreshes]).toEqual([2, 1]);
+  expect((host.textContent ?? "").match(/Rate limits reset!/g)).toHaveLength(1);
+  expect(checkedId()).toBe("cr-soon");
+  expect(buttonByText("Review reset")?.disabled).toBe(false);
+  expect(posts).toHaveLength(1);
+});
+
+test("a same-hub downgrade during a chosen POST releases the mounted retry without refreshing or closing", async () => {
+  const account = poolAccount("pool-downgrade-post", "downgraded@example.test");
+  const controller = makeController([account]);
+  let refreshes = 0;
+  controller.load = async refresh => { if (refresh) refreshes++; return true; };
+  creditsFor[account.id] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
+  let release!: () => void;
+  consume = () => new Promise(resolve => { release = () => resolve(Response.json({ code: "reset" })); });
+  const a = "https://a.example.test";
+  await renderTargetPool(setTarget(a, "relay"), controller);
+  await openPopup(account.email!);
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  setTarget(a, "relay", false);
+  await act(async () => { release(); });
+  await settle();
+  expect(refreshes).toBe(0);
+  expect(host.textContent).not.toContain(en["codexAuth.resetSuccessGeneric"]);
+  setTarget(a, "relay");
+  expect(buttonByText("Retry same request")?.disabled).toBe(false);
+  consume = async () => Response.json({ code: "already_redeemed" });
+  await click(buttonByText("Retry same request"));
+  expect(posts).toEqual([posts[0]!, posts[0]!]);
+});
+
+test("inventory without the displayed account's verified receipt permits neither kind of spend", async () => {
+  const account = poolAccount("pool-unverified", "unverified@example.test");
+  await mountPool([account]);
+  for (const [accountReceipt, credits] of [[undefined, MIXED], ["bad", MIXED], [OTHER_RECEIPT, NO_IDS]] as const) {
+    creditsFor[account.id] = async () => Response.json({ accountReceipt, credits });
+    await openPopup(account.email!);
+    expect(host.textContent).toContain(en["codexAuth.resetCreditAccountUnverified"]);
+    expect(buttonByText("Review reset")?.disabled).toBe(true);
+    expect(options()).toHaveLength(0);
+    await click(host.querySelector("button.modal-backdrop-dismiss"));
+  }
+  expect(creditTraffic.every(r => new URL(r.url).searchParams.get("confirmAccount") === "1")).toBe(true);
+  expect(posts).toHaveLength(0);
+});
+
+test("an unresolved chosen operation cannot be rebound to another login or retried without its original receipt", async () => {
+  const account = poolAccount("main", "native@example.test");
+  const original = { ...account, isMain: true };
+  const controller = makeController([]);
+  controller.accounts = [original];
+  const target = setTarget("https://a.example.test", "direct");
+  creditsFor.__main__ = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
+  consume = async () => new Response(null, { status: 502 });
+  await renderTargetPool(target, controller);
+  await openPopup(account.email!);
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  const key = JSON.stringify([target.targetKey, "__main__"]);
+  const storage = () => JSON.parse(win.sessionStorage.getItem("ocx.codexResetCreditHolds.v1")!);
+  expect(storage()[key].accountReceipt).toBe(ACCOUNT_RECEIPT);
+  await click(buttonByText("Close"));
+  creditsFor.__main__ = async () => Response.json({ accountReceipt: OTHER_RECEIPT, credits: MIXED });
+  await openPopup(account.email!);
+  expect(host.querySelector("dialog")?.textContent).toContain(posts[0]!.operationId!);
+  expect(buttonByText("Retry same request")).toBeNull();
+  expect(posts).toHaveLength(1);
+  expect(storage()[key].accountReceipt).toBe(ACCOUNT_RECEIPT);
+  await click(buttonByText("Close"));
+
+  const b = setTarget("https://b.example.test", "direct");
+  const old = { creditId: "legacy-credit", operationId: crypto.randomUUID() };
+  win.sessionStorage.setItem("ocx.codexResetCreditHolds.v1", JSON.stringify({ [JSON.stringify([b.targetKey, "__main__"])]: old }));
+  await renderTargetPool(b, controller);
+  const before = creditTraffic.length;
+  await openPopup(account.email!);
+  expect(host.querySelector("dialog")?.textContent).toContain(old.operationId);
+  expect(buttonByText("Retry same request")).toBeNull();
+  expect(creditTraffic).toHaveLength(before);
+});
+
+for (const selected of [true, false]) {
+  test(`a changed account retires the ${selected ? "chosen" : "count-only"} confirmation and requires a new review`, async () => {
+    const account = poolAccount("pool-changed", "changed@example.test");
+    const controller = makeController([account]);
+    const target = setTarget("https://a.example.test", "direct");
+    let reads = 0, refreshes = 0;
+    controller.load = async refresh => { if (refresh) refreshes++; return true; };
+    creditsFor[account.id] = async () => Response.json({
+      accountReceipt: ++reads === 1 ? ACCOUNT_RECEIPT : OTHER_RECEIPT, credits: selected ? MIXED : NO_IDS,
+    });
+    consume = async () => Response.json({ code: "account_changed" }, { status: 409 });
+    await renderTargetPool(target, controller);
+    await openPopup(account.email!);
+    await click(buttonByText("Review reset"));
+    await click(buttonByText("Redeem 1 reset"));
+    expect(host.querySelector("dialog")).toBeNull();
+    expect(host.textContent).toContain(en["codexAuth.resetCreditAccountUnverified"]);
+    expect([reads, refreshes, posts.length]).toEqual([1, 1, 1]);
+
+    await renderTargetPool(target, makeController([{ ...account, upstreamAccountKey: OTHER_RECEIPT }]));
+    await openPopup(account.email!);
+    expect(heldId()).toBeNull();
+    expect(buttonByText("Redeem 1 reset")).toBeNull();
+    await click(buttonByText("Review reset"));
+    expect(posts).toHaveLength(1);
+    consume = async () => Response.json({ code: "reset" });
+    await click(buttonByText("Redeem 1 reset"));
+    expect(reads).toBe(2);
+    expect(posts.map(p => p.accountReceipt)).toEqual([ACCOUNT_RECEIPT, OTHER_RECEIPT]);
+  });
+}
+
+test("a changed account while retrying preserves the earlier unresolved credit and operation id", async () => {
+  const account = poolAccount("pool-changed-retry", "retry@example.test");
+  creditsFor[account.id] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
+  consume = async () => new Response(null, { status: 502 });
+  await mountPool([account]);
+  await openPopup(account.email!);
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  const stored = win.sessionStorage.getItem("ocx.codexResetCreditHolds.v1");
+  expect(stored).toContain(posts[0]!.operationId!);
+  consume = async () => Response.json({ code: "account_changed" }, { status: 409 });
+  await click(buttonByText("Retry same request"));
+  expect(host.querySelector("dialog")).toBeNull();
+  expect(win.sessionStorage.getItem("ocx.codexResetCreditHolds.v1")).toBe(stored);
+  expect(posts).toEqual([posts[0]!, posts[0]!]);
+});
+
+test("a late account change refreshes the same pool without closing another account's confirmation", async () => {
+  const a = poolAccount("pool-changed-a", "a@example.test");
+  const b = poolAccount("pool-changed-b", "b@example.test");
+  const controller = makeController([a, b]);
+  let refreshes = 0;
+  controller.load = async refresh => { if (refresh) refreshes++; return true; };
+  creditsFor[a.id] = creditsFor[b.id] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED });
+  let release!: () => void;
+  consume = () => new Promise(resolve => { release = () => resolve(Response.json({ code: "account_changed" }, { status: 409 })); });
+  await renderTargetPool(setTarget("https://a.example.test", "direct"), controller);
+  await openPopup(a.email!);
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  await click(buttonByText("Close"));
+  await openPopup(b.email!);
+  await click(buttonByText("Review reset"));
+  await act(async () => { release(); });
+  await settle();
+  expect(buttonByText("Redeem 1 reset")?.disabled).toBe(false);
+  expect(host.textContent).not.toContain(en["codexAuth.resetCreditAccountUnverified"]);
+  expect(refreshes).toBe(1);
+  expect(posts).toHaveLength(1);
+});
+
+test("the post-settlement inventory's zero available count retires the last count-only credit", async () => {
+  const account = poolAccount("pool-last", "last@example.test");
+  let reads = 0;
+  creditsFor[account.id] = async () => {
+    const first = ++reads === 1;
+    return Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: first ? NO_IDS : [], available_count: first ? 1 : 0 });
+  };
+  let release!: () => void;
+  consume = () => new Promise(resolve => { release = () => resolve(Response.json({ code: "reset", remaining: 0 })); });
+  await mountPool([account]);
+  await openPopup(account.email!);
+  expect(host.querySelector("dialog")?.textContent).toContain("Available resets: 1");
+  await click(buttonByText("Review reset"));
+  await click(buttonByText("Redeem 1 reset"));
+  await click(host.querySelector("button.modal-backdrop-dismiss"));
+  await openPopup(account.email!);
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  await act(async () => { release(); });
+  await settle();
+  expect(host.querySelector("dialog")?.textContent).toContain(en["codexAuth.noResetCredits"]);
+  expect(buttonByText("Review reset")).toBeNull();
+  expect([reads, posts.length]).toEqual([2, 1]);
+});
 
 test("a credit-aware confirmation never degrades to the count-only spend when every id disappears", async () => {
   const requests: unknown[] = [];
@@ -831,14 +1071,14 @@ test("a failed detail read spends nothing, while a successful id-less read keeps
   expect(requests).toEqual([undefined]);
 });
 
-test("redeemResetCredit sends a chosen id only to the targeted route, and the legacy body unchanged", async () => {
+test("redeemResetCredit sends both count-only and selected requests to the receipt-enforcing route", async () => {
   const t = ((key: string) => key) as TFn;
   consume = async () => Response.json({ code: "reset" });
-  await redeemResetCredit("", "acct-1", t, async () => true);
-  await redeemResetCredit("", "acct-1", t, async () => true, { creditId: "cr-1", operationId: "op-1" });
+  await redeemResetCredit("", "acct-1", t, async () => true, undefined, fetch, ACCOUNT_RECEIPT);
+  await redeemResetCredit("", "acct-1", t, async () => true, { creditId: "cr-1", operationId: "op-1" }, fetch, ACCOUNT_RECEIPT);
   expect(posts).toEqual([
-    { route: "consume", accountId: "acct-1" },
-    { route: "consume-selected", accountId: "acct-1", creditId: "cr-1", operationId: "op-1" },
+    { route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "acct-1" },
+    { route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "acct-1", creditId: "cr-1", operationId: "op-1" },
   ]);
 });
 
@@ -861,10 +1101,10 @@ test("redeemResetCredit classifies chosen-credit answers as settled, unknown or 
   ];
   for (const [answer, attempt, toast] of cases) {
     consume = answer;
-    const result = await redeemResetCredit("", "acct-1", t, async () => true, request);
+    const result = await redeemResetCredit("", "acct-1", t, async () => true, request, fetch, ACCOUNT_RECEIPT);
     expect([result.attempt, result.toast]).toEqual([attempt, toast]);
   }
-  expect(new Set(posts.map((p) => p.route))).toEqual(new Set(["consume-selected"]));
+  expect(new Set(posts.map((p) => p.route))).toEqual(new Set(["consume-confirmed"]));
 });
 
 test("redeemResetCredit uses its target-bound fetch and rejects a target change before dispatch", async () => {
@@ -874,8 +1114,8 @@ test("redeemResetCredit uses its target-bound fetch and rejects a target change 
     { creditId: "cr-1", operationId: "op-1" }, async (input) => {
       requests.push(String(input));
       return Response.json({ error: "target_changed" }, { status: 409 });
-    });
-  expect(requests).toEqual(["/relay/api/codex-auth/reset-credits/consume-selected"]);
+    }, ACCOUNT_RECEIPT);
+  expect(requests).toEqual(["/relay/api/codex-auth/reset-credits/consume-confirmed"]);
   expect(result).toEqual({ ok: false, attempt: "rejected", toast: "codexAuth.resetError" });
   expect(posts).toEqual([]);
 });
@@ -885,7 +1125,7 @@ test("an unavailable local target preflight is a definite refusal before dispatc
   const capture = captureApiTarget();
   machineStatus = () => new Response(null, { status: 503 });
   const result = await redeemResetCredit(target.apiBase, "pool-preflight", ((key: string) => key) as TFn,
-    async () => true, { creditId: "cr-1", operationId: "op-1" }, (input, init) => targetFetch(capture, input, init));
+    async () => true, { creditId: "cr-1", operationId: "op-1" }, (input, init) => targetFetch(capture, input, init), ACCOUNT_RECEIPT);
   expect(result.attempt).toBe("rejected");
   expect(creditTraffic).toEqual([]);
 });

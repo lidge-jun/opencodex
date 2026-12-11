@@ -25,6 +25,7 @@ import { useI18n, useT, LOCALES, localeDisplayName, type Locale, type TKey } fro
 import { Notice, Select, ToastNotice, type NoticeTone } from "./ui";
 import { bootstrapApiSession, configureApiTargets, DEVICE_PROOF_CHANGED_EVENT, hasApiSession, hasRememberedDashboardDevice, installApiAuthFetch, logoutApiSession, SESSION_CHANGED_EVENT, SESSION_UNAVAILABLE_EVENT, TARGET_CHANGED_EVENT } from "./api";
 import { createTargetDiscovery } from "./api-target-lifecycle";
+import { useRemoteWorkspaceAvailability } from "./use-remote-workspace-availability";
 import { apiBaseForPlane, apiTargetIdentity, ClientStateChangedError, discoverApiTargets, isConnectedRuntime, runtimeRoleFromDocument, standaloneApiTargets, type ApiTargets } from "./api-targets";
 import { ConnectPairingForm } from "./connect-pairing";
 import { validateRemoteLinkSession } from "./connect-pairing-transport";
@@ -144,7 +145,6 @@ export default function App() {
   const [sharedSessionReady, setSharedSessionReady] = useState(() => hasApiSession("shared"));
   const [sharedSessionEpoch, setSharedSessionEpoch] = useState(0);
   const [hubPairingOpen, setHubPairingOpen] = useState(false);
-  const [remoteWorkspaceAvailableState, setRemoteWorkspaceAvailable] = useState(false);
   const [sessionLoggingOut, setSessionLoggingOut] = useState(false);
   /*
    * Results from the two sidebar orbs used to be `alert()`, which the app's webview draws
@@ -215,16 +215,7 @@ export default function App() {
   const sharedBase = apiBaseForPlane("shared", targets);
   const targetKey = targets.connected ? apiTargetIdentity(targets).key : sharedBase;
 
-  useEffect(() => {
-    if (!sharedSessionReady) return;
-    const controller = new AbortController();
-    void fetch(`${sharedBase}/api/remote-workspace`, { signal: controller.signal, cache: "no-store" })
-      .then(response => response.ok ? response.json() as Promise<{ available?: unknown }> : Promise.reject(new Error("unavailable")))
-      .then(value => { if (!controller.signal.aborted) setRemoteWorkspaceAvailable(value.available === true); })
-      .catch(() => { if (!controller.signal.aborted) setRemoteWorkspaceAvailable(false); });
-    return () => controller.abort();
-  }, [page, sharedSessionReady, sharedBase]);
-  const remoteWorkspaceAvailable = sharedSessionReady && remoteWorkspaceAvailableState;
+  const remoteWorkspaceAvailable = useRemoteWorkspaceAvailability(sharedBase, targetKey, sharedSessionReady, page);
   // The sidebar row that owns this page, and the members its switcher may offer.
   const activeGroup = groupForPage(page);
   const sectionPages = activeGroup ? visibleGroupPages(activeGroup, { remoteWorkspaceAvailable }) : [];

@@ -2611,7 +2611,9 @@ export const zh: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "正在等待先前所选额度的结果",
   "codexAuth.resetCreditRetrySame": "重试同一请求",
   "codexAuth.resetCreditConflict": "此账户的另一个重置额度请求尚未确定，因此没有使用任何额度。请先重试那个请求。",
-  "codexAuth.resetCreditPreviousServerUnknown": "先前的重置请求未记录所用的服务器。请先在当时使用的服务器上查看处理结果。如果仍需重置，请打开新标签页。",
+  "codexAuth.resetCreditPreviousServerUnknown": "无法验证此请求最初使用的服务器或账户。请复制下方的操作 ID，在原服务器上查询结果。结果未确定前，请保持此标签页打开。",
+  "codexAuth.resetCreditOutcomeGuide": "如何查询已记录的结果",
+  "codexAuth.resetCreditAccountUnverified": "服务器无法确认这些额度属于当前显示的账户。请刷新账户列表，然后重新打开此对话框。旧版服务器可能需要更新。",
   "codexAuth.resetCreditRelayUpgrade": "此中继无法验证将在哪台服务器上使用重置额度。请更新中继，或直接打开目标服务器的控制面板。",
 
   // grok reset coupons (xAI account rows)

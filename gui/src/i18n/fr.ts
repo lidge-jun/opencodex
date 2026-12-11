@@ -3252,7 +3252,9 @@ export const fr: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "En attente du crédit choisi précédemment",
   "codexAuth.resetCreditRetrySame": "Réessayer la même requête",
   "codexAuth.resetCreditConflict": "Une autre requête de crédit de réinitialisation pour ce compte n’est pas encore résolue : rien n’a été consommé. Réessayez d’abord cette requête.",
-  "codexAuth.resetCreditPreviousServerUnknown": "Le serveur utilisé pour une précédente demande de réinitialisation n’a pas été enregistré. Vérifiez le résultat sur le serveur utilisé. Si une autre réinitialisation est nécessaire, ouvrez un nouvel onglet.",
+  "codexAuth.resetCreditPreviousServerUnknown": "Le serveur ou le compte d’origine de cette demande n’a pas pu être vérifié. Copiez l’identifiant de l’opération ci-dessous et consultez le résultat sur le serveur d’origine. Gardez cet onglet ouvert tant que le résultat reste inconnu.",
+  "codexAuth.resetCreditOutcomeGuide": "Comment consulter le résultat enregistré",
+  "codexAuth.resetCreditAccountUnverified": "Le serveur n’a pas pu confirmer que ces crédits appartiennent au compte affiché. Actualisez la liste des comptes, puis rouvrez cette fenêtre. Les anciennes versions du serveur peuvent nécessiter une mise à jour.",
   "codexAuth.resetCreditRelayUpgrade": "Ce relais ne peut pas vérifier le serveur sur lequel utiliser le crédit. Mettez à jour le relais ou ouvrez le tableau de bord directement sur le serveur souhaité.",
 
   // grok reset coupons (xAI account rows)

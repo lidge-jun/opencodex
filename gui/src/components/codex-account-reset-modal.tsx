@@ -60,6 +60,9 @@ export function CodexAccountResetModal({
   resetConfirm,
   creditDetails,
   creditDetailsLoading,
+  creditDetailsError,
+  accountReceipt,
+  availableCount,
   redeeming,
   onClose,
   onShowConfirm,
@@ -71,6 +74,9 @@ export function CodexAccountResetModal({
   resetConfirm: boolean;
   creditDetails: CodexResetCredit[] | null;
   creditDetailsLoading: boolean;
+  creditDetailsError?: string;
+  accountReceipt?: string;
+  availableCount?: number;
   redeeming: boolean;
   onClose: () => void;
   onShowConfirm: () => void;
@@ -105,7 +111,6 @@ export function CodexAccountResetModal({
     onClose();
   }, [onClose]);
 
-  const count = resetPopup.quota?.resetCredits ?? 0;
   const credits = creditDetails ?? [];
   const usable = usableResetCredits(credits);
   // A choice is offered only when the proxy reports ids; an older proxy keeps the count-only spend.
@@ -114,6 +119,7 @@ export function CodexAccountResetModal({
   // A dialog that ever listed ids stays in targeted mode, so rows vanishing before the final
   // click block the spend instead of turning a reviewed choice into "any credit".
   const picker = listedIds || sawIds;
+  const count = (!picker ? availableCount : undefined) ?? resetPopup.quota?.resetCredits ?? 0;
   const chosen = selectedId === null ? usable[0] : usable.find(credit => credit.id === selectedId);
   // A picked credit that left the list is never swapped for another one.
   const chosenGone = selectedId !== null && chosen === undefined;
@@ -122,7 +128,7 @@ export function CodexAccountResetModal({
   const listedCredits = keyedCredits(credits.filter(c => c.status === undefined || c.status === "available")
     .sort((a, b) => (expiryTime(a) ?? Infinity) - (expiryTime(b) ?? Infinity)));
   // A failed detail read (null) cannot tell an older proxy from a lost list, so it spends nothing.
-  const canSpend = !creditDetailsLoading && !redeeming && creditDetails !== null && (picker ? chosen !== undefined : true);
+  const canSpend = !!accountReceipt && !creditDetailsLoading && !redeeming && creditDetails !== null && (picker ? chosen !== undefined : count > 0);
 
   const showConfirm = () => {
     if (!canSpend) return;
@@ -151,8 +157,9 @@ export function CodexAccountResetModal({
 
   /** Only a definite answer ends an attempt; an unknown one is held for a same-id retry. */
   const send = async (request: ResetCreditRequest) => {
+    if (!accountReceipt || (hold && hold.accountReceipt !== accountReceipt)) return;
     const credit = credits.find(row => row.id === request.creditId) ?? hold?.credit;
-    const next: ResetCreditHold = { creditId: request.creditId, operationId: request.operationId, ...(credit ? { credit } : {}) };
+    const next: ResetCreditHold = { creditId: request.creditId, operationId: request.operationId, accountReceipt, ...(credit ? { credit } : {}) };
     if (!writeResetCreditHold(holdScope, resetPopup.id, next)) {
       setHoldStorageFailed(true);
       return;
@@ -213,12 +220,15 @@ export function CodexAccountResetModal({
                 {hold.credit?.reset_type ? ` · ${hold.credit.reset_type}` : ""}
               </p>
               {hold.credit && <CreditDates credit={hold.credit} locale={locale} t={t} />}
+              {!creditDetailsLoading && !accountReceipt && (
+                <p className="pws-status-warn" role="alert">{creditDetailsError ?? t("codexAuth.resetCreditDetailsFailed")}</p>
+              )}
               {holdStorageFailed && <p className="pws-status-warn" role="alert">{t("codexAuth.resetCreditStorageFailed")}</p>}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onClose}>{t("common.close")}</button>
               <button type="button" className="btn btn-primary" data-codex-reset-retry
-                onClick={() => { if (!redeeming) void send(hold); }} disabled={redeeming}>
+                onClick={() => { if (!redeeming) void send(hold); }} disabled={redeeming || !accountReceipt || hold.accountReceipt !== accountReceipt}>
                 {redeeming ? t("codexAuth.redeeming") : t("codexAuth.resetCreditRetrySame")}
               </button>
             </div>
@@ -234,7 +244,7 @@ export function CodexAccountResetModal({
                   <p style={{ marginBottom: 12 }}>{t("codexAuth.resetCreditsAvailable", { count: String(count) })}</p>
                   {creditDetailsLoading && <p className="faint text-label">{t("common.loading")}</p>}
                   {!creditDetailsLoading && creditDetails === null && (
-                    <p className="faint text-label">{t("codexAuth.resetCreditDetailsFailed")}</p>
+                    <p className="faint text-label">{creditDetailsError ?? t("codexAuth.resetCreditDetailsFailed")}</p>
                   )}
                   {picker ? (
                     <div className="credit-list" role="radiogroup" aria-label={t("codexAuth.resetCreditChoose")}>

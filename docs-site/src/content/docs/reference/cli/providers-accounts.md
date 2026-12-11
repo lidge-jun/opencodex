@@ -1329,6 +1329,11 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 Inspect Codex reset credits for an account. Consuming a credit is destructive and requires both
 `--consume` and `--yes`.
 
+To bind a later spend to the account you inspected, run `ocx account reset-credits main --confirm-account --json`.
+Keep the returned `accountReceipt` and pass it with `--consume --yes --account-receipt <receipt>`.
+This also works with a pool slot ID or a selected credit. If the slot changes to a different account or
+member, the server refuses the spend. Inspection fails if the server cannot supply a receipt.
+
 To spend one particular credit, pass its ID from the inspection output with
 `--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Without `--credit-id`, the server chooses which credit
 to spend. `--credit-id` is valid only with a confirmed consume; an empty or malformed value is
