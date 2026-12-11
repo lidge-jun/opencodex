@@ -9,6 +9,12 @@ An unchanged observation preserves file bytes and its timestamp and returns fals
 observation is atomically persisted and returns true. An empty or absent diagnostic clears the
 record. No schema or on-disk path changes.
 
+The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
+Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
+GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
+both sync and client compatibility checks. No model gains an effort from this check. Older or
+unknown versions still need explicit bundle evidence. Missing evidence remains unverified.
+
 The catalog caller emits the clamp notice only for a changed persisted observation. It still calls
 `onEffortClamp` for every nonempty projection. Clearing a clamp allows a later recurrence to notify.
 Injected command-candidate fixtures do not persist diagnostics and keep per-call notifications.

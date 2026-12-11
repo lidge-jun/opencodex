@@ -74,6 +74,7 @@ export type ReadonlyRawCatalog = DeepReadonly<RawCatalog>;
 interface BundledCatalogMemo {
   /** Selected runtime identity; must change when doctor/sync picks a different binary. */
   readonly key: string;
+  readonly version: string | null;
   readonly inputs: string;
   readonly expiresAt: number;
   readonly refreshAt: number;
@@ -122,10 +123,12 @@ function publishBundledCatalogCache(
   key: string,
   expiresAt: number,
   value: RawCatalog | null,
+  version: string | null = null,
 ): void {
   const epoch = ++bundledCatalogEpoch;
   bundledCatalogCache = {
     key,
+    version,
     inputs: codexRuntimeSelectionIdentity({ discoverAlternatives: false }),
     expiresAt,
     refreshAt: Math.min(expiresAt, Date.now() + 15_000),
@@ -169,6 +172,7 @@ export function setBundledCatalogCacheForTests(
     bundledRuntimeKey(runtime, options.opencodexHome),
     options.expiresAt ?? Date.now() + BUNDLED_CATALOG_CACHE_MS,
     value,
+    runtime.version,
   );
 }
 
@@ -187,9 +191,13 @@ export type ExecFile = (
   },
 ) => string;
 
-export interface BundledCatalogDeps {
-  /** Already-observed source for server clamping; null never triggers a probe. */
-  observedCatalog?: ReadonlyRawCatalog | null;
+/** Keep parser evidence paired with its bundle. A null catalog never triggers a second probe. */
+export interface BundledCatalogObservation {
+  observedCatalog: ReadonlyRawCatalog | null;
+  observedVersion: string | null;
+}
+
+export interface BundledCatalogDeps extends Partial<BundledCatalogObservation> {
   commandCandidates?: () => string[];
   /**
    * The resolver selection `commandCandidates` came from, when the caller resolved first. Only an
@@ -377,6 +385,7 @@ function bundledCatalogCandidates(
 function* bundledCatalogSteps(
   candidates: string[],
   cacheKey: string | null,
+  version: string | null,
   current: () => boolean = () => true,
   publishFailure = true,
 ): Generator<string, ReadonlyRawCatalog | null, string | null> {
@@ -411,6 +420,7 @@ function* bundledCatalogSteps(
             cacheKey,
             Date.now() + BUNDLED_CATALOG_CACHE_MS,
             catalog,
+            version,
           );
           return cloneAndDeepFreeze(bundledCatalogCache!.value!);
         }
@@ -429,11 +439,17 @@ function* bundledCatalogSteps(
 
 /** Explicit synchronous CLI driver; request readers use the snapshot below. */
 export function loadBundledCodexCatalog(deps: BundledCatalogDeps = {}): ReadonlyRawCatalog | null {
+  return loadBundledCatalogObservation(deps).observedCatalog;
+}
+
+export function loadBundledCatalogObservation(deps: BundledCatalogDeps): BundledCatalogObservation {
   const useCache = !deps.commandCandidates && !deps.execFileSync && !deps.execFile && !deps.configDir && !deps.env;
   const resolved = deps.commandCandidates ? null : resolveAndPersistCodexRuntime(bundledRuntimeDeps(deps));
   const inputs = codexRuntimeSelectionIdentity(bundledRuntimeDeps(deps));
-  const steps = bundledCatalogSteps(bundledCatalogCandidates(deps, resolved),
-    useCache ? bundledRuntimeKey(resolved!.runtime) : null,
+  const candidates = bundledCatalogCandidates(deps, resolved);
+  const version = candidates.length === 1 ? (resolved?.runtime ?? deps.selectedRuntime)?.version ?? null : null;
+  const steps = bundledCatalogSteps(candidates,
+    useCache ? bundledRuntimeKey(resolved!.runtime) : null, version,
     () => inputs === codexRuntimeSelectionIdentity(bundledRuntimeDeps(deps)));
   let step = steps.next();
   while (!step.done) {
@@ -442,7 +458,7 @@ export function loadBundledCodexCatalog(deps: BundledCatalogDeps = {}): Readonly
     catch { /* try next candidate */ }
     step = steps.next(output);
   }
-  return step.value;
+  return { observedCatalog: step.value, observedVersion: version };
 }
 
 /** Same candidate/parser authority, with version and bundled-model execs off the event loop. */
@@ -492,7 +508,7 @@ export function loadBundledCodexCatalogAsync(
     const current = () => active() && runtimeEpoch === codexRuntimeStateEpoch()
       && flight.inputs === codexRuntimeSelectionIdentity(runtimeDeps);
     const steps = bundledCatalogSteps(bundledCatalogCandidates(deps, resolved),
-      useCache ? bundledRuntimeKey(resolved!.runtime) : null, current, false);
+      useCache ? bundledRuntimeKey(resolved!.runtime) : null, resolved?.runtime.version ?? null, current, false);
     let step = steps.next();
     while (!step.done) {
       let output: string | null = null;
@@ -525,12 +541,16 @@ export function loadBundledCodexCatalogAsync(
 
 /** Serve only the same selection's last confirmed catalog; refresh never holds a request. */
 export function bundledCodexCatalogSnapshot(): ReadonlyRawCatalog | null {
+  return bundledCatalogObservationSnapshot().observedCatalog;
+}
+
+export function bundledCatalogObservationSnapshot(): BundledCatalogObservation {
   const inputs = codexRuntimeSelectionIdentity({ discoverAlternatives: false });
   const memo = bundledCatalogCache?.inputs === inputs ? bundledCatalogCache : null;
   const cooling = bundledCatalogRetry?.inputs === inputs && bundledCatalogRetry.epoch === bundledCatalogEpoch
     && bundledCatalogRetry.after > Date.now();
   if ((!memo || memo.refreshAt <= Date.now()) && !cooling) void loadBundledCodexCatalogAsync().catch(() => { /* bounded retry */ });
-  return memo?.value ? cloneAndDeepFreeze(memo.value) : null;
+  return { observedCatalog: memo?.value ? cloneAndDeepFreeze(memo.value) : null, observedVersion: memo?.version ?? null };
 }
 
 export type CatalogGatherProcessLocalObservation =
@@ -560,7 +580,7 @@ export type CatalogSourceForGather =
         | "models-cache-fallback";
       catalog: ReadonlyRawCatalog;
       runtimeSupport:
-        | Readonly<{ kind: "available"; catalog: ReadonlyRawCatalog }>
+        | Readonly<{ kind: "available"; catalog: ReadonlyRawCatalog; version: string | null }>
         | Readonly<{ kind: "unavailable" }>;
       processLocal: Readonly<{
         runtime: CatalogGatherProcessLocalObservation;
@@ -646,9 +666,8 @@ export function resolveCatalogSourceForGather(
   pathKind: CatalogGatherPathKind,
 ): CatalogSourceForGather {
   const bundledMemo = bundledCatalogCache;
-  let runtimeSupport:
-    | Readonly<{ kind: "available"; catalog: ReadonlyRawCatalog }>
-    | Readonly<{ kind: "unavailable" }> = Object.freeze({ kind: "unavailable" });
+  let runtimeSupport: Extract<CatalogSourceForGather, { kind: "available" }>["runtimeSupport"] =
+    Object.freeze({ kind: "unavailable" });
   let processLocal: Readonly<{
     runtime: CatalogGatherProcessLocalObservation;
     bundledCatalog: CatalogGatherProcessLocalObservation;
@@ -662,6 +681,7 @@ export function resolveCatalogSourceForGather(
       runtimeSupport = Object.freeze({
         kind: "available" as const,
         catalog: bundledMemo.value,
+        version: bundledMemo.version,
       });
       processLocal = {
         runtime: runtime.processLocal,

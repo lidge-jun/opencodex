@@ -71,3 +71,22 @@ test("catalog clamp warns only on changes, preserves callbacks and can clear the
     expect(notices()).toHaveLength(2);
   } finally { warn.mockRestore(); stderr.mockRestore(); }
 });
+
+test.each([
+  [null, false],
+  ["0.176.0", false],
+  ["0.177.0-alpha.1", false],
+  ["0.177.0", true],
+  ["0.177.1", true],
+] as const)("Codex %s checks persistent turn budget support even when its bundle predates Astra", (version, supported) => {
+  const row = { slug: "gpt-6.3-astra", default_reasoning_level: "persistent",
+    supported_reasoning_levels: [{ effort: "medium" }, { effort: "ultra" }, { effort: "persistent" }] };
+  const other = { slug: "gpt-6.2-sol", base_instructions: "fixture", supported_reasoning_levels: [{ effort: "medium" }] };
+  const deps = { commandCandidates: () => ["/fixture/codex"], selectedRuntime: { source: "environment" as const, version },
+    platform: "linux" as const, existsSync: () => true, execFileSync: () => JSON.stringify({ models: [other] }) };
+  clampCatalogModelsToCodexSupport([row, other], deps);
+  expect(row.supported_reasoning_levels.map(level => level.effort)).toEqual(
+    supported ? ["medium", "ultra", "persistent"] : ["medium", "ultra"]);
+  expect(row.default_reasoning_level).toBe(supported ? "persistent" : "medium");
+  expect(other.supported_reasoning_levels).toEqual([{ effort: "medium" }]);
+});
