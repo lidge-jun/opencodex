@@ -539,6 +539,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/index.ts` | [`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) |
 | `src/server/index/` | [`usage-client-attribution.md`](usage-client-attribution.md) |
 | `src/server/index/gemini-routes.ts` | [`data-planes/gemini-native.md`](data-planes/gemini-native.md)<br>[`data-planes/gemini-inbound.md`](data-planes/gemini-inbound.md) |
+| `src/server/index/key-scoped-reads.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/index/link-management.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/index/link-websocket-limits.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/index/link-websocket.ts` | [`remote-link.md`](remote-link.md) |
@@ -586,6 +587,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/ollama-native-paths.ts` | [`data-planes/ollama-inbound.md`](data-planes/ollama-inbound.md) |
 | `src/server/ollama-route-policy.ts` | [`data-planes/ollama-inbound.md`](data-planes/ollama-inbound.md) |
 | `src/server/request-log-failure-detail.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
+| `src/server/request-log-usage-row.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/request-log.ts` | [`usage-client-attribution.md`](usage-client-attribution.md)<br>[`api-key-policies.md`](api-key-policies.md) |
 | `src/server/reserve-capability-startup.ts` | [`codex-reserve-capability.md`](codex-reserve-capability.md) |
 | `src/server/responses/` | [`data-planes/claude-tool-loading.md`](data-planes/claude-tool-loading.md) |
@@ -665,6 +667,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/types/` | [`transports/native-reasoning-retention.md`](transports/native-reasoning-retention.md)<br>[`fallback-policy.md`](fallback-policy.md)<br>[`providers/generic-account-pool.md`](providers/generic-account-pool.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-per-message-effort.md`](providers/anthropic-per-message-effort.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/lm-studio-chat.md`](providers/lm-studio-chat.md) |
 | `src/types/account-auto-pause.ts` | [`account-auto-pause.md`](account-auto-pause.md) |
 | `src/types/admission-policy.ts` | [`advisor.md`](advisor.md) |
+| `src/types/api-key-policy.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/types/claude-tool-loading.ts` | [`data-planes/claude-tool-loading.md`](data-planes/claude-tool-loading.md) |
 | `src/types/config.ts` | [`config.md`](config.md)<br>[`transports/timeouts.md`](transports/timeouts.md)<br>[`transports/max-output-completion.md`](transports/max-output-completion.md)<br>[`clients/omo-export-dialect.md`](clients/omo-export-dialect.md) |
 | `src/types/provider.ts` | [`pricing.md`](pricing.md) |

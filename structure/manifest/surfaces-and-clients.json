@@ -81,9 +81,12 @@
     "scope": "Disabled and expired data-plane keys, per-key budgets enforced through the admission scope, the durable budget store and its history import, and the policy surfaces.",
     "documents": [
       "src/server/api-key-budgets/",
+      "src/types/api-key-policy.ts",
       "src/server/admission-model-scope.ts",
       "src/server/auth-cors.ts",
       "src/server/request-log.ts",
+      "src/server/request-log-usage-row.ts",
+      "src/server/index/key-scoped-reads.ts",
       "src/server/management/oauth-account-routes.ts",
       "src/cli/access.ts"
     ]

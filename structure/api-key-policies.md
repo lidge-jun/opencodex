@@ -18,7 +18,7 @@ the `ocx_data_` prefix, so `isProxyAdmissionSecret` keeps it from ever being for
 
 ## Budgets
 
-A budget (`OcxApiKeyBudget` in `src/types/config.ts`) has a metric (`usd`, `tokens` or
+A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd`, `tokens` or
 `requests`), a limit, a UTC calendar period (`day`, ISO `week` from Monday, `month`, or `total`)
 and an optional `provider` and `model`. `model` uses the `allowedModels` grammar: a bare id or
 `provider/model`. Providers compare after `baseProviderLabel`, case-insensitively.
@@ -73,7 +73,8 @@ the `-wal` and `-shm` beside it, so a file a crash left before its first open is
 `usageDisplayTotalTokens`, dollars from `computeEntryCost` (per attempt for a combo), one request on
 the answering attempt when the status is below 400, and one unpriced request when usage exists
 without a price. `recordApiKeyUsage` is called from `addRequestLog` in `src/server/request-log.ts`
-before the ledger append, for configured admissions only, and never throws.
+through `persistUsageRow` in `src/server/request-log-usage-row.ts`, before the ledger append, for
+configured admissions only, and never throws.
 
 The store is created the first time a key with budgets is read (management `GET`, `POST` or
 `PATCH`, or admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
@@ -100,8 +101,9 @@ covered destinations fail closed, and both reads and recording retry the open af
   clears it, and a budget without an `id` gets one. `PATCH` ignores the read-only state a budget
   carries in a response (`used`, `unpricedRequests`, `periodStart`, `resetsAt`, `exhausted`,
   `unavailable`), so the `budgets` of `GET /api/keys` can be sent back with one entry edited.
-- `GET /v1/key/info` (`src/server/api-key-budgets/key-info.ts`, listed in `AUTH_MATRIX`) returns the
-  presenting key's name, status, expiry, scope and budget statuses, never its id or secret.
+- `GET /v1/key/info` (`src/server/api-key-budgets/key-info.ts`, dispatched with the other reads a
+  key makes about itself by `src/server/index/key-scoped-reads.ts`, listed in `AUTH_MATRIX`) returns
+  the presenting key's name, status, expiry, scope and budget statuses, never its id or secret.
 - `ocx access key set` (`src/cli/access.ts`) adds `--disable`, `--enable`, `--expires`,
   `--budget` and `--clear-budgets`.
 - The dashboard key detail (`gui/src/components/apikeys-workspace/`) shows consumption by model from
