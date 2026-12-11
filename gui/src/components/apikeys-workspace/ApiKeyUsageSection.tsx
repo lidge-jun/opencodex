@@ -5,6 +5,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice } from "../../ui";
+import { readUsageMetadata, type UsageReadMetadata } from "../../usage-summary-resource";
+import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { formatCount, formatUsd } from "./api-key-policy-format";
 
 type UsageRange = "7d" | "30d" | "all";
@@ -30,6 +32,8 @@ interface KeyUsage {
   estimatedCostUsd: number;
   unpricedRequests: number;
   models: KeyUsageModel[];
+  /** Whether the ledger had records this window could not read. */
+  metadata: UsageReadMetadata;
 }
 
 function readKeyUsage(value: unknown): KeyUsage | null {
@@ -48,6 +52,7 @@ function readKeyUsage(value: unknown): KeyUsage | null {
     estimatedCostUsd: number(summary.estimatedCostUsd),
     unpricedRequests: number(summary.unpricedRequests),
     models: [...models].sort((a, b) => b.requests - a.requests),
+    metadata: readUsageMetadata(value),
   };
 }
 
@@ -131,6 +136,7 @@ export default function ApiKeyUsageSection({
           </div>
         </div>
       )}
+      {usage && state === "ready" && <UsageIncompleteNotice data={usage.metadata} />}
       {usage && state === "ready" && usage.unpricedRequests > 0 && (
         <p className="muted akp-note">{t("apiKeyPolicy.usage.unpriced", { count: usage.unpricedRequests })}</p>
       )}

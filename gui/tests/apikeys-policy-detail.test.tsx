@@ -330,3 +330,18 @@ test("without onUpdatePolicy the detail is read-only", async () => {
   expect(button(container, "All models").disabled).toBe(true);
   expect(container.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
 });
+
+test("consumption says when the ledger had records the window could not read", async () => {
+  const notice = "Some usage records could not be included.";
+  let incomplete = false;
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async () => Response.json(incomplete ? { ...usageBody, usageIncomplete: true, usageIncompleteReason: "oversized_rows" } : usageBody),
+  });
+  const complete = await openDetail(async () => true);
+  expect(complete.textContent).not.toContain(notice);
+
+  incomplete = true;
+  const partial = await openDetail(async () => true);
+  expect(partial.querySelector('[aria-labelledby="akp-usage-title"]')!.textContent).toContain(notice);
+});
