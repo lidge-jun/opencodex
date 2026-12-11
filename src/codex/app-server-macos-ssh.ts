@@ -5,9 +5,8 @@ import { promisify } from "node:util";
 import { isProcessAlive } from "../lib/process-control";
 import { listCodexAppServerProcesses, readProcessStartMsBatch, tokenizeCommandLine } from "./app-server-processes";
 import type { CodexAppServerProcess } from "./app-server-processes";
-import { MessageBudget } from "../messaging/budget";
-import { LocalMessageRpc } from "../messaging/rpc";
-import { trustedSocketPath } from "../messaging/socket";
+import { validatedCodexExecInvocationAsync } from "./exec-boundary";
+import type { LocalMetadataClient } from "../messaging/types";
 import { getCodexHome } from "./paths";
 import { release, tryAcquire } from "./prompt-lock";
 import { resolveCodexRuntimeAsync } from "./runtime";
@@ -58,8 +57,17 @@ export function isMacDesktopCodexAppServer({ commandLine, executable }: CodexApp
 
 /** Keep a concurrent default SSH bootstrap out of the generic one-signal restart. */
 export function usesDefaultMacSshListener({ commandLine }: CodexAppServerProcess): boolean {
-  const [, listener] = /(?:^|\s)app-server\b.*(?:^|\s)--listen(?:=|\s+)(unix:\/\/\S*)(?=\s|$)/.exec(commandLine) ?? [];
+  const listener = macUnixListener(commandLine);
   return listener === "unix://" || listener === `unix://${join(getCodexHome(), "app-server-control", "app-server-control.sock")}`;
+}
+
+export function usesMacUnixListener({ commandLine }: CodexAppServerProcess): boolean {
+  return macUnixListener(commandLine) !== undefined;
+}
+
+function macUnixListener(commandLine: string): string | undefined {
+  const [, listener] = /(?:^|\s)app-server\b.*(?:^|\s)--listen(?:=|\s+)(unix:\/\/\S*)(?=\s|$)/.exec(commandLine) ?? [];
+  return listener;
 }
 
 const sameOwner = (a: SshAppServerOwner, b: SshAppServerOwner): boolean =>
@@ -72,13 +80,14 @@ async function readOwner(): Promise<OwnerState> {
       // A just-terminated daemon can leave its control link behind.
       await lstat(resolve(dirname(path), await readlink(path)));
     }
+    const { trustedSocketPath } = await import("../messaging/socket");
     const socket = trustedSocketPath(path);
     const { stdout } = await execute("/usr/sbin/lsof", ["-nP", "-a", "-U", "-t", "--", socket], {
       encoding: "utf8", timeout: 1_500,
     });
     const pids = new Set(stdout.trim().split(/\s+/).map(Number));
     const candidate = listCodexAppServerProcesses().filter(process =>
-      pids.has(process.pid) && /(?:^|\s)app-server\b.*(?:^|\s)--listen(?:=|\s+)unix:\/\//.test(process.commandLine),
+      pids.has(process.pid) && usesMacUnixListener(process),
     );
     if (pids.size !== 1 || candidate.length !== 1) return { kind: "unknown" };
     const pid = candidate[0]!.pid;
@@ -94,18 +103,30 @@ async function readOwner(): Promise<OwnerState> {
   }
 }
 
+export async function areLoadedSshThreadsIdle(connection: LocalMetadataClient): Promise<boolean> {
+  const page = await connection.loadedPage();
+  if (page.nextCursor) return false;
+  const { MAX_LOCAL_RPC_PENDING } = await import("../messaging/rpc");
+  for (let offset = 0; offset < page.data.length; offset += MAX_LOCAL_RPC_PENDING) {
+    const threads = await Promise.all(page.data.slice(offset, offset + MAX_LOCAL_RPC_PENDING).map(id => connection.readThread(id)));
+    if (threads.some(thread => thread.status !== "idle" && thread.status !== "notLoaded")) return false;
+  }
+  return true;
+}
+
 /** A bounded, read-only initialization handshake proves the listener accepts a client. */
 async function probe(socket: string, requireIdle: boolean): Promise<boolean> {
+  const [{ MessageBudget }, { LocalMessageRpc }] = await Promise.all([
+    import("../messaging/budget"),
+    import("../messaging/rpc"),
+  ]);
   const budget = new MessageBudget(CHECK_TIMEOUT_MS);
-  let rpc: LocalMessageRpc | undefined;
+  let rpc: Awaited<ReturnType<typeof LocalMessageRpc.connect>> | undefined;
   try {
     const connection = await LocalMessageRpc.connect(`ws+unix://${socket}:/`, budget);
     rpc = connection;
     if (!requireIdle) return true;
-    const page = await connection.loadedPage();
-    if (page.nextCursor) return false;
-    const threads = await Promise.all(page.data.map(id => connection.readThread(id)));
-    return threads.every(thread => thread.status === "idle" || thread.status === "notLoaded");
+    return await areLoadedSshThreadsIdle(connection);
   } catch {
     return false;
   } finally {
@@ -143,7 +164,8 @@ const defaults: SshAppServerIo = {
   },
   start: async () => {
     const resolved = await resolveCodexRuntimeAsync({ discoverAlternatives: false, probeVersion: false });
-    await execute(resolved.runtime.command, ["app-server", "daemon", "start"], { timeout: START_TIMEOUT_MS });
+    const invocation = await validatedCodexExecInvocationAsync(resolved.runtime.command, ["app-server", "daemon", "start"]);
+    await execute(invocation.file, invocation.args, { ...invocation.options, timeout: START_TIMEOUT_MS });
   },
   now: () => performance.now(),
   sleep: ms => Bun.sleep(ms),
