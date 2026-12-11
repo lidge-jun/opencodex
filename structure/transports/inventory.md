@@ -443,7 +443,9 @@ reason rather than leaving a read the transport does not own, an early final res
 upload without writing a terminating chunk into a finished conversation, and a socket failure
 during a stalled read surfaces as the failure instead of a promise that never settles. The
 request body is cancelled without being awaited, since a caller's cancel algorithm may itself
-never settle. `tests/lib/socks5-upload-lifecycle.test.ts` covers these four outcomes.
+never settle. Chunked uploads skip zero-length stream chunks so only explicit stream completion
+emits the terminating `0\r\n\r\n` chunk. `tests/lib/socks5-upload-lifecycle.test.ts` covers these
+upload outcomes.
 
 Content-coding is this transport's own obligation. `fetch` decodes a coded body below the
 Response constructor; this tunnel assembles the body from a socket, so a response wrapped with

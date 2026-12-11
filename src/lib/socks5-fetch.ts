@@ -655,6 +655,7 @@ async function uploadRequestBody(
         completed = true;
         break;
       }
+      if (step.value.byteLength === 0) continue;
       const payload = chunked
         ? Buffer.concat([Buffer.from(`${step.value.byteLength.toString(16)}\r\n`), Buffer.from(step.value), CRLF])
         : step.value;
