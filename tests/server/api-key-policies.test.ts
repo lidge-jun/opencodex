@@ -393,6 +393,19 @@ describe("API key management and key info", () => {
       await server.stop(true);
     }
   });
+
+  test("the first GET that creates the store reports its history state", async () => {
+    saveConfig(remoteConfig(key({ budgets: [{ id: "b1", metric: "requests", limit: 5, period: "day" }] })));
+    const server = startServer(0);
+    try {
+      expect(existsSync(join(testHome, API_KEY_BUDGETS_DB_FILENAME))).toBe(false);
+      const listed = await management(server, "GET");
+      expect(existsSync(join(testHome, API_KEY_BUDGETS_DB_FILENAME))).toBe(true);
+      expect(listed.json.budgetHistory).toBe("complete");
+    } finally {
+      await server.stop(true);
+    }
+  });
 });
 
 describe("API key budgets on the data plane", () => {

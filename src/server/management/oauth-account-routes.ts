@@ -1407,24 +1407,26 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     });
     const { readApiKeyUsageRollup } = await import("./api-key-usage");
     const { rollup, attributionSince, historyTruncated, usageIncomplete, usageIncompleteReason } = await readApiKeyUsageRollup(keys.map(k => k.id), config.managementUsageMaxReadBytes);
+    // 8 random hex past the fixed `ocx_data_` literal: enough to tell two keys
+    // apart in a list, with 128 bits of the tail still unrevealed. Masking only
+    // 8 characters showed `ocx_data...` for every key ever generated.
+    const keyViews = keys.map(k => ({
+      id: k.id,
+      name: k.name,
+      prefix: k.key.slice(0, 17) + "...",
+      createdAt: k.createdAt,
+      ...apiKeyPolicyView(k),
+      ...(k.pendingRotation ? { pendingRotation: {
+        id: k.pendingRotation.id,
+        createdAt: k.pendingRotation.createdAt,
+        expiresAt: k.pendingRotation.expiresAt,
+      } } : {}),
+      usage: rollup.get(k.id) ?? { requests7d: 0, totalRequests: 0 },
+    }));
+    // Read after the views: the first key with budgets is what creates the store this reports on.
     const budgetHistory = apiKeyBudgetHistoryState();
     return jsonResponse({
-      // 8 random hex past the fixed `ocx_data_` literal: enough to tell two keys
-      // apart in a list, with 128 bits of the tail still unrevealed. Masking only
-      // 8 characters showed `ocx_data...` for every key ever generated.
-      keys: keys.map(k => ({
-        id: k.id,
-        name: k.name,
-        prefix: k.key.slice(0, 17) + "...",
-        createdAt: k.createdAt,
-        ...apiKeyPolicyView(k),
-        ...(k.pendingRotation ? { pendingRotation: {
-          id: k.pendingRotation.id,
-          createdAt: k.pendingRotation.createdAt,
-          expiresAt: k.pendingRotation.expiresAt,
-        } } : {}),
-        usage: rollup.get(k.id) ?? { requests7d: 0, totalRequests: 0 },
-      })),
+      keys: keyViews,
       // Dataset-level and singular: it describes the usage log, not any one key.
       ...(attributionSince ? { attributionSince } : {}),
       ...(historyTruncated ? { historyTruncated: true } : {}),
