@@ -927,10 +927,12 @@ export function updateAccountQuota(
   if (nextWeekly !== undefined) {
     quota.weeklyPercent = nextWeekly;
     if (nextWeeklyResetAt !== undefined) quota.weeklyResetAt = nextWeeklyResetAt;
+    else if (weeklyResetAt !== undefined) delete quota.weeklyResetAt;
   }
   if (nextMonthly !== undefined) {
     quota.monthlyPercent = nextMonthly;
     if (nextMonthlyResetAt !== undefined) quota.monthlyResetAt = nextMonthlyResetAt;
+    else if (monthlyResetAt !== undefined) delete quota.monthlyResetAt;
     // A caller-supplied monthly value arrives without window provenance, so it REPLACES the
     // proven reading and must not inherit its flag — otherwise an unproven number would be
     // treated as governing evidence.
