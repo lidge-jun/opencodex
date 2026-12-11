@@ -144,16 +144,25 @@ function scopeLines(entry: Record<string, unknown>): string[] {
   ];
 }
 
-/** One budget as `ocx access key get` prints it: what it covers, how much is used, when it resets. */
+/**
+ * One budget as `ocx access key get` prints it: what it covers, how much is used, when it resets.
+ * A budget can name a provider and a model at once, so both are printed. Unpriced requests count
+ * as $0, so a `usd` budget says how many it holds.
+ */
 function formatBudget(budget: Record<string, unknown>): string {
-  const target = typeof budget.model === "string" ? budget.model
-    : typeof budget.provider === "string" ? "provider " + budget.provider : "all models";
+  const scope = [
+    ...(typeof budget.provider === "string" ? ["provider " + budget.provider] : []),
+    ...(typeof budget.model === "string" ? ["model " + budget.model] : []),
+  ];
+  const target = scope.length > 0 ? scope.join(", ") : "all models";
   const amount = (value: unknown): string => typeof value !== "number" ? "?"
     : budget.metric === "usd" ? "$" + value.toFixed(2) : value.toLocaleString("en-US");
   const resets = typeof budget.resetsAt === "string" ? ", resets " + budget.resetsAt : "";
+  const unpriced = budget.metric === "usd" && typeof budget.unpricedRequests === "number" && budget.unpricedRequests > 0
+    ? ", " + budget.unpricedRequests.toLocaleString("en-US") + " unpriced requests counted as $0" : "";
   const state = budget.exhausted === true ? " (exhausted)" : "";
   return String(budget.metric) + " " + amount(budget.used) + " / " + amount(budget.limit)
-    + " per " + String(budget.period) + " on " + target + resets + state;
+    + " per " + String(budget.period) + " on " + target + resets + unpriced + state;
 }
 
 const BUDGET_SPEC_RE = /^(usd|tokens|requests):([0-9]+(?:\.[0-9]+)?)\/(day|week|month|total)(?:@(.+))?$/;

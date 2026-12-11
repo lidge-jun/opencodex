@@ -86,6 +86,23 @@ describe("access capability workflows preserve consent and handler grammar", () 
     expect([statusOf("live-id"), statusOf("off-id"), statusOf("old-id"), statusOf("legacy-id")])
       .toEqual(["active", "disabled", "expired", "-"]);
   });
+  test("key get prints every budget with its provider, model, reset and unpriced requests", async () => {
+    const resetsAt = "2027-01-01T00:00:00.000Z";
+    const io = transport({ keys: [{ id: "fixture-id", name: "Fixture", status: "active", expiresAt: "2027-06-01T00:00:00.000Z", budgets: [
+      { id: "b1", metric: "usd", limit: 5, period: "month", provider: "p", model: "m", used: 1.5, unpricedRequests: 3, resetsAt, exhausted: false },
+      { id: "b2", metric: "tokens", limit: 1000, period: "day", model: "p/m", used: 1000, unpricedRequests: 2, resetsAt, exhausted: true },
+      { id: "b3", metric: "requests", limit: 10, period: "total", used: 4, unpricedRequests: 0, resetsAt: null, exhausted: false },
+    ] }] });
+    expect(await handleAccessCommand(["key", "get", "Fixture"], io.deps)).toBe(0);
+    const budgetLines = output.mock.calls.map(call => String(call[0])).join("\n").split("\n")
+      .filter(line => line.trimStart().startsWith("budget:"))
+      .map(line => line.replace(/^\s*budget:\s+/, ""));
+    expect(budgetLines).toEqual([
+      "usd $1.50 / $5.00 per month on provider p, model m, resets " + resetsAt + ", 3 unpriced requests counted as $0",
+      "tokens 1,000 / 1,000 per day on model p/m, resets " + resetsAt + " (exhausted)",
+      "requests 4 / 10 per total on all models",
+    ]);
+  });
   test("scope set replaces named dimensions and preserves repeatable values", async () => {
     const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
     const leaf = capability("access key set");
