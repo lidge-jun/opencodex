@@ -6,7 +6,7 @@ import { useId, useMemo, useState } from "react";
 import { IconPlus, IconTrash } from "../../icons";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice, Select } from "../../ui";
-import type { ExternalModelRow } from "../../api-access-models";
+import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
 import {
   formatCreatedDate,
   readBudgetStatuses,
@@ -46,7 +46,7 @@ function storedBudget(budget: ApiKeyBudgetStatus): ApiKeyBudget {
 
 /** Destinations a new budget can cover: the whole key, one provider, or one model it may reach. */
 function targetOptions(entry: ApiKeyEntry, models: readonly ExternalModelRow[], t: (key: TKey, vars?: Record<string, string | number>) => string) {
-  const reachable = models.filter(model => model.provider !== "combo");
+  const reachable = policyDestinations(models);
   const allowedModels = entry.allowedModels?.length ? new Set(entry.allowedModels.map(model => model.toLowerCase())) : null;
   const modelIds = allowedModels
     ? [...entry.allowedModels!]

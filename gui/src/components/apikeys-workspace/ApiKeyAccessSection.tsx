@@ -3,7 +3,8 @@
  * whether it may spend on paid combo targets. Edited as a draft and saved in one PATCH.
  *
  * The lists name resolved destinations, as the server checks them: a catalog id such as
- * `provider/model`, or a bare model id that matches it on every provider.
+ * `provider/model`, or a bare model id that matches it on every provider. The picker offers
+ * those destinations, never the alias or `--fast` / effort selectors that route to them.
  *
  * The host remounts this section when the saved access changes (`apiKeyAccessSignature`), which
  * is what resets the draft after a save or an edit made elsewhere.
@@ -11,7 +12,7 @@
 import { useId, useMemo, useState } from "react";
 import { useT } from "../../i18n/shared";
 import { Switch } from "../../ui";
-import type { ExternalModelRow } from "../../api-access-models";
+import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
 import type { ApiKeyEntry, ApiKeyPolicyPatch } from "../../pages/api-keys-utils";
 
 interface AccessDraft {
@@ -63,18 +64,18 @@ export default function ApiKeyAccessSection({
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const reachable = useMemo(() => models.filter(model => model.provider !== "combo"), [models]);
+  const destinations = useMemo(() => policyDestinations(models), [models]);
   const modelIds = useMemo(() => {
     // Entries the catalog no longer lists stay visible, so they can still be removed.
-    const ids = new Set(reachable.map(model => model.id));
+    const ids = new Set(destinations.map(destination => destination.id));
     for (const id of draft.models) ids.add(id);
     return [...ids].sort((a, b) => a.localeCompare(b));
-  }, [reachable, draft.models]);
+  }, [destinations, draft.models]);
   const providerIds = useMemo(() => {
-    const ids = new Set(reachable.map(model => model.provider));
+    const ids = new Set(destinations.map(destination => destination.provider));
     for (const id of draft.providers) ids.add(id);
     return [...ids].sort((a, b) => a.localeCompare(b));
-  }, [reachable, draft.providers]);
+  }, [destinations, draft.providers]);
   const needle = query.trim().toLowerCase();
   // Without a search the list is what the key may reach; a search lists catalog matches to add.
   const matches = useMemo(() => needle ? modelIds.filter(id => id.toLowerCase().includes(needle)) : [...draft.models].sort(),

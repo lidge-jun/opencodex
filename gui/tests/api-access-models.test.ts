@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   classifyExternalModel,
   gatewayInboundProtocols,
+  policyDestinations,
 } from "../src/api-access-models";
 
 describe("classifyExternalModel", () => {
@@ -43,6 +44,38 @@ describe("classifyExternalModel", () => {
       native: false,
       custom: true,
     });
+  });
+
+  test("keeps the routed identity of a row published under an alias id", () => {
+    const row = classifyExternalModel({ id: "SEK-glm-4.7-flash", owned_by: "seek", native_id: "seek/glm-4.7-flash" });
+    expect(row.id).toBe("SEK-glm-4.7-flash");
+    expect(row.nativeId).toBe("seek/glm-4.7-flash");
+  });
+});
+
+describe("policyDestinations", () => {
+  test("names what the server matches: routed ids, without selector rows or combos", () => {
+    const rows = [
+      { id: "gpt-5.5", owned_by: "openai" },
+      { id: "gpt-5.5--fast", owned_by: "openai" },
+      { id: "cursor/gpt-5", owned_by: "cursor" },
+      { id: "cursor/gpt-5--high", owned_by: "cursor" },
+      { id: "SEK-glm-4.7-flash", owned_by: "seek", native_id: "seek/glm-4.7-flash" },
+      { id: "SEK-glm-4.7-flash--fast", owned_by: "seek", native_id: "seek/glm-4.7-flash" },
+      { id: "anthropic/claude-sonnet-4-6", owned_by: "anthropic", alias_of: "anthropic/sonnet" },
+      { id: "fast-chat", owned_by: "openai", is_combo: true },
+    ].map(classifyExternalModel);
+    expect(policyDestinations(rows)).toEqual([
+      { id: "gpt-5.5", provider: "openai" },
+      { id: "cursor/gpt-5", provider: "cursor" },
+      { id: "seek/glm-4.7-flash", provider: "seek" },
+      { id: "anthropic/claude-sonnet-4-6", provider: "anthropic" },
+    ]);
+  });
+
+  test("keeps an id with a double dash when no listed base explains it", () => {
+    const rows = [classifyExternalModel({ id: "local/model--v2", owned_by: "local" })];
+    expect(policyDestinations(rows)).toEqual([{ id: "local/model--v2", provider: "local" }]);
   });
 });
 

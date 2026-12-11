@@ -50,7 +50,10 @@ afterEach(() => {
   }
 });
 
-async function openDetail(onUpdatePolicy: ApiKeysWorkspaceProps["onUpdatePolicy"]): Promise<HTMLElement> {
+async function openDetail(
+  onUpdatePolicy: ApiKeysWorkspaceProps["onUpdatePolicy"],
+  overrides: Partial<ApiKeysWorkspaceProps> = {},
+): Promise<HTMLElement> {
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
@@ -99,6 +102,7 @@ async function openDetail(onUpdatePolicy: ApiKeysWorkspaceProps["onUpdatePolicy"
     onTestModel: () => {},
     sourceLabel: () => "proxy",
     protocolLabel: protocol => protocol,
+    ...overrides,
   };
   let root!: Root;
   await act(async () => {
@@ -116,6 +120,20 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
   const found = [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent?.trim() === label);
   if (!found) throw new Error("no button " + label);
   return found;
+}
+
+async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
+  });
+}
+
+/** Opens the select a visible label names and returns its option labels. */
+async function selectOptions(container: HTMLElement, label: string): Promise<string[]> {
+  const forId = [...container.querySelectorAll("label")].find(candidate => candidate.textContent === label)!.htmlFor;
+  await act(async () => { document.getElementById(forId)!.click(); });
+  return [...document.querySelectorAll('[role="option"]')].map(option => option.textContent ?? "");
 }
 
 test("the key detail shows status, consumption, budgets and access", async () => {
@@ -149,5 +167,26 @@ test("detail edits send one targeted policy patch each", async () => {
   await act(async () => { button(container, "All models").click(); });
   await act(async () => { button(container, "Save access").click(); });
   expect(calls.at(-1)).toEqual(["k1", { allowedModels: null, allowedProviders: null, allowMeteredComboTargets: false }]);
+});
+
+test("the pickers offer routed destinations, never alias, Fast or effort selector rows", async () => {
+  const container = await openDetail(async () => true, {
+    keys: [{ ...friend, allowedModels: undefined }],
+    planModels: [
+      { id: "test/gpt-test", displayName: "test/gpt-test", provider: "test", custom: true },
+      { id: "test/gpt-test--fast", displayName: "test/gpt-test--fast", provider: "test", custom: true },
+      { id: "test/gpt-test--high", displayName: "test/gpt-test--high", provider: "test", custom: true },
+      { id: "SEK-gpt-mini", displayName: "SEK-gpt-mini", provider: "seek", custom: true, nativeId: "seek/gpt-mini" },
+    ],
+  });
+  await act(async () => { button(container, "Selected models").click(); });
+  await typeInto(container.querySelector<HTMLInputElement>(".akp-picker-search")!, "gpt");
+  const listed = [...container.querySelectorAll(".akp-check code")].map(code => code.textContent);
+  expect(listed).toEqual(["seek/gpt-mini", "test/gpt-test"]);
+
+  await act(async () => { button(container, "Add budget").click(); });
+  expect(await selectOptions(container, "Applies to")).toEqual([
+    "All models", "All seek models", "All test models", "seek/gpt-mini", "test/gpt-test",
+  ]);
 });
 
