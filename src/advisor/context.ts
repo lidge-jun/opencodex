@@ -315,6 +315,7 @@ export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
  */
 
 const MISROUTED_ADVISOR_EXEC_LIMIT = 2;
+const MAX_ADVISOR_TEMPLATE_DEPTH = 32;
 
 function catalogHasCodeModeExec(parsed: OcxParsedRequest): boolean {
   return (parsed.context.tools ?? []).some(tool =>
@@ -344,6 +345,12 @@ function skipSpace(source: string, index: number): number {
 
 interface AdvisorSourceScan {
   regexSteps: number;
+  templateDepth: number;
+  incomplete: boolean;
+}
+
+function advisorScanIncomplete(scan: AdvisorSourceScan): boolean {
+  return scan.incomplete || scan.regexSteps < 0;
 }
 
 function skipQuoted(source: string, index: number, scan: AdvisorSourceScan, names?: ReadonlySet<string>): number {
@@ -352,11 +359,22 @@ function skipQuoted(source: string, index: number, scan: AdvisorSourceScan, name
   while (i < source.length) {
     if (source[i] === "\\") { i += 2; continue; }
     if (quote === "`" && source[i] === "$" && source[i + 1] === "{") {
-      const regionEnd = skipCodeRegion(source, i + 1, scan);
-      if (scan.regexSteps < 0) return source.length;
-      const expression = source.slice(i + 2, Math.max(i + 2, regionEnd - 1));
-      if (names && sourceCallsAdvisor(expression, names, scan)) return -1;
-      i = regionEnd;
+      if (scan.templateDepth >= MAX_ADVISOR_TEMPLATE_DEPTH) {
+        // An incomplete scan is not evidence that the exec looked up Advisor.
+        scan.incomplete = true;
+        return source.length;
+      }
+      scan.templateDepth += 1;
+      try {
+        const regionEnd = skipCodeRegion(source, i + 1, scan);
+        if (advisorScanIncomplete(scan)) return source.length;
+        const expression = source.slice(i + 2, Math.max(i + 2, regionEnd - 1));
+        if (names && sourceCallsAdvisor(expression, names, scan)) return -1;
+        if (advisorScanIncomplete(scan)) return source.length;
+        i = regionEnd;
+      } finally {
+        scan.templateDepth -= 1;
+      }
       continue;
     }
     if (source[i] === quote) return i + 1;
@@ -478,19 +496,35 @@ function skipRegex(source: string, index: number, scan: AdvisorSourceScan): numb
 function sourceCallsAdvisor(
   source: string,
   names: ReadonlySet<string>,
-  scan: AdvisorSourceScan = { regexSteps: source.length * 8 },
+  scan: AdvisorSourceScan = { regexSteps: source.length * 8, templateDepth: 0, incomplete: false },
 ): boolean {
   let i = 0;
+  let afterMemberDot = false;
   while (i < source.length) {
     const skipped = skipNonCode(source, i, scan, names);
-    if (scan.regexSteps < 0) return false;
+    if (advisorScanIncomplete(scan)) return false;
     if (skipped === -1) return true;
-    if (skipped !== undefined) { i = skipped; continue; }
-    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i, scan); continue; }
-    if (source.startsWith("tools", i) && !isIdentifierChar(source[i - 1])) {
+    if (skipped !== undefined) {
+      if (!source.startsWith("//", i) && !source.startsWith("/*", i)) afterMemberDot = false;
+      i = skipped;
+      continue;
+    }
+    const char = source[i]!;
+    if (char === "/" && canStartRegex(source, i)) {
+      afterMemberDot = false;
+      i = skipRegex(source, i, scan);
+      continue;
+    }
+    if (source.startsWith("...", i)) {
+      afterMemberDot = false;
+      i += 3;
+      continue;
+    }
+    if (!afterMemberDot && source.startsWith("tools", i) && !isIdentifierChar(source[i - 1])) {
       const after = i + 5;
       if (!isIdentifierChar(source[after]) && readsAdvisorMember(source, after, names)) return true;
     }
+    if (!/\s/.test(char)) afterMemberDot = char === ".";
     i += 1;
   }
   return false;

@@ -490,6 +490,31 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
   });
 
+  test("member paths do not masquerade as the Code Mode tools binding", () => {
+    const codeMode = { type: "custom", name: "exec", description: "Run JavaScript" };
+    const checks: Array<[string, boolean]> = [
+      ["const adapter = getAdapter(); adapter.tools.advisor()", true],
+      ["adapter?.tools.advisor()", true],
+      ["adapter. /* configured tools */ tools.advisor()", true],
+      ["[...tools.advisor()]", false],
+      ['const answer = `outer ${`inner ${`result ${tools.advisor()}`}`}`', false],
+    ];
+    for (const [source, shouldNotify] of checks) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        tools: [codeMode],
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", name: "exec", call_id: "e1", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "done" },
+          { type: "custom_tool_call", name: "exec", call_id: "e2", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "done" },
+        ],
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(shouldNotify);
+    }
+  });
+
   test("misroutes with double-quoted bracket access stop tail notices", () => {
     const parsed = parseRequest({
       model: "deepseek-chat",
