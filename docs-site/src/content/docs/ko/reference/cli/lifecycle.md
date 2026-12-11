@@ -519,6 +519,21 @@ ocx update --tag preview
 새 버전은 [Release workflow](https://github.com/lidge-jun/opencodex/actions/workflows/release.yml)가
 npm에 게시하면 사용할 수 있게 됩니다.
 
+#### Windows에서 업데이트가 중단될 때
+
+**데스크톱 앱(MSI)**에서는 `ocx update --desktop --check --json`으로 설치 버전과 대상 버전을 확인할 수 있습니다.
+이 명령은 설치를 시작하지 않습니다. `outcome`이 `up-to-date`이면 현재 설치할 새 버전이 없습니다.
+
+**npm·pnpm·Bun 패키지** 업데이트에서 파일 교체 전에 프록시를 중지해야 할 때, Windows의 기본 중지 한도는
+75초입니다. 일반 `ocx stop`의 기본값은 60초입니다. 두 경우 모두 유효한 `OCX_STOP_DEADLINE_MS` 값이 있으면
+그 값을 사용하고, `ocx stop`에 직접 지정한 `--deadline-ms`가 최우선입니다. 등록된 예약 작업의 프로세스 목록을 읽었지만 결과를
+얻지 못한 경우에는 시간이 충분할 때 한 번 더 읽습니다. 시간 초과나 접근 거부가 발생하면 다시 읽지 않습니다.
+
+npm·pnpm 대시보드에서 중지 검증이 실패하면 표시된 사유를 확인하세요. 같은 Windows 계정에서 `ocx stop`을
+실행해 중지가 확인된 뒤 `ocx update`를 실행합니다. 검증 시간 부족(`unverified-budget`)이면
+`ocx stop --deadline-ms <밀리초>`로 총 대기 시간을 늘릴 수 있습니다. 프록시가 이미 응답을 멈췄다고 표시되면
+[Windows 업데이트 복구 안내(영문)](/troubleshooting/update-failed/)에 따라 서비스 상태부터 확인하세요.
+
 ## Remote Hub 클라이언트 라이프사이클
 
 `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **연결 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
