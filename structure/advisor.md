@@ -233,19 +233,19 @@ The bounded scope envelope remains validated separately. Neither handle nor capa
 Advisor and shared local Chat self-fetches use direct transport, including when the destination
 is the hub's non-loopback bind address. Outbound provider requests still follow provider egress policy.
 
-Routed vision carries the same frozen policy through its plan and a scoped registry entry. The
-shared local Chat helper registers every self-fetch and attaches a frozen policy when supplied.
-Its separate sidecar capability authenticates origin and any inherited policy without suppressing
-Advisor on the helper.
-Chat intersects that registration with the host snapshot captured at authentication; missing or
+Routed vision carries the same frozen policy through its plan and a scoped registry entry. The shared
+local Chat helper registers every self-fetch and attaches a frozen policy when supplied. Its separate
+sidecar capability authenticates origin and any inherited policy without suppressing Advisor on the
+helper. Chat intersects that registration with the host snapshot captured at authentication; missing or
 expired registrations presented with a valid capability are refused. Completion, failure and abort
-release the entry. Ordinary client headers cannot grant inherited policy authority.
-A loopback listener (a loopback bind or the secondary loopback listener) admits the self-fetch before
-reading any token, so that snapshot carries no key limits. After the capability and registration
-are validated, Chat therefore also resolves the `x-opencodex-api-key` the self-fetch presents and
-intersects that key's scope, paid-combo consent and fallback device identity; a presented credential
-the data plane does not recognize is refused. Other loopback callers keep plain loopback admission.
-The proxy chose that key, so its budgets stay out (`budgets: false`, routed vision's check too).
+release the entry. Ordinary client headers cannot grant inherited policy authority. A loopback listener
+(a loopback bind or the secondary loopback listener) admits the self-fetch before reading any token, so
+that snapshot carries no key limits. With the capability and registration validated, Chat also resolves
+the presented `x-opencodex-api-key` and intersects that key's scope, paid-combo consent and fallback
+device identity, refusing an unrecognized credential. Other loopback callers keep plain loopback
+admission. The proxy chose that key, so its budgets stay out (`budgets: false`, routed vision's check
+too). A non-loopback bind admits the key and leaves them out of a hop with a caller policy too, while a
+hop without one keeps them and is [charged to that key](api-key-policies.md#internal-hops).
 `tests/advisor/advisor-caller-policy-host-key.test.ts` drives both loopback ingress shapes.
 Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the
 unchanged ladder where the destination requires admission, otherwise only the first ladder credential

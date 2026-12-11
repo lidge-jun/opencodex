@@ -100,10 +100,13 @@ is captured that way, logged as loopback, charged to no key, and held to the ope
 paid-combo consent.
 
 The self-fetch key's budgets never apply to another caller's hop. `captureSelfFetchCredentialPolicy`
-reads that key's scope with `budgets: false`, `resolveAdmissionModelScope` leaves out the budgets
-of a key whose admission carries a caller policy, and the listener admission of a validated
-internal self-fetch reads it the same way. The caller's captured policy carries the caller's own
-budget exclusions.
+reads that key's scope with `budgets: false`, and `resolveAdmissionModelScope` leaves out the
+budgets of a key whose admission carries a caller policy. On a non-loopback bind the listener admits
+the presented key itself, and the Chat listener snapshot
+(`src/server/index/chat-listener-admission-policy.ts`) reads its scope without budgets when the hop
+carries a registered caller policy. The caller's captured policy carries the caller's own budget
+exclusions. A hop registered without a caller policy keeps the presented key's budgets, since its
+usage is charged to that key.
 
 ## Counting
 
