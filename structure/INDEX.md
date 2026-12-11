@@ -480,6 +480,8 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/providers/m365-copilot-discovery.ts` | [`providers/m365-copilot.md`](providers/m365-copilot.md) |
 | `src/providers/m365-copilot-models.ts` | [`providers/m365-copilot.md`](providers/m365-copilot.md) |
 | `src/providers/meta-muse-plan-refusal.ts` | [`providers/meta-muse.md`](providers/meta-muse.md) |
+| `src/providers/model-rename-migration.ts` | [`api-key-policies.md`](api-key-policies.md) |
+| `src/providers/provider-id-rewrite.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/providers/quota-decision-antigravity.ts` | [`providers/jev-decision.md`](providers/jev-decision.md) |
 | `src/providers/quota-decision-publication.ts` | [`providers/jev-decision.md`](providers/jev-decision.md) |
 | `src/providers/quota-decision-snapshot.ts` | [`providers/jev-decision.md`](providers/jev-decision.md) |
@@ -542,6 +544,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/images.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/index.ts` | [`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) |
 | `src/server/index/` | [`usage-client-attribution.md`](usage-client-attribution.md) |
+| `src/server/index/chat-listener-admission-policy.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/index/gemini-routes.ts` | [`data-planes/gemini-native.md`](data-planes/gemini-native.md)<br>[`data-planes/gemini-inbound.md`](data-planes/gemini-inbound.md) |
 | `src/server/index/key-scoped-reads.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/index/link-management.ts` | [`remote-link.md`](remote-link.md) |
