@@ -26,6 +26,7 @@ import { postLocalChatCompletion } from "../../src/lib/local-chat-completion";
 import { registerAdvisorAdmissionPolicy, SIDECAR_ADMISSION_POLICY_HEADER, SIDECAR_INTERNAL_CAPABILITY_HEADER } from "../../src/server/advisor-admission-scope";
 import { captureAdmissionPolicy } from "../../src/server/capture-admission-policy";
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
+import { proposeDelegationModel } from "../../src/server/management/codex-role-auto-assign";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { apiKeyBudgetStatuses, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests } from "../../src/server/api-key-budgets/runtime";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
@@ -324,6 +325,19 @@ describe("whose budget a self-fetch's consumption counts against", () => {
     expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
     const consult = getRequestLogEntries().filter(entry => entry.provider === "expert");
     expect(consult.map(entry => [entry.admissionKind, entry.apiKeyId])).toEqual([["loopback", undefined]]);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
+  });
+
+  test("role sizing the operator asks for is logged as loopback and charges nothing to the self-fetch key", async () => {
+    const host = key("host", HOST_KEY, { budgets: [{ id: "expert", metric: "requests", limit: 10, period: "month", provider: "expert" }] });
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host] });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const seen = routeSelfFetch(h.config, listener(h.config), false);
+    await proposeDelegationModel({ config: h.config, work: "Fix the failing auth tests", offered: [], models: [], sizingModel: "expert/gpt-6-astra" });
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    const sizing = getRequestLogEntries().filter(entry => entry.provider === "expert");
+    expect(sizing.map(entry => [entry.admissionKind, entry.apiKeyId])).toEqual([["loopback", undefined]]);
     expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
   });
 });

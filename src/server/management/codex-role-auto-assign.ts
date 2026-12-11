@@ -38,7 +38,10 @@ export function publicSizingError(error: string): string {
 }
 
 async function completeThroughProxy(call: RoleSizingCall, config: OcxConfig) {
-  const { postLocalChatCompletion } = await import("../../lib/local-chat-completion");
+  const [{ postLocalChatCompletion }, { captureAdmissionPolicy }] = await Promise.all([
+    import("../../lib/local-chat-completion"),
+    import("../capture-admission-policy"),
+  ]);
   return postLocalChatCompletion({
     config,
     label: "role sizing",
@@ -46,6 +49,10 @@ async function completeThroughProxy(call: RoleSizingCall, config: OcxConfig) {
     timeoutMs: SIZING_TIMEOUT_MS,
     maxResponseBytes: MAX_SIZING_RESPONSE_BYTES,
     boundWhileStreaming: true,
+    // The operator asked through the management API, which carries no data-plane admission. The
+    // call is captured as theirs, so it is logged as loopback and never charged to the key the
+    // self-fetch presents to a bind that requires admission.
+    admissionPolicy: captureAdmissionPolicy(config, undefined),
     body: {
       model: call.model,
       messages: [{ role: "system", content: call.system }, { role: "user", content: call.user }],
