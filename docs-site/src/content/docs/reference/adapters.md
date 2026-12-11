@@ -1167,9 +1167,10 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   code-mode catalog (one freeform `exec` that advertises `ALL_TOOLS`, and no separate shell tool): only `exec` (and
   `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
   with an error that names the tool count and the limit.
-- Retained inline images over the per-image (4 MiB) or total (6 MiB) encoded limits are re-encoded smaller before the
-  prompt is sent, oldest first; a valid image that still cannot fit is replaced by a short text note instead of failing
-  the turn. An oversized image that cannot be decoded still fails the request with the size error.
+- Each ACP prompt accepts at most 100 inline image parts. Retained images over the per-image (4 MiB) or total (6 MiB)
+  encoded limits are re-encoded smaller before the prompt is sent, oldest first; a valid image that still cannot fit is
+  replaced by a short text note instead of failing the turn. An oversized image that cannot be decoded still fails the
+  request with the size error. A retained continuation applies these limits to its new delta unless ACP requires a full replay.
 - When the CLI advertises `sessionCapabilities.resume`, eligible completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace (up to 64 entries, 30 min TTL).
   A follow-up on the same local WebSocket, under the same admission and conversation, with the same model, selected Antigravity account, and system text
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
