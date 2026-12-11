@@ -6,7 +6,7 @@
  * See structure/api-key-policies.md.
  */
 import { randomUUID } from "node:crypto";
-import { apiKeyBudgetsSchema } from "../../config/schema/leaf-validators";
+import { apiKeyBudgetsSchema, apiKeyEntrySchema } from "../../config/schema/leaf-validators";
 import { baseProviderLabel } from "../../providers/label";
 import type { OcxApiKeyBudget, OcxApiKeyEntry } from "../../types";
 
@@ -115,11 +115,15 @@ export function parseBudgetsInput(value: unknown): ParsedField<OcxApiKeyBudget[]
   return { value: parsed.data.length === 0 ? undefined : parsed.data as OcxApiKeyBudget[] };
 }
 
-/** Management input for `expiresAt`. `null` clears it; a past instant expires the key now. */
+/**
+ * Management input for `expiresAt`. `null` clears it; a past instant expires the key now. Only
+ * what the config schema stores is accepted: an instant with `Z` or an offset, never a date or a
+ * local time the server would have to interpret in its own zone.
+ */
 export function parseExpiresAtInput(value: unknown): ParsedField<string | undefined> {
   if (value === null) return { value: undefined };
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
-    return { error: "expiresAt must be an ISO 8601 date or null" };
+  if (typeof value !== "string" || !apiKeyEntrySchema.shape.expiresAt.safeParse(value).success) {
+    return { error: "expiresAt must be an ISO 8601 instant with Z or an offset, or null" };
   }
   return { value: new Date(Date.parse(value)).toISOString() };
 }

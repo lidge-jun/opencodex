@@ -18,6 +18,7 @@ import {
   budgetCoversDestination,
   budgetPeriodBounds,
   parseBudgetsInput,
+  parseExpiresAtInput,
 } from "../../src/server/api-key-budgets/policy";
 import {
   apiKeyBudgetHistoryState,
@@ -188,6 +189,17 @@ describe("API key policy", () => {
     expect(parseBudgetsInput([{ metric: "tokens", limit: 1.5, period: "month" }])).toHaveProperty("error");
     expect(parseBudgetsInput([{ metric: "euros", limit: 1, period: "month" }])).toHaveProperty("error");
     expect(parseBudgetsInput(null)).toEqual({ value: undefined });
+  });
+
+  test("management input accepts only an expiry instant the config schema stores", () => {
+    expect(parseExpiresAtInput("2030-01-01T02:00:00+02:00")).toEqual({ value: "2030-01-01T00:00:00.000Z" });
+    expect(parseExpiresAtInput("2030-01-01T00:00:00Z")).toEqual({ value: "2030-01-01T00:00:00.000Z" });
+    expect(parseExpiresAtInput(null)).toEqual({ value: undefined });
+    // A local time or a bare date would be read in the server's own zone.
+    expect(parseExpiresAtInput("2030-01-01T00:00:00")).toHaveProperty("error");
+    expect(parseExpiresAtInput("2030-01-01")).toHaveProperty("error");
+    expect(parseExpiresAtInput("January 1, 2030")).toHaveProperty("error");
+    expect(parseExpiresAtInput(1_893_456_000_000)).toHaveProperty("error");
   });
 
   test("a disabled or expired key is not admitted", () => {
