@@ -815,8 +815,9 @@ function discoveredGoTextPricingStatus(item: ProviderModelsApiItem): "free" | "p
     discoveredPricingRate(output.price),
   ];
   for (const side of [input, output]) {
+    if (!("cache" in side)) continue;
     const cache = plainRecord(side.cache);
-    if (!cache) continue;
+    if (!cache || Object.keys(cache).some(key => key !== "read" && key !== "write")) return "unknown";
     if ("read" in cache) rates.push(discoveredPricingRate(cache.read));
     if ("write" in cache) rates.push(discoveredPricingRate(cache.write));
   }
@@ -935,3 +936,4 @@ export function boundedOwnedBy(value: unknown): string | undefined {
   if (MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(value)) return undefined;
   return value;
 }
+

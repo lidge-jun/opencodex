@@ -75,6 +75,14 @@ describe("discovered model pricing classification (#3666)", () => {
     expect(catalogHintsFromModelsApiItem("opencode-go", { id: "incomplete", cost: { text: { input: { price: 0 } } } }).pricingStatus).toBeUndefined();
   });
 
+  test("malformed published text-cache pricing is never displayed as free", () => {
+    for (const cache of [1, "", true, [], { other: 0.01 }]) {
+      const item = { id: "unclassified-cache", cost: { text: { input: { price: 0, cache }, output: { price: 0 } } } };
+      expect(discoveredPricingStatus(item)).toBe("unknown");
+      expect(catalogHintsFromModelsApiItem("opencode-go", item).pricingStatus).toBeUndefined();
+    }
+  });
+
   test("a priced row classifies paid", () => {
     const item = { id: "anthropic/claude-sonnet-5", pricing: { prompt: "0.000003", completion: "0.000015" } };
     expect(discoveredPricingStatus(item)).toBe("paid");
@@ -211,3 +219,4 @@ describe("pricingStatus on the /api/models wire (#3666)", () => {
     }
   });
 });
+
