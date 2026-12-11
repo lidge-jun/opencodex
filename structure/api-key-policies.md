@@ -68,8 +68,13 @@ and `model` with the same comparison as enforcement, so a ceiling follows its de
 Recorded consumption is never rewritten. Once the migrated config is committed,
 `carryApiKeyBudgetUsage` in `src/server/api-key-budgets/runtime.ts` records, for each budget the
 migration re-pointed, an alias of that budget in `api-key-budgets.sqlite` for each provider (with
-every model) or model it moved off. A bucket counts under its recorded provider and model, and for
-one budget also under every identity that budget's aliases map it to, once however many match. A
+every model) or model it moved off. `runModelRenameStartupMigration` also records them when the
+config cannot be persisted and the renames are adopted in memory for the run only. Those aliases
+outlive the run. A budget back on its old identity at the next start still counts the buckets
+recorded under that identity as before, because its aliases only map identities away from it, and
+the rename recording the same alias again adds nothing. A bucket counts under its recorded
+provider and model, and for one budget also under every identity that budget's aliases map it
+to, once however many match. A
 re-pointed budget therefore counts the buckets of its old provider or model on top of whatever was
 already recorded under its new one. Every other budget reports the same `used` before and after. A
 budget left on the old id still counts the old buckets as recorded, one that already named the new
@@ -79,9 +84,9 @@ budget both re-pointed. Without a store nothing is recorded. Aliases apply when 
 read, so history a pending import commits later counts the same way. A registry rename rewrites a
 budget with a bare `model` and no `provider` only when every configured provider serving the
 retired id renames it to the same target. A provider serves an id its saved row or a custom model
-names, or that its live model
-discovery (`modelDiscovery.knownModels`) reports. Once no provider serves the retired id, the
-target every applicable rename agrees on decides. Otherwise the budget is left unchanged. A warning
+names, or that its live model discovery (`modelDiscovery.knownModels`) reports. Once no provider
+serves the retired id, the target every applicable rename agrees on decides. Otherwise the budget
+is left unchanged. A warning
 names the key and the budget only when the providers serving the retired id disagree, so a later
 start where none of them renames it is silent.
 `ocx provider import-cc-switch --restore` keeps a provider a budget names.
