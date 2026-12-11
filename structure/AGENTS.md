@@ -153,8 +153,8 @@ verifies that:
 - the manifest and every doc file it lists parse and have the shape the gate expects, reported as a
   failure rather than a stack trace;
 - doc entries sit inline in `manifest.json` or in the files `docFiles` lists, never both; each of
-  those files holds one tier, they are listed in tier order, and every JSON file under `manifest/`
-  is listed;
+  those files is a JSON file directly under `manifest/` and holds one tier, they are listed in tier
+  order, and every JSON file under `manifest/` is listed;
 - `overview.md` exists, because its absence would otherwise silence every invariant check at once;
 - `INDEX.md` matches what the manifest generates, compared after newline normalisation so a CRLF
   checkout is not a failure.

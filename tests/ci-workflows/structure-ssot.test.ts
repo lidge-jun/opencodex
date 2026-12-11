@@ -550,6 +550,23 @@ describe("structure/ SSOT", () => {
     fires(root, "structure/manifest/ghost.json is not valid JSON");
   });
 
+  test("docFiles names only JSON files directly under structure/manifest/", () => {
+    const { docs: _inline, ...rest } = manifestOf(scaffold());
+    for (const file of ["manifest.json", "../package.json", "manifest/nested/tier.json", "manifest/tier.md", "/etc/hosts"]) {
+      const loaded = loadManifest(JSON.stringify({ ...rest, docFiles: [file] }), () => "[]");
+      expect(loaded).toHaveProperty("error");
+      expect((loaded as { error: string }).error).toContain("docFiles[0] must name a .json file directly under structure/manifest/");
+    }
+  });
+
+  test("a directory named like a doc file is a manifest problem, not a crash", () => {
+    const root = scaffold();
+    const { docs: _inline, ...rest } = manifestOf(root);
+    mkdirSync(join(root, "structure/manifest/foundation.json"), { recursive: true });
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: ["manifest/foundation.json"] }, null, 2) + "\n");
+    fires(root, "docFiles lists structure/manifest/foundation.json but the file is missing");
+  });
+
   test("doc entries live inline or in doc files, never both", () => {
     const root = scaffold();
     const manifest = manifestOf(root);

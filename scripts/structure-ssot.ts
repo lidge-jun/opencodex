@@ -23,7 +23,7 @@
  *   bun scripts/structure-ssot.ts            # report findings, exit 1 on failure
  *   bun scripts/structure-ssot.ts --fix      # rewrite structure/INDEX.md from the manifest
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { withoutGitRepositoryEnv } from "./git-repository-env";
 
@@ -117,6 +117,12 @@ export function loadManifest(
       m.docFiles.forEach((file, i) => {
         if (typeof file !== "string") {
           problems.push("docFiles[" + i + "] must be a string");
+          return;
+        }
+        // A doc file is a JSON file directly under structure/manifest/, so an entry can neither read
+        // outside that folder nor hand the reader something that is not a doc map.
+        if (!/^manifest\/[^/\\]+\.json$/.test(file)) {
+          problems.push("docFiles[" + i + "] must name a .json file directly under structure/manifest/, not " + file);
           return;
         }
         const body = readDocFile(file);
@@ -229,7 +235,8 @@ export function readManifest(repoRoot: string): ReturnType<typeof loadManifest> 
   if (!existsSync(manifestPath)) return { error: "structure/manifest.json is missing" };
   return loadManifest(readFileSync(manifestPath, "utf8"), (file) => {
     const docFile = join(structureDir, file);
-    return existsSync(docFile) ? readFileSync(docFile, "utf8") : undefined;
+    // A directory under a doc file's name is as absent as no entry at all; reading it would throw.
+    return statSync(docFile, { throwIfNoEntry: false })?.isFile() ? readFileSync(docFile, "utf8") : undefined;
   });
 }
 
