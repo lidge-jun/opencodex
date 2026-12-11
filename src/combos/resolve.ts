@@ -135,7 +135,7 @@ function providerExclusionReason(config: OcxConfig, target: OcxComboTarget, now:
   if (!provider) return "provider missing";
   if (provider.disabled === true) return "provider disabled";
   return cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(target.provider, provider, now), now, target.model, {
-    ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model),
+    ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, target.provider),
   })
     ? "quota exhausted"
     : undefined;
@@ -376,7 +376,7 @@ export function quotaInactiveReason(
     const provider = config.providers[target.provider]!;
     const quota = getCachedProviderRoutingQuota(target.provider, provider, now);
     if (!quota || !cachedProviderQuotaIsExhausted(quota, now, target.model, {
-      ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model),
+      ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, target.provider),
     })) return undefined;
   }
   return "no_credit";
