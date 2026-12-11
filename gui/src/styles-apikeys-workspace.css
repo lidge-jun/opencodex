@@ -1112,12 +1112,15 @@
   gap: var(--space-1);
 }
 
-.akp-subtitle {
+.akp-attribution-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
   margin: 0;
   font-size: var(--text-label);
-  font-weight: var(--weight-medium);
-  color: var(--muted);
 }
+.akp-attribution-facts dt { color: var(--muted); }
+.akp-attribution-facts dd { margin: 0; font-weight: var(--weight-medium); }
 
 .akp-badge-danger { background: var(--red-soft); color: var(--red); }
 

@@ -145,7 +145,7 @@ test("incomplete usage qualifies key list and detail without asserting never use
     expect(container.textContent).toContain("No use in readable records");
     await act(async () => { keyButton(container, "beta").click(); });
     expect(container.textContent).toContain("Some usage records could not be included");
-    expect(container.textContent).toContain("Requests in available history");
+    expect(container.textContent).toContain("Available attribution since");
     expect(container.textContent).toContain("No use in readable records");
     await rerender({ attributionSince: undefined });
     expect(container.textContent).toContain("Some usage records could not be included");
@@ -281,16 +281,14 @@ test("a failed rotation start alert stays with its key when the next one opens",
   await act(async () => { root.unmount(); });
 });
 
-test("capped API-key history qualifies total requests and attribution date in the rendered detail", async () => {
+test("capped API-key history qualifies the attribution date in the rendered detail", async () => {
   const { root, container, rerender } = await mountWorkspace({ historyTruncated: true });
   await act(async () => { keyButton(container, "alpha").click(); });
 
   const labels = () => [...container.querySelectorAll("dt")].map(node => node.textContent);
-  expect(labels()).toContain("Requests in available history");
   expect(labels()).toContain("Available attribution since");
 
   await rerender({ historyTruncated: false });
-  expect(labels()).toContain("Total attributed requests");
   expect(labels()).toContain("Attribution available since");
 
   await act(async () => { root.unmount(); });

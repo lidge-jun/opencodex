@@ -474,7 +474,6 @@ export default function ApiKeysWorkspace({
                   attributionMetadata={usageMetadata}
                 >
                   <div className="akp-attribution" aria-live="polite">
-                    <h4 className="akp-subtitle">{t("api.attribution.title")}</h4>
                     {/* Branch on the DATASET field, not on `usage`: a key with zero
                         requests under a live dataset really was used zero times,
                         which is not the same as having nothing to attribute. */}
@@ -483,22 +482,15 @@ export default function ApiKeysWorkspace({
                     ) : selected.usage.ambiguous ? (
                       <p className="muted">{t("api.attribution.ambiguous")}</p>
                     ) : (
-                      <dl className="awi-kv">
-                        <div className="awi-kv-row">
-                          <dt>{t("api.attribution.requests7d")}</dt>
-                          <dd>{selected.usage.requests7d.toLocaleString(localeTag)}</dd>
-                        </div>
-                        <div className="awi-kv-row">
-                          <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.totalRequestsAvailable") : t("api.attribution.totalRequests")}</dt>
-                          <dd>{selected.usage.totalRequests.toLocaleString(localeTag)}</dd>
-                        </div>
-                        <div className="awi-kv-row">
+                      // Request counts are the range totals above; only these two facts are not.
+                      <dl className="akp-attribution-facts">
+                        <div>
                           <dt>{t("api.attribution.lastUsed")}</dt>
                           <dd>{selected.usage.lastUsedAt
                             ? formatCreatedDate(selected.usage.lastUsedAt, localeTag)
                             : t(usageMetadata?.usageIncomplete ? "api.attribution.noRecordedUse" : "api.attribution.neverUsed")}</dd>
                         </div>
-                        <div className="awi-kv-row">
+                        <div>
                           <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.sinceAvailable") : t("api.attribution.since")}</dt>
                           <dd>{formatCreatedDate(attributionSince, localeTag)}</dd>
                         </div>

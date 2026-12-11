@@ -554,7 +554,7 @@ test("zero usage and unavailable attribution read differently", async () => {
   const live = await mount({});
   await openKey(live);
   // A live dataset with a zero counter: the key really was used zero times.
-  expect(live.textContent).toContain("Total attributed requests");
+  expect(live.textContent).toContain("Attribution available since");
   expect(live.textContent).toContain("Not used since attribution began");
   expect(live.textContent).not.toContain("No usage has been attributed yet");
 
@@ -565,7 +565,7 @@ test("zero usage and unavailable attribution read differently", async () => {
   await openKey(empty);
   // Same zero counters, but nothing is attributable — a different statement.
   expect(empty.textContent).toContain("No usage has been attributed yet");
-  expect(empty.textContent).not.toContain("Total attributed requests");
+  expect(empty.textContent).not.toContain("Not used since attribution began");
 });
 
 test("a duplicate-id key reports ambiguity instead of a number", async () => {
@@ -580,7 +580,7 @@ test("a duplicate-id key reports ambiguity instead of a number", async () => {
   });
   await openKey(container);
   expect(container.textContent).toContain("Two keys share this ID");
-  expect(container.textContent).not.toContain("Total attributed requests");
+  expect(container.textContent).not.toContain("Attribution available since");
 });
 
 test("the auth matrix renders the server's rows, in the server's order", async () => {
