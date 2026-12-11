@@ -88,12 +88,18 @@ export async function handleRestartScopeAfterWrite(
     && (macSsh !== undefined || (process.platform === "darwin" && !isTestHomeGuardArmed()));
   let filter: Parameters<typeof afterCatalogWriteHandleAppServers>[0]["includeProcess"];
   let restartedSsh = false;
+  let restartIncomplete = false;
   if (useMacLifecycle) {
     const ssh = await import("../codex/app-server-macos-ssh");
     const view = await ssh.inspectMacSshAppServer(macSsh);
     const outcome = view.kind === "owned" ? await ssh.restartMacSshAppServer(view.owner, macSsh, scope.allowForce) : view;
-    filter = process => !ssh.usesDefaultMacSshListener(process)
-      && (outcome.kind !== "restarted" || (process.pid !== outcome.pid && process.pid !== outcome.replacementPid));
+    restartIncomplete = outcome.kind !== "absent" && outcome.kind !== "restarted";
+    const excludedSshPids = new Set<number>();
+    if (view.kind === "owned") excludedSshPids.add(view.owner.pid);
+    if ("pid" in outcome) excludedSshPids.add(outcome.pid);
+    if (outcome.kind === "restarted") excludedSshPids.add(outcome.replacementPid);
+    const excludeListener = restartIncomplete ? ssh.usesMacUnixListener : ssh.usesDefaultMacSshListener;
+    filter = process => !excludedSshPids.has(process.pid) && !excludeListener(process);
     if (outcome.kind === "restarted") {
       restartedSsh = true;
       log.log(outcome.forced
@@ -102,10 +108,9 @@ export async function handleRestartScopeAfterWrite(
     } else if (outcome.kind !== "absent") {
       log.error(outcome.kind === "busy"
         ? scope.allowForce === false
-          ? "The SSH Codex app-server could not be confirmed idle. No stop was requested."
+          ? "The SSH Codex app-server could not be confirmed idle. No stop was requested for it."
           : "The SSH Codex app-server changed or another restart is in progress. Check its status before retrying."
         : "The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying.");
-      return { restartIncomplete: true };
     }
   }
   const { listCodexDesktopAppPids } = await import("../codex/desktop-app-restart");
@@ -127,6 +132,7 @@ export async function handleRestartScopeAfterWrite(
   const desktopApp = scope.desktopApp ? await handleDesktopAppRestart(log) : undefined;
   return {
     appServers, desktopApp,
+    ...(restartIncomplete ? { restartIncomplete: true } : {}),
     ...(restartedSsh ? { sshAppServerRestarted: true } : {}),
   };
 }
