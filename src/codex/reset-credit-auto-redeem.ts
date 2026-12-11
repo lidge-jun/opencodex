@@ -98,8 +98,8 @@ export function confirmedAutoRedeemCreditId(credits: readonly ResetCredit[], pla
 /**
  * An unnamed consume lets upstream pick the credit, and the dashboard tells operators the oldest
  * is used first. A credit granted before the planned one could be spent in its place, so the
- * redeemer stands down. A plan that already carries a validated `creditId` names its own credit
- * and does not use this check.
+ * redeemer stands down. A consume that names its `creditId` does not use this check. A replay
+ * that cannot name one, including a journal entry written before ids were stored, still does.
  */
 export function olderCreditPrecedes(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt">): boolean {
   const planned = Date.parse(plan.grantedAt);
@@ -126,6 +126,12 @@ interface JournalEntry {
   redeemRequestId: string;
   state: "dispatched" | "settled";
   updatedAt: number;
+}
+
+function sameCreditIdentity(entry: JournalEntry, plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt" | "creditId">): boolean {
+  return entry.grantedAt === plan.grantedAt
+    && entry.expiresAt === plan.expiresAt
+    && (entry.creditId ?? undefined) === (plan.creditId ?? undefined);
 }
 
 interface Journal { version: 1; entries: JournalEntry[] }
@@ -217,7 +223,7 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
     schedule(busy ? 1_000 : idleRecheckMs);
   };
 
-  const dispatch = async (plan: AutoRedeemPlan): Promise<AutoRedeemOutcome> => {
+  const dispatch = async (plan: AutoRedeemPlan, freshCredits: readonly ResetCredit[]): Promise<AutoRedeemOutcome> => {
     // Reserve under the shared config-mutation lock. `inFlight` only serializes ticks inside
     // ONE process; two servers on the same config dir would otherwise both read a journal with
     // no entry, each mint a different `redeem_request_id`, and spend two credits for one plan.
@@ -225,8 +231,15 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
     try {
       entry = withConfigMutationLockSync(() => {
         const journal = readJournal(path);
-        const existing = journal.entries.find(e => e.accountKey === accountKey && e.grantedAt === plan.grantedAt && e.expiresAt === plan.expiresAt);
+        const existing = journal.entries.find(e => e.accountKey === accountKey && sameCreditIdentity(e, plan));
         if (existing) return existing;
+        // An open or settled unnamed reservation is the request already minted for these timestamps.
+        // Replaying it stays unnamed. It must not be relabeled with a later id, and it must not
+        // mint a second request id for the same row.
+        if (plan.creditId) {
+          const legacy = journal.entries.find(e => e.accountKey === accountKey && e.grantedAt === plan.grantedAt && e.expiresAt === plan.expiresAt && e.creditId === undefined);
+          if (legacy) return legacy;
+        }
         const created: JournalEntry = {
           accountKey,
           grantedAt: plan.grantedAt,
@@ -250,6 +263,15 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
       schedule(idleRecheckMs);
       return { kind: "skipped", reason: "credit-gone" };
     }
+    if (!entry.creditId && olderCreditPrecedes(freshCredits, plan)) {
+      log(`[opencodex] reset-credit auto-redeem: an older credit would be consumed first for account ${accountKey}; not redeeming automatically`);
+      schedule(idleRecheckMs);
+      return { kind: "skipped", reason: "order-not-guaranteed" };
+    }
+    if (entry.creditId && entry.creditId !== plan.creditId) {
+      schedule(idleRecheckMs);
+      return { kind: "skipped", reason: "credit-gone" };
+    }
     log(`[opencodex] reset-credit auto-redeem: dispatching for account ${accountKey} (credit expires ${plan.expiresAt})`);
     let result: { code: string };
     try {
@@ -264,7 +286,7 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
     try {
       withConfigMutationLockSync(() => {
         const journal = readJournal(path);
-        const current = journal.entries.find(e => e.accountKey === accountKey && e.grantedAt === plan.grantedAt && e.expiresAt === plan.expiresAt);
+        const current = journal.entries.find(e => e.accountKey === accountKey && sameCreditIdentity(e, entry));
         if (!current || current.redeemRequestId !== entry.redeemRequestId) {
           throw new Error("auto-redeem journal reservation changed before settlement");
         }
@@ -315,7 +337,7 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
         schedule(idleRecheckMs);
         return { kind: "skipped", reason: "order-not-guaranteed" } as AutoRedeemOutcome;
       }
-      return dispatch(confirmed);
+      return dispatch(confirmed, fresh);
     })().finally(() => { inFlight = null; });
     return inFlight;
   };

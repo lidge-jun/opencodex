@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createResetCreditAutoRedeemer,
+  hashAccountKey,
   planAutoRedeem,
   resolveResetCreditAutoRedeemSettings,
   type ResetCredit,
@@ -228,6 +229,72 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     h.setNow(T0 + 20 * MIN);
     expect((await h.redeemer.tick()).kind).toBe("dispatched");
     expect(h.consumed).toEqual([{ id: expect.any(String), creditId: "credit-fresh" }]);
+  });
+
+  test("two credits with the same timestamps keep separate reservations", async () => {
+    const journalFile = join(dir, "twins-named.json");
+    const first = { ...credit(30), id: "credit-a" };
+    const second = { ...credit(30), id: "credit-b" };
+    let rows = [first, second];
+    const h = harness({ credits: () => rows, journalFile });
+    h.setNow(T0 + 20 * MIN);
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed[0]).toMatchObject({ creditId: "credit-a" });
+    rows = [second];
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed[1]).toMatchObject({ creditId: "credit-b" });
+    expect(h.consumed[1]!.id).not.toBe(h.consumed[0]!.id);
+  });
+
+  test("an unsettled reservation for one id does not redeem a different id", async () => {
+    const journalFile = join(dir, "other-id.json");
+    const kept = { ...credit(30), id: "credit-b" };
+    writeFileSync(journalFile, JSON.stringify({ version: 1, entries: [{
+      accountKey: hashAccountKey("acct-main"),
+      grantedAt: kept.granted_at,
+      expiresAt: kept.expires_at,
+      creditId: "credit-a",
+      redeemRequestId: "11111111-1111-4111-8111-111111111111",
+      state: "dispatched",
+      updatedAt: T0,
+    }] }));
+    const h = harness({ credits: () => [kept], journalFile });
+    h.setNow(T0 + 20 * MIN);
+    expect((await h.redeemer.tick()).kind).toBe("dispatched");
+    expect(h.consumed).toEqual([{ id: expect.any(String), creditId: "credit-b" }]);
+    expect(h.consumed[0]!.id).not.toBe("11111111-1111-4111-8111-111111111111");
+  });
+
+  test("a legacy unnamed reservation stays unnamed and still stands down for an older credit", async () => {
+    const journalFile = join(dir, "legacy.json");
+    const named = { ...credit(30), id: "credit-soonest" };
+    const older: ResetCredit = { granted_at: "2026-08-01T00:00:00Z", expires_at: null };
+    const requestId = "22222222-2222-4222-8222-222222222222";
+    writeFileSync(journalFile, JSON.stringify({ version: 1, entries: [{
+      accountKey: hashAccountKey("acct-main"),
+      grantedAt: named.granted_at,
+      expiresAt: named.expires_at,
+      redeemRequestId: requestId,
+      state: "dispatched",
+      updatedAt: T0,
+    }] }));
+    const blocked = harness({ credits: () => [older, named], journalFile });
+    blocked.setNow(T0 + 20 * MIN);
+    expect(await blocked.redeemer.tick()).toEqual({ kind: "skipped", reason: "order-not-guaranteed" });
+    expect(blocked.consumed).toEqual([]);
+
+    const open = harness({ credits: () => [named], journalFile: join(dir, "legacy-open.json") });
+    writeFileSync(join(dir, "legacy-open.json"), JSON.stringify({ version: 1, entries: [{
+      accountKey: hashAccountKey("acct-main"),
+      grantedAt: named.granted_at,
+      expiresAt: named.expires_at,
+      redeemRequestId: requestId,
+      state: "dispatched",
+      updatedAt: T0,
+    }] }));
+    open.setNow(T0 + 20 * MIN);
+    expect((await open.redeemer.tick()).kind).toBe("dispatched");
+    expect(open.consumed).toEqual([{ id: requestId }]);
   });
 
   test("a credit without a usable grant time is never the plan and is never consumed", async () => {
