@@ -308,15 +308,20 @@ describe("ocx agy-task CLI and MCP server", () => {
     });
 
     out.length = 0;
+    let saveCalls = 0;
     const unrelatedEditCode = await runAgyTaskCommand(["config", "--timeout-ms", "120000", "--json"], {
       configDir,
       env: {},
       readConfig: () => badBinDiag as never,
-      saveConfig: () => { throw new Error("should not save"); },
+      saveConfig: () => {
+        saveCalls++;
+        throw new Error("should not save");
+      },
       stdout: line => out.push(line),
       stderr: line => err.push(line),
     });
     expect(unrelatedEditCode).toBe(1);
+    expect(saveCalls).toBe(0);
     expect((JSON.parse(out[0]!) as { error: string }).error).toBe("invalid_configuration");
 
     out.length = 0;

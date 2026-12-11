@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -150,16 +150,35 @@ interface CrossProcessLockEntry {
   unconfirmedCleanup?: boolean;
 }
 
-const liveProcessSlotIds = new Set<string>();
-const localTaintedWorkspaces = new Map<string, Set<string>>();
+interface CrossProcessLockState {
+  resetEpoch: number;
+  entries: CrossProcessLockEntry[];
+}
 
-function addLocalTaintedWorkspace(configDir: string, workspacePath: string): void {
-  let set = localTaintedWorkspaces.get(configDir);
-  if (!set) {
-    set = new Set<string>();
-    localTaintedWorkspaces.set(configDir, set);
+const liveProcessSlotIds = new Set<string>();
+const localTaintedSlots = new Map<string, Map<string, { workspacePath: string; resetEpoch: number }>>();
+
+function addLocalTaintedSlot(configDir: string, id: string, workspacePath: string, resetEpoch: number): void {
+  let map = localTaintedSlots.get(configDir);
+  if (!map) {
+    map = new Map();
+    localTaintedSlots.set(configDir, map);
   }
-  set.add(workspacePath);
+  map.set(id, { workspacePath, resetEpoch });
+}
+
+function reconcileLocalTaints(configDir: string, currentResetEpoch: number): Set<string> {
+  const clearedIds = new Set<string>();
+  const map = localTaintedSlots.get(configDir);
+  if (!map) return clearedIds;
+  for (const [id, info] of map) {
+    if (info.resetEpoch < currentResetEpoch) {
+      clearedIds.add(id);
+      map.delete(id);
+    }
+  }
+  if (map.size === 0) localTaintedSlots.delete(configDir);
+  return clearedIds;
 }
 
 function isPidAlive(pid: number): boolean {
@@ -203,24 +222,72 @@ function withLockMutex<T>(configDir: string, fn: (statePath: string) => T): T {
   }
 }
 
-function readLockEntries(statePath: string): CrossProcessLockEntry[] {
+function isValidLockEntry(item: unknown): item is CrossProcessLockEntry {
+  return Boolean(
+    item
+    && typeof item === "object"
+    && typeof (item as CrossProcessLockEntry).id === "string"
+    && typeof (item as CrossProcessLockEntry).pid === "number"
+    && typeof (item as CrossProcessLockEntry).workspacePath === "string",
+  );
+}
+
+function readLockStateStrict(statePath: string): CrossProcessLockState {
+  let raw: string;
   try {
-    const parsed = JSON.parse(readFileSync(statePath, "utf8")) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is CrossProcessLockEntry =>
-      Boolean(item && typeof item === "object" && typeof (item as CrossProcessLockEntry).id === "string"
-        && typeof (item as CrossProcessLockEntry).pid === "number"
-        && typeof (item as CrossProcessLockEntry).workspacePath === "string"),
-    );
-  } catch {
-    return [];
+    raw = readFileSync(statePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+      return { resetEpoch: 0, entries: [] };
+    }
+    throw error;
+  }
+  const parsed = JSON.parse(raw) as unknown;
+  if (Array.isArray(parsed)) {
+    if (!parsed.every(isValidLockEntry)) {
+      throw new Error("Invalid lock state entries.");
+    }
+    return { resetEpoch: 0, entries: parsed };
+  }
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Invalid lock state object.");
+  }
+  const obj = parsed as { resetEpoch?: unknown; entries?: unknown };
+  if (
+    typeof obj.resetEpoch !== "number"
+    || !Number.isSafeInteger(obj.resetEpoch)
+    || obj.resetEpoch < 0
+    || !Array.isArray(obj.entries)
+    || !obj.entries.every(isValidLockEntry)
+  ) {
+    throw new Error("Invalid lock state schema.");
+  }
+  return { resetEpoch: obj.resetEpoch, entries: obj.entries };
+}
+
+function writeLockStateAtomic(statePath: string, state: CrossProcessLockState): void {
+  const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    writeFileSync(tmpPath, JSON.stringify(state), "utf8");
+    renameSync(tmpPath, statePath);
+  } catch (error) {
+    try { unlinkSync(tmpPath); } catch { /* ignore temp cleanup failure */ }
+    throw error;
   }
 }
 
-function pruneLiveEntries(entries: readonly CrossProcessLockEntry[]): CrossProcessLockEntry[] {
+function pruneLiveEntries(
+  configDir: string,
+  entries: readonly CrossProcessLockEntry[],
+  clearedIds: ReadonlySet<string> = new Set(),
+): CrossProcessLockEntry[] {
+  const localTainted = localTaintedSlots.get(configDir);
   return entries.filter(entry => {
+    if (clearedIds.has(entry.id)) return false;
     if (entry.unconfirmedCleanup) return true;
-    if (entry.pid === process.pid) return liveProcessSlotIds.has(entry.id);
+    if (entry.pid === process.pid) {
+      return liveProcessSlotIds.has(entry.id) || Boolean(localTainted?.has(entry.id));
+    }
     return isPidAlive(entry.pid);
   });
 }
@@ -231,49 +298,60 @@ function acquireCrossProcessSlot(
   workspacePath: string,
   platform: NodeJS.Platform,
 ): AcquireSlotResult {
-  const localTainted = localTaintedWorkspaces.get(configDir);
-  if (localTainted) {
-    for (const held of localTainted) {
-      if (isPathWithinRoot(workspacePath, held, platform) || isPathWithinRoot(held, workspacePath, platform)) {
-        return { ok: false, reason: "workspace_busy" };
-      }
-    }
-  }
   try {
     return withLockMutex(configDir, statePath => {
-      const entries = pruneLiveEntries(readLockEntries(statePath));
+      const state = readLockStateStrict(statePath);
+      const clearedIds = reconcileLocalTaints(configDir, state.resetEpoch);
+      const entries = pruneLiveEntries(configDir, state.entries, clearedIds);
+      const localTainted = localTaintedSlots.get(configDir);
+
+      if (localTainted) {
+        for (const held of localTainted.values()) {
+          if (isPathWithinRoot(workspacePath, held.workspacePath, platform) || isPathWithinRoot(held.workspacePath, workspacePath, platform)) {
+            writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries });
+            return { ok: false, reason: "workspace_busy" as const };
+          }
+        }
+      }
       for (const held of entries) {
         if (isPathWithinRoot(workspacePath, held.workspacePath, platform) || isPathWithinRoot(held.workspacePath, workspacePath, platform)) {
-          writeFileSync(statePath, JSON.stringify(entries), "utf8");
+          writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries });
           return { ok: false, reason: "workspace_busy" as const };
         }
       }
-      const activeCount = entries.filter(e => !e.unconfirmedCleanup).length;
+      const activeCount = entries.filter(e => !e.unconfirmedCleanup && !localTainted?.has(e.id)).length;
       if (activeCount >= Math.max(1, limit)) {
-        writeFileSync(statePath, JSON.stringify(entries), "utf8");
+        writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries });
         return { ok: false, reason: "concurrency_limit" as const };
       }
+
+      const acquiredEpoch = state.resetEpoch;
       const id = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       liveProcessSlotIds.add(id);
       entries.push({ id, pid: process.pid, startedAt: Date.now(), workspacePath });
-      writeFileSync(statePath, JSON.stringify(entries), "utf8");
+      writeLockStateAtomic(statePath, { resetEpoch: acquiredEpoch, entries });
+
       let released = false;
       let tainted = false;
-      let taintPersisted = false;
       return {
         ok: true,
         markCleanupUnconfirmed: () => {
           tainted = true;
-          addLocalTaintedWorkspace(configDir, workspacePath);
+          addLocalTaintedSlot(configDir, id, workspacePath, acquiredEpoch);
           try {
-            withLockMutex(configDir, p => {
-              const cur = pruneLiveEntries(readLockEntries(p)).map(e =>
-                e.id === id ? { ...e, unconfirmedCleanup: true } : e,
-              );
-              writeFileSync(p, JSON.stringify(cur), "utf8");
+            return withLockMutex(configDir, p => {
+              const curState = readLockStateStrict(p);
+              const curCleared = reconcileLocalTaints(configDir, curState.resetEpoch);
+              if (curCleared.has(id) || curState.resetEpoch > acquiredEpoch) {
+                return true;
+              }
+              const curEntries = pruneLiveEntries(configDir, curState.entries, curCleared);
+              const idx = curEntries.findIndex(e => e.id === id);
+              if (idx < 0) return false;
+              curEntries[idx] = { ...curEntries[idx]!, unconfirmedCleanup: true };
+              writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curEntries });
+              return true;
             });
-            taintPersisted = true;
-            return true;
           } catch {
             return false;
           }
@@ -281,15 +359,14 @@ function acquireCrossProcessSlot(
         release: () => {
           if (released) return;
           released = true;
-          if (tainted && !taintPersisted) {
-            return;
-          }
           liveProcessSlotIds.delete(id);
           if (tainted) return;
           try {
             withLockMutex(configDir, p => {
-              const cur = pruneLiveEntries(readLockEntries(p)).filter(e => e.id !== id);
-              writeFileSync(p, JSON.stringify(cur), "utf8");
+              const curState = readLockStateStrict(p);
+              const curCleared = reconcileLocalTaints(configDir, curState.resetEpoch);
+              const curEntries = pruneLiveEntries(configDir, curState.entries, curCleared).filter(e => e.id !== id);
+              writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curEntries });
             });
           } catch {
             /* best-effort lock cleanup */
@@ -304,14 +381,19 @@ function acquireCrossProcessSlot(
 
 /** Clear tainted unconfirmed-cleanup workspace locks after human operator verification/reset. */
 export function clearUnconfirmedDelegationLocks(configDir = getConfigDir()): void {
-  localTaintedWorkspaces.delete(configDir);
   try {
     withLockMutex(configDir, statePath => {
-      const cur = pruneLiveEntries(readLockEntries(statePath)).filter(e => !e.unconfirmedCleanup);
-      writeFileSync(statePath, JSON.stringify(cur), "utf8");
+      const state = readLockStateStrict(statePath);
+      const localMap = localTaintedSlots.get(configDir);
+      const nextEpoch = state.resetEpoch + 1;
+      const curEntries = pruneLiveEntries(configDir, state.entries).filter(
+        e => !e.unconfirmedCleanup && !localMap?.has(e.id),
+      );
+      writeLockStateAtomic(statePath, { resetEpoch: nextEpoch, entries: curEntries });
+      localTaintedSlots.delete(configDir);
     });
   } catch {
-    /* ignore if no lock state exists */
+    /* ignore if lock state cannot be updated */
   }
 }
 
@@ -916,15 +998,16 @@ export async function runAgyDelegatedTask(
               cleanupErrorMessage = `${error.message}; shared lock persistence failed, workspace remains blocked locally`;
             }
             if (outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
+              const finalCleanupMsg = cleanupErrorMessage ?? error.message;
               const afterGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit, { platform });
               const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit, undefined, { platform });
               return makeFailureResult(
                 startedAt,
                 "failed",
                 "agy_cleanup_unconfirmed",
-                error.message,
+                finalCleanupMsg,
                 {
-                  summary: outcome.outputText || error.message,
+                  summary: outcome.outputText || finalCleanupMsg,
                   gitDiff,
                   toolCallsObserved: outcome.toolCallsObserved,
                   permissionRefusals: outcome.permissionRefusals,

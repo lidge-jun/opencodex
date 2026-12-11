@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -1173,12 +1173,71 @@ describe("agy-delegation runner and workspace security", () => {
     );
     expect(admittedAfterReset.status).toBe("completed");
 
-    // 6. `..notes` subdirectory workspace scoping & POSIX literal backslash preservation
+    // 6. External cross-process lock reset (`resetEpoch` bump) restores admission in an already-running host
+    const { workspace: tempWsTaint2 } = createFakeTempWorkspace(root);
+    const childCleanupFail2 = new FakeAgyChild();
+    attachScriptedAcp(childCleanupFail2, ({ frameId }) => {
+      setTimeout(() => childCleanupFail2.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 15);
+    });
+    const cleanupFail2 = await runAgyDelegatedTask(
+      { task: "Cleanup fail 2", workspace: pkgApi },
+      { config: autoCfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => tempWsTaint2,
+        reap: async () => { throw new AgyAcpCleanupError("Could not confirm tree termination"); },
+        spawn: (() => childCleanupFail2 as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+      },
+    );
+    expect(cleanupFail2.status).toBe("failed");
+    const lockStatePath = join(configDir, "agy-delegation-locks", "active.json");
+    const lockBeforeReset = JSON.parse(readFileSync(lockStatePath, "utf8")) as { resetEpoch: number; entries: unknown[] };
+    writeFileSync(lockStatePath, JSON.stringify({ resetEpoch: lockBeforeReset.resetEpoch + 1, entries: [] }), "utf8");
+
+    const { workspace: tempWsExtReset } = createFakeTempWorkspace(root);
+    const childAfterExtReset = new FakeAgyChild();
+    attachScriptedAcp(childAfterExtReset, ({ frameId }) => {
+      setTimeout(() => childAfterExtReset.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 15);
+    });
+    const admittedAfterExtReset = await runAgyDelegatedTask(
+      { task: "Allowed after external reset", workspace: pkgApi },
+      { config: autoCfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => tempWsExtReset,
+        reap: async () => childAfterExtReset.finishExit(0),
+        spawn: (() => childAfterExtReset as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+      },
+    );
+    expect(admittedAfterExtReset.status).toBe("completed");
+
+    // 7. `..notes` subdirectory workspace scoping via real snapshot capture & POSIX literal backslash preservation
+    const dotNotesDir = join(repo, "..notes");
+    mkdirSync(dotNotesDir, { recursive: true });
+    writeFileSync(join(repo, "out.ts"), "export const out = 1;\n");
+    writeFileSync(join(dotNotesDir, "in.ts"), "export const inside = 1;\n");
+    const dotNotesBefore = await captureGitWorkspaceSnapshot(dotNotesDir);
+    writeFileSync(join(dotNotesDir, "in.ts"), "export const inside = 2;\n");
+    writeFileSync(join(repo, "out.ts"), "export const out = 2;\n");
+    if (process.platform !== "win32") {
+      writeFileSync(join(dotNotesDir, "a\\b"), "posix backslash\n");
+    }
+    const dotNotesAfter = await captureGitWorkspaceSnapshot(dotNotesDir);
+    const dotNotesDiff = await diffGitWorkspaceSnapshots(dotNotesBefore, dotNotesAfter);
+    expect(dotNotesDiff.changedFiles).toContain("in.ts");
+    expect(dotNotesDiff.changedFiles).not.toContain("out.ts");
+    if (process.platform !== "win32") {
+      expect(dotNotesDiff.changedFiles).toContain("a\\b");
+    }
     const { parseGitPorcelainZ } = await import("../../src/agy-delegation/git-evidence");
     const posixParsed = parseGitPorcelainZ("?? ..notes/a\\b\0?? out.ts\0", 200, "..notes", "linux");
     expect([...posixParsed.statuses.keys()]).toEqual(["a\\b"]);
 
-    // 7. Repository-wide HEAD commit outside delegated workspace does NOT turn permission_refused into partial
+    // 8. Repository-wide HEAD commit outside delegated workspace does NOT turn permission_refused into partial
     const { workspace: tempWs5 } = createFakeTempWorkspace(root);
     const childSiblingCommit = new FakeAgyChild();
     attachScriptedAcp(childSiblingCommit, ({ sessionId, frameId }) => {

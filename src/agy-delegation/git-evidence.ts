@@ -80,17 +80,15 @@ function computeWorkspacePrefix(repoRoot: string, workspaceDir: string, platform
   const pathImpl = platform === "win32" ? win32 : posix;
   const rel = pathImpl.relative(repoRoot, workspaceDir);
   if (!rel || rel === ".") return "";
-  if (
-    rel === ".."
-    || rel.startsWith(`..${pathImpl.sep}`)
-    || rel.startsWith("../")
-    || rel.startsWith("..\\")
-    || pathImpl.isAbsolute(rel)
-  ) {
+  if (rel === ".." || rel.startsWith(`..${pathImpl.sep}`) || pathImpl.isAbsolute(rel)) {
     return null;
   }
   const normalized = platform === "win32" ? rel.replace(/\\/g, "/") : rel;
   return normalized.replace(/\/+$/, "");
+}
+
+function buildLiteralScopeArgs(workspacePrefix: string): string[] {
+  return workspacePrefix ? ["--", `:(literal)${workspacePrefix}`] : [];
 }
 
 /** Rebase a repository-root-relative path to the delegated workspace, or return null if outside. */
@@ -230,6 +228,7 @@ export async function captureGitWorkspaceSnapshot(
 ): Promise<GitWorkspaceSnapshot | null> {
   const platform = options.platform ?? process.platform;
   const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
+  const captureDeadline = Date.now() + timeoutMs;
   try {
     const topOut = await runGit(workspaceDir, ["rev-parse", "--show-toplevel"], timeoutMs);
     const rawRoot = topOut?.trim();
@@ -249,13 +248,14 @@ export async function captureGitWorkspaceSnapshot(
     }
     const workspacePrefix = computeWorkspacePrefix(repoRoot, canonicalWorkspace, platform);
     if (workspacePrefix === null) return null;
-    const scopeArgs = workspacePrefix ? ["--", workspacePrefix] : [];
+    const scopeArgs = buildLiteralScopeArgs(workspacePrefix);
+    const stage2TimeoutMs = Math.max(100, captureDeadline - Date.now());
 
     const [headOut, statusOut, cachedOut, fileModeOut] = await Promise.all([
-      runGit(repoRoot, ["rev-parse", "--verify", "HEAD"], timeoutMs),
-      runGit(repoRoot, ["status", "--porcelain=v1", "-z", "-uall", ...scopeArgs], timeoutMs),
-      runGit(repoRoot, ["diff", "--cached", "--raw", "-z", ...scopeArgs], timeoutMs),
-      runGit(repoRoot, ["config", "--type=bool", "core.filemode"], timeoutMs),
+      runGit(repoRoot, ["rev-parse", "--verify", "HEAD"], stage2TimeoutMs),
+      runGit(repoRoot, ["status", "--porcelain=v1", "-z", "-uall", ...scopeArgs], stage2TimeoutMs),
+      runGit(repoRoot, ["diff", "--cached", "--raw", "-z", ...scopeArgs], stage2TimeoutMs),
+      runGit(repoRoot, ["config", "--type=bool", "core.filemode"], stage2TimeoutMs),
     ]);
     if (statusOut === null) return null;
 
@@ -368,7 +368,7 @@ export async function diffGitWorkspaceSnapshots(
 
   const headChanged = before.headSha !== after.headSha;
   if (headChanged && after.headSha) {
-    const scopeArgs = after.workspacePrefix ? ["--", after.workspacePrefix] : [];
+    const scopeArgs = buildLiteralScopeArgs(after.workspacePrefix);
     const diffArgs = before.headSha
       ? ["diff", "--name-only", "--no-renames", "-z", before.headSha, after.headSha, ...scopeArgs]
       : ["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--root", after.headSha, ...scopeArgs];
