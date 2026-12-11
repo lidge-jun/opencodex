@@ -214,6 +214,49 @@ test("detail edits send one targeted policy patch each", async () => {
   expect(calls.at(-1)).toEqual(["k1", { allowedModels: null, allowedProviders: null, allowMeteredComboTargets: false }]);
 });
 
+test("a failed Enable or Disable keeps the key's status and says the save failed", async () => {
+  const container = await openDetail(async () => ({ ok: false, kind: "failed" }));
+  const badge = () => container.querySelector(".akp-title-row .badge")?.textContent;
+  expect(badge()).toBe("Disabled");
+  await act(async () => { button(container, "Enable").click(); });
+  expect(badge()).toBe("Disabled");
+  expect(button(container, "Enable").disabled).toBe(false);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("Could not save the change. Try again.");
+
+  const active = await openDetail(async () => ({ ok: false, kind: "failed" }), {
+    keys: [{ ...friend, status: "active", disabled: undefined }],
+  });
+  await act(async () => { button(active, "Disable").click(); });
+  expect(active.querySelector(".akp-title-row .badge")?.textContent).toBe("Active");
+  expect(button(active, "Disable").disabled).toBe(false);
+  expect(active.querySelector('[role="alert"]')?.textContent).toBe("Could not save the change. Try again.");
+});
+
+test("choosing providers saves them as the key's allowed providers", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; });
+  await act(async () => { button(container, "Selected providers").click(); });
+  expect(button(container, "Save access").disabled).toBe(true);
+  const chip = [...container.querySelectorAll<HTMLInputElement>(".akp-chip input")]
+    .find(input => input.closest("label")!.textContent === "test")!;
+  await act(async () => { chip.click(); });
+  await act(async () => { button(container, "Save access").click(); });
+  expect(calls.at(-1)).toEqual({ allowedModels: ["test/gpt-test"], allowedProviders: ["test"], allowMeteredComboTargets: false });
+});
+
+test("budgets say when earlier usage is still being counted, could not be counted, or cannot be read", async () => {
+  const notices = (container: HTMLElement) => [...container.querySelectorAll('[aria-labelledby="akp-budgets-title"] .notice')]
+    .map(notice => notice.textContent);
+  expect(notices(await openDetail(async () => SAVED, { budgetHistory: "complete" }))).toEqual([]);
+  expect(notices(await openDetail(async () => SAVED, { budgetHistory: "importing" })))
+    .toEqual(["Counting this key's earlier usage. Budget figures may rise for a moment."]);
+  expect(notices(await openDetail(async () => SAVED, { budgetHistory: "incomplete" })))
+    .toEqual(["Earlier usage could not be counted in full, so budgets may show less than was really spent."]);
+  expect(notices(await openDetail(async () => SAVED, {
+    keys: [{ ...friend, budgets: [{ ...friend.budgets![0]!, unavailable: true }] }],
+  }))).toEqual(["Budget storage cannot be read. Requests these budgets cover are refused until it can."]);
+});
+
 test("the pickers offer routed destinations, never alias, Fast or effort selector rows", async () => {
   const container = await openDetail(async () => SAVED, {
     keys: [{ ...friend, allowedModels: undefined }],

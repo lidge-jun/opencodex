@@ -453,3 +453,82 @@ test("a PATCH the server refuses shows its reason, and any other failure offers 
     testWindow.close();
   }
 });
+
+test("after an access save the section shows the saved access with nothing left to save", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const patches: Array<Record<string, unknown>> = [];
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [{ id: "test/gpt-test", owned_by: "test" }] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active" }] });
+      // The follow-up refresh never lands: the PATCH answer alone has to reset the draft.
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      patches.push(body);
+      return Response.json({
+        id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt, status: "active",
+        ...(Array.isArray(body.allowedProviders) ? { allowedProviders: body.allowedProviders } : {}),
+        ...(body.allowMeteredComboTargets === true ? { allowMeteredComboTargets: true } : {}),
+      });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label);
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((candidate) => candidate.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    await act(async () => { button("Selected providers")!.click(); });
+    const chip = container.querySelector<HTMLInputElement>(".akp-chip input")!;
+    await act(async () => { chip.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
+    await act(async () => { button("Save access")!.click(); });
+    await settle();
+
+    expect(patches.at(-1)).toMatchObject({ allowedProviders: ["test"], allowMeteredComboTargets: true });
+    expect(button("Save access")).toBeUndefined();
+    expect(button("Discard changes")).toBeUndefined();
+    expect(button("Selected providers")!.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector<HTMLInputElement>(".akp-chip input")!.checked).toBe(true);
+    expect(container.querySelector('[role="switch"]')!.getAttribute("aria-checked")).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
