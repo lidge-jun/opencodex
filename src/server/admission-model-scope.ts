@@ -159,6 +159,21 @@ export function routeAllowedByScope(
 }
 
 /**
+ * Does this scope admit a destination whose model may be unnamed? A named model is judged like any
+ * route. An unnamed one is admitted only when no model list and no exhausted model budget could
+ * exclude it, because neither can be shown to leave it out.
+ */
+export function destinationAllowedByScope(
+  scope: AdmissionModelScope | undefined,
+  destination: { readonly providerName: string; readonly modelId: string | undefined },
+): boolean {
+  if (!scope) return true;
+  return destination.modelId === undefined
+    ? unnamedDestinationAllowedByScope(scope, destination.providerName)
+    : routeAllowedByScope(scope, { providerName: destination.providerName, modelId: destination.modelId });
+}
+
+/**
  * The exhausted budget that closes this destination, when that is why the scope refuses it.
  * A destination outside the configured lists is a scope refusal even if a budget also covers it.
  */
@@ -167,11 +182,7 @@ function budgetExclusionClosing(
   route: { readonly providerName: string; readonly modelId: string | undefined },
 ): BudgetExclusion | undefined {
   if (!scope) return undefined;
-  const configured = withoutBudgets(scope);
-  const listed = route.modelId === undefined
-    ? unnamedDestinationAllowedByScope(configured, route.providerName)
-    : routeAllowedByScope(configured, { providerName: route.providerName, modelId: route.modelId });
-  if (!listed) return undefined;
+  if (!destinationAllowedByScope(withoutBudgets(scope), route)) return undefined;
   for (const part of scope.allOf ?? []) {
     const closing = budgetExclusionClosing(part, route);
     if (closing) return closing;
@@ -328,11 +339,7 @@ export function admissionScopeDenial(
   destination: { readonly providerName: string; readonly modelId: string | undefined },
 ): Response | undefined {
   const scope = resolveAdmissionModelScope(config, admission);
-  if (!scope) return undefined;
-  const allowed = destination.modelId === undefined
-    ? unnamedDestinationAllowedByScope(scope, destination.providerName)
-    : routeAllowedByScope(scope, { providerName: destination.providerName, modelId: destination.modelId });
-  if (allowed) return undefined;
+  if (destinationAllowedByScope(scope, destination)) return undefined;
   return admissionModelDeniedResponse(new AdmissionModelDeniedError(
     clientFacingModelLabel(requestedModel, requestedModel === undefined ? "unnamed" : "requested"),
     {

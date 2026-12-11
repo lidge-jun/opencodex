@@ -238,3 +238,20 @@ describe("temporary native tool declaration accumulation", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+describe("exhausted budgets on a key without a model list", () => {
+  const exhausted = (model?: string) => ({ providers: [], models: [],
+    excluded: [{ budgetId: "b1", ...(model ? { model } : {}), resetsAt: null }] });
+
+  test("an Advisor model whose budget is exhausted is refused", () => {
+    const denial = nativeMessagesToolScopeDenial(exhausted(ADVISOR), "operator-anth", EXECUTOR, { tools: [advisor()] });
+    expect(denial?.deniedModel).toBe(ADVISOR);
+    expect(nativeMessagesToolScopeDenial(exhausted(ADVISOR), "operator-anth", EXECUTOR, { tools: [advisor(EXECUTOR)] })).toBeUndefined();
+  });
+
+  test("an Advisor without a model is refused while any model budget is exhausted", () => {
+    const unnamed = { tools: [{ type: "advisor_20260301", name: "advisor" }] };
+    expect(nativeMessagesToolScopeDenial(exhausted("other-model"), "operator-anth", EXECUTOR, unnamed)).toBeDefined();
+    expect(nativeMessagesToolScopeDenial({ providers: [], models: [] }, "operator-anth", EXECUTOR, unnamed)).toBeUndefined();
+  });
+});
