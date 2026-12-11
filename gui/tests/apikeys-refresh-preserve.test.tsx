@@ -390,3 +390,66 @@ test("while budget history is importing the page reads the key list again until 
     testWindow.close();
   }
 }, 15_000);
+
+test("a PATCH the server refuses shows its reason, and any other failure offers a retry", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const patchAnswers = [
+    Response.json({ error: "budgets: Too big: expected number to be <=1000000000000" }, { status: 400 }),
+    new Response("upstream unavailable", { status: 503 }),
+  ];
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active" }] });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") return patchAnswers.shift()!;
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const disable = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Disable")!;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    await act(async () => { disable().click(); });
+    await settle();
+    const alert = () => container.querySelector('[role="alert"]');
+    expect(alert()?.textContent).toBe("The server rejected this change. budgets: Too big: expected number to be <=1000000000000");
+
+    await act(async () => { disable().click(); });
+    await settle();
+    expect(alert()?.textContent).toBe("Could not save the change. Try again.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});

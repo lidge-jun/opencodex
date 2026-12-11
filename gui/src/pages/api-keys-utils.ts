@@ -63,6 +63,20 @@ export interface ApiKeyPolicyPatch {
   budgets?: ApiKeyBudget[] | null;
 }
 
+/** Budgets one key may hold; the server's `MAX_API_KEY_BUDGETS` refuses a longer list. */
+export const MAX_API_KEY_BUDGETS = 32;
+/** Largest budget limit the server's budget schema accepts. */
+export const MAX_API_KEY_BUDGET_LIMIT = 1e12;
+
+/**
+ * Why a policy save did not land. `rejected` is the server refusing the edit itself (HTTP 400),
+ * which the same edit cannot get past by retrying; `reason` is its validation message when it
+ * sent one. `failed` is the transient remainder: timeout, unreachable server, any other status.
+ */
+export type ApiKeyPolicySaveFailure = { kind: "rejected"; reason?: string } | { kind: "failed" };
+
+export type ApiKeyPolicySaveResult = { ok: true } | ({ ok: false } & ApiKeyPolicySaveFailure);
+
 /** Budgets the GUI can render; a malformed list from an unexpected server renders as none. */
 export function readBudgetStatuses(value: unknown): ApiKeyBudgetStatus[] {
   if (!Array.isArray(value)) return [];

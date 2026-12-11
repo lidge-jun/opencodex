@@ -9,6 +9,8 @@ import { Notice, Select } from "../../ui";
 import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
 import {
   formatCreatedDate,
+  MAX_API_KEY_BUDGET_LIMIT,
+  MAX_API_KEY_BUDGETS,
   readBudgetStatuses,
   type ApiKeyBudget,
   type ApiKeyBudgetMetric,
@@ -16,8 +18,11 @@ import {
   type ApiKeyBudgetStatus,
   type ApiKeyEntry,
   type ApiKeyPolicyPatch,
+  type ApiKeyPolicySaveFailure,
+  type ApiKeyPolicySaveResult,
 } from "../../pages/api-keys-utils";
 import { formatBudgetAmount } from "./api-key-policy-format";
+import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
 const METRICS: ReadonlyArray<{ value: ApiKeyBudgetMetric; label: TKey }> = [
   { value: "usd", label: "apiKeyPolicy.metric.usd" },
@@ -82,7 +87,7 @@ export default function ApiKeyBudgetsSection({
   models: readonly ExternalModelRow[];
   localeTag?: string;
   budgetHistory?: "complete" | "importing" | "incomplete";
-  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<boolean>;
+  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<ApiKeyPolicySaveResult>;
 }) {
   const t = useT();
   const formId = useId();
@@ -93,34 +98,38 @@ export default function ApiKeyBudgetsSection({
   const [period, setPeriod] = useState<ApiKeyBudgetPeriod>("month");
   const [target, setTarget] = useState("all");
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
   const options = useMemo(() => targetOptions(entry, models, t), [entry, models, t]);
+  const full = budgets.length >= MAX_API_KEY_BUDGETS;
+  const fullNoteId = formId + "-full";
 
   // A plain decimal, with a point or the comma many locales type. A text field, so the browser
   // adds no number validation of its own that would disagree with the reason shown here.
   const typedLimit = limit.trim();
   const parsedLimit = Number(typedLimit.replace(",", "."));
-  const limitValid = /^\d+(?:[.,]\d+)?$/.test(typedLimit) && parsedLimit > 0
+  const limitIsAmount = /^\d+(?:[.,]\d+)?$/.test(typedLimit) && parsedLimit > 0
     && (metric === "usd" || Number.isInteger(parsedLimit));
-  const limitError: TKey | null = limit === "" || limitValid ? null
-    : metric === "usd" ? "apiKeyPolicy.budget.limitPositive" : "apiKeyPolicy.budget.limitWhole";
+  const limitValid = limitIsAmount && parsedLimit <= MAX_API_KEY_BUDGET_LIMIT;
+  const limitError: string | null = limit === "" || limitValid ? null
+    : limitIsAmount ? t("apiKeyPolicy.budget.limitTooLarge", { max: formatBudgetAmount(metric, MAX_API_KEY_BUDGET_LIMIT, localeTag) })
+    : t(metric === "usd" ? "apiKeyPolicy.budget.limitPositive" : "apiKeyPolicy.budget.limitWhole");
   const limitErrorId = formId + "-limit-error";
 
   const save = async (next: ApiKeyBudget[]): Promise<boolean> => {
     if (!onUpdatePolicy || pending) return false;
     setPending(true);
-    setFailed(false);
+    setFailure(null);
     try {
-      const ok = await onUpdatePolicy(entry.id, { budgets: next.length > 0 ? next : null });
-      if (!ok) setFailed(true);
-      return ok;
+      const result = await onUpdatePolicy(entry.id, { budgets: next.length > 0 ? next : null });
+      if (!result.ok) setFailure(result);
+      return result.ok;
     } finally {
       setPending(false);
     }
   };
 
   const add = async () => {
-    if (!limitValid) return;
+    if (!limitValid || full) return;
     const scope = target.startsWith("provider:") ? { provider: target.slice("provider:".length) }
       : target.startsWith("model:") ? { model: target.slice("model:".length) } : {};
     const next = [...budgets.map(storedBudget), { metric, limit: parsedLimit, period, ...scope }];
@@ -148,12 +157,21 @@ export default function ApiKeyBudgetsSection({
       <div className="akp-section-head">
         <h3 id="akp-budgets-title" className="awi-section-title">{t("apiKeyPolicy.budgets.title")}</h3>
         {onUpdatePolicy && !adding && (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setAdding(true); setFailed(false); }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={full}
+            aria-describedby={full ? fullNoteId : undefined}
+            onClick={() => { setAdding(true); setFailure(null); }}
+          >
             <IconPlus /> {t("apiKeyPolicy.budgets.add")}
           </button>
         )}
       </div>
       <p className="muted akp-note">{t("apiKeyPolicy.budgets.hint")}</p>
+      {onUpdatePolicy && full && (
+        <p id={fullNoteId} className="muted akp-note">{t("apiKeyPolicy.budgets.full", { max: MAX_API_KEY_BUDGETS })}</p>
+      )}
       {budgetHistory === "importing" && <Notice tone="warn">{t("apiKeyPolicy.budgets.importing")}</Notice>}
       {budgetHistory === "incomplete" && <Notice tone="warn">{t("apiKeyPolicy.budgets.incomplete")}</Notice>}
       {budgets.some(budget => budget.unavailable) && <Notice tone="err">{t("apiKeyPolicy.budgets.unavailable")}</Notice>}
@@ -242,7 +260,7 @@ export default function ApiKeyBudgetsSection({
               aria-describedby={limitError ? limitErrorId : undefined}
               onChange={event => setLimit(event.target.value)}
             />
-            {limitError && <p id={limitErrorId} className="awi-delete-error">{t(limitError)}</p>}
+            {limitError && <p id={limitErrorId} className="awi-delete-error">{limitError}</p>}
           </div>
           <div className="akp-field">
             <label className="field-label" htmlFor={formId + "-period"}>{t("apiKeyPolicy.budget.period")}</label>
@@ -254,16 +272,16 @@ export default function ApiKeyBudgetsSection({
             <Select id={formId + "-target"} fullWidth value={target} onChange={setTarget} options={options} />
           </div>
           <div className="akp-form-actions">
-            <button type="submit" className="btn btn-primary btn-sm" disabled={!limitValid || pending}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={!limitValid || full || pending}>
               {pending ? t("apiKeyPolicy.saving") : t("apiKeyPolicy.budgets.save")}
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => { setAdding(false); setFailed(false); }}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => { setAdding(false); setFailure(null); }}>
               {t("common.cancel")}
             </button>
           </div>
         </form>
       )}
-      {failed && <p className="awi-delete-error" role="alert">{t("apiKeyPolicy.saveFailed")}</p>}
+      {failure && <ApiKeyPolicySaveError failure={failure} />}
     </section>
   );
 }

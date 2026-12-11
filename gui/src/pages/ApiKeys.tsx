@@ -30,6 +30,7 @@ import {
   type ApiAuthMatrixRow,
   type ApiKeyEntry,
   type ApiKeyPolicyPatch,
+  type ApiKeyPolicySaveResult,
   type ModelTestResult,
   type ModelTests,
   type RevealKeyResult,
@@ -408,15 +409,15 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
    *  and a failure keeps the draft rather than discarding what was typed.
    *  Bounded for the same reason as delete — it holds the same lock. */
   const handleRename = async (id: string, name: string): Promise<boolean> => {
-    return handlePatch({ id, name });
+    return (await handlePatch({ id, name })).ok;
   };
 
   /** One policy edit from a detail section: scope, lifecycle or budgets. Same contract as rename. */
-  const handleUpdatePolicy = async (id: string, patch: ApiKeyPolicyPatch): Promise<boolean> => {
+  const handleUpdatePolicy = async (id: string, patch: ApiKeyPolicyPatch): Promise<ApiKeyPolicySaveResult> => {
     return handlePatch({ id, ...patch });
   };
 
-  const handlePatch = async (body: { id: string; name?: string } & ApiKeyPolicyPatch): Promise<boolean> => {
+  const handlePatch = async (body: { id: string; name?: string } & ApiKeyPolicyPatch): Promise<ApiKeyPolicySaveResult> => {
     setActionError(null);
     const bounded = createBoundedFetch(MUTATION_TIMEOUT_MS);
     try {
@@ -428,10 +429,15 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       });
       // The detail pane renders this failure next to the draft it concerns; a
       // page-level banner would say it twice and outlive the key.
-      if (!res.ok) return false;
+      if (res.status === 400) {
+        // The server refused the edit itself, so the pane says why instead of offering a retry.
+        const refusal = await res.json().catch(() => null) as { error?: unknown } | null;
+        return { ok: false, kind: "rejected", ...(typeof refusal?.error === "string" && refusal.error ? { reason: refusal.error } : {}) };
+      }
+      if (!res.ok) return { ok: false, kind: "failed" };
       if (currentApiBase.current !== apiBase) {
         invalidateClientResource(keysResourceKey);
-        return true;
+        return { ok: true };
       }
       // Publish the server's answer before the save resolves. An editor that builds its next
       // change from the whole list (budgets) must never start from the list before this save.
@@ -443,9 +449,9 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
         setClientResourceData(keysResourceKey, next);
       }
       refreshKeys();
-      return true;
+      return { ok: true };
     } catch {
-      return false;
+      return { ok: false, kind: "failed" };
     } finally {
       bounded.clear();
     }

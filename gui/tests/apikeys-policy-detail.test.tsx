@@ -4,11 +4,20 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import ApiKeysWorkspace, { type ApiKeysWorkspaceProps } from "../src/components/apikeys-workspace/ApiKeysWorkspace";
-import type { ApiKeyEntry, ApiKeyPolicyPatch } from "../src/pages/api-keys-utils";
+import {
+  MAX_API_KEY_BUDGET_LIMIT,
+  MAX_API_KEY_BUDGETS,
+  type ApiKeyEntry,
+  type ApiKeyPolicyPatch,
+  type ApiKeyPolicySaveResult,
+} from "../src/pages/api-keys-utils";
+import { apiKeyBudgetSchema, MAX_API_KEY_BUDGETS as SERVER_MAX_API_KEY_BUDGETS } from "../../src/config/schema/leaf-validators";
 
 const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
 let testWindow: Window;
+
+const SAVED: ApiKeyPolicySaveResult = { ok: true };
 
 const friend: ApiKeyEntry = {
   id: "k1",
@@ -167,7 +176,7 @@ async function submitBudget(container: HTMLElement): Promise<void> {
 }
 
 test("the key detail shows status, consumption, budgets and access", async () => {
-  const container = await openDetail(async () => true);
+  const container = await openDetail(async () => SAVED);
   const text = container.textContent ?? "";
   expect(text).toContain("Disabled");
   expect(text).toContain("Consumption");
@@ -188,7 +197,7 @@ test("the key detail shows status, consumption, budgets and access", async () =>
 
 test("detail edits send one targeted policy patch each", async () => {
   const calls: Array<[string, ApiKeyPolicyPatch]> = [];
-  const container = await openDetail(async (id, patch) => { calls.push([id, patch]); return true; });
+  const container = await openDetail(async (id, patch) => { calls.push([id, patch]); return SAVED; });
 
   await act(async () => { button(container, "Enable").click(); });
   expect(calls.at(-1)).toEqual(["k1", { disabled: false }]);
@@ -206,7 +215,7 @@ test("detail edits send one targeted policy patch each", async () => {
 });
 
 test("the pickers offer routed destinations, never alias, Fast or effort selector rows", async () => {
-  const container = await openDetail(async () => true, {
+  const container = await openDetail(async () => SAVED, {
     keys: [{ ...friend, allowedModels: undefined }],
     planModels: [
       { id: "test/gpt-test", displayName: "test/gpt-test", provider: "test", custom: true },
@@ -229,7 +238,7 @@ test("the pickers offer routed destinations, never alias, Fast or effort selecto
 
 test("adding a budget sends the saved list with a provider- or model-scoped budget appended", async () => {
   const calls: Array<[string, ApiKeyPolicyPatch]> = [];
-  const container = await openDetail(async (id, patch) => { calls.push([id, patch]); return true; });
+  const container = await openDetail(async (id, patch) => { calls.push([id, patch]); return SAVED; });
   const saved = { id: "b1", metric: "usd", limit: 20, period: "month" };
 
   await act(async () => { button(container, "Add budget").click(); });
@@ -250,7 +259,7 @@ test("adding a budget sends the saved list with a provider- or model-scoped budg
 
 test("a budget limit must be positive, and whole for tokens and requests", async () => {
   const calls: ApiKeyPolicyPatch[] = [];
-  const container = await openDetail(async (_id, patch) => { calls.push(patch); return true; });
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; });
   await act(async () => { button(container, "Add budget").click(); });
   await typeInto(limitInput(container), "0");
   expect(container.querySelector(`#${limitInput(container).getAttribute("aria-describedby")}`)?.textContent)
@@ -275,7 +284,7 @@ test("a budget limit must be positive, and whole for tokens and requests", async
 
 test("a budget limit is a decimal text field that takes a comma and any number of cents", async () => {
   const calls: ApiKeyPolicyPatch[] = [];
-  const container = await openDetail(async (_id, patch) => { calls.push(patch); return true; });
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; });
   await act(async () => { button(container, "Add budget").click(); });
   const input = limitInput(container);
   // No native number field: its step and minimum would refuse 12.345 behind the reason shown here.
@@ -296,7 +305,7 @@ test("a budget limit is a decimal text field that takes a comma and any number o
 
 test("expiry saves the first instant after the chosen local day, and Never expires clears it", async () => {
   const calls: ApiKeyPolicyPatch[] = [];
-  const container = await openDetail(async (_id, patch) => { calls.push(patch); return true; }, {
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; }, {
     keys: [{ ...friend, status: "active", disabled: undefined, expiresAt: "2027-01-01T00:00:00.000Z" }],
   });
 
@@ -320,7 +329,7 @@ test("a failed consumption read offers a retry that loads it again", async () =>
       return usageReads === 1 ? new Response(null, { status: 500 }) : Response.json(usageBody);
     },
   });
-  const container = await openDetail(async () => true);
+  const container = await openDetail(async () => SAVED);
   expect(container.textContent).toContain("Could not load this key's consumption.");
 
   await act(async () => { button(container, "Retry").click(); });
@@ -343,7 +352,7 @@ test("a consumption read that never answers times out into the failed state with
     value: (input: string) => String(input).includes("/api/usage") ? new Promise<Response>(() => {}) : Promise.resolve(Response.json({})),
   });
   try {
-    const container = await openDetail(async () => true);
+    const container = await openDetail(async () => SAVED);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
     expect(container.textContent).toContain("Could not load this key's consumption.");
     expect(button(container, "Retry")).toBeTruthy();
@@ -357,7 +366,7 @@ test("a consumption read answering with the legacy read failure reads as failed"
     configurable: true,
     value: async () => Response.json({ ...usageBody, error: "read_failed" }),
   });
-  const container = await openDetail(async () => true);
+  const container = await openDetail(async () => SAVED);
   expect(container.textContent).toContain("Could not load this key's consumption.");
 });
 
@@ -373,7 +382,7 @@ test("the key list shows a key's status and its most used budget", async () => {
       { ...friend.budgets![0]!, id: "b3", metric: "requests", limit: 50, used: 50, exhausted: true },
     ],
   };
-  const container = await renderWorkspace(async () => true, { keys: [friend, active] });
+  const container = await renderWorkspace(async () => SAVED, { keys: [friend, active] });
   const rows = [...container.querySelectorAll<HTMLElement>(".awi-keylist-row")];
   expect(rows[0]!.querySelector(".badge")?.textContent).toBe("Disabled");
   expect(rows[0]!.querySelector(".akp-list-budget")?.textContent).toBe("Budget $5.00 / $20.00");
@@ -406,31 +415,31 @@ test("consumption says when the ledger had records the window could not read", a
     configurable: true,
     value: async () => Response.json(incomplete ? { ...usageBody, usageIncomplete: true, usageIncompleteReason: "oversized_rows" } : usageBody),
   });
-  const complete = await openDetail(async () => true);
+  const complete = await openDetail(async () => SAVED);
   expect(complete.textContent).not.toContain(notice);
 
   incomplete = true;
-  const partial = await openDetail(async () => true);
+  const partial = await openDetail(async () => SAVED);
   expect(partial.querySelector('[aria-labelledby="akp-usage-title"]')!.textContent).toContain(notice);
 });
 
 test("consumption says its usage is incomplete once, whichever read missed records", async () => {
   const notices = (container: HTMLElement) => [...container.querySelectorAll('[aria-labelledby="akp-usage-title"] .notice')]
     .filter(element => element.textContent?.includes("Some usage records could not be included."));
-  const listOnly = await openDetail(async () => true, { usageMetadata: { usageIncomplete: true } });
+  const listOnly = await openDetail(async () => SAVED, { usageMetadata: { usageIncomplete: true } });
   expect(notices(listOnly)).toHaveLength(1);
 
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
     value: async () => Response.json({ ...usageBody, usageIncomplete: true }),
   });
-  const both = await openDetail(async () => true, { usageMetadata: { usageIncomplete: true } });
+  const both = await openDetail(async () => SAVED, { usageMetadata: { usageIncomplete: true } });
   expect(notices(both)).toHaveLength(1);
 });
 
 test("Back stays disabled while a budget, access or expiry save is in flight", async () => {
-  const saves: Array<(ok: boolean) => void> = [];
-  const container = await openDetail(() => new Promise<boolean>(resolve => { saves.push(resolve); }), {
+  const saves: Array<(result: ApiKeyPolicySaveResult) => void> = [];
+  const container = await openDetail(() => new Promise<ApiKeyPolicySaveResult>(resolve => { saves.push(resolve); }), {
     keys: [{ ...friend, expiresAt: "2027-01-01T00:00:00.000Z" }],
   });
   const back = container.querySelector<HTMLButtonElement>(".awi-back")!;
@@ -440,14 +449,62 @@ test("Back stays disabled while a budget, access or expiry save is in flight", a
   await act(async () => { button(container, "Change").click(); });
   await act(async () => { button(container, "Never expires").click(); });
   expect(back.disabled).toBe(true);
-  await act(async () => { saves[0]!(true); });
+  await act(async () => { saves[0]!(SAVED); });
   expect(back.disabled).toBe(true);
-  await act(async () => { saves[1]!(false); });
+  await act(async () => { saves[1]!({ ok: false, kind: "failed" }); });
   expect(back.disabled).toBe(false);
 });
 
+test("the budget cap and limit ceiling are the server's", () => {
+  expect(MAX_API_KEY_BUDGETS).toBe(SERVER_MAX_API_KEY_BUDGETS);
+  const budget = { id: "b", metric: "usd", period: "month" };
+  expect(apiKeyBudgetSchema.safeParse({ ...budget, limit: MAX_API_KEY_BUDGET_LIMIT }).success).toBe(true);
+  expect(apiKeyBudgetSchema.safeParse({ ...budget, limit: MAX_API_KEY_BUDGET_LIMIT + 1 }).success).toBe(false);
+});
+
+test("a key at the budget cap cannot add another, and says why", async () => {
+  const budgets = Array.from({ length: MAX_API_KEY_BUDGETS }, (_, index) => ({ ...friend.budgets![0]!, id: "b" + index }));
+  const container = await openDetail(async () => SAVED, { keys: [{ ...friend, budgets }] });
+  const add = button(container, "Add budget");
+  expect(add.disabled).toBe(true);
+  expect(document.getElementById(add.getAttribute("aria-describedby")!)?.textContent)
+    .toBe("A key can have at most 32 budgets. Remove one to add another.");
+});
+
+test("a budget limit above the server's ceiling is refused with its reason", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; });
+  await act(async () => { button(container, "Add budget").click(); });
+  await typeInto(limitInput(container), "1000000000001");
+  expect(limitInput(container).getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(limitInput(container).getAttribute("aria-describedby")!)?.textContent)
+    .toBe("Enter a value no greater than $1,000,000,000,000.00.");
+  expect(button(container, "Add").disabled).toBe(true);
+  await submitBudget(container);
+  expect(calls).toEqual([]);
+});
+
+test("a refused save says the server rejected it and why, a failed one offers a retry", async () => {
+  const results: ApiKeyPolicySaveResult[] = [
+    { ok: false, kind: "rejected", reason: "budgets: limit too large" },
+    { ok: false, kind: "rejected" },
+    { ok: false, kind: "failed" },
+  ];
+  const container = await openDetail(async () => results.shift()!);
+  const remove = () => act(async () => { container.querySelector<HTMLButtonElement>(".akp-budget-remove")!.click(); });
+  const alert = () => container.querySelector('[aria-labelledby="akp-budgets-title"] [role="alert"]');
+
+  await remove();
+  expect(alert()?.textContent).toBe("The server rejected this change. budgets: limit too large");
+  expect(alert()?.querySelector("code")?.textContent).toBe("budgets: limit too large");
+  await remove();
+  expect(alert()?.textContent).toBe("The server rejected this change.");
+  await remove();
+  expect(alert()?.textContent).toBe("Could not save the change. Try again.");
+});
+
 test("with only providers chosen, budget targets list just the models on those providers", async () => {
-  const container = await openDetail(async () => true, {
+  const container = await openDetail(async () => SAVED, {
     keys: [{ ...friend, allowedModels: undefined, allowedProviders: ["Test"] }],
     planModels: [
       { id: "test/gpt-test", displayName: "test/gpt-test", provider: "test", custom: true },
@@ -463,7 +520,7 @@ test("a single unpriced request reads in the singular", async () => {
     configurable: true,
     value: async () => Response.json({ ...usageBody, summary: { ...usageBody.summary, unpricedRequests: 1 } }),
   });
-  const container = await openDetail(async () => true, {
+  const container = await openDetail(async () => SAVED, {
     keys: [{ ...friend, budgets: [{ ...friend.budgets![0]!, unpricedRequests: 1 }] }],
   });
   const text = container.textContent ?? "";
@@ -472,7 +529,7 @@ test("a single unpriced request reads in the singular", async () => {
 });
 
 test("each cost budget counts its own unpriced requests", async () => {
-  const container = await openDetail(async () => true, {
+  const container = await openDetail(async () => SAVED, {
     keys: [{ ...friend, budgets: [
       { ...friend.budgets![0]!, unpricedRequests: 4 },
       { ...friend.budgets![0]!, id: "b2", period: "day", unpricedRequests: 1 },

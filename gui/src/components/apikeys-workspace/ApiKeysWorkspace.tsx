@@ -16,6 +16,8 @@ import {
   type ApiEndpointInfo,
   type ApiKeyEntry,
   type ApiKeyPolicyPatch,
+  type ApiKeyPolicySaveFailure,
+  type ApiKeyPolicySaveResult,
   type ApiSurfacesInfo,
   type ModelTests,
   type RevealKeyResult,
@@ -35,6 +37,7 @@ import ApiKeyUsageSection from "./ApiKeyUsageSection";
 import ApiKeyBudgetsSection from "./ApiKeyBudgetsSection";
 import ApiKeyAccessSection from "./ApiKeyAccessSection";
 import ApiKeyExpiryRow from "./ApiKeyExpiryRow";
+import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 import ApiKeyStatusBadge from "./ApiKeyStatusBadge";
 
 export interface ApiKeysWorkspaceProps {
@@ -88,7 +91,7 @@ export interface ApiKeysWorkspaceProps {
   onRevealKey?: (id: string) => Promise<RevealKeyResult>;
   onRename: (id: string, name: string) => Promise<boolean>;
   /** Scope, lifecycle and budget edits from the detail pane; absent renders them read-only. */
-  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<boolean>;
+  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<ApiKeyPolicySaveResult>;
   /** Whether budget consumption covers the whole history; absent until a budget exists. */
   budgetHistory?: "complete" | "importing" | "incomplete";
   onRotationStart?: (id: string) => Promise<boolean>;
@@ -174,7 +177,7 @@ export default function ApiKeysWorkspace({
   const [rotationPending, setRotationPending] = useState(false);
   const [rotationFailed, setRotationFailed] = useState(false);
   const [statusPending, setStatusPending] = useState(false);
-  const [statusFailed, setStatusFailed] = useState(false);
+  const [statusFailure, setStatusFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
   /** Budget, access and expiry saves still awaiting the server; each section tracks its own. */
   const [policySavesInFlight, setPolicySavesInFlight] = useState(0);
   const [rotationCopyFailed, setRotationCopyFailed] = useState(false);
@@ -209,9 +212,10 @@ export default function ApiKeysWorkspace({
   const toggleDisabled = async () => {
     if (!selected || !onUpdatePolicy || statusPending) return;
     setStatusPending(true);
-    setStatusFailed(false);
+    setStatusFailure(null);
     try {
-      if (!await onUpdatePolicy(selected.id, { disabled: selected.disabled !== true })) setStatusFailed(true);
+      const result = await onUpdatePolicy(selected.id, { disabled: selected.disabled !== true });
+      if (!result.ok) setStatusFailure(result);
     } finally {
       setStatusPending(false);
     }
@@ -278,7 +282,7 @@ export default function ApiKeysWorkspace({
     setRenaming(false);
     setRenameFailed(false);
     setDeleteFailed(false);
-    setStatusFailed(false);
+    setStatusFailure(null);
   };
 
   useEffect(() => {
@@ -457,9 +461,7 @@ export default function ApiKeysWorkspace({
                     )}
                   </div>
                 )}
-                {statusFailed && (
-                  <p className="awi-delete-error" role="alert">{t("apiKeyPolicy.saveFailed")}</p>
-                )}
+                {statusFailure && <ApiKeyPolicySaveError failure={statusFailure} />}
                 <ApiKeyUsageSection
                   key={selected.id}
                   apiBase={apiBase}

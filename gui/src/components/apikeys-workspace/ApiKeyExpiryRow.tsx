@@ -4,7 +4,8 @@
  */
 import { useId, useState } from "react";
 import { useT } from "../../i18n/shared";
-import type { ApiKeyEntry, ApiKeyPolicyPatch } from "../../pages/api-keys-utils";
+import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-keys-utils";
+import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
 /** `YYYY-MM-DD` of a local calendar day, as a date input reads and writes it. */
 function localDayValue(iso: string): string {
@@ -28,22 +29,23 @@ export default function ApiKeyExpiryRow({
 }: {
   entry: ApiKeyEntry;
   localeTag?: string;
-  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<boolean>;
+  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<ApiKeyPolicySaveResult>;
 }) {
   const t = useT();
   const inputId = useId();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
 
   const save = async (expiresAt: string | null) => {
     if (!onUpdatePolicy || pending) return;
     setPending(true);
-    setFailed(false);
+    setFailure(null);
     try {
-      if (await onUpdatePolicy(entry.id, { expiresAt })) setEditing(false);
-      else setFailed(true);
+      const result = await onUpdatePolicy(entry.id, { expiresAt });
+      if (result.ok) setEditing(false);
+      else setFailure(result);
     } finally {
       setPending(false);
     }
@@ -51,7 +53,7 @@ export default function ApiKeyExpiryRow({
 
   const startEdit = () => {
     setDraft(entry.expiresAt ? localDayValue(entry.expiresAt) : "");
-    setFailed(false);
+    setFailure(null);
     setEditing(true);
   };
 
@@ -83,7 +85,7 @@ export default function ApiKeyExpiryRow({
             <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => setEditing(false)}>
               {t("common.cancel")}
             </button>
-            {failed && <p className="awi-delete-error" role="alert">{t("apiKeyPolicy.saveFailed")}</p>}
+            {failure && <ApiKeyPolicySaveError failure={failure} />}
           </div>
         ) : (
           <span className="akp-expiry-value">

@@ -13,7 +13,8 @@ import { useId, useMemo, useState } from "react";
 import { useT } from "../../i18n/shared";
 import { Switch } from "../../ui";
 import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
-import type { ApiKeyEntry, ApiKeyPolicyPatch } from "../../pages/api-keys-utils";
+import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-keys-utils";
+import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
 interface AccessDraft {
   allModels: boolean;
@@ -54,7 +55,7 @@ export default function ApiKeyAccessSection({
 }: {
   entry: ApiKeyEntry;
   models: readonly ExternalModelRow[];
-  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<boolean>;
+  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<ApiKeyPolicySaveResult>;
 }) {
   const t = useT();
   const searchId = useId();
@@ -62,7 +63,7 @@ export default function ApiKeyAccessSection({
   const [draft, setDraft] = useState<AccessDraft>(saved);
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
 
   const destinations = useMemo(() => policyDestinations(models), [models]);
   const modelIds = useMemo(() => {
@@ -89,14 +90,14 @@ export default function ApiKeyAccessSection({
   const save = async () => {
     if (!onUpdatePolicy || pending || !dirty || incomplete) return;
     setPending(true);
-    setFailed(false);
+    setFailure(null);
     try {
-      const ok = await onUpdatePolicy(entry.id, {
+      const result = await onUpdatePolicy(entry.id, {
         allowedModels: draft.allModels ? null : draft.models,
         allowedProviders: draft.allProviders ? null : draft.providers,
         allowMeteredComboTargets: draft.metered,
       });
-      if (!ok) setFailed(true);
+      if (!result.ok) setFailure(result);
     } finally {
       setPending(false);
     }
@@ -208,18 +209,18 @@ export default function ApiKeyAccessSection({
         />
       </div>
 
-      {onUpdatePolicy && (dirty || failed) && (
+      {onUpdatePolicy && (dirty || failure) && (
         <div className="akp-form-actions">
           <button type="button" className="btn btn-primary btn-sm" disabled={pending || !dirty || incomplete} onClick={() => { void save(); }}>
             {pending ? t("apiKeyPolicy.saving") : t("apiKeyPolicy.access.save")}
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => { setDraft(saved); setFailed(false); }}>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => { setDraft(saved); setFailure(null); }}>
             {t("apiKeyPolicy.discard")}
           </button>
           {incomplete && <span className="muted akp-note">{t("apiKeyPolicy.access.pickOne")}</span>}
         </div>
       )}
-      {failed && <p className="awi-delete-error" role="alert">{t("apiKeyPolicy.saveFailed")}</p>}
+      {failure && <ApiKeyPolicySaveError failure={failure} />}
     </section>
   );
 }
