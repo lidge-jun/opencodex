@@ -414,7 +414,7 @@ entries, is kept.
 
 Claude Desktop first-party routes its Code tab and subagents through OpenCodex. The standalone Claude Code CLI has a separate first-party switch. Both clients read the same `~/.claude/settings.json` proxy and CA settings: if only one switch is on, the other client still transits the local proxy, where TLS terminates, but its Messages requests relay to Anthropic unchanged. Other Anthropic paths relay unchanged and unrelated hosts remain blind tunnels. With the CLI switch on, the standalone `claude` also lists routed models in `/model`; see [Model picker in the CLI](#model-picker-in-the-cli).
 
-Remote Control WebSocket connections to the Anthropic API are relayed through the intercept. If Remote Control remains unavailable, check Claude Code's [Remote Control requirements](https://code.claude.com/docs/en/remote-control#requirements): settings such as `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` can disable its feature checks independently of OpenCodex routing.
+Remote Control WebSocket connections to the Anthropic API are relayed through the intercept. With `claudeCode.anthropicBaseUrl` set, the connections OpenCodex routes go to that base the same way HTTP requests do, with its path kept in front: a base of `https://gateway.example/anthropic` receives `/anthropic/v1/session_ingress/ws/...`. Connections relayed natively go to `api.anthropic.com`; on a Linked Child, every Remote Control WebSocket upgrade does. If Remote Control remains unavailable, check Claude Code's [Remote Control requirements](https://code.claude.com/docs/en/remote-control#requirements): settings such as `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` can disable its feature checks independently of OpenCodex routing.
 
 :::note[Windows system proxy (Clash, v2rayN, corporate proxies)]
 When picker intent is off at OpenCodex startup, its Windows relay stays unbound. Turning picker
@@ -1141,7 +1141,7 @@ The proxy translates every Anthropic Messages API request into the Codex Respons
 | User `tool_result` | `function_call_output` (`is_error` → `[tool error]` prefix) |
 | `tool_reference` in a tool result | Text `Tool loaded: <tool_name>` in the paired result by default. The [append-only opt-in](#preserve-cache-prefixes-when-client-tools-load) may place a currently declared deferred function at its successful client discovery result on an eligible final Responses route; a reference alone never grants a tool or enables server-side search |
 | `thinking` / `redacted_thinking` replay | `reasoning` items with bounded `ocxr1` envelopes for signatures and redacted payloads |
-| Function tools | `{type: "function"}` (`web_search*` → `{type: "web_search"}`). On a route to `api.anthropic.com`, the typed `web_search_*` and `web_fetch_*` declarations are also sent to Anthropic as declared and run server-side, unless the web-search sidecar supplies `web_search` itself. A search or fetch with a matching call and complete input comes back to the client as its `server_tool_use` block and its `web_search_tool_result` or `web_fetch_tool_result`, verbatim. Orphan results are dropped without synthesizing a call, while the surrounding text is preserved. When the client sends a complete pair back in its history, the next `api.anthropic.com` request carries it in place only if the following block uniquely identifies its original turn. Repeated anchors, unmatched or duplicate call/result ids, malformed call input, or a result appearing before its call drop the exchange. Call input must be an object with a nonempty search query or fetch URL string; other destinations never see the exchange. The typed `advisor_*` declaration follows [its own destination rules](#anthropics-advisor-tool-on-translated-routes). Hosted search with `allowed_domains`, `blocked_domains` or `user_location` is omitted on translated Responses/Chat routes; forcing omitted search returns 400. Valid `defer_loading` function definitions remain callable as ordinary functions. See [translation limits](#search-restrictions-and-deferred-tools-on-translated-routes). |
+| Function tools | `{type: "function"}` (`web_search*` → `{type: "web_search"}`). On a route to `api.anthropic.com`, the typed `web_search_*` and `web_fetch_*` declarations are also sent to Anthropic as declared, minus the caller's `cache_control` and `defer_loading` (OpenCodex may add its own cache breakpoint), and run server-side, unless the web-search sidecar supplies `web_search` itself. A search or fetch with a matching call and complete input comes back to the client as its `server_tool_use` block and its `web_search_tool_result` or `web_fetch_tool_result`, verbatim. Orphan results are dropped without synthesizing a call, while the surrounding text is preserved. When the client sends a complete pair back in its history, the next `api.anthropic.com` request carries it in place only if the following block uniquely identifies its original turn. Repeated anchors, unmatched or duplicate call/result ids, malformed call input, or a result appearing before its call drop the exchange. Call input must be an object with a nonempty search query or fetch URL string; other destinations never see the exchange. The typed `advisor_*` declaration follows [its own destination rules](#anthropics-advisor-tool-on-translated-routes). Hosted search with `allowed_domains`, `blocked_domains` or `user_location` is omitted on translated Responses/Chat routes; forcing omitted search returns 400. Valid `defer_loading` function definitions remain callable as ordinary functions. See [translation limits](#search-restrictions-and-deferred-tools-on-translated-routes). |
 | `tool_choice` | `auto`→`auto`, `none`→`none`, `any`→`required`, named function→`{type:"function",name}`, hosted WebSearch/web_search→`{type:"web_search"}` |
 | `max_tokens` | `max_output_tokens` |
 | `stop_sequences` | `stop` |
@@ -1161,8 +1161,10 @@ OpenCodex omits hosted search from the translated Responses/Chat catalog, includ
 fallbacks and search sidecars. Those destinations cannot uniformly preserve the constraints;
 search is never silently widened. Duplicate search declarations cannot bypass this rule.
 A forced hosted-search choice with no surviving declaration returns HTTP 400.
-First-party Anthropic destinations still receive the original typed declarations through the
-existing server-tool lane when translation proceeds; native passthrough preserves them directly.
+First-party Anthropic destinations still receive the typed declarations, without the caller's
+`cache_control` and `defer_loading`, through the existing server-tool lane when translation proceeds. Native passthrough forwards them
+directly, except that under the first-party default 1-hour retention a `cache_control` breakpoint
+without a `ttl` gains `ttl: "1h"` unless the caller pinned another breakpoint to a different TTL.
 Unrestricted translated search remains available under the existing sidecar and admission rules.
 
 Valid function definitions with `defer_loading: true` remain callable as ordinary functions on
@@ -1179,7 +1181,9 @@ request and returns a `server_tool_use` block named `advisor` followed by an
 `advisor_tool_result`. On the translated path OpenCodex handles it this way:
 
 - A destination whose selected adapter is `anthropic` on first-party `https://api.anthropic.com` receives the
-  declaration as sent and the beta header. An Anthropic-compatible gateway receives them only when
+  declaration as sent and the beta header, minus the caller's `cache_control` and `defer_loading`
+  (this path sends every tool eagerly, and OpenCodex may place its own cache breakpoint on the
+  Advisor). An Anthropic-compatible gateway receives them only when
   its provider sets [`forwardAdvisorTool: true`](/reference/configuration/providers/), because a
   gateway without the Advisor would reject every Claude Code request that declares it.
   `forwardAdvisorTool: false` turns it off for first-party Anthropic too. This uses the model's

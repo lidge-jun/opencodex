@@ -13,6 +13,7 @@
 set -euo pipefail
 
 # One runner instead of four shards: allow a wide selection up to 25 minutes.
+# Both Bun calls below use the same per-test timeout as the batched CI shards.
 export OCX_TEST_MAIN_TIMEOUT_MS="${OCX_TEST_MAIN_TIMEOUT_MS:-1500000}"
 
 base="$(git rev-parse --verify --quiet 'HEAD^1^{commit}' || true)"
@@ -28,7 +29,7 @@ trap 'rm -f "$log"' EXIT
 # storage-policy and api-usage keep their own fresh-process jobs (see ci.yml);
 # keep them out of this shared pool for the same reason the shards do.
 set +e
-bun scripts/test.ts "--changed=${base}" \
+bun scripts/test.ts --timeout 60000 "--changed=${base}" \
   --path-ignore-patterns='**/api-storage-policy*.test.ts' \
   --path-ignore-patterns='**/api-storage.test.ts' \
   --path-ignore-patterns='**/api-usage.test.ts' 2>&1 | tee "$log"
@@ -43,7 +44,7 @@ fi
 
 # Read-as-data guards the import graph never selects. The file-size ratchet is
 # the one that most often goes red only after two green pull requests merge.
-if ! bun scripts/test.ts ./tests/ci-workflows/file-size-ratchet.test.ts; then
+if ! bun scripts/test.ts --timeout 60000 ./tests/ci-workflows/file-size-ratchet.test.ts; then
   status=1
 fi
 

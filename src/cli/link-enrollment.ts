@@ -18,6 +18,7 @@ const PHASES: Record<string, string> = {
   child_port_busy: "Child port availability preflight",
   child_external_provider_conflict: "Child Codex config ownership check",
   child_restart_unsupported: "Child restart preflight", child_curl_missing: "Child curl preflight",
+  child_runtime_version_mismatch: "Child runtime version preflight",
   home_setup_failed: "Home setup", home_setup_timeout: "Home setup",
   remote_connect_failed: "Child enrollment", remote_connect_timeout: "Child enrollment",
   child_restart_failed: "Child restart", child_restart_timeout: "Child restart",

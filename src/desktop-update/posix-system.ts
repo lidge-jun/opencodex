@@ -4,7 +4,7 @@
  * pre-install runtime identity on macOS. Decisions stay in `./macos.ts`, `./linux.ts` and
  * `./runtime.ts`; this file only touches the system.
  */
-import { closeSync, constants, accessSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, accessSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -166,9 +166,44 @@ function recordDigest(pid: number): string | null {
   return createHash("sha256").update(`${record.pid}:${record.port}:${record.attestationSecret}`).digest("hex");
 }
 
-/** Bind a macOS runtime before its bundle is exchanged; see {@link RuntimeCapture}. */
-export async function captureMacRuntime(pid: number, port: number, installedExe: string, supervisor: (pid: number) => string | null): Promise<RuntimeCapture | null> {
-  const [image, started] = [await posixProcessImage(pid), await processStart(pid)];
+/**
+ * The path in a `/proc/<pid>/exe` link. After dpkg replaces the file a running process still maps,
+ * the kernel reports the path it was started from with " (deleted)" appended; that path is still the
+ * installation the process came from.
+ */
+export function linuxImageFromExeLink(link: string): string | null {
+  const suffix = " (deleted)";
+  const path = link.endsWith(suffix) ? link.slice(0, -suffix.length) : link;
+  return path.startsWith("/") && !/[\0\n]/.test(path) ? path : null;
+}
+
+/** Field 22 (start time in clock ticks) of `/proc/<pid>/stat`, counted after the command name's last ")". */
+export function linuxStartTimeFromStat(stat: string): string | null {
+  const close = stat.lastIndexOf(")");
+  if (close < 0) return null;
+  const value = stat.slice(close + 1).trim().split(/\s+/)[19];
+  return value && /^\d+$/.test(value) ? value : null;
+}
+
+/** The executable a Linux process was started from, resolved; null when it cannot be read. */
+export function linuxProcessImage(pid: number): string | null {
+  let path: string | null;
+  try { path = linuxImageFromExeLink(readlinkSync(`/proc/${pid}/exe`)); } catch { return null; }
+  if (!path) return null;
+  try { return realpathSync.native(path); } catch { return path; }
+}
+
+function linuxProcessStart(pid: number): string | null {
+  try { return linuxStartTimeFromStat(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return null; }
+}
+
+interface ProcessProbe {
+  image(pid: number): string | null | Promise<string | null>;
+  start(pid: number): string | null | Promise<string | null>;
+}
+
+async function capturePosixRuntime(pid: number, port: number, installedExe: string, supervisor: (pid: number) => string | null, probe: ProcessProbe): Promise<RuntimeCapture | null> {
+  const [image, started] = [await probe.image(pid), await probe.start(pid)];
   const digest = recordDigest(pid);
   if (!started || !digest) return null;
   let installed: string;
@@ -176,6 +211,21 @@ export async function captureMacRuntime(pid: number, port: number, installedExe:
   let app: string | null;
   try { app = supervisor(pid); } catch { app = null; }
   return { pid, port, image, imageMatches: image === installed, supervisor: app, identity: `${started}|${digest}` };
+}
+
+/** Bind a macOS runtime before its bundle is exchanged; see {@link RuntimeCapture}. */
+export function captureMacRuntime(pid: number, port: number, installedExe: string, supervisor: (pid: number) => string | null): Promise<RuntimeCapture | null> {
+  return capturePosixRuntime(pid, port, installedExe, supervisor, { image: posixProcessImage, start: processStart });
+}
+
+/** Bind a Linux runtime before dpkg replaces its executable, or the runtime an earlier install left behind. */
+export function captureLinuxRuntime(pid: number, port: number, installedExe: string, supervisor: (pid: number) => string | null): Promise<RuntimeCapture | null> {
+  return capturePosixRuntime(pid, port, installedExe, supervisor, { image: linuxProcessImage, start: linuxProcessStart });
+}
+
+/** Synchronous re-check of a Linux capture: same start time and runtime record. */
+export function revalidateLinuxRuntime(capture: RuntimeCapture): boolean {
+  return `${linuxProcessStart(capture.pid)}|${recordDigest(capture.pid)}` === capture.identity;
 }
 
 /** Synchronous re-check of a capture: same start time and runtime record. */

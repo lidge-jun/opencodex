@@ -549,12 +549,12 @@ ocx account use-remaining openai main off
 
 Replace `main` with a unique pool-account ID or alias to target an added account.
 Enabling this disables proactive usage switching for that account. For the main login, it also
-moves both effective hard-lock thresholds to 100%, so a 95% reading can still admit a request.
+bypasses the main-account hard lock, including at 100%.
 The preference persists across restarts until turned off; original threshold settings remain
 stored and resume applying when it is disabled. It does not select an account itself or override
 round-robin scheduling, manual/automatic pause, entitlement checks, reauthentication, or upstream
 cooldowns. Paid-credit permission remains a separate setting; enabling this never opts an account
-into credits or redeems a reset grant. The default-on main hard lock still refuses at 100%.
+into credits or redeems a reset grant. At 100% Codex Desktop disables Send for every model.
 
 `GET /api/codex-auth/accounts/use-remaining?id=<account-id>` reads the live policy.
 `PUT /api/codex-auth/accounts/use-remaining` accepts `{ id, useRemainingQuota: boolean }`.
@@ -570,19 +570,28 @@ monitoring, unknown usage, or a current policy block even when Advanced settings
 
 The default follows from what a drained main account does to Codex Desktop: once the ChatGPT
 account window reports **0%** remaining, Desktop disables its send button and the account stops
-accepting turns until the window resets. Holding ocx's own traffic below that point keeps the
-account usable ([#5694](https://github.com/lidge-jun/opencodex/issues/5694)). The cost is Luna
+accepting turns until the window resets. The lock can reduce ocx's own traffic before that point ([#5694](https://github.com/lidge-jun/opencodex/issues/5694)). The cost is Luna
 Reserve: while the block is in force, Reserve on that main account cannot activate. To let the main
 account run to exhaustion and hand over to Reserve, turn the switch off.
 
-The **5h window and the weekly window each block on their own**: the 5h window reaching 90% or the weekly window reaching 98% blocks
-immediately, even while the other still has headroom. Monthly-only accounts use their monthly
-window. The block releases automatically, with the switch still on, once every blocking window
-reports a fresh reading below its threshold (a 0% reset counts); the next observation at the threshold blocks again.
-Configure `codexMainAccountHardLockThresholds` in `config.json` with optional `short` and `long`
-percentages, for example `{ "short": 90, "long": 98 }`. Both must be integers from 80 through 100,
-and `short` must not exceed `long`; omitted fields use the defaults. The settings API accepts the
-same object and returns the effective values in `mainAccountHardLock.thresholds`.
+The **5h and weekly windows each block independently**, at 98% by default; monthly-only
+accounts use the monthly window. `codexMainAccountHardLockThresholds` accepts `short` and `long`
+integers from 80 through 100, with `short <= long`. The main card's threshold editor, settings API,
+and `ocx system settings --main-account-hard-lock-short 95 --main-account-hard-lock-long 98`
+can change them. Invalid persisted settings appear in startup diagnostics and
+`GET /api/settings` as `mainAccountHardLock.configIssues`.
+
+A window releases when its own known reset passes and a fresh usage read is requested. A missing
+reset keeps an observed block until fresh evidence releases it. The main card can temporarily
+unlock a window to use it until 100%; `ocx system settings --main-account-hard-lock-unlock short`
+and `--main-account-hard-lock-resume short` unlock or resume protection (`short`, `long`, or
+`both`). Send unlock or resume alone, not with other settings. `PUT /api/settings` accepts
+`codexMainAccountHardLockUnlock` or `codexMainAccountHardLockResume` with the same values. An
+unlock ends at that window's reset, a main login change, a different observed reset, or an
+OpenCodex restart. Without a known reset it lasts at most one window length. The other window can
+still block. The persistent `use-remaining` preference for `__main__` and enabled, spendable
+credits after limit bypass the lock; paid credits still require permission. At 100% Codex Desktop
+disables Send for every model. The lock does not reserve quota against concurrent or outside use.
 
 **While the lock blocks, requests can fall back to another model instead of failing.** The
 **Fallback while blocked** row sits beside the protection switch and works like the shadow-call
@@ -600,6 +609,17 @@ reroute while keeping the model. An absent section, an omitted model, or a malfo
 requests are refused as usual; `reasoningEffort` must be a declared effort. The settings API
 accepts the same object, rejects invalid writes before mutation, and `null` clears the section.
 
+**Routed sessions keep working while the lock blocks.** When you switch a conversation to a routed model
+(Claude, Gemini, any non-native provider model) while the lock is in force, Codex may still send a
+compaction on the previous native model, or a compaction routed to a native model by `compactionRouting`.
+OpenCodex sends that compaction to the conversation's routed model instead of refusing it, as long as an
+earlier turn of the same conversation thread, from the same client, was routed. A conversation whose
+latest turn you sent to a native model keeps the lock's refusal. The first compaction right after
+switching from a native model, before any routed turn, is refused; current Codex versions then retry it
+on the newly selected model.
+The same applies to the automatic review Codex runs on a routed conversation, to review and helper threads it starts from that conversation (for example the thread title), and to subagents: while the lock is in force and no Pool account can serve native models (or the main account is used in Direct mode), OpenCodex's subagent roster suggestions for a routed conversation leave out the native models nothing can serve, keeping routed models and models pinned to another account. A subagent that is explicitly started on a native model is not redirected: it is served wherever the lock allows and otherwise receives the lock's refusal.
+Codex's built-in web search follows the same rule: in a routed conversation, a search the lock refuses is served by the web-search backend you configured for OpenCodex, when that backend is not OpenAI and is ready; otherwise the search is refused as before.
+
 The dashboard and `ocx status` show **possible usage outside opencodex** when fresh readings rise
 by at least one point in the same reset episode without recent main-account activity through this
 proxy. This is an advisory observation, not proof: a long-running turn can also cause it. The lock
@@ -609,12 +629,11 @@ reset changes and expires after six hours or at the observed reset, whichever co
 `externalUsage` warning under `mainAccountHardLock` when live management evidence is available.
 
 An unreadable 5h reading cannot hide a weekly block. Unknown usage does not fabricate a zero, and a missing reading does
-not erase an already measured blocking tuple. A predicted reset time alone does not unlock it.
+not erase an already measured blocking tuple. A window whose known reset has passed no longer blocks and prompts a fresh usage read.
 While blocked, recovery checks owned usage metadata on a capped 5/10/20/40/60-minute schedule, so a reset
 redeemed outside opencodex is noticed before the predicted reset; the first check waits five minutes, checks
 stay at least five minutes apart, and the next check is pulled in to the latest known blocking reset. A paused
-or reauthentication-required main receives no checks before its predicted reset. A longer `Retry-After` also delays profile and token preparation. Only fresh valid usage or authoritative window-absence evidence
-can lift the block. In Pool mode, a quota `--refresh` bypasses cache freshness but still honors failed-read pacing;
+or reauthentication-required main receives no checks before its predicted reset. A longer `Retry-After` also delays profile and token preparation. Fresh valid usage or authoritative window-absence evidence can also lift the block. In Pool mode, a quota `--refresh` bypasses cache freshness but still honors failed-read pacing;
 a deferred read makes no new diagnostic attempt. Other pause, reauthentication, and upstream limits remain independent.
 Before refusing a request, if the usage behind the block was last measured more than 60 seconds ago, OpenCodex may read usage once more. When that fresh reading no longer blocks under the configured thresholds, for example after a reset redeemed outside OpenCodex cleared every blocking window, the request is resolved again; a reading that still blocks, or a failed or deferred read, keeps the refusal. Concurrent refusals share that read, the main account gets at most one such read per minute, and failed-read pacing, a paused or reauthentication-required main, and native-main maintenance skip it. A request that authenticates as the main login itself uses its own credential for that read and never the stored one.
 
@@ -691,8 +710,7 @@ Each compatibility request checks a credential-bound server authorization, cache
 requires ordinary usage to be disallowed, the Luna Reserve banner, and exactly one allowed Reserve
 bucket. Missing, denied, stale or mismatched evidence refuses the request; it does not switch accounts
 or silently use ordinary Luna. Passive usage can revoke authorization but cannot create it.
-Global cooldown, pause, reauthentication and the main-account hard lock still apply. Turn the hard lock off if
-you want to use Reserve on an exhausted main account; doing so does not grant server entitlement.
+Global cooldown, pause, reauthentication and the main-account hard lock still apply, subject to the bypasses described above. Changing the lock does not grant server entitlement.
 This compatibility path supports conversation requests and compaction, not Reserve as a vision or
 web-search helper or a standalone search-relay model. Choose another model for those helpers.
 
@@ -728,7 +746,7 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
+reset-credits <id|main> [--consume --yes [--credit-id <credit-id> --operation-id <uuid>]]  Inspect or consume Codex reset credits.
 grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
@@ -1311,6 +1329,13 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 Inspect Codex reset credits for an account. Consuming a credit is destructive and requires both
 `--consume` and `--yes`.
 
+To spend one particular credit, pass its ID from the inspection output with
+`--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Without `--credit-id`, the server chooses which credit
+to spend. `--credit-id` is valid only with a confirmed consume; an empty or malformed value is
+refused before any request is sent. A proxy too old to support choosing a credit answers with an
+error, and the CLI does not fall back to a consume that would let that proxy pick the credit.
+The operation ID must be a UUIDv4. Preserve it and the credit ID, and reuse both on retries of the same redemption.
+
 After a confirmed `reset`, fresh usage can recover the same account's eligible existing
 shared reset-derived cooldown. Paused accounts, accounts needing reauthentication and
 cooldowns owned by an in-flight probe remain excluded from this recovery. A failed or busy
@@ -1582,8 +1607,7 @@ tickets. Spending remains off by default: enable **Use credits** for that accoun
 unlimited credits can keep an account eligible after included usage reaches 100%; an upstream refusal or overage limit still
 blocks that evidence. Credit evidence expires after five minutes, and usage headers do not
 renew its clock. `pause-exhausted` uses this rule. Reset tickets alone never grant automatic
-headroom, and a credits-only response cannot clear a request cooldown. The default-on main-account
-hard lock remains a separate local policy and is not lifted by the credits switch.
+headroom, and a credits-only response cannot clear a request cooldown. For the main account, enabled spendable credits after limit bypass the local hard lock.
 
 `ocx account history openai <pool-account-id> [--limit 1-200] [--json]` reads stored observations without contacting the provider. The output separates actual observation time, WHAM or response-header source, window family and usage percentage. At most 200 observations per account are retained for 30 days, with global storage bounds.
 

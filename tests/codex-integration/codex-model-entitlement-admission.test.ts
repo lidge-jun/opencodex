@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
+import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { resolveCodexAuthContext, type ResolveCodexAuthContextOptions } from "../../src/codex/auth-context";
 import {
   MAIN_CODEX_ACCOUNT_ID,
   MainAccountTokenRefreshError,
@@ -9,10 +13,16 @@ import { resolveAdmittedCodexModelEntitlements } from "../../src/codex/model-ent
 import {
   ensureCodexEntitlementFreshness,
   resetCodexModelEntitlementCacheForTests,
+  resolveCodexModelEntitlements,
   type CodexModelEntitlementResolveOptions,
 } from "../../src/codex/model-entitlements";
+import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import type { OcxConfig } from "../../src/types";
 import { NativeProfileError } from "../../src/codex/native-profile-types";
+import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
+import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome } from "../helpers/isolated-codex-home";
+import { createTempHome } from "../helpers/temp-home";
 
 const emptySnapshot = {
   modelsByAccount: new Map<string, ReadonlySet<string>>(),
@@ -22,6 +32,63 @@ const emptySnapshot = {
 };
 
 describe("Codex model entitlement admission", () => {
+  test("Ultra Fast routes to a granted Pool account after a stored main refresh fails, unless cancelled", async () => {
+    const home = createTempHome("ocx-ultrafast-main-refresh-");
+    const modelId = "gpt-6.2-astra";
+    const poolId = "pool-entitlement-b";
+    const config = {
+      port: 10100, defaultProvider: "openai", providers: {},
+      codexAccounts: [{ id: poolId, email: "pool-b@example.test", isMain: false }],
+    };
+    const controller = new AbortController();
+    const refreshFailure = new Error("main refresh unavailable");
+    const rosterAccounts: Array<string | null> = [];
+    try {
+      mkdirSync(home.codexHome);
+      writeFileSync(join(home.codexHome, "auth.json"), JSON.stringify({ tokens: {
+        access_token: fakeChatGptJwt({ exp: 1 }), refresh_token: "refresh-main", account_id: "main-account",
+      } }));
+      saveCodexAccountCredential(poolId, {
+        accessToken: "pool-b-token", refreshToken: "pool-b-refresh",
+        expiresAt: Date.now() + 3_600_000, chatgptAccountId: "pool-b-account",
+      });
+      bindStoredCodexPoolRoutingForTests();
+      let refreshAttempts = 0;
+      const options: ResolveCodexAuthContextOptions = {
+        modelId, serviceTier: "ultrafast", signal: controller.signal,
+        nativeMainRefreshDependencies: { refreshToken: async () => {
+          refreshAttempts++;
+          throw refreshFailure;
+        } },
+        resolveCodexModelEntitlements: (cfg, opts) => resolveCodexModelEntitlements(cfg, {
+          ...opts, clientVersion: "0.146.0",
+          fetcher: (async (_input, init) => {
+            rosterAccounts.push(new Headers(init?.headers).get("chatgpt-account-id"));
+            return Response.json({ models: [{ slug: modelId, supported_in_api: true, service_tiers: [{ id: "ultrafast" }] }] });
+          }) as typeof fetch,
+        }),
+      };
+      await expect(resolveCodexAuthContext(new Headers(), config, "pool", options))
+        .resolves.toMatchObject({ kind: "pool", accountId: poolId });
+      expect(refreshAttempts).toBe(1);
+      expect(rosterAccounts).toEqual(["pool-b-account"]);
+      await expect(resolveCodexAuthContext(new Headers(), { ...config, codexAccounts: [] }, "pool", options))
+        .rejects.toThrow(/Ultra Fast/);
+
+      const cancellation = new Error("turn cancelled");
+      await expect(resolveCodexAuthContext(new Headers(), config, "pool", {
+        ...options,
+        nativeMainRefreshDependencies: { refreshToken: async () => {
+          controller.abort(cancellation);
+          throw refreshFailure;
+        } },
+      })).rejects.toBe(cancellation);
+    } finally {
+      resetCodexModelEntitlementCacheForTests();
+      await home.removeAfterBackgroundWork();
+    }
+  });
+
   test("excludes native main before credential discovery when lifecycle admission is blocked", async () => {
     let received: CodexModelEntitlementResolveOptions | undefined;
 
@@ -315,5 +382,101 @@ describe("entitlement freshness admission", () => {
     );
 
     expect(received?.signal).toBe(controller.signal);
+  });
+});
+
+describe("Ultra Fast Pool eligibility", () => {
+  let home: ReturnType<typeof createTempHome>;
+
+  beforeEach(() => {
+    home = createTempHome("ocx-ultrafast-pool-");
+    bindStoredCodexPoolRoutingForTests();
+    clearAccountQuota();
+  });
+
+  afterEach(async () => {
+    clearAccountQuota();
+    await home.removeAfterBackgroundWork();
+  });
+
+  function poolConfig(ids: string[]): OcxConfig {
+    for (const id of ids) {
+      saveCodexAccountCredential(id, {
+        accessToken: `${id}-token`, refreshToken: `${id}-refresh`,
+        expiresAt: Date.now() + 300_000, chatgptAccountId: `${id}-account`,
+      });
+    }
+    return {
+      port: 10100, defaultProvider: "openai", providers: {}, activeCodexAccountId: ids[0],
+      codexAccounts: ids.map(id => ({ id, email: `${id}@example.test`, isMain: false })),
+    };
+  }
+
+  test("caller-owned main requires its own Ultra Fast roster grant in pool, fixed and pinned selection", async () => {
+    const modelId = "gpt-6.2-astra";
+    const cfg = poolConfig([]);
+    const headers = new Headers({ authorization: "Bearer caller-tier-token", "chatgpt-account-id": "caller-workspace" });
+    const originalFetch = globalThis.fetch;
+    let granted = true;
+    const observed: string[] = [];
+    globalThis.fetch = (async (_input, init) => {
+      observed.push(new Headers(init?.headers).get("authorization") ?? "");
+      return Response.json({ models: [{ slug: modelId, supported_in_api: true,
+        service_tiers: granted ? [{ id: "ultrafast" }] : [] }] });
+    }) as typeof fetch;
+    const options = { modelId, serviceTier: "ultrafast", requestScopedMainCredential: true,
+      primeCodexPoolQuotas: async () => {} };
+    try {
+      await expect(resolveCodexAuthContext(headers, cfg, "pool", options)).resolves.toMatchObject({ kind: "main" });
+      await expect(resolveCodexAuthContext(headers, cfg, "pool", { ...options, accountId: MAIN_CODEX_ACCOUNT_ID }))
+        .resolves.toMatchObject({ kind: "main" });
+      cfg.activeCodexAccountPinned = MAIN_CODEX_ACCOUNT_ID;
+      await expect(resolveCodexAuthContext(headers, cfg, "pool", options)).resolves.toMatchObject({ kind: "main" });
+      expect(observed.length).toBeGreaterThan(0);
+      expect(observed.every(value => value === "Bearer caller-tier-token")).toBe(true);
+      granted = false;
+      resetCodexModelEntitlementCacheForTests();
+      for (const selection of [options, { ...options, accountId: MAIN_CODEX_ACCOUNT_ID }]) {
+        await expect(resolveCodexAuthContext(headers, cfg, "pool", selection)).rejects.toThrow(/Ultra Fast/);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetCodexModelEntitlementCacheForTests();
+    }
+  });
+
+  test("Ultra Fast pool excludes an active account outside the tier allowlist", async () => {
+    const cfg = poolConfig(["pool-a"]);
+    cfg.ultraFastAccountIds = [];
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", {
+      modelId: "gpt-6.2-astra", serviceTier: "ultrafast",
+    })).rejects.toThrow(/roster grant.*ultraFastAccountIds.*exhausted usage windows/);
+  });
+
+  test("Ultra Fast requires a confirmed model grant and skips an exhausted pinned account", async () => {
+    const modelId = "gpt-6.2-astra";
+    const ids = ["pool-a", "pool-b"];
+    const cfg = poolConfig(ids);
+    cfg.activeCodexAccountPinned = "pool-a";
+    const modelsByAccount = new Map(ids.map(id => [id, new Set([modelId])]));
+    const ultraFastModelsByAccount = new Map(modelsByAccount);
+    const options = {
+      modelId, serviceTier: "ultrafast",
+      primeCodexPoolQuotas: async () => {},
+      resolveCodexModelEntitlements: async () => ({
+        modelsByAccount, ultraFastModelsByAccount, confirmedAccountIds: new Set(ids),
+        credentialIdentities: new Map<string, string>(), clientVersionByAccount: new Map<string, string>(),
+      }),
+    };
+    setAccountQuotaFromParsed("pool-a", { weeklyPercent: 100, weeklyResetAt: Date.now() + 60_000 });
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", options))
+      .resolves.toMatchObject({ accountId: "pool-b" });
+    cfg.ultraFastAccountIds = ["pool-a"];
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", options)).rejects.toThrow(/Ultra Fast/);
+    cfg.ultraFastAccountIds = ["pool-b"];
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", options))
+      .resolves.toMatchObject({ accountId: "pool-b" });
+    ultraFastModelsByAccount.delete("pool-b");
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", options)).rejects.toThrow(/Ultra Fast/);
   });
 });

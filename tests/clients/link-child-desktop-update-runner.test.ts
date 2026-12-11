@@ -101,7 +101,8 @@ describe("observe: the Desktop Child's own check decides desktop-request", () =>
   posix("an install that cannot take a Home update keeps owner-action with its reason", async () => {
     const cases: Array<[Record<string, unknown>, string, string]> = [
       [{ outcome: "unsupported-installation", exitCode: 64, platform: null, installKind: null, capability: { supported: false, elevation: null, reason: "not-a-desktop-installation" } }, "owner-action", "desktop-headless-unsupported"],
-      [{ platform: "linux", installKind: "deb" }, "owner-action", "desktop-headless-unsupported"],
+      // A deb the account can install as root without a prompt is routed desktop-request (link-child-fleet-recognition.test.ts).
+      [{ platform: "linux", installKind: "deb", capability: { supported: true, elevation: "unavailable", reason: "needs root" } }, "owner-action", "desktop-headless-unsupported"],
       [{ capability: { supported: true, elevation: "unavailable", reason: "this account cannot replace /Applications/OpenCodex.app" } }, "owner-action", "desktop-elevation-required"],
       [{ outcome: "refused", exitCode: 1, targetVersion: "2.100.1", reason: "version_mismatch" }, "none", "target-mismatch"],
       [{ outcome: "old-runtime-serving", exitCode: 2, installedVersion: HOME }, "owner-action", "desktop-runtime-stale"],

@@ -318,7 +318,7 @@ Los valores `/api/logs` `displayMetrics.decodeTokPerSecond` exitosos llevan `tim
 | `GET /api/debug/injection-logs` | Leer las entradas de depuración de inyección de guía limitadas | — |
 | `GET /api/claude/inbound-debug` | Leer el estado y las entradas de depuración entrantes Claude | — |
 | `GET /api/usage` | Escanee el libro mayor de uso en agregados compactos de filas legibles, luego pliegue gradualmente los apéndices verificados; resuma por ventana personalizada preestablecida o inclusiva y superficie del cliente, con un desglose de `accounts` Codex codificado por etiquetas de registro no PII estables. | 400 límites personalizados no válidos; 500 `{ "error": "read_failed" }` si el almacenamiento no se puede leer |
-| `GET /api/usage/devices` | Enumera los IDs y alias actuales de claves Remote Link para una sesión de dashboard autorizada | 403 sin la sesión requerida; 503 si no se puede leer el almacén de enlaces |
+| `GET /api/usage/devices` | Enumera los IDs de claves configuradas que se pueden elegir como origen de uso, para una sesión de dashboard autorizada, cada uno con su etiqueta (el alias de Remote Link o, sin enlace, el nombre configurado de la clave), `linked` y `configured` | 403 sin la sesión requerida; 503 si no se puede leer el almacén de enlaces |
 | `GET /api/usage/source-facets` | Cuenta opciones recientes de aplicación y dispositivo para una sesión autorizada | 400 filtros inválidos; 403 sin la sesión requerida; 503 si el escaneo o inventario no está disponible |
 | `GET /api/usage?jev=1` | El proyecto persistía las decisiones JEV y su objetivo físico envía. Opcional `comboId` selecciona un Combo; `range` acepta `7d`, `30d` o `all` (por defecto `30d`). | 400 inválido `comboId`; 500 `{ "error": "read_failed" }` si el libro mayor no se puede leer |
 | `GET /api/usage/timeline` | Uso por modelo/cuenta; acepta `hours`, `bucketMinutes`, `metric`, `aggregation`, `grouping`, `models` separados por comas y filtros `hiddenProvider` repetidos | 400 consultas o límites no válidos |
@@ -656,7 +656,8 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 | `GET /api/codex-auth/quota` | Leer el estado de la cuota en caché por cuenta | — |
 | `GET /api/codex-auth/low-quota-events?limit=20` | Lea solo los últimos eventos de registro/aviso y pausa-guardar de 0-100 cuotas bajas de este servidor (por defecto 20); incluye el ID de cuenta y el estado (`logged` para la alerta de solo registro predeterminada o un host sin un notificador compatible); `delivered` cuando el notificador del sistema operativo aceptado aceptó la notificación; `failed` cuando falló o se agotó el tiempo; `cancelled` cuando su episodio terminó primero; `succeeded` para una reserva de pausa completada) | 400 límite no válido; se requiere autenticación de administración |
 | `GET /api/codex-auth/reset-credits` | Inspeccione la elegibilidad de reset-credit para una cuenta | 400 ID de cuenta faltante; paso de estado ascendente; Fallo de búsqueda 500 |
-| `POST /api/codex-auth/reset-credits/consume` | Consume un crédito de reinicio elegible. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: el mismo id reproduce un resultado duradero en lugar de gastar un segundo crédito. | 400 identificación de cuenta faltante o inválida `operationId`; 409 `identity_mismatch` cuando el id pertenece a otra cuenta; paso de estado ascendente; 503 `server_busy`, `capacity`, o `unavailable`; 500 consumen fracaso |
+| `POST /api/codex-auth/reset-credits/consume` | Consume un crédito de reinicio elegible; el servidor elige cuál. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: el mismo id reproduce un resultado duradero en lugar de gastar un segundo crédito. | 400 identificación de cuenta faltante o inválida `operationId`; 409 `identity_mismatch` cuando el id pertenece a otra cuenta; 409 `target_mismatch` o `target_conflict` (ver abajo); paso de estado ascendente; 503 `server_busy`, `capacity`, o `unavailable`; 500 consumen fracaso |
+| `POST /api/codex-auth/reset-credits/consume-selected` | Consume el crédito indicado por el `creditId` obligatorio, con el `operationId` UUIDv4 obligatorio para los reintentos. | 400 identificación de cuenta faltante, `creditId` u `operationId` ausente o inválido; 409 `target_mismatch` o `target_conflict` (ver abajo); un servidor anterior a esta ruta responde 404 y no gasta nada; otros fallos como en `/consume` |
 | `POST /api/codex-auth/login` | Iniciar inicio de sesión o reautenticación Codex | 400 solicitudes no válidas; estados de inicio de sesión conflictivos/ocupados |
 | `POST /api/codex-auth/login/code` | Envíe un código manual para un flujo de inicio de sesión Codex | 400 flujo/código no válido |
 | `POST /api/codex-auth/login/cancel` | Cancele solo el inicio de sesión pendiente Codex identificado por `{ "flowId": "..." }` | 400 ID de flujo faltante, desconocido o no pendiente |
@@ -665,6 +666,31 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 `PUT /api/codex-auth/active` requiere `{ "accountId": "<id>" }` o un `{ "accountId": null }` explícito para borrar la selección. La reselección de la cuenta actual es una selección explícita incluso si otro proceso cambió la cuenta guardada. El servidor conserva la configuración guardada no relacionada y rechaza los objetivos eliminados o pausados desde que se cargó el panel de control. Una configuración guardada no disponible o no válida deja sin cambios la selección en vivo y la afinidad anteriores; vuelve a cargar los ajustes antes de volver a intentarlo. Una respuesta exitosa describe la selección comprometida. Las reglas de cuota y conmutación por error existentes aún pueden liberar un pin; `pinDrained` reporta una razón de drenaje actualmente conocida.
 
 Para el consumo de crédito de reposición, se suministra un `operationId` diferente mientras que la misma cuenta física tiene una operación inconclusa que se une a esa operación como un alias. Su reintento utiliza el ID de solicitud de flujo ascendente original y registra el resultado bajo esa misma identidad, por lo que las solicitudes posteriores con el ID original o un alias conocido reproducen el resultado almacenado sin otra solicitud de consumo. Una identificación nunca antes vista proporcionada después de la liquidación inicia un nuevo canje explícito; los clientes que reintententan una acción existente deben mantener su identificación.
+
+`creditId` y `operationId` son independientes: `creditId` elige qué crédito se gasta,
+`operationId` identifica los reintentos, y ninguno sustituye al otro. Envía un crédito elegido
+solo a `/consume-selected`: un servidor anterior a esa ruta ignora `creditId` en
+`/consume` y gasta un crédito elegido por él. Los clientes no deben reintentar un 404 de
+`/consume-selected` en `/consume`.
+
+Un `operationId` queda ligado al destino con el que se envió por primera vez: un `creditId` elegido o
+la elección del servidor en `/consume`. Reutilizarlo para otro crédito, o para un consumo genérico,
+devuelve 409 `target_mismatch`. Mientras una operación anterior de la misma cuenta siga sin resolver,
+un `operationId` nuevo para otro destino devuelve 409 `target_conflict` en lugar de unirse como alias.
+Una solicitud a `/consume` sin `operationId` también devuelve 409 `target_conflict` mientras haya sin resolver
+una operación de crédito elegido en esa cuenta, porque no tiene ningún ID con el que recuperar el intento anterior.
+En todos estos casos no se gasta nada y ni el resultado registrado ni el ID de la operación anterior responden
+a la nueva solicitud. Para terminar el intento anterior, reinténtalo con su `operationId` original en su
+ruta y destino originales; no cambies a un consumo genérico.
+
+Antes de volver a una versión sin canje seleccionado, resuelve cualquier canje seleccionado incierto reintentándolo con su `operationId` original hasta que termine: las versiones anteriores no consultan el ledger para canjes genéricos.
+
+El diálogo **Reset Credits** del panel ordena los créditos por vencimiento, primero el más próximo, con
+los créditos sin vencimiento al final, y preselecciona el primero apto. Si la inspección no devuelve IDs
+de crédito, el diálogo no ofrece elección individual y solo confirma un `/consume` genérico.
+`ocx account reset-credits main --consume --yes --credit-id <credit-id> --operation-id <uuid>` (o un ID de
+cuenta en lugar de `main`) es el equivalente en terminal de elegir un crédito y llama a `/consume-selected`.
+Conserva el mismo UUIDv4 y el mismo ID de crédito al reintentar un resultado incierto.
 
 Después de un manual confirmado `reset`, OpenCodex comprueba el uso nuevo para esa misma cuenta y puede conciliar su tiempo de reutilización derivado del reinicio compartido preexistente elegible de inmediato. Las cuentas en pausa, las cuentas que requieren reautenticación y los tiempos de reutilización que ya son propiedad de una sonda en vuelo permanecen excluidas de esta recuperación; se conservan sus tiempos de reutilización. El uso comenzó antes del restablecimiento, el uso incompleto o agotado, una cuenta cambiada y un fallo de cuota más reciente no califican. Las respuestas de uso de cuenta principal más antiguas no pueden reemplazar una observación publicada más reciente. Si el uso necesita actualización de credenciales, la recuperación requiere el linaje confirmado de esa actualización; una credencial reemplazada externamente no califica simplemente porque pertenece a la misma cuenta. Se conservan `Retry-After` explícitos, los tiempos de reutilización de reserva, los ajustes de pausa, los pines y la cuenta seleccionada. `already_redeemed` y la repetición duradera no prueban un nuevo restablecimiento y no obtienen este comportamiento de recuperación.
 

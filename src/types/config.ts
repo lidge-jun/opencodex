@@ -691,6 +691,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * the generated native tier on the next catalog write.
    */
   ultraFastTier?: boolean;
+  /** Optional subset of roster-confirmed accounts for Ultra Fast Pool requests. */
+  ultraFastAccountIds?: string[];
   /**
    * Stop new identity-matched main-account requests at configured window usage (#5694).
    *
@@ -699,7 +701,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * who wants Reserve has to turn the setting off rather than delete the key.
    */
   codexMainAccountHardLock?: boolean;
-  /** Per-window percentages: short defaults to 90, long to 98; integers 80..100, short <= long. */
+  /** Per-window percentages: both default to 98; integers 80..100, short <= long. Either window blocks on its own. */
   codexMainAccountHardLockThresholds?: { short?: number; long?: number };
   /**
    * Extended hard-lock settings: while the lock blocks and no Codex account can serve a
@@ -1824,6 +1826,8 @@ export interface OcxAdvisorConfig {
  * explicit account selection. Only automatic rotation skips it.
  */
 export interface OcxCodexPoolConfig {
+  /** Prefer accounts not at their included usage limit before spending credits. Defaults off. */
+  creditsLast?: boolean;
   /** Start idle Codex windows when the pool is initialized. */
   startIdleWindows?: boolean;
   /** Enable process-local affinity for caller-owned credentials; defaults off. */

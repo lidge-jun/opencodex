@@ -124,7 +124,7 @@ and task-instance proof. It reserves all later steps and can use deadline slack 
 up to 10 s each. Binding reserves the 2 s task proof; the proof can use the 3 s termination window
 only if no bound target remains. During a Windows npm or pnpm package update, the first fresh
 process snapshot for a registered Scheduler task can use up to 10 s after reserving time for
-all later stop steps. It runs once. The task-end proof keeps its 2 s cap. Reused snapshots,
+all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof keeps its 2 s cap. Reused snapshots,
 ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization
@@ -220,7 +220,9 @@ survived, denied and unverified-budget are failed; unknown is state-unknown), th
 `serviceStopReason` and the receipt record. The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
-60 s, measured from the command's own start: that is the operator's budget, and
+60 s, or 75 s (`WINDOWS_UPDATE_STOP_DEADLINE_MS`) for the stop child a package update marks with
+`OCX_WINDOWS_UPDATE_STOP=1` (the npm launcher and the Bun updater; the dashboard worker's update
+timeout grew by the same 15 s, #9270), measured from the command's own start: that is the operator's budget, and
 `performance.now()` counting from `performance.timeOrigin` makes it an absolute value on the Part
 A clock. Every other caller starts the default 60 s when its stop phase begins, because it
 reaches the stop after work it cannot charge to the stop — the scheduler registration and the UAC

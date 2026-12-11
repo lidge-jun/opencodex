@@ -311,7 +311,27 @@ Una compactación enrutada de Vertex AI conserva el historial existente si el mo
 }
 ```
 
-Utilice un modelo autorizado configurado independientemente con suficiente contexto para la entrada fallida. La habilitación de la recuperación permite al proveedor de ese modelo recibir el historial de compactación y cobrar por el intento adicional cuando se ejecuta la recuperación; las compactaciones exitosas ordinarias no incurren en ninguna llamada adicional. La opción está desactivada cuando está ausente o desactivado. La administración autenticada existente API acepta este bloque a través de `PUT /api/settings`; envíe `compactionRecovery: null` para eliminarlo. Una edición de archivo directa debe seguir el flujo de trabajo normal de configuración de stop-proxy. Esta configuración no cambia el inicio de sesión, el modelo ordinario de la conversación, el ID de proveedor de Codex o el compositor de escritorio.
+En **Detalles del proxy → Compactación y razonamiento → Recuperación de la compactación**,
+seleccione un modelo de recuperación, active la opción y guarde los cambios. El interruptor
+permite desactivar la recuperación y conservar el modelo seleccionado, incluso cuando ese
+modelo ya no está disponible. Seleccione un modelo disponible antes de volver a activarla.
+Si se agota el tiempo de espera al guardar, **Reintentar** consulta el ajuste actual y conserva
+los cambios que ha hecho. Si **Guardar** está disponible, puede aplicar la selección que ve en pantalla
+aunque la solicitud anterior no haya llegado. Si se guardó otro cambio antes, revise la selección y vuelva a guardarla.
+El selector excluye los proveedores que admiten de forma nativa ambos protocolos de
+compactación y los identificadores que se resuelven a un combo, incluidos los alias de combo
+que coinciden con el ID de un modelo de proveedor. Si un identificador guardado se convierte
+en un alias de combo, el proxy omite la recuperación para ese identificador. Utilice un modelo
+autorizado, configurado de forma independiente y con contexto suficiente para la entrada fallida.
+
+Al activar la recuperación, el proveedor que atiende el intento puede recibir el historial
+de compactación y cobrar por ese intento adicional. Una compactación que se completa con
+normalidad no genera llamadas adicionales. La recuperación está desactivada de forma
+predeterminada. La API de administración autenticada acepta este bloque mediante
+`PUT /api/settings`. Envíe `compactionRecovery: null` para eliminarlo. Para editar el archivo
+directamente, siga el procedimiento habitual de configuración con el proxy detenido.
+Esta opción conserva el inicio de sesión, el modelo habitual de la conversación, el ID de
+proveedor de Codex y el compositor de escritorio.
 
 Un veto explícito del modelo de emergencia llega al cliente como `x-should-retry: false`. Un error `upstream_reset_replay_refused` en una respuesta almacenada en búfer también devuelve 429/false de forma predeterminada. Si se activa `replayRefusalRetryable` y no se ha recibido un veto explícito, ese código puede devolver HTTP 502 y `x-should-retry: true`. La respuesta al cliente omite los diagnósticos del proveedor.
 
@@ -545,6 +565,10 @@ Cuando el backend ChatGPT declina un turno nativo agrupado de Codex con `server_
 
 <a id="runtime-agent-instances-codex-0164"></a>
 
+### HTTP 403 antes de iniciar la respuesta
+
+Un HTTP 403 de ChatGPT Responses sin un código de autenticación reconocido hace fallar la solicitud actual, pero una respuesta vacía o no reconocida no marca la cuenta como **Necesita volver a autenticarse**. Una solicitud vinculada a una cuenta permanece en esa cuenta. Si ChatGPT indica explícitamente que la credencial almacenada actual fue invalidada, OpenCodex sigue solicitando que vuelvas a iniciar sesión.
+
 ### Instancias de agentes en ejecución (Codex 0.164+)
 
 Codex 0.164 puede firmar cada solicitud con una aserción de agente cuando se activa `features.runtime_agent_instances`, una función desactivada de forma predeterminada. opencodex admite uno de sus dos modos:
@@ -666,11 +690,13 @@ Si la búsqueda de uso autenticado de la nueva credencial OAuth confirma una cuo
 
 `ocx account refresh openai` y `ocx account list openai --quota --refresh` solo leen el uso. La validación del modelo gasta cuota y requiere una sesión de panel humano: abra `ocx gui` y haga clic en **Actualizar las cuotas** después de la recuperación. Para un host sin cabeza, acceda a su panel de control desde su navegador; un token de administrador solo no autoriza la validación. La validación se puede completar mientras una cuenta está en pausa sin reanudarla o seleccionarla. Los errores de autorización del modelo permanecen visibles hasta que la validación o reautenticación exitosa los borra.
 
-En **Codex Conjunto → Multi-auth**, habilite el interruptor **Codex créditos** en el encabezado **Codex Auth** para mostrar los últimos créditos observados de cada cuenta principal y de grupo. Está desactivado por defecto y se guarda como `showCodexCredits`. El saldo tiene formato local y, cuando se informa, aparece una indicación de saldo ilimitado o un aviso por exceso de uso. La barra indica la disponibilidad. Ocultar los créditos solo cambia su visualización. Tras iniciar sesión de nuevo, se espera una lectura de la cuenta.
+En **Codex → Múltiples cuentas**, activa **Mostrar saldos** para ver los créditos de la cuenta principal y de las cuentas del grupo que tengan credenciales. La opción está desactivada por defecto y se guarda como `showCodexCredits`. El aviso de límite de excedentes tiene prioridad y solo incluye el saldo si está disponible. Si no hay aviso, se muestra el estado de saldo ilimitado cuando el servicio lo informa; en los demás casos se muestra el saldo numérico (incluido cero) o se indica que no se ha informado. El interruptor solo cambia la visualización.
+
+El contador de **Restablecimientos** abre una lista de solo lectura con los restablecimientos de uso disponibles. Cada fila muestra el título facilitado o una etiqueta genérica, y la hora local de vencimiento si está disponible. **Revisar restablecimiento** abre la confirmación. Para canjearlo manualmente, confirma con **Usar 1 restablecimiento**. Si activas `resetCreditAutoRedeem.enabled`, el servidor también puede canjear automáticamente un restablecimiento de la cuenta principal que cumpla los requisitos antes de que caduque.
 
 Para los espacios de trabajo Business y Enterprise identificados como `business`, el servicio de uso puede devolver un límite de gasto individual basado en el grupo en lugar de las ventanas de uso habituales. OpenCodex usa ese límite para la cuota mensual principal. Si el resumen de créditos carece de un saldo válido, la fila de créditos muestra el importe restante del límite individual cuando ese importe es válido. Si se ha alcanzado el límite y el porcentaje de uso se omite o es nulo, se muestra el 100 %. Un porcentaje inválido no aporta una nueva lectura mensual.
 
-Cuando una cuenta llega al 100% en una ventana de uso y aún tiene créditos, la parte superior sigue sirviéndola y obtiene el saldo. OpenCodex no deja que eso suceda de forma predeterminada: una cuenta al 100% se apaga mientras su ventana principal semanal o mensual o su ventana de 5 horas está llena, y se usa nuevamente una vez que se restablece esa ventana. El orden de las otras cuentas no cambia, y cuando no hay otra cuenta disponible, la selección no encuentra nada en lugar de gastar créditos. Una solicitud para la cuenta principal se rechaza como un rechazo de bloqueo duro hasta que se restablezca. Una ventana completa de 5 horas sin un tiempo de reinicio mantiene una cuenta solo mientras esa lectura está fresca. Permitir que la cuenta principal no levante su bloqueo duro (encendido por defecto al 98%), lo que aún lo detiene primero; apague el bloqueo si la cuenta principal debe gastar créditos (un bloqueo al 100% aún lo detiene al 100%). Para permitir que las cuentas sigan funcionando desde sus créditos, active **Usar créditos** junto al interruptor **Codex créditos** en el encabezado de Autonomía Codex. El interruptor permite todas las cuentas. Para elegir cuentas una por una, abra el menú **⋯** de una tarjeta de cuenta y use **Usar créditos después del límite** allí; el interruptor de encabezado muestra una posición media cuando solo algunas cuentas están activadas. Una cuenta permitida para gastar lleva una insignia **Utiliza créditos** en su tarjeta. Comienzan nuevas cuentas. La opción se almacena en `creditCodexAccountIds` y nunca canjea créditos de reinicio; el interruptor de pantalla **Codex créditos** solo muestra saldos y nunca cambia el enrutamiento.
+Cuando una cuenta llega al 100% en una ventana de uso y aún tiene créditos, la parte superior sigue sirviéndola y obtiene el saldo. OpenCodex no deja que eso suceda de forma predeterminada: una cuenta al 100% se apaga mientras su ventana principal semanal o mensual o su ventana de 5 horas está llena, y se usa nuevamente una vez que se restablece esa ventana. El orden de las otras cuentas no cambia, y cuando no hay otra cuenta disponible, la selección no encuentra nada en lugar de gastar créditos. Una solicitud para la cuenta principal se rechaza como un rechazo de bloqueo duro hasta que se restablezca. Una ventana completa de 5 horas sin un tiempo de reinicio mantiene una cuenta solo mientras esa lectura está fresca. Permitir que la cuenta principal no levante su bloqueo duro (encendido por defecto al 98%), lo que aún lo detiene primero; apague el bloqueo si la cuenta principal debe gastar créditos (un bloqueo al 100% aún lo detiene al 100%). Para permitir que las cuentas sigan funcionando desde sus créditos, activa **Permitir excedentes** en **Codex → Múltiples cuentas**. El interruptor permite todas las cuentas. Para elegir cuentas una por una, abra el menú **⋯** de una tarjeta de cuenta y use **Usar créditos después del límite** allí; el interruptor de encabezado muestra una posición media cuando solo algunas cuentas están activadas. Una cuenta permitida para gastar lleva una insignia **Excedentes permitidos** en su tarjeta. Comienzan nuevas cuentas. La opción se almacena en `creditCodexAccountIds` y nunca canjea créditos de reinicio; el interruptor **Mostrar saldos** solo muestra saldos y nunca cambia el enrutamiento.
 
 En el caso de una cuenta principal con acceso opcional y sin pausa y con una ventana de uso completa, el ciclo de recuperación en segundo plano renueva las observaciones de crédito gastables a partir de los tres minutos de edad, incluso cuando el panel de control está cerrado. Prepara un token válido antes de la búsqueda de uso autenticado para que el saldo se pueda observar nuevamente antes de su límite de frescura de cinco minutos. Los créditos faltantes, nulos, restringidos o retractados mantienen la cuenta elegible para búsquedas de recuperación bajo el reintento de retroceso existente. Las solicitudes siguen siendo rechazadas hasta que se observe un nuevo saldo positivo o créditos ilimitados. `has_credits` solo o recuentos de mensajes aproximados no demuestran un saldo desembolsable. Con el consentimiento, el `Retry-After` de este rechazo de evidencia crediticia es como máximo de cinco minutos, o un restablecimiento de la cuota incluida antes; sin consentimiento, aún sigue el restablecimiento de la cuota incluida. Una búsqueda fallida o incompleta no actualiza la evidencia de equilibrio anterior. El bloqueo duro de la cuenta principal separada, la cuarentena de necesidades-reauth y los retrasos de reintentos aguas arriba aún se aplican. Esta búsqueda de metadatos no envía una solicitud de validación de modelo ni establece ni borra el estado de área de necesidades de la cuenta.
 
@@ -680,11 +706,31 @@ La revalidación de fondo es separada y desactivada por defecto. Requiere Token 
 
 ### Después de una actualización del plan ChatGPT
 
-Actualice la cuota de la cuenta principal en Codex Auth después de cambiar su plan ChatGPT. Cuando la respuesta de uso autenticada confirma que una ventana larga ha reemplazado la ventana de cinco horas, opencodex elimina la antigua lectura de cinco horas tanto de la admisión de solicitud como de la selección de cuenta. Una respuesta permitida con ventanas primarias y secundarias puede omitir la ventana terciaria opcional. Esta recuperación utiliza su asignación de plan incluida y no requiere habilitar **Usar créditos**. Los datos de uso parciales o no válidos retienen el bloque anterior hasta que se confirma la recuperación.
+Actualice la cuota de la cuenta principal en Codex Auth después de cambiar su plan ChatGPT. Cuando la respuesta de uso autenticada confirma que una ventana larga ha reemplazado la ventana de cinco horas, opencodex elimina la antigua lectura de cinco horas tanto de la admisión de solicitud como de la selección de cuenta. Una respuesta permitida con ventanas primarias y secundarias puede omitir la ventana terciaria opcional. Esta recuperación utiliza su asignación de plan incluida y no requiere habilitar **Permitir excedentes**. Los datos de uso parciales o no válidos retienen el bloque anterior hasta que se confirma la recuperación.
 
 Las cuentas guardadas con **Usar créditos tras el límite** activado renuevan la evidencia de créditos mediante el ciclo de fondo existente cuando se agota una ventana de uso incluida y la observación de créditos tiene al menos tres minutos. En modo **Direct**, esto también cubre cuentas guardadas vinculadas explícitamente en `codexAccountNamespaces`, como un selector de subcuenta. Puedes mantener Direct y separar las identidades principal y secundaria: no se activa el enrutamiento Pool ni se actualizan cuentas sin vincular. Se omiten las cuentas pausadas o que necesitan volver a autenticarse. Leer metadatos no valida cuentas pendientes ni envía solicitudes al modelo. Los fallos de lectura conservan la espera entre intentos y las solicitudes siguen necesitando evidencia reciente de créditos disponibles. Las cabeceras de uso de respuestas ordinarias no renuevan la marca de tiempo del saldo de créditos.
 
 <a id="cancelling-main-account-device-reauthentication"></a>
+
+### Usar créditos al final en todo el grupo
+
+Si todavía no tienes una sección `codexPool`, créala con
+`ocx config set codexPool '{"creditsLast":true}'`. Si ya existe, usa
+`ocx config set codexPool.creditsLast true` para conservar los demás ajustes del grupo.
+
+Este ajuste opcional está desactivado de forma predeterminada. Al activarlo, el enrutamiento automático de Pool prefiere
+las cuentas que no han alcanzado un límite de uso incluido conocido dentro de la cohorte de modelos aplicable.
+En la selección automática de Daybreak se elige primero el modelo apto más reciente. Si esa cohorte solo
+contiene cuentas que gastarían créditos, un modelo anterior con uso incluido no pasa delante.
+Dentro de una cohorte, una cuenta con uso incluido se prefiere a una cuenta de mayor prioridad que está en su límite y
+permite gastar créditos. El orden y la estrategia configurados siguen aplicándose dentro de cada grupo de uso. Las cuentas
+sin medición no se consideran agotadas.
+
+Una conversación existente puede cambiar de cuenta en su siguiente turno si su cuenta actual gastaría créditos
+y otra cuenta apta puede atenderla sin hacerlo ni rebajar el modelo. Esto puede costar una caché de prompt ya caliente.
+Las respuestas activas no se interrumpen. Las rutas exactas de cuenta, una selección manual efectiva,
+el modo Direct y los adjuntos propiedad de una cuenta mantienen su comportamiento actual. El ajuste no
+activa el gasto de créditos en ninguna cuenta ni canjea restablecimientos de uso.
 
 ### Cancelación de la reautenticación del dispositivo de la cuenta principal
 

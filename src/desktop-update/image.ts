@@ -20,6 +20,13 @@ import type { WindowsDesktopInstall } from "./install";
 const MOVEFILE_DELAY_UNTIL_REBOOT = 4;
 /** Images earlier runs moved aside, and copies a run killed mid-swap left behind. */
 const LEFTOVER_IMAGE_PATTERN = /^ocx\.exe\.\d+-\d+\.update-(?:old|new)$/i;
+/**
+ * Waits between renames an antivirus scanner or the search indexer blocks for a moment (it opens a
+ * freshly written .exe to scan it, which can take several seconds under load): about six seconds in
+ * all, then the lock is reported as it is.
+ */
+export const IMAGE_RENAME_BACKOFF_MS: readonly number[] = [50, 100, 200, 400, 800, 1600, 3200];
+const TRANSIENT_LOCK_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 
 /** Ask Windows to delete a still-mapped file at the next restart; best effort. */
 function deleteAtReboot(path: string): void {
@@ -38,11 +45,25 @@ export interface OwnImageOptions {
   now?: () => number;
   join?: (dir: string, name: string) => string;
   deleteAtReboot?: (path: string) => void;
+  rename?: (from: string, to: string) => void;
+  sleep?: (ms: number) => void;
 }
 
 export function ownImageMover(install: WindowsDesktopInstall, options: OwnImageOptions = {}) {
   const join = options.join ?? win32.join;
   const scheduleDelete = options.deleteAtReboot ?? deleteAtReboot;
+  const sleep = options.sleep ?? Bun.sleepSync;
+  /** A rename that waits out a transient sharing lock; any other error, or a lasting lock, is thrown. */
+  const renameWithRetry = (from: string, to: string) => {
+    for (let attempt = 0; ; attempt++) {
+      try { (options.rename ?? renameSync)(from, to); return; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (attempt >= IMAGE_RENAME_BACKOFF_MS.length || !code || !TRANSIENT_LOCK_CODES.has(code)) throw error;
+        sleep(IMAGE_RENAME_BACKOFF_MS[attempt]!);
+      }
+    }
+  };
   return {
     moveAsideOwnImage: () => {
       if (!sameWindowsPath(options.execPath ?? process.execPath, install.ocxExe)) return null;
@@ -51,11 +72,11 @@ export function ownImageMover(install: WindowsDesktopInstall, options: OwnImageO
       const copy = join(install.dir, name.replace(/\.update-old$/, ".update-new"));
       // Copy first, then two renames back to back: the installed name is empty only between them.
       copyFileSync(install.ocxExe, copy, constants.COPYFILE_EXCL);
-      try { renameSync(install.ocxExe, moved); }
+      try { renameWithRetry(install.ocxExe, moved); }
       catch (error) { rmSync(copy, { force: true }); throw error; }
-      try { renameSync(copy, install.ocxExe); }
+      try { renameWithRetry(copy, install.ocxExe); }
       catch (error) {
-        try { renameSync(moved, install.ocxExe); }
+        try { renameWithRetry(moved, install.ocxExe); }
         catch {
           // Neither image is back at the installed name: keep both and say where they are, never delete the last copy.
           const detail = error instanceof Error ? error.message : String(error);

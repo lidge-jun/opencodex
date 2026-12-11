@@ -1,4 +1,4 @@
-import { carryProxyError } from "../lib/client-error-body";
+import { carryProxyError, proxyErrorCode } from "../lib/client-error-body";
 import type { ResponsesTerminalStatus } from "../bridge";
 import {
   cyberPolicyErrorType,
@@ -1009,6 +1009,7 @@ export function responseWithDeferredRequestLog(
           // Preserve wire status; request history follows the adjacent SSE
           // convention for a client cancellation or upstream read failure.
           const status = reason === "cancel" ? 499 : reason === "read_error" ? 502 : response.status;
+          if (reason === "eof") logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(requestId, start, logCtx, status, {
             ...(reason === "eof" && logCtx.observedTerminalStatus
               ? { terminalStatus: logCtx.observedTerminalStatus }
@@ -1029,6 +1030,7 @@ export function responseWithDeferredRequestLog(
     if (isUsageDebugEnabled() && logCtx.usageDebugBodyKind === undefined) {
       logCtx.usageDebugBodyKind = response.body ? "other" : "none";
     }
+    logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
     addFinalRequestLog(requestId, start, logCtx, response.status, { closeReason: "non_stream" }, addLog);
     return response;
   }
