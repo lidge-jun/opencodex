@@ -168,15 +168,14 @@ export class ApiKeyBudgetStore {
   /** Consumption a budget counts. Model matching mirrors `budgetCoversDestination`. */
   totals(query: KeyUsageQuery): KeyUsageTotals {
     const row = this.db.query<{ requests: number; tokens: number; cost: number; unpriced: number },
-      [string, string, string | null, string | null, string | null, string | null]>(`
+      [string, string, string | null, string | null]>(`
       SELECT COALESCE(SUM(requests), 0) AS requests, COALESCE(SUM(tokens), 0) AS tokens,
              COALESCE(SUM(cost_micro_usd), 0) AS cost, COALESCE(SUM(unpriced_requests), 0) AS unpriced
       FROM usage_days
       WHERE key_id = ?1 AND day >= ?2
-        AND (?3 IS NULL OR provider = ?4)
-        AND (?5 IS NULL OR model = ?6 OR provider || '/' || model = ?6)`)
-      .get(query.keyId, query.sinceDay ?? "", query.provider ?? null, query.provider ?? null,
-        query.model ?? null, query.model ?? null);
+        AND (?3 IS NULL OR provider = ?3)
+        AND (?4 IS NULL OR model = ?4 OR provider || '/' || model = ?4)`)
+      .get(query.keyId, query.sinceDay ?? "", query.provider ?? null, query.model ?? null);
     return {
       requests: row?.requests ?? 0,
       tokens: row?.tokens ?? 0,
