@@ -62,9 +62,12 @@ and an optional `provider` and `model`. `model` uses the `allowedModels` grammar
 `apiKeyBudgetSchema` in `src/config/schema/leaf-validators.ts` is strict and never `.catch`ed, like
 the scope lists: a damaged budget, `disabled` or `expiresAt` drops the key rather than lifting the
 limit. At most 32 budgets, with unique ids.
-Provider-id migrations (`rewriteProviderReferences` in `src/providers/provider-id-rewrite.ts`) and
-registry model renames (`src/providers/model-rename-migration.ts`) re-point a budget's `provider`
-and `model` with the same comparison as enforcement, so a ceiling follows its destination.
+Provider-id migrations (`rewriteProviderReferences` in `src/providers/provider-id-rewrite.ts`, run
+at startup by `src/providers/alibaba-region-startup.ts` and
+`src/providers/devin-provider-merge-migration.ts`) and registry model renames
+(`src/providers/model-rename-migration.ts`, run by `runModelRenameStartupMigration` in
+`src/providers/model-rename-startup.ts`) re-point a budget's `provider` and `model` with the same
+comparison as enforcement, so a ceiling follows its destination.
 Recorded consumption is never rewritten. Once the migrated config is committed,
 `carryApiKeyBudgetUsage` in `src/server/api-key-budgets/runtime.ts` records, for each budget the
 migration re-pointed, an alias of that budget in `api-key-budgets.sqlite` for each provider (with
