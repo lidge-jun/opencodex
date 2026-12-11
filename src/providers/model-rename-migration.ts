@@ -22,7 +22,7 @@ import { PROVIDER_REGISTRY, normalizedProviderEndpoint } from "./registry";
 import { KIMI_API_K31_REASONING_EFFORT_MAP, MINIMAX_M31_FLASH, MINIMAX_M31_FLASH_PREVIEW_RETIRED } from "./registry/model-seeds";
 import { MODEL_KEYED_RECORDS, MODEL_ID_LISTS, MODEL_ID_SCALARS, MODEL_NESTED_RECORDS } from "./model-rename-fields";
 import { providerConfigSeed } from "./derive";
-import { budgetCoversDestination } from "../server/api-key-budgets/policy";
+import { budgetCoversDestination, budgetModelKey } from "../server/api-key-budgets/policy";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 
 export interface ModelRename {
@@ -329,19 +329,76 @@ function renameDisabledModels(config: OcxConfig, rename: ModelRename): boolean {
  *
  * The budget follows the model onto the supported id. Left on the retired id it would cover none
  * of this provider's traffic once the saved row names the supported id, silently lifting the ceiling.
+ * A bare budget without a provider moves only to the target `bareBudgetTargets` settled for it.
  */
-function renameBudgetModels(config: OcxConfig, rename: ModelRename): boolean {
+function renameBudgetModels(config: OcxConfig, rename: ModelRename, bareTargets: ReadonlyMap<string, string | null>): boolean {
   let renamed = false;
+  const retiredKey = budgetModelKey(rename.from);
   for (const keyEntry of config.apiKeys ?? []) {
     for (const budget of keyEntry.budgets ?? []) {
       if (budget.model === undefined || !budgetCoversDestination(budget, rename.provider, rename.from)) continue;
       const model = budget.model.trim();
+      const followsEveryProvider = budget.provider === undefined && budgetModelKey(model) === retiredKey;
+      if (followsEveryProvider && bareTargets.get(retiredKey) !== rename.to) continue;
       // Both forms end in the retired id; keep the budget's own `provider/` prefix, if any.
       budget.model = model.slice(0, model.length - rename.from.length) + rename.to;
       renamed = true;
     }
   }
   return renamed;
+}
+
+/** Whether a provider's saved row, or a custom model on it, names this model id. */
+function providerNamesModel(config: OcxConfig, name: string, prov: OcxProviderConfig, id: string): boolean {
+  const row = prov as unknown as Record<string, unknown>;
+  return MODEL_ID_SCALARS.some(field => row[field] === id)
+    || [...MODEL_ID_LISTS, ...MODEL_KEYED_RECORDS].some(field => publishes(row[field], id))
+    || (config.customModels ?? []).some(model => model.provider === name && model.modelId === id);
+}
+
+/**
+ * Where a bare budget without a provider moves, per retired id (as a budget model key): the one
+ * target every configured provider serving the id renames it to in this projection, or null when
+ * a provider keeps serving it or two providers rename it differently. Such a budget follows the
+ * model on every provider, so moving it for one provider would stop it covering the others.
+ * Read before any rename rewrites a row, while the rows still name the retired ids.
+ */
+function bareBudgetTargets(config: OcxConfig, renames: readonly ModelRename[]): Map<string, string | null> {
+  const targets = new Map<string, string | null>();
+  const renamers = new Map<string, Set<string>>();
+  for (const rename of renames) {
+    const prov = config.providers?.[rename.provider];
+    if (!prov || !registrySeedsTarget(rename) || !providerStillMatchesRegistry(rename.provider, prov)) continue;
+    const retiredKey = budgetModelKey(rename.from);
+    const current = targets.get(retiredKey);
+    targets.set(retiredKey, current === undefined || current === rename.to ? rename.to : null);
+    renamers.set(retiredKey, (renamers.get(retiredKey) ?? new Set()).add(rename.provider));
+  }
+  for (const rename of renames) {
+    const retiredKey = budgetModelKey(rename.from);
+    if (!targets.get(retiredKey)) continue;
+    const stillServed = Object.entries(config.providers ?? {}).some(([name, prov]) =>
+      !renamers.get(retiredKey)!.has(name) && providerNamesModel(config, name, prov, rename.from));
+    if (stillServed) targets.set(retiredKey, null);
+  }
+  return targets;
+}
+
+/** A warning for each bare budget `bareBudgetTargets` keeps on its retired id. */
+function keptBareBudgetWarnings(config: OcxConfig, bareTargets: ReadonlyMap<string, string | null>): string[] {
+  const warnings: string[] = [];
+  for (const keyEntry of config.apiKeys ?? []) {
+    for (const budget of keyEntry.budgets ?? []) {
+      if (budget.provider !== undefined || budget.model === undefined) continue;
+      if (bareTargets.get(budgetModelKey(budget.model)) !== null) continue;
+      warnings.push(
+        `API key "${keyEntry.name}" budget "${budget.id}" still names the retired "${budget.model.trim()}": `
+        + "the configured providers serving it do not all rename it to the same id. Point the budget at "
+        + "the intended model, or pin it to a provider.",
+      );
+    }
+  }
+  return warnings;
 }
 
 /**
@@ -427,7 +484,8 @@ export function projectModelRenames(
   config: OcxConfig,
   renames: readonly ModelRename[] = MODEL_RENAMES,
 ): ModelRenameProjection {
-  const warnings: string[] = [];
+  const bareTargets = bareBudgetTargets(config, renames);
+  const warnings = keptBareBudgetWarnings(config, bareTargets);
   let changed = false;
 
   for (const rename of renames) {
@@ -499,7 +557,7 @@ export function projectModelRenames(
       touched = true;
     }
     if (renameDisabledModels(config, rename)) touched = true;
-    if (renameBudgetModels(config, rename)) touched = true;
+    if (renameBudgetModels(config, rename, bareTargets)) touched = true;
     if (touched && refreshTargetSeed(row, rename, savedBefore)) touched = true;
 
     if (touched) {
