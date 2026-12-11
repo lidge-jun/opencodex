@@ -774,6 +774,11 @@ ocx access key set friend --disable --json
 ocx access key get friend
 ```
 
+These limits apply to callers the proxy admits with the key, which happens on a
+non-loopback bind and for linked callers. A loopback bind admits local callers
+without reading any key, so the key's scope, budgets, expiry and disabled state
+are never checked for them.
+
 A budget is `<usd|tokens|requests>:<limit>/<day|week|month|total>`, optionally
 followed by `@<model>` (bare or `provider/model`) or `@provider=<name>`.
 `--budget` replaces the whole budget list; `--clear-budgets` removes it.

@@ -487,6 +487,8 @@ ocx access key set friend --disable --json
 ocx access key get friend
 ```
 
+Estos límites se aplican a quienes el proxy admite con la clave, lo que ocurre en un enlace no loopback y para las personas que llaman vinculadas. Un enlace loopback admite a quienes llaman localmente sin leer ninguna clave, así que para ellos nunca se comprueban el ámbito, los presupuestos, la caducidad ni la desactivación de la clave.
+
 Un presupuesto se escribe `<usd|tokens|requests>:<limit>/<day|week|month|total>`, seguido opcionalmente de `@<model>` (simple o `provider/model`) o de `@provider=<name>`. `--budget` reemplaza la lista completa de presupuestos; `--clear-budgets` la elimina. Los períodos son períodos del calendario UTC y las semanas empiezan el lunes. `usd` es el coste estimado del panel, `tokens` su total mostrado de entrada más salida, y `requests` cuenta las solicitudes que terminaron con un estado inferior a 400.
 
 En `ocx access key list --json` y `ocx access key get --json`, cada clave tiene un `status` (`active`, `disabled` o `expired`), `disabled: true` y `expiresAt` cuando están definidos, y `budgets` cuando tiene alguno. Cada presupuesto repite su `id`, `metric`, `limit`, `period`, `provider` y `model`, y añade `used` en su propia unidad, `unpricedRequests` (solicitudes con uso pero sin precio conocido, contadas como $0), `periodStart` y `resetsAt` (instantes ISO, `null` para un presupuesto `total`), `exhausted`, y `unavailable: true` cuando no se puede leer el almacenamiento de presupuestos. `ocx access key set --json` imprime la clave actualizada con los mismos campos de estado, ciclo de vida y presupuestos.
