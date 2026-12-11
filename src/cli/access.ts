@@ -18,7 +18,7 @@ const USAGE = `Usage:
   ocx access key create [name] [--json]
   ocx access key get <id-or-name> [--json]
   ocx access key rename <id-or-name> <name> [--json]
-  ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <date|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--json]
+  ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--json]
   ocx access key rotate <id> [--json]
   ocx access key rotate commit <id> <rotation-id> [--json]
   ocx access key rotate abort <id> <rotation-id> [--json]

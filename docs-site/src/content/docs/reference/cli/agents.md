@@ -786,6 +786,10 @@ Periods are UTC calendar periods and weeks start on Monday. `usd` is the
 dashboard's estimated cost, `tokens` its displayed input-plus-output total, and
 `requests` counts requests that ended below status 400.
 
+`--expires` takes an ISO 8601 instant with `Z` or an offset, such as
+`2027-01-31T00:00:00Z`. A bare date such as `2027-01-31` is refused with 400, and
+`never` clears the expiry.
+
 In `ocx access key list --json` and `ocx access key get --json`, each key has a
 `status` (`active`, `disabled` or `expired`), `disabled: true` and
 `expiresAt` when set, and `budgets` when it has any. Each budget repeats its

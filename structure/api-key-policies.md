@@ -9,7 +9,9 @@ disablement add to them.
 
 `src/server/api-key-budgets/policy.ts` derives a key's status: `disabled` when `disabled === true`,
 `expired` when `expiresAt` is at or before now (an unreadable instant also reads as expired), else
-`active`. `resolveDataPlaneAdmissionSecret` in `src/server/auth-cors.ts` skips every entry that is
+`active`. `expiresAt` is an ISO 8601 instant with `Z` or an offset; `parseExpiresAtInput` refuses
+a bare date or a local time with 400, as the config schema does.
+`resolveDataPlaneAdmissionSecret` in `src/server/auth-cors.ts` skips every entry that is
 not active before comparing secrets, so a disabled or expired key, and its pending rotation, is
 refused exactly like an unknown key on every surface that admits through it. Its secret still has
 the `ocx_data_` prefix, so `isProxyAdmissionSecret` keeps it from ever being forwarded upstream.
