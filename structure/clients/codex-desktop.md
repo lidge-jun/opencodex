@@ -29,7 +29,12 @@ Child calls can run unattended: they require observed idle state and send at mos
 waiting up to five seconds for exit.
 The request verifies the replacement listener before reporting success; it reuses an SSH
 reconnect or starts Codex through its own daemon manager after the old process exits.
-Code-mode children and other apps' stdio servers are outside this operation.
+The dashboard skips non-bundle stdio servers and code-mode workers while selecting the
+default SSH server by control socket ownership. Explicit CLI catalog restarts preserve
+the existing matching process set outside the separately managed SSH listener.
+An SSH refusal leaves the catalog sync and local desktop restart decision in place.
+The response retains the pre-signal classifier reading and reports the SSH and local
+outcomes independently.
 
 `tests/codex-integration/codex-app-server-restart-service.test.ts` and
 `tests/clients/desktop-app-restart.test.ts` cover the decision.

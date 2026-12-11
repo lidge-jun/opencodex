@@ -20,8 +20,10 @@ warning contains no tool names or request content. Restart Codex to reload the c
 On macOS, the dashboard's **Restart Codex** action waits for the previous SSH app-server to exit
 and verifies that the replacement accepts connections. It requests a graceful stop first and may
 force the previous server to exit if the timeout elapses. This can interrupt active SSH chats.
-Other apps' Codex app-servers are outside this dashboard restart.
-
+The dashboard skips non-bundle stdio app-servers and code-mode workers. A Codex server on the
+default SSH socket is selected by verified socket ownership, regardless of its launcher.
+`ocx system codex-restart --yes` exits with code 1 if it cannot verify the macOS SSH restart
+or reports an incomplete restart alongside an SSH result.
 
 The warning is shown once per session. A request without a session identity has no
 session to warn once per, so it is warned once per request instead: a retry or compaction
