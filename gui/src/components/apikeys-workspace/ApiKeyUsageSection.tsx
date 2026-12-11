@@ -139,7 +139,9 @@ export default function ApiKeyUsageSection({
       )}
       {usage && state === "ready" && <UsageIncompleteNotice data={usage.metadata} />}
       {usage && state === "ready" && usage.unpricedRequests > 0 && (
-        <p className="muted akp-note">{t("apiKeyPolicy.usage.unpriced", { count: usage.unpricedRequests })}</p>
+        <p className="muted akp-note">
+          {t(usage.unpricedRequests === 1 ? "apiKeyPolicy.usage.unpricedOne" : "apiKeyPolicy.usage.unpriced", { count: usage.unpricedRequests })}
+        </p>
       )}
       {usage && state === "ready" && (usage.models.length === 0 ? (
         <p className="muted akp-note">{t("apiKeyPolicy.usage.empty")}</p>

@@ -211,7 +211,11 @@ export default function ApiKeyBudgetsSection({
           })}
         </ul>
       )}
-      {unpriced > 0 && <p className="muted akp-note">{t("apiKeyPolicy.budgets.unpriced", { count: unpriced })}</p>}
+      {unpriced > 0 && (
+        <p className="muted akp-note">
+          {t(unpriced === 1 ? "apiKeyPolicy.budgets.unpricedOne" : "apiKeyPolicy.budgets.unpriced", { count: unpriced })}
+        </p>
+      )}
       {adding && (
         <form
           className="akp-budget-form"

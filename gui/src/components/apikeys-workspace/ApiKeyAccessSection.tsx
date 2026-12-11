@@ -162,7 +162,10 @@ export default function ApiKeyAccessSection({
                 <li className="muted akp-picker-empty">{needle ? t("apiKeyPolicy.access.noMatch") : t("apiKeyPolicy.access.searchHint")}</li>
               )}
               {matches.length > visibleModels.length && (
-                <li className="muted akp-picker-empty">{t("apiKeyPolicy.access.moreMatches", { count: matches.length - visibleModels.length })}</li>
+                <li className="muted akp-picker-empty">{t(
+                  matches.length - visibleModels.length === 1 ? "apiKeyPolicy.access.moreMatchesOne" : "apiKeyPolicy.access.moreMatches",
+                  { count: matches.length - visibleModels.length },
+                )}</li>
               )}
             </ul>
           </div>

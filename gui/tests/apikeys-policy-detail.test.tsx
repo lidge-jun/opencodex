@@ -390,3 +390,16 @@ test("with only providers chosen, budget targets list just the models on those p
   await act(async () => { button(container, "Add budget").click(); });
   expect(await selectOptions(container, "Applies to")).toEqual(["All models", "All Test models", "test/gpt-test"]);
 });
+
+test("a single unpriced request reads in the singular", async () => {
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async () => Response.json({ ...usageBody, summary: { ...usageBody.summary, unpricedRequests: 1 } }),
+  });
+  const container = await openDetail(async () => true, {
+    keys: [{ ...friend, budgets: [{ ...friend.budgets![0]!, unpricedRequests: 1 }] }],
+  });
+  const text = container.textContent ?? "";
+  expect(text).toContain("1 request has no known price and is not in the estimated cost.");
+  expect(text).toContain("1 request this period had no known price and counts as $0.");
+});
