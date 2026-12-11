@@ -75,6 +75,8 @@ export interface PolicyJobTestHooks {
   runInProcess?: boolean;
   /** Expose GET /api/storage/cleanup-policy/test-stream for responsiveness tests. */
   enableTestStream?: boolean;
+  /** Test-only callback invoked after `executeJob`'s `finally` releases its mutation slot. */
+  onJobFinally?: () => void;
 }
 
 const WORKER_TIMEOUT_MS = 10 * 60 * 1000;
@@ -399,6 +401,7 @@ function runInWorker(opts: RequestPolicyRunOptions & { blockMs?: number; workerL
 
 async function executeJob(opts: RequestPolicyRunOptions): Promise<void> {
   const generation = ++runGeneration;
+  const onJobFinally = testHooks?.onJobFinally;
   const codexHome = opts.codexHome ?? resolveCodexHomeDir();
   const gate = tryBeginStorageMutation("policy", codexHome);
   if (!gate.acquired) {
@@ -440,6 +443,7 @@ async function executeJob(opts: RequestPolicyRunOptions): Promise<void> {
     else applyFailed(err instanceof Error ? err.message : "worker_failed");
   } finally {
     releaseHeldMutationSlot(gate.lease);
+    onJobFinally?.();
   }
 }
 

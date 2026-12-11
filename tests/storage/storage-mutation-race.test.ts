@@ -541,7 +541,11 @@ describe("storage mutation coordinator", () => {
 
     try {
       // Job 1 starts in-process and suspends at `await import("./policy")` while holding its lease.
-      setStorageCleanupPolicyJobTestHooks({ runInProcess: true });
+      const job1Settled = Promise.withResolvers<void>();
+      setStorageCleanupPolicyJobTestHooks({
+        runInProcess: true,
+        onJobFinally: () => job1Settled.resolve(),
+      });
       const first = requestStorageCleanupPolicyRun({ reason: "manual", codexHome: home });
       expect(first.accepted).toBe(true);
 
@@ -551,8 +555,11 @@ describe("storage mutation coordinator", () => {
       const second = requestStorageCleanupPolicyRun({ reason: "manual", codexHome: home });
       expect(second.accepted).toBe(true);
 
-      // Wait until Worker 2 has loaded policy (and Job 1's microtask + finally have definitely run).
-      await waitForCondition("worker 2 reaches loadGate", () => Atomics.load(loadGate, 0) === 1);
+      // Explicitly wait for both Job 1's `finally` release and Worker 2 reaching `loadGate`.
+      await Promise.all([
+        job1Settled.promise,
+        waitForCondition("worker 2 reaches loadGate", () => Atomics.load(loadGate, 0) === 1),
+      ]);
 
       expect(getStorageCleanupPolicyJobState().status).toBe("running");
       expect(getActiveStorageMutation(home)?.kind).toBe("policy");
