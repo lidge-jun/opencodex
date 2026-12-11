@@ -781,6 +781,8 @@ function discoveredPricingRate(value: unknown): number | undefined {
  * token while the cost overlays and the jawcode bundle quote per 1M, and zero is zero in both.
  */
 export function discoveredPricingStatus(item: ProviderModelsApiItem): "free" | "paid" | "unknown" {
+  const go = discoveredGoTextPricingStatus(item);
+  if (go !== undefined) return go;
   const pricing = plainRecord(item.pricing) ?? plainRecord(plainRecord(item.metadata)?.pricing);
   if (!pricing) return "unknown";
   const rates = Object.entries(pricing)
@@ -795,6 +797,32 @@ export function discoveredPricingStatus(item: ProviderModelsApiItem): "free" | "
   const completion = discoveredPricingRate(pricing.completion ?? pricing.output);
   if (prompt === undefined || completion === undefined) return "unknown";
   return "free";
+}
+
+/**
+ * OpenCode Go publishes `cost.text` instead of a flat `pricing` object. Input and output
+ * prices are required. A present cache rate counts too, so a zero generation price cannot hide
+ * a paid cache. An incomplete or non-numeric cost is unknown, never free.
+ */
+function discoveredGoTextPricingStatus(item: ProviderModelsApiItem): "free" | "paid" | "unknown" | undefined {
+  const text = plainRecord(plainRecord(item.cost)?.text);
+  if (!text) return undefined;
+  const input = plainRecord(text.input);
+  const output = plainRecord(text.output);
+  if (!input || !output || !("price" in input) || !("price" in output)) return "unknown";
+  const rates: Array<number | undefined> = [
+    discoveredPricingRate(input.price),
+    discoveredPricingRate(output.price),
+  ];
+  for (const side of [input, output]) {
+    if (!("cache" in side)) continue;
+    const cache = plainRecord(side.cache);
+    if (!cache || Object.keys(cache).some(key => key !== "read" && key !== "write")) return "unknown";
+    if ("read" in cache) rates.push(discoveredPricingRate(cache.read));
+    if ("write" in cache) rates.push(discoveredPricingRate(cache.write));
+  }
+  if (rates.some(rate => rate === undefined)) return "unknown";
+  return rates.some(rate => rate! > 0) ? "paid" : "free";
 }
 
 export function catalogHintsFromModelsApiItem(providerName: string, item: ProviderModelsApiItem): Partial<CatalogModel> {
@@ -908,3 +936,4 @@ export function boundedOwnedBy(value: unknown): string | undefined {
   if (MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(value)) return undefined;
   return value;
 }
+

@@ -49,6 +49,40 @@ describe("discovered model pricing classification (#3666)", () => {
     expect(discoveredPricingStatus({ id: "local/free", pricing: { prompt: 0, completion: 0 } })).toBe("free");
   });
 
+  test("OpenCode Go cost.text classifies free only when every published text rate is zero", () => {
+    const free = {
+      id: "muse-ember-1.1-free",
+      cost: { text: { input: { price: 0, cache: { read: 0 } }, output: { price: 0 } } },
+    };
+    expect(discoveredPricingStatus(free)).toBe("free");
+    expect(catalogHintsFromModelsApiItem("opencode-go", free).pricingStatus).toBe("free");
+    expect(discoveredPricingStatus({
+      id: "kimi-k3",
+      cost: { text: { input: { price: 3, cache: { read: 0.3 } }, output: { price: 15 } } },
+    })).toBe("paid");
+    expect(discoveredPricingStatus({
+      id: "jev-1.14",
+      cost: { text: { input: { price: 0.042 }, output: { price: 0 } } },
+    })).toBe("paid");
+    expect(discoveredPricingStatus({
+      id: "cache-paid",
+      cost: { text: { input: { price: 0, cache: { read: 0.01 } }, output: { price: 0 } } },
+    })).toBe("paid");
+    expect(discoveredPricingStatus({
+      id: "incomplete",
+      cost: { text: { input: { price: 0 } } },
+    })).toBe("unknown");
+    expect(catalogHintsFromModelsApiItem("opencode-go", { id: "incomplete", cost: { text: { input: { price: 0 } } } }).pricingStatus).toBeUndefined();
+  });
+
+  test("malformed published text-cache pricing is never displayed as free", () => {
+    for (const cache of [1, "", true, [], { other: 0.01 }]) {
+      const item = { id: "unclassified-cache", cost: { text: { input: { price: 0, cache }, output: { price: 0 } } } };
+      expect(discoveredPricingStatus(item)).toBe("unknown");
+      expect(catalogHintsFromModelsApiItem("opencode-go", item).pricingStatus).toBeUndefined();
+    }
+  });
+
   test("a priced row classifies paid", () => {
     const item = { id: "anthropic/claude-sonnet-5", pricing: { prompt: "0.000003", completion: "0.000015" } };
     expect(discoveredPricingStatus(item)).toBe("paid");
@@ -185,3 +219,4 @@ describe("pricingStatus on the /api/models wire (#3666)", () => {
     }
   });
 });
+
