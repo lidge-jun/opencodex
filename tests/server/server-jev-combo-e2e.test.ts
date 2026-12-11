@@ -114,6 +114,7 @@ async function execute(
   raw: Record<string, unknown> = {},
   signal?: AbortSignal,
   parentLogCtx: RequestLogContext = { model: "", provider: "" },
+  extra: Record<string, unknown> = {},
 ): Promise<Response> {
   const body = {
     model: "jev-auto",
@@ -134,7 +135,7 @@ async function execute(
       "auto",
       config,
       parentLogCtx,
-      { translatorBudget: budget, ...(signal ? { abortSignal: signal } : {}) },
+      { translatorBudget: budget, ...(signal ? { abortSignal: signal } : {}), ...extra },
       dispatchers(handler),
     );
   } finally {
@@ -676,6 +677,56 @@ describe("JEV Combo runtime", () => {
 
     expect(response.status).toBe(499);
     expect(modelDispatches).toBe(0);
+  });
+
+  test("a member denied while the JEV decision runs answers 403, not availability", async () => {
+    // The decision call is a paid send and the operator can reload the denylist while it waits.
+    // The decided target is then refused at revalidation; because nothing was ever dispatched,
+    // the answer must be the policy refusal (403 `model_denied`) and never `combo_unavailable`,
+    // which reads as a transient outage and invites a retry at the refused selector.
+    const config = makeConfig({
+      jevFetch: (async () => {
+        // Every member the decision could pick is refused while the decision call is in flight.
+        config.deniedModels = ["sol/gpt-5.6-sol", "astra/gpt-6-astra", "luna/gpt-5.6-luna"];
+        return Response.json({ answers: { route: { choice: "sol/gpt-5.6-sol:high", confidence: 0.8 } } });
+      }) as typeof fetch,
+    });
+    let modelDispatches = 0;
+
+    const response = await execute(config, body => {
+      modelDispatches += 1;
+      return success(String(body.model));
+    }, {}, undefined, { model: "", provider: "" }, { admissionScope: { providers: [], models: [] } });
+
+    expect(modelDispatches).toBe(0);
+    expect(response.status).toBe(403);
+    const body = await response.json() as { error: { type: string; model: string } };
+    expect(body.error.type).toBe("model_denied");
+  });
+
+  test("a JEV reselection onto another model obeys the fallback policy", async () => {
+    // The decided target is denied while the decision call is in flight, so JEV falls back to an
+    // eligible sibling. That replacement is a hop the configured policy refuses for this route,
+    // and the pre-loop guard ran before the decision, against the original pick. Without a check
+    // on the reselected destination the sibling is dispatched under a refused fallback.
+    const config = makeConfig({
+      jevFetch: (async () => {
+        config.deniedModels = ["sol/gpt-5.6-sol"];
+        return Response.json({ answers: { route: { choice: "sol/gpt-5.6-sol:high", confidence: 0.8 } } });
+      }) as typeof fetch,
+    });
+    config.fallback = { routes: { "combo/auto": { model: false, provider: false } } };
+    let modelDispatches = 0;
+
+    const response = await execute(config, body => {
+      modelDispatches += 1;
+      return success(String(body.model));
+    }, {}, undefined, { model: "", provider: "" }, { admissionScope: { providers: [], models: [] } });
+
+    expect(modelDispatches).toBe(0);
+    expect(response.status).toBe(503);
+    const body = await response.json() as { error: { type: string } };
+    expect(body.error.type).toBe("fallback_refused");
   });
 });
 

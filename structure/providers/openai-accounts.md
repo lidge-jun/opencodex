@@ -47,17 +47,20 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   change catalog, selected, requested, or wire model identity.
 - `openai-apikey` exposes namespaced API rows. Its trusted catalog contains `gpt-5.5`, `gpt-5.6`,
   Sol/Terra/Luna, and the three corresponding Pro variants. No generic `gpt-5.6-pro` alias exists.
-- The selector-qualified account-native `*/gpt-daybreak-blue-latest` and API-key
-  `daybreak-blue-latest` are distinct wire surfaces. An observed native row follows the pinned Sol
-  capability metadata, but routing strips only the account selector and keeps
-  `gpt-daybreak-blue-latest` byte-for-byte; it never expands the bare list or substitutes Sol.
+- The Daybreak selector on Codex login and the API-key Daybreak alias use separate credential routes.
+  On Codex login the confirmed account roster must grant the selector and list the concrete model
+  with `daybreak_blue`. The optional `providers.openai.codexDaybreakModel` pins that exact model.
+  Otherwise use the newest eligible numeric GPT version. Sol wins a same-version tie over Astra,
+  Terra and Luna. The API key must allow both selector and concrete model. Before each physical
+  send, including retries, current credential and roster evidence must still authorize the prepared Blue model.
+  Native-main roster reads are bearer-specific; a late result for a replaced token cannot publish over the current roster.
 - Account-gated native rows use each account's authenticated Codex `/models` roster as the
   availability authority. Pool selection excludes accounts whose confirmed roster omits the model;
   selector rows are generated only for the mapped entitled account. The bare row uses any eligible
   account in Pool mode but only main-account evidence in Direct mode; a Direct turn independently
   checks the forwarded caller credential, or stored main when an admission bearer is substituted.
-  Discovery failures fail closed. If an
-  entitled account still receives the exact pre-stream unsupported-model 400, opencodex invalidates
+  Pool refusals cover only checked rosters; inconclusive omissions fail closed without establishing denial.
+  If an entitled account receives the exact pre-stream unsupported-model 400, opencodex invalidates
   that account's roster and permits at most seven additional same-account sends, re-confirming the
   exact rejection and fresh grant before each later send; otherwise ordinary eligible-account
   failover applies.
@@ -80,7 +83,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   those accounts ahead of the priority tier. If that would leave no candidate the full list is
   restored, so evidence can never remove a model the way a fail-closed gate would (#3022). Unknown,
   unconfirmed, expired and too-old-client rosters stay unknown and change nothing; a grant under any
-  client version clears a denial recorded under another. Nothing refuses before dispatch, and the
+  client version clears a denial recorded under another. Roster absence stays an ordering hint, and the
   bounded alternate-account retry on an exact unsupported-model 400 remains the safety net (#4768).
   A cached roster lives five minutes and nothing on the flagship request path refetches it, so the
   roster alone left that evidence absent for most requests and both ordering rules became the
@@ -90,14 +93,14 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   `cachedDeniedCodexAccountIdsForModel`. It is confirmed, authenticated evidence, never a plan
   name and never remaining quota. An accepted refusal invalidates that account's cached rosters; rejected old-generation evidence does not. Invalidation also advances the account's pending-flight generation: earlier fetches cannot be joined or republish cached grants, but remain in the concurrency budget until they settle. Invalidated results return unconfirmed with no model or capability grants, including when a sibling fetch delays snapshot assembly. Snapshot validation rejects retired evidence after invalidation, replacement or eviction; weak references track the exact result objects without retaining account history. Flight fences retire when no fetch remains; a post-invalidation fetch can publish a later grant. Refusal evidence is bounded and retained for six hours, and a later
   confirmed roster grant for the same pair outranks it, it is cleared when that account successfully serves
-  that model, and it is discarded when the account's credential identity changes. Recording is
+  that model, and it is discarded when the account's credential identity changes. Main-pool success clears and refusal records require the captured dispatch to remain live. Recording is
   scoped to registered ungated natives, so an unrelated 400 cannot steer routing. Newer models
-  never infer denial from roster absence; a lagging roster leaves routing unchanged. Every
-  consumer treats it exactly like a roster denial, so the restore-on-empty and pin-exempt rules
-  above continue to hold and no request is refused before dispatch.
+  never infer denial from roster absence. Final automatic auth selection rechecks exact refusals
+  with `observedOnly` and returns a model-availability 400 before sending to a still-refused account.
+  Explicit selectors and manual pins remain authoritative. Expiry, credential replacement, a later grant or success restores selection. Eligible candidates prefer no observed refusal, then roster presence, Daybreak recency, included credits and priority, in that order.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
-  `route.modelId`, because `applyCodexAccountGatedWireNormalization` rewrites Daybreak to
-  `gpt-5.6-sol` before dispatch; comparing against the route model alone never matched for the
+  `route.modelId`, because `prepareCodexDaybreakWire` resolves Daybreak to
+  the selected credential's concrete wire model before dispatch; comparing against the route model alone never matched for the
   one wire-normalized account-gated model, which disabled both its alternate-account retry and its
   same-account ladder.
   `getEligiblePoolAccounts` is not the only door, so `preferModelEntitledAccount` applies the same
@@ -111,12 +114,9 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   authority for pause, plan exclusion, quota cooldown and avoidance, soft avoidance, refresh cooling
   and usability, and `codexAccountBlockReason` still reports which of those guards fired.
 
-- `gpt-daybreak-blue-latest` remains the catalog and entitlement identity, but the canonical
-  ChatGPT wire uses `gpt-5.6-sol`, the serving id reported by successful Daybreak responses.
-  Daybreak compaction uses the existing synthetic `/responses` compaction path instead of the
-  native `/responses/compact` endpoint, whose model support is selector-specific. The internal
-  turn stays streaming as required by the canonical ChatGPT backend, and OCX returns the opaque
-  encrypted compaction item without attempting to decrypt or re-encode it.
+- For `gpt-daybreak-blue-latest`, send the chosen model with `access_programs.cyber=daybreak_blue`.
+  Log the wire model, upstream-reported model and observed program separately.
+  Use streaming synthetic `/responses` compaction and return the opaque encrypted item intact.
   The optional `prompt_cache_retention` hint is removed on this route because Daybreak's
   authenticated catalog does not advertise it and upstream rejects it before execution.
 
@@ -507,8 +507,8 @@ threshold remains disabled.
 Refusal detection accepts the HTTP `detail` envelope and the WebSocket refused-create projection's
 `error.message` envelope. Both require HTTP 400 and the complete model-specific refusal sentence;
 malformed or competing envelopes, unrelated errors and postcommit stream errors authorize no replay.
-The same evidence feeds the bounded alternate attempt and later automatic selection without changing
-a manual pin or threshold-zero quota policy.
+The same evidence feeds bounded retries and automatic selection, including bound-thread preview and
+selection. Eligible unrefused siblings replace refused accounts while pins, upload scope and threshold-zero quota policy remain authoritative.
 `codexScopedExhaustionCode` exposes its result only to the post-resolution rotation gate; a code by
 itself cannot bind a refusal to every credential in a heterogeneous pool.
 
@@ -544,7 +544,7 @@ Opted-in main-account credit renewal follows the [spendable credit contract](ope
 
 `src/codex/account-use-remaining.ts` owns the persistent, default-off
 `codexUseRemainingQuotaAccountIds` opt-in. Effective auto-switch thresholds resolve to zero
-for listed accounts; main protection resolves to 100% in both governing windows.
+for listed accounts; the main hard lock is bypassed in both governing windows.
 Underlying thresholds remain stored, and disabling restores their current values.
 Account deletion removes its opt-in. No cooldown, pause, eligibility or credit-spending
 permission is removed. Selected-main and caller-owned Direct materialization use the same policy.
@@ -552,11 +552,9 @@ permission is removed. Selected-main and caller-owned Direct materialization use
 the live preference when persistence fails; GET never saves. Coverage is in
 `tests/codex-integration/codex-use-remaining-quota.test.ts` and the existing main-auth suite.
 
-The main-account admission policy defaults to 90% for short windows and 98% for long windows;
+The main-account admission policy defaults to 98% for both short and long windows;
 `codexMainAccountHardLockThresholds` permits ordered integer thresholds from 80 through 100.
-Policy evidence retention uses the minimum configurable 80%, so a partial update or elapsed reset
-cannot erase a reading that may block under an allowed configuration. Fresh lower usage and
-validated window-absence evidence still own recovery.
+Each window blocks independently. Its own passed known reset releases it and requests a fresh usage read; a missing reset keeps a measured block until fresh evidence. Use-remaining and authorized spendable credits bypass the lock. `src/codex/main-account-hard-lock-override.ts` keeps per-window unlocks in process memory; they end at the window reset, main identity change, changed reset, restart, or at most one window length when the reset is unknown.
 
 A hard-lock refusal reaches every Responses client as HTTP 429 with `error.type`/`error.code`
 `usage_limit_reached` (#7046), on HTTP through `cooldownErrorResponse` and on the WebSocket

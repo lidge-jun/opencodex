@@ -455,12 +455,22 @@ function stripLevelSuffix(id: string): { stem: string; level?: string } {
  */
 const REAL_1M_WIRE_IDS: ReadonlySet<string> = new Set(["claude-4-sonnet-1m"]);
 
+function normalizeCursorClaudeVariantOrFlat(raw: string): NormalizedCursorClaudeId | undefined {
+  const direct = normalizeCursorClaudeId(raw);
+  if (direct) return direct;
+  const plain = stripLevelSuffix(raw.trim().toLowerCase());
+  if (plain.level === undefined) return undefined;
+  const base = normalizeCursorClaudeId(plain.stem);
+  if (!base || base.thinking || base.fast || base.level !== undefined) return undefined;
+  return { ...base, level: plain.level };
+}
+
 export function parseCursorVariantId(rawId: string): ParsedCursorVariantId {
   const id = rawId.trim();
   if (REAL_1M_WIRE_IDS.has(id)) {
     return { baseId: id, kind: "regular", ultra: false, known: false };
   }
-  const claude = normalizeCursorClaudeId(id);
+  const claude = normalizeCursorClaudeVariantOrFlat(id);
   if (claude && CURSOR_CAPABILITIES[claude.canonicalBaseId]) {
     const explicitVariant = claude.thinking || claude.fast || claude.level !== undefined;
     return {
@@ -692,7 +702,7 @@ export function resolveCursorSelection(
   }
   const requested = parsed.level ?? reasoning;
   const effort = cursorVariantEffort(spec, requested);
-  const requestedClaude = normalizeCursorClaudeId(pickedId);
+  const requestedClaude = normalizeCursorClaudeVariantOrFlat(pickedId);
   const scopedClaudeIdentities = options.liveRosterScope
     ? liveCursorClaudeWireIdentitiesByScope.get(options.liveRosterScope)
     : liveCursorClaudeWireIdentities;
@@ -738,7 +748,7 @@ export function cursorLiveRosterScope(baseUrl: string | undefined, credential: s
 export function recordLiveCursorClaudeModels(liveIds: readonly string[], scope?: { provider: string; key: string }): void {
   const next = new Map<string, CursorLiveClaudeWireIdentity>();
   for (const rawId of liveIds) {
-    const n = normalizeCursorClaudeId(rawId.startsWith("cursor-") ? rawId.slice(7) : rawId);
+    const n = normalizeCursorClaudeVariantOrFlat(rawId.startsWith("cursor-") ? rawId.slice(7) : rawId);
     if (!n || !CURSOR_CAPABILITIES[n.canonicalBaseId]) continue;
     if (!next.has(n.canonicalBaseId)) next.set(n.canonicalBaseId, { sourceBaseId: n.sourceBaseId, spelling: n.spelling });
   }

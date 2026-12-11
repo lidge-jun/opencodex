@@ -309,9 +309,10 @@ describe("update runner", () => {
     makeEnv(ssh, { observe: async () => outcome, ...overrides });
   const ok = () => fakeSsh({ sync: [SYNCED], apply: [applied(0)] });
 
-  test("an ephemeral record is unsupported with no SSH", async () => {
+  // A manual update of an ephemeral record replants (tests/clients/link-child-fleet-recognition.test.ts); the sweep never does.
+  test("an automatic update of an ephemeral record is unsupported with no SSH", async () => {
     const ssh = fakeSsh();
-    expect(await run(runUpdateItem, record({ childKind: "ephemeral" }), job("update"), makeEnv(ssh).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
+    expect(await run(runUpdateItem, record({ childKind: "ephemeral" }), job("update", "none", "auto"), makeEnv(ssh).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
     expect(ssh.calls).toEqual([]);
   });
 
@@ -343,7 +344,6 @@ describe("update runner", () => {
       { state: "owner-action", reason: "launcher-node-missing", hint: LAUNCHER_HINT }],
     ["deb-managed", plan({ installKind: "standalone", updateRoute: "owner-action", updateReason: "deb-managed" }),
       { state: "owner-action", reason: "deb-managed", hint: debChildUpdateHint("2.100.0") }],
-    ["desktop request", plan({ installKind: "desktop-app", updateRoute: "desktop-request", updateReason: "desktop-app-owned" }), { state: "owner-action", reason: "desktop-app" }],
     ["update in flight", plan({ updateInFlight: true }), { state: "busy", reason: "update-in-flight" }],
   ] as const)("%s sends no apply", async (_name, classification, expected) => {
     const ssh = ok();

@@ -28,7 +28,7 @@
                     (inset + toggle + padding) plus a small gap
 */
 
-.app { --titlebar-h: 40px; --tl-inset: 80px; --chrome-clear: 52px; }
+.app { --titlebar-h: 40px; --tl-inset: 80px; --chrome-clear: 52px; --sidebar-rail: 56px; }
 .app--macos {
   --chrome-clear: 124px;
   /* At reduced page zoom the native lights occupy more CSS pixels. Keep the
@@ -128,18 +128,16 @@
   height: auto;
 }
 
-/* Collapsed = the sidebar is gone entirely: no column, no rail, no background.
-   Only the fixed strip survives, floating over the main strip's left edge. */
+/* Collapsed = a compact 56px left icon rail on wide screens. The top strip shows the
+   centered brand mark on Windows/Linux/browser (expand moves to the rail footer), and
+   keeps the traffic lights + toggle on macOS. */
 @media (min-width: 761px) {
   .app { transition: grid-template-columns 160ms ease; }
   /* The native lights do not animate with CSS: clear them immediately on zoom out. */
   .app--macos.app--reduced-zoom { transition: none; }
   .app--macos:not(.app--nav-collapsed) { grid-template-columns: var(--sidebar-column) minmax(0, 1fr); }
   /* Double class beats the base `.app` columns regardless of stylesheet order. */
-  .app.app--nav-collapsed { grid-template-columns: 0px 1fr; }
-  .app--nav-collapsed .sidebar { display: none; }
-  /* With the sidebar display:none, auto-placement would drop .main into the 0px
-     first track — pin it to the content column. */
+  .app.app--nav-collapsed { grid-template-columns: var(--sidebar-rail, 56px) minmax(0, 1fr); }
   .app--nav-collapsed .main { grid-column: 2; }
   .app--nav-collapsed .sidebar-top {
     width: auto;
@@ -150,11 +148,20 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+  .app:not(.app--macos).app--nav-collapsed .sidebar-top {
+    width: var(--sidebar-rail, 56px);
+    padding: 0;
+    justify-content: center;
+  }
   .app--macos.app--nav-collapsed .sidebar-top { padding-left: var(--tl-inset, 80px); }
-  /* The quota row starts after the floating lights + toggle. The bare `.quota-summary-bar`
-     selector covers the browser dashboard, where the bar sits directly in `.main`. */
-  .app--nav-collapsed .main-top { padding-left: var(--chrome-clear, 52px); }
-  .app--nav-collapsed .main > .quota-summary-bar { padding-left: var(--chrome-clear, 52px); }
+  /* On macOS, the native traffic lights + toggle sit wider than the 56px rail, so main
+     clears only the remaining overhang. On non-macOS, the brand stays inside the 56px rail. */
+  .app--macos.app--nav-collapsed .main-top {
+    padding-left: max(0px, calc(var(--chrome-clear, 124px) - var(--sidebar-rail, 56px)));
+  }
+  .app--macos.app--nav-collapsed .main > .quota-summary-bar {
+    padding-left: max(16px, calc(var(--chrome-clear, 124px) - var(--sidebar-rail, 56px)));
+  }
 }
 
 /* The mobile drawer keeps its own chrome; the strip would duplicate the drawer head.

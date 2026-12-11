@@ -1,3 +1,4 @@
+import { USAGE_APP_ACCEPT } from "../../src/usage/app-breakdown";
 /**
  * #6957: the Home end of the Remote Link management relay, through the real hub-link listener.
  *
@@ -9,8 +10,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OcxConfig } from "../../src/types";
 import { isPassiveRead } from "../../src/lib/passive-read";
@@ -21,14 +21,16 @@ import { parseHomeCodexSettingsDocument } from "../../src/link/codex-settings";
 import { LINK_MANAGEMENT_READ_PATHS, linkChildManagementRefusal } from "../../src/link/management-routes";
 import { hubRelayDigest, hubRelayEnrollmentProof } from "../../src/remote/hub-management-relay";
 import { admitHubRelayRead, HUB_RELAY_IDLE_TTL_MS, issueHubRelayCredential } from "../../src/server/hub-relay-auth";
-import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS } from "../helpers/remove-tree";
+import { createTempHome, type TempHome } from "../helpers/temp-home";
 
 const ENV_KEY = "link-mgmt-env-admission";
 const OTHER_KEY = "link-mgmt-other-admission";
 const LINKED_KEY = "link-mgmt-linked-admission";
 const LINKED_ID = "linked-key";
 const ADMIN_KEY = "link-mgmt-admin-admission";
+// Starting a real Home or exercising every management route can span several Windows ACL writes.
+const windowsManagementTimeout = process.platform === "win32" ? 20_000 : undefined;
 const PROVIDER_SECRET = "fixture-provider-credential-not-relayed";
 /** A provider still waiting for its first model choice: discovery would decide it and save. */
 const PENDING_MODELS = Array.from({ length: 20 }, (_, index) => `pending-model-${index + 1}`);
@@ -36,13 +38,10 @@ const PENDING_MODELS = Array.from({ length: 20 }, (_, index) => `pending-model-$
 const READ_QUERY: Record<string, string> = { "/api/providers/keys": "?name=mock", "/api/oauth/accounts": "?provider=anthropic" };
 
 const previous = {
-  home: process.env.OPENCODEX_HOME,
-  codexHome: process.env.CODEX_HOME,
   apiToken: process.env.OPENCODEX_API_AUTH_TOKEN,
   adminToken: process.env.OPENCODEX_ADMIN_AUTH_TOKEN,
 };
-let testHome = "";
-let codexHome: IsolatedCodexHome | null = null;
+let home: TempHome;
 let server: { stop(closeActiveConnections?: boolean): Promise<void>; url: URL } | null = null;
 /** Every request a Home handler sends to a provider upstream lands here. */
 let upstream: ReturnType<typeof Bun.serve> | null = null;
@@ -51,6 +50,7 @@ let upstreamHits = 0;
 let externalCalls: string[] = [];
 let passiveEffects: string[] = [];
 let restoreWatchers: Array<() => void> = [];
+const pendingManagementRequests = new Map<symbol, string>();
 
 /**
  * Answer every non-loopback request locally, so no test here reaches a real provider, and record
@@ -132,8 +132,7 @@ function durableState(): Record<string, string> {
       } catch { state[path] = "vanished"; }
     }
   };
-  walk(testHome);
-  if (codexHome) walk(codexHome.path);
+  walk(home.root);
   return state;
 }
 
@@ -178,15 +177,17 @@ async function linkBase(): Promise<string> {
 }
 
 function get(base: string, path: string, credential?: string, init: RequestInit = {}): Promise<Response> {
+  const label = `${init.method ?? "GET"} ${path}`;
+  const id = Symbol(label);
+  pendingManagementRequests.set(id, label);
   return fetch(`${base}${path}`, {
     ...init,
     headers: { ...(credential ? { authorization: `Bearer ${credential}` } : {}), ...(init.headers as Record<string, string> | undefined) },
-  });
+  }).finally(() => pendingManagementRequests.delete(id));
 }
 
-beforeEach(async () => {
-  testHome = mkdtempSync(join(tmpdir(), "ocx-link-mgmt-"));
-  process.env.OPENCODEX_HOME = testHome;
+async function startRelayFixture(): Promise<void> {
+  home = createTempHome("ocx-link-mgmt-");
   process.env.OPENCODEX_API_AUTH_TOKEN = ENV_KEY;
   process.env.OPENCODEX_ADMIN_AUTH_TOKEN = ADMIN_KEY;
   upstreamHits = 0;
@@ -201,15 +202,15 @@ beforeEach(async () => {
       return Response.json({ object: "list", data: [{ id: "live-a", object: "model" }, { id: "live-b", object: "model" }] });
     },
   });
-  codexHome = installIsolatedCodexHome("ocx-link-mgmt-codex-");
-  writeFileSync(join(codexHome.path, "opencodex-catalog.json"), JSON.stringify({ models: [{ slug: "mock/test-model" }] }));
-  writeFileSync(join(codexHome.path, "config.toml"), "");
+  mkdirSync(home.codexHome, { recursive: true });
+  writeFileSync(join(home.codexHome, "opencodex-catalog.json"), JSON.stringify({ models: [{ slug: "mock/test-model" }] }));
+  writeFileSync(join(home.codexHome, "config.toml"), "");
   saveCodexAccountCredential("pool-expired", {
     accessToken: "access-pool-expired", refreshToken: "refresh-pool-expired",
     expiresAt: Date.now() - 60_000, chatgptAccountId: "acct-pool-expired",
   });
   // A malformed, loosely permitted OAuth store: a Home load backs it up and tightens it.
-  writeFileSync(join(testHome, "auth.json"), "{ not json", { mode: 0o644 });
+  writeFileSync(home.path("auth.json"), "{ not json", { mode: 0o644 });
   const { saveConfig } = await import("../../src/config");
   writeLinkStore(linkStorePath(), {
     version: 1,
@@ -227,29 +228,126 @@ beforeEach(async () => {
   saveConfig(config());
   const { startServer } = await import("../../src/server");
   server = startServer(0);
+}
+
+async function stopRelayFixture(drainTimeoutMs = 4_000): Promise<void> {
+  try {
+    try {
+      if (server) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<"timeout">(resolve => { timer = setTimeout(() => resolve("timeout"), drainTimeoutMs); });
+        let result: "stopped" | "timeout";
+        try { result = await Promise.race([server.stop(false).then(() => "stopped" as const), expired]); }
+        finally { clearTimeout(timer); }
+        if (result === "timeout") {
+          const requests = [...pendingManagementRequests.values()].join(", ") || "unknown active management request";
+          try { await server.stop(true); }
+          catch (cause) { throw new Error(`Management fixture shutdown timed out waiting for ${requests}; forced stop failed`, { cause }); }
+          throw new Error(`Management fixture shutdown timed out waiting for ${requests}`);
+        }
+      }
+    } finally {
+      await upstream?.stop(true);
+    }
+  } finally {
+    server = null;
+    upstream = null;
+    try {
+      // Keep both homes and the fetch guard active until startup work releases its handles.
+      await home?.removeAfterBackgroundWork();
+    } finally {
+      for (const restore of restoreWatchers.splice(0).reverse()) restore();
+      if (previous.apiToken === undefined) delete process.env.OPENCODEX_API_AUTH_TOKEN;
+      else process.env.OPENCODEX_API_AUTH_TOKEN = previous.apiToken;
+      if (previous.adminToken === undefined) delete process.env.OPENCODEX_ADMIN_AUTH_TOKEN;
+      else process.env.OPENCODEX_ADMIN_AUTH_TOKEN = previous.adminToken;
+    }
+  }
+}
+
+function useRelayFixture(): void {
+  let startup: Promise<void>;
+  beforeEach(() => {
+    // Publish the handle before setup can yield inside a native Windows call.
+    startup = Promise.resolve().then(startRelayFixture);
+    return startup;
+  }, windowsManagementTimeout);
+  afterEach(async () => {
+    // A timed-out beforeEach can still finish and publish its listener during teardown.
+    try { await startup; } finally { await stopRelayFixture(); }
+  }, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
+}
+
+test("fixture teardown waits for a delayed management handler before removing its home", async () => {
+  home = createTempHome("ocx-link-mgmt-drain-");
+  const root = home.root;
+  let started!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let observed: { exists: boolean; configHome: string | undefined } | undefined;
+  const listener = Bun.serve({ port: 0, async fetch() {
+    started();
+    await gate;
+    observed = { exists: existsSync(root), configHome: process.env.OPENCODEX_HOME };
+    return new Response("done");
+  } });
+  server = listener;
+  const request = get(listener.url.origin, "/delayed-management").catch(() => undefined);
+  await entered;
+  let stopped = false;
+  const stopping = stopRelayFixture().then(() => { stopped = true; });
+  await Bun.sleep(50);
+  const stoppedBeforeHandler = stopped;
+  release();
+  await stopping;
+  await request;
+  expect(stoppedBeforeHandler).toBe(false);
+  expect(observed).toEqual({ exists: true, configHome: root });
+  expect(existsSync(root)).toBe(false);
 });
 
-afterEach(async () => {
-  if (server) await server.stop(true);
-  server = null;
-  await upstream?.stop(true);
-  upstream = null;
-  for (const restore of restoreWatchers.splice(0).reverse()) restore();
-  codexHome?.restore();
-  codexHome = null;
-  if (previous.home === undefined) delete process.env.OPENCODEX_HOME;
-  else process.env.OPENCODEX_HOME = previous.home;
-  if (previous.codexHome === undefined) delete process.env.CODEX_HOME;
-  else process.env.CODEX_HOME = previous.codexHome;
-  if (previous.apiToken === undefined) delete process.env.OPENCODEX_API_AUTH_TOKEN;
-  else process.env.OPENCODEX_API_AUTH_TOKEN = previous.apiToken;
-  if (previous.adminToken === undefined) delete process.env.OPENCODEX_ADMIN_AUTH_TOKEN;
-  else process.env.OPENCODEX_ADMIN_AUTH_TOKEN = previous.adminToken;
-  if (testHome) removeTreeWithRetry(testHome);
-  testHome = "";
+test("fixture teardown forces a stuck listener and reports the request", async () => {
+  home = createTempHome("ocx-link-mgmt-timeout-");
+  const id = Symbol("stuck request");
+  pendingManagementRequests.set(id, "GET /stuck-management");
+  const calls: boolean[] = [];
+  server = { url: new URL("http://127.0.0.1"), stop: async force => {
+    calls.push(!!force);
+    if (!force) await new Promise<void>(() => {});
+  } };
+  try {
+    await expect(stopRelayFixture(10)).rejects.toThrow("timed out waiting for GET /stuck-management");
+    expect(calls).toEqual([false, true]);
+  } finally {
+    pendingManagementRequests.delete(id);
+  }
 });
 
 describe("Remote Link management relay on the Home", () => {
+  useRelayFixture();
+  test("keeps linked usage readable by dashboard versions with the original app roster", async () => {
+    writeFileSync(join(home.root, "usage.jsonl"), JSON.stringify({
+      requestId: "new-app", apiKeyId: LINKED_ID, timestamp: Date.now(), client: "hermes",
+      provider: "mock", model: "test-model", status: 200, durationMs: 1, usageStatus: "reported",
+      usage: { inputTokens: 2, outputTokens: 1 },
+    }) + "\n");
+    const usagePath = "/v1/link-management/api/usage?range=all&client=all&device=key&apiKeyId=linked-key";
+    const base = await linkBase();
+    const legacy = await get(base, usagePath, LINKED_KEY);
+    expect(legacy.status).toBe(200);
+    const legacyReport = await legacy.json();
+    expect(legacyReport.summary).toMatchObject({ requests: 1, totalTokens: 3 });
+    expect(legacyReport).not.toHaveProperty("apps");
+
+    const current = await get(base, usagePath, LINKED_KEY, { headers: { accept: USAGE_APP_ACCEPT } });
+    expect(current.status).toBe(200);
+    const currentReport = await current.json();
+    expect(currentReport.summary).toEqual(legacyReport.summary);
+    expect(currentReport.sourceFilter).toEqual(legacyReport.sourceFilter);
+    expect(currentReport.apps).toMatchObject([{ client: "hermes", requests: 1 }]);
+  });
+
   test("Hub relay credentials are enrollment-bound, read-only, and revocable", async () => {
     const base = `http://127.0.0.1:${server!.url.port}`;
     const issuePath = "/api/hub-relay/credential";
@@ -303,7 +401,7 @@ describe("Remote Link management relay on the Home", () => {
       requestId, apiKeyId, timestamp, provider: "mock", model: "test-model",
       status: 200, durationMs: 1, usageStatus: "unreported",
     });
-    writeFileSync(join(testHome, "usage.jsonl"), [
+    writeFileSync(home.path("usage.jsonl"), [
       usage("another-client", LINKED_ID, now - 1_000), usage("this-client", "other-key", now),
     ].map(row => JSON.stringify(row)).join("\n") + "\n");
     const usagePath = "/api/hub-relay/read/api/usage?range=all";
@@ -392,7 +490,7 @@ describe("Remote Link management relay on the Home", () => {
   });
 
   test("the linked account list omits the Anthropic organization name", async () => {
-    writeFileSync(join(testHome, "auth.json"), JSON.stringify({ anthropic: {
+    writeFileSync(home.path("auth.json"), JSON.stringify({ anthropic: {
       activeAccountId: "fixture-row",
       accounts: [{ id: "fixture-row", credential: {
         access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 3600_000,
@@ -411,7 +509,7 @@ describe("Remote Link management relay on the Home", () => {
     const now = Date.now();
     const usage = (requestId: string, apiKeyId: string, timestamp: number) => ({ requestId, apiKeyId, timestamp,
       provider: "mock", model: "test-model", status: 200, durationMs: 1, usageStatus: "unreported", client: "codex_cli" });
-    writeFileSync(join(testHome, "usage.jsonl"), [usage("other-old", "other-key", now - 5000),
+    writeFileSync(home.path("usage.jsonl"), [usage("other-old", "other-key", now - 5000),
       usage("own", LINKED_ID, now), usage("other-new", "other-key", now + 5000)]
       .map(row => JSON.stringify(row)).join("\n") + "\n");
     const own = "/v1/link-management/api/usage?client=codex&device=key&apiKeyId=linked-key";
@@ -565,7 +663,7 @@ describe("Remote Link management relay on the Home", () => {
 
     // The fixture is live: the same reads made by the Home itself do each kind of work.
     const homeRead = async (path: string) => { await (await get(server!.url.origin, path, undefined, admin)).body?.cancel(); };
-    const backups = () => readdirSync(testHome).filter(name => name.startsWith("auth.json.invalid-")).length;
+    const backups = () => readdirSync(home.root).filter(name => name.startsWith("auth.json.invalid-")).length;
     const backupsBefore = backups();
     await homeRead("/api/oauth/accounts?provider=anthropic");
     expect(backups()).toBeGreaterThan(backupsBefore);
@@ -584,7 +682,7 @@ describe("Remote Link management relay on the Home", () => {
     expect((await liveConfig()).providers.pending?.initialModelSelection?.status).not.toBe("pending");
     // Work a link read left scheduled would have run by now, still inside its passive scope.
     expect(passiveEffects).toEqual([]);
-  });
+  }, windowsManagementTimeout);
 
   test("answers the injection model read from Home config without discovery", async () => {
     const response = await get(await linkBase(), "/v1/link-management/api/injection-model", LINKED_KEY);
@@ -613,6 +711,7 @@ describe("Remote Link management relay on the Home", () => {
 });
 
 describe("passive management reads (#6959)", () => {
+  useRelayFixture();
   test("demote only memory-only stores when a usage read meets a full memory budget", async () => {
     const memory = await import("../../src/lib/app-owned-memory");
     const { runPassiveRead } = await import("../../src/lib/passive-read");
@@ -639,7 +738,7 @@ describe("passive management reads (#6959)", () => {
     });
     try {
       // One ledger row, so a cold usage read builds and publishes its caches.
-      writeFileSync(join(testHome, "usage.jsonl"), `${JSON.stringify({
+      writeFileSync(home.path("usage.jsonl"), `${JSON.stringify({
         requestId: "usage-6959", timestamp: Date.now() - 1_000, provider: "mock", model: "test-model",
         status: 200, durationMs: 1, usageStatus: "reported", usage: { inputTokens: 1, outputTokens: 1 }, totalTokens: 2,
       })}\n`);

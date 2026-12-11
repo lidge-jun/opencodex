@@ -452,7 +452,7 @@ test.each([null, { hasCredits: true, balance: 5 }])("exclusion gates also apply 
   }
 });
 
-test.each(["no-consent", "paused", "reauth", "fresh", "reset", "hard-lock", "identity"])("%s excludes credit renewal", async condition => {
+test.each(["no-consent", "paused", "reauth", "fresh", "reset", "hard-lock", "identity"])("credit recovery eligibility with %s", async condition => {
   if (condition === "no-consent") cfg.creditCodexAccountIds = [];
   if (condition === "paused") cfg.pausedCodexAccountIds = [MAIN];
   if (condition === "reauth") markAccountNeedsReauth(MAIN);
@@ -461,7 +461,7 @@ test.each(["no-consent", "paused", "reauth", "fresh", "reset", "hard-lock", "ide
   if (condition === "hard-lock") cfg.codexMainAccountHardLock = true;
   if (condition === "identity") writeMain("fixture-replacement");
   await runMainAccountHardLockRecovery(cfg);
-  expect(calls).toEqual([]);
+  expect(calls).toEqual(condition === "hard-lock" ? [whamUrl] : []);
 });
 
 test("expired access token is refreshed before credit WHAM", async () => {
@@ -490,7 +490,7 @@ test("failed refresh leaves stale-credit refusal and never calls WHAM", async ()
   await refused();
 });
 
-test.each(["consent", "pause", "fresh-credits", "reauth", "identity", "hard-lock"])("eligibility is checked after token preparation changes %s", async change => {
+test.each(["consent", "pause", "fresh-credits", "reauth", "identity", "hard-lock"])("credit recovery rechecks %s after token preparation", async change => {
   const original = mainAccount.getValidMainAccountToken;
   spyOn(mainAccount, "getValidMainAccountToken").mockImplementation(async options => {
     const token = await original(options);
@@ -503,7 +503,7 @@ test.each(["consent", "pause", "fresh-credits", "reauth", "identity", "hard-lock
     return token;
   });
   await runMainAccountHardLockRecovery(cfg);
-  expect(calls).toEqual([]);
+  expect(calls).toEqual(change === "hard-lock" ? [whamUrl] : []);
 });
 
 test("retraction during token preparation still permits a fenced recovery observation", async () => {

@@ -224,4 +224,12 @@ press.record(at: testNow)
 check(press.toggle(isVisible: false, now: testNow.addingTimeInterval(1)) == .present,
       "An expired press does not suppress a later click")
 
+// Usage chart X axis: time labels hang below the zero baseline instead of straddling it,
+// so zero-value series and ticks never draw through "10:00 PM".
+check(NativeTrayChartAxis.xLabelAnchor == .top && NativeTrayChartAxis.xLabelAnchor.y == 0,
+      "X-axis labels anchor at their top edge, below the plot's zero baseline")
+check(NativeTrayChartAxis.xTickLength > 0, "X-axis ticks have a positive fixed length")
+check(NativeTrayChartAxis.xLabelVerticalSpacing > NativeTrayChartAxis.xTickLength,
+      "X-axis labels sit clear of the tick ends")
+
 print("PASS: \(assertions) native tray contract/formatting assertions")

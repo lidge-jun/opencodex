@@ -64,7 +64,11 @@ The bounded decision response selects SSE through the [internal media-type contr
 
 `src/combos/jev.ts` extracts bounded user-task, previous-assistant, and latest-tool-output text plus
 the tool name and boolean signals; raw image data, tool arguments, encrypted reasoning, headers, and
-the JEV credential are excluded. All three text samples omit recognized Codex protected envelopes
+the JEV credential are excluded. For self-hosted System One endpoints only (`endpoint.descriptiveCriteria === true`
+and not a `/decisions` endpoint), `buildJevState` also includes `signals.estimated_tokens` when `src/server/responses/core-combo.ts`
+supplies a positive safe-integer input-token estimate via `resolveJevEstimatedInputTokens` in `src/combos/request-capability.ts`
+(reusing the `comboCapabilityGate` estimate for `union` combos without re-parsing, falling back to `estimateComboInputTokens` only for non-`union` combos, and skipping non-`systemone` or `/decisions` endpoints); canonical TypeSafe (`jev`) always omits it so
+`tests/fixtures/jev-typesafe-request-golden.json` stays byte-for-byte unchanged. All three text samples omit recognized Codex protected envelopes
 and Claude Code `<system-reminder>` blocks before clipping, including nested and unclosed blocks.
 Only an envelope-only `codex_internal_context` goal outside a reminder may supply a fallback task;
 reminder-only text supplies no task. Reminder-free inputs keep their existing sampling behavior.
@@ -229,7 +233,7 @@ With `jevEffortMode: "decide"` (the default) the validated effort shapes the fir
 `src/server/responses/core-combo-native.ts`; both remove caller `service_tier` and conflicting effort controls.
 Explicit null strips effort using a non-force path, even when the Combo has a forced default; the ordinary
 force-default invariant is unchanged. With the opt-in `"client"` the decision still owns target selection, but neither lane applies its effort: the
-ordinary Combo policy resolves effort (including a nested-only caller `reasoning.effort`), the caller `service_tier` is kept, and the requested-effort label records no JEV transition.
+ordinary Combo policy resolves effort (including a nested-only caller `reasoning.effort`) and applies any [per-target speed restrictions](../transports/responses-combo-boundaries.md#per-target-speed) to the caller's `service_tier`. The requested-effort label records no JEV transition.
 Provider pins, caps and wire normalization still run afterward in both modes. `tests/responses/jev-initial-effort-wire.test.ts` pins both modes on both lanes
 and `tests/routing/jev-quota-config.test.ts` pins that an update omitting `jevEffortMode` preserves it.
 A `decide` JEV Combo advertises an empty reasoning effort ladder in the Codex catalog. In
@@ -344,3 +348,5 @@ and eviction path as ordinary usage aggregates. Read failure returns HTTP 500 ra
 projection.
 
 Union admission shares the hosted Advisor eligibility check with child preparation. The detached admission snapshot includes the destination’s `forwardAdvisorTool` policy; a change made after the request starts applies to the next request.
+
+`src/server/responses/compact-fast-tier.ts` applies Fast intent and destination tier mapping for compact requests, leaving Combo child policy to the dispatcher.

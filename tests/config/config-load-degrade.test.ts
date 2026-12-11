@@ -69,6 +69,33 @@ test("config set rejects invalid cache affinity without changing the provider", 
   expect(readFileSync(getConfigPath(), "utf8")).toBe(before);
 });
 
+test("a bad Daybreak pin warns on load and leaves other providers and the saved file intact", () => {
+  const existing = candidate(undefined);
+  const badPin = "unpublishable-fixture-value";
+  const raw = { ...existing, providers: {
+    ...existing.providers,
+    openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "pool", codexDaybreakModel: badPin },
+    xai: { ...existing.providers.xai, codexDaybreakModel: "gpt-6-sol", apiKey: "private-fixture-key" },
+  } };
+  expect(validateConfigCandidate(raw).ok).toBe(false);
+  const saved = JSON.stringify(raw);
+  writeFileSync(getConfigPath(), saved);
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const config = loadConfig();
+    expect(config.defaultProvider).toBe("xai");
+    expect(config.providers.xai?.apiKey).toBe("private-fixture-key");
+    expect(config.providers.openai?.codexDaybreakModel).toBeUndefined();
+    expect(config.providers.xai?.codexDaybreakModel).toBeUndefined();
+    const diag = readConfigDiagnostics();
+    expect(diag.source).toBe("file");
+    expect(diag.warnings?.join(" ")).toContain("Daybreak will use Automatic");
+    expect(diag.warnings?.join(" ")).toContain("outside the canonical Codex login provider");
+    expect(warning.mock.calls.flat().join(" ")).not.toContain(badPin);
+    expect(readFileSync(getConfigPath(), "utf8")).toBe(saved);
+  } finally { warning.mockRestore(); }
+});
+
 function writeCandidate(modelDisplayNames: unknown, provider = "xai"): void {
   const config = candidate(modelDisplayNames);
   config.defaultProvider = provider;
@@ -110,23 +137,61 @@ test("config validation accepts only safe provider model display names", () => {
   if (!invalid.ok) expect(invalid.error).toContain("modelDisplayNames");
 });
 
-test("config validation accepts the optional codex pool idle-window setting", () => {
+test.each(["startIdleWindows", "creditsLast"] as const)("config validation accepts optional codexPool.%s", key => {
   const defaults = getDefaultConfig();
   const enabled = validateConfigCandidate({
     ...defaults,
-    codexPool: { startIdleWindows: true },
+    codexPool: { [key]: true },
   });
   expect(enabled).toMatchObject({
     ok: true,
-    config: { codexPool: { startIdleWindows: true } },
+    config: { codexPool: { [key]: true } },
   });
 
   const invalid = validateConfigCandidate({
     ...defaults,
-    codexPool: { startIdleWindows: "true" },
+    codexPool: { [key]: "true" },
   });
   expect(invalid.ok).toBe(false);
-  if (!invalid.ok) expect(invalid.error).toContain("codexPool.startIdleWindows");
+  if (!invalid.ok) expect(invalid.error).toContain(`codexPool.${key}`);
+});
+
+test("a malformed Ultra Fast account list disables only Ultra Fast Pool dispatch on load", () => {
+  const config = {
+    ...candidate(undefined),
+    port: 12345,
+    ultraFastTier: true,
+    apiKeys: [{ id: "preserved", name: "preserved", key: "fixture-key", createdAt: "2026-01-01" }],
+  };
+  for (const ultraFastAccountIds of ["pool-b", ["pool-b", ""], null]) {
+    const raw = { ...config, ultraFastAccountIds };
+    writeFileSync(getConfigPath(), JSON.stringify(raw));
+    expect(loadConfig()).toMatchObject({
+      port: config.port,
+      providers: { xai: { note: "keep me" } },
+      apiKeys: config.apiKeys,
+      ultraFastTier: true,
+      ultraFastAccountIds: [],
+    });
+    expect(validateConfigCandidate(raw)).toMatchObject({ ok: false, error: expect.stringContaining("ultraFastAccountIds") });
+  }
+  for (const ultraFastAccountIds of [undefined, [], ["pool-b"]]) {
+    const raw = { ...config, ultraFastAccountIds };
+    writeFileSync(getConfigPath(), JSON.stringify(raw));
+    expect(loadConfig().ultraFastAccountIds).toEqual(ultraFastAccountIds);
+    expect(validateConfigCandidate(raw).ok).toBe(true);
+  }
+});
+
+test("config set refuses a malformed Ultra Fast account list before saving", () => {
+  const bytes = JSON.stringify({ ...candidate(undefined), ultraFastAccountIds: ["pool-b"] });
+  writeFileSync(getConfigPath(), bytes);
+  const result = Bun.spawnSync([
+    process.execPath, "run", "src/cli/index.ts", "config", "set", "ultraFastAccountIds", '["pool-b",""]',
+  ], { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain("ultraFastAccountIds");
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(bytes);
 });
 
 test("load keeps a provider and valid labels when one hand edited label is invalid", () => {

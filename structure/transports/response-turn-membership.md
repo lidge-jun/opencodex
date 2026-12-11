@@ -12,6 +12,9 @@ Request preparation also carries the admitted caller's process-local identity to
 StepCode's [session pool](../providers/step-cli-transport.md) for capacity accounting,
 including on requests with no thread identity. This field does not grant replay membership.
 
+For a [compaction recovery child](responses-failover.md), request preparation refuses combo
+dispatch and checks the resolved provider against the parent attempt's admitted target.
+
 `src/responses/turn-membership.ts` verifies versioned item IDs bound to that caller,
 thread, turn nonce, item kind and ordinal. IDs prove structural grouping only:
 they do not authenticate payload bytes, completion, execution permission or vendor
@@ -66,6 +69,10 @@ retry and queued rebuilds through `src/server/responses/adapter-dispatch.ts` and
 `src/server/responses/request-transport.ts`; missing metadata keeps earlier tool delivery off.
 `src/server/responses/request-transport.ts` also records eligible key rate-limit headers through the process-local passive observation owner, without changing routing. This structural mechanism does not alter supplier bodies, reasoning effort, retry policy,
 settlement or provider-opaque replay scope.
+
+An authorized reset replacement's HTTP no-retry verdict stops translated dispatch recovery.
+The translated client boundary uses the shared [error projection](../data-planes/error-detail.md#client-error-bodies-chat)
+after transport observation.
 
 The route-independent Claude bridge pool key agrees with final Codex selection; see [Claude affinity](../data-planes/inbound-compat.md#claude-affinity-at-final-go-dispatch).
 

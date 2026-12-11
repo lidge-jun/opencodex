@@ -250,6 +250,16 @@ Para una integración administrada existente, abra **Conectar → Hermes**, revi
 
 Si ya agregó exactamente `session_affinity_header: session-id` dentro del bloque administrado, Apply puede adoptarlo cuando todas las demás configuraciones administradas aún coincidan con el registro de propiedad. Esta es la estrecha excepción a la regla de conflicto anterior: otras ediciones, un nombre de encabezado diferente o un bloque sin un registro de propiedad coincidente aún requieren resolución de conflictos. La configuración y los comentarios YAML no relacionados permanecen intactos, y el flujo de trabajo de instantánea y restauración existente se aplica a la actualización.
 
+<a id="hermes-usage-attribution"></a>
+
+## Atribución del uso de Hermes
+
+El proveedor de Hermes exportado envía `extra_headers.originator: hermes` a OpenCodex.
+Si ya tienes una integración con el perfil predeterminado, revisa y aplica la actualización
+en **Conectar → Hermes**. Si usas un perfil con nombre, aplica el cambio en la página de ese perfil.
+Las solicitudes identificadas como **Hermes Agent** aparecen en el filtro y el desglose por aplicación
+de **Uso**, así como en los registros de solicitudes.
+
 <a id="hermes-profiles"></a>
 
 ## Perfiles de Hermes
@@ -302,6 +312,8 @@ Si una ruta administrada generada no puede representarse de forma segura, ese cl
 Realice una copia de seguridad de la configuración del cliente usted mismo, luego elimine las entradas innecesarias o reduzca la lista de modelos exportados antes de volver a intentar. **Sustituir** no pasa el límite. Si la configuración debe permanecer más grande, adminístrela manualmente en lugar de usar el interruptor Conectar.
 
 **El formato generalmente no se conserva.** La aplicación analiza una configuración y la vuelve a escribir, por lo que JSON y JSON5 pueden reformatearse y los comentarios en JSON5 se pierden. OMP, DSH, Hermes y Kimi Code son las excepciones: OMP y Hermes parche sólo `providers.opencodex`. DSH corrige solo `[id=llm-pi-ai].config.providers.opencodex` en el parche de perfil de escritorio, o `llm-pi-ai.providers.opencodex` en `settings.yaml` cuando no hay perfil de escritorio. Sus redactores de YAML conservan comentarios de proveedores no relacionados y formatean byte por byte. Si ese rango de fuente exacto no se puede identificar de manera segura, la operación se niega. El escritor de Kimi Code reemplaza solo sus propias tablas `[providers.opencodex]` y `[models."opencodex/…"]` en `config.toml`, conserva los comentarios y las tablas `[[hooks]]`, y se niega si esas tablas están escritas de otra forma. Para otros clientes, utilice Restaurar cuando necesite los bytes de archivo anteriores: la instantánea es una copia literal.
+
+Si actualizar o desactivar la integración eliminaría un comentario de una tabla administrada de Kimi, el archivo queda intacto. Esto incluye los comentarios que siguen a las comillas de cierre de una cadena multilínea. Mueve la nota fuera de la tabla administrada antes de volver a intentarlo.
 
 **Si un valor no puede ser reescrito fielmente, el interruptor se niega.** El viaje de ida y vuelta cubre los tipos de valor que estos formatos usan en la práctica, y donde no lo hace - un archivo TOML usando `inf` o `nan`, por ejemplo, que el analizador sintáctico disponible para nosotros no puede leer con precisión - aplicando paradas y lo dice en lugar de escribir un valor cambiado y llamarlo éxito. Verá el archivo con nombre y nada en el disco se habrá movido. La edición de ese archivo a mano todavía funciona; es solo nuestra reescritura automática la que disminuye.
 

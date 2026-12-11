@@ -246,7 +246,8 @@ if the caller sends none, OpenCodex does not invent one. Additional caller metad
 with `forwardClientHeaders`; provider `headers` win for this option, and credential or transport-owned
 names are refused. Canonical ChatGPT forward auth retains its separate fixed header allowlist.
 Only `originator`, `x-client-request-id`, `x-codex-app-version`, `user-agent`,
-`x-codex-window-id`, and `x-codex-installation-id` are supported by `forwardClientHeaders`;
+`x-codex-window-id`, `x-codex-installation-id`, `session-id`, `session_id`, and `thread-id` are
+supported by `forwardClientHeaders`;
 arbitrary names and wildcard prefixes are rejected on load/write and ignored at runtime.
 
 For a custom gateway that requires original Codex client metadata (for example, a sub2api
@@ -488,6 +489,11 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
   A summary that attempts a tool call fails without publishing a function call or replacing
   history. A successful summary returns exactly one compaction item. With image-context recovery off, requests
   continue to use the existing image normalization and single tighter-image retry after HTTP 413.
+- `anthropicStableImageHistory: true` keeps earlier image history byte-identical while a
+  conversation grows past Anthropic's image limits, so the prompt cache is not rewritten on every
+  turn. Past 100 images, the oldest are replaced with text in blocks of 20; past the image byte
+  budget, older images are shrunk until the total is at 80% of the budget. Off by default; without it
+  each new image past a limit changes one older image.
 - `anthropicImageContextRecovery: true` enables one recovery after an upstream image-context HTTP 413.
   The proxy summarizes an older complete part of the conversation with tools and reasoning disabled,
   then makes one smaller resend that retains the newest image and the current turn. The billable
@@ -499,6 +505,9 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
   bridges when their send accounting can admit recovery. Under an enforced spend ceiling, each
   send in the recovery flow uses its own reported usage, including HTTP errors. When the provider
   reports no usage, the send's reservation estimate continues to count toward the limit.
+  A recognized replay refusal from the summary ends recovery before the smaller resend and
+  defaults to `x-should-retry: false`. An explicit veto always applies. If `replayRefusalRetryable` is enabled,
+  `upstream_reset_replay_refused` without an explicit veto can return HTTP 502 and `x-should-retry: true`.
 - Translated Anthropic Messages reasoning replay shares the request translation budget, including
   encoding/decoding copy overhead. Requests exceeding it return HTTP 413 with
   `translation_buffer_limit`; signatures and opaque reasoning data are never truncated to fit.
@@ -772,11 +781,15 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
   `runtime.{region}.kiro.dev` URL follows the imported credential's API region; only that canonical
   shape is eligible for one budgeted fallback to `q.{region}.amazonaws.com` after an endpoint,
   signature, DNS, or connection failure, or HTTP 502/503/504 received before output.
+  After an HTTP error, Kiro requires a conclusive replay-safety check before endpoint fallback
+  or throttle recovery. An inconclusive check yields `x-should-retry: false` without `Retry-After`.
 - Owns replay-safe connection-reset recovery, that single eligible endpoint fallback, one OAuth
   refresh/replay after HTTP 401, and bounded recovery for transient Kiro 429s. A shared cooldown and
   single post-cooldown probe prevent concurrent requests from exhausting independent retry budgets;
   hard quota failures are not retried on that same account, and other service errors are not replayed. Every Kiro physical send uses
-  configured provider egress. A header deadline returns 504; caller cancellation stops the turn.
+  configured provider egress. A header deadline before the physical send returns HTTP 504. After a
+  POST is sent, a header deadline returns `upstream_reset_replay_refused` under the
+  [client retry policy](/reference/proxy-formats/#replay-refusals). Caller cancellation stops the turn.
   Final HTTP 5xx bodies use fixed public text without upstream detail.
 - Its non-streaming parser drains the same event stream for the web-search loop.
 - Reports per-account usage. `AmazonCodeWhispererService.GetUsageLimits` on
@@ -910,6 +923,15 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
 - Uses `runTurn` rather than the ordinary fetch/parse path. Requests, server events, tool arguments,
   usage checkpoints, and client replies are encoded with `@bufbuild/protobuf` schemas in
   `cursor/gen/agent_pb.ts` and framed as Connect messages.
+- Decodes compressed replies asynchronously with a 16 MiB per-frame ceiling, a 200× expansion
+  limit with an 8 MiB floor, and a 32 MiB cumulative allowance per turn. The allowance applies to
+  frames carrying the compressed flag and counts both decompressed output and unchanged `identity`
+  payload bytes. Identity frames do not reserve additional decoder output capacity. Exceeding a
+  compression limit fails the turn. Releasing earlier frames does not replenish the allowance.
+- Compression-limit failures use the internal transport code `payload_too_large`; unsupported
+  encodings and decoding failures use `invalid_flags`. The adapter reports a sanitized error message
+  without forwarding these codes to clients. Translator-buffer budget failures are reported
+  separately with the public error code `translation_buffer_limit`.
 - Replays conversation state through content-addressed blobs, maps server tool calls back to Codex,
   discovers live Cursor models through the protobuf `GetUsableModels` RPC, and retries only before a
   run request is committed to the wire.
@@ -1131,21 +1153,49 @@ Ultrafast row.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
-- `runTurn` only: one ACP session per turn (`initialize`, `session/new`, `session/set_config_option`, `session/prompt`).
+- `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
+  When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 2 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
   confirmed before the prompt and stay selected during it, or the turn fails closed.
-- The conversation is flattened into one text prompt; system text travels on `session/new` when the CLI advertises
-  system prompt support. The flattened prompt keeps the newest 200,000 characters and adds a `[truncated]` marker
-  when it cuts older text. When the CLI lacks separate system prompt support, the system block is prepended to the
-  flattened prompt and can be partly or wholly truncated.
+- The conversation is flattened into one text prompt; system and client-tool instructions travel on `session/new` when
+  the CLI advertises either `sessionCapabilities.systemPrompt` or `_meta.antigravity.systemPrompt.append`. The flattened
+  prompt bounds total text (including any fallback instruction prefix) to 180,000 UTF-8 bytes so multi-byte histories stay
+  within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
+  backwards, and adds a `[truncated]` marker when older history is cut. When the CLI lacks separate system prompt
+  support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
+- With automatic tool choice, a client tool catalog over the bridge's 128-tool limit still works when it is a Codex
+  code-mode catalog (one freeform `exec` that advertises `ALL_TOOLS`, and no separate shell tool): only `exec` (and
+  `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
+  with an error that names the tool count and the limit.
+- Retained inline images over the per-image (4 MiB) or total (6 MiB) encoded limits are re-encoded smaller before the
+  prompt is sent, oldest first; a valid image that still cannot fit is replaced by a short text note instead of failing
+  the turn. An oversized image that cannot be decoded still fails the request with the size error.
+- When the CLI advertises `sessionCapabilities.resume`, eligible completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace (up to 64 entries, 30 min TTL).
+  A follow-up on the same local WebSocket, under the same admission and conversation, with the same model, selected Antigravity account, and system text
+  either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
+  or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
+  the turn falls back to `session/new` with full replay. HTTP requests, reconnects, explicit branches, and frames whose
+  metadata names another thread or forks away from the socket's thread start fresh.
+- For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
+  `agy-acp:prompt-budget` diagnostic reports pre-clip ingress and post-clip prompt byte counts, block counts, image count, and whether the selected user anchor (the latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists) was
+  preserved or clipped. The byte counts measure the flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
   errors carry fixed text: the CLI's stderr and its error messages are never returned.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
   For quoted JSON OAuth fields, whitespace and line breaks around the colon can also span frames.
-- Each turn starts in a fresh, empty private workspace containing only its own empty temp directory.
+- A private workspace starts empty when created (containing only its own empty temp directory) and may persist across matched follow-ups of the same session.
+  Before a retained workspace is removed or handed to a new child, cleanup waits for the previous child's process tree to exit; when that cannot be confirmed, the workspace is retained.
   On POSIX, cleanup confirms that the CLI's process group is gone before removing the workspace.
   A descendant that deliberately leaves the group is outside that check. Removing the workspace exposes no
   pre-existing user files.
+- Offline `agy --version` probes use only the minimal scoped environment allowlist. Networked `agy acp --sandbox`
+  subprocesses (turns and live model discovery) inherit host proxy and CA trust variables (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) with loopback bypass (forwarded without
+  provider-egress validation) or apply the provider row's validated `proxy`/`noProxy` override (see
+  [provider proxy settings](/reference/configuration/providers/)). Malformed provider `proxy`/`noProxy` settings prevent
+  launching the networked ACP subprocess (the offline version probe may already have run): inference turns fail with
+  fixed HTTP `400 agy_acp_invalid_proxy` without exposing URLs or credentials, while live discovery reports a provider
+  failure so the catalog records `provider` and falls back to the stale or configured catalog.
 - `end_turn` completes; `max_tokens` truncates the answer. A `refusal` ends a Responses stream with `response.failed` and `invalid_prompt` so Codex stops retrying.
   `max_turn_requests`, an unrequested `cancelled` and an unknown stop reason fail the turn.
 - Refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and

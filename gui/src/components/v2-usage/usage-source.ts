@@ -1,4 +1,6 @@
-export const SOURCE_CLIENTS = ["all", "codex", "claude_code", "claude_desktop", "grok", "opencode", "aside", "other", "unknown"] as const;
+import { OPENVIKING_USAGE_CLIENTS } from "../../../../src/usage/client";
+
+export const SOURCE_CLIENTS = ["all", "codex", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside", "antigravity", "agy", ...OPENVIKING_USAGE_CLIENTS, "other", "unknown"] as const;
 export type SourceClient = typeof SOURCE_CLIENTS[number];
 export type SourceDevice = { kind: "all" | "no-key" | "unconfigured" } | { kind: "key"; id: string };
 export type SourceFilter = { client: SourceClient; device: SourceDevice };

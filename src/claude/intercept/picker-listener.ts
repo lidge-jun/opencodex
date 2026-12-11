@@ -21,7 +21,7 @@ import type { Duplex } from "node:stream";
 import { clientHelloOffersH2 } from "./client-hello";
 import type { PemKeyPair } from "./local-ca";
 import {
-  BOOTSTRAP_MAX_ENCODED_BYTES, isPickerBootstrapRequest, narrowBootstrapAcceptEncoding,
+  BOOTSTRAP_MAX_ENCODED_BYTES, narrowBootstrapAcceptEncoding, pickerCatalogRequestKind,
   rewriteBootstrapBody, rewrittenHeaders,
 } from "./picker-bootstrap";
 import type { PickerModelEntry } from "./picker-bootstrap";
@@ -255,8 +255,9 @@ export async function startPickerListener(options: PickerListenerOptions): Promi
     let pathname: string;
     // A target like "//[" reads as an authority and throws; refuse it like any unrelayable target.
     try { pathname = new URL(req.url ?? "/", "https://claude.ai").pathname; } catch { refuse(400); return; }
-    const bootstrap = isPickerBootstrapRequest(method, pathname);
-    const category = bootstrap ? "bootstrap" : "other";
+    const catalogKind = pickerCatalogRequestKind(method, pathname);
+    const rewritable = catalogKind !== null;
+    const category = catalogKind ?? "other";
     let logged = false;
     const log = (status: number) => {
       if (!logged) options.log?.(`picker ${method} ${category} ${status}`);
@@ -274,9 +275,9 @@ export async function startPickerListener(options: PickerListenerOptions): Promi
         res.end(); log(502);
       }
     };
-    const omit = bootstrap ? new Set(["accept-encoding"]) : new Set<string>();
+    const omit = rewritable ? new Set(["accept-encoding"]) : new Set<string>();
     const headers = upstreamRequestHeaders(req, omit);
-    if (bootstrap) headers.push("Accept-Encoding", narrowBootstrapAcceptEncoding());
+    if (rewritable) headers.push("Accept-Encoding", narrowBootstrapAcceptEncoding());
     let upReq: ReturnType<typeof httpsRequest>;
     let upstreamResponded = false;
     try {
@@ -303,7 +304,7 @@ export async function startPickerListener(options: PickerListenerOptions): Promi
           log(status);
         };
         upRes.on("error", fail);
-        if (!bootstrap || status !== 200 || !hasJsonContentType(upRes.rawHeaders)) {
+        if (!rewritable || status !== 200 || !hasJsonContentType(upRes.rawHeaders)) {
           sendHead(originalHeaders);
           upRes.pipe(res);
           return;
@@ -334,7 +335,7 @@ export async function startPickerListener(options: PickerListenerOptions): Promi
             outcome = result.kind === "rewritten" ? `rewritten(+${result.added})` : `unchanged:${result.reason}`;
           });
           sendHead(rewritten === null ? originalHeaders : rewrittenHeaders(originalHeaders, rewritten.length));
-          options.log?.(`picker ${method} bootstrap ${outcome}`);
+          options.log?.(`picker ${method} ${category} ${outcome}`);
           res.end(rewritten ?? original);
         });
       });

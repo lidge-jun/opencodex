@@ -51,3 +51,24 @@ export function decidePostStopUpdate({ status, hasRuntimeState, liveness, teardo
   if (handedOver) return { proceed: true, reason: "handed-over" };
   return { proceed: true, reason: historyOnly ? "history-only" : "ok" };
 }
+
+/**
+ * What to tell someone whose pre-update stop failed after the proxy stopped answering (#9273).
+ *
+ * Both updaters refuse there and restart nothing. A dead endpoint does not prove the teardown
+ * finished, and a service manager can still start the proxy again on its own (the Windows wrapper
+ * retries, and the scheduled task restarts on failure), so an automatic restart could race it.
+ * The proxy is down, though, and Codex can still be routed to it, so the message says so and
+ * names both ways out. Only for a stop that failed (`stop-failed` or `runtime-state`) whose
+ * endpoint the post-stop probe proved dead; an unknown endpoint keeps the existing message.
+ */
+export function stoppedProxyGuidance({ hostname, port, serviceInstalled }) {
+  const serve = serviceInstalled ? "'ocx service restart'" : "'ocx start'";
+  return `The proxy on ${hostname}:${port} is no longer answering, and Codex may still be routed to it. `
+    + `Run ${serve} to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.`;
+}
+
+/** Whether a refused post-stop decision gets {@link stoppedProxyGuidance}. */
+export function stopFailedWithProxyDown(decision, liveness) {
+  return (decision.reason === "stop-failed" || decision.reason === "runtime-state") && liveness === "dead";
+}

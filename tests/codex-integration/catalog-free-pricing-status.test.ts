@@ -28,6 +28,23 @@ describe("discovered model pricing classification (#3666)", () => {
     expect(catalogHintsFromModelsApiItem("openrouter", item).pricingStatus).toBe("free");
   });
 
+  test("recognizes only valid pricing descriptors without hiding charges", () => {
+    const classify = (pricing: Record<string, unknown>) => discoveredPricingStatus({ id: "descriptor", pricing });
+    const base = { prompt: 0, completion: 0, currency: "USD", unit: "per_million_tokens" };
+    expect(classify(base)).toBe("free");
+    expect(catalogHintsFromModelsApiItem("nanogpt", { id: "descriptor", pricing: base }).pricingStatus).toBe("free");
+    expect(classify({ ...base, prompt: 1 })).toBe("paid");
+    expect(classify({ ...base, unit: "per_token" })).toBe("free");
+    expect(classify({ ...base, currency: "usd" })).toBe("unknown");
+    expect(classify({ ...base, currency: "usd", prompt: 1 })).toBe("paid");
+    expect(classify({ ...base, currency: 0 })).toBe("free");
+    expect(classify({ ...base, unit: "per_request" })).toBe("unknown");
+    expect(classify({ ...base, unit: 5 })).toBe("paid");
+    expect(classify({ ...base, charge: 0 })).toBe("free");
+    expect(classify({ ...base, charge: 1 })).toBe("paid");
+    expect(classify({ prompt: 0, currency: "USD", unit: "per_token" })).toBe("unknown");
+  });
+
   test("numeric zeros classify free too", () => {
     expect(discoveredPricingStatus({ id: "local/free", pricing: { prompt: 0, completion: 0 } })).toBe("free");
   });

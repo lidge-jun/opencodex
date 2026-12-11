@@ -38,6 +38,14 @@ import {
 } from "../../src/cli/opencode";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import {
+  OPENCODE_SERVICE_STATUS_TIMEOUT_MS,
+  classifyOpencodeLaunch,
+  parseOpencodeServiceStatus,
+  probeOpencodeService,
+  withStandalone,
+  type OpencodeServiceState,
+} from "../../src/cli/opencode-service";
 
 function cfg(extra?: Partial<OcxConfig>): OcxConfig {
   return {
@@ -288,7 +296,7 @@ describe("ocx opencode proxy model catalog", () => {
       delete process.env[OPENCODE_CONFIG_CONTENT_ENV];
       mkdirSync(process.env.CODEX_HOME);
       writeFileSync(configPath, JSON.stringify(pending));
-      expect(await cmdOpencode([])).toBe(0);
+      expect(await cmdOpencode([], { serviceStatus: async () => ({ kind: "stopped" }) })).toBe(0);
       expect(finder).toHaveBeenCalledTimes(1);
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(spawn).toHaveBeenCalledTimes(1);
@@ -842,3 +850,163 @@ describe("ocx opencode not-found hint", () => {
   });
 });
 import { ManagementRequest as Request } from "../helpers/management-auth";
+
+describe("ocx opencode with an opencode background service (#9045)", () => {
+  test("service status output is read as running, stopped or unknown", () => {
+    expect(parseOpencodeServiceStatus("http://127.0.0.1:51177\n")).toEqual({ kind: "running", url: "http://127.0.0.1:51177" });
+    expect(parseOpencodeServiceStatus("Service: http://[::1]:4096/\n")).toEqual({ kind: "running", url: "http://[::1]:4096/" });
+    expect(parseOpencodeServiceStatus("at http://127.0.0.1:51177/\u001b[31mx")).toEqual({ kind: "running" });
+    expect(parseOpencodeServiceStatus("stopped\n")).toEqual({ kind: "stopped" });
+    expect(parseOpencodeServiceStatus("")).toEqual({ kind: "unknown" });
+    expect(parseOpencodeServiceStatus("Usage: opencode [project]")).toEqual({ kind: "unknown" });
+  });
+
+  test("a failed, missing or slow status command is unknown", async () => {
+    let seenEnv: NodeJS.ProcessEnv | undefined;
+    let seenTimeout = 0;
+    const ok = await probeOpencodeService({ HOME: "/h", XDG_STATE_HOME: "/s" }, async (env, timeoutMs) => {
+      seenEnv = env; seenTimeout = timeoutMs; return "stopped";
+    });
+    expect(ok).toEqual({ kind: "stopped" });
+    expect(seenEnv).toEqual({ HOME: "/h", XDG_STATE_HOME: "/s" });
+    expect(seenTimeout).toBe(OPENCODE_SERVICE_STATUS_TIMEOUT_MS);
+    for (const error of [
+      Object.assign(new Error("missing"), { code: "ENOENT" }),
+      Object.assign(new Error("exit"), { code: 9009 }),
+      Object.assign(new Error("timeout"), { killed: true, signal: "SIGKILL" }),
+    ]) {
+      expect(await probeOpencodeService({}, async () => { throw error; })).toEqual({ kind: "unknown" });
+    }
+  });
+
+  test("only launches that accept --standalone are eligible, and only arguments before -- count", () => {
+    const dirs = new Set(["./proj"]);
+    const classify = (...args: string[]) => classifyOpencodeLaunch(args, { isDirectory: path => dirs.has(path) });
+    expect(classify()).toBe("eligible");
+    expect(classify("-m", "opencodex/x")).toBe("eligible");
+    expect(classify("./proj")).toBe("eligible");
+    expect(classify("run", "hello")).toBe("eligible");
+    expect(classify("mini")).toBe("eligible");
+    expect(classify("debug", "config")).toBe("eligible");
+    expect(classify("debug", "agents")).toBe("eligible");
+    for (const other of [["debug"], ["debug", "paths"], ["debug", "heap-dump"], ["pair"], ["serve"], ["service", "status"],
+      ["upgrade"], ["update"], ["auth", "login"], ["models"], ["not-a-dir"]]) {
+      expect(classify(...other)).toBe("other");
+    }
+    expect(classify("--standalone")).toBe("standalone");
+    expect(classify("run", "--standalone", "x")).toBe("standalone");
+    expect(classify("--server", "http://127.0.0.1:4096")).toBe("server");
+    expect(classify("run", "--server=http://127.0.0.1:4096")).toBe("server");
+    expect(classify("run", "--", "--standalone")).toBe("eligible");
+    expect(classify("-m", "pair")).toBe("eligible");
+    expect(classify("--file", "models")).toBe("other");
+    expect(classifyOpencodeLaunch(["definitely-missing-dir-9045"])).toBe("other");
+    expect(withStandalone(["run", "x"])).toEqual(["run", "x", "--standalone"]);
+    expect(withStandalone(["run", "--", "--literal"])).toEqual(["run", "--standalone", "--", "--literal"]);
+  });
+
+  test.skipIf(process.platform === "win32")("the real status probe reads stdout despite a stderr flood and stops on time", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "ocx-opencode-fake-"));
+    try {
+      const script = join(bin, "opencode");
+      const env = { PATH: `${bin}:/usr/bin:/bin` } as NodeJS.ProcessEnv;
+      writeFileSync(script, "#!/bin/sh\nhead -c 20480 /dev/zero | tr '\\0' x >&2\necho http://127.0.0.1:51177\n", { mode: 0o755 });
+      expect(await probeOpencodeService(env)).toEqual({ kind: "running", url: "http://127.0.0.1:51177" });
+      writeFileSync(script, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+      const started = Date.now();
+      expect(await probeOpencodeService(env, undefined, 200)).toEqual({ kind: "unknown" });
+      expect(Date.now() - started).toBeLessThan(5_000);
+      writeFileSync(script, "#!/bin/sh\necho http://127.0.0.1:51177\nexit 3\n", { mode: 0o755 });
+      expect(await probeOpencodeService(env)).toEqual({ kind: "unknown" });
+      expect(await probeOpencodeService({ PATH: join(bin, "missing") } as NodeJS.ProcessEnv)).toEqual({ kind: "unknown" });
+    } finally {
+      removeTreeWithRetry(bin);
+    }
+  });
+
+  async function launch(args: string[], service: OpencodeServiceState, options: { globalProvider?: boolean } = {}) {
+    const home = mkdtempSync(join(tmpdir(), "ocx-opencode-service-"));
+    const envKeys = ["OPENCODEX_HOME", "CODEX_HOME", "XDG_CONFIG_HOME", "OPENCODEX_ADMIN_AUTH_TOKEN", OPENCODE_CONFIG_CONTENT_ENV];
+    const previous = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+    const liveness = await import("../../src/server/proxy-liveness");
+    const finder = spyOn(liveness, "findLiveProxy").mockResolvedValue({ port: 10123, hostname: "127.0.0.1", pid: null, source: "config" });
+    const fetcher = spyOn(directHttp, "directLocalHttpFetch").mockImplementation(async () => Response.json([]));
+    let spawnArgs: string[] = [];
+    let launchedEnv: NodeJS.ProcessEnv | undefined;
+    const spawn = spyOn(childProcess, "spawn").mockImplementation((...spawned) => {
+      spawnArgs = [...(spawned[1] as string[])];
+      launchedEnv = (spawned[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env;
+      const child = new childProcess.ChildProcess();
+      queueMicrotask(() => child.emit("exit", 0, null));
+      return child;
+    });
+    const lines: string[] = [];
+    const stderr = spyOn(console, "error").mockImplementation((...parts: unknown[]) => { lines.push(parts.join(" ")); });
+    let probedEnv: NodeJS.ProcessEnv | undefined;
+    try {
+      process.env.OPENCODEX_HOME = home;
+      process.env.OPENCODEX_ADMIN_AUTH_TOKEN = "fixture-admin-token";
+      process.env.CODEX_HOME = join(home, "codex");
+      process.env.XDG_CONFIG_HOME = join(home, "xdg");
+      delete process.env[OPENCODE_CONFIG_CONTENT_ENV];
+      mkdirSync(process.env.CODEX_HOME);
+      writeFileSync(join(home, "config.json"), JSON.stringify(cfg()));
+      if (options.globalProvider) {
+        mkdirSync(join(home, "xdg", "opencode"), { recursive: true });
+        writeFileSync(join(home, "xdg", "opencode", "opencode.json"), JSON.stringify({ provider: { [OPENCODE_PROVIDER_ID]: { models: {} } } }));
+      }
+      const code = await cmdOpencode(args, { serviceStatus: async env => { probedEnv = env; return service; } });
+      return { code, spawnArgs, lines, probedEnv, launchedEnv };
+    } finally {
+      finder.mockRestore(); fetcher.mockRestore(); spawn.mockRestore(); stderr.mockRestore();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      removeTreeWithRetry(home);
+    }
+  }
+  const wired = (lines: string[]) => lines.some(line => line.includes("opencode wired to"));
+
+  test("a running service moves an eligible launch to --standalone and says so before claiming success", async () => {
+    const result = await launch(["run", "hi"], { kind: "running", url: "http://127.0.0.1:51177" });
+    expect(result.code).toBe(0);
+    expect(result.spawnArgs).toEqual(["run", "hi", "--standalone"]);
+    const notice = result.lines.findIndex(line => line.includes("background service is running at http://127.0.0.1:51177") && line.includes("--standalone"));
+    expect(notice).toBeGreaterThanOrEqual(0);
+    expect(result.lines.findIndex(line => line.includes("opencode wired to"))).toBeGreaterThan(notice);
+    // The probe sees neither the injected config nor the admission key; the client still gets both.
+    expect(result.probedEnv?.[OPENCODE_CONFIG_CONTENT_ENV]).toBeUndefined();
+    expect(result.probedEnv?.[OPENCODE_API_KEY_ENV]).toBeUndefined();
+    expect(result.launchedEnv?.[OPENCODE_CONFIG_CONTENT_ENV]).toContain(OPENCODE_PROVIDER_ID);
+    expect(result.launchedEnv?.[OPENCODE_API_KEY_ENV]).toBeDefined();
+  });
+
+  test("a running service never gets a success claim for a launch the blocks cannot reach", async () => {
+    for (const args of [["pair"], ["--server", "http://127.0.0.1:4096"]]) {
+      const result = await launch(args, { kind: "running" }, { globalProvider: true });
+      expect(result.spawnArgs).toEqual(args);
+      expect(wired(result.lines)).toBe(false);
+      expect(result.lines.some(line => line.includes("overrides it for this launch"))).toBe(false);
+      expect(result.lines.some(line => line.includes("will not load") && line.includes("ocx export --client opencode"))).toBe(true);
+    }
+    // The same config still gets the override note when the runtime layer does apply.
+    const applied = await launch(["run", "x"], { kind: "stopped" }, { globalProvider: true });
+    expect(applied.lines.some(line => line.includes("overrides it for this launch"))).toBe(true);
+  });
+
+  test("explicit --standalone, a stopped service and an unknown status keep today's launch", async () => {
+    for (const [args, service] of [
+      [["--standalone"], { kind: "running" }],
+      [["run", "x"], { kind: "stopped" }],
+      [["run", "x"], { kind: "unknown" }],
+      [["pair"], { kind: "stopped" }],
+    ] as Array<[string[], OpencodeServiceState]>) {
+      const result = await launch(args, service);
+      expect(result.code).toBe(0);
+      expect(result.spawnArgs).toEqual(args);
+      expect(wired(result.lines)).toBe(true);
+      expect(result.lines.some(line => line.includes("background service is running"))).toBe(false);
+    }
+  });
+});

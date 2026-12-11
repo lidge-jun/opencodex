@@ -198,7 +198,7 @@ fn parse_accounts(body: &Value, kind: Option<AccountSwitchKind>) -> Option<Vec<V
     }).collect()
 }
 
-/// Mirrors what the server itself refuses or drains, and nothing more. The 98% hard lock exists
+/// Mirrors what the server itself refuses or drains, and nothing more. The main-account hard lock exists
 /// only on the main Codex account and is reported by the roster's `mainAccountHardLock`; a paused
 /// account and a Codex account whose validation is pending (`health.reason`) are refused by the
 /// switch route with 409. Everything else stays switchable, exhausted or not.
@@ -406,7 +406,7 @@ mod tests {
                 rows[i]["exhausted"].as_bool().unwrap(),
             )
         };
-        // Only the main account carries the 98% lock; the display id keeps its index suffix.
+        // Only the main account carries this lock; the display id keeps its index suffix.
         assert_eq!(rows[0]["id"], "__main__:0");
         assert_eq!(
             state(0),

@@ -1225,7 +1225,7 @@ function buildHermesClientConfig(ctx: ExportContext): HermesGeneratedConfig {
         session_affinity_header: "session-id",
         discover_models: false,
         models,
-        ...(headers ? { extra_headers: headers } : {}),
+        extra_headers: { originator: "hermes", ...headers },
       },
     },
   };

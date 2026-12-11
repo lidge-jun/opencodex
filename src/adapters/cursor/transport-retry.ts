@@ -5,6 +5,7 @@ import type { AttemptRecoveryKind } from "../../usage/log";
 import { SendBudgetExhaustedError, providerErrorDestinationLabel, abortError, retryBackoffDelayMs, sleepWithAbort } from "../../lib/upstream-retry";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { isCursorRootEnvelopeError, safeCursorErrorMessage } from "./cursor-errors";
+import { HeldCursorRunGoneError } from "./held-run";
 
 // Compat: historical name for the shared abortable sleep, kept for external callers.
 export { sleepWithAbort as abortAwareSleep } from "../../lib/upstream-retry";
@@ -42,6 +43,8 @@ export interface CursorTurnExecutionOptions {
  * never replay a turn the Cursor server might already have accepted.
  */
 export function isRetryableCursorError(err: unknown): boolean {
+  // A held run whose stream was gone before any tool result was written: replaying is safe (#8986).
+  if (err instanceof HeldCursorRunGoneError) return true;
   // Local envelope failures are deterministic: the same request produces the same rejection.
   // Checked before the text heuristics below, which would otherwise have to infer this from
   // wording.
@@ -49,8 +52,8 @@ export function isRetryableCursorError(err: unknown): boolean {
   const code = typeof err === "object" && err && "code" in err ? String((err as { code?: unknown }).code ?? "") : "";
   const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
   const haystack = `${code} ${message}`.toLowerCase();
-  if (/auth|unauthor|forbidden|invalid|permission|denied|not found|unsupported/.test(haystack)) return false;
-  if (/resource.exhausted|resource_exhausted|rate limit|too many requests|throttl/.test(haystack)) return false;
+  if (/auth|unauthor|forbidden|invalid|permission|denied|not found|unsupported|failed_precondition|failed precondition|context limit|conversation_too_long|error_max_tokens|outdated_client|bad_model_name|model_no_longer_supported|max_mode_required|account_closed|failed with http 400|failed with http 404/.test(haystack)) return false;
+  if (/resource.exhausted|resource_exhausted|rate limit|too many requests|throttl|usage_limit|usage_pricing_required|error_rate_limited/.test(haystack)) return false;
   if (haystack.includes("nghttp2_cancel") || haystack.includes("stream suspended")) return false;
   return (
     haystack.includes("econnreset") ||
@@ -63,7 +66,12 @@ export function isRetryableCursorError(err: unknown): boolean {
     haystack.includes("socket hang up") ||
     haystack.includes("connection reset") ||
     haystack.includes("unavailable") ||
-    haystack.includes("timed out")
+    haystack.includes("timed out") ||
+    haystack.includes("error_network_error") ||
+    haystack.includes("failed with http 408") ||
+    haystack.includes("failed with http 502") ||
+    haystack.includes("failed with http 503") ||
+    haystack.includes("failed with http 504")
   );
 }
 

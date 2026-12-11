@@ -1,3 +1,4 @@
+import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { truncationReasonFor } from "../../responses/truncated-stop-reason";
 import { normalizeRoutedAgentMessages } from "../routed-agent-messages";
 import { frameCompactionHistory } from "../../responses/compaction-history-framing";
@@ -28,6 +29,8 @@ import { preparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-ag
 import { isMetaAiResponsesDestination, rewriteMuseToolNamesForUpstream } from "../../responses/muse-tool-name-alias";
 import { NATIVE_GPT62_ASTRA_MODEL, NATIVE_GPT62_SOL_MODEL } from "../../codex/catalog/native-models";
 import { buildResponsesTransport } from "./transport";
+import { isOfficialFlexModel } from "../../providers/openai-flex";
+import { isOfficialOpenAiResponsesDestination } from "../../providers/openai-tiers-destination";
 export { FORWARD_HEADERS } from "./transport";
 import { normalizeResponsesCodeMode } from "../responses-code-mode";
 import { injectXaiResponsesXSearch, normalizeXaiResponsesWebSearch } from "../xai-web-search";
@@ -41,7 +44,7 @@ import {
   emittedFastWire,
 } from "../../providers/fastwire";
 import { dropResponsesReasoningInputItems, mapRoutedResponsesReasoningEffort, normalizeConfiguredReasoningSummaryDelivery, sanitizeReasoningInputContent, stripDisabledReasoningSummaries, stripDisabledVerbosity, stripInternalReasoningEnabled, stripNoneReasoningSummary, stripUnsupportedReasoningSummaryDelivery } from "./reasoning";
-import { repairUrlCitationAnnotations, scrubOcxCompactionItems, stripUnsupportedOutputInclude, stripArkKimiOrphanCipher, stripCanonicalOnlyInputItems, stripCanonicalOnlyToolFields, stripCanonicalOnlyTopLevelFields, stripInternalChatMessageMetadataPassthrough, stripInvalidItemIds, stripItemIdsWhenUnstored, stripProviderInputItemMetadata, stripRejectedSamplingParams } from "./request-strips";
+import { repairUrlCitationAnnotations, scrubOcxCompactionItems, stripUnsupportedOutputInclude, stripArkKimiOrphanCipher, stripCanonicalOnlyChatgptTopLevelFields, stripCanonicalOnlyInputItems, stripCanonicalOnlyToolFields, stripCanonicalOnlyTopLevelFields, stripInternalChatMessageMetadataPassthrough, stripInvalidItemIds, stripItemIdsWhenUnstored, stripProviderInputItemMetadata, stripRejectedSamplingParams } from "./request-strips";
 import { notePlaintextReasoningDropped } from "./plaintext-reasoning-notice";
 import { stripCanonicalForwardPromptCacheOptions, stripDeprecatedPromptCacheRetention } from "./prompt-cache";
 import { isPlainObject } from "./internal";
@@ -170,6 +173,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       const { url, headers } = buildResponsesTransport(provider, incoming);
 
       const forward = provider.authMode === "forward";
+      const stateless = provider.statelessResponses === true;
       let convertedRoutedCustomToolNames: Set<string> | undefined;
       let routedCustomToolRepairNames: Set<string> | undefined;
       let convertedRoutedToolSearchNames: Set<string> | undefined;
@@ -217,7 +221,6 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // stripPreviousResponseId() intentionally returns its input on a no-op. Detach before the
       // tier write so a force-fast/default decision can never mutate parsed._rawBody.
       outBody = applyTierDecisionToResponsesBody(outBody, parsed.options?.tierDecision);
-      const stateless = provider.statelessResponses === true;
       const adjacentToolResults = provider.requiresAdjacentResponsesToolResults === true;
       // Adjacency reorders items the upstream would accept in some order. Pairing synthesizes an
       // item the client never sent, which is a larger claim about the conversation, so it is its
@@ -338,6 +341,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         if (!isMetaAiResponsesDestination(url)) outBody = promoteClientLoadedTools(outBody);
       }
       if (!isCanonicalOpenAiForwardProvider(provider)) {
+        outBody = stripCanonicalOnlyChatgptTopLevelFields(outBody);
         const rewritten = rewriteRoutedCustomToolsForUpstream(
           outBody,
           provider.supportsResponsesCustomTools,
@@ -555,6 +559,21 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       if (isOpenAiOperatedResponsesDestination(provider) || provider.reasoningWireFormat !== "gateway-object") {
         wireBody = stripInternalReasoningEnabled(wireBody);
       }
+      // xAI cannot take a continuation ID and instructions together. Check the
+      // final wire because a portable checkpoint can append instructions late.
+      // Do not guess that the remote history contains this turn's instructions,
+      // or drop the ID while the request still omits earlier turns.
+      if (!forward && !stateless && isXaiResponsesDestination(provider)
+        && isPlainObject(wireBody) && typeof wireBody.previous_response_id === "string"
+        && wireBody.instructions !== undefined) {
+        throw new ContinuationReplayRequiredError();
+      }
+      if (tierLog?.outcome.wireKind === "service-tier" && tierLog.outcome.wireValue === "flex"
+        && isPlainObject(wireBody) && wireBody.service_tier === "flex" && typeof wireBody.model === "string"
+        && isOfficialFlexModel(wireBody.model) && (provider.authMode ?? "key") === "key"
+        && isOfficialOpenAiResponsesDestination(provider)) {
+        tierLog.outcome.firstPartyOpenAiFlexModel = wireBody.model;
+      }
       const body = JSON.stringify(wireBody);
       const releaseBodyObservation = translatorBudget.observeExternallyCapped(
         "passthrough_serialization",
@@ -567,6 +586,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         body,
         hostedToolSubstitutions,
         ...(isPlainObject(wireBody) && typeof wireBody.model === "string" ? { outboundModelId: wireBody.model } : {}),
+        ...(isPlainObject(wireBody) && isPlainObject(wireBody.access_programs)
+          && wireBody.access_programs.cyber === "daybreak_blue" ? { outboundDaybreakBlue: true as const } : {}),
         releaseBodyObservation,
         ...(convertedRoutedCustomToolNames ? { convertedRoutedCustomToolNames } : {}),
         ...(routedCustomToolRepairNames ? { routedCustomToolRepairNames } : {}),

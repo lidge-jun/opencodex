@@ -24,6 +24,8 @@ Los reintentos al mismo proveedor y modelo con un esfuerzo menor, y el aprendiza
 
 Utilice `gpt-5.6-sol` desnudo con la opción Pool / Direct en la página de proveedores, o `openai-apikey/gpt-5.6-sol` para API. Las rutas de credenciales nunca se cruzan entre sí. La ruta API publica 1,050,000 metadatos de entrada de contexto / 922,000 máximos. Sus identificadores virtuales `sol-pro`, `terra-pro` y `luna-pro` mantienen su identidad pública seleccionada, mientras que el cable utiliza el modelo base más `reasoning.mode: "pro"`.
 
+Ejecute `ocx models discover openai-apikey` para actualizar la lista de modelos de la API de OpenAI. Un nuevo modelo de chat devuelto por su clave puede aparecer antes de la próxima versión de OpenCodex. Si seleccionó modelos individuales, use la página Modelos para habilitarlo o configure la política de modelos nuevos del proveedor en `admit` para futuras incorporaciones. Los modelos conocidos conservan sus límites integrados. Si la API no está disponible temporalmente, los modelos existentes permanecen en el catálogo de Codex.
+
 Si el proveedor `openai` integrado no está disponible o está desactivado, el selector de cuentas del panel de control y la página Codex Auth pueden restaurarlo: las filas ausentes se crean a partir del preajuste canónico, las filas canónicas deshabilitadas se vuelven a habilitar sin reemplazar la configuración del modelo o modo guardado, y no canónicas a las filas `openai` no se les ofrece esa ruta de recuperación.
 
 La compatibilidad con Luna Reserve es una capacidad de cuenta ChatGPT en la ruta de avance canónica OpenAI, no un derecho de clave OpenAI API. Su selector manual de almacenamiento principal requiere el ajuste `codexReserveEnabled` en un proxy loopback que no es cliente y un permiso de flujo ascendente actual vinculado a credenciales; una entrada de catálogo por sí sola no autoriza una solicitud. Consulte [Luna Reserve junto a modelos enrutados](/es/reference/cli/providers-accounts/#luna-reserve-alongside-routed-models) para ver la configuración, el orden de reinicio, los requisitos de autorización y los ayudantes no compatibles.
@@ -89,6 +91,10 @@ Las configuraciones de proveedor aceptan tres valores `authMode` (`key` es el va
 | `oauth` | Resuelve un token de acceso OAuth almacenado (actualizado automáticamente antes de la expiración) y lo usa como la clave portadora. | xAI, Anthropic, Kimi, Kiro, Google Antigravity, Cursor, Zed Hosted AI, Command Code, GitHub Copilot, Nous Portal. |
 
 La repetición de un error 429 con la misma clave mediante [`retryOn429`](/es/reference/configuration/) solo se aplica a proveedores con clave API (`authMode: "key"`). OAuth, el reenvío de credenciales y los preajustes locales quedan excluidos: sus credenciales no deben repetirse en el mismo token y los entornos locales no tienen una clave remota que conservar. La opción debe habilitarse expresamente, salvo los valores predeterminados documentados para destinos concretos. Mistral Chat oficial usa una política de espera con seis repeticiones e intervalo alternativo de diez segundos, dentro del límite de envíos de la solicitud. Las opciones explícitas de `retryOn429`, incluido `enabled: false`, tienen prioridad. El preajuste de Mistral también reenvía por defecto las claves de caché de instrucciones que recibe; `promptCacheKey: false` lo desactiva. La afinidad de caché mejora la posibilidad de reutilizarla, pero no garantiza un acierto ni elimina los límites de tokens por unidad de tiempo.
+
+Una instrucción de no reintentar o un código reconocido de rechazo detiene la recuperación automática. Los sidecars de búsqueda e imágenes también se detienen cuando la inspección acotada del cuerpo del error no puede descartar ese rechazo; por ello, un error ordinario grande o lento puede terminar el intento sin repetir con la misma clave ni cambiar de cuenta.
+
+En Chat Completions nativo y Messages nativo gestionado, si la inspección del cuerpo de una respuesta 429 del proveedor no es concluyente, se detienen tanto los reintentos con la misma clave como la rotación de credenciales. El proxy devuelve HTTP 429 con `x-should-retry: false` y omite `Retry-After`.
 
 Mistral usa un único proveedor con clave API para las claves de Studio y Vibe. La [documentación de claves API de Mistral](https://docs.mistral.ai/admin/identity-access/api-keys) describe los tipos de claves y límites de los planes; el proxy no deduce el nivel de suscripción de la clave. En `https://api.mistral.ai/v1`, el panel lee los presupuestos de API y Vibe desde `/v1/billing/budget` y el plan desde `/v1/billing/subscription`, usando la credencial y salida de inferencia. Las ventanas medidas muestran uso, total y nombre de plan reconocido. Los presupuestos solo se muestran: no ordenan claves, enrutan ni pausan tráfico, ni entran en el grupo de cuotas. Los presupuestos ausentes, malformados o no positivos, las monedas malformadas, los porcentajes fuera de rango y los nombres de plan desconocidos se consideran desconocidos o se omiten. Las últimas lecturas válidas aún recientes sobreviven a 402, 408, 429, 5xx y fallos de transporte, pero 401, 403 y otros rechazos de cliente no reintentables las suprimen.
 
@@ -455,6 +461,7 @@ incluidas las vacías, no cambian. Esta reparación no requiere detección de mo
 - **Tienda de credenciales DSH de solo lectura:** OpenCodeX trata a `~/.dsh/.credentials.yaml` como estrictamente de solo lectura. OpenCodeX nunca escribe, modifica, elimina o altera los permisos de los archivos pertenecientes a DeepSeek Harness.
 - **Copia de credenciales aislada & cierre de sesión:** Al importar, OpenCodeX valida el token contra el punto final de identidad autorizado de DeepSeek (`/auth-api/v0/users/current`) y guarda su propia copia en el almacén de autenticación de OpenCodeX. Cerrar la sesión o eliminar la cuenta en OpenCodeX solo elimina la copia local de OpenCodeX; nunca activa el cierre de sesión remota ascendente y no cerrará la sesión en DeepSeek Harness Desktop.
 - **Sin rotación de token de fondo y reimportación 401:** Las concesiones de sesión DSH no cuentan con un punto final de actualización de fondo automático. Si el flujo ascendente devuelve HTTP 401 (`ACCOUNT_TOKEN_INVALID`), OpenCodeX marca la cuenta `needsReauth` y detiene el enrutamiento. Para restaurar el acceso, el usuario debe volver a importar explícitamente a través de `ocx login dsh-account`.
+- **El punto final de identidad responde sin perfil:** si el punto final de identidad responde con un estado de éxito pero sin perfil (por ejemplo, un HTTP 202 vacío de la CDN de DeepSeek), la importación se detiene sin guardar nada e informa `HTTP <status>` con "The grant was not rejected; retry later." No es una concesión no válida, así que volver a iniciar sesión en DeepSeek Harness no ayuda; vuelva a intentar la importación más tarde.
 - **Descargo de responsabilidad de terceros:** OpenCodeX no hace ninguna reclamación de respaldo oficial o autorización por DeepSeek para clientes de terceros que reutilizan subvenciones de sesión.
 
 <a id="3-api-key-catalog"></a>
@@ -508,6 +515,12 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 ## Cualquier punto final compatible con OpenAI
 
 Si un proveedor habla Chat Completions, el adaptador `openai-chat` lo maneja: elija **Personalizado** en el tablero de instrumentos o `custom` en `ocx init` e ingrese la URL base. Ver el [Referencia de configuración](/es/reference/configuration/) para cada campo de proveedor (`headers`, `noReasoningModels`, `noVisionModels`, `models`,...).
+
+JembatanAI figura en la categoría `signup-credit` del directorio por su
+[prueba gratuita, disponible una vez por cuenta de Telegram](https://jembatanai.com/en/pricing.html).
+Para configurarlo manualmente, consulta la URL base y el identificador del modelo en la
+[guía de JembatanAI](https://jembatanai.com/en/docs.html) y usa una clave que
+[permita el uso de pasarelas](https://jembatanai.com/en/terms.html).
 
 <a id="approval-reviewer-per-provider"></a>
 

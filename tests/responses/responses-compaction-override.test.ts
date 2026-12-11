@@ -680,6 +680,33 @@ describe("manual compaction reuses existing handlers", () => {
     expect(recallComboForLane(settings, lane, "normal")).toBe("normal");
   });
 
+  test("a compact Combo Fast selector maps its tier separately on each attempt", async () => {
+    const settings = config();
+    delete settings.compactionRouting;
+    settings.providers.backup = { ...settings.providers.gateway!, supportsServiceTier: true };
+    settings.providers.gateway!.supportsServiceTier = true;
+    settings.providers.gateway!.fastWire = {
+      kind: "service-tier", canonicalToWire: { priority: "express" }, foreignCallerTiers: "verbatim",
+    };
+    settings.combos = { compact: { targets: [
+      { provider: "gateway", model: "subscription", speedTiers: ["fast"] },
+      { provider: "backup", model: "api-fallback" },
+    ] } };
+    const calls: Array<[string, string | undefined]> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const outbound = JSON.parse(String(init?.body));
+      calls.push([outbound.model, outbound.service_tier]);
+      return outbound.model === "subscription"
+        ? Response.json({ error: { message: "quota exceeded", code: "insufficient_quota" } }, { status: 429 })
+        : upstreamCompletion(outbound);
+    }) as typeof fetch;
+    const req = request({ ...body(false), model: "combo/compact--fast" }, undefined, "responses/compact");
+    const response = await handleResponsesCompact(req, settings, { model: "", provider: "" });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(calls).toEqual([["subscription", "express"], ["api-fallback", undefined]]);
+  });
+
   test("a bare source model remembered as a combo target takes the portable path even on a same-provider native override", async () => {
     const settings = config();
     settings.providers["openai-apikey"] = {

@@ -62,21 +62,23 @@ function observeMain(percent: number, short = false) {
     undefined, captureMainQuotaWriter("remaining-main"));
 }
 
-test("main admits 95 and 99.9 percent only after explicit opt-in, then blocks at 100", () => {
+test("main explicitly bypasses protection at 95 through 100 percent", () => {
   const cfg = config();
   observeMain(95);
   expect(getMainAccountHardLockStatus(cfg).state).toBe("blocked");
   setCodexAccountUseRemainingQuota(cfg, "__main__", true);
-  expect(getMainAccountHardLockStatus(cfg)).toMatchObject({ enabled: true, state: "ready", thresholds: { short: 100, long: 100 } });
+  expect(getMainAccountHardLockStatus(cfg)).toMatchObject({ enabled: true, state: "ready", thresholds: { short: 90, long: 95 },
+    windows: [{ kind: "long", state: "unlocked", unlockedBy: "use-remaining" }] });
   observeMain(99.9);
   expect(getMainAccountHardLockStatus(cfg).state).toBe("ready");
   observeMain(100);
-  expect(getMainAccountHardLockStatus(cfg).state).toBe("blocked");
+  expect(getMainAccountHardLockStatus(cfg)).toMatchObject({ state: "ready",
+    windows: [{ kind: "long", state: "unlocked", unlockedBy: "use-remaining", percent: 100 }] });
   expect(cfg.codexMainAccountHardLock).toBeUndefined();
   expect(cfg.creditCodexAccountIds).toBeUndefined();
 });
 
-test("short-window protection also moves to 100 and disabling restores configured values", () => {
+test("short-window protection is bypassed and disabling restores enforcement", () => {
   const cfg = config();
   observeMain(95, true);
   setCodexAccountUseRemainingQuota(cfg, "__main__", true);
@@ -125,12 +127,13 @@ test("API persists only selected preference, preserves thresholds, and read stat
   expect(cfg.codexAccountAutoSwitchThresholds).toEqual({ a: 90 });
 });
 
-test("main API opt-in returns the effective 100-percent protection and preserves paid-credit settings", async () => {
+test("main API opt-in returns explicit bypass and preserves paid-credit settings", async () => {
   const cfg = config(); observeMain(95);
   const response = await request(cfg, { id: "__main__", useRemainingQuota: true });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ id: "__main__", useRemainingQuota: true, autoSwitchThreshold: 0,
-    mainAccountHardLock: { enabled: true, state: "ready", thresholds: { short: 100, long: 100 } } });
+    mainAccountHardLock: { enabled: true, state: "ready", thresholds: { short: 90, long: 95 },
+      windows: [{ kind: "long", state: "unlocked", unlockedBy: "use-remaining" }] } });
   expect(configModule.loadConfig().codexUseRemainingQuotaAccountIds).toEqual(["__main__"]);
   expect(cfg.creditCodexAccountIds).toBeUndefined();
 });

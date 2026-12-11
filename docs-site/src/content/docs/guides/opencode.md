@@ -122,8 +122,22 @@ and overrides only conflicting keys for the child process.
 | Relative `{file:…}` paths | Still resolve against the config file that originally defined them |
 
 If a global or project config also defines the provider under `provider.opencodex` or
-`providers.opencodex`, the launcher prints an informational note: the runtime layer from
-`ocx opencode` overrides it for that launch.
+`providers.opencodex`, the launcher prints an informational note with the "wired" line: the runtime
+layer from `ocx opencode` overrides it for that launch.
+
+### When an opencode background service is running
+
+An opencode v2 client normally attaches to a background service that is already running. That
+service loaded its config when it started, so it never sees the runtime layer. Before launching,
+`ocx opencode` asks `opencode service status`. If a service is running and you started an
+interactive session, `run`, `mini`, `debug config` or `debug agents`, the launcher adds
+`--standalone` (a private server that reads the runtime layer) and prints one line saying so.
+A launch that already passes `--standalone` is left as you wrote it. For any other command,
+or a launch with `--server`, the launcher keeps your arguments and, only while a service is
+running, prints a warning in place of the "wired" line, because that service will not load the
+provider.
+Use `ocx export --client opencode` for a block the service reads. If the status check fails or
+times out (opencode v1 has no service), the launch is unchanged.
 
 ## Putting the block into your own config
 

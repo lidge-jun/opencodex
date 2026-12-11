@@ -5,53 +5,15 @@ import { useI18n, type TKey } from "../i18n/shared";
 import { readJsonOrThrow } from "../fetch-json";
 import { Notice } from "../ui";
 
-export type DesktopPickerReason =
-  | "active"
-  | "restart_required"
-  | "unsupported_platform"
-  | "not_first_party"
-  | "integration_off"
-  | "disabled"
-  | "proxy_unavailable"
-  | "mode_not_committed"
-  | "trust_pending"
-  | "trust_declined"
-  | "profile_failed";
+import {
+  isDesktopPickerStatus,
+  type DesktopPickerProfile,
+  type DesktopPickerReason,
+  type DesktopPickerStatus,
+  type DesktopPickerTrust,
+} from "./claude-desktop-picker-status";
 
-export type DesktopPickerTrust = "trusted" | "untrusted" | "unsupported" | "unknown";
-export type DesktopPickerProfile = "absent" | "applied" | "not_selected" | "unsafe";
-
-export interface DesktopPickerStatus {
-  desired: boolean;
-  supported: boolean;
-  trust: DesktopPickerTrust;
-  profile: DesktopPickerProfile;
-  listenerReady: boolean;
-  effective: boolean;
-  reason: DesktopPickerReason;
-  models: number;
-  snapshotAt: number | null;
-  lastBootstrapAt: number | null;
-  hint?: string;
-  residual?: string[];
-}
-
-function isDesktopPickerStatus(value: unknown): value is DesktopPickerStatus {
-  if (typeof value !== "object" || value === null) return false;
-  const v = value as Record<string, unknown>;
-  return typeof v.desired === "boolean"
-    && typeof v.supported === "boolean"
-    && ["trusted", "untrusted", "unsupported", "unknown"].includes(v.trust as string)
-    && ["absent", "applied", "not_selected", "unsafe"].includes(v.profile as string)
-    && typeof v.listenerReady === "boolean"
-    && typeof v.effective === "boolean"
-    && ["active", "restart_required", "unsupported_platform", "not_first_party", "integration_off", "disabled", "proxy_unavailable", "mode_not_committed", "trust_pending", "trust_declined", "profile_failed"].includes(v.reason as string)
-    && typeof v.models === "number" && Number.isFinite(v.models) && v.models >= 0
-    && (v.snapshotAt === null || typeof v.snapshotAt === "number")
-    && (v.lastBootstrapAt === null || typeof v.lastBootstrapAt === "number")
-    && (v.hint === undefined || typeof v.hint === "string")
-    && (v.residual === undefined || (Array.isArray(v.residual) && v.residual.every(item => typeof item === "string")));
-}
+export type { DesktopPickerProfile, DesktopPickerReason, DesktopPickerStatus, DesktopPickerTrust };
 
 function stateKey(reason: DesktopPickerReason): TKey {
   switch (reason) {
@@ -62,6 +24,7 @@ function stateKey(reason: DesktopPickerReason): TKey {
     case "proxy_unavailable": return "claudeDesktop.picker.state.proxyUnavailable";
     case "unsupported_platform": return "claudeDesktop.picker.state.unsupported";
     case "profile_failed": return "claudeDesktop.picker.state.profileFailed";
+    case "ca_unverified": return "claudeDesktop.picker.state.caUnverified";
     case "not_first_party":
     case "integration_off":
     case "disabled":

@@ -49,6 +49,7 @@
  * every OTHER call an upstream emits: the bridge removes only the web_search call it executes.
  */
 import { nextSseBlock, sseDataPayload } from "../server/sse-payload-rewrite";
+import { CLIENT_EXECUTED_CALL_TYPE_SET } from "../responses/client-tool-items";
 import { toolChoiceToolPredicate } from "../types";
 import type {
   OcxConfig,
@@ -158,13 +159,7 @@ export const WEB_SEARCH_BRIDGE_MIXED_TOOLS_ERROR_CODE = "web_search_bridge_mixed
 export const WEB_SEARCH_BRIDGE_ERROR_CODE = "web_search_bridge_failed";
 
 /** Item types whose calls the CLIENT has to execute; any of them alongside a search is mixed. */
-const CLIENT_EXECUTED_ITEM_TYPES = new Set([
-  "function_call",
-  "custom_tool_call",
-  "local_shell_call",
-  "tool_search_call",
-  "computer_call",
-]);
+const CLIENT_EXECUTED_ITEM_TYPES = CLIENT_EXECUTED_CALL_TYPE_SET;
 
 export interface PassthroughWebSearchBridgePlan {
   /** Resolved executor id. Absent credential for that backend leaves the bridge disarmed. */

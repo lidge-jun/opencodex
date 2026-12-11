@@ -44,7 +44,7 @@ passthrough search bridge. `maxSearchesPerTurn` does not grant extra model sends
 exhausted, that search returns an error result without contacting Anthropic. Helper admission does
 not spend the routed model's final-recovery reserve. Standalone `/v1/alpha/search` keeps its existing behavior.
 
-When Codex requests hosted `web_search` for a non-passthrough routed model, opencodex:
+When a Responses client requests hosted `web_search` or `web_search_preview` for a non-passthrough routed model, opencodex:
 
 1. **Drops** the hosted `web_search` tool and exposes a synthetic `web_search(query)` function tool
    to the routed model instead. The original hosted-tool options are retained for the sidecar call.
@@ -96,6 +96,17 @@ The injected result is wrapped in an untrusted-data boundary, length-capped, and
 source URL. In structured-output turns (`json_schema` / `json_object`) it is handed over as compact
 JSON instead of prose. For text-only routed models, the search model is also told to describe
 relevant images in words and include their source URLs.
+
+A turn that searches and then ends on a client tool call leaves Codex holding only the hosted
+`web_search_call` cell, without the result text. On the next request, opencodex puts the result it
+recorded for that cell back in front of the routed model, so it can use the result without
+searching again.
+Recorded results stay in memory only, within a fixed size limit and for at most one hour. They're
+scoped to the conversation and to the calling opencodex API key. A client that reaches a
+loopback-bound proxy without a key, which is how Codex connects by default, gets a separate keyless
+scope per conversation that keyed callers can't read. When no recorded result is available, for
+example after a restart, after expiry, or for a keyless caller outside loopback, the model sees the
+queries and sources with a note that the result text is unavailable.
 
 ```json
 {

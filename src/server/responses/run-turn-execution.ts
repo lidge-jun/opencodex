@@ -26,7 +26,7 @@ import { providerFetch } from "./fetch-helpers";
 import { assignNativeLogConversationId, normalizeLogConversationId } from "../request-log-conversation";
 import { normalizeDeclaredToolName, type AdapterEvent, type OcxProviderContinuationState } from "../../types";
 import { adapterFailureFromMessage, SEND_BUDGET_EXHAUSTED_CODE, SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE, type OcxErrorPayload } from "../../lib/errors";
-import { SendBudgetExhaustedError, markResponseNonReplayable } from "../../lib/upstream-retry";
+import { SendBudgetExhaustedError, markLocalRefusalNonReplayable, markResponseNonReplayable } from "../../lib/upstream-retry";
 import { markRewrittenUpstreamError } from "../../adapters/upstream-http-error";
 import { hasKeyPoolFailover, rotateProviderTransportOn401, rotateProviderTransportOn429 } from "../../providers/key-failover";
 import {
@@ -197,7 +197,7 @@ export async function executeResponsesRunTurn(
         type: "invalid_request_error", code: "unsupported_input_modality", param: null,
         message: "Claude Code CLI does not support images in developer instructions.",
       } }), { status: 400, headers: { "Content-Type": "application/json" } });
-      markResponseNonReplayable(refusal);
+      markLocalRefusalNonReplayable(refusal);
       return refusal;
     }
     let usage: Awaited<ReturnType<typeof claudeUsagePreflight>>;
@@ -220,7 +220,7 @@ export async function executeResponsesRunTurn(
           ...(usage.resetAt ? { "Retry-After": formatClientRetryAfter(Math.max(1, Math.ceil((usage.resetAt - Date.now()) / 1000)))! } : {}),
         },
       });
-      markResponseNonReplayable(refusal);
+      markLocalRefusalNonReplayable(refusal);
       return refusal;
     }
   }

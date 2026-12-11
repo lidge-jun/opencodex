@@ -366,7 +366,7 @@ timing method unknown)** and a visible explanation of the timing method when a r
 | `GET /api/debug/injection-logs` | Read bounded guidance-injection debug entries | — |
 | `GET /api/claude/inbound-debug` | Read Claude inbound debug state and entries | — |
 | `GET /api/usage` | Scan the usage ledger into compact aggregates of readable rows, then incrementally fold verified appends; summarize by preset or inclusive custom window and client surface, with a Codex `accounts` breakdown keyed by stable non-PII log labels | 400 invalid custom bounds; 500 `{ "error": "read_failed" }` if storage cannot be read |
-| `GET /api/usage/devices` | List current Remote Link key IDs and aliases for an authorized dashboard session | 403 without the required dashboard session; 503 if the link store cannot be read |
+| `GET /api/usage/devices` | List the configured key IDs selectable as a usage source for an authorized dashboard session, each with its label (the Remote Link alias, or the configured key name for a key without a link), `linked` and `configured` | 403 without the required dashboard session; 503 if the link store cannot be read |
 | `GET /api/usage/source-facets` | Count recent app and device choices for an authorized dashboard session | 400 for invalid filters; 403 without the required session; 503 if the scan or inventory is unavailable |
 | `GET /api/usage?jev=1` | Project persisted JEV decisions and their physical target sends. Optional `comboId` selects one Combo; `range` accepts `7d`, `30d`, or `all` (default `30d`). | 400 invalid `comboId`; 500 `{ "error": "read_failed" }` if the ledger cannot be read |
 | `GET /api/usage/timeline` | Bucketed usage by model/account; accepts `hours`, `bucketMinutes`, `metric`, `aggregation`, `grouping`, comma-separated `models` and repeated `hiddenProvider` filters | 400 invalid query or limits |
@@ -480,7 +480,7 @@ records identify usage; provider quota percentages remain separate upstream obse
 
 For app and device attribution, `GET /api/usage` accepts both `client` and `device` together.
 `client` is `all`, `codex`, `claude_code`, `claude_desktop`, `grok`, `opencode`, `aside`,
-`other`, or `unknown`. `device` is `all`, `no-key`, `key`, or `unconfigured`; `key` requires exactly one
+`hermes`, `openviking-vlm`, `openviking-planner`, `vikingbot`, `other`, or `unknown`. `device` is `all`, `no-key`, `key`, or `unconfigured`; `key` requires exactly one
 case-sensitive `apiKeyId`. These filters require `surface=all` or an omitted surface and cannot
 be combined with the JEV or failure projections. Invalid or repeated source options return 400.
 The response echoes the applied `sourceFilter` and `legacyUnclassifiedRequests` so consumers can
@@ -496,7 +496,7 @@ parameters and provides counts for a captured 30-day window, the filter echo and
 status. App counts respect the chosen device; device counts respect the chosen app. Individual key
 counts are limited to configured keys. Its `legacyUnclassifiedRequests` is the unclassified subset
 of the Codex option for the chosen device, regardless of the selected app. This endpoint and
-`unconfigured` reports use `no-store`.
+usage reports use `no-store`.
 Configured IDs that cannot be selected exactly, such as IDs with surrounding whitespace, remain in
 the configured snapshot but are omitted from individual device choices and counted in
 `unavailableConfiguredKeys`; they are never silently trimmed or classified as unconfigured.
@@ -504,9 +504,13 @@ If a dashboard session expires during an authorized facets or `unconfigured` sca
 returns 401 instead of the 403 used for a credential that lacks the required dashboard scope.
 For bounded resource use they refuse snapshots with more than 1,024 configured keys, an ID over
 256 characters, or more than 65,536 total ID characters rather than silently truncating them.
+Readers can advertise support for Hermes Agent and OpenViking in the app breakdown with
+`Accept: application/json; ocx-apps=hermes|openviking-vlm|openviking-planner|vikingbot`. Usage reports omit the optional `apps` field
+when any reported app is outside the reader's advertised roster and the original roster.
+
 Client labels are best-effort classifications of inbound headers, not authentication, and raw
 headers are not stored as client attribution. The current classifier recognizes documented Codex,
-Claude and OpenCode signatures; it does not yet identify Grok, Aside or other Chat API apps
+Claude, OpenCode and Hermes Agent signatures and the listed OpenViking originators; it does not yet identify Grok, Aside or other Chat API apps
 automatically, so their unrecognized requests remain `unknown`. The `/v1/usage` data-key endpoint accepts `client`
 and echoes its authenticated-key scope without exposing the key ID. A Remote Link management relay
 accepts new source filters only for its authenticated link key; source-filtered snapshot bounds
@@ -593,6 +597,39 @@ four-rate entries and their optional `promptLengthPricing` policy, keyed by exac
 All four rates must be finite numbers from 0 through 1,000,000, in USD per 1M tokens.
 Unknown fields and malformed rates are rejected. A write preserves other models' overrides
 and returns `{ ok: true, provider, modelId, cost }`; reset returns `cost: null`.
+
+### Automatic prices
+
+A model with no manual price is priced, in this order, from a verified official price, then the
+public models.dev list, then the public OpenRouter list. The lists refresh daily on dashboard reads,
+and seeing an unpriced model can trigger a background fetch. A confirmed miss can trigger another
+fetch after six hours; a failed source can retry after 60 seconds. No request waits on these
+automatic background fetches; only `POST /api/pricing/refresh` waits for both feeds to finish.
+Lists are cached in `price-catalog-cache.json` in the OpenCodex home, so the last snapshot
+remains available offline. Public-list prices are estimates and do not affect routing caps or
+ranking. A manual price always wins and is never scaled.
+
+Each non-combo row of `GET /api/models` carries `price` when a price is known and omits it when not:
+`{ source, input, output, cacheRead, cacheWrite }` in USD per 1M tokens, where `source` is `manual`,
+`official`, `models-dev` or `openrouter`. A public-list price also carries `fetchedAt` (ISO time).
+`multiplier` appears when the provider's relay multiplier was applied, and `apiEquivalent: true` when
+the provider bills through a subscription, so the figure is what the same tokens would cost on the API.
+
+`POST /api/pricing/refresh` forces an immediate refresh of both public lists, waits for both catalog
+fetches to finish, clears the retry cooldowns for models that could not be priced, and returns
+`{ ok: true, sources: { "models-dev": status, "openrouter": status } }`. A source `status` is
+`{ ok: true, fetchedAt, count }` or `{ ok: false, error }`, where `error` is a short code such as
+`fetch_failed`, `bad_json`, `empty` or `http_503`, never a response body.
+
+`PUT /api/providers/{provider}/price-multiplier` accepts `{ multiplier }`, a finite number greater
+than 0 and at most 1000, or `null` to remove it, and returns `{ ok: true, provider, multiplier }`.
+The multiplier models a relay that charges a markup or discount over the vendor's list price. It
+scales official, models.dev and OpenRouter prices for that provider and never a manual price.
+`GET /api/providers/{provider}/model-costs` also returns `priceMultiplier` when one is set. An unset
+multiplier is absent from `config.json`; an invalid stored value is ignored at load with a warning.
+
+`/api/logs` and `/api/usage` cost results add the reasons `online_price_catalog`,
+`relay_price_multiplier` and `subscription_api_equivalent` to `estimateReasons` when they apply.
 
 The **Model price** dialog offers **Automatic**, **Flat rate**, and **Custom threshold**
 prompt-length pricing. Automatic (also the default when the policy is absent) retains catalog
@@ -689,7 +726,21 @@ maps these facts come from. Display name is not part of this route; use
 
 `GET /api/models` reports the exact stored `contextWindowDeclared` separately from the
 effective `contextWindow`. The Models editor starts from the declaration and shows the effective
-window as an inherited hint when no declaration exists. If a save outcome is unknown, or the
+window as an inherited hint when no declaration exists.
+
+Routed rows also carry `capabilitySources`, one label per axis (`contextWindow`,
+`inputModalities`, `reasoningEfforts`): `manual` (an operator declaration), `probed` (a
+declaration written by the capability probe), `reported` (discovery, the registry or provider
+metadata), `inferred` (a context window the catalog estimated under `inferContextWindow`), or
+`unknown`. When the same model id is known elsewhere, `inferredCapabilities` carries the estimate
+for each axis as `{ value, basis: { source, provider, modelId } }`, where `source` is `registry`
+(a built-in original-vendor provider), `vendor` (bundled vendor metadata), `provider` (another
+configured provider's declaration) or `aggregator` (bundled aggregator metadata), in that order of
+authority. Ids match ignoring case, a `vendor/` prefix, dot-versus-hyphen spelling and a `[...]`
+suffix; two sources of the same authority that disagree give no estimate. These estimates are
+display data: they never route a request and never enter the Codex catalog on their own. To use
+one, save it as a declaration (the model-settings route, `modelCapabilities`, or
+`modelReasoningEfforts`) or, for the context window, enable `inferContextWindow`. If a save outcome is unknown, or the
 save succeeded but the model list did not reload, the dialog disables further writes and offers
 a read-only Reload. After a successful reload, reopen the row to inspect the stored values.
 A `catalogRefresh` that failed, or was skipped with `retryable: true`, leaves the save in place and
@@ -810,9 +861,11 @@ already read.
 | --- | --- | --- |
 | `GET /api/providers` | List redacted provider configuration and discovery state | — |
 | `POST /api/providers` | Add or replace one validated provider and optionally make it default | 400 invalid/dangerous destination or config; 409 namespace collision |
-| `PATCH /api/providers?name=...` | Update allowed provider fields (including a merged `headers` block), enabled/default state, or OpenAI account mode | 400 invalid field or transition; 404 unknown provider |
+| `PATCH /api/providers?name=...` | Update allowed provider fields (including a merged `headers` block and merged `modelOpenRouterRouting` entries), enabled/default state, or OpenAI account mode | 400 invalid field or transition; 404 unknown provider |
+| `GET /api/providers/openrouter-endpoints?name=...&model=...` | List the OpenRouter endpoints that serve one model (tag, provider, quantization, input/cache-read/output USD per million tokens, context, uptime) for a canonical OpenRouter provider. Read-only; sends no credential | 400 `not_openrouter` or `invalid_model`; 404 unknown provider or `model_not_found`; 502/504 upstream failure |
 | `DELETE /api/providers?name=...` | Delete a provider, reassigning the default when possible | 404 unknown provider; 409 `last_provider`; 409 `provider_has_dependent_combos` |
 | `POST /api/providers/test?name=...` | Perform a bounded live provider connectivity/model-discovery probe | 404 unknown provider; failures are normally returned as `ok: false` evidence |
+| `POST /api/providers/probe-capabilities` | Probe whether one model accepts an image input and which reasoning efforts it accepts, optionally writing the conclusive results back as labeled declarations (see [Capability probe](#capability-probe)) | 400 invalid request; 404 unknown provider; 409 probe already running for that provider |
 | `GET /api/provider-quotas` | Read provider quota reports; `refresh=1` forces refresh | — |
 | `GET /api/quota-pool` | Read the passive `ocx.quota-pool/1` account quota pool (per-account and pooled windows, opaque account references) from cached evidence only; never probes or refreshes, and ignores `refresh`. Pooled windows are a plan-weighted estimate over the routable accounts' readings from the last 30 minutes, plus an `availability` window while no account can run. Also readable from a Remote Link Child or Hub client at `/api/machine/hub-relay/api/quota-pool` | — |
 | `GET /api/quota-resets` | List recently detected quota-window resets and whether detection is enabled; `limit=<n>` caps the count | 400 invalid `limit` |
@@ -826,6 +879,78 @@ accepts only a boolean or `null` to clear this setting; omission preserves it. A
 also preserves an omitted setting, including the latest stored `false`; an explicit submitted
 boolean wins. See [Context windows on custom providers](/reference/configuration/providers/#context-windows-on-custom-providers)
 for its default-off, custom-provider-only behavior.
+
+Provider PATCH also accepts `openRouterRouting` (an object, or `null` to clear it) and
+`modelOpenRouterRouting`, which merges per model: an entry replaces that model's rule, a `null`
+entry removes it, and `null` for the whole map removes every model rule. The merged row must still be
+a canonical OpenRouter provider on `openai-chat`, so a PATCH that adds routing to a row saved with
+`openai-responses` sends `"adapter": "openai-chat"` in the same body. Endpoint tags such as
+`sail-research/fp4` or `deepinfra/fp8/flex` select one endpoint of a provider;
+`GET /api/providers/openrouter-endpoints` lists them for one model with their per-million prices. See
+[OpenRouter provider routing](/reference/configuration/providers/#openrouter-provider-routing) for
+the preference shape.
+
+#### Capability probe
+
+`POST /api/providers/probe-capabilities` sends a few tiny live requests to one model on one
+configured provider. It reuses the explicit completion diagnostic (`openai-chat` and
+`openai-responses` wires only, 32-token output cap, 20-second deadline per request, no retries),
+changing only the request body. A plain prompt is sent first as a baseline; one probe adds a 1x1 PNG image beside the prompt, and one probe
+per reasoning effort adds `reasoning_effort` (Chat) or `reasoning.effort` (Responses).
+
+Request body:
+
+```json
+{ "name": "my-provider", "model": "vendor/model", "checks": ["image", "reasoning"],
+  "efforts": ["low", "medium", "high"], "confirmMetered": true, "apply": false }
+```
+
+- `checks` defaults to both. `efforts` is valid only with the `reasoning` check, accepts declared
+  effort names (`none`, `minimal`, `low` … `ultra`, at most 6), and defaults to the model's
+  configured ladder. A configured ladder with more than 6 efforts drops `none` and `minimal` first
+  and then keeps the first 6; an empty one, or no ladder, falls back to `low`, `medium`, `high`.
+  With `apply: true` the written ladder holds only the probed efforts that were accepted, so an
+  effort the default left out is removed from the stored ladder.
+- A provider that authenticates with an API key and points at a non-local destination is
+  **metered**. Without `confirmMetered: true` nothing is sent and the response is
+  `{ "applicable": true, "sent": false, "requiresConfirmation": true, "metered": true, "plannedRequests": n }`.
+- OAuth, forward-auth, disabled, and unsupported-adapter providers answer
+  `{ "applicable": false, "reason": ..., "sent": false }` without sending.
+
+When the probe runs, the response is `{ applicable: true, sent: true, metered, provider, model, baseline, image?, reasoning?, applied? }` (`sent: true` means the probe handler proceeded past the applicability and confirmation gates, not that an outbound request necessarily reached the provider — missing or changed credentials or a refused destination stop dispatch before send):
+
+- `baseline.status` reports the plain prompt. Unless it is `accepted`, no variant is sent and every
+  check is `inconclusive`, so an unrelated 400 (an unknown model, say) is never read as "this model
+  rejects images". A baseline that completes without text still counts as accepted. `plannedRequests`
+  counts the baseline.
+
+- `image.status` is `accepted` (the request completed with a text delta), `rejected` (HTTP 400 or 422), or
+  `inconclusive` (timeout, network, 401/403/429/5xx, an incomplete stream, or a completed response
+  with no text delta, which returns `no_content`); `image.error` carries only `{ code, status? }`.
+- `reasoning` lists efforts under `accepted`, `rejected`, and `inconclusive`. A reasoning probe that
+  finishes without text still counts as accepted: the request was admitted and the small output cap
+  can be spent entirely on reasoning.
+- Probes run one at a time. A 401, 403, or 429 (or a missing or changed credential) stops the run,
+  and the remaining efforts are reported as inconclusive.
+- "Accepted" means the upstream did not refuse the field; a gateway that silently ignores
+  `reasoning_effort` reads as accepting every effort. Upstream response and error bodies are never
+  returned or logged.
+
+With `apply: true`, conclusive results are saved. The Codex catalog refresh is best effort; run
+Sync if the catalog remains stale. An accepted image adds `image` to `modelCapabilities[model].inputModalities`; a
+rejected image removes it. Other declared modalities and capability axes are untouched. With no
+declaration, the starting modality is `text`; it is also retained if removing `image` would leave
+no modalities. The reasoning ladder is written to
+`modelReasoningEfforts[model]` (accepted efforts in ladder order) only when every probed effort was
+conclusive. If the stored default is not among the accepted efforts, the probe removes
+`modelDefaultReasoningEfforts[model]`; this removal is not listed in `applied`. A configured alias uses the native model's ladder if efforts are omitted and writes
+under that native model ID; `model` in the response stays as submitted. If the handler's authority check detects that the provider's destination, auth mode, or the model's alias
+target changed while the probe ran (before a later variant probe or before writing conclusive results), nothing is written and the response is 409 with the results; an inconclusive probe with nothing to write can still return 200 with an empty `applied` if no change was already detected.
+`applied` reports what was written. Each written axis is labeled in the provider's
+`modelCapabilityProbes` field; a later manual edit of that axis through `PATCH /api/providers`
+(`modelCapabilities`) or `PUT /api/model-settings` removes the label, as does a provider save that
+changes the labeled declaration or the destination. A provider-form save to the same destination keeps a probe-written
+reasoning ladder and its label.
 
 When Antigravity's quota-summary endpoint has no usable response, quota reports may also include
 per-model Cloud Code Assist usage windows when the model-discovery response provides them. These
@@ -951,7 +1076,8 @@ manager. Its routes are:
 | `GET /api/codex-auth/quota` | Read cached quota state by account | — |
 | `GET /api/codex-auth/low-quota-events?limit=20` | Read only this server’s last 0–100 low-quota log/notice and pause-save events (default 20); includes account id and status (`logged` for the default log-only alert or a host without a supported notifier; `delivered` when the opted-in OS notifier accepted the notice; `failed` when it failed or timed out; `cancelled` when its episode ended first; `succeeded` for a completed pause save) | 400 invalid limit; management authentication required |
 | `GET /api/codex-auth/reset-credits` | Inspect reset-credit eligibility for an account | 400 missing account id; upstream status passthrough; 500 lookup failure |
-| `POST /api/codex-auth/reset-credits/consume` | Consume an eligible reset credit. Optional `operationId` (UUIDv4) makes the redemption idempotent: the same id replays one durable outcome instead of spending a second credit. | 400 missing account id or invalid `operationId`; 409 `identity_mismatch` when the id belongs to another account; upstream status passthrough; 503 `server_busy`, `capacity`, or `unavailable`; 500 consume failure |
+| `POST /api/codex-auth/reset-credits/consume` | Consume an eligible reset credit; the server chooses which one. Optional `operationId` (UUIDv4) makes the redemption idempotent: the same id replays one durable outcome instead of spending a second credit. | 400 missing account id or invalid `operationId`; 409 `identity_mismatch` when the id belongs to another account; 409 `target_mismatch` or `target_conflict` (see below); upstream status passthrough; 503 `server_busy`, `capacity`, or `unavailable`; 500 consume failure |
+| `POST /api/codex-auth/reset-credits/consume-selected` | Consume the one credit named by the required `creditId`, using the required UUIDv4 `operationId` for retries. | 400 missing account id, missing or invalid `creditId` or `operationId`; 409 `target_mismatch` or `target_conflict` (see below); a server that predates this route answers 404 and spends nothing; other failures as on `/consume` |
 | `POST /api/codex-auth/login` | Start Codex login or reauthentication | 400 invalid request; conflict/busy login states |
 | `POST /api/codex-auth/login/code` | Submit a manual code for a Codex login flow | 400 invalid flow/code |
 | `POST /api/codex-auth/login/cancel` | Cancel only the pending Codex login identified by `{ "flowId": "..." }` | 400 missing, unknown, or non-pending flow ID |
@@ -971,6 +1097,33 @@ original upstream request ID and records the outcome under that same identity, s
 requests with the original ID or a known alias replay the stored result without another
 consume request. A previously unseen ID supplied after settlement starts a new explicit
 redemption; clients retrying an existing action should keep its ID.
+
+`creditId` and `operationId` are independent: `creditId` selects which credit to spend,
+`operationId` identifies retries, and neither stands in for the other. Send a chosen credit
+only to `/consume-selected`: a server from before that route ignores `creditId` on
+`/consume` and spends a credit of its own choosing. Clients must not retry a
+`/consume-selected` 404 on `/consume`.
+
+An `operationId` is bound to the target it was first sent with: one chosen `creditId`, or
+the server's choice on `/consume`. Reusing it for a different credit, or for a generic
+consume, returns 409 `target_mismatch`. While an earlier operation on the same account is
+still unresolved, a new `operationId` for a different target returns 409
+`target_conflict` instead of joining it as an alias. A `/consume` request without an
+`operationId` also returns 409 `target_conflict` while a chosen-credit operation on that account is
+unresolved, because it has no ID to recover the earlier attempt with. In all these cases nothing is spent and
+neither the recorded outcome nor the earlier operation's ID answers the new request. To
+finish the earlier attempt, retry it with its original `operationId` on its original
+route and target; do not switch to a generic consume.
+
+Before downgrading to a release without selected redemption, resolve any uncertain selected redemption by retrying its original operation ID until it settles: older releases do not consult the ledger for generic redemptions.
+
+The dashboard's **Reset Credits** dialog lists
+credits by expiry, soonest first, with credits that have no expiry last, and preselects the
+earliest eligible one. When the inspection returns no credit IDs, the dialog offers no
+individual choice and only confirms a generic `/consume`.
+`ocx account reset-credits main --consume --yes --credit-id <credit-id> --operation-id <uuid>` (or an account ID in
+place of `main`) is the terminal equivalent of choosing a credit and calls `/consume-selected`.
+Keep the same UUIDv4 and credit ID when retrying an uncertain result.
 
 After a confirmed manual `reset`, OpenCodex checks fresh usage for that same account
 and can reconcile its eligible pre-existing shared reset-derived cooldown immediately.

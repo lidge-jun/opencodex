@@ -56,6 +56,7 @@ mod recovery_activity;
 mod recovery_presence;
 mod resolve;
 mod runtime_stop;
+mod service_resume;
 mod sidecar;
 mod startup;
 mod supervisor;

@@ -24,6 +24,11 @@ export const RESPONSES_CORE_MODULES = [
   "native-replay-guard.ts",
   // Reached from passthrough delivery: opt-in estimated usage for providers that omit it (#7427).
   "estimated-usage.ts",
+  // Reached from request preparation and compact: hard-lock side-request reroute of routed sessions.
+  "hard-lock-session-provenance.ts",
+  "hard-lock-side-reroute.ts",
+  // Reached from request normalization: routed roster guidance while the hard lock blocks.
+  "hard-lock-roster-guidance.ts",
   "native-steering.ts",
   "native-steering-settings.ts",
   "native-steering-policy.ts",
@@ -57,7 +62,15 @@ export const RESPONSES_CORE_MODULES = [
   "jev-model-invoke.ts",
   // Reached from core-combo.ts: JEV effort choices and resolved native quota identity.
   "jev-combo-choice.ts",
+  // Reached from core-combo.ts: the operator deniedModels policy inside a Combo ladder (#9218).
+  "combo-model-denial.ts",
+  // Reached from core-combo.ts: the fallback-policy guard on primary and JEV reselection hops (#9218).
+  "combo-hop-check.ts",
   "request-prepare.ts",
+  // Reached from request-prepare.ts: leaving the Antigravity direct lane on a reroute (#9218).
+  "request-prepare-direct-lane.ts",
+  "input-admission-response.ts",
+  "codex-daybreak-wire.ts",
   "replay-owner.ts",
   // Reached from request-prepare.ts and compact.ts: the eager Codex MCP catalog diagnostic (#8133).
   "codex-tool-catalog.ts",
@@ -109,6 +122,7 @@ export const RESPONSES_CORE_MODULES = [
   "buffered-sse-json.ts",
   "terminal-error-redaction.ts",
   "non-replayable-error.ts",
+  "native-terminal-replay.ts",
   "sidecar-execution.ts",
   "sidecar-send-budget.ts",
   "completion-policy.ts",

@@ -5,6 +5,7 @@ import { NestedConfigMutationError, prepareConfigMutationDatabasePathForWrite } 
 import { initializeConfigGeneration } from "./generation";
 import {
   compareCodexResetCreditRecoveryGenerationOrder,
+  isCodexResetCreditId,
   isCodexResetCreditOperationId,
   snapshotCodexResetCreditRecoveryGeneration,
   type CodexResetCreditConsumeCode,
@@ -93,14 +94,22 @@ export type ManualResetCreditOperationIdentity = Readonly<{
   accountId: string;
   chatgptAccountId: string;
   operationId: string;
+  /** Selected upstream credit; absent means upstream chooses. Only `open` reads it. */
+  creditId?: string;
 }>;
 
+/**
+ * `target-mismatch`: the caller id is already bound to another target. `target-conflict`: a new
+ * caller id would join an unresolved operation whose target differs. Neither writes anything.
+ */
 export type OpenManualResetCreditOperationResult =
   | Readonly<{ kind: "execute"; operationId: CodexReservedOperationId; resumed: boolean }>
   | Readonly<{ kind: "terminal"; operationId: CodexReservedOperationId; code: CodexResetCreditConsumeCode }>
-  | Readonly<{ kind: "capacity" | "identity-mismatch" | "unavailable" }>;
+  | Readonly<{ kind: "capacity" | "identity-mismatch" | "target-mismatch" | "target-conflict" | "unavailable" }>;
 
 const TABLE_NAME = "reset_credit_operations";
+const DOWNGRADE_BARRIER_NAME = "reset_credit_selected_guard";
+const CREATE_DOWNGRADE_BARRIER = `CREATE INDEX ${DOWNGRADE_BARRIER_NAME} ON ${TABLE_NAME}(account_key)`;
 const CREATE_TABLE = `CREATE TABLE main.reset_credit_operations (
     account_key TEXT PRIMARY KEY,
     operation_kind TEXT NOT NULL CHECK (operation_kind IN ('recovery', 'manual')),
@@ -138,6 +147,30 @@ const CREATE_MANUAL_ID_TABLE = `CREATE TABLE main.reset_credit_manual_operation_
     updated_at INTEGER NOT NULL CHECK (updated_at >= created_at)
   ) STRICT, WITHOUT ROWID`;
 const EXPECTED_MANUAL_ID_SCHEMA_SQL = CREATE_MANUAL_ID_TABLE.replace("main.", "");
+// One row per canonical manual operation that selected a credit; no row means upstream
+// chooses. Aliases join only a same-target canonical, so the canonical row covers them.
+// `target_key` is a digest, so the opaque upstream credit id is never persisted.
+const TARGET_TABLE_NAME = "reset_credit_manual_operation_targets";
+const CREATE_TARGET_TABLE = `CREATE TABLE main.reset_credit_manual_operation_targets (
+    canonical_operation_id TEXT PRIMARY KEY,
+    account_key TEXT NOT NULL,
+    target_key TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID`;
+const EXPECTED_TARGET_SCHEMA_SQL = CREATE_TARGET_TABLE.replace("main.", "");
+const SELECT_TARGET = `
+  SELECT account_key, target_key
+    FROM main.reset_credit_manual_operation_targets
+   WHERE canonical_operation_id = ?
+   LIMIT 2`;
+const SELECT_ALL_TARGETS = `
+  SELECT canonical_operation_id, account_key, target_key
+    FROM main.reset_credit_manual_operation_targets
+   ORDER BY canonical_operation_id
+   LIMIT ${MAX_MANUAL_RESET_CREDIT_OPERATION_IDS + 1}`;
+const INSERT_TARGET = `
+  INSERT INTO main.reset_credit_manual_operation_targets (
+    canonical_operation_id, account_key, target_key
+  ) VALUES (?, ?, ?)`;
 const PRIOR_TABLE_NAME = "reset_credit_operations_legacy_v2";
 const PRIOR_CREATE_TABLE = `CREATE TABLE reset_credit_operations (
     account_key TEXT PRIMARY KEY,
@@ -312,6 +345,12 @@ const MANUAL_ID_COLUMNS = Object.freeze([
   Object.freeze({ name: "updated_at", type: "INTEGER", notnull: 1, pk: 0 }),
 ]);
 
+const TARGET_COLUMNS = Object.freeze([
+  Object.freeze({ name: "canonical_operation_id", type: "TEXT", notnull: 1, pk: 1 }),
+  Object.freeze({ name: "account_key", type: "TEXT", notnull: 1, pk: 0 }),
+  Object.freeze({ name: "target_key", type: "TEXT", notnull: 1, pk: 0 }),
+]);
+
 const LEGACY_COLUMNS = Object.freeze([
   Object.freeze({ name: "account_key", type: "TEXT", notnull: 1, pk: 1 }),
   Object.freeze({ name: "credential_generation", type: "INTEGER", notnull: 1, pk: 0 }),
@@ -350,6 +389,14 @@ function manualPhysicalAccountKey(chatgptAccountId: string): string {
   return createHash("sha256")
     .update(`codex-reset-credit-manual-physical\0${normalized}`)
     .digest("hex");
+}
+
+/** Digest of the selected credit, or undefined when upstream chooses. */
+function manualTargetKey(identity: ManualResetCreditOperationIdentity): string | undefined {
+  const creditId = (identity as unknown as Record<string, unknown>).creditId;
+  if (creditId === undefined) return undefined;
+  if (!isCodexResetCreditId(creditId)) throw new TypeError("invalid manual reset-credit credit id");
+  return createHash("sha256").update(`codex-reset-credit-manual-target\0${creditId}`).digest("hex");
 }
 
 function isGenerationNumber(value: unknown): value is number {
@@ -607,13 +654,19 @@ function isExactPriorSchema(database: Database, schema: SchemaObjectRow): boolea
 type PrimaryTableInitialization = "created" | "migrated" | "existing";
 
 function assertCanonicalTable(database: Database): PrimaryTableInitialization {
-  const schemaRows = database.query<SchemaObjectRow, [string, string]>(`
+  const schemaObjects = database.query<SchemaObjectRow, [string, string]>(`
     SELECT type, name, tbl_name, sql
       FROM main.sqlite_schema
      WHERE name = ? COLLATE NOCASE OR tbl_name = ? COLLATE NOCASE
      ORDER BY type, name
      LIMIT 4
   `).all(TABLE_NAME, TABLE_NAME);
+  const barriers = schemaObjects.filter(row => row.name === DOWNGRADE_BARRIER_NAME);
+  if (barriers.length > 1 || barriers.some(row => row.type !== "index"
+    || row.tbl_name !== TABLE_NAME || row.sql !== CREATE_DOWNGRADE_BARRIER)) {
+    throw new Error("invalid reset-credit downgrade barrier");
+  }
+  const schemaRows = schemaObjects.filter(row => row.name !== DOWNGRADE_BARRIER_NAME);
   let initialization: PrimaryTableInitialization;
   if (schemaRows.length === 0) {
     database.exec(CREATE_TABLE);
@@ -665,6 +718,28 @@ function ensureManualIdTable(database: Database, allowCreate: boolean): boolean 
   return created;
 }
 
+/** Created on first use by any version: a ledger without it has never recorded a selection. */
+function ensureTargetTable(database: Database): void {
+  const schemaRows = database.query<SchemaObjectRow, [string, string]>(`
+    SELECT type, name, tbl_name, sql
+      FROM main.sqlite_schema
+     WHERE name = ? COLLATE NOCASE OR tbl_name = ? COLLATE NOCASE
+     ORDER BY type, name
+     LIMIT 4
+  `).all(TARGET_TABLE_NAME, TARGET_TABLE_NAME);
+  if (schemaRows.length === 0) {
+    database.exec(CREATE_TARGET_TABLE);
+  } else if (schemaRows.length !== 1
+    || schemaRows[0]?.type !== "table"
+    || schemaRows[0]?.name !== TARGET_TABLE_NAME
+    || schemaRows[0]?.tbl_name !== TARGET_TABLE_NAME
+    || schemaRows[0]?.sql !== EXPECTED_TARGET_SCHEMA_SQL) {
+    throw new Error("invalid manual reset-credit operation target schema");
+  }
+  assertColumnLayout(database, TARGET_TABLE_NAME, TARGET_COLUMNS);
+  assertNoLedgerTriggers(database, TARGET_TABLE_NAME);
+}
+
 function initializeTable(
   database: Database,
   validationScope: ResetCreditOperationKind,
@@ -678,8 +753,14 @@ function initializeTable(
      WHERE name = ? COLLATE NOCASE OR tbl_name = ? COLLATE NOCASE
      LIMIT 1
   `).get(MANUAL_ID_TABLE_NAME, MANUAL_ID_TABLE_NAME) !== null;
+  const targetSchemaPresentBefore = database.query<{ present: number }, [string, string]>(`
+    SELECT 1 AS present
+      FROM main.sqlite_schema
+     WHERE name = ? COLLATE NOCASE OR tbl_name = ? COLLATE NOCASE
+     LIMIT 1
+  `).get(TARGET_TABLE_NAME, TARGET_TABLE_NAME) !== null;
   const primaryInitialization = assertCanonicalTable(database);
-  if (primaryInitialization !== "existing" && manualSchemaPresentBefore) {
+  if (primaryInitialization !== "existing" && (manualSchemaPresentBefore || targetSchemaPresentBefore)) {
     throw new Error("invalid partial reset-credit operation ledger schema");
   }
   const rows = database.query<ResetCreditOperationRow, []>(SELECT_ALL).all();
@@ -701,6 +782,7 @@ function initializeTable(
   }
 
   const manualTableCreated = ensureManualIdTable(database, primaryInitialization !== "existing");
+  ensureTargetTable(database);
   if (manualTableCreated) {
     for (const record of records.values()) {
       if (record.operationKind !== "manual") continue;
@@ -754,6 +836,24 @@ function initializeTable(
         || current.operationId !== record.canonicalOperationId) {
         throw new Error("invalid manual reset-credit operation identity state");
       }
+    }
+  }
+  const targetRows = database.query<{
+    canonical_operation_id: unknown;
+    account_key: unknown;
+    target_key: unknown;
+  }, []>(SELECT_ALL_TARGETS).all();
+  if (targetRows.length > MAX_MANUAL_RESET_CREDIT_OPERATION_IDS) {
+    throw new Error("invalid manual reset-credit operation target capacity");
+  }
+  for (const row of targetRows) {
+    const canonical = typeof row.canonical_operation_id === "string"
+      ? manualIds.get(row.canonical_operation_id)
+      : undefined;
+    if (!canonical || canonical.canonicalOperationId !== canonical.operationId
+      || canonical.accountKey !== row.account_key
+      || typeof row.target_key !== "string" || !ACCOUNT_KEY_PATTERN.test(row.target_key)) {
+      throw new Error("invalid manual reset-credit operation target state");
     }
   }
   for (const record of records.values()) {
@@ -893,6 +993,29 @@ function isThenable(value: unknown): boolean {
 
 type Synchronous<T> = T extends PromiseLike<unknown> ? never : T;
 
+// Old readers reject any extra schema object on the primary table. Keep this index
+// precisely while a selected operation is unresolved, in the ledger transaction.
+function synchronizeDowngradeBarrier(database: Database): void {
+  const unresolved = database.query(`
+    SELECT 1 FROM main.reset_credit_operations AS operations
+    JOIN main.reset_credit_manual_operation_targets AS targets
+      ON targets.canonical_operation_id = operations.operation_id
+      AND targets.account_key = operations.account_key
+    WHERE operations.operation_kind = 'manual' AND operations.state IN ('pending', 'ambiguous')
+    LIMIT 1
+  `).get() !== null;
+  const marker = database.query<SchemaObjectRow, [string]>(
+    "SELECT type, name, tbl_name, sql FROM main.sqlite_schema WHERE name = ? COLLATE NOCASE",
+  ).get(DOWNGRADE_BARRIER_NAME);
+  if (marker && (marker.type !== "index" || marker.name !== DOWNGRADE_BARRIER_NAME
+    || marker.tbl_name !== TABLE_NAME || marker.sql !== CREATE_DOWNGRADE_BARRIER)) {
+    throw new Error("invalid reset-credit downgrade barrier");
+  }
+  const present = marker !== null;
+  if (unresolved && !present) database.exec(CREATE_DOWNGRADE_BARRIER);
+  if (!unresolved && present) database.exec(`DROP INDEX main.${DOWNGRADE_BARRIER_NAME}`);
+}
+
 function withLedger<T>(validationScope: ResetCreditOperationKind, operation: (
   database: Database,
   recordCount: number,
@@ -912,6 +1035,7 @@ function withLedger<T>(validationScope: ResetCreditOperationKind, operation: (
     if (isThenable(value) || !database.inTransaction) {
       throw new Error("reset-credit operation ledger work escaped its synchronous transaction");
     }
+    synchronizeDowngradeBarrier(database);
     database.exec("COMMIT");
     transactionOpen = false;
     return value;
@@ -1193,10 +1317,22 @@ export function openManualResetCreditOperation(
   now = Date.now(),
 ): OpenManualResetCreditOperationResult {
   const owner = snapshotManualIdentity(identity);
+  const targetKey = manualTargetKey(identity);
   if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("invalid reset-credit operation timestamp");
   try {
     return withLedger("manual", (database, recordCount, manualIdCount) => {
       reportManualHistoryCapacity(manualIdCount);
+      const targetOf = (canonicalOperationId: string): string | undefined => {
+        const rows = database.query<{ account_key: unknown; target_key: unknown }, [string]>(SELECT_TARGET)
+          .all(canonicalOperationId);
+        if (rows.length === 0) return undefined;
+        const row = rows[0]!;
+        if (rows.length > 1 || row.account_key !== owner.accountKey
+          || typeof row.target_key !== "string" || !ACCOUNT_KEY_PATTERN.test(row.target_key)) {
+          throw new Error("invalid manual reset-credit operation target");
+        }
+        return row.target_key;
+      };
       const admitNewCallerId = () => {
         if (manualIdCount >= MAX_MANUAL_RESET_CREDIT_OPERATION_IDS) {
           return Object.freeze({ kind: "capacity" as const });
@@ -1245,6 +1381,12 @@ export function openManualResetCreditOperation(
           createdAt: now,
           updatedAt: now,
         }));
+        if (targetKey !== undefined) {
+          const inserted = database.query(INSERT_TARGET).run(owner.operationId, owner.accountKey, targetKey);
+          if (inserted.changes !== 1 || targetOf(owner.operationId) !== targetKey) {
+            throw new Error("manual reset-credit operation target write did not persist");
+          }
+        }
         return Object.freeze({
           kind: "execute" as const,
           operationId: owner.operationId as CodexReservedOperationId,
@@ -1256,6 +1398,11 @@ export function openManualResetCreditOperation(
       if (knownIdentity) {
         if (knownIdentity.accountKey !== owner.accountKey) {
           return Object.freeze({ kind: "identity-mismatch" as const });
+        }
+        // Before replay or resume: a recorded outcome or durable id for one target
+        // must never answer, or be resent for, another.
+        if (targetOf(knownIdentity.canonicalOperationId) !== targetKey) {
+          return Object.freeze({ kind: "target-mismatch" as const });
         }
         if (knownIdentity.terminalCode !== undefined) {
           return Object.freeze({
@@ -1284,6 +1431,11 @@ export function openManualResetCreditOperation(
         if (!isTerminal(current)) {
           const rejected = admitNewCallerId();
           if (rejected) return rejected;
+          // Joining sends the canonical id; across targets it would also be the wrong
+          // request. The unresolved operation still blocks a fresh spend, as before.
+          if (targetOf(current.operationId) !== targetKey) {
+            return Object.freeze({ kind: "target-conflict" as const });
+          }
           insertManualIdRecord(database, Object.freeze({
             operationId: owner.operationId,
             accountKey: owner.accountKey,
@@ -1336,6 +1488,32 @@ export function openManualResetCreditOperation(
   } catch (error) {
     warnLedgerUnavailable(error);
     return Object.freeze({ kind: "unavailable" });
+  }
+}
+
+/**
+ * Whether this physical account holds an unsettled targeted manual redemption (the same set
+ * the downgrade barrier tracks). An unkeyed consume has no id to recover with, so it must not
+ * start a fresh spend while one of these is pending or ambiguous.
+ */
+export function unresolvedTargetedResetCreditOperation(
+  chatgptAccountId: string,
+): "unresolved" | "clear" | "unavailable" {
+  if (typeof chatgptAccountId !== "string") throw new TypeError("invalid manual reset-credit credential identity");
+  const key = manualPhysicalAccountKey(chatgptAccountId);
+  try {
+    return withLedger("manual", database => (database.query<unknown, [string]>(`
+      SELECT 1 FROM main.reset_credit_operations AS operations
+      JOIN main.reset_credit_manual_operation_targets AS targets
+        ON targets.canonical_operation_id = operations.operation_id
+        AND targets.account_key = operations.account_key
+      WHERE operations.account_key = ? AND operations.operation_kind = 'manual'
+        AND operations.state IN ('pending', 'ambiguous')
+      LIMIT 1
+    `).get(key) !== null ? "unresolved" as const : "clear" as const));
+  } catch (error) {
+    warnLedgerUnavailable(error);
+    return "unavailable";
   }
 }
 

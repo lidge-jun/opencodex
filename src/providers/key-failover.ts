@@ -34,6 +34,7 @@ import { ProviderApiKeyPausedError } from "./api-key-pause-state";
 // probe machinery onto it.
 import { cachedApiKeyQuota } from "./quota-key-accounts";
 import { isDisplayOnlyQuota } from "./quota-types";
+import { turnReplayRefusal } from "../lib/turn-replay-gate";
 
 // ---- cooldown state (api-key-cooldowns.ts; a running server persists it until expiry) ----
 
@@ -344,7 +345,8 @@ export function isOpenCodeGoDestination(
 const DEFAULT_TRANSIENT_RETRY = {
   enabled: true,
   attempts: 3,
-} as const satisfies Required<TransientRetryPolicy>;
+  holdMaxMs: 10_000,
+} as const satisfies ResolvedTransientRetryPolicy;
 
 /**
  * Default used when a provider opts in with a bare `retryOnReset: {}`: one replacement for
@@ -751,8 +753,11 @@ export function rateLimitRetryPolicyFor(
   return null;
 }
 
+type ResolvedTransientRetryPolicy = Required<Pick<TransientRetryPolicy, "enabled" | "attempts" | "holdMaxMs">>
+  & Pick<TransientRetryPolicy, "overloadBackoff">;
+
 /** Configured total sends for key-auth OpenAI adapters and explicitly opted-in ChatGPT subscriptions. */
-export function transientRetryPolicyFor(provider: OcxProviderConfig): Required<TransientRetryPolicy> | null {
+export function transientRetryPolicyFor(provider: OcxProviderConfig): ResolvedTransientRetryPolicy | null {
   const policy = provider.transientRetryOn5xx;
   if (!policy || policy.enabled === false) {
     return null;
@@ -772,6 +777,9 @@ export function transientRetryPolicyFor(provider: OcxProviderConfig): Required<T
   return {
     enabled: policy.enabled ?? DEFAULT_TRANSIENT_RETRY.enabled,
     attempts: policy.attempts ?? DEFAULT_TRANSIENT_RETRY.attempts,
+    holdMaxMs: policy.holdMaxMs ?? DEFAULT_TRANSIENT_RETRY.holdMaxMs,
+    ...(policy.overloadBackoff === "extended" && policy.attempts !== undefined && isCanonicalOpenAiForwardProvider(provider)
+      ? { overloadBackoff: policy.overloadBackoff } : {}),
   };
 }
 
@@ -1019,6 +1027,8 @@ export function rotateProviderTransportOn429(
   routedProvider: OcxProviderTransport,
   options: RotateProviderTransportOptions = {},
 ): OcxProviderTransport | null {
+  // A rotated key exists to send the same turn again; a sealed turn may not be sent again.
+  if (turnReplayRefusal() !== undefined) return null;
   const rotated = rotateKeyOn429(
     config,
     providerName,
@@ -1040,6 +1050,7 @@ export function rotateProviderTransportOn401(
   routedProvider: OcxProviderTransport,
   options: Omit<RotateProviderTransportOptions, "retryAfter"> = {},
 ): OcxProviderTransport | null {
+  if (turnReplayRefusal() !== undefined) return null;
   const rotated = rotateKeyOn401(config, providerName, options.now, options.attemptedKey,
     options.attemptedSelection ?? routedProvider._apiKeyAttempt);
   if (!rotated) return null;

@@ -178,6 +178,7 @@ const commandRunners: Record<string, CommandRunner> = {
     if (!deps.head.resolveArgs) return 64;
     return await deps.handleResolve(deps.head.resolveArgs);
   },
+  batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
   restore: async deps => {
     const restoreArgs = deps.args.slice(1);
@@ -946,6 +947,10 @@ const commandRunners: Record<string, CommandRunner> = {
     if (deps.args[1] === "intercept") {
       const { handleClaudeInterceptCommand } = await import("./integrations");
       return await handleClaudeInterceptCommand(deps.args.slice(2));
+    }
+    if (deps.args[1] === "remote") {
+      const { handleClaudeRemoteCommand } = await import("./claude-remote");
+      return await handleClaudeRemoteCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
     }
     if (deps.args[1] === "config") {
       const { handleClaudeConfigCommand } = await import("./integrations");

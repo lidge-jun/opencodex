@@ -5,6 +5,38 @@ description: 제공자 설정, 자격 증명, 할당량, 모델 카탈로그 명
 
 이 명령들은 상위 제공자를 설정하고, 계정을 인증하고, 자격 증명 풀을 관리하고, Codex에 노출되는 모델 카탈로그를 제어합니다.
 
+## 급하지 않은 텍스트 작업을 Batch로 맡기기
+
+`ocx batch`는 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다. Batch는 기본적으로 꺼져 있습니다. 켜려면 `config.json`에 다음을 추가하세요.
+
+```json
+{ "openaiBatch": { "enabled": true } }
+```
+
+[Batch 지원 모델](https://platform.openai.com/docs/guides/batch)을 선택하고 먼저 미리보기를 실행하세요. 미리보기는 설정, 키, 네트워크가 필요 없습니다.
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt "세 줄로 요약" --file one.txt --file two.txt --dry-run
+```
+
+미리보기는 전송 없이 파일과 건수를 보여줍니다. 제출은 직접 실행하는 유료 작업입니다. 직접 연 터미널에서 `--dry-run`을 빼고 실행하면 한 번 제출하고 `batch_…` 접수 번호를 돌려줍니다. 코딩 에이전트나 CI가 시작한 제출은 거부하므로, Codex는 미리보기를 준비하고 결과를 읽을 수는 있지만 크레딧을 쓸 수는 없습니다. 파일이 없으면 지시문 하나를 제출합니다. 지정한 UTF-8 텍스트 파일마다 내용과 짧은 파일명, 공통 지시문만 전송합니다. 접수 후 PC를 꺼도 되며, 24시간 처리 기한에 일부만 완료될 수도 있습니다. 대화 기록이나 폴더 전체는 보내지 않으며 대화형 도구 작업은 대상이 아닙니다.
+
+지시문 내용이 실제로 `--`로 시작하면 `--prompt=TEXT` 형식을 사용하세요.
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt="-- 세 줄로 요약" --file one.txt --dry-run
+```
+
+제출 출력을 보관하세요. 접수 번호, 상태, 입력 파일 ID가 함께 나옵니다. `--json > batch-receipt.json`을 붙이면 `job.id`와 `job.input_file_id`가 담긴 JSON 접수증을 파일로 저장할 수 있습니다.
+
+제출한 항목은 OpenCodex 사용 기록에 `openai-apikey`의 `ocx-batch` 요청으로, 사용량 미보고 상태로 남습니다. OpenAI는 작업이 끝나야 토큰 수를 알려주므로 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
+
+Batch는 `api.openai.com`에 직접 연결합니다. 제공자 프록시, 전역 `proxy`, 또는 `HTTPS_PROXY`/`ALL_PROXY` 변수가 이 호스트에 적용되면 모든 명령이 키를 읽기 전에 거부합니다. 허용하려면 `openai-apikey` 제공자의 `proxy`를 `"direct"`로 설정하거나 `noProxy`에 `api.openai.com`을 넣으세요.
+
+나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID` 또는 `ocx batch results BATCH_ID --json`을 실행하면 상태와 항목별 성공·실패 결과를 볼 수 있습니다. `ocx batch list`는 해당 프로젝트의 OpenCodex 작업 목록을 보여주며, `--after BATCH_ID`로 다음 페이지를 읽습니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
+
+작업 생성 오류가 `input_file_id`를 알려준 경우에는 그 ID를 `ocx batch list`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 목록만으로 자신의 작업을 식별할 수 없습니다. 후보 접수 번호를 `status`와 `results`로 조회하고 세부 정보와 출력이 원래 작업에 맞는지 확인하세요. 여전히 구분이 어렵다면 같은 작업을 자동으로 다시 제출하지 마세요.
+
 ## 제공자
 
 ### `ocx provider <subcommand>`
@@ -107,19 +139,10 @@ ocx login anthropic
 
 이 기본값은 메인 계정을 완전히 소진했을 때 Codex Desktop에서 벌어지는 일 때문입니다. ChatGPT
 계정 창이 **0%**를 보고하면 Desktop은 전송 버튼을 비활성화하고, 창이 리셋될 때까지 그 계정으로
-턴을 보낼 수 없습니다. ocx 트래픽이 그 지점까지 닿지 않게 막아 계정을 계속 쓸 수 있게
-유지합니다 ([#5694](https://github.com/lidge-jun/opencodex/issues/5694)). 대가는 Luna
+턴을 보낼 수 없습니다. ocx 트래픽이 그 지점에 도달하기 전에 줄일 수 있습니다 ([#5694](https://github.com/lidge-jun/opencodex/issues/5694)). 대가는 Luna
 Reserve입니다. 차단 중에는 그 메인 계정의 Reserve를 활성화할 수 없으므로, 메인 계정을 끝까지
 쓰고 Reserve로 넘어가려면 스위치를 끄세요.
 
-**5h 창과 주간 창은 각각 따로 차단합니다.** 5h 창이 90%, 주간 창이 98%에 닿으면 다른 창에 여유가
-있어도 바로 차단합니다. 월간 전용 계정은 월간을 기준으로 합니다. 차단한 창이 모두 새 사용률
-각 기준 미만(0% 리셋 포함)을 보고하면 자동으로 차단을 풀고, 스위치는 켜 둡니다. 이후 다시 각 기준에
-닿으면 차단합니다. 5h 수치를 읽지 못해도 주간 차단은 그대로 유지됩니다.
-`config.json`의 `codexMainAccountHardLockThresholds`에 `short`와 `long`을 설정할 수 있습니다.
-기본값은 `{ "short": 90, "long": 98 }`입니다. 둘 다 80~100 범위의 정수여야 하고,
-`short`는 `long`보다 클 수 없습니다. 생략한 값은 기본값을 사용합니다. 설정 API도 같은 객체를
-받으며 `mainAccountHardLock.thresholds`에 실제 적용값을 반환합니다.
 
 같은 리셋 구간에서 최신 사용량이 1%포인트 이상 늘었는데 이 프록시를 통한 메인 계정 활동이
 최근에 없었다면 대시보드와 `ocx status`에 **opencodex 밖에서 사용량이 늘었을 수 있음**을 표시합니다.
@@ -130,10 +153,7 @@ Reserve입니다. 차단 중에는 그 메인 계정의 Reserve를 활성화할 
 `externalUsage` 알림을 `mainAccountHardLock`에 담습니다.
 
 값이 빠진 응답을 0%로 보지 않으며, 이미 확인한 차단 수치를 누락된 응답만으로 지우지도 않습니다.
-예정된 리셋 시간이 지났다는 이유만으로 풀지는 않습니다. 차단 중에는 1분 주기 점검이
-알려진 차단 창의 리셋 시각까지 기다린 뒤 계정의 실제 사용량을 확인합니다. 이후에도 차단 상태이거나
-미래 리셋 시각을 모르면 5·10·20·40·60분 간격으로 재시도하며, 더 긴 `Retry-After`가 있으면
-프로필 및 토큰 준비도 그 시각까지 미룹니다. 유효한 최신 수치나 창이 없음을 명시한 응답만 차단을 해제합니다.
+알려진 리셋 시간이 지나면 해당 창은 차단을 풀고 새 사용량 조회를 요청합니다. 유효한 최신 수치나 창이 없음을 명시한 응답도 차단을 해제할 수 있습니다.
 Pool 모드에서 사용량 조회의 `--refresh`는 캐시 유효기간을 무시하지만 실패 후 대기 시간은 지킵니다.
 조회가 연기되면 새 진단 시도로 기록하지 않습니다.
 일시정지, 재인증, 서버의 사용량 제한은 별도로 적용됩니다.
@@ -519,3 +539,6 @@ ocx models remove deepseek/deepseek-v4 --yes
 일반 토큰 갱신은 기록을 유지합니다. 재로그인·삭제·계정 교체는 이전 기록과 분리합니다. 네이티브 메인 계정과 로그인 저장 전 조회는 포함하지 않습니다. 기록이 없다는 것은 관측 부족이며 사용량 0을 뜻하지 않습니다. 이 명령은 쿼터를 소비하지 않습니다. 관측을 바탕으로 한 용량 추정에는 아래 한계가 적용됩니다.
 
 같은 초기화 구간의 관측과 계정별 사용 기록이 있으면 보고된 토큰 기준 용량 추정도 표시합니다. 표본 수와 낮은 신뢰도를 함께 표시하며, 쿼터 반올림·외부 사용량·로그 라벨 유지 여부 때문에 제공자의 실제 토큰 한도와 다를 수 있습니다. 기록이 없거나 잘렸으면 근거 부족으로 표시합니다. `--limit`은 표시할 기록 수만 제한하며 추정 입력은 전체 보관 범위입니다.
+
+
+메인 계정 보호의 단기·장기 창 기준은 각각 기본 98%이며 80~100의 정수이고 `short <= long`이어야 합니다. 각 창은 독립적으로 차단합니다. 알려진 리셋 시각이 지나면 해당 창의 차단이 풀리고 새 사용량 조회를 요청하며, 리셋 시각을 모르면 새 근거가 나올 때까지 기존 차단이 유지됩니다. `__main__`의 `use-remaining`과 한도 이후 사용이 허용된 실제 사용 가능 크레딧은 차단을 우회합니다. 메인 카드에서 창별로 ‘이 창에서 100%까지 사용’을 임시로 허용하거나 `PUT /api/settings`의 `codexMainAccountHardLockUnlock` / `codexMainAccountHardLockResume`, 또는 `ocx system settings --main-account-hard-lock-unlock short` / `--main-account-hard-lock-resume short`를 사용합니다. 값은 `short`, `long`, `both`이며 단독으로 보내야 합니다. 기준은 카드 편집기 또는 `--main-account-hard-lock-short N`, `--main-account-hard-lock-long N`으로 바꿉니다. 임시 해제는 해당 창 리셋, 메인 로그인 변경, 다른 리셋 관측 또는 OpenCodex 재시작 때 끝나며, 리셋을 모르면 최대 한 창 길이입니다. 100%에서는 Codex Desktop이 모든 모델의 전송 버튼을 비활성화합니다. 잘못된 설정은 시작 진단과 `mainAccountHardLock.configIssues`에 표시됩니다.

@@ -1,4 +1,5 @@
 import { carryReplayRefusal, isNonReplayableResponse, markResponseNonReplayable } from "./upstream-retry";
+import { isTerminalRefusalCode, terminalRefusalFallbackMessage } from "./errors";
 import { appendClientRetryIn } from "./client-retry-after";
 import {
   ANTHROPIC_ERROR_CODES, ANTHROPIC_ERROR_TYPES, CLAUDE_CONTEXT_OVERFLOW_MESSAGE,
@@ -17,6 +18,14 @@ export function messagesOverflowPresentation(baselineMessage: unknown): boolean 
   if (typeof baselineMessage !== "string") return false;
   const message = baselineMessage.toLowerCase();
   return message.includes("prompt is too long") || message.includes("input is too long for requested model");
+}
+
+/** Before a native terminal loses its diagnostic, carry only a fixed safe Messages refusal. */
+export function messagesPolicyConflictMessage(evidence: UpstreamConditionEvidence): string | undefined {
+  const code = evidence.code;
+  if (!code || !isTerminalRefusalCode(code)) return undefined;
+  if (!messagesOverflowPresentation(evidence.message) && classifyUpstreamCondition(evidence) !== "context_overflow") return undefined;
+  return clientErrorCodeMessage(code) ?? terminalRefusalFallbackMessage(code);
 }
 
 /** Preserve the former JSON role display decision without rendering caller values. */
@@ -119,6 +128,7 @@ export function messagesUnknownEndpointMessage(req: Request): string {
 
 /** Surface projection uses construction metadata; shared producer bodies retain their own wire. */
 const FIXED_MESSAGES: ReadonlyMap<ProxyErrorPresentation, string> = new Map([
+  ["upstream_failed", upstreamConditionMessage("upstream_failed")],
   ["roster", "The selected Google Antigravity account does not list the requested model. Choose a model your accounts list, select an account with access, or review account failover settings before retrying."],
   ["pacing", "The provider request queue is full or has expired. Wait for queued requests to finish, then retry."],
   ["input", "The input exceeds the configured admission limit. Start a new session or choose a model with a larger input limit."],
@@ -127,7 +137,6 @@ const FIXED_MESSAGES: ReadonlyMap<ProxyErrorPresentation, string> = new Map([
   ["send", "request send budget exhausted before dispatch"],
   ["cooldown", "The selected Codex account is cooling down. Run 'ocx account list openai' to find the id, then 'ocx account clear-cooldown openai <id>' to lift it, or switch accounts with 'ocx account use openai <id>'."],
   ["cooldown_pinned", "The selected Codex account is cooling down. This request is pinned to that selector and will not switch accounts; choose another account-qualified model or retry later."],
-  ["hard_lock", "Codex main account is blocked by the main-account quota policy. Choose another account, wait for quota to reset, or disable codexMainAccountHardLock in Settings."],
   ["recovery", "The selected Codex account is held after repeated upstream failures and the pool's recovery budget for this window is spent, so nothing was sent upstream. Retry later. This clears on its own as the account recovers; no cooldown to lift and no account to switch."],
   ["usage", "The configured account usage limit was reached. Wait for its reset or adjust the usage limits before retrying."],
   ["model_availability", "The requested model is unavailable for the selected account. Choose a supported model or retry when it becomes available."],
@@ -159,16 +168,17 @@ export async function normalizeMessagesProxyRefusal(req: Request, response: Resp
   if (!isMessagesRequest(req) || response.ok || !isProxyError(response)) return response;
   const kind = proxyErrorPresentation(response);
   if (kind === undefined) return response;
-  const message = FIXED_MESSAGES.get(kind);
-  if (message === undefined) throw new Error("Unknown local Messages presentation");
   const original = await response.clone().json() as Rec;
   const error = original.error as Rec;
+  const message = kind === "hard_lock" && typeof error.message === "string" ? error.message : FIXED_MESSAGES.get(kind);
+  if (message === undefined) throw new Error("Unknown local Messages presentation");
   // A combo refusal keeps the earliest recovery the Responses body names; the header is already clamped seconds.
   const presented = kind === "combo" ? appendClientRetryIn(message, response.headers.get("retry-after")) : message;
-  const next = { ...error, message: messagesOverflowPresentation(error.message) ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE : presented };
+  const next = kind === "hard_lock" ? { type: "rate_limit_error", message: presented }
+    : { ...error, message: messagesOverflowPresentation(error.message) ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE : presented };
   if (kind === "scope") delete (next as Rec).model;
   const headers = new Headers(response.headers); headers.delete("content-length");
-  const out = carryProxyError(response, carryReplayRefusal(response, new Response(JSON.stringify({ ...original, error: next }), { status: response.status, headers })));
+  const out = carryProxyError(response, carryReplayRefusal(response, new Response(JSON.stringify({ ...original, ...(kind === "hard_lock" ? { type: "error" } : {}), error: next }), { status: response.status, headers })));
   if (isNonReplayableResponse(response)) markResponseNonReplayable(out);
   const evidence = comboFailureEvidence(response);
   return evidence === undefined ? out : attachComboFailureEvidence(out, evidence);

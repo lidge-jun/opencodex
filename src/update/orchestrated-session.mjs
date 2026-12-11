@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, m
   renameSync, rmdirSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { inspectUpdateMarker, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";
+import { inspectUpdateMarker, pathStatMatchesDescriptor, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";
 import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";
 import { selfHolderIdentity } from "../lib/process-holder.mjs";
 
@@ -80,7 +80,8 @@ export function createOrchestratedResultChannel() {
       let readFd;
       try {
         const before = lstatSync(resultPath, EXACT);
-        if (!before.isFile() || before.isSymbolicLink() || !sameIdentity(before, fileStat)) return null;
+        // fileStat is the creating descriptor's fstat; before is path-based (see pathStatMatchesDescriptor).
+        if (!before.isFile() || before.isSymbolicLink() || !pathStatMatchesDescriptor(before, fileStat)) return null;
         readFd = openSync(resultPath, constants.O_RDONLY | NOFOLLOW);
         const opened = fstatSync(readFd, EXACT);
         if (!sameIdentity(opened, fileStat) || opened.size > BigInt(MAX_RESULT_BYTES)) return null;
@@ -122,7 +123,7 @@ function openResultDestination(resultPath, capability) {
     const opened = fstatSync(fd, EXACT);
     const expected = capabilityDocument(capability);
     // Size first: nothing is read from a file that cannot be the capability document.
-    if (!sameIdentity(opened, file) || opened.size !== file.size || opened.nlink !== 1n || opened.size !== BigInt(Buffer.byteLength(expected))) throw invalidDestination();
+    if (!pathStatMatchesDescriptor(file, opened) || opened.size !== file.size || opened.nlink !== 1n || opened.size !== BigInt(Buffer.byteLength(expected))) throw invalidDestination();
     if (readAll(fd, Number(opened.size)) !== expected) throw invalidDestination();
     return fd;
   } catch {

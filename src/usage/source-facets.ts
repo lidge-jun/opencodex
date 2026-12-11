@@ -1,9 +1,15 @@
 import type { PersistedUsageEntry } from "./log";
 import { isLegacyCodexUsage, matchesUsageSource, snapshotConfiguredKeyIds, USAGE_SOURCE_CLIENTS,
-  type UsageDeviceFilter, type UsageSourceClient, type UsageSourceFilter } from "./source-filter";
+  type UsageDeviceFilter, type UsageSourceClient, type UsageSourceFields, type UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
 
-/** Fold request rows once. Only currently configured IDs get individual counters. */
+/**
+ * Fold request rows once. Only currently configured IDs get individual counters.
+ *
+ * `add` folds one ledger row and applies the window itself; `addGroup` folds `requests` rows that
+ * share the same source fields and were already selected inside the window (the filter index
+ * groups them), so both paths count with the same `matchesUsageSource` rules.
+ */
 export function createSourceFacetAccumulator(filter: UsageSourceFilter, ids: readonly string[], window: UsageTimeWindow) {
   const configured = new Set(snapshotConfiguredKeyIds(ids));
   const apps = Object.fromEntries(USAGE_SOURCE_CLIENTS.map(client => [client, 0])) as Record<UsageSourceClient, number>;
@@ -17,23 +23,27 @@ export function createSourceFacetAccumulator(filter: UsageSourceFilter, ids: rea
   let unconfigured = 0;
   let legacyUnclassifiedRequests = 0;
   const selectedDevice = { ...filter.device };
-  const matches = (entry: PersistedUsageEntry, client: UsageSourceClient, device: UsageDeviceFilter) =>
+  const matches = (entry: UsageSourceFields, client: UsageSourceClient, device: UsageDeviceFilter) =>
     matchesUsageSource(entry, { client, device }, configured);
+  const addGroup = (entry: UsageSourceFields, requests: number) => {
+    for (const client of USAGE_SOURCE_CLIENTS) {
+      if (matches(entry, client, selectedDevice)) apps[client] += requests;
+    }
+    // This is the unclassified subset of the Codex option, independently of the
+    // currently selected app; the app facets all share the selected device scope.
+    if (matches(entry, "codex", selectedDevice) && isLegacyCodexUsage(entry)) legacyUnclassifiedRequests += requests;
+    if (!matches(entry, filter.client, { kind: "all" })) return;
+    all += requests;
+    if (entry.apiKeyId === undefined) noKey += requests;
+    else if (keys.has(entry.apiKeyId)) keys.set(entry.apiKeyId, keys.get(entry.apiKeyId)! + requests);
+    if (matches(entry, filter.client, { kind: "unconfigured" })) unconfigured += requests;
+  };
   return {
     add(entry: PersistedUsageEntry) {
       if (!Number.isFinite(entry.timestamp) || entry.timestamp < window.since || entry.timestamp > window.until) return;
-      for (const client of USAGE_SOURCE_CLIENTS) {
-        if (matches(entry, client, selectedDevice)) apps[client] += 1;
-      }
-      // This is the unclassified subset of the Codex option, independently of the
-      // currently selected app; the app facets all share the selected device scope.
-      if (matches(entry, "codex", selectedDevice) && isLegacyCodexUsage(entry)) legacyUnclassifiedRequests += 1;
-      if (!matches(entry, filter.client, { kind: "all" })) return;
-      all += 1;
-      if (entry.apiKeyId === undefined) noKey += 1;
-      else if (keys.has(entry.apiKeyId)) keys.set(entry.apiKeyId, keys.get(entry.apiKeyId)! + 1);
-      if (matches(entry, filter.client, { kind: "unconfigured" })) unconfigured += 1;
+      addGroup(entry, 1);
     },
+    addGroup,
     snapshot() {
       return {
         apps: { ...apps },

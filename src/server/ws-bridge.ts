@@ -1,6 +1,13 @@
-import { isolateCodexPoolAccountHeaders } from "../codex/forward-transport-headers";
+import {
+  CODEX_RESPONSES_LITE_HEADER,
+  CODEX_RESPONSES_LITE_METADATA_KEY,
+  CODEX_TURN_METADATA_HEADER,
+  CODEX_TURN_STATE_HEADER,
+  isolateCodexPoolAccountHeaders,
+} from "../codex/forward-transport-headers";
 import { isUntypedBareUpstreamError } from "./bare-upstream-error";
 import type { NativeResponseControl } from "./responses/native-response-control";
+import { codexTurnStartsNewHistory } from "../adapters/anthropic/per-message-effort";
 import type { ConnectionReplayScope } from "../responses/state/connection-scope";
 import type { HandleResponsesOptions } from "./responses/core-options";
 import type { ServerWebSocket } from "bun";
@@ -19,6 +26,7 @@ import type { AudioSocketTarget } from "./audio-dictation";
 import type { CodexWebSocketActivity } from "../codex/websocket-activity";
 import { AGENT_ASSERTION_HEADER } from "../lib/authorization-scheme";
 import { isProxyError } from "../lib/client-error-body";
+import { isPlainObject } from "../lib/plain-data";
 import { responsesCompletionError } from "../lib/errors";
 import { WORKFLOW_LOCAL_REFUSAL_HEADER } from "../lib/workflow-budget";
 import { NativeContinuationRefusalError } from "./responses/native-continuation-refusal";
@@ -48,6 +56,9 @@ export interface WsData {
   admission?: DataPlaneAdmission;
   /** Local-only loopback replay identity; revalidated each turn without retaining its secret. */
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"];
+  acpResumeConnection?: HandleResponsesOptions["acpResumeConnection"];
+  /** Original loopback shadow scope, when the handshake had no named caller. */
+  shadowFollowLocalScope?: string;
   /**
    * Server-minted connection replay scope for an unidentified loopback socket
    * (src/responses/state/connection-scope.ts): opaque, memory-only, bound to the
@@ -58,6 +69,10 @@ export interface WsData {
   authContext?: CodexAuthContext; // last resolved account decision for observability/registry cleanup
   cancel?: () => void; // cancels the in-flight stream reader/fetch
   turnId?: number; // monotonically increasing per socket; prevents stale frames after replacement turns
+  /** True after at least one real (non-warmup) response.create turn was dispatched on this socket. */
+  hasDispatchedTurn?: boolean;
+  /** Last real turn's model string on this socket, used to detect mid-socket model switches. */
+  lastModel?: string;
   /** Fixed-size logical session lane derived at the HTTP upgrade boundary. */
   sessionLaneId?: string;
   /**
@@ -157,12 +172,17 @@ export function buildResponsesWsData(
   client?: UsageClient,
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"],
   replayScope?: ConnectionReplayScope,
+  handshakePrincipal?: string,
 ): WsData {
+  const ownThread = headers.get("thread-id")?.trim();
+  const owner = handshakePrincipal ? { principal: handshakePrincipal }
+    : admission.kind === "loopback" && replayScope ? { loopbackScope: replayScope } : undefined;
   // Auth is handshake-time only on this path: the per-frame contexts have no
   // request headers left to re-resolve from, so the decision rides along here.
   return {
     headers,
     admission,
+    ...(ownThread && owner ? { acpResumeConnection: newAcpResumeConnection(ownThread, owner) } : {}),
     ...(replayPrincipal ? { replayPrincipal } : {}),
     ...(replayScope ? { replayScope } : {}),
     ...(client ? { client } : {}),
@@ -171,10 +191,107 @@ export function buildResponsesWsData(
   };
 }
 
+function newAcpResumeConnection(thread: string, owner: NonNullable<WsData["acpResumeConnection"]>["owner"]) {
+  return { id: crypto.randomUUID(), thread, lifetime: new AbortController(), owner };
+}
+
+function turnMetadataRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isPlainObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The handshake `thread-id` stays on every frame, so a frame's own thread comes from its
+ * metadata. A frame that names another thread, or forks away from this one, must not continue
+ * a session retained for the handshake thread. A frame whose own thread is the handshake thread
+ * stays, even when its metadata records the parent it was forked from.
+ */
+function frameLeavesAcpThread(frame: Record<string, unknown>, thread: string): boolean {
+  const metadata = isPlainObject(frame.client_metadata) ? frame.client_metadata : undefined;
+  if (!metadata) return false;
+  const sources = [metadata, turnMetadataRecord(metadata[CODEX_TURN_METADATA_HEADER])]
+    .filter((source): source is Record<string, unknown> => source !== undefined);
+  if (sources.some(source => source.thread_id !== undefined && source.thread_id !== thread)) return true;
+  if (sources.some(source => source.thread_id === thread)) return false;
+  return sources.some(source => source.forked_from_thread_id === thread
+    || (typeof source.history_initialization === "string" && /fork/i.test(source.history_initialization)));
+}
+
+export function acpResumeConnectionForFrame(data: WsData, frame: Record<string, unknown>, headers: Headers) {
+  const current = data.acpResumeConnection;
+  if (!current || current.lifetime.signal.aborted || data.link) return undefined;
+  const alternate = frame.conversation != null || frame.previous_response_id != null || Object.hasOwn(frame, "stream_id")
+    || frameLeavesAcpThread(frame, current.thread);
+  if (alternate || codexTurnStartsNewHistory(frame, headers, "websocket")) {
+    current.lifetime.abort();
+    data.acpResumeConnection = newAcpResumeConnection(current.thread, current.owner);
+  }
+  return alternate ? undefined : data.acpResumeConnection;
+}
+
 export class WsSendDroppedError extends Error {
   constructor() {
     super("websocket send dropped the message");
   }
+}
+
+const WS_PER_TURN_HEADERS = [
+  CODEX_TURN_STATE_HEADER,
+  CODEX_TURN_METADATA_HEADER,
+  "x-client-request-id",
+] as const;
+
+/**
+ * Derive per-turn forward headers for a WebSocket `response.create` frame without leaking
+ * Turn-1 HTTP upgrade headers onto later turns or mid-socket model switches.
+ *
+ * A single ChatGPT / Codex Desktop WebSocket can span multiple turns and model switches (for
+ * example, from a `use_responses_lite: true` model to a non-Lite model). Per-frame values inside
+ * `frame.client_metadata` are authoritative over handshake headers; after the first dispatched
+ * turn, omitted per-turn headers (`x-codex-turn-state`, `x-codex-turn-metadata`,
+ * `x-client-request-id`) are cleared instead of replaying Turn 1's upgrade snapshot, and a model
+ * switch clears a stale handshake `x-openai-internal-codex-responses-lite` flag when the new
+ * frame does not explicitly supply one.
+ */
+export function buildWsTurnForwardHeaders(
+  baseHeaders: Headers,
+  frame: Record<string, unknown>,
+  options: { isSubsequentTurn: boolean; previousModel?: string },
+): Headers {
+  const fwd = new Headers({ "content-type": "application/json" });
+  baseHeaders.forEach((value, key) => fwd.set(key, value));
+
+  const rawMeta = frame.client_metadata;
+  const meta = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)
+    ? rawMeta as Record<string, unknown>
+    : undefined;
+
+  const frameLite = meta?.[CODEX_RESPONSES_LITE_METADATA_KEY];
+  if (frameLite === "true" || frameLite === "false") {
+    fwd.set(CODEX_RESPONSES_LITE_HEADER, frameLite);
+  } else if (
+    options.previousModel !== undefined
+    && typeof frame.model === "string"
+    && frame.model !== options.previousModel
+  ) {
+    fwd.delete(CODEX_RESPONSES_LITE_HEADER);
+  }
+
+  for (const name of WS_PER_TURN_HEADERS) {
+    const frameValue = meta?.[name];
+    if (typeof frameValue === "string") {
+      fwd.set(name, frameValue);
+    } else if (options.isSubsequentTurn) {
+      fwd.delete(name);
+    }
+  }
+
+  return fwd;
 }
 
 /** Capture inbound WS auth and metadata for reconstructed turns; provider egress filters again. */

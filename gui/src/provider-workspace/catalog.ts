@@ -26,6 +26,7 @@
 
 import { isSubscriptionCliProvider } from "./subscription-cli";
 import type { ProviderDiscoverySummary } from "../models-groups";
+import type { OpenRouterProviderRouting } from "../../../src/providers/openrouter-routing-contract";
 
 /**
  * Shape of a single provider value as it appears in the proxy config map.
@@ -38,13 +39,16 @@ export interface WorkspaceProvider {
   hasApiKey?: boolean;
   hasHeaders?: boolean;
   defaultModel?: string;
+  codexDaybreakModel?: string;
+  /** Feature marker. The Settings tab loads the entitlement-backed roster on demand. */
+  supportsCodexDaybreakModelSelection?: boolean;
   apiKeyTransport?: "x-api-key" | "bearer";
   /** Static/configured model ids from provider config (offline fallback). */
   models?: string[];
   /** Whether the proxy fetches the provider's live model catalog (default true). */
   liveModels?: boolean;
   /** Optional upstream HTTP version pin. Cursor defaults to HTTP/2 when omitted. */
-  transientRetryOn5xx?: { enabled?: boolean; attempts?: number };
+  transientRetryOn5xx?: { enabled?: boolean; attempts?: number; holdMaxMs?: number; overloadBackoff?: "extended" };
   upstreamHttpVersion?: "auto" | "http1.1" | "h1" | "http2" | "h2";
   authMode?: "key" | "forward" | "oauth" | "local" | string;
   googleMode?: "ai-studio" | "vertex" | "cloud-code-assist";
@@ -75,6 +79,9 @@ export interface WorkspaceProvider {
   xaiResponsesOptInState?: boolean | "mixed";
   initialModelSelection?: { status: "pending" | "ready" | "all-off"; modelCount?: number };
   discovery?: ProviderDiscoverySummary;
+  /** OpenRouter provider routing (canonical OpenRouter rows only). */
+  openRouterRouting?: OpenRouterProviderRouting;
+  modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting>;
 }
 
 /** Three-way pricing/ownership tier for a ready provider row. */

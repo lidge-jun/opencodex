@@ -555,7 +555,10 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
 
     expect(response.status).toBe(502);
     expect(http).toHaveLength(0);
-    expect(sendBudget.claimAmbiguousResend?.(1)).toBe(true);
+    // Unspent. The turn itself ended without a replacement, so it is sealed and no later claim
+    // may buy one (src/lib/turn-replay-gate.ts).
+    expect(sendBudget.ambiguousResendSpent).toBe(false);
+    expect(sendBudget.claimAmbiguousResend?.(1)).toBe(false);
   });
 
   test("the SSE row cannot buy a second replacement after the socket's", async () => {

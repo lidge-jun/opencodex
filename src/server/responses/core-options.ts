@@ -2,7 +2,7 @@ import type { ClientFacingModelLabel } from "../../lib/error-destination";
 import type { HostedAdvisorSelection } from "../../claude/inbound-content-options";
 import type { CodexAccountModelRefusal } from "../../combos/failover";
 import type { NativeResponseControl } from "./native-response-control";
-import type { AdapterEvent, OcxUsage, OcxProviderContinuationState, OcxConfig, OcxProviderConfig, OcxVisionSidecarConfig } from "../../types";
+import type { AdapterEvent, OcxUsage, OcxProviderContinuationState, OcxComboSpeedTier, OcxConfig, OcxProviderConfig, OcxVisionSidecarConfig } from "../../types";
 import type { RouteResult } from "../../router";
 import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget";
 import type { CodexAuthPolicyConfig, CodexAuthContext } from "../../codex/auth-context";
@@ -141,6 +141,8 @@ export interface HandleResponsesOptions {
   policyFallbackCandidate?: { provider: string; model: string };
   /** Internal routed-compaction recovery: one logical request, one emergency target. */
   compactionRecoveryAttempted?: boolean;
+  /** Provider admitted by the recovery parent for its single child. */
+  compactionRecoveryTargetProvider?: string;
   compactionRecoveryPermit?: SingleUseDispatchPermit;
   compactionRecoveryKind?: "compaction-v1" | "compaction-v2";
   onCompactionRecoveryRoute?: (route: RouteResult) => void;
@@ -177,6 +179,13 @@ export interface HandleResponsesOptions {
    * holder with no principal preserves keyless replay; never populate it from client data.
    */
   replayPrincipal?: Readonly<{ clientPrincipalId: string | undefined }>;
+  /** Internal namespace minted once for a local Responses socket with an explicit handshake thread. */
+  acpResumeConnection?: Readonly<{
+    id: string; thread: string; lifetime: AbortController;
+    owner: { principal: string; loopbackScope?: never } | { principal?: never; loopbackScope: ConnectionReplayScope };
+  }>;
+  /** Local shadow history scope captured before WS or combo headers change. Grants no replay or data-plane authority. */
+  shadowFollowLocalScope?: string;
   /**
    * Internal connection-owned replay scope minted by the /v1/responses WebSocket upgrade for an
    * unidentified loopback caller (src/responses/state/connection-scope.ts). Memory-only, bound to
@@ -284,6 +293,8 @@ export interface HandleResponsesOptions {
   callerDirectAuth?: CallerDirectAuth | null;
   /** Internal recursion guard; callers outside this module must not set it. */
   comboAttempt?: boolean;
+  /** Explicit speeds the selected Combo target permits for this concrete attempt. */
+  comboSpeedTiers?: readonly OcxComboSpeedTier[];
   /**
    * Filled by a Combo bridge child with the route it settled on and that route's identity, so the Combo loop
    * checks paid consent and a pinned continuation's route against the destination the child sends to.

@@ -20,6 +20,7 @@ Observe-only reports reconcile those starts once; already-sent legacy reports re
 The confirmed same-account gated-model ladder owns one non-renewable allowance of seven retries
 over the shared ledger. Each rung obtains fresh normal-capacity durable spend admission and a
 producer held across its fetch; root and token refusals retain the last upstream response.
+Daybreak account retries commit the permit after the final credential and cancellation checks, at the HTTP send or WebSocket create frame. Transient retries after a pre-output overload also charge only when the transport starts. A local refusal releases the unused booking. Once transport starts, its send remains charged even if the response is lost.
 Ordinary reservation refunds do not replenish this allowance. The exception does not increase
 the ordinary parent's send or target-change allowances.
 `tests/responses/responses-workflow-send-ceiling.test.ts` covers both spend modes and retry helpers.

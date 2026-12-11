@@ -121,7 +121,9 @@ test("a full route-to sync on unresolved Aside reports the other clients and Asi
   const all = await read('all');
   expect(all.status).toBe(200);
   for (const device of all.body.devices) expect(device.clients.find(row => row.client === 'aside').intent).toBe('unresolved');
-  expect(all.body.warnings).toHaveLength(1);
+  expect(all.body.warnings).toHaveLength(2);
+  expect(all.body.warnings[0]).toContain('ocx route to aside on|off --device home');
+  expect(all.body.warnings[1]).toContain('Child route intent is unverified');
 `), SPAWN_BUDGET_MS);
 
 test("a Home Aside decision does not resolve or capture an inherited Child default", () => scenario(unresolvedHome + `

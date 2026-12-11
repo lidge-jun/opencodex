@@ -1,7 +1,8 @@
+import { runOutsideTurnReplay, turnReplayRefusal } from "../../lib/turn-replay-gate";
 import { createInferenceSendBudget } from "../inference/context";
 import { responsesSpendTarget } from "./request-spend-target";
 import type { ResponsesRequestContext } from "./core-options";
-import { claimDispatchSpendProof, createPhysicalSendReporter, createRequestExecutionBudget, isRequestExecutionBudget, hasWorkflowSendObserver, reportDispatchSends, requestHasCapturedSpendCeiling } from "../../lib/request-execution-budget";
+import { turnReplayStateOf, claimDispatchSpendProof, createPhysicalSendReporter, createRequestExecutionBudget, isRequestExecutionBudget, hasWorkflowSendObserver, reportDispatchSends, requestHasCapturedSpendCeiling } from "../../lib/request-execution-budget";
 import {
   chargeWorkflowSends,
   reserveWorkflowSend,
@@ -199,7 +200,8 @@ export function createResponsesSendBudget(
       if (!physicalWorkflowAccounting && workflowSendCeilingReached(workflowRootId, policy)) throw new SendBudgetExhaustedError();
       if (!permit.use()) throw new SendBudgetExhaustedError();
       if (!physicalWorkflowAccounting && !reserveWorkflowSend(workflowRootId, policy)) throw new SendBudgetExhaustedError();
-      return dispatch();
+      // A helper inference is not this turn's content: its refusals never seal the turn.
+      return runOutsideTurnReplay(dispatch);
     };
     try { return await (permit.execute ? permit.execute(run) : run()); }
     finally { permit.release(); }
@@ -530,7 +532,8 @@ export type ResponsesSendBudget = Exclude<ReturnType<typeof createResponsesSendB
  * that can never read as exhausted -- the same class of defect as the fresh per-layer
  * allowances #4546 removed.
  */
-function adapterDispatchBudgetView(
+/** Exported for the turn-replay gate tests. */
+export function adapterDispatchBudgetView(
   budget: RequestExecutionBudget,
   hop: {
     claimInitialPermit: () => SingleUseDispatchPermit | undefined;
@@ -564,6 +567,13 @@ function adapterDispatchBudgetView(
     claimAmbiguousResend: (limit: number): boolean => budget.claimAmbiguousResend?.(limit) === true,
     get ambiguousResendSpent(): boolean { return budget.ambiguousResendSpent === true; },
     reserveDispatch(intent: DispatchIntent): DispatchDecision {
+      // A prepaid hop or initial permit is still a send of the turn: a sealed turn gets none
+      // (src/lib/turn-replay-gate.ts), on every transport including ones that never reach the
+      // HTTP send boundary.
+      if (intent.sendClass !== "auxiliary" && intent.sendClass !== "prewarm"
+        && turnReplayRefusal(turnReplayStateOf(budget)) !== undefined) {
+        return { allowed: false, reason: "not-replay-safe" };
+      }
       // A dispatch whose upstream state is unknown is refused on its own merits. A hop that
       // already paid does not make an unsafe replay safe, so that check stays with the budget.
       if (intent.replaySafe !== false) {

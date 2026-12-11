@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { getConfigDir } from "../config";
-import { durableBunRuntime, type DurableBunRuntime } from "../lib/bun-runtime";
-import { assertSelectedRuntimeWritable, type RuntimePreflightDeps } from "../lib/bun-runtime-preflight";
+import type { DurableBunRuntime } from "../lib/bun-runtime";
+import { admitServiceRuntime, type RuntimePreflightDeps } from "../lib/bun-runtime-preflight";
+import { selectServiceRuntime } from "./desktop-runtime";
 import { randomUUID } from "node:crypto";
 import { defaultWinswEntry, installWinswService } from "../lib/winsw";
 import { resolveWindowsTaskDiagnosticUserId, diagnoseService } from "./diagnostics";
@@ -258,9 +259,12 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
 
   (deps.assertEnv ?? assertServiceEnvironmentMatchesInstall)();
   (deps.assertAuth ?? assertServiceAuthEnvironment)();
-  const runtime = Object.freeze({ ...(deps.selectRuntime ?? durableBunRuntime)() });
+  // A Windows scheduler refresh re-selects the runtime, so it moves the service onto a usable
+  // OpenCodex Desktop's ocx.exe or back to this installation's runtime (#8938).
+  const backend = platform === "win32" && diag.backend !== "native" ? "scheduler" : "native";
+  const selected = Object.freeze({ ...(deps.selectRuntime ?? (() => selectServiceRuntime(backend)))() });
   const configDir = (deps.configDir ?? getConfigDir)();
-  (deps.assertRuntimeWritable ?? assertSelectedRuntimeWritable)(runtime, configDir, { platform, rootWasAbsent: !existsSync(configDir) });
+  const runtime = admitServiceRuntime(selected, configDir, { platform, rootWasAbsent: !existsSync(configDir) }, deps.assertRuntimeWritable);
 
   const temporaryLauncher = (deps.launcherPathDiagnostic ?? (() => serviceLauncherPathDiagnostic(undefined, platform, true)))();
   if (temporaryLauncher) console.warn(`⚠️ ${temporaryLauncher}`);

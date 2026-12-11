@@ -2,6 +2,7 @@ import { oauthSubscriptionMaker } from "../combos/suggestion-channel";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { transientRetryOn5xxPolicyConfigError } from "../config/load-degrade";
 import { providerRelativeSendPathConfigError } from "../config/provider-relative-send-path";
+import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInputModalitiesConfigError } from "../config/provider-validation";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { initialModelSelection } from "../providers/initial-model-selection";
@@ -18,6 +19,7 @@ import {
   retryOnResetPolicyConfigError,
   sanitizeModelCostsForDisplay,
 } from "../config";
+import { priceMultiplierConfigError } from "../config/schema/leaf-validators";
 import {
   apiKeyTransportConfigError,
   projectContextConfigError,
@@ -805,7 +807,7 @@ export function requireResponsesApiAuth(req: Request, config: RequestPolicyView)
 const FORBIDDEN_PROVIDER_RUNTIME_FIELDS = [
   "virtualModels", "codexAuthContext", "selectedForwardHeaders",
   "sidecarOutcomeRecorder", "_codexAccountOverride", "_codexAccountRequired",
-  "_apiKeyAttempt",
+  "_apiKeyAttempt", "supportsCodexDaybreakModelSelection",
 ] as const;
 
 function sameCanonicalProviderSeed(actual: Record<string, unknown>, expected: OcxProviderConfig): boolean {
@@ -877,6 +879,9 @@ export function providerManagementConfigError(
     return "provider must be a plain object";
   }
   const raw = provider as Record<string, unknown>;
+  if (Object.hasOwn(raw, "codexDaybreakModel") && (name !== "openai" || !isConcreteCodexDaybreakModelId(raw.codexDaybreakModel))) {
+    return "codexDaybreakModel requires a concrete GPT model ID on the canonical openai provider";
+  }
   if (raw.accountAutoPause !== undefined && !accountAutoPausePolicySchema.safeParse(raw.accountAutoPause).success) {
     return "accountAutoPause must be an object with optional boolean enabled and integer consecutiveFailures (1-100)";
   }
@@ -934,6 +939,7 @@ export function providerManagementConfigError(
     // modelCosts is a user-owned display overlay, not part of the canonical
     // forward seed; it is validated separately below (providerModelCostsConfigError).
     delete canonicalCandidate.modelCosts;
+    delete canonicalCandidate.priceMultiplier;
     // requestPacing is a user-owned transport overlay, not part of the canonical seed.
     delete canonicalCandidate.requestPacing;
     // retryOnReset is the same kind of overlay: it tunes how this provider's own Responses
@@ -941,6 +947,7 @@ export function providerManagementConfigError(
     // (retryOnResetPolicyConfigError).
     delete canonicalCandidate.retryOnReset;
     delete canonicalCandidate.transientRetryOn5xx;
+    delete canonicalCandidate.codexDaybreakModel;
     // Validated account eligibility policy is independent of the canonical transport.
     delete canonicalCandidate.accountAutoPause;
     // Context windows are the same kind of user-owned overlay as requestPacing: the operator
@@ -1043,6 +1050,8 @@ export function providerManagementConfigError(
     // it before it reaches the management API response (same rule as retryOn429 above).
     return `provider ${JSON.stringify(redactSecretString(name))} ${modelCostsError}`;
   }
+  const priceMultiplierError = priceMultiplierConfigError(raw.priceMultiplier);
+  if (priceMultiplierError) return `provider ${JSON.stringify(redactSecretString(name))} ${priceMultiplierError}`;
   const apiKeyTransportError = apiKeyTransportConfigError(typed);
   if (apiKeyTransportError) return `provider ${name} ${apiKeyTransportError}`;
   const projectContextError = projectContextConfigError(typed);
@@ -1245,6 +1254,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   googleToolSchemaPolicy: "editor",
   disabled: "editor",
   codexAccountMode: "editor",
+  codexDaybreakModel: "editor",
   apiKey: "redacted",
   apiKeyTransport: "editor",
   apiKeyPool: "redacted",
@@ -1269,12 +1279,14 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   modelInputModalities: "editor",
   inputModalities: "editor",
   modelCapabilities: "editor",
+  modelCapabilityProbes: "editor",
   modelMaxInputTokens: "runtime",
   modelAutoCompactTokenLimits: "editor",
   defaultMaxOutputTokens: "editor",
   minMaxOutputTokens: "editor",
   modelMaxOutputTokens: "editor",
   modelCosts: "editor",
+  priceMultiplier: "editor",
   creditPriceUsd: "editor",
   headers: "redacted",
   forwardClientHeaders: "editor",
@@ -1354,6 +1366,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   escapeBuiltinToolNames: "editor",
   anthropicEofTolerance: "editor",
   anthropicImageContextRecovery: "editor",
+  anthropicStableImageHistory: "editor",
   forwardAdvisorTool: "editor",
   perMessageEffort: "editor",
   noVisionModels: "editor",

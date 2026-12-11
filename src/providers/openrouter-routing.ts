@@ -1,4 +1,7 @@
 import type { OcxProviderConfig, OpenRouterProviderRouting } from "../types";
+import { isCanonicalOpenRouterTarget } from "./openrouter-routing-contract";
+
+export { isCanonicalOpenRouterTarget };
 
 const ROUTING_KEYS = new Set(["order", "only", "allowFallbacks"]);
 const MAX_PROVIDER_SLUGS = 64;
@@ -9,21 +12,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-export function isCanonicalOpenRouterTarget(baseUrl: string): boolean {
-  try {
-    const url = new URL(baseUrl);
-    return url.origin === "https://openrouter.ai"
-      && !url.username
-      && !url.password
-      && !url.search
-      && !url.hash
-      && url.pathname.replace(/\/+$/, "") === "/api/v1";
-  } catch {
-    return false;
-  }
-}
-
-function routingPreferenceError(value: unknown, field: string): string | null {
+/** Validate one routing preference object; `field` names it in the returned message. */
+export function openRouterRoutingPreferenceError(value: unknown, field: string): string | null {
   if (!isPlainRecord(value)) return `${field} must be a plain object`;
   const unknown = Object.keys(value).find(key => !ROUTING_KEYS.has(key));
   if (unknown) return `${field} contains unknown field "${unknown}"`;
@@ -63,7 +53,7 @@ export function openRouterRoutingConfigError(provider: OcxProviderConfig): strin
     return "OpenRouter routing preferences require the canonical https://openrouter.ai/api/v1 baseUrl";
   }
   if (hasDefault) {
-    const error = routingPreferenceError(provider.openRouterRouting, "openRouterRouting");
+    const error = openRouterRoutingPreferenceError(provider.openRouterRouting, "openRouterRouting");
     if (error) return error;
   }
   if (hasModels) {
@@ -73,7 +63,7 @@ export function openRouterRoutingConfigError(provider: OcxProviderConfig): strin
       if (!modelId.trim() || modelId !== modelId.trim()) {
         return "modelOpenRouterRouting keys must be nonblank trimmed model ids";
       }
-      const error = routingPreferenceError(preference, `modelOpenRouterRouting.${modelId}`);
+      const error = openRouterRoutingPreferenceError(preference, `modelOpenRouterRouting.${modelId}`);
       if (error) return error;
     }
   }
