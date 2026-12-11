@@ -87,6 +87,11 @@
       "src/server/request-log.ts",
       "src/server/request-log-usage-row.ts",
       "src/server/index/key-scoped-reads.ts",
+      "src/server/index/websocket-handler.ts",
+      "src/server/index/optional-listeners.ts",
+      "src/server/hub-relay-auth.ts",
+      "src/server/capture-admission-policy.ts",
+      "src/types/admission-policy.ts",
       "src/server/management/oauth-account-routes.ts",
       "src/cli/access.ts"
     ]

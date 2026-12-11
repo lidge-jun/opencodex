@@ -520,7 +520,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/audio-live.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/auth-cors.ts` | [`transports/response-turn-membership.md`](transports/response-turn-membership.md)<br>[`providers/lm-studio-chat.md`](providers/lm-studio-chat.md)<br>[`providers/hosted-tool-denials.md`](providers/hosted-tool-denials.md)<br>[`api-key-policies.md`](api-key-policies.md) |
 | `src/server/background-lifecycle.ts` | [`telemetry.md`](telemetry.md) |
-| `src/server/capture-admission-policy.ts` | [`advisor.md`](advisor.md) |
+| `src/server/capture-admission-policy.ts` | [`advisor.md`](advisor.md)<br>[`api-key-policies.md`](api-key-policies.md) |
 | `src/server/chat-native-eligibility.ts` | [`advisor.md`](advisor.md)<br>[`data-planes/chat-reasoning-details.md`](data-planes/chat-reasoning-details.md) |
 | `src/server/claude-messages.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md)<br>[`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/context-history.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
@@ -533,7 +533,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/gemini-native-wire.ts` | [`data-planes/gemini-native.md`](data-planes/gemini-native.md) |
 | `src/server/gemini-native.ts` | [`data-planes/gemini-native.md`](data-planes/gemini-native.md) |
 | `src/server/gui-pair-delivery.ts` | [`remote-link.md`](remote-link.md) |
-| `src/server/hub-relay-auth.ts` | [`remote-link.md`](remote-link.md) |
+| `src/server/hub-relay-auth.ts` | [`remote-link.md`](remote-link.md)<br>[`api-key-policies.md`](api-key-policies.md) |
 | `src/server/hub-usage.ts` | [`usage-client-attribution.md`](usage-client-attribution.md) |
 | `src/server/images.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/index.ts` | [`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) |
@@ -546,10 +546,11 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/index/live-sideband.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/index/local-control-listener.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/index/ollama-routes.ts` | [`data-planes/ollama-inbound.md`](data-planes/ollama-inbound.md) |
+| `src/server/index/optional-listeners.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/index/passive-management-read.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/index/serve-options.ts` | [`routing-policy.md`](routing-policy.md)<br>[`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/index/startup-warnings.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
-| `src/server/index/websocket-handler.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
+| `src/server/index/websocket-handler.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md)<br>[`api-key-policies.md`](api-key-policies.md) |
 | `src/server/inference/advisor-diagnostics.ts` | [`advisor.md`](advisor.md) |
 | `src/server/link-turn.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/live.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
@@ -666,7 +667,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/types.ts` | [`runtime.md`](runtime.md)<br>[`config.md`](config.md) |
 | `src/types/` | [`transports/native-reasoning-retention.md`](transports/native-reasoning-retention.md)<br>[`fallback-policy.md`](fallback-policy.md)<br>[`providers/generic-account-pool.md`](providers/generic-account-pool.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-per-message-effort.md`](providers/anthropic-per-message-effort.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/lm-studio-chat.md`](providers/lm-studio-chat.md) |
 | `src/types/account-auto-pause.ts` | [`account-auto-pause.md`](account-auto-pause.md) |
-| `src/types/admission-policy.ts` | [`advisor.md`](advisor.md) |
+| `src/types/admission-policy.ts` | [`advisor.md`](advisor.md)<br>[`api-key-policies.md`](api-key-policies.md) |
 | `src/types/api-key-policy.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/types/claude-tool-loading.ts` | [`data-planes/claude-tool-loading.md`](data-planes/claude-tool-loading.md) |
 | `src/types/config.ts` | [`config.md`](config.md)<br>[`transports/timeouts.md`](transports/timeouts.md)<br>[`transports/max-output-completion.md`](transports/max-output-completion.md)<br>[`clients/omo-export-dialect.md`](clients/omo-export-dialect.md) |

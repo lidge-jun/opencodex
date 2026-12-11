@@ -25,6 +25,22 @@ of their own first; recovery is enabling it again, moving its expiry, or moving 
 ahead of it, after which a configuration written earlier keeps its key until it is written again.
 Only the in-process self-fetch (`selfFetchAdmissionToken`) skips an inactive key.
 
+### Connections that outlive their admission
+
+- A Responses WebSocket (`src/server/index/websocket-handler.ts`) asks `isContextPrincipalCurrent`
+  before every frame other than `response.processed`. Once the key is disabled, expired or deleted,
+  or the secret the socket presented was rotated away (a pending rotation that expired included),
+  a new turn gets a 401 `invalid_api_key` error frame; a turn in flight finishes. A socket opened
+  with the replacement secret keeps working.
+- A link proves itself with its key's fingerprints, and `keyFingerprints` in
+  `src/server/index/optional-listeners.ts` returns none for a key that is not active. Its link
+  sockets are fenced and closed with 4401 at their next frame or the sweep, as
+  [Responses WebSocket over the link](remote-link.md#responses-websocket-over-the-link) describes.
+- The Hub management relay (`src/server/hub-relay-auth.ts`) refuses to issue a lease to, or admit a
+  read from, a disabled or expired key, so an existing lease stops at its next read. Revocation
+  still accepts such a key, so a lease dropped while the key is inactive stays dropped when the key
+  is enabled again ([Hub transport relay](remote-link.md#hub-transport-relay)).
+
 ## Budgets
 
 A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd`, `tokens` or
@@ -66,6 +82,24 @@ model whose budget is exhausted stays listed. The Gemini catalog in `src/server/
 (model list, `GET /v1beta/models/{model}` and the local `:countTokens` estimate) and Ollama
 `/api/tags` and `/api/show` in `src/server/ollama-inbound.ts` read the scope the same way, since
 none of them spends anything. Only generation is refused.
+
+## Internal hops
+
+An internal hop (an Advisor consult, the routed vision describer) is admitted with the self-fetch
+credential, but its consumption belongs to the request that caused it.
+`CapturedAdmissionPolicy.usageAttribution` (`src/types/admission-policy.ts`, captured in
+`src/server/capture-admission-policy.ts`) carries that request's admission kind and key id, never a
+secret, and a nested hop passes it on. The hop's usage row records it, so its consumption is
+logged under, and counted against the budgets of, the originating key. A hop no caller admitted
+is the local operator's own: Codex role sizing (`src/server/management/codex-role-auto-assign.ts`)
+is captured that way, logged as loopback, charged to no key, and held to the operator's loopback
+paid-combo consent.
+
+The self-fetch key's budgets never apply to another caller's hop. `captureSelfFetchCredentialPolicy`
+reads that key's scope with `budgets: false`, `resolveAdmissionModelScope` leaves out the budgets
+of a key whose admission carries a caller policy, and the listener admission of a validated
+internal self-fetch reads it the same way. The caller's captured policy carries the caller's own
+budget exclusions.
 
 ## Counting
 

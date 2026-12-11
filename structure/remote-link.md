@@ -378,7 +378,7 @@ distinct principal and refuses the lease off the exact passive read surface. The
 the lease digest and enrolled key generation in memory. Reads also require a fresh HMAC over
 the lease, method and request target using the enrolled data key. Usage uses the same key-filtered
 projection as the Hub's data-plane usage route, which exposes no account breakdown or ledger-wide window. Client reads recheck the on-disk connection and its current key generation
-before sending the credential.
+before sending the credential. Issue and read refuse an enrolled key that is disabled or expired, so an existing lease stops at its next read. Revoke still accepts such a key, so a lease dropped while the key is inactive stays dropped when the key is enabled again.
 
 `src/client/hub-session.ts` stores the scoped token in an owner-only file stamped with the
 Hub origin, enrollment ID, connection start and key fingerprint. CLI connect and committed
