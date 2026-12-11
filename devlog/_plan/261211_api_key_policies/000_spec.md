@@ -117,9 +117,10 @@ logique de combo existants le traitent comme un refus de périmètre. Il ajoute 
   "model": "X", "resets_at": 1798761600 } }
 ```
 
-`resets_at` est en secondes epoch, comme dans l'enveloppe `usage_limit_reached`, et absent pour un
-budget `total`. Le 403 évite les boucles de nouvelle tentative qu'un 429 déclencherait chez Codex
-et les SDK.
+`resets_at` est en secondes epoch, comme dans l'enveloppe `usage_limit_reached`. Il indique quand
+la destination rouvre : la réinitialisation la plus tardive parmi les budgets épuisés qui la
+couvrent, et il est absent si l'un d'eux est un budget `total`. Le 403 évite les boucles de
+nouvelle tentative qu'un 429 déclencherait chez Codex et les SDK.
 
 `/v1/models`, le catalogue Gemini (liste, `GET /v1beta/models/{model}`, `:countTokens`) et Ollama
 `/api/tags` et `/api/show` continuent de lister le périmètre statique de la clé : un modèle dont le
