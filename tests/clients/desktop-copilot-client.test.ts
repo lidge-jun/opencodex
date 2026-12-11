@@ -84,6 +84,7 @@ function fixture(install = true, onDelete: "SET NULL" | "CASCADE" = "SET NULL") 
 test("exports GitHub Copilot Desktop App Responses settings and filters the catalog", async () => {
   const baseUrl = "http://127.0.0.1:10100/v1";
   const exported = buildGithubCopilotAppClientConfig({ baseUrl, models, config });
+  expect(exported.model_providers!.opencodex.id).toBe(PROVIDER);
   expect(JSON.parse(exported.model_providers!.opencodex.settings_json)).toEqual({
     baseUrl, wireApi: "responses", authKind: "none", headersJson: "{}",
   });
@@ -208,6 +209,10 @@ test("adopts an existing custom OpenCodex provider only via explicit overwrite w
   expect(app.query("SELECT model_id FROM provider_models WHERE provider_id = ? ORDER BY model_id").all(customId))
     .toEqual([{ model_id: "combo/auto" }, { model_id: "legacy/chat" }, { model_id: "mock/a" }, { model_id: "mock/no-limit" }]);
   expect(app.query("SELECT provider_id FROM sessions WHERE id = 'keep-session'").get()).toEqual({ provider_id: customId });
+  // The reference export proposes the default UUID, not the adopted provider's private identity.
+  const document = { model_providers: { opencodex: { id: customId } } };
+  expect(buildGithubCopilotAppClientConfig({ ...input, baseUrl: "http://127.0.0.1:10100/v1", document })
+    .model_providers!.opencodex.id).toBe(PROVIDER);
   const updated = applyIntegration({ ...input, models: [models[0]!] });
   if (!updated.ok || !updated.opId) throw new Error(updated.message);
   expect(restoreIntegration({ ...input, opId: updated.opId })).toMatchObject({ ok: true, state: "current" });

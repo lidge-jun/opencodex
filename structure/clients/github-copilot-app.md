@@ -1,6 +1,6 @@
 # GitHub Copilot Desktop App Client Integration
 
-`github-copilot-app` targets the desktop application's existing `~/.copilot/data.db`, not the GitHub Copilot CLI's `providers.json`. `src/clients/config-export/github-copilot-app.ts` builds the Responses custom provider and model rows. The export is reference JSON, not a database or a file the app imports. Apply and export require unauthenticated loopback admission; the provider carries no secret, admission header, or account ID.
+`github-copilot-app` targets the desktop application's existing `~/.copilot/data.db`, not the GitHub Copilot CLI's `providers.json`. `src/clients/config-export/github-copilot-app.ts` builds the Responses custom provider and model rows. The export is reference JSON with the default provider UUID, not a database or a file the app imports. It does not expose an adopted provider's UUID. Apply and export require unauthenticated loopback admission; the provider carries no secret, admission header, or account ID.
 
 Apply, restore and catalog refresh operate on the machine that runs the local proxy. On a Home with linked Children, these operations do not record a [route-intent decision](../remote-link.md#home-route-intent-and-child-receipts). Linking or disconnecting a Child does not apply or remove this integration.
 

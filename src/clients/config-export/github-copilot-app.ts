@@ -13,8 +13,7 @@ export function githubCopilotAppConfigPath(home = homedir()): string {
 }
 
 export interface CopilotAppProvider {
-  /** Present only in the private SQLite projection, not the reference export. */
-  id?: string;
+  id: string;
   name: string;
   type: "custom";
   account_id: null;
@@ -85,9 +84,7 @@ function githubCopilotAppDocument(ctx: ExportContext, preserveActive = false): C
   const ordered = Object.fromEntries(Object.entries(rows).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return {
     model_providers: { opencodex: {
-      ...(preserveActive ? {
-        id: current?.model_providers?.opencodex?.id ?? COPILOT_APP_PROVIDER_ID,
-      } : {}),
+      id: current?.model_providers?.opencodex?.id ?? COPILOT_APP_PROVIDER_ID,
       name: COPILOT_APP_PROVIDER_NAME,
       type: "custom",
       account_id: null,
