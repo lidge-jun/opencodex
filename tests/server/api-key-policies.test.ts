@@ -448,6 +448,22 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(120);
   });
 
+  test("an import restarted after a migration re-keyed the budgets commits its history under the new names", async () => {
+    appendUsageEntry(row());
+    const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+    // A process stopped halfway through its import, after a migration renamed the budget's model.
+    const store = ApiKeyBudgetStore.open(testHome, path, { create: true })!;
+    const revision = currentUsageLogRevision();
+    store.setMeta({ import_state: "pending", import_offset: String(revision!.size), import_identity: usageLogIdentityKey(revision) });
+    store.move([{ keyId: "key-one", from: { provider: "test", model: "gpt-test" }, to: { model: "gpt-renamed" } }]);
+    store.close();
+    const renamed = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total", provider: "test", model: "gpt-renamed" }] });
+    apiKeyBudgetStatuses(renamed);
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetHistoryState()).toBe("complete");
+    expect(apiKeyBudgetStatuses(renamed)[0]?.used).toBe(120);
+  });
+
   test("an import whose ledger changed identity is marked incomplete and counts nothing", async () => {
     appendUsageEntry(row());
     const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);

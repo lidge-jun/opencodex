@@ -197,29 +197,41 @@ export class ApiKeyBudgetStore {
 
   /**
    * Re-key buckets, merging each into a bucket already under its new provider and model, in one
-   * transaction. A moved bucket never matches its own `from`, so the delete leaves the merged rows.
+   * transaction. While the history import is pending, the moves are also recorded, because the
+   * history it stages still carries the old provider and model: `commitImport` re-keys it with them.
    */
   move(moves: readonly KeyUsageMove[]): void {
     if (moves.length === 0) return;
     assertPrivateSqliteSidecars(this.path);
+    this.db.transaction(() => {
+      this.rekey("usage_days", moves);
+      if (this.getMeta("import_state") !== "pending") return;
+      const recorded = JSON.parse(this.getMeta("import_moves") ?? "[]") as KeyUsageMove[];
+      this.setMeta({ import_moves: JSON.stringify([...recorded, ...moves]) });
+    })();
+  }
+
+  /**
+   * Apply moves to one table, inside the caller's transaction. A moved bucket never matches its own
+   * `from`, so the delete leaves the merged rows.
+   */
+  private rekey(table: BucketTable, moves: readonly KeyUsageMove[]): void {
     const matching = "key_id = ?1 AND (?2 IS NULL OR provider = ?2) AND (?3 IS NULL OR model = ?3)";
     const copy = this.db.query(`
-      INSERT INTO usage_days (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
+      INSERT INTO ${table} (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
       SELECT key_id, day, COALESCE(?4, provider), COALESCE(?5, model), requests, tokens, cost_micro_usd, unpriced_requests
-      FROM usage_days WHERE ${matching}
+      FROM ${table} WHERE ${matching}
       ON CONFLICT(key_id, day, provider, model) DO UPDATE SET
         requests = requests + excluded.requests,
         tokens = tokens + excluded.tokens,
         cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
         unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
-    const remove = this.db.query(`DELETE FROM usage_days WHERE ${matching}`);
-    this.db.transaction(() => {
-      for (const move of moves) {
-        const selected = [move.keyId, move.from.provider ?? null, move.from.model ?? null] as const;
-        copy.run(...selected, move.to.provider ?? null, move.to.model ?? null);
-        remove.run(...selected);
-      }
-    })();
+    const remove = this.db.query(`DELETE FROM ${table} WHERE ${matching}`);
+    for (const move of moves) {
+      const selected = [move.keyId, move.from.provider ?? null, move.from.model ?? null] as const;
+      copy.run(...selected, move.to.provider ?? null, move.to.model ?? null);
+      remove.run(...selected);
+    }
   }
 
   /** Forget a staged import, so an interrupted one can start over without double counting. */
@@ -227,10 +239,14 @@ export class ApiKeyBudgetStore {
     this.db.exec("DELETE FROM import_days");
   }
 
-  /** Fold the staged import into the live buckets and mark it complete, in one transaction. */
+  /**
+   * Re-key the staged import by the moves recorded while it was pending, fold it into the live
+   * buckets and mark it complete, in one transaction.
+   */
   commitImport(): void {
     assertPrivateSqliteSidecars(this.path);
     this.db.transaction(() => {
+      this.rekey("import_days", JSON.parse(this.getMeta("import_moves") ?? "[]") as KeyUsageMove[]);
       this.db.exec(`
         INSERT INTO usage_days (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
         SELECT key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests FROM import_days WHERE true
@@ -240,6 +256,7 @@ export class ApiKeyBudgetStore {
           cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
           unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
       this.db.exec("DELETE FROM import_days");
+      this.db.exec("DELETE FROM meta WHERE key = 'import_moves'");
       this.db.query("INSERT INTO meta (key, value) VALUES ('import_state', 'complete') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
     })();
   }
