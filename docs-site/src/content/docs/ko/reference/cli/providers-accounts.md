@@ -7,7 +7,7 @@ description: 제공자 설정, 자격 증명, 할당량, 모델 카탈로그 명
 
 ## 급하지 않은 텍스트 작업을 Batch로 맡기기
 
-`ocx batch`는 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다. Batch는 기본적으로 꺼져 있습니다. 켜려면 `config.json`에 다음을 추가하세요.
+`ocx batch submit`은 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다. Batch는 기본적으로 꺼져 있습니다. 켜려면 `config.json`에 다음을 추가하세요.
 
 ```json
 { "openaiBatch": { "enabled": true } }
@@ -31,11 +31,32 @@ ocx batch submit --model gpt-4.1-mini --prompt="-- 세 줄로 요약" --file one
 
 제출한 항목은 OpenCodex 사용 기록에 `openai-apikey`의 `ocx-batch` 요청으로, 사용량 미보고 상태로 남습니다. OpenAI는 작업이 끝나야 토큰 수를 알려주므로 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
 
-Batch는 `api.openai.com`에 직접 연결합니다. 제공자 프록시, 전역 `proxy`, 또는 `HTTPS_PROXY`/`ALL_PROXY` 변수가 이 호스트에 적용되면 모든 명령이 키를 읽기 전에 거부합니다. 허용하려면 `openai-apikey` 제공자의 `proxy`를 `"direct"`로 설정하거나 `noProxy`에 `api.openai.com`을 넣으세요.
+OpenAI와 통신하는 Batch 명령은 `api.openai.com`에 직접 연결합니다. 제공자 프록시, 전역 `proxy`, 또는 `HTTPS_PROXY`/`ALL_PROXY` 변수가 이 호스트에 적용되면 키를 읽기 전에 거부합니다. 직접 연결을 허용하려면 `openai-apikey` 제공자의 `proxy`를 `"direct"`로 설정하거나 `noProxy`에 `api.openai.com`을 넣으세요.
 
-나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID` 또는 `ocx batch results BATCH_ID --json`을 실행하면 상태와 항목별 성공·실패 결과를 볼 수 있습니다. `ocx batch list`는 해당 프로젝트의 OpenCodex 작업 목록을 보여주며, `--after BATCH_ID`로 다음 페이지를 읽습니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
+### 기존 JSONL 파일 검토 및 승인
 
-작업 생성 오류가 `input_file_id`를 알려준 경우에는 그 ID를 `ocx batch list`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 목록만으로 자신의 작업을 식별할 수 없습니다. 후보 접수 번호를 `status`와 `results`로 조회하고 세부 정보와 출력이 원래 작업에 맞는지 확인하세요. 여전히 구분이 어렵다면 같은 작업을 자동으로 다시 제출하지 마세요.
+줄마다 텍스트 전용 Responses 요청 하나가 들어 있고 BOM 없이 줄바꿈으로 끝나는 UTF-8 JSONL 파일을 사용하세요. 모든 요청에 같은 Batch 지원 모델과 `store: false`를 지정하고, `item-0001`처럼 고유한 `custom_id`를 지정하세요. `requests.jsonl`의 한 줄 예시는 다음과 같습니다.
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+`PROJECT`를 OpenAI API 프로젝트 ID로 바꾸세요. 오프라인 검토 영수증을 저장하고 모델, 항목 ID, 건수, 프로젝트를 확인하세요. 영수증에는 입력 파일의 정확한 바이트에 대한 SHA-256, `/v1/responses` 엔드포인트, 24시간 처리 기한이 기록됩니다. 아래처럼 출력을 파일로 저장하려면 Bash 또는 PowerShell 7.4 이상을 사용하세요.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+위 두 명령에는 설정, 자격 증명, 네트워크가 필요 없습니다. 다른 도구에서 받은 JSONL에 해당 프로젝트의 영수증이 없다면 `ocx batch review`로 파일을 검토해 영수증을 만드세요.
+
+에이전트가 준비한 작업을 인계받을 때 프로젝트 키는 운영자가 관리하는 별도 OS 계정이나 실행 환경에 보관하세요. 유료 승인을 하려면 Batch를 활성화하고 해당 프로젝트의 키를 로컬 공식 `openai-apikey` 제공자의 활성 키로 설정하세요. 직접 연 터미널에서 영수증과 같은 `--project`를 지정하고 `--dry-run`을 빼고 `approve`를 실행하세요. 표시된 프로젝트와 검토 내용을 확인한 다음 Yes를 선택하면 제출합니다. 기본 선택인 No에서 Enter를 누르면 취소됩니다. 표준 입력과 표준 오류는 터미널에 연결해 두세요. `--json > batch-receipt.json`으로 표준 출력을 저장하면 배치 ID와 입력 파일 ID를 보관할 수 있습니다.
+
+CLI는 확인 후 두 파일을 다시 검사하고, 업로드와 작업 생성 요청의 `OpenAI-Project` 헤더에 프로젝트 ID를 넣습니다. 취소하거나 검토 내용이 일치하지 않으면 요청을 보내지 않습니다.
+
+나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID --project PROJECT` 또는 `ocx batch results BATCH_ID --project PROJECT --json`을 실행하면 상태와 항목 ID별 성공·실패 결과를 볼 수 있습니다. `ocx batch list --project PROJECT`는 해당 프로젝트의 OpenCodex 작업 목록을 보여줍니다. `--after BATCH_ID`를 붙이면 다음 페이지를 읽습니다. 조회 명령에서 프로젝트 지정은 선택 사항입니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
+
+CLI는 작업 생성을 한 번만 시도합니다. 생성 오류가 `input_file_id`를 알려주면 `ocx batch list --project PROJECT`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 후보 접수 번호를 `status`와 `results`로 조회해 세부 정보와 출력을 원래 작업과 비교하세요. 일치 여부를 확인할 수 없으면 같은 작업을 다시 제출하지 마세요.
 
 ## 제공자
 

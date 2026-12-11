@@ -9,7 +9,7 @@ Estos comandos configuran proveedores ascendentes, autentican cuentas, administr
 
 ## Procesamiento diferido de texto con OpenAI Batch
 
-`ocx batch` envía solicitudes de texto independientes a la API asíncrona Batch de OpenAI con la clave activa del proveedor oficial `openai-apikey`. El coste se factura al proyecto de la API, no a la suscripción de ChatGPT. Batch está desactivado de forma predeterminada. Para activarlo, añade esto a `config.json`:
+`ocx batch submit` envía solicitudes de texto independientes a la API asíncrona Batch de OpenAI con la clave activa del proveedor oficial `openai-apikey`. El coste se factura al proyecto de la API, no a la suscripción de ChatGPT. Batch está desactivado de forma predeterminada. Para activarlo, añade esto a `config.json`:
 
 ```json
 { "openaiBatch": { "enabled": true } }
@@ -33,11 +33,34 @@ Conserva la salida del envío: incluye el identificador del lote, su estado y el
 
 Cada entrada enviada aparece en el registro de uso de OpenCodex como una solicitud `ocx-batch` de `openai-apikey` con uso no informado. OpenAI solo informa de los tokens cuando el lote termina, así que consulta el coste final en la página de uso del proyecto de la API.
 
-Batch se conecta directamente a `api.openai.com`. Si a ese host se le aplica un proxy del proveedor, el `proxy` global o una variable `HTTPS_PROXY`/`ALL_PROXY`, todos los comandos se rechazan antes de leer la clave. Para permitirlo, configura el `proxy` del proveedor `openai-apikey` como `"direct"` o añade `api.openai.com` a `noProxy`.
+Los comandos que contactan con OpenAI se conectan directamente a `api.openai.com`. Si a ese host se le aplica un proxy del proveedor, el `proxy` global o una variable `HTTPS_PROXY`/`ALL_PROXY`, esos comandos se rechazan antes de leer la clave. Para permitir la conexión directa, configura el `proxy` del proveedor `openai-apikey` como `"direct"` o añade `api.openai.com` a `noProxy`.
 
-Más tarde usa `ocx batch status BATCH_ID` u `ocx batch results BATCH_ID --json` en el mismo proyecto de la API. Los resultados, incluidos los errores, se asocian con cada entrada numerada. `ocx batch list` muestra los lotes de OpenCodex de ese proyecto; `--after BATCH_ID` muestra la página siguiente. Los archivos del lote están sujetos a la política de conservación del proyecto.
+<a id="review-and-approve-an-existing-jsonl-file"></a>
 
-Si un error al crear el lote proporcionó un `input_file_id`, compara ese identificador conocido con `ocx batch list` antes de considerar otro envío. Si perdiste un comprobante de éxito y no conservas ni el identificador del lote ni el del archivo de entrada, la lista por sí sola no permite identificar tu trabajo. Consulta los posibles identificadores con `status` y `results` y compara sus detalles y resultados con la tarea original. Si la coincidencia sigue siendo incierta, no vuelvas a enviar automáticamente el mismo trabajo.
+### Revisar y aprobar un archivo JSONL existente
+
+Usa un archivo JSONL en UTF-8 con una solicitud de Responses de solo texto por línea con un salto de línea final y sin marca de orden de bytes. Usa el mismo modelo nativo compatible con Batch para todas las solicitudes, un `custom_id` único como `item-0001` y `store: false`. Por ejemplo, `requests.jsonl` puede contener esta línea:
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+Sustituye `PROJECT` por el identificador de tu proyecto de API de OpenAI. Guarda el comprobante de revisión sin conexión y comprueba el modelo, los identificadores, el número de solicitudes y el proyecto. El comprobante vincula los bytes exactos del archivo mediante SHA-256 y registra el endpoint `/v1/responses` y el plazo de 24 horas. Usa Bash o PowerShell 7.4 o posterior para redirigir el comprobante como se muestra abajo.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+Ambos comandos funcionan sin configuración, credenciales ni red. Si otra herramienta te entregó el JSONL sin un comprobante para tu proyecto, revisa el archivo con `ocx batch review` para crear ese comprobante.
+
+Cuando un agente prepare el trabajo, conserva la clave del proyecto en una cuenta del sistema operativo o un entorno separado bajo control del operador. Para aprobar el envío de pago, activa Batch y selecciona la clave del proyecto como clave activa del proveedor oficial local `openai-apikey`. Ejecuta `approve` sin `--dry-run` en tu propia terminal con el mismo `--project` que figura en el comprobante. Comprueba el proyecto y los detalles de la revisión que se muestran y elige Yes para enviar. Si pulsas Enter con la opción inicial No, el envío se cancela. Mantén la entrada estándar y la salida de error conectadas a la terminal. Puedes redirigir la salida estándar con `--json > batch-receipt.json` para guardar los identificadores del lote y del archivo de entrada.
+
+Después de confirmar, el comando vuelve a comprobar ambos archivos e incluye el identificador del proyecto en el encabezado `OpenAI-Project` tanto al cargar el archivo como al crear el lote. Si cancelas o los datos no coinciden, no se envía ninguna solicitud.
+
+Más tarde usa `ocx batch status BATCH_ID --project PROJECT` u `ocx batch results BATCH_ID --project PROJECT --json` en el mismo proyecto de la API. Los resultados, incluidos los errores, se asocian con cada identificador de entrada. `ocx batch list --project PROJECT` muestra los lotes de OpenCodex de ese proyecto. Añade `--after BATCH_ID` para leer la página siguiente. La opción de proyecto es opcional para estas consultas. Los archivos del lote están sujetos a la política de conservación del proyecto.
+
+El comando intenta crear el lote una sola vez. Si un error proporciona un `input_file_id`, compara ese identificador con `ocx batch list --project PROJECT` antes de considerar otro envío. Si perdiste el comprobante de envío y no conservas ni el identificador del lote ni el del archivo de entrada, consulta los posibles identificadores con `status` y `results` y compara sus detalles y resultados con la tarea original. Si la coincidencia sigue siendo incierta, no vuelvas a enviar el mismo trabajo.
 
 Los errores de argumento sobrante de `account list`, `account current`, perfiles principales nativos y comandos de proveedor redactan valores de opciones de credenciales, incluidos `--code`, `--token`, `--api-key`, `--key`, `--secret`, `--password` y `--admin-token`, en ambos formularios `--option value` y `--option=value`. El registro de proveedores locales utiliza `ocx provider add <name> --api-key <key>`; se rechaza un `--api-key=<key>` en línea con su valor editado. `ocx provider edit` no acepta `--api-key`.
 

@@ -11,9 +11,9 @@ export interface CliCommandEntry {
 
 export const CLI_COMMANDS: CliCommandEntry[] = [
   {
-    name: "batch", usage: "ocx batch <submit|list|status|results> [options]",
-    summary: "Send independent text tasks to OpenAI Batch and retrieve results later.",
-    details: ["Off unless openaiBatch.enabled is true. Uses the configured official OpenAI API project over a direct connection. Submit is billable and refuses agent-driven runs; --dry-run never uploads. No running proxy or open chat required."],
+    name: "batch", usage: "ocx batch <submit|review|approve|list|status|results> [options]",
+    summary: "Review, submit and retrieve independent text tasks with OpenAI Batch.",
+    details: ["Review and dry runs work offline. Live commands use the active key of the local official OpenAI provider and require openaiBatch.enabled and a direct route. Paid submit and approve refuse agent-driven runs. Approve also requires an interactive confirmation that defaults to No. No running proxy or open chat required."],
   },
   {
     name: "codex-provider",

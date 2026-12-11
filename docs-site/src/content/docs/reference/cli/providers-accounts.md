@@ -7,7 +7,7 @@ These commands configure upstream providers, authenticate accounts, manage crede
 
 ## Deferred text work with OpenAI Batch
 
-`ocx batch` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
+`ocx batch submit` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
 
 ```json
 { "openaiBatch": { "enabled": true } }
@@ -31,11 +31,32 @@ Save the submission output. It names the batch ID, its status and the input file
 
 Each submitted item appears in the OpenCodex usage log as an `ocx-batch` request on `openai-apikey` with unreported usage. OpenAI reports token counts only when the job completes, so check the final cost on the API project's usage page.
 
-Batch connects directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, every command refuses before reading the key. To allow it, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
+Batch commands that contact OpenAI connect directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, those commands refuse before reading the key. To allow the direct connection, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
 
-Use `ocx batch status BATCH_ID` or `ocx batch results BATCH_ID --json` later with the same API project. Results are matched to numbered items, including failures. `ocx batch list` lists that project's OpenCodex jobs; `--after BATCH_ID` reads the next page. Job files remain subject to the project's retention policy.
+### Review and approve an existing JSONL file
 
-If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, the list alone cannot identify which job was yours. Inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not submit the same work again automatically.
+Use a UTF-8 JSONL file with one text-only Responses request per line and a final line feed and no byte order mark. Each request uses the same native Batch-capable model, a unique `custom_id` such as `item-0001`, and `store: false`. For example, `requests.jsonl` can contain this single line:
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+Replace `PROJECT` with your OpenAI API project ID. Save the offline review receipt and check the model, item IDs, count and project. It binds the exact input bytes by SHA-256 and records the `/v1/responses` endpoint and 24-hour completion window. Use Bash or PowerShell 7.4+ for the receipt redirection shown below.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+Both commands run without configuration, credentials or network access. If another tool supplied the JSONL without a receipt for your project, review the file with `ocx batch review` to create that receipt.
+
+Keep the project key in an OS account or environment controlled by the operator when handing off work from an agent. For paid approval, enable Batch and set the project key as the active key in the local official `openai-apikey` provider. Run `approve` without `--dry-run` in your own terminal with the same `--project` as the receipt. Check the displayed project and review details, then choose Yes to submit. Pressing Enter with the initial No selection cancels. Keep standard input and standard error attached to the terminal. You can redirect standard output with `--json > batch-receipt.json` to save the batch and input file IDs.
+
+The CLI checks both files again after confirmation and sends the project ID in the `OpenAI-Project` header on upload and creation. A cancellation or mismatch sends no requests.
+
+Use `ocx batch status BATCH_ID --project PROJECT` or `ocx batch results BATCH_ID --project PROJECT --json` later with the same API project. Results are matched to item IDs, including failures. `ocx batch list --project PROJECT` lists that project's OpenCodex jobs. Add `--after BATCH_ID` to read the next page. The project flag is optional for these reads. Job files remain subject to the project's retention policy.
+
+The CLI makes one create attempt. If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list --project PROJECT` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not resubmit the same work.
 
 Leftover-argument errors from `account list`, `account current`, native main profiles,
 and provider commands redact values of credential options, including `--code`, `--token`,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -238,6 +239,201 @@ describe("Batch safety boundaries", () => {
       expect(rows[0]!.status).not.toBe(200);
       expect(typeof rows[0]!.status).toBe("number");
     } finally { restore(); }
+  });
+});
+
+describe("reviewed OpenAI Batch input", () => {
+  const project = "proj_A";
+  const model = "gpt-4.1-mini";
+  const itemId = "item-0001-fixture.txt";
+
+  function artifacts() {
+    const input = join(home, "batch.jsonl");
+    const receiptPath = join(home, "review.json");
+    const source = join(home, "fixture.txt");
+    writeFileSync(source, "정산자료 요약");
+    const jsonl = prepareBatch(model, "Summarize", [source]).jsonl.replaceAll("\n", "\r\n");
+    const bytes = Buffer.from(jsonl, "utf8");
+    const receipt = {
+      submitted: false,
+      model,
+      count: 1,
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      reviewed_project: project,
+      creation: { endpoint: "/v1/responses", completion_window: "24h", metadata: { source: "ocx-responses-v1" } },
+      items: [{ custom_id: itemId }],
+    };
+    writeFileSync(input, bytes);
+    writeFileSync(receiptPath, JSON.stringify(receipt));
+    return { input, receiptPath, jsonl, bytes, receipt };
+  }
+
+  function approveArgs(input: string, receipt: string, targetProject = project) {
+    return ["approve", "--input", input, "--receipt", receipt, "--project", targetProject, "--json"];
+  }
+
+  test("review and approval dry-run are offline and emit a project-bound receipt", async () => {
+    const { input, receiptPath, receipt } = artifacts();
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    const agent = { CODEX_THREAD_ID: "test-thread" };
+    try {
+      expect(await handleOpenAiBatchCommand(["review", "--input", input, "--project", project, "--json"], never, fake(never), agent)).toBe(0);
+      expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual(receipt);
+      expect(await handleOpenAiBatchCommand([...approveArgs(input, receiptPath), "--dry-run"], never, fake(never), agent, never)).toBe(0);
+      expect(ledger()).toEqual([]);
+    } finally { output.mockRestore(); }
+  });
+
+  test("approval rejects cancellation, project mismatch, and marked agent runs before config or network", async () => {
+    const { input, receiptPath, receipt } = artifacts();
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const approve = approveArgs(input, receiptPath);
+    const load = spyOn({ load: never }, "load");
+    const transport = spyOn({ request: never }, "request");
+    const decline = spyOn({ confirm: async () => false }, "confirm");
+    const unexpected = spyOn({ confirm: never }, "confirm");
+    try {
+      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), human, decline)).toBe(1);
+      expect(decline).toHaveBeenCalledTimes(1);
+      expect(await handleOpenAiBatchCommand(approveArgs(input, receiptPath, "proj_B"), load, fake(transport), human, unexpected)).toBe(1);
+      for (const env of [{ CODEX_THREAD_ID: "test-thread" }, { CI: "true" }, { CLAUDECODE: "1" }]) {
+        expect(await handleOpenAiBatchCommand(approve, load, fake(transport), env, unexpected)).toBe(1);
+      }
+      writeFileSync(receiptPath, JSON.stringify({ ...receipt, approved: true }));
+      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), { CI: "true" }, unexpected)).toBe(1);
+      expect(unexpected).not.toHaveBeenCalled();
+      expect(load).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(ledger()).toEqual([]);
+    } finally { errors.mockRestore(); }
+  });
+
+  test("changed bytes fail approval whether substituted before or during confirmation", async () => {
+    const { input, receiptPath, jsonl, receipt } = artifacts();
+    const approve = approveArgs(input, receiptPath);
+    const changed = jsonl.replace("요약", "검토");
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const load = spyOn({ load: never }, "load");
+    const transport = spyOn({ request: never }, "request");
+    const confirm = spyOn({ confirm: async () => {
+      writeFileSync(input, changed);
+      return true;
+    } }, "confirm");
+    try {
+      writeFileSync(input, changed);
+      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), human, confirm)).toBe(1);
+      expect(confirm).not.toHaveBeenCalled();
+      writeFileSync(input, jsonl);
+      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), human, confirm)).toBe(1);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      writeFileSync(input, jsonl);
+      expect(await handleOpenAiBatchCommand(approve, load, fake(transport), human, async () => {
+        writeFileSync(input, changed);
+        writeFileSync(receiptPath, JSON.stringify({ ...receipt, sha256: createHash("sha256").update(changed).digest("hex") }));
+        return true;
+      })).toBe(1);
+      expect(load).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(ledger()).toEqual([]);
+    } finally { errors.mockRestore(); }
+  });
+
+  test("malformed receipts and ambiguous input fail during offline validation", async () => {
+    const { input, receiptPath, jsonl, receipt } = artifacts();
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const load = spyOn({ load: never }, "load");
+    const transport = spyOn({ request: never }, "request");
+    try {
+      for (const invalid of ["[", JSON.stringify({ ...receipt, reviewed_project: undefined }),
+        JSON.stringify({ ...receipt, submitted: true }), JSON.stringify({ ...receipt, items: [{ custom_id: "item-0002" }] }),
+        JSON.stringify(receipt).replace('"reviewed_project":', '"reviewed_project":"proj_B","reviewed_project":')]) {
+        writeFileSync(receiptPath, invalid);
+        expect(await handleOpenAiBatchCommand([...approveArgs(input, receiptPath), "--dry-run"], load, fake(transport), human)).toBe(1);
+      }
+      const secondModel = jsonl.replace("item-0001", "item-0002").replace(model, "gpt-4.1");
+      const duplicateProperty = jsonl.replace('"store":false', '"store":true,"st\\u006fre":false');
+      expect(duplicateProperty).not.toBe(jsonl);
+      for (const invalid of [jsonl + secondModel, duplicateProperty, jsonl + jsonl]) {
+        writeFileSync(input, invalid);
+        expect(await handleOpenAiBatchCommand(["review", "--input", input, "--project", project], load, fake(transport), human)).toBe(1);
+      }
+      expect(load).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    } finally { errors.mockRestore(); }
+  });
+
+  test("a project-bound Python-compatible receipt uploads exact bytes and creates one job", async () => {
+    const { input, receiptPath, bytes, receipt } = artifacts();
+    writeFileSync(receiptPath, JSON.stringify({ ...receipt, output: input, items: [{ custom_id: itemId, file: "fixture.txt" }] }));
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    const requests: string[] = [];
+    const confirm = spyOn({ confirm: async (review: { reviewed_project: string; sha256: string }) => {
+      expect(review).toMatchObject({ reviewed_project: project, sha256: receipt.sha256 });
+      return true;
+    } }, "confirm");
+    const transport = fake(async (url, init) => {
+      requests.push(url);
+      expect(new Headers(init.headers).get("OpenAI-Project")).toBe(project);
+      expect(init.method).toBe("POST");
+      if (url.endsWith("/files")) {
+        const form = init.body as FormData;
+        expect(form.get("purpose")).toBe("batch");
+        expect(Buffer.from(await (form.get("file") as Blob).arrayBuffer())).toEqual(bytes);
+        return ok({ id: job.input_file_id });
+      }
+      expect(JSON.parse(String(init.body))).toEqual({ input_file_id: job.input_file_id, ...receipt.creation });
+      return ok(job);
+    });
+    try {
+      expect(await handleOpenAiBatchCommand(approveArgs(input, receiptPath), cfg, transport, human, confirm)).toBe(0);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(requests).toEqual(["https://api.openai.com/v1/files", "https://api.openai.com/v1/batches"]);
+      expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
+        job: { id: job.id, input_file_id: job.input_file_id }, reviewed_project: project, sha256: receipt.sha256,
+      });
+      expect(ledger().map(row => row.requestId)).toEqual(["batch_abc:" + itemId]);
+    } finally { output.mockRestore(); }
+  });
+
+  test("an unanswered create reports the input file without another attempt", async () => {
+    const { input, receiptPath } = artifacts();
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const requests: string[] = [];
+    const transport = fake((url, init) => {
+      requests.push(url);
+      expect(new Headers(init.headers).get("OpenAI-Project")).toBe(project);
+      if (url.endsWith("/files")) return ok({ id: job.input_file_id });
+      throw new TypeError("socket closed");
+    });
+    try {
+      expect(await handleOpenAiBatchCommand(approveArgs(input, receiptPath), cfg, transport, human, async () => true)).toBe(1);
+      expect(requests).toEqual(["https://api.openai.com/v1/files", "https://api.openai.com/v1/batches"]);
+      expect(errors.mock.calls.flat().join(" ")).toContain(job.input_file_id);
+      expect(ledger().map(row => row.requestId)).toEqual(["file-input:" + itemId]);
+    } finally { errors.mockRestore(); }
+  });
+
+  test("list, status, and results carry the explicit project through all fetches", async () => {
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    const requests: string[] = [];
+    const transport = fake((url, init) => {
+      requests.push(url);
+      expect(new Headers(init.headers).get("OpenAI-Project")).toBe(project);
+      if (url.includes("limit=")) return ok({ data: [job], has_more: false });
+      if (url.endsWith("/content")) return new Response(JSON.stringify({
+        custom_id: "item-0001", response: { status_code: 200, body: { status: "completed", output: [] } },
+      }));
+      return ok({ ...job, status: "completed", output_file_id: "file-output" });
+    });
+    try {
+      for (const args of [["list"], ["status", job.id], ["results", job.id]]) {
+        expect(await handleOpenAiBatchCommand([...args, "--project", project, "--json"], cfg, transport, human)).toBe(0);
+      }
+      expect(requests.map(url => new URL(url).pathname)).toEqual([
+        "/v1/batches", "/v1/batches/batch_abc", "/v1/batches/batch_abc", "/v1/files/file-output/content",
+      ]);
+    } finally { output.mockRestore(); }
   });
 });
 
