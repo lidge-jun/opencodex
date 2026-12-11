@@ -179,4 +179,111 @@ describe("ocx agy-task CLI and MCP server", () => {
     await host.waitForPending();
     await host.server.close();
   });
+
+  test("rejects fallback config on run/status, handles ConfigWritePublishedError, rejects oversized stdin, and wires signal/warnings", async () => {
+    const root = makeTempDir("ocx-agy-cli-hardening-");
+    const ws = join(root, "ws");
+    const configDir = join(root, "home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const fallbackDiag = {
+      config: { port: 10100, defaultProvider: "openai", providers: {}, agyDelegation: { enabled: true, allowedWorkspaces: [ws] } },
+      source: "fallback" as const,
+      path: join(root, "config.json"),
+      error: "Invalid routing profile",
+    };
+
+    const statusCode = await runAgyTaskCommand(["status", "--json"], {
+      configDir,
+      readConfig: () => fallbackDiag as never,
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(statusCode).toBe(1);
+    expect(JSON.parse(out[0]!) as { configUnavailable?: boolean; enabled: boolean }).toMatchObject({
+      configUnavailable: true,
+      enabled: false,
+    });
+
+    out.length = 0;
+    const runFallbackCode = await runAgyTaskCommand(["run", "--workspace", ws, "--task", "Check", "--json"], {
+      configDir,
+      readConfig: () => fallbackDiag as never,
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(runFallbackCode).toBe(1);
+    expect((JSON.parse(out[0]!) as { diagnostics: { code: string } }).diagnostics.code).toBe("config_unavailable");
+
+    const { ConfigWritePublishedError } = await import("../../src/config/persist-unlocked");
+    out.length = 0;
+    const pubErrCode = await runAgyTaskCommand(["enable", "--workspace", ws, "--json"], {
+      configDir,
+      env: {},
+      readConfig: () => ({ config: { port: 10100, defaultProvider: "openai", providers: {} }, source: "file", path: join(root, "c.json"), error: null }) as never,
+      saveConfig: () => { throw new ConfigWritePublishedError("Registry refresh failed"); },
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(pubErrCode).toBe(1);
+    expect(JSON.parse(out[0]!) as { error: string; published?: boolean }).toMatchObject({
+      error: "config_write_published_incomplete",
+      published: true,
+    });
+
+    err.length = 0;
+    const bigStdinCode = await runAgyTaskCommand(["run", "--workspace", ws, "--task-stdin"], {
+      configDir,
+      readStdin: async () => "x".repeat(70_000),
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(bigStdinCode).toBe(64);
+    expect(err.join("\n")).toContain("65536");
+
+    out.length = 0;
+    let sawSignal = false;
+    const warnCode = await runAgyTaskCommand(["run", "--workspace", ws, "--task", "Check"], {
+      configDir,
+      readConfig: () => ({ config: { port: 10100, defaultProvider: "openai", providers: {}, agyDelegation: { enabled: true, allowedWorkspaces: [ws] } }, source: "file", path: join(root, "c.json"), error: null }) as never,
+      runTask: async (_req, opts) => {
+        sawSignal = opts.signal instanceof AbortSignal;
+        return {
+          status: "completed",
+          summary: "Done",
+          changedFiles: [],
+          observed: {
+            gitRepo: false,
+            changedFiles: [],
+            changedFilesStatus: "unavailable",
+            headChanged: false,
+            snapshotTruncated: false,
+            attribution: "workspace_delta_not_process_isolated",
+            toolCallsObserved: 0,
+            permissionRefusals: 0,
+            verificationExecutedByOpenCodex: false,
+          },
+          completion: {
+            protocolCompleted: true,
+            stopReason: "end_turn",
+            agentReportedOutcome: "claimed_complete",
+            permissionRefused: false,
+            partialExecution: false,
+            independentlyVerified: false,
+          },
+          agentReported: { summary: "Done", changedFiles: [], verificationClaims: [] },
+          diagnostics: { code: "acp_end_turn", message: "Done", outputTruncated: false },
+          durationMs: 10,
+        };
+      },
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+    expect(warnCode).toBe(0);
+    expect(sawSignal).toBe(true);
+    expect(out.join("\n")).toContain("Observed changed files: unavailable");
+  });
 });

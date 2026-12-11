@@ -36,11 +36,13 @@ describe("agyDelegation config schema, Windows path support, and agy-acp policy 
     if (!candidate.ok) expect(candidate.error).toContain("agyDelegation.binaryPath");
   });
 
-  test("accepts valid Windows custom agy.exe path, executionMode, and workspace allowlist", () => {
+  test("accepts valid host-native custom agy path, executionMode, and workspace allowlist, and flags invalid binaryPath", () => {
+    const sampleBin = process.platform === "win32" ? "C:\\Program Files\\Antigravity\\agy.exe" : "/opt/antigravity/agy";
+    const sampleWs = process.platform === "win32" ? "D:\\Worktrees\\opencodex-fix" : "/tmp/opencodex-fix";
     const issues = validateAgyDelegationConfigCandidate({
       enabled: true,
-      binaryPath: "C:\\Program Files\\Antigravity\\agy.exe",
-      allowedWorkspaces: ["D:\\Worktrees\\opencodex-fix"],
+      binaryPath: sampleBin,
+      allowedWorkspaces: [sampleWs],
       defaultTimeoutMs: 180_000,
       maxConcurrentTasks: 2,
       executionMode: "accept-edits",
@@ -50,6 +52,26 @@ describe("agyDelegation config schema, Windows path support, and agy-acp policy 
     const badMode = validateAgyDelegationConfigCandidate({ executionMode: "unsafe" });
     expect(badMode.length).toBe(1);
     expect(badMode[0]?.path).toEqual(["agyDelegation", "executionMode"]);
+
+    const badResolved = resolveAgyDelegationConfig({
+      enabled: true,
+      binaryPath: "relative/agy",
+      allowedWorkspaces: [sampleWs],
+    });
+    expect(badResolved.invalidBinaryPath).toBe(true);
+    expect(badResolved.binaryPath).toBeUndefined();
+  });
+
+  test.skipIf(process.platform !== "win32")("accepts Windows drive-letter paths in agyDelegation config", () => {
+    const issues = validateAgyDelegationConfigCandidate({
+      enabled: true,
+      binaryPath: "C:\\Program Files\\Antigravity\\agy.exe",
+      allowedWorkspaces: ["D:\\Worktrees\\opencodex-fix"],
+      defaultTimeoutMs: 180_000,
+      maxConcurrentTasks: 2,
+      executionMode: "accept-edits",
+    });
+    expect(issues).toEqual([]);
   });
 
   test("preserves existing agy-acp interactive-only and local-only routing guards regardless of delegation config", () => {

@@ -1,3 +1,6 @@
+import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
+import { join } from "node:path";
 import {
   ACP_AUTH_REQUIRED,
   MAX_ACP_LINE_BYTES,
@@ -93,7 +96,7 @@ const KILL_GRACE_MS = 2_000;
 const REAP_TIMEOUT_MS = 5_000;
 
 export type AcquireSlotResult =
-  | { ok: true; release: () => void }
+  | { ok: true; release: () => void; markCleanupUnconfirmed?: () => void }
   | { ok: false; reason: "concurrency_limit" | "workspace_busy" };
 
 export interface AgyDelegationLimiter {
@@ -104,27 +107,33 @@ export interface AgyDelegationLimiter {
 export function createAgyDelegationLimiter(): AgyDelegationLimiter {
   let active = 0;
   const activeWorkspaces = new Set<string>();
+  const taintedWorkspaces = new Set<string>();
   return {
     tryAcquire(limit: number, workspacePath?: string, platform: NodeJS.Platform = process.platform): AcquireSlotResult {
       const cap = Math.max(1, limit);
-      if (active >= cap) return { ok: false, reason: "concurrency_limit" };
       if (workspacePath) {
-        for (const held of activeWorkspaces) {
+        for (const held of [...activeWorkspaces, ...taintedWorkspaces]) {
           if (isPathWithinRoot(workspacePath, held, platform) || isPathWithinRoot(held, workspacePath, platform)) {
             return { ok: false, reason: "workspace_busy" };
           }
         }
-        activeWorkspaces.add(workspacePath);
       }
+      if (active >= cap) return { ok: false, reason: "concurrency_limit" };
+      if (workspacePath) activeWorkspaces.add(workspacePath);
       active++;
       let released = false;
+      let tainted = false;
       return {
         ok: true,
+        markCleanupUnconfirmed: () => {
+          tainted = true;
+          if (workspacePath) taintedWorkspaces.add(workspacePath);
+        },
         release: () => {
           if (released) return;
           released = true;
           active = Math.max(0, active - 1);
-          if (workspacePath) activeWorkspaces.delete(workspacePath);
+          if (workspacePath && !tainted) activeWorkspaces.delete(workspacePath);
         },
       };
     },
@@ -133,6 +142,153 @@ export function createAgyDelegationLimiter(): AgyDelegationLimiter {
 }
 
 const defaultLimiter = createAgyDelegationLimiter();
+
+interface CrossProcessLockEntry {
+  id: string;
+  pid: number;
+  startedAt: number;
+  workspacePath: string;
+  unconfirmedCleanup?: boolean;
+}
+
+const liveProcessSlotIds = new Set<string>();
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code !== "ESRCH";
+  }
+}
+
+function withLockMutex<T>(configDir: string, fn: (statePath: string) => T): T {
+  const lockDir = join(configDir, "agy-delegation-locks");
+  mkdirSync(lockDir, { recursive: true });
+  const mutexPath = join(lockDir, "lock.mutex");
+  const statePath = join(lockDir, "active.json");
+  const deadline = Date.now() + 1_000;
+  let fd: number | undefined;
+  while (fd === undefined) {
+    try {
+      fd = openSync(mutexPath, "wx");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code !== "EEXIST") throw error;
+      try {
+        const st = statSync(mutexPath);
+        if (Date.now() - st.mtimeMs > 10_000) unlinkSync(mutexPath);
+      } catch {
+        /* ignore race */
+      }
+      if (Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try {
+    return fn(statePath);
+  } finally {
+    try { closeSync(fd); } catch { /* ignore */ }
+    try { unlinkSync(mutexPath); } catch { /* ignore */ }
+  }
+}
+
+function readLockEntries(statePath: string): CrossProcessLockEntry[] {
+  try {
+    const parsed = JSON.parse(readFileSync(statePath, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is CrossProcessLockEntry =>
+      Boolean(item && typeof item === "object" && typeof (item as CrossProcessLockEntry).id === "string"
+        && typeof (item as CrossProcessLockEntry).pid === "number"
+        && typeof (item as CrossProcessLockEntry).workspacePath === "string"),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function pruneLiveEntries(entries: readonly CrossProcessLockEntry[]): CrossProcessLockEntry[] {
+  return entries.filter(entry => {
+    if (entry.unconfirmedCleanup) return true;
+    if (entry.pid === process.pid) return liveProcessSlotIds.has(entry.id);
+    return isPidAlive(entry.pid);
+  });
+}
+
+function acquireCrossProcessSlot(
+  configDir: string,
+  limit: number,
+  workspacePath: string,
+  platform: NodeJS.Platform,
+): AcquireSlotResult {
+  try {
+    return withLockMutex(configDir, statePath => {
+      const entries = pruneLiveEntries(readLockEntries(statePath));
+      for (const held of entries) {
+        if (isPathWithinRoot(workspacePath, held.workspacePath, platform) || isPathWithinRoot(held.workspacePath, workspacePath, platform)) {
+          writeFileSync(statePath, JSON.stringify(entries), "utf8");
+          return { ok: false, reason: "workspace_busy" as const };
+        }
+      }
+      const activeCount = entries.filter(e => !e.unconfirmedCleanup).length;
+      if (activeCount >= Math.max(1, limit)) {
+        writeFileSync(statePath, JSON.stringify(entries), "utf8");
+        return { ok: false, reason: "concurrency_limit" as const };
+      }
+      const id = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      liveProcessSlotIds.add(id);
+      entries.push({ id, pid: process.pid, startedAt: Date.now(), workspacePath });
+      writeFileSync(statePath, JSON.stringify(entries), "utf8");
+      let released = false;
+      let tainted = false;
+      return {
+        ok: true,
+        markCleanupUnconfirmed: () => {
+          tainted = true;
+          try {
+            withLockMutex(configDir, p => {
+              const cur = pruneLiveEntries(readLockEntries(p)).map(e =>
+                e.id === id ? { ...e, unconfirmedCleanup: true } : e,
+              );
+              writeFileSync(p, JSON.stringify(cur), "utf8");
+            });
+          } catch {
+            /* best-effort taint persistence */
+          }
+        },
+        release: () => {
+          if (released) return;
+          released = true;
+          liveProcessSlotIds.delete(id);
+          if (tainted) return;
+          try {
+            withLockMutex(configDir, p => {
+              const cur = pruneLiveEntries(readLockEntries(p)).filter(e => e.id !== id);
+              writeFileSync(p, JSON.stringify(cur), "utf8");
+            });
+          } catch {
+            /* best-effort lock cleanup */
+          }
+        },
+      };
+    });
+  } catch {
+    return defaultLimiter.tryAcquire(limit, workspacePath, platform);
+  }
+}
+
+/** Clear tainted unconfirmed-cleanup workspace locks after human operator verification/reset. */
+export function clearUnconfirmedDelegationLocks(configDir = getConfigDir()): void {
+  try {
+    withLockMutex(configDir, statePath => {
+      const cur = pruneLiveEntries(readLockEntries(statePath)).filter(e => !e.unconfirmedCleanup);
+      writeFileSync(statePath, JSON.stringify(cur), "utf8");
+    });
+  } catch {
+    /* ignore if no lock state exists */
+  }
+}
 
 export interface AgyDelegationRunOptions {
   config: ResolvedAgyDelegationConfig;
@@ -180,6 +336,7 @@ function makeFailureResult(
     toolCallsObserved?: number;
     permissionRefusals?: number;
     outputTruncated?: boolean;
+    cleanupUnconfirmed?: boolean;
     executionMode?: AgyDelegationExecutionMode;
     model?: string;
     cliVersion?: string;
@@ -217,6 +374,7 @@ function makeFailureResult(
       code,
       message,
       outputTruncated: extra?.outputTruncated ?? false,
+      ...(extra?.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
       ...(extra?.executionMode ? { executionMode: extra.executionMode } : {}),
       ...(extra?.model ? { model: extra.model } : {}),
       ...(extra?.cliVersion ? { cliVersion: extra.cliVersion } : {}),
@@ -343,6 +501,14 @@ export async function runAgyDelegatedTask(
       "Antigravity task delegation is disabled. Enable it explicitly with `ocx agy-task enable --workspace <path>`.",
     );
   }
+  if (options.config.invalidBinaryPath && !deps.resolveBinary && options.hostBinaryPath === undefined) {
+    return makeFailureResult(
+      startedAt,
+      "invalid_request",
+      "invalid_configuration",
+      "Configured agyDelegation.binaryPath is invalid; automatic discovery is disabled.",
+    );
+  }
 
   const validatedTask = validateTaskRequest(rawRequest);
   if (!validatedTask.ok) {
@@ -373,9 +539,10 @@ export async function runAgyDelegatedTask(
     });
   }
 
-  const limiter = deps.limiter ?? defaultLimiter;
   const maxConcurrent = options.config.maxConcurrentTasks || DEFAULT_MAX_CONCURRENT_TASKS;
-  const slot = limiter.tryAcquire(maxConcurrent, workspaceResult.workspacePath, platform);
+  const slot = deps.limiter
+    ? deps.limiter.tryAcquire(maxConcurrent, workspaceResult.workspacePath, platform)
+    : acquireCrossProcessSlot(configDir, maxConcurrent, workspaceResult.workspacePath, platform);
   if (!slot.ok) {
     return makeFailureResult(
       startedAt,
@@ -430,11 +597,32 @@ export async function runAgyDelegatedTask(
       return makeFailureResult(startedAt, "unavailable", "agy_binary_unreadable", AGY_INSTALL_HINT, { executionMode: effectiveMode });
     }
 
+    const timeoutMs = request.timeoutMs ?? options.config.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS;
+    const deadlineMs = startedAt + timeoutMs;
+    const remainingMs = (): number => Math.max(0, deadlineMs - Date.now());
+
+    const probeController = new AbortController();
+    const onParentAbortForProbe = (): void => probeController.abort();
+    options.signal?.addEventListener("abort", onParentAbortForProbe, { once: true });
+    const probeBudgetMs = remainingMs();
+    const probeTimer = setTimeout(() => probeController.abort(), probeBudgetMs);
+    if (options.signal?.aborted || probeBudgetMs <= 0) probeController.abort();
     const probeVersion = deps.probeVersion ?? ((target, signal) =>
       probeAgyVersion(target, bin => runDelegationVersionProbe(bin, makeTempWorkspace, spawnChild, reapChild, platform, signal)));
-    const version = await probeVersion(initialExec.path, options.signal);
+    let version: AgyVersionProbe;
+    try {
+      version = await probeVersion(initialExec.path, probeController.signal);
+    } finally {
+      clearTimeout(probeTimer);
+      options.signal?.removeEventListener("abort", onParentAbortForProbe);
+    }
     if (options.signal?.aborted) {
       return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled during CLI verification.", {
+        executionMode: effectiveMode,
+      });
+    }
+    if (remainingMs() <= 0) {
+      return makeFailureResult(startedAt, "timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`, {
         executionMode: effectiveMode,
       });
     }
@@ -455,15 +643,23 @@ export async function runAgyDelegatedTask(
     }
 
     let retainTempWorkspace = false;
+    let cleanupUnconfirmed = false;
+    let cleanupErrorMessage: string | undefined;
     let beforeGit: GitWorkspaceSnapshot | null = null;
     let child: AgyAcpChild | undefined;
     let spawnFailed = false;
     let childClosed = false;
+    let pinnedWorkspaceHandle: FileHandle | undefined;
 
     try {
       const executable = readAgyExecutable(binary);
       if (options.signal?.aborted) {
         return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before launch.", {
+          executionMode: effectiveMode,
+        });
+      }
+      if (remainingMs() <= 0) {
+        return makeFailureResult(startedAt, "timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`, {
           executionMode: effectiveMode,
         });
       }
@@ -473,7 +669,34 @@ export async function runAgyDelegatedTask(
         });
       }
 
-      // TOCTOU re-validation immediately before capture/spawn.
+      let childEnv: Record<string, string>;
+      try {
+        childEnv = agyAcpNetworkEnv(tempWorkspace, options.providerEgress, deps.env);
+      } catch (error) {
+        if (error instanceof InvalidProviderEgressError) {
+          return makeFailureResult(startedAt, "invalid_request", "agy_invalid_proxy", "The Antigravity proxy configuration is invalid.", {
+            executionMode: effectiveMode,
+          });
+        }
+        throw error;
+      }
+
+      beforeGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit, {
+        timeoutMs: remainingMs(),
+        platform,
+      });
+      if (options.signal?.aborted) {
+        return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before launch.", {
+          executionMode: effectiveMode,
+        });
+      }
+      if (remainingMs() <= 0) {
+        return makeFailureResult(startedAt, "timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`, {
+          executionMode: effectiveMode,
+        });
+      }
+
+      // Final TOCTOU re-validation immediately before spawn, plus directory-identity binding.
       const revalidated = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
         configDir,
         platform,
@@ -489,23 +712,24 @@ export async function runAgyDelegatedTask(
         );
       }
 
-      let childEnv: Record<string, string>;
-      try {
-        childEnv = agyAcpNetworkEnv(tempWorkspace, options.providerEgress, deps.env);
-      } catch (error) {
-        if (error instanceof InvalidProviderEgressError) {
-          return makeFailureResult(startedAt, "invalid_request", "agy_invalid_proxy", "The Antigravity proxy configuration is invalid.", {
+      let pinnedIdentity: { dev: number; ino: number } | undefined;
+      if (!deps.workspaceFs && !deps.spawn) {
+        try {
+          const preStat = await lstat(workspaceResult.workspacePath);
+          if (!preStat.isDirectory() || preStat.isSymbolicLink()) {
+            return makeFailureResult(startedAt, "invalid_request", "invalid_workspace", "Workspace target is no longer a real directory.", {
+              executionMode: effectiveMode,
+            });
+          }
+          pinnedIdentity = { dev: preStat.dev, ino: preStat.ino };
+          if (platform !== "win32") {
+            pinnedWorkspaceHandle = await open(workspaceResult.workspacePath, "r");
+          }
+        } catch {
+          return makeFailureResult(startedAt, "invalid_request", "invalid_workspace", "Workspace target could not be pinned before launch.", {
             executionMode: effectiveMode,
           });
         }
-        throw error;
-      }
-
-      beforeGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit);
-      if (options.signal?.aborted) {
-        return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before launch.", {
-          executionMode: effectiveMode,
-        });
       }
 
       try {
@@ -517,8 +741,31 @@ export async function runAgyDelegatedTask(
         return makeFailureResult(startedAt, "unavailable", "agy_spawn_failed", AGY_INSTALL_HINT, { executionMode: effectiveMode });
       }
 
+      if (pinnedIdentity) {
+        let identityMatches = false;
+        try {
+          const [postStat, postReal] = await Promise.all([
+            lstat(workspaceResult.workspacePath),
+            realpath(workspaceResult.workspacePath),
+          ]);
+          identityMatches = postStat.isDirectory()
+            && !postStat.isSymbolicLink()
+            && postStat.dev === pinnedIdentity.dev
+            && postStat.ino === pinnedIdentity.ino
+            && postReal === workspaceResult.workspacePath;
+        } catch {
+          identityMatches = false;
+        }
+        if (!identityMatches) {
+          await reapChild(child, true).catch(() => { /* best-effort reap on identity mismatch */ });
+          return makeFailureResult(startedAt, "invalid_request", "invalid_workspace", "Workspace target changed during child launch.", {
+            executionMode: effectiveMode,
+          });
+        }
+      }
+
       const activeChild = child;
-      const timeoutMs = request.timeoutMs ?? options.config.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS;
+      const sessionBudgetMs = Math.max(1, remainingMs());
       const outcome = await driveDelegationSession({
         child: activeChild,
         workspacePath: workspaceResult.workspacePath,
@@ -527,7 +774,7 @@ export async function runAgyDelegatedTask(
         effectiveMode,
         cliVersion: version.version,
         clientVersion: deps.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0",
-        timeoutMs,
+        timeoutMs: sessionBudgetMs,
         signal: options.signal,
         onProgress: options.onProgress,
         onSpawnNoProcess: () => { spawnFailed = true; },
@@ -543,9 +790,12 @@ export async function runAgyDelegatedTask(
         } catch (error) {
           if (error instanceof AgyAcpCleanupError) {
             retainTempWorkspace = true;
+            cleanupUnconfirmed = true;
+            cleanupErrorMessage = error.message;
+            slot.markCleanupUnconfirmed?.();
             if (outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
-              const afterGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit);
-              const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit);
+              const afterGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit, { platform });
+              const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit, undefined, { platform });
               return makeFailureResult(
                 startedAt,
                 "failed",
@@ -557,10 +807,19 @@ export async function runAgyDelegatedTask(
                   toolCallsObserved: outcome.toolCallsObserved,
                   permissionRefusals: outcome.permissionRefusals,
                   outputTruncated: outcome.outputTruncated,
+                  cleanupUnconfirmed: true,
                   executionMode: effectiveMode,
                   model: outcome.selectedModel,
                   cliVersion: version.version,
                   usage: outcome.usage,
+                  completion: {
+                    protocolCompleted: true,
+                    stopReason: "end_turn",
+                    agentReportedOutcome: classifyAgentReportedOutcome(outcome.outputText),
+                    permissionRefused: outcome.permissionRefusals > 0,
+                    partialExecution: false,
+                    independentlyVerified: false,
+                  },
                 },
               );
             }
@@ -570,16 +829,19 @@ export async function runAgyDelegatedTask(
         }
       }
 
-      const afterGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit);
-      const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit);
+      const afterGit = await captureGitWorkspaceSnapshot(workspaceResult.workspacePath, deps.runGit, { platform });
+      const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit, undefined, { platform });
       return classifySessionResult({
         startedAt,
         outcome,
         gitDiff,
         effectiveMode,
         cliVersion: version.version,
+        cleanupUnconfirmed,
+        cleanupErrorMessage,
       });
     } finally {
+      await pinnedWorkspaceHandle?.close().catch(() => { /* ignore */ });
       child?.stdout?.destroy();
       child?.stderr?.destroy();
       if (!retainTempWorkspace) {
@@ -618,12 +880,15 @@ function classifySessionResult(params: {
   gitDiff: GitDiffResult;
   effectiveMode: AgyDelegationExecutionMode;
   cliVersion: string;
+  cleanupUnconfirmed?: boolean;
+  cleanupErrorMessage?: string;
 }): AgyDelegationTaskResult {
-  const { startedAt, outcome, gitDiff, effectiveMode, cliVersion } = params;
+  const { startedAt, outcome, gitDiff, effectiveMode, cliVersion, cleanupUnconfirmed, cleanupErrorMessage } = params;
   const agentReportedOutcome = classifyAgentReportedOutcome(outcome.outputText);
   const permissionRefused = outcome.permissionRefusals > 0;
-  const hasEdits = gitDiff.changedFiles.length > 0;
+  const hasEdits = gitDiff.changedFiles.length > 0 || gitDiff.headChanged;
   const hasOutput = outcome.outputText.trim().length > 0;
+  const hasPartialWork = hasEdits || hasOutput;
 
   let status: AgyDelegationStatus;
   let code = outcome.code;
@@ -656,10 +921,14 @@ function classifySessionResult(params: {
       message = "Antigravity ACP turn ended (end_turn). Independent verification is still required.";
     }
   } else if (outcome.kind === "failed" && permissionRefused && (outcome.code === "agy_acp_cancelled" || outcome.code === "agy_permission_refused")) {
-    status = hasEdits ? "partial" : "permission_refused";
-    partialExecution = hasEdits;
+    status = hasPartialWork ? "partial" : "permission_refused";
+    partialExecution = hasPartialWork;
   } else {
     status = outcome.kind;
+  }
+
+  if (cleanupUnconfirmed && cleanupErrorMessage) {
+    message = `${message} (${cleanupErrorMessage})`;
   }
 
   return {
@@ -690,6 +959,7 @@ function classifySessionResult(params: {
       code,
       message,
       outputTruncated: outcome.outputTruncated,
+      ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
       executionMode: effectiveMode,
       ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
       cliVersion,
@@ -726,7 +996,8 @@ async function driveDelegationSession(params: {
   let settled = false;
   let sawFrame = false;
   let totalBytes = 0;
-  let buffer = "";
+  let lineParts: string[] = [];
+  let lineBytes = 0;
   let outputText = "";
   let outputTruncated = false;
   let toolCallsObserved = 0;
@@ -820,8 +1091,33 @@ async function driveDelegationSession(params: {
     beginCancel("cancelled", "agy_delegation_cancelled", "The delegated task was cancelled.");
   };
 
+  const confirmModeBeforePrompt = (): boolean => {
+    const modeSelector = findModeSelector(state);
+    if (effectiveMode !== "default") {
+      if (!modeSelector) {
+        finish("failed", "agy_mode_unconfirmed", "Antigravity CLI dropped the authorized execution mode selector before prompting.");
+        return false;
+      }
+      const matched = matchValue(modeSelector.values, [effectiveMode]);
+      if (!matched.ok || currentSelection(modeSelector)?.value !== matched.value.value) {
+        finish("failed", "agy_mode_unconfirmed", "Antigravity CLI changed the authorized execution mode before prompting.");
+        return false;
+      }
+      return true;
+    }
+    if (modeSelector) {
+      const matched = matchValue(modeSelector.values, ["default"]);
+      if (!matched.ok || currentSelection(modeSelector)?.value !== matched.value.value) {
+        finish("failed", "agy_mode_unconfirmed", "Antigravity CLI changed from default execution mode before prompting.");
+        return false;
+      }
+    }
+    return true;
+  };
+
   const sendPrompt = (): void => {
     if (settled || !sessionId) return;
+    if (!confirmModeBeforePrompt()) return;
     const prompt = buildDelegationPrompt(request, workspaceName);
     const frame = sessionPromptFrame(nextId, sessionId, prompt);
     const line = `${JSON.stringify(frame)}\n`;
@@ -880,6 +1176,10 @@ async function driveDelegationSession(params: {
 
   const onReply = (kind: Pending, result: unknown, error?: { code?: unknown; signInRequired?: boolean }): void => {
     if (error) {
+      if (cancelPending) {
+        finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
+        return;
+      }
       if (error.code === ACP_AUTH_REQUIRED || error.signInRequired) {
         finish("login_required", "agy_login_required", "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.");
         return;
@@ -1144,8 +1444,10 @@ async function driveDelegationSession(params: {
       finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
       return;
     }
-    flushLine(buffer);
-    buffer = "";
+    const tail = lineParts.join("");
+    lineParts = [];
+    lineBytes = 0;
+    flushLine(tail);
     if (settled) return;
     if (harnessFailed) {
       finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
@@ -1178,22 +1480,42 @@ async function driveDelegationSession(params: {
       finish("failed", "agy_acp_output_limit", "Antigravity CLI stdout exceeded the per-task byte limit.");
       return;
     }
-    buffer += chunk;
-    let index: number;
-    while ((index = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, index);
-      buffer = buffer.slice(index + 1);
+    let start = 0;
+    while (true) {
+      const nl = chunk.indexOf("\n", start);
+      if (nl < 0) break;
+      const segment = chunk.slice(start, nl);
+      const segBytes = Buffer.byteLength(segment, "utf8");
+      if (lineBytes + segBytes > MAX_ACP_LINE_BYTES) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI output line exceeded the frame limit.");
+        return;
+      }
+      const line = lineParts.length ? `${lineParts.join("")}${segment}` : segment;
+      lineParts = [];
+      lineBytes = 0;
+      start = nl + 1;
       flushLine(line);
       if (settled) return;
     }
-    if (Buffer.byteLength(buffer, "utf8") > MAX_ACP_LINE_BYTES) {
-      finish("failed", "agy_acp_protocol", "Antigravity CLI output line exceeded the frame limit.");
+    const rem = chunk.slice(start);
+    if (rem.length > 0) {
+      lineBytes += Buffer.byteLength(rem, "utf8");
+      if (lineBytes > MAX_ACP_LINE_BYTES) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI output line exceeded the frame limit.");
+        return;
+      }
+      lineParts.push(rem);
     }
   };
 
   const onStdoutEnd = (): void => {
-    const tail = buffer;
-    buffer = "";
+    if (cancelPending) {
+      finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
+      return;
+    }
+    const tail = lineParts.join("");
+    lineParts = [];
+    lineBytes = 0;
     flushLine(tail);
     if (!settled) {
       finish("failed", "agy_acp_protocol", "Antigravity CLI stdout closed before completing the task.");

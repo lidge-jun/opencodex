@@ -104,6 +104,7 @@ export interface AgyDelegationDiagnostics {
   code: string;
   message: string;
   outputTruncated: boolean;
+  cleanupUnconfirmed?: boolean;
   executionMode?: AgyDelegationExecutionMode;
   model?: string;
   cliVersion?: string;

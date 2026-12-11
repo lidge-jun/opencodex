@@ -12,12 +12,15 @@ import {
   resolveAgyDelegationConfig,
   resolveDelegationBinary,
 } from "../agy-delegation/config";
-import { runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions } from "../agy-delegation/runner";
+import { MAX_TASK_CHARS } from "../agy-delegation/prompt";
+import { clearUnconfirmedDelegationLocks, runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions } from "../agy-delegation/runner";
 import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
 import { isFilesystemRoot, isPathWithinRoot } from "../agy-delegation/workspace";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { saveConfigPreservingClaudeCode } from "../config/live-reconcile";
+import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
 import type { OcxConfig } from "../types";
 import { isAgentDriven, agentDrivenMarkers } from "./agent-driven";
 
@@ -388,10 +391,17 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
 
   if (parsed.subcommand === "status") {
     const diag = readDiag();
-    const resolved = resolveAgyDelegationConfig(diag.config.agyDelegation);
-    const binary = resolveDelegationBinary({ configBinaryPath: resolved.binaryPath, env });
+    const configUnavailable = diag.source === "fallback" || Boolean(diag.error);
+    const resolved = configUnavailable
+      ? resolveAgyDelegationConfig(undefined)
+      : resolveAgyDelegationConfig(diag.config.agyDelegation);
+    const binary = configUnavailable
+      ? undefined
+      : resolveDelegationBinary({ configBinaryPath: resolved.binaryPath, env });
     const execInfo = binary ? readAgyExecutable(binary) : undefined;
     const payload = {
+      ...(configUnavailable ? { configUnavailable: true, configError: diag.error ?? "Configuration could not be read safely." } : {}),
+      ...(resolved.invalidBinaryPath ? { invalidBinaryPath: true } : {}),
       enabled: resolved.enabled,
       allowedWorkspaces: resolved.allowedWorkspaces,
       binaryPath: resolved.binaryPath ?? null,
@@ -408,104 +418,137 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
     };
     if (parsed.json) {
       stdout(JSON.stringify(payload));
+    } else if (configUnavailable) {
+      stdout(`Antigravity task delegation: unavailable (${diag.error ?? "Configuration could not be read safely."})`);
     } else {
       stdout(`Antigravity task delegation: ${resolved.enabled ? "enabled" : "disabled"}`);
       stdout(`Allowed workspaces (${resolved.allowedWorkspaces.length}): ${resolved.allowedWorkspaces.length ? resolved.allowedWorkspaces.join(", ") : "(none)"}`);
+      if (resolved.invalidBinaryPath) {
+        stdout("Configured binaryPath is invalid; automatic binary discovery is disabled.");
+      }
       stdout(`Resolved agy binary: ${execInfo?.path ?? "not found (set config.agyDelegation.binaryPath or OPENCODEX_AGY_BIN)"}`);
       stdout(`Execution mode: ${resolved.executionMode} | Default timeout: ${resolved.defaultTimeoutMs} ms | Max concurrent: ${resolved.maxConcurrentTasks}`);
       stdout("Codex config.toml snippet:\n  [mcp_servers.opencodex_agy_task]\n  command = \"ocx\"\n  args = [\"agy-task\", \"mcp\"]");
     }
-    return 0;
+    return configUnavailable ? 1 : 0;
   }
 
   if (parsed.subcommand === "enable" || parsed.subcommand === "disable" || parsed.subcommand === "config") {
     if (isAgentDriven(env)) {
       return rejectAgentDrivenMutation(parsed.json, env, stdout, stderr);
     }
-    const diag = readDiag();
-    if (diag.source === "fallback" || diag.error) {
-      const msg = diag.error ?? "Configuration could not be read safely.";
-      if (parsed.json) stdout(JSON.stringify({ ok: false, error: "config_unavailable", message: msg }));
-      else stderr(`Error: ${msg}`);
-      return 1;
-    }
-    const current = resolveAgyDelegationConfig(diag.config.agyDelegation);
-    let next: OcxAgyDelegationConfig;
 
     try {
-      if (parsed.subcommand === "disable") {
-        next = {
-          ...(current.binaryPath ? { binaryPath: current.binaryPath } : {}),
-          ...(current.allowedWorkspaces.length ? { allowedWorkspaces: current.allowedWorkspaces } : {}),
-          defaultTimeoutMs: current.defaultTimeoutMs,
-          maxConcurrentTasks: current.maxConcurrentTasks,
-          executionMode: current.executionMode,
-          enabled: false,
-        };
-      } else if (parsed.subcommand === "enable") {
-        const canonicalWorkspaces = new Set(current.allowedWorkspaces);
+      const preparedWorkspaces: string[] = [];
+      const removedWorkspaces = new Set<string>();
+      if (parsed.subcommand === "enable") {
         for (const ws of parsed.workspaces) {
-          canonicalWorkspaces.add(await canonicalizeAllowedEntry(ws, configDir));
-        }
-        if (canonicalWorkspaces.size > MAX_ALLOWED_WORKSPACES) {
-          throw new Error(`allowedWorkspaces supports at most ${MAX_ALLOWED_WORKSPACES} entries.`);
+          preparedWorkspaces.push(await canonicalizeAllowedEntry(ws, configDir));
         }
         if (parsed.binaryPath && !readAgyExecutable(parsed.binaryPath)) {
           throw new Error("The specified --agy-bin path does not point to a readable file.");
         }
-        const binaryPath = parsed.binaryPath ?? current.binaryPath;
-        next = {
-          enabled: true,
-          ...(binaryPath ? { binaryPath } : {}),
-          allowedWorkspaces: [...canonicalWorkspaces],
-          defaultTimeoutMs: parsed.timeoutMs ?? current.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS,
-          maxConcurrentTasks: parsed.maxConcurrent ?? current.maxConcurrentTasks ?? DEFAULT_MAX_CONCURRENT_TASKS,
-          executionMode: parsed.executionMode ?? current.executionMode ?? "default",
-        };
-      } else {
-        const workspaceSet = new Set(current.allowedWorkspaces);
+      } else if (parsed.subcommand === "config") {
         for (const ws of parsed.addWorkspaces) {
-          workspaceSet.add(await canonicalizeAllowedEntry(ws, configDir));
+          preparedWorkspaces.push(await canonicalizeAllowedEntry(ws, configDir));
         }
         for (const ws of parsed.removeWorkspaces) {
-          workspaceSet.delete(ws);
+          removedWorkspaces.add(ws);
           try {
-            workspaceSet.delete(await realpath(ws));
+            removedWorkspaces.add(await realpath(ws));
           } catch {
             /* ignore missing path when removing */
           }
         }
-        if (workspaceSet.size > MAX_ALLOWED_WORKSPACES) {
-          throw new Error(`allowedWorkspaces supports at most ${MAX_ALLOWED_WORKSPACES} entries.`);
+        if (parsed.binaryPath !== undefined && parsed.binaryPath !== null && !readAgyExecutable(parsed.binaryPath)) {
+          throw new Error("The specified --agy-bin path does not point to a readable file.");
         }
-        let binaryPath = current.binaryPath;
-        if (parsed.binaryPath === null) {
-          binaryPath = undefined;
-        } else if (parsed.binaryPath !== undefined) {
-          if (!readAgyExecutable(parsed.binaryPath)) {
-            throw new Error("The specified --agy-bin path does not point to a readable file.");
-          }
-          binaryPath = parsed.binaryPath;
-        }
-        next = {
-          enabled: current.enabled,
-          ...(binaryPath ? { binaryPath } : {}),
-          allowedWorkspaces: [...workspaceSet],
-          defaultTimeoutMs: parsed.timeoutMs ?? current.defaultTimeoutMs,
-          maxConcurrentTasks: parsed.maxConcurrent ?? current.maxConcurrentTasks,
-          executionMode: parsed.executionMode ?? current.executionMode,
-        };
       }
 
-      save({ ...diag.config, agyDelegation: next });
+      const runLocked = <T>(fn: () => T): T =>
+        (deps.readConfig && deps.saveConfig ? fn() : withConfigMutationLockSync(fn, configDir));
+
+      const savedNext = runLocked((): OcxAgyDelegationConfig | { unavailable: string } => {
+        const diag = readDiag();
+        if (diag.source === "fallback" || diag.error) {
+          return { unavailable: diag.error ?? "Configuration could not be read safely." };
+        }
+        const current = resolveAgyDelegationConfig(diag.config.agyDelegation);
+        let next: OcxAgyDelegationConfig;
+        if (parsed.subcommand === "disable") {
+          next = {
+            ...(current.binaryPath ? { binaryPath: current.binaryPath } : {}),
+            ...(current.allowedWorkspaces.length ? { allowedWorkspaces: current.allowedWorkspaces } : {}),
+            defaultTimeoutMs: current.defaultTimeoutMs,
+            maxConcurrentTasks: current.maxConcurrentTasks,
+            executionMode: current.executionMode,
+            enabled: false,
+          };
+        } else if (parsed.subcommand === "enable") {
+          const canonicalWorkspaces = new Set([...current.allowedWorkspaces, ...preparedWorkspaces]);
+          if (canonicalWorkspaces.size > MAX_ALLOWED_WORKSPACES) {
+            throw new Error(`allowedWorkspaces supports at most ${MAX_ALLOWED_WORKSPACES} entries.`);
+          }
+          const binaryPath = parsed.binaryPath ?? current.binaryPath;
+          next = {
+            enabled: true,
+            ...(binaryPath ? { binaryPath } : {}),
+            allowedWorkspaces: [...canonicalWorkspaces],
+            defaultTimeoutMs: parsed.timeoutMs ?? current.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS,
+            maxConcurrentTasks: parsed.maxConcurrent ?? current.maxConcurrentTasks ?? DEFAULT_MAX_CONCURRENT_TASKS,
+            executionMode: parsed.executionMode ?? current.executionMode ?? "default",
+          };
+        } else {
+          const workspaceSet = new Set(current.allowedWorkspaces);
+          for (const ws of preparedWorkspaces) workspaceSet.add(ws);
+          for (const ws of removedWorkspaces) workspaceSet.delete(ws);
+          if (workspaceSet.size > MAX_ALLOWED_WORKSPACES) {
+            throw new Error(`allowedWorkspaces supports at most ${MAX_ALLOWED_WORKSPACES} entries.`);
+          }
+          let binaryPath = current.binaryPath;
+          if (parsed.binaryPath === null) {
+            binaryPath = undefined;
+          } else if (parsed.binaryPath !== undefined) {
+            binaryPath = parsed.binaryPath;
+          }
+          next = {
+            enabled: current.enabled,
+            ...(binaryPath ? { binaryPath } : {}),
+            allowedWorkspaces: [...workspaceSet],
+            defaultTimeoutMs: parsed.timeoutMs ?? current.defaultTimeoutMs,
+            maxConcurrentTasks: parsed.maxConcurrent ?? current.maxConcurrentTasks,
+            executionMode: parsed.executionMode ?? current.executionMode,
+          };
+        }
+        save({ ...diag.config, agyDelegation: next });
+        return next;
+      });
+
+      if ("unavailable" in savedNext) {
+        if (parsed.json) stdout(JSON.stringify({ ok: false, error: "config_unavailable", message: savedNext.unavailable }));
+        else stderr(`Error: ${savedNext.unavailable}`);
+        return 1;
+      }
+      if (parsed.subcommand === "disable" || parsed.subcommand === "enable") {
+        clearUnconfirmedDelegationLocks(configDir);
+      }
       if (parsed.json) {
-        stdout(JSON.stringify({ ok: true, agyDelegation: next }));
+        stdout(JSON.stringify({ ok: true, agyDelegation: savedNext }));
       } else {
-        stdout(`Saved agyDelegation configuration (enabled: ${next.enabled === true ? "true" : "false"}).`);
+        stdout(`Saved agyDelegation configuration (enabled: ${savedNext.enabled === true ? "true" : "false"}).`);
       }
       return 0;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      if (error instanceof ConfigWritePublishedError) {
+        const message = `${msg} Run \`ocx agy-task status\` to verify the persisted configuration.`;
+        if (parsed.json) {
+          stdout(JSON.stringify({ ok: false, error: "config_write_published_incomplete", published: true, message }));
+        } else {
+          stderr(`Error: ${message}`);
+        }
+        return 1;
+      }
       if (parsed.json) stdout(JSON.stringify({ ok: false, error: "invalid_configuration", message: msg }));
       else stderr(`Error: ${msg}`);
       return 1;
@@ -516,13 +559,39 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   let taskText = parsed.task;
   if (parsed.taskStdin) {
     try {
-      taskText = deps.readStdin
-        ? await deps.readStdin()
-        : await new Response(Bun.stdin.stream()).text();
+      if (deps.readStdin) {
+        taskText = await deps.readStdin();
+      } else {
+        const reader = Bun.stdin.stream().getReader();
+        const decoder = new TextDecoder();
+        let text = "";
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) {
+              text += decoder.decode(value, { stream: true });
+              if (text.length > MAX_TASK_CHARS) {
+                await reader.cancel().catch(() => { /* ignore cancel error */ });
+                stderr(`Error: Task description must be ${MAX_TASK_CHARS} characters or fewer.`);
+                return 64;
+              }
+            }
+          }
+          text += decoder.decode();
+        } finally {
+          reader.releaseLock();
+        }
+        taskText = text;
+      }
     } catch {
       stderr("Error: Could not read task from stdin.");
       return 1;
     }
+  }
+  if (taskText && taskText.trim().length > MAX_TASK_CHARS) {
+    stderr(`Error: Task description must be ${MAX_TASK_CHARS} characters or fewer.`);
+    return 64;
   }
   if (!taskText?.trim()) {
     stderr("Error: Task description cannot be empty.");
@@ -530,6 +599,18 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   }
 
   const diag = readDiag();
+  if (diag.source === "fallback" || diag.error) {
+    const msg = diag.error ?? "Configuration could not be read safely.";
+    if (parsed.json) {
+      stdout(JSON.stringify({
+        status: "unavailable",
+        diagnostics: { code: "config_unavailable", message: msg },
+      }));
+    } else {
+      stderr(`Error: ${msg}`);
+    }
+    return 1;
+  }
   const resolved = resolveAgyDelegationConfig(diag.config.agyDelegation);
   const request: AgyDelegationTaskRequest = {
     task: taskText,
@@ -542,19 +623,45 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
     ...(parsed.mode ? { mode: parsed.mode } : {}),
   };
 
+  const controller = new AbortController();
+  let terminatedBySigterm = false;
+  const onSigInt = (): void => controller.abort();
+  const onSigTerm = (): void => {
+    terminatedBySigterm = true;
+    controller.abort();
+  };
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
+
   const execute = deps.runTask ?? ((req, opts) => runAgyDelegatedTask(req, opts, deps.runnerDeps));
-  const result = await execute(request, { config: resolved, configDir });
+  let result: AgyDelegationTaskResult;
+  try {
+    result = await execute(request, { config: resolved, configDir, signal: controller.signal });
+  } finally {
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+  }
 
   if (parsed.json) {
     stdout(JSON.stringify(result));
   } else {
     stdout(`Status: ${result.status}`);
     if (result.summary) stdout(result.summary);
-    if (result.changedFiles.length) stdout(`Observed changed files: ${result.changedFiles.join(", ")}`);
+    if (result.observed.changedFilesStatus === "unavailable") {
+      stdout("Observed changed files: unavailable (not a Git repository or Git evidence could not be collected).");
+    } else {
+      if (result.changedFiles.length) stdout(`Observed changed files: ${result.changedFiles.join(", ")}`);
+      if (result.observed.changedFilesStatus === "truncated" || result.observed.snapshotTruncated) {
+        stdout(`Warning: observed file changes were truncated or incomplete (status: ${result.observed.changedFilesStatus}, snapshotTruncated: ${result.observed.snapshotTruncated}).`);
+      }
+    }
+    if (result.diagnostics.cleanupUnconfirmed) {
+      stdout("Warning: Antigravity child process-tree cleanup was not confirmed; overlapping tasks remain blocked until cleared by a human.");
+    }
     stdout(`Diagnostics: [${result.diagnostics.code}] ${result.diagnostics.message} (${result.durationMs} ms)`);
   }
 
   if (result.status === "completed") return 0;
-  if (result.status === "cancelled") return 130;
+  if (result.status === "cancelled") return terminatedBySigterm ? 143 : 130;
   return 1;
 }

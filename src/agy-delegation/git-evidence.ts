@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, readFile, readlink } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, readlink, realpath } from "node:fs/promises";
+import { join, posix, relative, win32 } from "node:path";
 import { baseScopedEnv } from "../adapters/coding-agent/turn";
 
 export const MAX_SNAPSHOT_ENTRIES = 2_000;
@@ -20,7 +20,12 @@ export interface GitSnapshotEntry {
 
 export interface GitWorkspaceSnapshot {
   repoRoot: string;
+  workspaceDir: string;
+  workspacePrefix: string;
   headSha: string | null;
+  indexEvidenceAvailable: boolean;
+  statusTruncated: boolean;
+  incomplete: boolean;
   entries: Map<string, GitSnapshotEntry>;
   truncated: boolean;
 }
@@ -33,16 +38,25 @@ export interface GitDiffResult {
   snapshotTruncated: boolean;
 }
 
-export type RunGitCommand = (workspaceDir: string, args: readonly string[]) => Promise<string | null>;
+export type RunGitCommand = (
+  workspaceDir: string,
+  args: readonly string[],
+  timeoutMs?: number,
+) => Promise<string | null>;
 
-function defaultRunGitCommand(workspaceDir: string, args: readonly string[]): Promise<string | null> {
+function defaultRunGitCommand(
+  workspaceDir: string,
+  args: readonly string[],
+  timeoutMs = GIT_TIMEOUT_MS,
+): Promise<string | null> {
+  const boundedTimeout = Math.max(100, Math.min(GIT_TIMEOUT_MS, timeoutMs));
   return new Promise(resolve => {
     execFile(
       "git",
       ["-C", workspaceDir, ...args],
       {
         encoding: "utf8",
-        timeout: GIT_TIMEOUT_MS,
+        timeout: boundedTimeout,
         maxBuffer: MAX_GIT_OUTPUT_BYTES,
         windowsHide: true,
         env: baseScopedEnv(),
@@ -58,8 +72,43 @@ function defaultRunGitCommand(workspaceDir: string, args: readonly string[]): Pr
   });
 }
 
-/** Parse `git status --porcelain=v1 -z` output into a bounded map of relativePath -> status code. */
-export function parseGitPorcelainZ(stdout: string, maxEntries = MAX_SNAPSHOT_ENTRIES): {
+function normalizePosixPath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+function computeWorkspacePrefix(repoRoot: string, workspaceDir: string, platform: NodeJS.Platform): string {
+  const pathImpl = platform === "win32" ? win32 : posix;
+  const rel = pathImpl.relative(repoRoot, workspaceDir);
+  if (!rel || rel === ".") return "";
+  if (rel.startsWith("..") || pathImpl.isAbsolute(rel)) return "";
+  return normalizePosixPath(rel);
+}
+
+/** Rebase a repository-root-relative path to the delegated workspace, or return null if outside. */
+export function rebaseRepoPathToWorkspace(
+  repoRelPath: string,
+  workspacePrefix: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const clean = normalizePosixPath(repoRelPath);
+  if (!clean) return null;
+  if (!workspacePrefix) return clean;
+  const prefix = `${workspacePrefix}/`;
+  const matches = platform === "win32"
+    ? clean.toLowerCase().startsWith(prefix.toLowerCase())
+    : clean.startsWith(prefix);
+  if (!matches) return null;
+  const rebased = clean.slice(prefix.length);
+  return rebased || null;
+}
+
+/** Parse `git status --porcelain=v1 -z` output into a bounded map of workspace-relative path -> status code. */
+export function parseGitPorcelainZ(
+  stdout: string,
+  maxEntries = MAX_SNAPSHOT_ENTRIES,
+  workspacePrefix = "",
+  platform: NodeJS.Platform = process.platform,
+): {
   statuses: Map<string, string>;
   truncated: boolean;
 } {
@@ -69,19 +118,28 @@ export function parseGitPorcelainZ(stdout: string, maxEntries = MAX_SNAPSHOT_ENT
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     if (!entry || entry.length < 4) continue;
-    if (statuses.size >= maxEntries) {
-      truncated = true;
-      break;
-    }
     const status = entry.slice(0, 2);
-    const path = entry.slice(3);
-    if (!path) continue;
-    statuses.set(path, status);
+    const rawPath = entry.slice(3);
+    const path = rebaseRepoPathToWorkspace(rawPath, workspacePrefix, platform);
+    if (path) {
+      if (statuses.size >= maxEntries) {
+        truncated = true;
+        break;
+      }
+      statuses.set(path, status);
+    }
     if (status[0] === "R" || status[0] === "C" || status[1] === "R" || status[1] === "C") {
-      const origPath = entries[i + 1];
-      if (origPath) {
-        if (statuses.size < maxEntries) statuses.set(origPath, status);
-        else truncated = true;
+      const origRaw = entries[i + 1];
+      if (origRaw) {
+        const origPath = rebaseRepoPathToWorkspace(origRaw, workspacePrefix, platform);
+        if (origPath) {
+          if (statuses.size < maxEntries) statuses.set(origPath, status);
+          else {
+            truncated = true;
+            i++;
+            break;
+          }
+        }
         i++;
       }
     }
@@ -89,8 +147,12 @@ export function parseGitPorcelainZ(stdout: string, maxEntries = MAX_SNAPSHOT_ENT
   return { statuses, truncated };
 }
 
-/** Parse `git diff --cached --raw -z` to map staged paths to their index blob OID. */
-export function parseGitDiffCachedRawZ(stdout: string): Map<string, string> {
+/** Parse `git diff --cached --raw -z` to map workspace-relative staged paths to their index blob OID. */
+export function parseGitDiffCachedRawZ(
+  stdout: string,
+  workspacePrefix = "",
+  platform: NodeJS.Platform = process.platform,
+): Map<string, string> {
   const staged = new Map<string, string>();
   const tokens = stdout.split("\0");
   for (let i = 0; i < tokens.length; i++) {
@@ -100,25 +162,31 @@ export function parseGitDiffCachedRawZ(stdout: string): Map<string, string> {
     if (parts.length < 5) continue;
     const dstHash = parts[3] ?? "";
     const statusToken = parts[4] ?? "";
-    const path1 = tokens[i + 1];
-    if (!path1) continue;
+    const rawPath1 = tokens[i + 1];
+    if (!rawPath1) continue;
     i++;
+    const path1 = rebaseRepoPathToWorkspace(rawPath1, workspacePrefix, platform);
     if (statusToken.startsWith("R") || statusToken.startsWith("C")) {
-      const path2 = tokens[i + 1];
-      if (path2) {
-        staged.set(path1, `SRC:${dstHash}`);
-        staged.set(path2, dstHash);
+      const rawPath2 = tokens[i + 1];
+      if (rawPath2) {
+        const path2 = rebaseRepoPathToWorkspace(rawPath2, workspacePrefix, platform);
+        if (path1) staged.set(path1, `SRC:${dstHash}`);
+        if (path2) staged.set(path2, dstHash);
         i++;
         continue;
       }
     }
-    staged.set(path1, dstHash);
+    if (path1) staged.set(path1, dstHash);
   }
   return staged;
 }
 
-async function fingerprintWorktreePath(repoRoot: string, relPath: string): Promise<string> {
-  const fullPath = join(repoRoot, relPath);
+async function fingerprintWorktreePath(
+  workspaceDir: string,
+  relPath: string,
+  trackFileMode: boolean,
+): Promise<string> {
+  const fullPath = join(workspaceDir, relPath);
   try {
     const info = await lstat(fullPath);
     if (info.isSymbolicLink()) {
@@ -127,54 +195,96 @@ async function fingerprintWorktreePath(repoRoot: string, relPath: string): Promi
     }
     if (info.isDirectory()) return "DIR";
     if (!info.isFile()) return "OTHER";
+    const modeTag = trackFileMode ? ((info.mode & 0o111) !== 0 ? "x:" : "f:") : "";
     if (info.size > MAX_HASH_FILE_BYTES) {
-      return `META:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+      return `META:${modeTag}${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
     }
     const bytes = await readFile(fullPath);
-    return `SHA256:${createHash("sha256").update(bytes).digest("hex")}`;
-  } catch {
-    return "DELETED";
+    return `SHA256:${modeTag}${createHash("sha256").update(bytes).digest("hex")}`;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return "DELETED";
+    }
+    return "UNREADABLE";
   }
 }
 
 /**
- * Capture a bounded, read-only workspace snapshot covering HEAD, staged index blobs,
- * and SHA-256 digests of dirty tracked and untracked worktree files.
+ * Capture a bounded, read-only workspace snapshot scoped to `workspaceDir`,
+ * covering HEAD, staged index blobs, and SHA-256 digests + mode of dirty worktree files.
  */
 export async function captureGitWorkspaceSnapshot(
   workspaceDir: string,
   runGit: RunGitCommand = defaultRunGitCommand,
+  options: { timeoutMs?: number; platform?: NodeJS.Platform } = {},
 ): Promise<GitWorkspaceSnapshot | null> {
+  const platform = options.platform ?? process.platform;
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   try {
-    const topOut = await runGit(workspaceDir, ["rev-parse", "--show-toplevel"]);
-    const repoRoot = topOut?.trim();
-    if (!repoRoot) return null;
+    const topOut = await runGit(workspaceDir, ["rev-parse", "--show-toplevel"], timeoutMs);
+    const rawRoot = topOut?.trim();
+    if (!rawRoot) return null;
 
-    const [headOut, statusOut, cachedOut] = await Promise.all([
-      runGit(repoRoot, ["rev-parse", "--verify", "HEAD"]),
-      runGit(repoRoot, ["status", "--porcelain=v1", "-z", "-uall"]),
-      runGit(repoRoot, ["diff", "--cached", "--raw", "-z"]),
+    let repoRoot = rawRoot;
+    let canonicalWorkspace = workspaceDir;
+    try {
+      repoRoot = await realpath(rawRoot);
+    } catch {
+      /* keep rawRoot if realpath unavailable (e.g. stubbed runGit tests) */
+    }
+    try {
+      canonicalWorkspace = await realpath(workspaceDir);
+    } catch {
+      /* keep workspaceDir if realpath unavailable */
+    }
+    const workspacePrefix = computeWorkspacePrefix(repoRoot, canonicalWorkspace, platform);
+
+    const [headOut, statusOut, cachedOut, fileModeOut] = await Promise.all([
+      runGit(repoRoot, ["rev-parse", "--verify", "HEAD"], timeoutMs),
+      runGit(repoRoot, ["status", "--porcelain=v1", "-z", "-uall"], timeoutMs),
+      runGit(repoRoot, ["diff", "--cached", "--raw", "-z"], timeoutMs),
+      runGit(repoRoot, ["config", "--type=bool", "core.filemode"], timeoutMs),
     ]);
     if (statusOut === null) return null;
 
     const headSha = headOut?.trim() || null;
-    const { statuses, truncated: statusTruncated } = parseGitPorcelainZ(statusOut, MAX_SNAPSHOT_ENTRIES);
-    const stagedHashes = cachedOut ? parseGitDiffCachedRawZ(cachedOut) : new Map<string, string>();
+    const indexEvidenceAvailable = cachedOut !== null;
+    const fileModeNorm = fileModeOut?.trim().toLowerCase();
+    const trackFileMode = fileModeNorm === "true"
+      ? true
+      : fileModeNorm === "false"
+        ? false
+        : platform !== "win32";
+
+    const { statuses, truncated: statusTruncated } = parseGitPorcelainZ(
+      statusOut,
+      MAX_SNAPSHOT_ENTRIES,
+      workspacePrefix,
+      platform,
+    );
+    const stagedHashes = cachedOut
+      ? parseGitDiffCachedRawZ(cachedOut, workspacePrefix, platform)
+      : new Map<string, string>();
 
     const entries = new Map<string, GitSnapshotEntry>();
     let hashed = 0;
     let hashTruncated = false;
+    let incomplete = !indexEvidenceAvailable;
 
     const paths = new Set<string>([...statuses.keys(), ...stagedHashes.keys()]);
     for (const relPath of paths) {
-      if (hashed >= MAX_HASHED_FILES) {
-        hashTruncated = true;
-        break;
-      }
-      hashed++;
       const status = statuses.get(relPath) ?? "  ";
       const stagedHash = stagedHashes.get(relPath);
-      const worktreeDigest = await fingerprintWorktreePath(repoRoot, relPath);
+      let worktreeDigest: string;
+      if (hashed < MAX_HASHED_FILES) {
+        hashed++;
+        worktreeDigest = await fingerprintWorktreePath(canonicalWorkspace, relPath, trackFileMode);
+        if (worktreeDigest === "UNREADABLE") incomplete = true;
+      } else {
+        hashTruncated = true;
+        worktreeDigest = "UNHASHED";
+      }
       entries.set(relPath, {
         status,
         ...(stagedHash !== undefined ? { stagedHash } : {}),
@@ -184,7 +294,12 @@ export async function captureGitWorkspaceSnapshot(
 
     return {
       repoRoot,
+      workspaceDir: canonicalWorkspace,
+      workspacePrefix,
       headSha,
+      indexEvidenceAvailable,
+      statusTruncated,
+      incomplete,
       entries,
       truncated: statusTruncated || hashTruncated,
     };
@@ -193,12 +308,13 @@ export async function captureGitWorkspaceSnapshot(
   }
 }
 
-/** Compare pre- and post-delegation snapshots, including dirty-file content edits and HEAD moves. */
+/** Compare pre- and post-delegation snapshots, scoped to the delegated workspace. */
 export async function diffGitWorkspaceSnapshots(
   before: GitWorkspaceSnapshot | null,
   after: GitWorkspaceSnapshot | null,
   runGit: RunGitCommand = defaultRunGitCommand,
   maxFiles = MAX_REPORTED_CHANGED_FILES,
+  options: { timeoutMs?: number; platform?: NodeJS.Platform } = {},
 ): Promise<GitDiffResult> {
   if (!before || !after) {
     return {
@@ -210,20 +326,31 @@ export async function diffGitWorkspaceSnapshots(
     };
   }
 
+  const platform = options.platform ?? process.platform;
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
+  const canCompareIndex = before.indexEvidenceAvailable && after.indexEvidenceAvailable;
+  let incomplete = before.incomplete || after.incomplete || !canCompareIndex;
+
   const changed = new Set<string>();
   for (const [path, afterEntry] of after.entries) {
     const beforeEntry = before.entries.get(path);
-    if (
-      !beforeEntry
-      || beforeEntry.status !== afterEntry.status
-      || beforeEntry.stagedHash !== afterEntry.stagedHash
-      || beforeEntry.worktreeDigest !== afterEntry.worktreeDigest
-    ) {
+    if (!beforeEntry) {
+      if (!before.statusTruncated) changed.add(path);
+      continue;
+    }
+    const statusChanged = beforeEntry.status !== afterEntry.status;
+    const stagedChanged = canCompareIndex && beforeEntry.stagedHash !== afterEntry.stagedHash;
+    const bothHashed = beforeEntry.worktreeDigest !== "UNHASHED"
+      && afterEntry.worktreeDigest !== "UNHASHED"
+      && beforeEntry.worktreeDigest !== "UNREADABLE"
+      && afterEntry.worktreeDigest !== "UNREADABLE";
+    const digestChanged = bothHashed && beforeEntry.worktreeDigest !== afterEntry.worktreeDigest;
+    if (statusChanged || stagedChanged || digestChanged) {
       changed.add(path);
     }
   }
   for (const path of before.entries.keys()) {
-    if (!after.entries.has(path)) {
+    if (!after.entries.has(path) && !after.statusTruncated) {
       changed.add(path);
     }
   }
@@ -233,17 +360,29 @@ export async function diffGitWorkspaceSnapshots(
     const diffArgs = before.headSha
       ? ["diff", "--name-only", "--no-renames", "-z", before.headSha, after.headSha]
       : ["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--root", after.headSha];
-    const committedOut = await runGit(after.repoRoot, diffArgs);
-    if (committedOut) {
-      for (const path of committedOut.split("\0")) {
-        if (path) changed.add(path);
+    const committedOut = await runGit(after.repoRoot, diffArgs, timeoutMs);
+    if (committedOut === null) {
+      incomplete = true;
+    } else {
+      for (const rawPath of committedOut.split("\0")) {
+        const rebased = rebaseRepoPathToWorkspace(rawPath, after.workspacePrefix, platform);
+        if (rebased) changed.add(rebased);
       }
     }
   }
 
   const sorted = [...changed].sort();
-  const snapshotTruncated = before.truncated || after.truncated;
-  if (sorted.length > maxFiles) {
+  const snapshotTruncated = before.truncated || after.truncated || incomplete;
+  if (sorted.length === 0 && incomplete) {
+    return {
+      gitRepo: true,
+      changedFiles: [],
+      changedFilesStatus: "unavailable",
+      headChanged,
+      snapshotTruncated,
+    };
+  }
+  if (sorted.length > maxFiles || snapshotTruncated) {
     return {
       gitRepo: true,
       changedFiles: sorted.slice(0, maxFiles),

@@ -42,9 +42,19 @@ export interface AgyDelegationMcpDeps {
   runnerDeps?: AgyDelegationDeps;
 }
 
-function readLiveDelegationConfig(): ResolvedAgyDelegationConfig {
+type LiveDelegationConfigRead =
+  | { ok: true; config: ResolvedAgyDelegationConfig }
+  | { ok: false; message: string };
+
+function readLiveDelegationConfig(): LiveDelegationConfigRead {
   const diag = readConfigDiagnostics();
-  return resolveAgyDelegationConfig(diag.config.agyDelegation);
+  if (diag.source === "fallback" || diag.error) {
+    return {
+      ok: false,
+      message: diag.error ?? "Configuration could not be read safely.",
+    };
+  }
+  return { ok: true, config: resolveAgyDelegationConfig(diag.config.agyDelegation) };
 }
 
 /**
@@ -69,7 +79,9 @@ export function createAgyDelegationMcpServer(
     },
   );
 
-  const readConfig = deps.readConfig ?? readLiveDelegationConfig;
+  const readConfig: () => LiveDelegationConfigRead = deps.readConfig
+    ? () => ({ ok: true, config: deps.readConfig!() })
+    : readLiveDelegationConfig;
   const executeTask = deps.runTask ?? ((req, opts) => runAgyDelegatedTask(req, opts, deps.runnerDeps));
 
   server.registerTool(
@@ -80,9 +92,9 @@ export function createAgyDelegationMcpServer(
       inputSchema: DELEGATE_INPUT_SCHEMA,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: false,
-        openWorldHint: false,
+        openWorldHint: true,
       },
     },
     async (input, extra) => {
@@ -98,7 +110,20 @@ export function createAgyDelegationMcpServer(
           }],
         };
       }
-      const liveConfig = readConfig();
+      const configRead = readConfig();
+      if (!configRead.ok) {
+        return {
+          isError: true,
+          content: [{
+            type: "text" as const,
+            text: JSON.stringify({
+              status: "unavailable",
+              diagnostics: { code: "config_unavailable", message: configRead.message },
+            }),
+          }],
+        };
+      }
+      const liveConfig = configRead.config;
       const combinedSignal = AbortSignal.any([extra.signal, controller.signal]);
       const progressToken = extra._meta?.progressToken;
       let progressCount = 0;

@@ -20,6 +20,7 @@ const EXECUTION_MODE_RANK: Record<AgyDelegationExecutionMode, number> = {
 export interface ResolvedAgyDelegationConfig {
   enabled: boolean;
   binaryPath?: string;
+  invalidBinaryPath?: boolean;
   allowedWorkspaces: string[];
   defaultTimeoutMs: number;
   maxConcurrentTasks: number;
@@ -69,7 +70,9 @@ export function resolveAgyDelegationConfig(raw: unknown): ResolvedAgyDelegationC
   }
   const obj = raw as Record<string, unknown>;
   const enabled = obj.enabled === true;
+  const hasExplicitBinaryPath = obj.binaryPath !== undefined;
   const binaryPath = isCleanAbsolutePath(obj.binaryPath) ? obj.binaryPath.trim() : undefined;
+  const invalidBinaryPath = hasExplicitBinaryPath && !binaryPath;
   const allowedWorkspaces: string[] = [];
   if (Array.isArray(obj.allowedWorkspaces)) {
     const seen = new Set<string>();
@@ -85,6 +88,7 @@ export function resolveAgyDelegationConfig(raw: unknown): ResolvedAgyDelegationC
   return {
     enabled,
     ...(binaryPath ? { binaryPath } : {}),
+    ...(invalidBinaryPath ? { invalidBinaryPath: true } : {}),
     allowedWorkspaces,
     defaultTimeoutMs: clampInt(obj.defaultTimeoutMs, DEFAULT_DELEGATION_TIMEOUT_MS, MIN_DELEGATION_TIMEOUT_MS, MAX_DELEGATION_TIMEOUT_MS),
     maxConcurrentTasks: clampInt(obj.maxConcurrentTasks, DEFAULT_MAX_CONCURRENT_TASKS, 1, MAX_CONCURRENT_TASKS_LIMIT),
