@@ -4,6 +4,13 @@
  */
 import type { ApiKeyBudgetMetric } from "../../pages/api-keys-utils";
 
+/**
+ * Grouping separators people type in place of the locale's own. French and others group with a
+ * narrow or no-break space, typed as any space. Swiss locales group with an apostrophe that some
+ * engines report as typographic and others as plain, and people type either.
+ */
+const TYPED_GROUPING = [/\s/, /['\u2019]/];
+
 export function formatUsd(value: number, localeTag?: string): string {
   return new Intl.NumberFormat(localeTag, {
     style: "currency",
@@ -46,10 +53,9 @@ export function parseLocaleNumber(text: string, localeTag?: string): number | un
   const group = format.formatToParts(1_000_000).find(part => part.type === "group")?.value ?? ",";
   // Characters other than digits and a minus sign become "." for a decimal separator, "," for the
   // locale's grouping separator and "?" for anything else. The grouping test comes first, so a "."
-  // or "," the locale groups with never reaches the decimal reading. French and others group with
-  // a narrow or no-break space, which people type as any space.
+  // or "," the locale groups with never reaches the decimal reading.
   const canonical = text.replace(/[^\d-]/g, char => char === decimal ? "."
-    : char === group || (/\s/.test(group) && /\s/.test(char)) ? ","
+    : char === group || TYPED_GROUPING.some(typed => typed.test(group) && typed.test(char)) ? ","
     : char === "." || char === "," ? "." : "?");
   if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(canonical)) return undefined;
   return Number(canonical.replaceAll(",", ""));

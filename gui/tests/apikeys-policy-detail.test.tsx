@@ -419,6 +419,19 @@ test("a German budget limit never reads its grouping point as a decimal point", 
   expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "usd", limit: 1000, period: "month" });
 });
 
+test("a Swiss German budget limit groups with a plain or a typographic apostrophe", async () => {
+  const calls: ApiKeyPolicyPatch[] = [];
+  const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; }, { localeTag: "de-CH" });
+  // Engines disagree on which apostrophe de-CH groups with, so each one is typed here.
+  for (const typed of ["1'234.50", "1\u2019234.50"]) {
+    await act(async () => { button(container, "Add budget").click(); });
+    await typeInto(limitInput(container), typed);
+    expect(limitInput(container).getAttribute("aria-invalid")).toBe("false");
+    await submitBudget(container);
+    expect(calls.at(-1)?.budgets?.at(-1)).toEqual({ metric: "usd", limit: 1234.5, period: "month" });
+  }
+});
+
 test("expiry saves the first instant after the chosen local day, and Never expires clears it", async () => {
   const calls: ApiKeyPolicyPatch[] = [];
   const container = await openDetail(async (_id, patch) => { calls.push(patch); return SAVED; }, {
