@@ -18,7 +18,7 @@ import {
   budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion,
 } from "./policy";
 import {
-  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageIncrement, type KeyUsageMove,
+  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageAlias, type KeyUsageIncrement,
 } from "./store";
 
 /** A budget with its consumption over the current period. */
@@ -185,15 +185,16 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
     if (!store) return;
     const increments = usageIncrements(entry);
     store.add(increments);
-    addToCachedStatuses(entry.apiKeyId, increments);
+    addToCachedStatuses(store, entry.apiKeyId, increments);
   } catch { /* storage failure: statuses report the store as unavailable */ }
 }
 
 /**
  * Fold increments just written into a key's cached statuses, so a busy key's next admission does
  * not re-run every budget's aggregate. Matches what `ApiKeyBudgetStore.totals` would now return.
+ * An increment counts once for a budget covering any identity the key's aliases give it.
  */
-function addToCachedStatuses(keyId: string, increments: readonly KeyUsageIncrement[]): void {
+function addToCachedStatuses(store: ApiKeyBudgetStore, keyId: string, increments: readonly KeyUsageIncrement[]): void {
   const cached = statusCache.get(keyId);
   if (!cached) return;
   // Statuses cached while the store was unreadable hold no consumption to add to.
@@ -201,11 +202,13 @@ function addToCachedStatuses(keyId: string, increments: readonly KeyUsageIncreme
     statusCache.delete(keyId);
     return;
   }
+  const identities = increments.map(increment => store.identities(keyId, increment.provider, increment.model));
   cached.statuses = cached.statuses.map(status => {
     const sinceDay = status.periodStart === null ? "" : utcDayKey(Date.parse(status.periodStart));
     let { used, unpricedRequests } = status;
-    for (const increment of increments) {
-      if (increment.day < sinceDay || !budgetCoversDestination(status, increment.provider, increment.model)) continue;
+    for (const [index, increment] of increments.entries()) {
+      if (increment.day < sinceDay) continue;
+      if (!identities[index]!.some(identity => budgetCoversDestination(status, identity.provider, identity.model))) continue;
       // Dollars are summed in micro-dollars, as the store does, so the cached value equals a fresh read.
       used = status.metric === "usd" ? (Math.round(used * 1e6) + increment.costMicroUsd) / 1e6
         : used + (status.metric === "tokens" ? increment.tokens : increment.requests);
@@ -273,63 +276,64 @@ export function apiKeyBudgetExclusions(
 }
 
 /**
- * The bucket moves that keep one re-pointed budget's consumption. A changed provider, or a changed
- * `provider/` prefix of its model, takes the key's buckets on the old provider. A changed model id
- * takes the key's buckets of the old id, on the budget's provider when it names one.
+ * The aliases that keep one re-pointed budget's consumption. A changed provider, or a changed
+ * `provider/` prefix of its model, aliases the key's buckets on the old provider. A changed model
+ * id aliases the key's buckets of the old id, on the budget's provider when it names one.
  */
-function budgetUsageMoves(keyId: string, before: OcxApiKeyBudget, after: OcxApiKeyBudget): KeyUsageMove[] {
-  const moves: KeyUsageMove[] = [];
-  const moveProvider = (from: string, to: string) => {
-    if (from !== to) moves.push({ keyId, from: { provider: from }, to: { provider: to } });
+function budgetUsageAliases(keyId: string, before: OcxApiKeyBudget, after: OcxApiKeyBudget): KeyUsageAlias[] {
+  const aliases: KeyUsageAlias[] = [];
+  const aliasProvider = (from: string, to: string) => {
+    if (from !== to) aliases.push({ keyId, from: { provider: from }, to: { provider: to } });
   };
   if (before.provider !== undefined && after.provider !== undefined) {
-    moveProvider(budgetProviderKey(before.provider), budgetProviderKey(after.provider));
+    aliasProvider(budgetProviderKey(before.provider), budgetProviderKey(after.provider));
   }
-  if (before.model === undefined || after.model === undefined) return moves;
+  if (before.model === undefined || after.model === undefined) return aliases;
   const from = budgetModelKey(before.model);
   const to = budgetModelKey(after.model);
-  if (from === to) return moves;
+  if (from === to) return aliases;
   const fromSlash = from.indexOf("/");
   const toSlash = to.indexOf("/");
   if (fromSlash > 0 && toSlash > 0) {
     const provider = to.slice(0, toSlash);
-    moveProvider(from.slice(0, fromSlash), provider);
+    aliasProvider(from.slice(0, fromSlash), provider);
     const fromId = from.slice(fromSlash + 1);
     const toId = to.slice(toSlash + 1);
-    if (fromId !== toId) moves.push({ keyId, from: { provider, model: fromId }, to: { model: toId } });
-    return moves;
+    if (fromId !== toId) aliases.push({ keyId, from: { provider, model: fromId }, to: { model: toId } });
+    return aliases;
   }
   const provider = after.provider === undefined ? {} : { provider: budgetProviderKey(after.provider) };
-  moves.push({ keyId, from: { ...provider, model: from }, to: { model: to } });
-  return moves;
+  aliases.push({ keyId, from: { ...provider, model: from }, to: { model: to } });
+  return aliases;
 }
 
 /**
  * Carry recorded consumption across a migration that re-pointed budgets (a provider-id migration
- * through `rewriteProviderReferences`, a registry model rename), so every re-pointed budget reports
- * the same `used` before and after. `before` and `after` are the config on either side of the
- * migration. Call it once `after` is committed, or adopted for the run when the config cannot be
- * persisted, and never for a projection that may be discarded.
- * A missing store stays missing. Never throws: when the store cannot be written, the buckets stay
- * where they were and a warning says so.
+ * through `rewriteProviderReferences`, a registry model rename) by recording an alias of the key
+ * for each changed provider and model, so every budget, re-pointed or not, reports the same `used`
+ * before and after. `before` and `after` are the config on either side of the migration. Call it
+ * once `after` is committed, or adopted for the run when the config cannot be persisted, and never
+ * for a projection that may be discarded.
+ * A missing store stays missing. Never throws: when the store cannot be written, no alias is
+ * recorded and a warning says so.
  */
 export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
-  const moves: KeyUsageMove[] = [];
+  const aliases: KeyUsageAlias[] = [];
   for (const entry of after.apiKeys ?? []) {
     const previous = before.apiKeys?.find(candidate => candidate.id === entry.id)?.budgets ?? [];
     for (const budget of entry.budgets ?? []) {
       const old = previous.find(candidate => candidate.id === budget.id);
-      if (old) moves.push(...budgetUsageMoves(entry.id, old, budget));
+      if (old) aliases.push(...budgetUsageAliases(entry.id, old, budget));
     }
   }
-  if (moves.length === 0) return;
+  if (aliases.length === 0) return;
   try {
     const store = currentStore(false);
     if (!store && slot?.failedAt !== undefined) throw new Error("api-key budget storage unavailable");
-    store?.move(moves);
+    store?.addAliases(aliases);
   } catch (error) {
     console.warn(
-      "[api-key-budgets] recorded consumption stayed under the previous provider or model of re-pointed budgets: "
+      "[api-key-budgets] re-pointed budgets no longer count the consumption recorded under their previous provider or model: "
       + (error instanceof Error ? error.message : String(error)),
     );
   }

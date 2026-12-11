@@ -448,14 +448,14 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(120);
   });
 
-  test("an import restarted after a migration re-keyed the budgets commits its history under the new names", async () => {
+  test("an import restarted after a migration aliased the budgets counts its history under the new names", async () => {
     appendUsageEntry(row());
     const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
     // A process stopped halfway through its import, after a migration renamed the budget's model.
     const store = ApiKeyBudgetStore.open(testHome, path, { create: true })!;
     const revision = currentUsageLogRevision();
     store.setMeta({ import_state: "pending", import_offset: String(revision!.size), import_identity: usageLogIdentityKey(revision) });
-    store.move([{ keyId: "key-one", from: { provider: "test", model: "gpt-test" }, to: { model: "gpt-renamed" } }]);
+    store.addAliases([{ keyId: "key-one", from: { provider: "test", model: "gpt-test" }, to: { model: "gpt-renamed" } }]);
     store.close();
     const renamed = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total", provider: "test", model: "gpt-renamed" }] });
     apiKeyBudgetStatuses(renamed);
@@ -565,7 +565,7 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!).map(status => status.used)).toEqual(used);
   });
 
-  test("a model rename carries the consumption its re-pointed budgets recorded, merging same-day buckets", async () => {
+  test("a model rename carries the consumption its re-pointed budgets recorded, counting each bucket once", async () => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
     const before: OcxConfig = {
       providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
@@ -587,18 +587,43 @@ describe("API key budgets", () => {
     carryApiKeyBudgetUsage(before, migrated);
     expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!).map(status => status.used)).toEqual(used);
 
-    // A bucket already under the new id on the same day takes the moved one's counts.
+    // Buckets keep their recorded id: a budget on the old id still counts its own, one on the new
+    // id counts both, and a whole-key budget counts each once.
     const store = ApiKeyBudgetStore.open(testHome, join(testHome, API_KEY_BUDGETS_DB_FILENAME), { create: false })!;
     try {
       store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "old", requests: 1, tokens: 10, costMicroUsd: 5, unpricedRequests: 0 }]);
       store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "new", requests: 2, tokens: 20, costMicroUsd: 7, unpricedRequests: 1 }]);
-      store.move([{ keyId: "key-one", from: { provider: "test", model: "old" }, to: { model: "new" } }]);
-      expect(store.totals({ keyId: "key-one", sinceDay: null, model: "old" }).requests).toBe(0);
+      const alias = { keyId: "key-one", from: { provider: "test", model: "old" }, to: { model: "new" } };
+      store.addAliases([alias]);
+      store.addAliases([alias]);
+      expect(store.totals({ keyId: "key-one", sinceDay: null, model: "old" }))
+        .toEqual({ requests: 1, tokens: 10, costMicroUsd: 5, unpricedRequests: 0 });
       expect(store.totals({ keyId: "key-one", sinceDay: null, model: "new" }))
+        .toEqual({ requests: 3, tokens: 30, costMicroUsd: 12, unpricedRequests: 1 });
+      expect(store.totals({ keyId: "key-one", sinceDay: null, provider: "test" }))
         .toEqual({ requests: 3, tokens: 30, costMicroUsd: 12, unpricedRequests: 1 });
     } finally {
       store.close();
     }
+  });
+
+  test("a provider rename followed by a model rename chains the aliases of a budget both re-point", async () => {
+    const before: OcxConfig = { providers: { "alibaba-token-plan": {
+      adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", authMode: "key", apiKey: "sk-test",
+    } }, apiKeys: [key({ budgets: [
+      { id: "chained", metric: "tokens", limit: 10_000, period: "total", model: "alibaba-token-plan/qwen3.8-max-preview" },
+    ] })] };
+    const regional = projectAlibabaRegionMigration(before).config;
+    const renames = MODEL_RENAMES.filter(rename => rename.provider === "alibaba-token-plan-intl" && rename.from === "qwen3.8-max-preview");
+    const renamed = projectModelRenames(structuredClone(regional), renames).config;
+    expect(renamed.apiKeys![0]!.budgets![0]!.model).toBe("alibaba-token-plan-intl/qwen3.8-max");
+
+    apiKeyBudgetStatuses(before.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan", model: "qwen3.8-max-preview" }));
+    carryApiKeyBudgetUsage(before, regional);
+    carryApiKeyBudgetUsage(regional, renamed);
+    expect(apiKeyBudgetStatuses(renamed.apiKeys![0]!)[0]?.used).toBe(120);
   });
 
   test("the Alibaba region startup migration carries the consumption of the budgets it re-points", async () => {
@@ -662,6 +687,47 @@ describe("API key budgets", () => {
     }
     expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max");
     expect(apiKeyBudgetStatuses(config.apiKeys![0]!)[0]?.used).toBe(120);
+  });
+
+  test("a model rename keeps the consumption of every budget, re-pointed or kept on the retired id", async () => {
+    const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
+    const config: OcxConfig = {
+      port: 0,
+      providers: {
+        "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] },
+        // Still serves the retired id, so the bare budget stays on it.
+        gw: { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1", models: ["qwen3.8-max-preview"] },
+      },
+      apiKeys: [key({ budgets: [
+        { id: "bare", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" },
+        { id: "pinned", metric: "tokens", limit: 10_000, period: "total", model: "alibaba-token-plan-intl/qwen3.8-max-preview" },
+        { id: "whole", metric: "tokens", limit: 10_000, period: "total" },
+        { id: "provider", metric: "tokens", limit: 10_000, period: "total", provider: "alibaba-token-plan-intl" },
+      ] })],
+    };
+    saveConfig(config);
+    apiKeyBudgetStatuses(config.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview" }));
+    recordApiKeyUsage(row({ provider: "gw", model: "qwen3.8-max-preview" }));
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!).map(status => status.used)).toEqual([240, 120, 240, 120]);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      runModelRenameStartupMigration(config);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(config.apiKeys![0]!.budgets!.map(budget => budget.model)).toEqual([
+      "qwen3.8-max-preview", "alibaba-token-plan-intl/qwen3.8-max", undefined, undefined,
+    ]);
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!).map(status => status.used)).toEqual([240, 120, 240, 120]);
+
+    // A row still recorded under the retired id reaches the re-pointed budget through the alias,
+    // in the cached statuses as in a fresh read.
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview" }));
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!).map(status => status.used)).toEqual([360, 240, 360, 240]);
+    resetApiKeyBudgetRuntime();
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!).map(status => status.used)).toEqual([360, 240, 360, 240]);
   });
 });
 

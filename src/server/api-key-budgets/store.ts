@@ -3,8 +3,9 @@
  *
  * `usage.jsonl` can be compacted and every index derived from it is rebuildable, so a budget
  * computed from them could fall back to zero. This file is the budget's own ledger: one row per
- * key, UTC day, provider and model, incremented as requests finalize. See
- * structure/api-key-policies.md.
+ * key, UTC day, provider and model, incremented as requests finalize. A bucket keeps the provider
+ * and model it was recorded under; a key's aliases say what else it counts as once a migration
+ * re-pointed that key's budgets. See structure/api-key-policies.md.
  */
 import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { chmodSync, existsSync } from "node:fs";
@@ -47,11 +48,11 @@ export interface KeyUsageQuery {
 }
 
 /**
- * One key's buckets re-keyed after a migration re-pointed its budgets. Provider and model are
- * budget keys. `from` selects the buckets (absent means any); `to` replaces the fields it names,
- * which `from` names too with a different value.
+ * One key's buckets counted under another identity since a migration re-pointed its budgets.
+ * Provider and model are budget keys. `from` selects the buckets (absent means any); `to` replaces
+ * the fields it names, which `from` names too with a different value.
  */
-export interface KeyUsageMove {
+export interface KeyUsageAlias {
   keyId: string;
   from: { provider?: string; model?: string };
   to: { provider?: string; model?: string };
@@ -82,9 +83,30 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS usage_days (${BUCKET_COLUMNS}) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS import_days (${BUCKET_COLUMNS}) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS usage_aliases (
+  key_id        TEXT NOT NULL,
+  from_provider TEXT,
+  from_model    TEXT,
+  to_provider   TEXT,
+  to_model      TEXT
+);
+CREATE INDEX IF NOT EXISTS usage_aliases_key ON usage_aliases (key_id);
 `;
 
 type BucketTable = "usage_days" | "import_days";
+
+/**
+ * The recursive step of an `identities(provider, model, at_provider, at_model)` table: every
+ * identity (`at_`) a recorded provider and model also counts as, through one more alias of key
+ * ?1. A NULL `from` field matches any value and a NULL `to` field keeps it, so aliases chain: a
+ * provider renamed and then a model renamed on the new provider reach the identity both name.
+ * `UNION` drops identities already reached, which also ends a cycle.
+ */
+const ALIAS_STEP = `
+  SELECT i.provider, i.model, COALESCE(a.to_provider, i.at_provider), COALESCE(a.to_model, i.at_model)
+  FROM identities i JOIN usage_aliases a ON a.key_id = ?1
+    AND (a.from_provider IS NULL OR a.from_provider = i.at_provider)
+    AND (a.from_model IS NULL OR a.from_model = i.at_model)`;
 
 /**
  * Register the store and the WAL sidecars that persist beside it, as the usage filter index does.
@@ -176,16 +198,26 @@ export class ApiKeyBudgetStore {
     })();
   }
 
-  /** Consumption a budget counts. Model matching mirrors `budgetCoversDestination`. */
+  /**
+   * Consumption a budget counts: every bucket whose recorded identity, or an identity the key's
+   * aliases map it to, the budget covers. A bucket counts once however many of its identities
+   * match. Model matching mirrors `budgetCoversDestination`.
+   */
   totals(query: KeyUsageQuery): KeyUsageTotals {
     const row = this.db.query<{ requests: number; tokens: number; cost: number; unpriced: number },
       [string, string, string | null, string | null]>(`
+      WITH RECURSIVE identities(provider, model, at_provider, at_model) AS (
+        SELECT DISTINCT provider, model, provider, model FROM usage_days WHERE key_id = ?1 AND day >= ?2
+        UNION ${ALIAS_STEP}
+      )
       SELECT COALESCE(SUM(requests), 0) AS requests, COALESCE(SUM(tokens), 0) AS tokens,
              COALESCE(SUM(cost_micro_usd), 0) AS cost, COALESCE(SUM(unpriced_requests), 0) AS unpriced
-      FROM usage_days
-      WHERE key_id = ?1 AND day >= ?2
-        AND (?3 IS NULL OR provider = ?3)
-        AND (?4 IS NULL OR model = ?4 OR provider || '/' || model = ?4)`)
+      FROM usage_days u
+      WHERE u.key_id = ?1 AND u.day >= ?2 AND EXISTS (
+        SELECT 1 FROM identities i
+        WHERE i.provider = u.provider AND i.model = u.model
+          AND (?3 IS NULL OR i.at_provider = ?3)
+          AND (?4 IS NULL OR i.at_model = ?4 OR i.at_provider || '/' || i.at_model = ?4))`)
       .get(query.keyId, query.sinceDay ?? "", query.provider ?? null, query.model ?? null);
     return {
       requests: row?.requests ?? 0,
@@ -196,42 +228,39 @@ export class ApiKeyBudgetStore {
   }
 
   /**
-   * Re-key buckets, merging each into a bucket already under its new provider and model, in one
-   * transaction. While the history import is pending, the moves are also recorded, because the
-   * history it stages still carries the old provider and model: `commitImport` re-keys it with them.
+   * Every identity a bucket of this key recorded under `provider` and `model` counts as, its own
+   * first, as `totals` resolves them.
    */
-  move(moves: readonly KeyUsageMove[]): void {
-    if (moves.length === 0) return;
-    assertPrivateSqliteSidecars(this.path);
-    this.db.transaction(() => {
-      this.rekey("usage_days", moves);
-      if (this.getMeta("import_state") !== "pending") return;
-      const recorded = JSON.parse(this.getMeta("import_moves") ?? "[]") as KeyUsageMove[];
-      this.setMeta({ import_moves: JSON.stringify([...recorded, ...moves]) });
-    })();
+  identities(keyId: string, provider: string, model: string): Array<{ provider: string; model: string }> {
+    return this.db.query<{ provider: string; model: string }, [string, string, string]>(`
+      WITH RECURSIVE identities(provider, model, at_provider, at_model) AS (
+        SELECT ?2, ?3, ?2, ?3
+        UNION ${ALIAS_STEP}
+      )
+      SELECT at_provider AS provider, at_model AS model FROM identities`)
+      .all(keyId, provider, model);
   }
 
   /**
-   * Apply moves to one table, inside the caller's transaction. A moved bucket never matches its own
-   * `from`, so the delete leaves the merged rows.
+   * Record aliases in one transaction. Buckets are never rewritten: a budget left on the old
+   * identity keeps counting them, and history an import commits later is aliased the same way.
+   * An alias already recorded is not added again.
    */
-  private rekey(table: BucketTable, moves: readonly KeyUsageMove[]): void {
-    const matching = "key_id = ?1 AND (?2 IS NULL OR provider = ?2) AND (?3 IS NULL OR model = ?3)";
-    const copy = this.db.query(`
-      INSERT INTO ${table} (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
-      SELECT key_id, day, COALESCE(?4, provider), COALESCE(?5, model), requests, tokens, cost_micro_usd, unpriced_requests
-      FROM ${table} WHERE ${matching}
-      ON CONFLICT(key_id, day, provider, model) DO UPDATE SET
-        requests = requests + excluded.requests,
-        tokens = tokens + excluded.tokens,
-        cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
-        unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
-    const remove = this.db.query(`DELETE FROM ${table} WHERE ${matching}`);
-    for (const move of moves) {
-      const selected = [move.keyId, move.from.provider ?? null, move.from.model ?? null] as const;
-      copy.run(...selected, move.to.provider ?? null, move.to.model ?? null);
-      remove.run(...selected);
-    }
+  addAliases(aliases: readonly KeyUsageAlias[]): void {
+    if (aliases.length === 0) return;
+    assertPrivateSqliteSidecars(this.path);
+    const statement = this.db.query(`
+      INSERT INTO usage_aliases (key_id, from_provider, from_model, to_provider, to_model)
+      SELECT ?1, ?2, ?3, ?4, ?5
+      WHERE NOT EXISTS (
+        SELECT 1 FROM usage_aliases WHERE key_id = ?1 AND from_provider IS ?2 AND from_model IS ?3
+          AND to_provider IS ?4 AND to_model IS ?5)`);
+    this.db.transaction(() => {
+      for (const alias of aliases) {
+        statement.run(alias.keyId, alias.from.provider ?? null, alias.from.model ?? null,
+          alias.to.provider ?? null, alias.to.model ?? null);
+      }
+    })();
   }
 
   /** Forget a staged import, so an interrupted one can start over without double counting. */
@@ -239,14 +268,10 @@ export class ApiKeyBudgetStore {
     this.db.exec("DELETE FROM import_days");
   }
 
-  /**
-   * Re-key the staged import by the moves recorded while it was pending, fold it into the live
-   * buckets and mark it complete, in one transaction.
-   */
+  /** Fold the staged import into the live buckets and mark it complete, in one transaction. */
   commitImport(): void {
     assertPrivateSqliteSidecars(this.path);
     this.db.transaction(() => {
-      this.rekey("import_days", JSON.parse(this.getMeta("import_moves") ?? "[]") as KeyUsageMove[]);
       this.db.exec(`
         INSERT INTO usage_days (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
         SELECT key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests FROM import_days WHERE true
@@ -256,7 +281,6 @@ export class ApiKeyBudgetStore {
           cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
           unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
       this.db.exec("DELETE FROM import_days");
-      this.db.exec("DELETE FROM meta WHERE key = 'import_moves'");
       this.db.query("INSERT INTO meta (key, value) VALUES ('import_state', 'complete') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
     })();
   }

@@ -64,11 +64,17 @@ the scope lists: a damaged budget, `disabled` or `expiresAt` drops the key rathe
 limit. At most 32 budgets, with unique ids.
 Provider-id migrations (`rewriteProviderReferences` in `src/providers/provider-id-rewrite.ts`) and
 registry model renames (`src/providers/model-rename-migration.ts`) re-point a budget's `provider`
-and `model` with the same comparison as enforcement, so a ceiling follows its destination. The
-consumption already recorded for the budget in `api-key-budgets.sqlite` is re-keyed to the new
-provider and model in the same step, so its `used` is the same before and after. Without a store
-there is nothing to re-key. A history import still pending at that point re-keys the history it
-commits the same way. A registry rename rewrites a budget with a bare `model` and no
+and `model` with the same comparison as enforcement, so a ceiling follows its destination.
+Recorded consumption is never rewritten. Once the migrated config is committed,
+`carryApiKeyBudgetUsage` in `src/server/api-key-budgets/runtime.ts` records an alias of the key in
+`api-key-budgets.sqlite` for each provider (with every model) or model a budget moved off. A bucket
+counts under its recorded provider and model and under every identity the key's aliases map it to,
+once however many match. Every budget therefore reports the same `used` before and after. A
+re-pointed budget counts the old buckets through the alias, a budget left on the old id still
+counts them as recorded, and a whole-key or provider budget counts each bucket once. Aliases chain,
+so a provider renamed and then a model renamed on it lead to the budget both re-pointed. Without a
+store nothing is recorded. Aliases apply when consumption is read, so history a pending import
+commits later counts the same way. A registry rename rewrites a budget with a bare `model` and no
 `provider` only when every configured provider serving the retired id renames it to the same
 target. Otherwise the budget is left unchanged and a warning names the key and the budget.
 `ocx provider import-cc-switch --restore` keeps a provider a budget names.
@@ -138,7 +144,8 @@ usage is charged to that key.
 ## Counting
 
 `api-key-budgets.sqlite` in the config directory (`src/server/api-key-budgets/store.ts`) holds one row
-per key, UTC day, provider and model with requests, tokens, micro-dollars and unpriced requests.
+per key, UTC day, provider and model with requests, tokens, micro-dollars and unpriced requests,
+and the key aliases migrations record ([Budgets](#budgets)).
 `usage.jsonl` cannot serve: it may be compacted and its indexes are rebuilt from it. The file is
 private (0600, Windows ACL hardening), keeps its WAL across closes like the usage filter index, and
 refuses to touch a foreign database at its path. Creation registers the file for uninstall with
@@ -164,8 +171,8 @@ key views, so the request that creates the store already reports it.
 
 Budget statuses are cached per key until a budget edit, the earliest period reset, or 60 seconds.
 `recordApiKeyUsage` folds each recorded row's increments into that key's cached statuses in place,
-with the same coverage and micro-dollar sums as a fresh read, so a busy key does not re-run its
-aggregates. Statuses cached while the store was unavailable hold no consumption and are dropped
+with the same coverage, aliases included, and micro-dollar sums as a fresh read, so a busy key does
+not re-run its aggregates. Statuses cached while the store was unavailable hold no consumption and are dropped
 instead. A store that cannot be opened reports every budget as `unavailable` and exhausted, so the
 covered destinations fail closed, and both reads and recording retry the open after five seconds.
 
