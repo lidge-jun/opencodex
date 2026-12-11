@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
+import { resetApiKeyBudgetRuntime } from "../../src/server/api-key-budgets/runtime";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -253,6 +254,36 @@ describe("Gemini-compatible inbound routes", () => {
       await allowed.text();
       expect(seen.map(call => call.body.model)).toEqual(["m2"]);
     });
+  });
+
+  test("an exhausted budget keeps its model in the catalog and refuses only its generation", async () => {
+    const fixture = config(true);
+    fixture.providers.fx!.models = ["m1", "m2"];
+    const key = "ocx_data_" + "b".repeat(40);
+    fixture.apiKeys = [{ id: "gemini-budget", name: "Gemini budget", key, createdAt: "2026-01-01T00:00:00.000Z",
+      budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total", model: "fx/m2" }] }];
+    saveConfig(fixture);
+    try {
+      await withServer(async base => {
+        const headers = { "x-goog-api-key": key };
+        const spent = await post(base, "/v1beta/models/fx/m2:generateContent", request(), headers);
+        expect(spent.status).toBe(200);
+        await spent.text();
+        const list = await fetch(new URL("/v1beta/models", base), { headers });
+        expect((await list.json() as { models: { name: string }[] }).models.map(model => model.name)).toEqual(["models/fx/m1", "models/fx/m2"]);
+        expect((await fetch(new URL("/v1beta/models/fx/m2", base), { headers })).status).toBe(200);
+        expect((await post(base, "/v1beta/models/fx/m2:countTokens", request(), headers)).status).toBe(200);
+        const refused = await post(base, "/v1beta/models/fx/m2:generateContent", request(), headers);
+        expect(refused.status).toBe(403);
+        expect(seen.map(call => call.body.model)).toEqual(["m2"]);
+        const other = await post(base, "/v1beta/models/fx/m1:generateContent", request(), headers);
+        expect(other.status).toBe(200);
+        await other.text();
+      });
+    } finally {
+      // The budget store stays open for the process; this home is removed after the file.
+      resetApiKeyBudgetRuntime();
+    }
   });
 
   test("streaming without alt=sse is one streamed JSON array", async () => {
