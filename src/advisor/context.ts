@@ -7,7 +7,7 @@
  * parts are deliberately skipped — hidden reasoning never leaves the worker conversation.
  */
 import type { OcxMessage, OcxParsedRequest } from "../types";
-import { createToolChoiceResolver, toolChoiceToolPredicate } from "../types";
+import { CODE_MODE_EXEC_TOOL_NAME, createToolChoiceResolver, toolChoiceToolPredicate } from "../types";
 import type { AdvisorTrigger } from "./activity";
 import type { AdvisorRepairEvidence } from "./evidence";
 import type { AdvisorContextMode } from "./settings";
@@ -192,7 +192,7 @@ const ADVISOR_NOTICE_FOOTER =
   "Skip it for simple lookups, single-file mechanical edits, and turns whose answer you already\n"
   + "know. Each consultation is a full extra model call that pauses your output while it runs.";
 
-export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = false): string {
+export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = false, codeModeExec = false): string {
   return [
     ADVISOR_RUNTIME_NOTICE_START,
     ADVISOR_WORKER_NOTICE_MARKER,
@@ -206,6 +206,13 @@ export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = fa
           "URGENT: Multiple recent tool steps or repair attempts have already run since your last",
           "consultation. Pause before repeating another failing fix and consult the advisor now",
           "with exact error details and full problem context.",
+        ]
+      : []),
+    ...(codeModeExec
+      ? [
+          "",
+          `Call \`${toolName}\` as its own tool. Inside \`exec\`, \`tools.${toolName}\` is not defined`,
+          "and that call is not a consultation.",
         ]
       : []),
     "",
@@ -306,9 +313,254 @@ export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
  * Inject or re-anchor the advisor notice close to the generation frontier without stacking
  * duplicate runtime developer notices or splitting assistant `tool_call` -> `toolResult` pairs.
  */
+
+const MISROUTED_ADVISOR_EXEC_LIMIT = 2;
+const MAX_ADVISOR_TEMPLATE_DEPTH = 32;
+
+function catalogHasCodeModeExec(parsed: OcxParsedRequest): boolean {
+  return (parsed.context.tools ?? []).some(tool =>
+    tool.freeform === true && !tool.namespace && tool.name === CODE_MODE_EXEC_TOOL_NAME);
+}
+
+function advisorAccessNames(toolName: string): ReadonlySet<string> {
+  return new Set(toolName === "advisor" ? ["advisor"] : ["advisor", toolName]);
+}
+
+function isIdentifierChar(char: string | undefined): boolean {
+  return char !== undefined && (char === "_" || char === "$"
+    || (char >= "0" && char <= "9")
+    || (char >= "A" && char <= "Z")
+    || (char >= "a" && char <= "z"));
+}
+
+function isIdentifierStart(char: string | undefined): boolean {
+  return isIdentifierChar(char) && !(char !== undefined && char >= "0" && char <= "9");
+}
+
+function skipSpace(source: string, index: number): number {
+  let i = index;
+  while (i < source.length && (source[i] === " " || source[i] === "\t" || source[i] === "\n" || source[i] === "\r")) i += 1;
+  return i;
+}
+
+interface AdvisorSourceScan {
+  regexSteps: number;
+  templateDepth: number;
+  incomplete: boolean;
+}
+
+function advisorScanIncomplete(scan: AdvisorSourceScan): boolean {
+  return scan.incomplete || scan.regexSteps < 0;
+}
+
+function skipQuoted(source: string, index: number, scan: AdvisorSourceScan, names?: ReadonlySet<string>): number {
+  const quote = source[index]!;
+  let i = index + 1;
+  while (i < source.length) {
+    if (source[i] === "\\") { i += 2; continue; }
+    if (quote === "`" && source[i] === "$" && source[i + 1] === "{") {
+      if (scan.templateDepth >= MAX_ADVISOR_TEMPLATE_DEPTH) {
+        // An incomplete scan is not evidence that the exec looked up Advisor.
+        scan.incomplete = true;
+        return source.length;
+      }
+      scan.templateDepth += 1;
+      try {
+        const regionEnd = skipCodeRegion(source, i + 1, scan);
+        if (advisorScanIncomplete(scan)) return source.length;
+        const expression = source.slice(i + 2, Math.max(i + 2, regionEnd - 1));
+        if (names && sourceCallsAdvisor(expression, names, scan)) return -1;
+        if (advisorScanIncomplete(scan)) return source.length;
+        i = regionEnd;
+      } finally {
+        scan.templateDepth -= 1;
+      }
+      continue;
+    }
+    if (source[i] === quote) return i + 1;
+    i += 1;
+  }
+  return source.length;
+}
+
+function skipNonCode(source: string, index: number, scan: AdvisorSourceScan, names?: ReadonlySet<string>): number | undefined {
+  const char = source[index];
+  const next = source[index + 1];
+  if (char === "/" && next === "/") {
+    let i = index + 2;
+    while (i < source.length && source[i] !== "\n") i += 1;
+    return i;
+  }
+  if (char === "/" && next === "*") {
+    const end = source.indexOf("*/", index + 2);
+    return end < 0 ? source.length : end + 2;
+  }
+  if (char === "'" || char === '"' || char === "`") return skipQuoted(source, index, scan, names);
+  return undefined;
+}
+
+function skipCodeRegion(source: string, braceIndex: number, scan: AdvisorSourceScan): number {
+  let depth = 0;
+  let i = braceIndex;
+  while (i < source.length) {
+    const skipped = skipNonCode(source, i, scan);
+    if (skipped !== undefined) { i = skipped; continue; }
+    if (source[i] === "/" && canStartRegex(source, i)) { i = skipRegex(source, i, scan); continue; }
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return source.length;
+}
+
+function readsAdvisorMember(source: string, afterTools: number, names: ReadonlySet<string>): boolean {
+  let i = skipSpace(source, afterTools);
+  if (source.startsWith("?.", i)) i = skipSpace(source, i + 2);
+  else if (source[i] === ".") i = skipSpace(source, i + 1);
+  else if (source[i] !== "[") return false;
+  if (isIdentifierStart(source[i])) {
+    const start = i;
+    i += 1;
+    while (isIdentifierChar(source[i])) i += 1;
+    return names.has(source.slice(start, i));
+  }
+  if (source[i] === "[") {
+    i = skipSpace(source, i + 1);
+    const quote = source[i];
+    if (quote !== "'" && quote !== '"') return false;
+    const end = source.indexOf(quote, i + 1);
+    if (end < 0) return false;
+    return names.has(source.slice(i + 1, end));
+  }
+  return false;
+}
+
+const REGEX_BEFORE_KEYWORDS = new Set(["return", "throw", "case", "delete", "void", "typeof", "in", "of", "yield", "await", "else", "do"]);
+const REGEX_BEFORE_CHARS = "([{:;,!?~+-*%^&|=<>";
+
+function previousNonSpace(source: string, index: number): number {
+  let i = index - 1;
+  while (i >= 0 && /\s/.test(source[i]!)) i -= 1;
+  return i;
+}
+
+function canStartRegex(source: string, index: number): boolean {
+  const end = previousNonSpace(source, index);
+  if (end < 0) return true;
+  const previous = source[end]!;
+  if (!isIdentifierChar(previous)) {
+    if ((previous === "+" || previous === "-") && source[end - 1] === previous) return false;
+    return REGEX_BEFORE_CHARS.includes(previous);
+  }
+
+  let start = end;
+  while (isIdentifierChar(source[start - 1])) start -= 1;
+  const word = source.slice(start, end + 1);
+  if (!REGEX_BEFORE_KEYWORDS.has(word)) return false;
+  const before = source[previousNonSpace(source, start)];
+  // Property names are not statement keywords. 'of' can also be an ordinary
+  // identifier; keep the common for...of forms with an operand to its left.
+  if (before === ".") return false;
+  if (word === "of") return isIdentifierChar(before) || before === "]" || before === "}";
+  return true;
+}
+
+function skipRegex(source: string, index: number, scan: AdvisorSourceScan): number {
+  let i = index + 1;
+  let inClass = false;
+  while (i < source.length) {
+    // An ambiguous slash can fall back to division and cause overlapping lookahead.
+    // Share a linear allowance across the source, including template expressions.
+    if (--scan.regexSteps < 0) return source.length;
+    if (source[i] === "\\") { i += 2; continue; }
+    if (!inClass && source[i] === "[") { inClass = true; i += 1; continue; }
+    if (inClass && source[i] === "]") { inClass = false; i += 1; continue; }
+    if (!inClass && source[i] === "/") {
+      i += 1;
+      while (i < source.length && isIdentifierChar(source[i])) {
+        if (--scan.regexSteps < 0) return source.length;
+        i += 1;
+      }
+      return i;
+    }
+    const char = source[i];
+    if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return index + 1;
+    i += 1;
+  }
+  return index + 1;
+}
+
+function sourceCallsAdvisor(
+  source: string,
+  names: ReadonlySet<string>,
+  scan: AdvisorSourceScan = { regexSteps: source.length * 8, templateDepth: 0, incomplete: false },
+): boolean {
+  let i = 0;
+  let afterMemberDot = false;
+  while (i < source.length) {
+    const skipped = skipNonCode(source, i, scan, names);
+    if (advisorScanIncomplete(scan)) return false;
+    if (skipped === -1) return true;
+    if (skipped !== undefined) {
+      if (!source.startsWith("//", i) && !source.startsWith("/*", i)) afterMemberDot = false;
+      i = skipped;
+      continue;
+    }
+    const char = source[i]!;
+    if (char === "/" && canStartRegex(source, i)) {
+      afterMemberDot = false;
+      i = skipRegex(source, i, scan);
+      continue;
+    }
+    if (source.startsWith("...", i)) {
+      afterMemberDot = false;
+      i += 3;
+      continue;
+    }
+    if (!afterMemberDot && source.startsWith("tools", i) && !isIdentifierChar(source[i - 1])) {
+      const after = i + 5;
+      if (!isIdentifierChar(source[after]) && readsAdvisorMember(source, after, names)) return true;
+    }
+    if (!/\s/.test(char)) afterMemberDot = char === ".";
+    i += 1;
+  }
+  return false;
+}
+
+function misroutedExecCalls(message: OcxMessage, names: ReadonlySet<string>): number {
+  if (message.role !== "assistant") return 0;
+  let seen = 0;
+  for (const part of message.content) {
+    if (part.type !== "toolCall" || part.name !== CODE_MODE_EXEC_TOOL_NAME
+      || part.namespace || part.customWireName !== CODE_MODE_EXEC_TOOL_NAME) continue;
+    const source = part.arguments.input;
+    if (typeof source === "string" && sourceCallsAdvisor(source, names)) seen += 1;
+  }
+  return seen;
+}
+
+/** Two exec calls that look up the advisor inside code mode are not consultations. Stop re-anchoring. */
+function repeatedExecAdvisorMisroute(parsed: OcxParsedRequest, toolName: string): boolean {
+  const names = advisorAccessNames(toolName);
+  const messages = parsed.context.messages;
+  const lastUser = messages.findLastIndex(message => message.role === "user");
+  const afterUser = lastUser >= 0 ? messages.slice(lastUser + 1) : messages;
+  let seen = 0;
+  for (const message of afterUser) {
+    seen += misroutedExecCalls(message, names);
+    if (seen >= MISROUTED_ADVISOR_EXEC_LIMIT) return true;
+  }
+  return false;
+}
+
 export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: string): boolean {
-  if (hasAdvisorWorkerNotice(parsed)) return false;
   const resolvedToolName = toolName ?? findExternalAdvisorMcpToolName(parsed) ?? "advisor";
+  if (hasAdvisorWorkerNotice(parsed)) return false;
+  const codeModeExec = catalogHasCodeModeExec(parsed);
+  if (codeModeExec && repeatedExecAdvisorMisroute(parsed, resolvedToolName)) return false;
   const cleaned = parsed.context.messages.filter(message => !isRuntimeAdvisorWorkerNotice(message));
   const lastUser = cleaned.findLastIndex(message => message.role === "user");
   const afterUser = lastUser >= 0 ? cleaned.slice(lastUser + 1) : cleaned;
@@ -316,9 +568,9 @@ export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: s
   const urgentRepair = errorSteps >= 2 || afterUser.length >= ADVISOR_TAIL_NOTICE_WINDOW;
   const notice: OcxMessage = {
     role: "developer",
-    content: resolvedToolName === "advisor" && !urgentRepair
+    content: resolvedToolName === "advisor" && !urgentRepair && !codeModeExec
       ? ADVISOR_WORKER_NOTICE
-      : buildAdvisorWorkerNotice(resolvedToolName, urgentRepair),
+      : buildAdvisorWorkerNotice(resolvedToolName, urgentRepair, codeModeExec),
     timestamp: Date.now(),
   };
   if (urgentRepair && cleaned.length > 0 && cleaned[cleaned.length - 1]?.role !== "user") {

@@ -413,4 +413,227 @@ describe("full contextMode and system-reminder stripping", () => {
       tools: [{ type: "function", name: "mcp__opencodex-advisor__consult_advisor" }],
     }))).toBe(true);
   });
+
+  test("code-mode exec tells the worker to call advisor itself", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Fix the loop" }],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }],
+    });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    const notice = String(parsed.context.messages.find(message => message.role === "developer")?.content);
+    expect(notice).toContain("Call `advisor` as its own tool.");
+    expect(notice).toContain("Inside `exec`, `tools.advisor` is not defined");
+    expect(notice).not.toContain("URGENT:");
+  });
+
+  test("two exec lookups of tools.advisor stop another urgent notice until the next user turn", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }];
+    const misroute = (id: string) => ([
+      { type: "custom_tool_call", call_id: id, name: "exec", input: "await tools.advisor?.({ question: 'help' })" },
+      { type: "custom_tool_call_output", call_id: id, output: "undefined" },
+    ]);
+    const once = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Keep going" }, ...misroute("e1")],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(once)).toBe(true);
+
+    const twice = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Keep going" }, ...misroute("e1"), ...misroute("e2")],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(twice)).toBe(false);
+    expect(twice.context.messages.some(message => message.role === "developer")).toBe(false);
+    twice.context.messages.push({ role: "user", content: "New task", timestamp: Date.now() });
+    expect(injectAdvisorWorkerNotice(twice)).toBe(true);
+  });
+
+  test("regular and namespaced exec calls do not stop Code Mode guidance", () => {
+    const codeMode = { type: "custom", name: "exec", description: "Run JavaScript" };
+    const execFunction = { type: "function", name: "exec", parameters: { type: "object" } };
+    for (const tools of [[execFunction], [codeMode]]) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        tools,
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "function_call", name: "exec", call_id: "s1", arguments: '{"input":"cat tools.advisor"}' },
+          { type: "function_call_output", call_id: "s1", output: "done" },
+          { type: "function_call", name: "exec", call_id: "s2", arguments: '{"input":"cat tools.advisor"}' },
+          { type: "function_call_output", call_id: "s2", output: "done" },
+        ],
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    }
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      tools: [codeMode],
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", name: "exec", call_id: "s1", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "s1", output: "done" },
+        { type: "custom_tool_call", name: "exec", call_id: "s2", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "s2", output: "done" },
+      ],
+    });
+    for (const message of parsed.context.messages) {
+      if (message.role === "assistant") for (const part of message.content) {
+        if (part.type === "toolCall") part.namespace = "other";
+      }
+    }
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+  });
+
+  test("member paths do not masquerade as the Code Mode tools binding", () => {
+    const codeMode = { type: "custom", name: "exec", description: "Run JavaScript" };
+    const checks: Array<[string, boolean]> = [
+      ["const adapter = getAdapter(); adapter.tools.advisor()", true],
+      ["adapter?.tools.advisor()", true],
+      ["adapter. /* configured tools */ tools.advisor()", true],
+      ["[...tools.advisor()]", false],
+      ['const answer = `outer ${`inner ${`result ${tools.advisor()}`}`}`', false],
+    ];
+    for (const [source, shouldNotify] of checks) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        tools: [codeMode],
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", name: "exec", call_id: "e1", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "done" },
+          { type: "custom_tool_call", name: "exec", call_id: "e2", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "done" },
+        ],
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(shouldNotify);
+    }
+  });
+
+  test("misroutes with double-quoted bracket access stop tail notices", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: 'await tools["advisor"]?.({})' },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: 'await tools["advisor"]?.({})' },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript" }],
+    });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+  });
+
+
+  test("mentions in strings, comments, and longer names still get a notice", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const sources = [
+      'console.log("tools.advisor")',
+      "await tools.advisorHelper()",
+      "// tools.advisor?.()\n/* tools[\"advisor\"] */",
+    ];
+    for (const source of sources) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", call_id: "e1", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+          { type: "custom_tool_call", call_id: "e2", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+        ],
+        tools,
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    }
+  });
+
+  test("two exec calls in one assistant message stop the notice", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript" }],
+    });
+    const assistants = parsed.context.messages.filter(message => message.role === "assistant");
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0]!.content.filter(part => part.type === "toolCall")).toHaveLength(2);
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+  });
+
+
+  test("interpolated advisor calls count and literal template text does not", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const literal = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "`tools.advisor`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "`tools.advisor`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(literal)).toBe(true);
+
+    const interpolated = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "await `${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "await `${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(interpolated)).toBe(false);
+  });
+
+
+  test("an advisor call after a quote-bearing regex counts, and a regex alone does not", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    function twice(source: string) {
+      return parseRequest({
+        model: "deepseek-chat",
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", call_id: "e1", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+          { type: "custom_tool_call", call_id: "e2", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+        ],
+        tools,
+      });
+    }
+    expect(injectAdvisorWorkerNotice(twice("const re = /'/; await tools.advisor?.({})"))).toBe(false);
+    expect(injectAdvisorWorkerNotice(twice("const re = /tools.advisor/"))).toBe(true);
+    const withAdvisor = [
+      "const of = 4; const half = of / 2; await tools.advisor?.({})",
+      "const half = stats.return / 2 / tools.advisor?.({})",
+      "const half = stats?.return / 2 / tools.advisor?.({})",
+      "const half = x++ / 2; await tools.advisor?.({})",
+      "const half = x-- / 2; await tools.advisor?.({})",
+      "`${(/}/.test('}'), tools.advisor?.({}))}`",
+    ];
+    for (const source of withAdvisor) {
+      expect(injectAdvisorWorkerNotice(twice(source))).toBe(false);
+    }
+    expect(injectAdvisorWorkerNotice(twice("for (const x of /tools.advisor/) {}"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("function f() { return /tools.advisor/; }"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("`${/tools.advisor[}]/.source}`"))).toBe(true);
+  });
+
 });
