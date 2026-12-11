@@ -15,8 +15,15 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconTrash } from "../../icons";
-import { useT } from "../../i18n/shared";
-import { formatCreatedDate, mostUsedBudget, readBudgetStatuses, type ApiKeyEntry, type RevealKeyResult } from "../../pages/api-keys-utils";
+import { useT, type TKey } from "../../i18n/shared";
+import {
+  formatCreatedDate,
+  mostUsedBudget,
+  readBudgetStatuses,
+  type ApiKeyBudgetMetric,
+  type ApiKeyEntry,
+  type RevealKeyResult,
+} from "../../pages/api-keys-utils";
 import ApiKeyStatusBadge from "./ApiKeyStatusBadge";
 import { formatBudgetAmount } from "./api-key-policy-format";
 import type { UsageReadMetadata } from "../../usage-summary-resource";
@@ -25,6 +32,13 @@ import { Notice } from "../../ui";
 import { isStandaloneRuntime, standaloneApiTargets } from "../../api-targets";
 import { ConnectPairingForm } from "../../connect-pairing";
 import { useKeyDisclosure, type DisclosureResetReason } from "../../use-key-disclosure";
+
+/** A dollar amount names its own unit, so only token and request budgets add one to the list line. */
+const LIST_BUDGET_COPY: Record<ApiKeyBudgetMetric, TKey> = {
+  usd: "apiKeyPolicy.list.budget",
+  tokens: "apiKeyPolicy.list.budgetTokens",
+  requests: "apiKeyPolicy.list.budgetRequests",
+};
 
 export default function ApiKeysListPanel({
   keys,
@@ -273,7 +287,7 @@ export default function ApiKeysListPanel({
                       </span>
                       {budget && (
                         <span className={`akp-list-budget${budget.exhausted ? " is-exhausted" : ""}`}>
-                          {t("apiKeyPolicy.list.budget", {
+                          {t(LIST_BUDGET_COPY[budget.metric], {
                             used: formatBudgetAmount(budget.metric, budget.used, localeTag),
                             limit: formatBudgetAmount(budget.metric, budget.limit, localeTag),
                           })}

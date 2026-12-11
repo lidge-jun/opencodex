@@ -183,7 +183,7 @@ test("the key detail shows status, consumption, budgets and access", async () =>
   expect(text).toContain("Consumption");
   expect(text).toContain("gpt-test");
   expect(text).toContain("$5.00 of $20.00");
-  expect(text).toContain("Per month");
+  expect(text).toContain("Estimated cost (USD) · Per month");
   expect(button(container, "Selected models").getAttribute("aria-pressed")).toBe("true");
   // Segmented buttons carry their own translated name, as the design system asks.
   expect(button(container, "Selected models").getAttribute("aria-label")).toBe("Selected models");
@@ -192,8 +192,8 @@ test("the key detail shows status, consumption, budgets and access", async () =>
   expect(progress.getAttribute("aria-valuenow")).toBe("5");
   expect(progress.getAttribute("aria-valuemax")).toBe("20");
   const name = progress.getAttribute("aria-labelledby")!.split(" ").map(id => container.querySelector(`#${id}`)?.textContent);
-  expect(name).toEqual(["All models", "Per month"]);
-  expect(container.querySelector(".akp-budget-remove")!.getAttribute("aria-label")).toBe("Remove budget: All models, Per month");
+  expect(name).toEqual(["All models", "Estimated cost (USD) · Per month"]);
+  expect(container.querySelector(".akp-budget-remove")!.getAttribute("aria-label")).toBe("Remove budget: All models, Estimated cost (USD) · Per month");
 });
 
 test("detail edits send one targeted policy patch each", async () => {
@@ -529,7 +529,7 @@ test("the key list shows a key's status and its most used budget", async () => {
   // An active key shows no badge, and the budget closest to its limit is the one listed.
   expect(rows[1]!.querySelector(".badge")).toBeNull();
   const budget = rows[1]!.querySelector(".akp-list-budget")!;
-  expect(budget.textContent).toBe("Budget 50 / 50");
+  expect(budget.textContent).toBe("Budget 50 / 50 requests");
   expect(budget.classList.contains("is-exhausted")).toBe(true);
 });
 

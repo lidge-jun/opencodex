@@ -184,7 +184,8 @@ export default function ApiKeyBudgetsSection({
             const level = budget.exhausted ? "over" : ratio >= 0.8 ? "warn" : "ok";
             const used = formatBudgetAmount(budget.metric, budget.used, localeTag);
             const limitText = formatBudgetAmount(budget.metric, budget.limit, localeTag);
-            const periodText = t(PERIODS.find(option => option.value === budget.period)!.label);
+            const metricText = t(METRICS.find(option => option.value === budget.metric)!.label);
+            const periodText = metricText + " · " + t(PERIODS.find(option => option.value === budget.period)!.label);
             const targetId = formId + "-" + budget.id + "-target";
             const periodId = formId + "-" + budget.id + "-period";
             return (

@@ -91,6 +91,8 @@ const rows = {
   "status.disabled": ["Disabled", "비활성", "Deaktiviert", "Désactivée", "已停用", "已停用", "Отключён", "無効", "Devre dışı", "Đã tắt", "Desativada", "Desactivada"],
   "status.expired": ["Expired", "만료됨", "Abgelaufen", "Expirée", "已过期", "已到期", "Истёк", "期限切れ", "Süresi doldu", "Đã hết hạn", "Expirada", "Caducada"],
   "list.budget": ["Budget {used} / {limit}", "예산 {used} / {limit}", "Budget {used} / {limit}", "Budget {used} / {limit}", "预算 {used} / {limit}", "預算 {used} / {limit}", "Бюджет {used} / {limit}", "予算 {used} / {limit}", "Bütçe {used} / {limit}", "Ngân sách {used} / {limit}", "Orçamento {used} / {limit}", "Presupuesto {used} / {limit}"],
+  "list.budgetTokens": ["Budget {used} / {limit} tokens", "예산 {used} / {limit} 토큰", "Budget {used} / {limit} Tokens", "Budget {used} / {limit} tokens", "预算 {used} / {limit} Token", "預算 {used} / {limit} Token", "Бюджет {used} / {limit} токенов", "予算 {used} / {limit} トークン", "Bütçe {used} / {limit} token", "Ngân sách {used} / {limit} token", "Orçamento {used} / {limit} tokens", "Presupuesto {used} / {limit} tokens"],
+  "list.budgetRequests": ["Budget {used} / {limit} requests", "예산 {used} / {limit} 요청", "Budget {used} / {limit} Anfragen", "Budget {used} / {limit} requêtes", "预算 {used} / {limit} 次请求", "預算 {used} / {limit} 次請求", "Бюджет {used} / {limit} запросов", "予算 {used} / {limit} リクエスト", "Bütçe {used} / {limit} istek", "Ngân sách {used} / {limit} yêu cầu", "Orçamento {used} / {limit} requisições", "Presupuesto {used} / {limit} solicitudes"],
 } satisfies Record<string, Row>;
 
 export type ApiKeyPoliciesCopyKey = `apiKeyPolicy.${keyof typeof rows}`;

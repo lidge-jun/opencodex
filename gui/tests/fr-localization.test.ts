@@ -273,6 +273,7 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "apiKeyPolicy.budgets.title",
   "apiKeyPolicy.status.active",
   "apiKeyPolicy.list.budget",
+  "apiKeyPolicy.list.budgetTokens",
 ]);
 
 function placeholders(value: string): string[] {
