@@ -66,17 +66,20 @@ Provider-id migrations (`rewriteProviderReferences` in `src/providers/provider-i
 registry model renames (`src/providers/model-rename-migration.ts`) re-point a budget's `provider`
 and `model` with the same comparison as enforcement, so a ceiling follows its destination.
 Recorded consumption is never rewritten. Once the migrated config is committed,
-`carryApiKeyBudgetUsage` in `src/server/api-key-budgets/runtime.ts` records an alias of the key in
-`api-key-budgets.sqlite` for each provider (with every model) or model a budget moved off. A bucket
-counts under its recorded provider and model and under every identity the key's aliases map it to,
-once however many match. Every budget therefore reports the same `used` before and after. A
-re-pointed budget counts the old buckets through the alias, a budget left on the old id still
-counts them as recorded, and a whole-key or provider budget counts each bucket once. Aliases chain,
-so a provider renamed and then a model renamed on it lead to the budget both re-pointed. Without a
-store nothing is recorded. Aliases apply when consumption is read, so history a pending import
-commits later counts the same way. A registry rename rewrites a budget with a bare `model` and no
-`provider` only when every configured provider serving the retired id renames it to the same
-target. A provider serves an id its saved row or a custom model names, or that its live model
+`carryApiKeyBudgetUsage` in `src/server/api-key-budgets/runtime.ts` records, for each budget the
+migration re-pointed, an alias of that budget in `api-key-budgets.sqlite` for each provider (with
+every model) or model it moved off. A bucket counts under its recorded provider and model, and for
+one budget also under every identity that budget's aliases map it to, once however many match. A
+re-pointed budget therefore counts the buckets of its old provider or model on top of whatever was
+already recorded under its new one. Every other budget reports the same `used` before and after. A
+budget left on the old id still counts the old buckets as recorded, one that already named the new
+id does not gain the old id's history, and a whole-key or provider budget counts each bucket once.
+Aliases chain within a budget, so a provider renamed and then a model renamed on it lead to the
+budget both re-pointed. Without a store nothing is recorded. Aliases apply when consumption is
+read, so history a pending import commits later counts the same way. A registry rename rewrites a
+budget with a bare `model` and no `provider` only when every configured provider serving the
+retired id renames it to the same target. A provider serves an id its saved row or a custom model
+names, or that its live model
 discovery (`modelDiscovery.knownModels`) reports. Once no provider serves the retired id, the
 target every applicable rename agrees on decides. Otherwise the budget is left unchanged. A warning
 names the key and the budget only when the providers serving the retired id disagree, so a later

@@ -4,8 +4,8 @@
  * `usage.jsonl` can be compacted and every index derived from it is rebuildable, so a budget
  * computed from them could fall back to zero. This file is the budget's own ledger: one row per
  * key, UTC day, provider and model, incremented as requests finalize. A bucket keeps the provider
- * and model it was recorded under; a key's aliases say what else it counts as once a migration
- * re-pointed that key's budgets. See structure/api-key-policies.md.
+ * and model it was recorded under; a budget's aliases say what else it counts as for that budget
+ * once a migration re-pointed it. See structure/api-key-policies.md.
  */
 import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { chmodSync, existsSync } from "node:fs";
@@ -41,6 +41,8 @@ export interface KeyUsageTotals {
 /** Which buckets a budget counts. Provider and model are budget keys; absent means any. */
 export interface KeyUsageQuery {
   keyId: string;
+  /** The budget whose aliases apply. */
+  budgetId: string;
   /** First UTC day counted, or null for every day. */
   sinceDay: string | null;
   provider?: string;
@@ -48,12 +50,13 @@ export interface KeyUsageQuery {
 }
 
 /**
- * One key's buckets counted under another identity since a migration re-pointed its budgets.
- * Provider and model are budget keys. `from` selects the buckets (absent means any); `to` replaces
- * the fields it names, which `from` names too with a different value.
+ * One key's buckets counted under another identity by one budget, since a migration re-pointed
+ * that budget. Provider and model are budget keys. `from` selects the buckets (absent means any);
+ * `to` replaces the fields it names, which `from` names too with a different value.
  */
 export interface KeyUsageAlias {
   keyId: string;
+  budgetId: string;
   from: { provider?: string; model?: string };
   to: { provider?: string; model?: string };
 }
@@ -85,12 +88,13 @@ CREATE TABLE IF NOT EXISTS usage_days (${BUCKET_COLUMNS}) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS import_days (${BUCKET_COLUMNS}) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS usage_aliases (
   key_id        TEXT NOT NULL,
+  budget_id     TEXT NOT NULL,
   from_provider TEXT,
   from_model    TEXT,
   to_provider   TEXT,
   to_model      TEXT
 );
-CREATE INDEX IF NOT EXISTS usage_aliases_key ON usage_aliases (key_id);
+CREATE INDEX IF NOT EXISTS usage_aliases_key ON usage_aliases (key_id, budget_id);
 `;
 
 type BucketTable = "usage_days" | "import_days";
@@ -98,13 +102,13 @@ type BucketTable = "usage_days" | "import_days";
 /**
  * The recursive step of an `identities(provider, model, at_provider, at_model)` table: every
  * identity (`at_`) a recorded provider and model also counts as, through one more alias of key
- * ?1. A NULL `from` field matches any value and a NULL `to` field keeps it, so aliases chain: a
- * provider renamed and then a model renamed on the new provider reach the identity both name.
- * `UNION` drops identities already reached, which also ends a cycle.
+ * ?1 and budget ?5. A NULL `from` field matches any value and a NULL `to` field keeps it, so
+ * aliases chain: a provider renamed and then a model renamed on the new provider reach the identity
+ * both name. `UNION` drops identities already reached, which also ends a cycle.
  */
 const ALIAS_STEP = `
   SELECT i.provider, i.model, COALESCE(a.to_provider, i.at_provider), COALESCE(a.to_model, i.at_model)
-  FROM identities i JOIN usage_aliases a ON a.key_id = ?1
+  FROM identities i JOIN usage_aliases a ON a.key_id = ?1 AND a.budget_id = ?5
     AND (a.from_provider IS NULL OR a.from_provider = i.at_provider)
     AND (a.from_model IS NULL OR a.from_model = i.at_model)`;
 
@@ -157,6 +161,12 @@ export class ApiKeyBudgetStore {
         hardenSecretPath(path, { required: false });
       }
       db.exec("PRAGMA journal_mode = WAL");
+      // Aliases recorded before they named their budget (never released) cannot say which budget
+      // they carry, so their table is recreated.
+      const aliasColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('usage_aliases')").all();
+      if (aliasColumns.length > 0 && !aliasColumns.some(column => column.name === "budget_id")) {
+        db.exec("DROP TABLE usage_aliases");
+      }
       db.exec(SCHEMA);
       db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
       registerKeptSidecars(configDir, path);
@@ -199,13 +209,13 @@ export class ApiKeyBudgetStore {
   }
 
   /**
-   * Consumption a budget counts: every bucket whose recorded identity, or an identity the key's
+   * Consumption a budget counts: every bucket whose recorded identity, or an identity the budget's
    * aliases map it to, the budget covers. A bucket counts once however many of its identities
    * match. Model matching mirrors `budgetCoversDestination`.
    */
   totals(query: KeyUsageQuery): KeyUsageTotals {
     const row = this.db.query<{ requests: number; tokens: number; cost: number; unpriced: number },
-      [string, string, string | null, string | null]>(`
+      [string, string, string | null, string | null, string]>(`
       WITH RECURSIVE identities(provider, model, at_provider, at_model) AS (
         SELECT DISTINCT provider, model, provider, model FROM usage_days WHERE key_id = ?1 AND day >= ?2
         UNION ${ALIAS_STEP}
@@ -218,7 +228,7 @@ export class ApiKeyBudgetStore {
         WHERE i.provider = u.provider AND i.model = u.model
           AND (?3 IS NULL OR i.at_provider = ?3)
           AND (?4 IS NULL OR i.at_model = ?4 OR i.at_provider || '/' || i.at_model = ?4))`)
-      .get(query.keyId, query.sinceDay ?? "", query.provider ?? null, query.model ?? null);
+      .get(query.keyId, query.sinceDay ?? "", query.provider ?? null, query.model ?? null, query.budgetId);
     return {
       requests: row?.requests ?? 0,
       tokens: row?.tokens ?? 0,
@@ -228,17 +238,17 @@ export class ApiKeyBudgetStore {
   }
 
   /**
-   * Every identity a bucket of this key recorded under `provider` and `model` counts as, its own
-   * first, as `totals` resolves them.
+   * Every identity a bucket of this key recorded under `provider` and `model` counts as for one
+   * budget, its own first, as `totals` resolves them.
    */
-  identities(keyId: string, provider: string, model: string): Array<{ provider: string; model: string }> {
-    return this.db.query<{ provider: string; model: string }, [string, string, string]>(`
+  identities(keyId: string, budgetId: string, provider: string, model: string): Array<{ provider: string; model: string }> {
+    return this.db.query<{ provider: string; model: string }, [string, string, string, null, string]>(`
       WITH RECURSIVE identities(provider, model, at_provider, at_model) AS (
         SELECT ?2, ?3, ?2, ?3
         UNION ${ALIAS_STEP}
       )
       SELECT at_provider AS provider, at_model AS model FROM identities`)
-      .all(keyId, provider, model);
+      .all(keyId, provider, model, null, budgetId);
   }
 
   /**
@@ -250,15 +260,15 @@ export class ApiKeyBudgetStore {
     if (aliases.length === 0) return;
     assertPrivateSqliteSidecars(this.path);
     const statement = this.db.query(`
-      INSERT INTO usage_aliases (key_id, from_provider, from_model, to_provider, to_model)
-      SELECT ?1, ?2, ?3, ?4, ?5
+      INSERT INTO usage_aliases (key_id, budget_id, from_provider, from_model, to_provider, to_model)
+      SELECT ?1, ?6, ?2, ?3, ?4, ?5
       WHERE NOT EXISTS (
-        SELECT 1 FROM usage_aliases WHERE key_id = ?1 AND from_provider IS ?2 AND from_model IS ?3
-          AND to_provider IS ?4 AND to_model IS ?5)`);
+        SELECT 1 FROM usage_aliases WHERE key_id = ?1 AND budget_id = ?6 AND from_provider IS ?2
+          AND from_model IS ?3 AND to_provider IS ?4 AND to_model IS ?5)`);
     this.db.transaction(() => {
       for (const alias of aliases) {
         statement.run(alias.keyId, alias.from.provider ?? null, alias.from.model ?? null,
-          alias.to.provider ?? null, alias.to.model ?? null);
+          alias.to.provider ?? null, alias.to.model ?? null, alias.budgetId);
       }
     })();
   }

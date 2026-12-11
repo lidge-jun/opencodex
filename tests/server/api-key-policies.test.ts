@@ -455,7 +455,7 @@ describe("API key budgets", () => {
     const store = ApiKeyBudgetStore.open(testHome, path, { create: true })!;
     const revision = currentUsageLogRevision();
     store.setMeta({ import_state: "pending", import_offset: String(revision!.size), import_identity: usageLogIdentityKey(revision) });
-    store.addAliases([{ keyId: "key-one", from: { provider: "test", model: "gpt-test" }, to: { model: "gpt-renamed" } }]);
+    store.addAliases([{ keyId: "key-one", budgetId: "b1", from: { provider: "test", model: "gpt-test" }, to: { model: "gpt-renamed" } }]);
     store.close();
     const renamed = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total", provider: "test", model: "gpt-renamed" }] });
     apiKeyBudgetStatuses(renamed);
@@ -587,24 +587,24 @@ describe("API key budgets", () => {
     carryApiKeyBudgetUsage(before, migrated);
     expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!).map(status => status.used)).toEqual(used);
 
-    // Buckets keep their recorded id: a budget on the old id still counts its own, one on the new
-    // id counts both, and a whole-key budget counts each once.
+    // Buckets keep their recorded id: a budget on the old id still counts its own, the budget
+    // re-pointed to the new id counts both, and a provider budget counts each once.
     const store = ApiKeyBudgetStore.open(testHome, join(testHome, API_KEY_BUDGETS_DB_FILENAME), { create: false })!;
     try {
       store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "old", requests: 1, tokens: 10, costMicroUsd: 5, unpricedRequests: 0 }]);
       store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "new", requests: 2, tokens: 20, costMicroUsd: 7, unpricedRequests: 1 }]);
-      const alias = { keyId: "key-one", from: { provider: "test", model: "old" }, to: { model: "new" } };
+      const alias = { keyId: "key-one", budgetId: "moved", from: { provider: "test", model: "old" }, to: { model: "new" } };
       store.addAliases([alias]);
       store.addAliases([alias]);
-      expect(store.totals({ keyId: "key-one", sinceDay: null, model: "old" }))
-        .toEqual({ requests: 1, tokens: 10, costMicroUsd: 5, unpricedRequests: 0 });
-      expect(store.totals({ keyId: "key-one", sinceDay: null, model: "new" }))
-        .toEqual({ requests: 3, tokens: 30, costMicroUsd: 12, unpricedRequests: 1 });
-      expect(store.totals({ keyId: "key-one", sinceDay: null, provider: "test" }))
-        .toEqual({ requests: 3, tokens: 30, costMicroUsd: 12, unpricedRequests: 1 });
     } finally {
       store.close();
     }
+    const statuses = apiKeyBudgetStatuses(key({ budgets: [
+      { id: "left", metric: "tokens", limit: 10_000, period: "total", model: "old" },
+      { id: "moved", metric: "requests", limit: 10, period: "total", model: "new" },
+      { id: "provider", metric: "usd", limit: 10, period: "total", provider: "test" },
+    ] }));
+    expect(statuses.map(status => [status.used, status.unpricedRequests])).toEqual([[10, 0], [3, 1], [0.000012, 1]]);
   });
 
   test("a provider rename followed by a model rename chains the aliases of a budget both re-point", async () => {
@@ -624,6 +624,27 @@ describe("API key budgets", () => {
     carryApiKeyBudgetUsage(before, regional);
     carryApiKeyBudgetUsage(regional, renamed);
     expect(apiKeyBudgetStatuses(renamed.apiKeys![0]!)[0]?.used).toBe(120);
+  });
+
+  test("a budget re-pointed onto another budget's model leaves that budget's consumption alone", async () => {
+    const before = key({ budgets: [
+      { id: "target", metric: "requests", limit: 100, period: "total", model: "gpt-other" },
+      { id: "moved", metric: "requests", limit: 100, period: "total", provider: "test", model: "gpt-test" },
+    ] });
+    const after = key({ budgets: [before.budgets![0]!, { ...before.budgets![1]!, model: "gpt-other" }] });
+    apiKeyBudgetStatuses(before);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row());
+    recordApiKeyUsage(row({ model: "gpt-other" }));
+    recordApiKeyUsage(row({ model: "gpt-other" }));
+    expect(apiKeyBudgetStatuses(before).map(status => status.used)).toEqual([2, 1]);
+    carryApiKeyBudgetUsage({ apiKeys: [before] }, { apiKeys: [after] });
+    // The re-pointed budget adds its old model's history to what its new model already recorded.
+    expect(apiKeyBudgetStatuses(after).map(status => status.used)).toEqual([2, 3]);
+    recordApiKeyUsage(row());
+    expect(apiKeyBudgetStatuses(after).map(status => status.used)).toEqual([2, 4]);
+    resetApiKeyBudgetRuntime();
+    expect(apiKeyBudgetStatuses(after).map(status => status.used)).toEqual([2, 4]);
   });
 
   test("the Alibaba region startup migration carries the consumption of the budgets it re-points", async () => {
