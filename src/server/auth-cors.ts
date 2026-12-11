@@ -564,6 +564,17 @@ export function contextPrincipalIdOf(admission: DataPlaneAdmission | undefined):
 }
 
 /**
+ * Whether an admission resolved earlier still admits now. A connection that outlives its
+ * handshake asks before each new turn: a configured key disabled, expired or deleted since then
+ * is refused like an unknown key, as a fresh request presenting its secret would be.
+ */
+export function isAdmissionCurrent(admission: DataPlaneAdmission | undefined, config: Pick<OcxConfig, "apiKeys">): boolean {
+  if (admission?.kind !== "configured") return true;
+  const entry = (config.apiKeys ?? []).find(key => key.id === admission.keyId);
+  return entry !== undefined && apiKeyStatus(entry) === "active";
+}
+
+/**
  * Recheck a content-free loopback identity after its local-only header was discarded.
  * This only revokes retained replay identity; it never grants data-plane admission.
  */

@@ -234,6 +234,34 @@ test("only a new-history WebSocket warmup retires the prior ACP conversation bef
   expect(data.acpResumeConnection).toBe(fresh);
 });
 
+test("a key disabled, expired or deleted after the handshake takes no new turn on its open socket", () => {
+  const config = remoteConfig();
+  const key = config.apiKeys![0]!;
+  const admission = resolveDataPlaneAdmissionSecret(key.key, config)!;
+  const data = buildResponsesWsData(new Headers(), admission);
+  const frames: Array<{ type: string; status?: number; error?: { type?: string; code?: string } }> = [];
+  const handler = createWebsocketHandler({ config, deps: {} } as Parameters<typeof createWebsocketHandler>[0]);
+  const socket = {
+    data, readyState: 1, send(text: string) { frames.push(JSON.parse(text)); return 1; },
+  } as unknown as Parameters<typeof handler.message>[0];
+  const turn = () => {
+    frames.length = 0;
+    handler.message(socket, JSON.stringify({ type: "response.create", generate: false, model: "test/gpt-test" }));
+    return frames.map(frame => frame.type === "error" ? [frame.status, frame.error?.type, frame.error?.code] : frame.type);
+  };
+  const refused = [[401, "authentication_error", "invalid_api_key"]];
+  expect(turn()).toContain("response.completed");
+  key.disabled = true;
+  expect(turn()).toEqual(refused);
+  delete key.disabled;
+  key.expiresAt = new Date(Date.now() - 1).toISOString();
+  expect(turn()).toEqual(refused);
+  key.expiresAt = new Date(Date.now() + 60_000).toISOString();
+  expect(turn()).toContain("response.completed");
+  config.apiKeys = config.apiKeys!.slice(1);
+  expect(turn()).toEqual(refused);
+});
+
 test.each([false, true])("closing a socket retires its ACP owner before turn cancellation (authenticated=%s)", authenticated => {
   const thread = "fixture-thread";
   const headers = new Headers({ "thread-id": thread });

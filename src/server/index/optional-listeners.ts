@@ -1,4 +1,5 @@
 import { serviceApiTokenFingerprint } from "../../lib/service-secrets";
+import { apiKeyStatus } from "../api-key-budgets/policy";
 import type { Server, WebSocketHandler } from "bun";
 import type { OcxConfig } from "../../types";
 import type { RequestPolicyView } from "../auth-cors";
@@ -216,7 +217,8 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         } } : {}),
         keyFingerprints: apiKeyId => {
           const entry = activeConfig?.apiKeys?.find(candidate => candidate.id === apiKeyId);
-          if (!entry?.key) return [];
+          // A disabled or expired key proves nothing, so its link is fenced like a deleted key's.
+          if (!entry?.key || apiKeyStatus(entry) !== "active") return [];
           const fingerprints = [serviceApiTokenFingerprint(entry.key)];
           const pending = entry.pendingRotation;
           if (pending && Date.parse(pending.expiresAt) > Date.now()) fingerprints.push(serviceApiTokenFingerprint(pending.key));

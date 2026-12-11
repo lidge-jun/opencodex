@@ -76,6 +76,7 @@ import {
   isApiAuthRequired,
   jsonResponse,
   admissionFields,
+  isAdmissionCurrent,
   resolveApiAuth,
   resolveResponsesApiAuth,
   isContextPrincipalCurrent,
@@ -233,6 +234,16 @@ export function createWebsocketHandler(
             type: "invalid_request_error",
             code: "inbound_body_too_large",
             message: "Native response control frame exceeds the configured inbound body limit.",
+          }));
+          return;
+        }
+        // Admission was resolved once, at the handshake. A key disabled, expired or deleted since
+        // then takes no new turn on this socket; a turn already in flight finishes.
+        if (frame.type !== "response.processed" && !isAdmissionCurrent(ws.data.admission, config)) {
+          sendJsonFrame(ws, buildWsErrorFrame(401, {
+            message: "opencodex API key required",
+            type: "authentication_error",
+            code: "invalid_api_key",
           }));
           return;
         }
