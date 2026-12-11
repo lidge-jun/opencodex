@@ -1,6 +1,7 @@
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
 import type { OcxComboTarget, OcxConfig } from "../types";
 import { getCachedProviderRoutingQuota, providerQuotaRoutingBinding } from "../providers/quota-routing-cache";
+import { openCodeGoSkipsSharedAllowance } from "../providers/opencode-go-allowance";
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-types";
 import { sleepWithAbort } from "../lib/upstream-retry";
 import {
@@ -133,7 +134,9 @@ function providerExclusionReason(config: OcxConfig, target: OcxComboTarget, now:
   const provider = Object.hasOwn(config.providers, target.provider) ? config.providers[target.provider] : undefined;
   if (!provider) return "provider missing";
   if (provider.disabled === true) return "provider disabled";
-  return cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(target.provider, provider, now), now, target.model)
+  return cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(target.provider, provider, now), now, target.model, {
+    ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model),
+  })
     ? "quota exhausted"
     : undefined;
 }
@@ -309,11 +312,14 @@ export function cachedProviderQuotaIsExhausted(
   quota: ProviderQuota | null,
   now = Date.now(),
   model?: string,
+  options?: { readonly ignoreSharedAllowance?: boolean },
 ): boolean {
   if (!quota) return false;
-  if (quotaWindowExhausted(quota.fiveHourPercent, quota.fiveHourResetAt, now)) return true;
-  if (quotaWindowExhausted(quota.weeklyPercent, quota.weeklyResetAt, now)) return true;
-  if (quotaWindowExhausted(quota.monthlyPercent, quota.monthlyResetAt, now)) return true;
+  if (!options?.ignoreSharedAllowance) {
+    if (quotaWindowExhausted(quota.fiveHourPercent, quota.fiveHourResetAt, now)) return true;
+    if (quotaWindowExhausted(quota.weeklyPercent, quota.weeklyResetAt, now)) return true;
+    if (quotaWindowExhausted(quota.monthlyPercent, quota.monthlyResetAt, now)) return true;
+  }
   if (quota.customWindows?.some(window => customWindowAppliesToModel(window, model)
     && quotaWindowExhausted(window.percent, window.resetAt, now))) return true;
   if (quota.creditsUsd?.unlimited !== true
@@ -369,7 +375,9 @@ export function quotaInactiveReason(
   for (const target of usable) {
     const provider = config.providers[target.provider]!;
     const quota = getCachedProviderRoutingQuota(target.provider, provider, now);
-    if (!quota || !cachedProviderQuotaIsExhausted(quota, now, target.model)) return undefined;
+    if (!quota || !cachedProviderQuotaIsExhausted(quota, now, target.model, {
+      ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model),
+    })) return undefined;
   }
   return "no_credit";
 }

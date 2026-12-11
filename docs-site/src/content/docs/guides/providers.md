@@ -981,7 +981,10 @@ row; `503 credit_balance_unavailable`, 408, and 429 keep the last reading.
 does not follow redirects. The response's rolling, weekly, and monthly `percent` values are
 already-consumed utilization: rolling maps to the 5-hour bar, while weekly and monthly keep
 their matching bars. OpenCodex does not reconstruct dollar caps from local usage logs, and a
-provider using a non-canonical `baseUrl` is never sent the key for this probe.
+provider using a non-canonical `baseUrl` is never sent the key for this probe. Chat models
+that Go publishes with no monthly allowance stay eligible after those shared windows are spent:
+`beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free`, and `subq-savant-1.4-free`.
+A paid Go model still stops, and the same model name on another provider does not inherit the exemption.
 
 **Z.AI GLM Coding Plan quota.** The `zai`, `glm`, `glm-cn`, and `zhipu-bigmodel-coding`
 presets read `GET /api/monitor/usage/quota/limit` and do not follow redirects. The probe
