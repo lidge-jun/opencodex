@@ -254,11 +254,12 @@ export const UNNAMED_DESTINATION_MODEL = "(unnamed)";
  *
  * A budget refusal keeps the scope type, so clients and combo failover that already understand a
  * scope refusal treat it the same way, and adds `code` and `resets_at` for those that want to say
- * why. It is not a 429: Codex and the SDKs retry a 429, and an exhausted budget does not come
- * back before its reset.
+ * why. `resets_at` is in epoch seconds, as in the usage-limit envelope
+ * (`formatUsageLimitReachedResponse`). It is not a 429: Codex and the SDKs retry a 429, and an
+ * exhausted budget does not come back before its reset.
  */
 export function admissionModelDeniedBody(error: AdmissionModelDeniedError): {
-  error: { type: string; message: string; model: string; code?: string; resets_at?: string };
+  error: { type: string; message: string; model: string; code?: string; resets_at?: number };
 } {
   return {
     error: {
@@ -266,7 +267,7 @@ export function admissionModelDeniedBody(error: AdmissionModelDeniedError): {
       message: error.message,
       model: error.requestedModel,
       ...(error.budget ? { code: KEY_BUDGET_EXCEEDED } : {}),
-      ...(error.budget && error.budget.resetsAt !== null ? { resets_at: new Date(error.budget.resetsAt).toISOString() } : {}),
+      ...(error.budget && error.budget.resetsAt !== null ? { resets_at: Math.ceil(error.budget.resetsAt / 1000) } : {}),
     },
   };
 }

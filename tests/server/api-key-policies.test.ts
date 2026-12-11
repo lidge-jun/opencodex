@@ -240,7 +240,7 @@ describe("API key budgets", () => {
     const body = admissionModelDeniedBody(new AdmissionModelDeniedError("gpt-test", { providerName: "test", modelId: "gpt-test" }, scope));
     expect(body.error.type).toBe("model_not_allowed_for_key");
     expect(body.error.code).toBe(KEY_BUDGET_EXCEEDED);
-    expect(body.error.resets_at).toBe(new Date(budgetPeriodBounds("day").resetsAt!).toISOString());
+    expect(body.error.resets_at).toBe(budgetPeriodBounds("day").resetsAt! / 1000);
   });
 
   test("a refusal outside the configured scope stays a scope refusal", async () => {
@@ -416,9 +416,9 @@ describe("API key budgets on the data plane", () => {
           body: JSON.stringify(body),
         });
         expect(res.status).toBe(403);
-        const payload = await res.json() as { error?: { code?: string; type?: string; resets_at?: string } };
+        const payload = await res.json() as { error?: { code?: string; type?: string; resets_at?: number } };
         expect(payload.error?.code).toBe(KEY_BUDGET_EXCEEDED);
-        expect(payload.error?.resets_at).toBe(new Date(budgetPeriodBounds("day").resetsAt!).toISOString());
+        expect(payload.error?.resets_at).toBe(budgetPeriodBounds("day").resetsAt! / 1000);
       }
       // The listing keeps the model: the key may call it again after the reset.
       const models = await fetch(new URL("/v1/models", server.url), { headers: { "x-opencodex-api-key": KEY } });
