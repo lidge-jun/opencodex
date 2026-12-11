@@ -778,6 +778,17 @@ async function handleChatCompletionsWithBudget(
     const replayRefusal = refusalCode !== undefined;
     if (refusalCode !== undefined) {
       classified.code = refusalCode;
+      // The refusal is this proxy's own no-replay verdict, not a provider rate-limit
+      // window: classifyError's 429 remap would otherwise hand the client a rate-limit
+      // type with a two-second wait for a turn that may already have run.
+      classified.type = "upstream_error";
+      // The row must say the same thing the wire does. Without these, the final seam
+      // reclassifies the projected 429 as a provider rate limit on both the code and
+      // the derived cause, and the operator is sent to the provider's dashboard to
+      // explain a decision this process made.
+      logCtx.errorCode = refusalCode;
+      logCtx.causeHint = "transport-ambiguous";
+      logCtx.terminalSource = "synthetic";
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);

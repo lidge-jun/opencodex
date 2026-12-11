@@ -825,6 +825,9 @@ export async function runNativeChatAttempt(
     );
     if (replayRefusal) {
       classified.code = refusalCode;
+      // Same verdict as the translated surface: this 429 is the proxy's own no-replay
+      // decision, not a provider rate-limit window, so the type names the upstream error.
+      classified.type = "upstream_error";
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);
