@@ -59,7 +59,7 @@ Boş çocuk görevi sessizce oluşturulmak yerine spawn reddedilir:
 }
 ```
 
-Düzeltmek için görevi başlatan üst modeli `ocx v2 model-mode <model> v1` ile V1'e sabitleyin ve yeni bir konuşma başlatın, çünkü mevcut konuşma şifreli ajan mesajlarını saklar. Codex App hâlâ eski ayarı kullanıyorsa `ocx sync` çalıştırıp uygulamayı yeniden başlatın.
+Düzeltmek için görevi başlatan üst modeli `ocx v2 model-mode <model> v1` ile V1'e sabitleyin ve yeni bir konuşma başlatın, çünkü mevcut konuşma şifreli ajan mesajlarını saklar. Codex App hâlâ eski ayarı kullanıyorsa `ocx sync` çalıştırıp uygulamayı yeniden başlatın. Bu komut yerel hedefi değiştirir; canlı bir runtime için `--live` ekleyin ve `ocx v2 status --live --json` ile doğrulayın. Temel modda, Codex'in genel `multi_agent_v2` geçersiz kılması açıkken sabitleme reddedilir (önce `ocx v2 off` çalıştırın). Açık bir `ocx v2 mode` altında sabitleme bu geçersiz kılmayı kapatır, bu yüzden sabitlenmemiş modellerin yeni oturumları da V1'e geçebilir; `ocx v2 on` bunu geri getirir.
 
 HTTP 400 döner ve şifreli metin hiçbir zaman geri yansıtılmaz. Güvenli biçimde
 başarısız olmak bilinçlidir: okunamayan yükü iletmek çocuğa boş talimat verip

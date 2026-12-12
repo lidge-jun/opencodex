@@ -39,7 +39,7 @@ tâche enfant vide :
 }
 ```
 
-Pour corriger, épinglez en V1 le modèle parent qui a lancé la tâche avec `ocx v2 model-mode <model> v1` et ouvrez un nouveau fil, car un fil existant conserve ses messages d'agent chiffrés. Si la Codex App utilise encore l'ancienne configuration, lancez `ocx sync` et redémarrez l'application.
+Pour corriger, épinglez en V1 le modèle parent qui a lancé la tâche avec `ocx v2 model-mode <model> v1` et ouvrez un nouveau fil, car un fil existant conserve ses messages d'agent chiffrés. Si la Codex App utilise encore l'ancienne configuration, lancez `ocx sync` et redémarrez l'application. Cette commande modifie la cible locale ; pour un runtime live, ajoutez `--live` et vérifiez avec `ocx v2 status --live --json`. En mode de base, l'épinglage est refusé tant que la surcharge globale `multi_agent_v2` de Codex est active (lancez d'abord `ocx v2 off`). Avec un `ocx v2 mode` explicite, l'épinglage désactive cette surcharge, si bien que les nouvelles sessions des modèles non épinglés peuvent aussi passer en V1 ; `ocx v2 on` la rétablit.
 
 Le serveur renvoie HTTP 400 sans jamais renvoyer le texte chiffré. Cet échec
 fermé est volontaire : transmettre une charge illisible donnerait à l'enfant

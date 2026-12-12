@@ -36,7 +36,7 @@ La creación del subagente se rechaza para evitar que reciba una tarea vacía si
 }
 ```
 
-Para recuperarte, fija en V1 el modelo padre que creó la tarea con `ocx v2 model-mode <model> v1` y abre un hilo nuevo, porque un hilo existente conserva sus mensajes de agente cifrados. Si la Codex App sigue usando la configuración anterior, ejecuta `ocx sync` y reinicia la aplicación.
+Para recuperarte, fija en V1 el modelo padre que creó la tarea con `ocx v2 model-mode <model> v1` y abre un hilo nuevo, porque un hilo existente conserva sus mensajes de agente cifrados. Si la Codex App sigue usando la configuración anterior, ejecuta `ocx sync` y reinicia la aplicación. Este comando cambia el destino local; para un runtime en vivo, añade `--live` y confirma con `ocx v2 status --live --json`. En el modo base, la fijación se rechaza mientras la anulación global `multi_agent_v2` de Codex esté activa (ejecuta antes `ocx v2 off`). Con un `ocx v2 mode` explícito, la fijación desactiva esa anulación, por lo que las sesiones nuevas de modelos no fijados también pueden pasar a V1; `ocx v2 on` la restaura.
 
 La respuesta es HTTP 400 y nunca devuelve el texto cifrado. El rechazo es deliberado: reenviar una carga ilegible entregaría al subagente instrucciones vacías y podría producir una respuesta incorrecta presentada con seguridad.
 
