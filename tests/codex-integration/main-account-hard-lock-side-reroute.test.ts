@@ -6,7 +6,10 @@ import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearFallbackEventsForTests } from "../../src/routing/fallback-policy";
 import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
-import { resetHardLockSessionProvenanceForTests } from "../../src/server/responses/hard-lock-session-provenance";
+import {
+  HARD_LOCK_PROVENANCE_MAX_SELECTOR_BYTES, recordSessionSelection, resetHardLockSessionProvenanceForTests,
+  sessionSelectionFor,
+} from "../../src/server/responses/hard-lock-session-provenance";
 import { clearComboRecallForTests, rememberComboForLane } from "../../src/server/responses/combo-session-recall";
 import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
@@ -286,6 +289,20 @@ describe("hard lock: native compaction of a routed session (WebSocket frames)", 
 });
 
 describe("hard lock: session provenance transitions (review follow-ups)", () => {
+  test("applies the routed-name budget in UTF-8 bytes and preserves capture order", () => {
+    const cfg = config();
+    const turn = (seq: number) => ({ ownKey: "fixture-session", seq, writer: true });
+    const prefix = "gateway/";
+    const label = prefix + "é".repeat((HARD_LOCK_PROVENANCE_MAX_SELECTOR_BYTES - prefix.length) / 2);
+    recordSessionSelection(turn(1), cfg, label, 1);
+    expect(sessionSelectionFor(turn(1), cfg, "own", 1)).toEqual({ kind: "routed", selector: label });
+    recordSessionSelection(turn(3), cfg, label + "é", 3);
+    recordSessionSelection(turn(2), cfg, "gateway/model", 4);
+    expect(sessionSelectionFor(turn(3), cfg, "own", 4)).toEqual({ kind: "none" });
+    recordSessionSelection(turn(4), cfg, "gateway/model", 5);
+    expect(sessionSelectionFor(turn(4), cfg, "own", 5)).toEqual({ kind: "routed", selector: "gateway/model" });
+  });
+
   for (const websocket of [false, true]) {
     test("a later combo selection replaces the earlier routed proof" + (websocket ? " (WebSocket)" : ""), async () => {
       const cfg = config({ combos: { mixed: { targets: [{ provider: "openai", model: "gpt-5.3" }, { provider: "gateway", model: "routed-a" }] } } } as Partial<OcxConfig>);
