@@ -1,4 +1,5 @@
 import { extractEmail, inspectChatGptDomainClaim } from "../oauth/chatgpt";
+import { resolveNativeWorkspace } from "./native-workspace";
 import type { CodexTokens } from "./auth-collision";
 
 export type CodexLoginIdentity = Readonly<{ accountId: string; email: string }>;
@@ -20,7 +21,8 @@ export function codexTokenIdentity(tokens: CodexTokens): CodexLoginIdentity | un
   if (claims.some(claim => claim.kind === "invalid")) return null;
   const claimIds = claims.flatMap(claim => claim.kind === "valid" ? [claim.accountId] : []);
   const accountId = tokens.account_id.trim() || claimIds[0];
-  if (claimIds.some(claim => claim !== accountId)) return null;
+  // Only the shared, evidenced native rollover can supersede a valid earlier ID marker.
+  if (claimIds.some(claim => claim !== accountId) && !resolveNativeWorkspace(tokens).rollover) return null;
   const emails = new Set([extractEmail(tokens.id_token), extractEmail(undefined, tokens.access_token)]
     .flatMap(email => email?.trim() ? [email.trim().toLowerCase()] : []));
   if (emails.size > 1) return null;

@@ -7,6 +7,8 @@ access or refresh token), missing or unreadable, and keeps the last complete log
 auth path and file identity (#7345, owner's second contract). Only an incomplete observation may be
 answered from it, and only by `getMainAccountCredentialStatus` and the initial read of
 `getValidMainAccountToken` / `forceRefreshMainAccountToken` in `src/codex/main-account.ts`.
+A complete envelope uses the shared [native workspace resolution](openai-accounts.md) for
+its request account and lifecycle identity before retaining the credential.
 
 File identity is the dev/ino stat'ed before and after the read; if they differ, the identity is null
 and nothing is retained or served. On POSIX the retained entry keeps a read-only descriptor open on

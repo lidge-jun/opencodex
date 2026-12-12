@@ -1,10 +1,12 @@
-import { decodeJwtPayload, extractAccountIdClaims, extractEmail } from "../oauth/chatgpt";
+import { decodeJwtPayload, extractEmail } from "../oauth/chatgpt";
 import type { CodexAccount, OcxConfig } from "../types";
 import { getCodexAccountCredential } from "./account-store";
 import type { CodexTokens } from "./auth-collision";
 import { captureMainAccountIdentityGeneration, isMainAccountIdentityGenerationLive } from "./main-account-cache";
 import { codexPlanKey, extractChatgptPlanType } from "./plan";
-import { nativeUserIdClaims } from "./reserve-availability";
+import { nativeUserIdClaims } from "./native-user-claims";
+import { resolveNativeWorkspace } from "./native-workspace";
+export { sameNativeWorkspaceUser } from "./native-workspace";
 
 export interface CodexCollisionIdentity {
   accountId: string;
@@ -50,10 +52,8 @@ export function observeMainCodexCollisionIdentity(tokens?: CodexTokens): void {
     suppressObservedUserId();
     return;
   }
-  const claims = [extractAccountIdClaims(tokens.id_token), extractAccountIdClaims(tokens.access_token)];
-  if (claims.some(claim => claim.conflict)) { suppressObservedUserId(); return; }
-  const accountId = tokens.account_id || claims.find(claim => claim.accountId)?.accountId;
-  if (!accountId || claims.some(claim => claim.accountId && claim.accountId !== accountId)) {
+  const { accountId, consistent, plan, idAccount, accessAccount } = resolveNativeWorkspace(tokens);
+  if (!consistent || !accountId) {
     suppressObservedUserId();
     return;
   }
@@ -67,12 +67,12 @@ export function observeMainCodexCollisionIdentity(tokens?: CodexTokens): void {
   const userIds = new Set(users.flatMap(user => user?.userId ? [user.userId] : []));
   // A join key needs one token claiming both the account and the user, as a Pool access token does;
   // auth.json account_id alone, or claims split across a mixed token set, prove no pairing.
-  const bound = claims.some((claim, index) => claim.accountId === accountId && users[index]?.userId);
+  const bound = [idAccount, accessAccount].some((claim, index) => claim === accountId && users[index]?.userId);
   const userId = !idTokenMalformed && !users.some(user => user?.conflict) && bound && userIds.size === 1
     ? [...userIds][0] : undefined;
   observed = { identity: { accountId, email: [...emails][0],
     ...(userId ? { userId } : {}),
-    plan: extractChatgptPlanType(tokens.id_token, tokens.access_token) },
+    plan },
     homeScope: homeScope(), generation: captureMainAccountIdentityGeneration() };
 }
 

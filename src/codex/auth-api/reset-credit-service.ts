@@ -6,7 +6,7 @@ import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
 import { claimManualResetCooldowns, settleManualResetCooldown } from "../routing";
 import type { ManualResetCooldownClaim } from "../routing";
 import { readCodexTokens } from "../auth-collision";
-import { extractAccountId } from "../../oauth/chatgpt";
+import { resolveNativeWorkspace } from "../native-workspace";
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { getMainQuotaCredentialGeneration, isMainQuotaWriterLive, matchesMainQuotaCredential, observeMainQuotaCredential } from "../main-account-cache";
 import type { OcxConfig } from "../../types";
@@ -55,8 +55,8 @@ async function withResetCreditAuth<T>(
             return { ok: false, response: jsonResponse({ error: "Main Codex account not logged in" }, 401) };
           }
           reconcileMainCodexAccountRuntimeState();
-          const physicalId = extractAccountId(tokens.id_token, tokens.access_token) ?? tokens.account_id;
-          const writer = physicalId === tokens.account_id
+          const workspace = resolveNativeWorkspace(tokens);
+          const writer = workspace.consistent && workspace.accountId === tokens.account_id
             ? observeMainQuotaCredential(tokens.access_token, tokens.account_id) : undefined;
           return {
             ok: true,
@@ -240,7 +240,9 @@ function manualResetAuthStillLive(accountId: string, auth: ResetCreditAuth): boo
       && record?.credential?.chatgptAccountId === auth.chatgptAccountId;
   }
   const tokens = readCodexTokens();
-  return !!auth.mainProof && !!tokens
+  if (!auth.mainProof || !tokens) return false;
+  const workspace = resolveNativeWorkspace(tokens);
+  return workspace.consistent && workspace.accountId === auth.chatgptAccountId
     && tokens.access_token === auth.accessToken && tokens.account_id === auth.chatgptAccountId
     && isMainQuotaWriterLive(auth.mainProof.writer)
     && auth.mainProof.credentialGeneration === getMainQuotaCredentialGeneration()

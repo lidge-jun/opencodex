@@ -1,12 +1,12 @@
 import { lstatSync } from "node:fs";
-import { extractAccountId, extractAccountIdClaims, extractEmail } from "../../oauth/chatgpt";
+import { extractEmail } from "../../oauth/chatgpt";
 import { checkAccountIdCollision, readMainAuth } from "../auth-collision";
+import { resolveNativeWorkspace } from "../native-workspace";
 import { resolveCodexHomeDir } from "../home";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { withNativeMainSharedClaim } from "../native-main-claim";
 import { resolveNativeProfileContext } from "../native-profile-store";
 import { NativeProfileError } from "../native-profile-types";
-import { extractChatgptPlanType } from "../plan";
 import { isNativeMainClaimUnavailable } from "./http";
 
 export class CodexCollisionReadBusyError extends Error {
@@ -35,18 +35,14 @@ export async function checkAccountIdCollisionWithNativeMain(
       }
       if (main.status !== "ok") throw new CodexCollisionReadBusyError();
       const tokens = main.tokens;
-      const nativeId = extractAccountId(tokens.id_token, tokens.access_token) ?? tokens.account_id;
-      const claims = [extractAccountIdClaims(tokens.id_token), extractAccountIdClaims(tokens.access_token)];
+      if (typeof tokens.account_id !== "string" || typeof tokens.access_token !== "string"
+        || (tokens.id_token !== undefined && typeof tokens.id_token !== "string")) throw new CodexCollisionReadBusyError();
+      const workspace = resolveNativeWorkspace(tokens);
       const emails = [extractEmail(tokens.id_token), extractEmail(undefined, tokens.access_token)].filter(Boolean);
-      if (!nativeId || typeof tokens.account_id !== "string" || typeof tokens.access_token !== "string"
-        || (tokens.id_token !== undefined && typeof tokens.id_token !== "string")
-        || claims.some(claim => claim.conflict || (claim.accountId && claim.accountId !== nativeId))
-        || (tokens.account_id && tokens.account_id !== nativeId) || new Set(emails).size > 1) {
-        throw new CodexCollisionReadBusyError();
-      }
+      if (!workspace.consistent || !workspace.accountId || new Set(emails).size > 1) throw new CodexCollisionReadBusyError();
       return checkAccountIdCollision(accountId, email, plan, excludeAccountId, {
-        accountId: nativeId, email: extractEmail(tokens.id_token, tokens.access_token),
-        plan: extractChatgptPlanType(tokens.id_token, tokens.access_token),
+        accountId: workspace.accountId, email: extractEmail(tokens.id_token, tokens.access_token),
+        plan: workspace.plan,
       });
     });
   } catch (error) {
