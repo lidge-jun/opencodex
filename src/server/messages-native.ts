@@ -512,6 +512,11 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   logCtx.provider = route.providerName;
   logCtx.spendPoolId = route.providerName;
   logCtx.providerAdapter = route.provider.adapter;
+  if (typeof route.staticPolicy.model.contextWindow === "number"
+    && Number.isFinite(route.staticPolicy.model.contextWindow)
+    && route.staticPolicy.model.contextWindow > 0) {
+    logCtx.contextWindow = route.staticPolicy.model.contextWindow;
+  }
   logCtx.requestedModel = requestedModel;
   if (route.routeReason === "model-alias" || route.modelId !== requestedModel) logCtx.requestedAlias = requestedModel;
   logCtx.requestedServiceTier = typeof body.service_tier === "string" ? body.service_tier : undefined;

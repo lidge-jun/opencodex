@@ -249,6 +249,12 @@ export async function applyFinalRouteRequestNormalization(args: {
     logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
   }
   logCtx.providerAdapter = route.provider.adapter;
+  const contextWindow = route.staticPolicy.model.contextWindow;
+  if (typeof contextWindow === "number" && Number.isFinite(contextWindow) && contextWindow > 0) {
+    logCtx.contextWindow = contextWindow;
+  } else {
+    delete logCtx.contextWindow;
+  }
   logCtx.routeDecision = route.routeDecision;
   logCtx.policyEligibility = route.policyEligibility;
   if (route.routeReason === "model-alias" || route.modelId !== responseModelId && responseModelId.includes("/")) logCtx.requestedAlias = responseModelId;
