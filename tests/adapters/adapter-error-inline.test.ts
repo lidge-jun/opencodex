@@ -138,6 +138,17 @@ describe("inline error envelope in a 200 stream (F1)", () => {
     }
   });
 
+  test("anthropic buffered ordinary error envelope fails like the stream, not as an empty success", async () => {
+    const adapter = withTestTranslatorBudget(createAnthropicAdapter({ ...provider, adapter: "anthropic" }));
+    const body = { type: "error", error: { type: "overloaded_error", message: "Overloaded" } };
+    const streamed = await collect(adapter.parseStream(new Response(`data: ${JSON.stringify(body)}\n\n`)));
+    const buffered = await adapter.parseResponse!(Response.json(body));
+    for (const events of [streamed, buffered]) {
+      expect(events.find(event => event.type === "error")).toMatchObject({ message: "Overloaded", errorType: "overloaded_error" });
+      expect(events.some(event => event.type === "done")).toBe(false);
+    }
+  });
+
   test("openai-chat yields a terminal error, not silent truncation", async () => {
     const adapter = createOpenAIChatAdapter(provider);
     const response = new Response([
