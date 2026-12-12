@@ -292,11 +292,15 @@ que describe la base del cálculo.
 - `{ "source": "mixed" }` indica que un Combo combina formas de cobro o precios por crédito
   diferentes. El total suma los intentos y cada intento conserva su propio desglose.
 
-La ausencia de `billing` en una estimación disponible indica un cálculo por tokens. Una fila
-registrada antes de configurar el precio puede recibir una estimación por créditos a la tarifa
-actual si conserva una lectura válida. Si hay salida y falta la lectura, se puede usar la
-estimación por tokens. Los clientes pueden mostrar el desglose por tokens cuando no hay
-`billing`. En una estimación por créditos, `tokens` es `null` si no se pudo normalizar el desglose.
+Una estimación con `reportedCost: true` usa el importe en USD declarado por el proveedor para
+la solicitud o para uno o más intentos de un Combo. Cada intento con un importe declarado omite
+`price`. Las explicaciones sobre las tarifas por token y el detalle de caché corresponden a los
+intentos calculados con tarifas por token. Cuando no hay `billing`, los clientes pueden mostrar
+el desglose del costo de entrada, salida, lectura de caché y escritura de caché.
+
+Una fila que conserva una lectura de créditos válida puede usar la tarifa actual. Si hay salida
+y falta la lectura, se puede usar la estimación por tokens. En una estimación por créditos,
+`tokens` es `null` si no se pudo normalizar el desglose.
 
 Cuando faltan la lectura y la salida, o no se puede calcular un importe representable a partir
 de los créditos y el precio, se devuelve

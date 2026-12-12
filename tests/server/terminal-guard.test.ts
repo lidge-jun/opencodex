@@ -917,13 +917,43 @@ describe("terminal guard lifecycle and accounting", () => {
 });
 
 
-test.each([[undefined, 3], [2, undefined]])("terminal guard marks missing attempt credits incomplete: %s %s", async (first, second) => {
-  const usage = (credits: number | undefined) => credits === undefined ? undefined : { inputTokens: 1, outputTokens: 1, providerCredits: credits };
+test.each([[2, 3, 5], [undefined, 3, undefined], [2, undefined, undefined]])(
+  "terminal re-ask merges complete charges and omits partial charges (%s, %s)", async (first, second, total) => {
+    const usage = (input: number | undefined) => input === undefined ? undefined : {
+      inputTokens: 1, outputTokens: 1, providerCredits: input, providerCost: { input, output: 0, cacheRead: 0, cacheWrite: 0 },
+    };
+    const actual: AdapterEvent[] = [];
+    for await (const event of guardTerminalEventStream({
+      parsed: parsed("请检查这个问题并修复代码"), adapterName: "anthropic",
+      firstEvents: (async function* () { yield { type: "text_delta", text: "我接下来会修改相关文件。" } as AdapterEvent; yield { type: "done", usage: usage(first) } as AdapterEvent; })(),
+      continuation: () => (async function* () { yield { type: "tool_call_start", id: "call_1", name: "exec_command" } as AdapterEvent; yield { type: "done", usage: usage(second) } as AdapterEvent; })(),
+    })) actual.push(event);
+    const terminal = actual.at(-1) as Extract<AdapterEvent, { type: "done" }>;
+    expect(terminal.usage?.providerCredits).toBe(total ?? -1);
+    expect(terminal.usage?.providerCost).toEqual(total === undefined ? undefined
+      : { input: total, output: 0, cacheRead: 0, cacheWrite: 0 });
+  },
+);
+
+test.each([false, true])("a lazy re-ask owes a charge reading only after it sends (sent: %s)", async sent => {
+  const usage = { inputTokens: 1, outputTokens: 1, providerCredits: 2,
+    providerCost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  let sends = 0;
   const actual: AdapterEvent[] = [];
   for await (const event of guardTerminalEventStream({
     parsed: parsed("请检查这个问题并修复代码"), adapterName: "anthropic",
-    firstEvents: (async function* () { yield { type: "text_delta", text: "我接下来会修改相关文件。" } as AdapterEvent; yield { type: "done", usage: usage(first) } as AdapterEvent; })(),
-    continuation: () => (async function* () { yield { type: "tool_call_start", id: "call_1", name: "exec_command" } as AdapterEvent; yield { type: "done", usage: usage(second) } as AdapterEvent; })(),
+    firstEvents: (async function* (): AsyncGenerator<AdapterEvent> {
+      yield { type: "text_delta", text: "我接下来会修改相关文件。" };
+      yield { type: "done", usage };
+    })(),
+    continuation: () => (async function* (): AsyncGenerator<AdapterEvent> {
+      if (sent) sends++;
+      yield { type: "error", message: "fixture refusal" };
+    })(),
+    continuationSends: () => sends,
   })) actual.push(event);
-  expect((actual.at(-1) as Extract<AdapterEvent, { type: "done" }>).usage?.providerCredits).toBe(-1);
+  const terminal = actual.at(-1) as Extract<AdapterEvent, { type: "error" }>;
+  expect(terminal).toMatchObject({ type: "error", usage: { inputTokens: 1, outputTokens: 1 } });
+  expect(terminal.usage?.providerCredits).toBe(sent ? -1 : 2);
+  expect(terminal.usage?.providerCost).toEqual(sent ? undefined : usage.providerCost);
 });

@@ -277,6 +277,8 @@ export interface OcxParsedRequest {
     firstEvents: AsyncIterable<AdapterEvent>;
     /** One bounded worker continuation re-dispatch (same machinery as the terminal guard). */
     continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
+    /** Physical sends made by this request's continuations so far. */
+    continuationSends?: () => number;
   }) => AsyncGenerator<AdapterEvent>;
 }
 
@@ -626,6 +628,14 @@ export interface PerMessageEffortTurn {
   builds: number;
 }
 
+/** Provider-reported USD charge split by token category. */
+export interface OcxProviderCost {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
 /**
  * Canonical usage convention (devlog/260711_claude_inbound/070):
  * - `inputTokens` is the TOTAL prompt size, INCLUDING cache reads and cache writes
@@ -640,6 +650,8 @@ export interface PerMessageEffortTurn {
 export interface OcxUsage {
   /** Provider-reported credit spend, independent of token estimates and USD pricing. */
   providerCredits?: number;
+  /** Observed charge for this usage, eligible as a pricing fallback after provider opt-in. */
+  providerCost?: OcxProviderCost;
   inputTokens: number;
   outputTokens: number;
   /**

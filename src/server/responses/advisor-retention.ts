@@ -5,7 +5,6 @@ import {
   type TranslatorBudget,
 } from "../../lib/translator-budget";
 import type { AdapterEvent, OcxMessage, OcxUsage } from "../../types";
-import { withMissingCreditReading } from "../../usage/credit-billing";
 import { mergeUsage } from "./terminal-guard";
 
 export const MAX_ADVISOR_RETAINED_EVENTS = 4_096;
@@ -30,13 +29,17 @@ export class AdvisorRetention {
     this.shared?.chargeRetained(bytes, { kind });
   }
 
-  /** Usage can alias a terminal payload. Keep its own owner after the raw leg ends. */
-  usage(first: OcxUsage | undefined, second: OcxUsage | undefined): OcxUsage | undefined {
-    const hasEarlierLeg = this.dispatchedLegs++ > 0;
+  /**
+   * Usage can alias a terminal payload. Keep its own owner after the raw leg ends.
+   * `sent: false` marks a leg refused before any physical send, which owes no charge reading.
+   */
+  usage(first: OcxUsage | undefined, second: OcxUsage | undefined, sent = true): OcxUsage | undefined {
+    const hasEarlierLeg = sent && this.dispatchedLegs > 0;
+    if (sent) this.dispatchedLegs++;
     const snapshot = second ?? first;
     if (!snapshot) return undefined;
     const missingReading = hasEarlierLeg && (!first || !second)
-      && snapshot.providerCredits !== undefined && snapshot.providerCredits !== -1;
+      && (snapshot.providerCost !== undefined || (snapshot.providerCredits !== undefined && snapshot.providerCredits !== -1));
     if (!second && !missingReading) return first;
     // Two-input merge materializes a new object. Reserve before merging, including
     // a conservative bound for concatenation if a provider supplied malformed scalars.
@@ -47,8 +50,7 @@ export class AdvisorRetention {
     this.copyBytes += bytes;
     let retained = 0;
     try {
-      const merged = first && second ? mergeUsage(first, second)
-        : missingReading ? withMissingCreditReading(snapshot) : snapshot;
+      const merged = mergeUsage(first, second, hasEarlierLeg);
       const measured = jsonUtf8Bytes(merged, bytes) + 1;
       if (measured > bytes) throw new TranslatorBudgetExceededError("request_copies", TRANSLATOR_MAX_TURN_BYTES);
       retained = measured;

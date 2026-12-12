@@ -1033,23 +1033,28 @@ describe("runWithImageBridge", () => {
   });
 
   test.each([[2, 3, 5], [undefined, 3, -1], [2, undefined, -1]])(
-    "image continuation credits account for both dispatched legs (%s, %s)", async (first, second, total) => {
+    "image continuation charges account for both dispatched legs (%s, %s)", async (first, second, total) => {
+      const metered = (inputTokens: number, outputTokens: number, credits: number | undefined): OcxUsage | undefined =>
+        credits === undefined ? undefined : { inputTokens, outputTokens, providerCredits: credits,
+          providerCost: { input: credits, output: 0, cacheRead: 0, cacheWrite: 0 } };
       const reported: (OcxUsage | undefined)[] = [];
       streamQueue = [
         [
           { type: "tool_call_start", id: "call_1", name: "image_gen" },
           { type: "tool_call_delta", arguments: '{"prompt":"a cat"}' },
           { type: "tool_call_end" },
-          { type: "done", usage: first === undefined ? undefined : { inputTokens: 10, outputTokens: 4, providerCredits: first } },
+          { type: "done", usage: metered(10, 4, first) },
         ],
         [{ type: "text_delta", text: "ready" },
-          { type: "done", usage: second === undefined ? undefined : { inputTokens: 3, outputTokens: 2, providerCredits: second } }],
+          { type: "done", usage: metered(3, 2, second) }],
       ];
       const response = await runWithImageBridge({
         parsed: makeParsed(), adapter: mockAdapter, plan, maxRounds: 1, onUsage: usage => reported.push(usage),
       });
       expect(await response.text()).toContain("response.completed");
       expect(reported).toEqual([expect.objectContaining({ providerCredits: total })]);
+      expect(reported[0]?.providerCost).toEqual(total === -1 ? undefined
+        : { input: total, output: 0, cacheRead: 0, cacheWrite: 0 });
     },
   );
 
@@ -1536,12 +1541,13 @@ describe("image-loop rotated usage", () => {
   });
 });
 
-test("a continuation refused before dispatch preserves image credits", async () => {
+test("a continuation refused before dispatch preserves the image charge", async () => {
+  const providerCost = { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 };
   streamQueue = [[
     { type: "tool_call_start", id: "call_1", name: "image_gen" },
     { type: "tool_call_delta", arguments: '{"prompt":"a cat"}' },
     { type: "tool_call_end" },
-    { type: "done", usage: { inputTokens: 10, outputTokens: 4, providerCredits: 2 } },
+    { type: "done", usage: { inputTokens: 10, outputTokens: 4, providerCredits: 2, providerCost } },
   ]];
   let calls = 0;
   const reported: (OcxUsage | undefined)[] = [];
@@ -1555,7 +1561,7 @@ test("a continuation refused before dispatch preserves image credits", async () 
   });
   expect(await response.text()).toContain("response.failed");
   expect(calls).toBe(2);
-  expect(reported).toEqual([expect.objectContaining({ providerCredits: 2 })]);
+  expect(reported).toEqual([expect.objectContaining({ providerCredits: 2, providerCost })]);
 });
 
 test("rotation separates a usage-less image leg from the replacement reading", async () => {

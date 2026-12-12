@@ -267,36 +267,33 @@ export function costResult(entry: MetricSource): CostResult {
     }
     return { kind: "unavailable", reason: unavailableCostReason(entry) };
   }
-  // Provenance follows the basis that produced the amount. A credit charge is
-  // `providerCredits x creditPriceUsd`; the token rates were resolved only to decide whether the
-  // row falls back to them, so anything derived from those rates — a cache-detail caveat, a price
-  // overlay, a Priority floor — describes a price nobody was charged. A `mixed` combo asks the
-  // same question per attempt: only its token-priced legs may contribute token provenance, and
-  // the parent's usage is a synthesized sum that priced nothing.
+  // Cache detail and price overlays qualify token-rate estimates. For combos that include
+  // credit billing or reported USD charges, use only the attempts that were priced by token rate.
   const creditOnly = estimate.billing?.source === "provider-credits";
+  const chargeOnly = creditOnly || (estimate.reportedCost && !estimate.attempts);
   // `estimateComboCost` walks the attempts in order and fails closed on any unpriced leg, so the
   // estimate roster lines up with the stored one and the persisted cache provenance stays reachable.
-  const tokenPricedLegs = estimate.billing?.source === "mixed"
+  const tokenPricedLegs = estimate.billing?.source === "mixed" || (estimate.reportedCost && estimate.attempts)
     ? (estimate.attempts ?? [])
       .map((attempt, index) => ({ attempt, source: attempts?.[index] }))
-      .filter(leg => leg.attempt.billing === undefined)
+      .filter(leg => leg.attempt.billing === undefined && !leg.attempt.reportedCost)
     : undefined;
   // A cost estimate is qualified by cache detail it can TRUST. A detail object that exists only
   // because a strict client requires the field carries no cache reading, so it qualifies the
   // estimate exactly as a missing one does — reading it as a measured zero prices the request
   // as an uncached send that nothing observed.
-  const cacheDetailMissing = creditOnly
+  const cacheDetailMissing = chargeOnly
     ? false
     : tokenPricedLegs
       ? tokenPricedLegs.some(leg =>
         cacheObservationFromUsage(leg.source?.usage, leg.source?.cacheProvenance).provenance !== "observed")
       : !!entry.usage && cacheObservationFromUsage(entry.usage, entry.cacheProvenance).provenance !== "observed";
-  const tokenPrices: MatchedPrice[] = creditOnly
+  const tokenPrices = (chargeOnly
     ? []
     : tokenPricedLegs
       ? tokenPricedLegs.map(leg => leg.attempt.price)
-      : [estimate.price, ...(estimate.attempts?.map(attempt => attempt.price) ?? [])]
-        .filter((price): price is MatchedPrice => price !== undefined);
+      : [estimate.price, ...(estimate.attempts?.map(attempt => attempt.price) ?? [])])
+    .filter((price): price is MatchedPrice => price !== undefined);
   const priceSources = tokenPrices.map(price => price.source);
   const estimateReasons = [
     // The row's own usage reading still qualifies a credit charge: the credits came from it.

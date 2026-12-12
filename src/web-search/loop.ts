@@ -15,9 +15,9 @@ import type { AttemptRecoveryKind } from "../usage/log";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 import { bridgeToResponsesSSE } from "../bridge";
 import { guardEmptyToolCatalogStream, type ClientToolCatalogRestriction } from "../lib/empty-tool-catalog";
+import { withIncompleteCharges } from "../usage/provider-cost";
 import { emptyCompletionRetryFailedEvent, mergeUsage } from "../server/responses/empty-completion-guard";
 import { analyzeTerminalTurn, buildContinuationRequest } from "../server/responses/terminal-guard";
-import { withMissingCreditReading } from "../usage/credit-billing";
 import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode, type SidecarLoopFailure } from "../server/responses/context-overflow";
 import { markVerifiedModelNotInPlanResponse, MODEL_NOT_IN_PLAN_CODE, UNDECLARED_TOOL_CALL_ERROR_CODE, verifiedPlanRefusalMessage } from "../lib/errors";
 import { runWebSearch, type SidecarOutcome, type SidecarOutcomeRecorder, type SidecarSettings } from "./executor";
@@ -582,7 +582,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   let errorUsage: OcxUsage | undefined;
   const mergePendingUsage = (previous: OcxUsage | undefined, usage: OcxUsage | undefined): OcxUsage | undefined => {
     if (pendingLegs === 0) return previous;
-    const reading = pendingLegs > 1 ? withMissingCreditReading(usage) : usage;
+    const reading = pendingLegs > 1 ? withIncompleteCharges(usage) : usage;
     return mergeUsage(previous, reading, hiddenLegs > 0);
   };
   const takeUsage = (usage: OcxUsage | undefined): void => {
