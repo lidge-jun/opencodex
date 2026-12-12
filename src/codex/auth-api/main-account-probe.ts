@@ -411,10 +411,17 @@ export async function fetchMainAccountInfoWhileOwned(
       let usage = whamUsage;
       // Team WHAM can report credits without an amount. The pool probe already fills that
       // amount from the workspace; the main login has to use the same read before it parses.
-      if (credentialIsCurrent() && writerGeneration === captureConfigGeneration()) {
+      // The lookup awaits, so a newer main read can publish while it is in flight. Keep this
+      // attempt from moving the publication fence backwards.
+      if (credentialIsCurrent() && writerGeneration === captureConfigGeneration()
+        && isQuotaDispatchCurrent(dispatchSequence)) {
         const resolved = await withWorkspaceCreditBalance(whamUsage, {
           accessToken: tokens.access_token, chatgptAccountId: tokens.account_id,
         }, codexAccountFetch(null), quotaSignal);
+        if (!isQuotaDispatchCurrent(dispatchSequence)) {
+          return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
+            credentialChecked: true, hasCredential: true };
+        }
         usage = credentialIsCurrent() && writerGeneration === captureConfigGeneration() ? resolved : whamUsage;
       }
       const quota = parseUsageQuota(usage);
