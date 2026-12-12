@@ -1,3 +1,5 @@
+import { isValidDateTimestampMs } from "./quota-types";
+
 /** The two fields of a main hard-lock refusal that decide its retry time. */
 export interface MainHardLockRetryEvidence {
   resetAt?: number;
@@ -13,7 +15,7 @@ export interface MainHardLockRetryEvidence {
 export const MAIN_HARD_LOCK_MIN_POOL_RETRY_MS = 60_000;
 export function mainHardLockRetryAt(err: MainHardLockRetryEvidence, now: number): number | null {
   const future = (value: number | undefined): number | null =>
-    typeof value === "number" && Number.isFinite(value) && value > now ? value : null;
+    isValidDateTimestampMs(value) && value > now ? value : null;
   const main = future(err.resetAt);
   const pool = future(err.poolRecoveryAt);
   const poolRetryAt = pool === null ? null : Math.max(pool, now + MAIN_HARD_LOCK_MIN_POOL_RETRY_MS);

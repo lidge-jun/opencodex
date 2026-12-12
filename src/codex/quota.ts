@@ -18,7 +18,7 @@ import { CodexQuotaHistory, QUOTA_HISTORY_LIMITS, type QuotaHistoryWindow } from
 import { isPoolQuotaWriterLive, poolQuotaHistoryIdentity, poolQuotaHistoryIdentityOf } from "./account-store";
 import type { CodexAccountCredentialRecord } from "../types";
 import { detectWeeklyWindowConflicts, type WeeklyWindowConflict } from "./quota-window-conflict";
-import { CODEX_EXHAUSTED_USAGE_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT, hasSpendableCodexCredits, resetAtToMs } from "./quota-types";
+import { CODEX_EXHAUSTED_USAGE_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT, hasSpendableCodexCredits, resetAtToMs, validResetAtToMs } from "./quota-types";
 import type { PoolQuotaWriter, StoredAccountQuota, WhamUsageResponse, WhamUsageWindow } from "./quota-types";
 
 export type { StoredAccountQuota, WhamUsageResponse } from "./quota-types";
@@ -213,8 +213,21 @@ function normalizeResetAt(value: unknown): number | undefined {
     : typeof value === "string" && value.trim() !== ""
       ? Number(value)
       : undefined;
-  if (typeof numeric !== "number" || !Number.isFinite(numeric) || numeric < 0) return undefined;
-  return numeric;
+  return validResetAtToMs(numeric) === undefined ? undefined : numeric;
+}
+
+const RESET_AT_FIELDS = ["weeklyResetAt", "monthlyResetAt", "shortResetAt"] as const;
+
+/** Preserve a quota reading while treating unrepresentable reset clocks as unknown. */
+function withoutInvalidResetTimes<T extends Omit<StoredAccountQuota, "updatedAt"> | StoredAccountQuota | null>(quota: T): T {
+  if (!quota) return quota;
+  let sanitized: Omit<StoredAccountQuota, "updatedAt"> | StoredAccountQuota = quota;
+  for (const field of RESET_AT_FIELDS) {
+    if (quota[field] === undefined || validResetAtToMs(quota[field]) !== undefined) continue;
+    if (sanitized === quota) sanitized = { ...quota };
+    delete sanitized[field];
+  }
+  return sanitized as T;
 }
 
 function hasKnownQuotaValue(quota: Omit<StoredAccountQuota, "updatedAt">): boolean {
@@ -411,8 +424,8 @@ export function setAccountQuotaFromParsed(
   // Advisory publication is explicit opt-in evidence: display or policy data never becomes it by default.
   decisionRaw: Omit<StoredAccountQuota, "updatedAt"> | null = null,
 ): void {
-  quota = withoutRetiredCodexQuota(quota);
-  policyQuota = withoutRetiredCodexQuota(policyQuota);
+  quota = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota));
+  policyQuota = withoutInvalidResetTimes(withoutRetiredCodexQuota(policyQuota));
   if (!quota || (!snapshotHasUsage(quota) && !snapshotHasCredits(quota))) return;
   if (!mayCommitAccountQuota(accountId, writerGeneration)) return;
   const isMain = accountId === MAIN_CODEX_ACCOUNT_ID;
@@ -498,8 +511,8 @@ function mergeAccountQuota(
   updatedAt: number,
   policyEvidence = false,
 ): StoredAccountQuota {
-  quota = withoutRetiredCodexQuota(quota) ?? {};
-  existing = withoutRetiredCodexQuota(existing ?? null) ?? undefined;
+  quota = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota)) ?? {};
+  existing = withoutInvalidResetTimes(withoutRetiredCodexQuota(existing ?? null)) ?? undefined;
   const next: StoredAccountQuota = { updatedAt };
   const creditsOnly = snapshotHasCredits(quota) && !snapshotHasUsage(quota);
   // An explicit empty/invalid credits summary retracts the old balance. Partial headers
@@ -914,10 +927,12 @@ export function updateAccountQuota(
   if (nextWeekly !== undefined) {
     quota.weeklyPercent = nextWeekly;
     if (nextWeeklyResetAt !== undefined) quota.weeklyResetAt = nextWeeklyResetAt;
+    else if (weeklyResetAt !== undefined) delete quota.weeklyResetAt;
   }
   if (nextMonthly !== undefined) {
     quota.monthlyPercent = nextMonthly;
     if (nextMonthlyResetAt !== undefined) quota.monthlyResetAt = nextMonthlyResetAt;
+    else if (monthlyResetAt !== undefined) delete quota.monthlyResetAt;
     // A caller-supplied monthly value arrives without window provenance, so it REPLACES the
     // proven reading and must not inherit its flag — otherwise an unproven number would be
     // treated as governing evidence.
@@ -956,9 +971,11 @@ function readMainPolicyQuota(value: unknown): MainPolicyQuota | null {
       quota[field] = number;
     }
   }
-  for (const field of [
-    "weeklyResetAt", "monthlyResetAt", "shortResetAt", "shortObservedAt", "shortWindowSeconds", "resetCredits",
-  ] as const) {
+  for (const field of RESET_AT_FIELDS) {
+    const number = raw[field];
+    if (typeof number === "number" && validResetAtToMs(number) !== undefined) quota[field] = number;
+  }
+  for (const field of ["shortObservedAt", "shortWindowSeconds", "resetCredits"] as const) {
     const number = raw[field];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0) quota[field] = number;
   }
@@ -1000,7 +1017,7 @@ function hydrateAccountQuotasFromDisk(): void {
     for (const [accountId, quota] of Object.entries(parsed.quotas)) {
       if (!quota || typeof quota !== "object" || typeof quota.updatedAt !== "number") continue;
       if (now - quota.updatedAt > QUOTA_DISK_MAX_AGE_MS) continue;
-      const retained = withoutRetiredCodexQuota(quota);
+      const retained = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota));
       if (!retained) continue;
       if (!accountQuota.has(accountId)) accountQuota.set(accountId, retained);
     }

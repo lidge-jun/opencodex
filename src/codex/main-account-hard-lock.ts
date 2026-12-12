@@ -6,7 +6,7 @@ import { isDeclaredReasoningEffort } from "../reasoning-effort";
 import { getObservedMainQuotaIdentityKey } from "./main-account-cache";
 import { mainHardLockOverrideApplies, type MainHardLockWindowKind, type MainHardLockWindowPeriod } from "./main-account-hard-lock-override";
 import { getMainPolicyQuota } from "./quota";
-import { hasSpendableCodexCredits, MAIN_ACCOUNT_HARD_LOCK_PERCENT, resolveMainAccountHardLockThresholdValues } from "./quota-types";
+import { hasSpendableCodexCredits, MAIN_ACCOUNT_HARD_LOCK_PERCENT, resolveMainAccountHardLockThresholdValues, validResetAtToMs } from "./quota-types";
 
 export { MAIN_ACCOUNT_HARD_LOCK_PERCENT };
 
@@ -83,8 +83,8 @@ export function isMainAccountHardLockEnabled(config: PolicyConfig | undefined): 
 }
 
 function resetTimestamp(value: number | undefined): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
-  return value < 10_000_000_000 ? value * 1000 : value;
+  const milliseconds = validResetAtToMs(value);
+  return milliseconds !== undefined && milliseconds > 0 ? milliseconds : undefined;
 }
 
 type WindowReading = { kind: MainHardLockWindowKind; period: MainHardLockWindowPeriod; percent: number | undefined; resetAt: number | undefined };

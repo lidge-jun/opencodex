@@ -39,6 +39,20 @@ function writerFor(accountId = "fixture-main-a") {
 }
 
 describe("raw policy evidence validation", () => {
+  test.each(["seconds", "milliseconds", "unknown"] as const)("keeps a blocking reading with a %s reset", unit => {
+    const resetMs = Math.ceil(Date.now() / 1000) * 1000 + 60 * 60 * 1000;
+    const resetAt = unit === "unknown" ? undefined : unit === "seconds" ? resetMs / 1000 : resetMs;
+    const data: WhamUsageResponse = { rate_limit: { primary_window: { used_percent: 99, reset_at: resetAt } } };
+    const expected = resetAt === undefined ? { weeklyPercent: 99 } : { weeklyPercent: 99, weeklyResetAt: resetAt };
+    expect(parseUsageQuota(data)).toEqual(expected);
+    const policyQuota = parseMainPolicyUsageQuota(data);
+    expect(policyQuota).toEqual(expected);
+    setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writerFor(), policyQuota);
+    const status = getMainAccountHardLockStatus({ codexMainAccountHardLock: true });
+    expect(status.state).toBe("blocked");
+    expect(status.resetAt).toBe(resetAt === undefined ? undefined : resetMs);
+  });
+
   for (const slot of ["primary_window", "secondary_window", "tertiary_window"] as const) {
     test.each([
       -1, "-1", " -0.01 ", 101, "101", 100.01, " 100.01 ",
