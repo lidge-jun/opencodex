@@ -53,7 +53,10 @@ snapshot check and native device reauth) read the physical file and never retain
 invalidation hook, except the traffic-blocked branch, which has no test seam.
 `tests/codex-integration/native-main-refresh-mode.test.ts` remains the refresh-owner parity check.
 
-`observedMainAccountPlan` in `src/codex/main-account.ts` is outside this retention. It returns only
-a plan already published in this process and never reads the login file, so a retained or
-replaced login cannot supply a plan through it. Caller-owned use is the
+`observedMainAccountPlan` in `src/codex/main-account.ts` is outside this retention. The function
+itself does not read the login file. It returns the plan already cached in this process, and
+`getMainAccountPlan()` can fill that cache by reading the login file once. Replacing the login
+for the same account does not clear the cache, so the accessor can still return the earlier
+login's plan. A different-account transition clears it with the rest of the main-account memory.
+Caller-owned use is the
 [hard-lock refusal read](../codex-account-controls.md#hard-lock-refusal-read).
