@@ -510,14 +510,22 @@ test("a save whose answer cannot be read resolves only once the committed list i
   });
   let committed = [budget("b1", 10), budget("b2", 20)];
   let readsFail = false;
+  let reads = 0;
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     if (url.endsWith("/v1/models")) return Response.json({ data: [] });
     if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
     if (url.endsWith("/api/keys") && method === "GET") {
-      if (readsFail) return new Response(null, { status: 500 });
-      return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active", ...(committed.length > 0 ? { budgets: committed } : {}) }] });
+      reads += 1;
+      // The refresh that follows the save fails, so only the read standing in for the answer reports.
+      if (readsFail || reads === 3) return new Response(null, { status: 500 });
+      return Response.json({
+        ...KEYS_OK,
+        // The history import is still counting by the time the save is read back.
+        ...(reads > 1 ? { budgetHistory: "importing" } : {}),
+        keys: [{ ...EXISTING_KEY, status: "active", ...(committed.length > 0 ? { budgets: committed } : {}) }],
+      });
     }
     if (url.endsWith("/api/keys") && method === "PATCH") {
       const body = JSON.parse(String(init?.body)) as { budgets: Array<{ id: string; limit: number }> | null };
@@ -552,6 +560,8 @@ test("a save whose answer cannot be read resolves only once the committed list i
     // The committed list was read in place of the answer.
     expect(removeButtons()).toHaveLength(1);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+    // So was the history import's state, which the page shows and keeps polling.
+    expect(container.textContent).toContain("Counting this key's earlier usage.");
 
     readsFail = true;
     await act(async () => { removeButtons()[0]!.click(); });

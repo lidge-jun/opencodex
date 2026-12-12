@@ -282,16 +282,18 @@ test("the pickers offer routed destinations, never alias, Fast or effort selecto
       { id: "test/gpt-test--fast", displayName: "test/gpt-test--fast", provider: "test", custom: true },
       { id: "test/gpt-test--high", displayName: "test/gpt-test--high", provider: "test", custom: true },
       { id: "SEK-gpt-mini", displayName: "SEK-gpt-mini", provider: "seek", custom: true, nativeId: "seek/gpt-mini" },
+      { id: "github-copilot/auto", displayName: "github-copilot/auto", provider: "github-copilot", custom: true },
     ],
   });
   await act(async () => { button(container, "Selected models").click(); });
-  await typeInto(container.querySelector<HTMLInputElement>(".akp-picker-search")!, "gpt");
+  await typeInto(container.querySelector<HTMLInputElement>(".akp-picker-search")!, "/");
   const listed = [...container.querySelectorAll(".akp-check code")].map(code => code.textContent);
-  expect(listed).toEqual(["seek/gpt-mini", "test/gpt-test"]);
+  // Copilot Auto stays an access choice; usage is recorded under the model it picks, so no budget can name it.
+  expect(listed).toEqual(["github-copilot/auto", "seek/gpt-mini", "test/gpt-test"]);
 
   await act(async () => { button(container, "Add budget").click(); });
   expect(await selectOptions(container, "Applies to")).toEqual([
-    "All models", "All seek models", "All test models", "seek/gpt-mini", "test/gpt-test",
+    "All models", "All github-copilot models", "All seek models", "All test models", "seek/gpt-mini", "test/gpt-test",
   ]);
 });
 

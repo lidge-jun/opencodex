@@ -64,6 +64,10 @@ import { runModelRenameStartupMigration } from "../../src/providers/model-rename
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { OPENAI_API_PROVIDER_ID } from "../../src/providers/openai-tiers";
 import { XAI_OAUTH_FAST_MODELS } from "../../src/providers/xai-fast-model";
+import { applyOpenAiVirtualModel } from "../../src/providers/openai-virtual-models";
+import type { RequestLogContext } from "../../src/server/request-log";
+import type { RouteResult } from "../../src/router";
+import type { OcxParsedRequest } from "../../src/types";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 import { chatStream, chatSuccess } from "../helpers/combo-failover-upstream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -776,6 +780,26 @@ describe("API key budgets", () => {
     const statuses = apiKeyBudgetStatuses(entry);
     expect(statuses.map(status => [status.id, status.used])).toEqual([["selector", 1], ["wire", 0], ["whole-key", 1]]);
     expect(statuses[0]?.exhausted).toBe(true);
+  });
+
+  test("a combo child that chose a virtual model counts under the selector, through the ledger and back", () => {
+    const [selected, definition] = Object.entries(
+      PROVIDER_REGISTRY.find(candidate => candidate.id === OPENAI_API_PROVIDER_ID)!.virtualModels!,
+    )[0]!;
+    // The child's attempt exists before normalization rewrites it to the wire id.
+    const attempt = { ordinal: 1, provider: OPENAI_API_PROVIDER_ID, model: selected, adapter: "openai-responses", status: 0,
+      durationMs: 0, sendCount: 0, recoveryKinds: [], usageStatus: "unreported" } as PersistedUsageAttempt;
+    const logCtx = { activeAttempt: attempt } as unknown as RequestLogContext;
+    const route = { providerName: OPENAI_API_PROVIDER_ID, modelId: selected, provider: {} } as unknown as RouteResult;
+    applyOpenAiVirtualModel({ modelId: selected, _rawBody: { model: selected } } as unknown as OcxParsedRequest, route, logCtx);
+    expect(attempt.selectedModel).toBe(selected);
+    // The transport then records the wire id it sent; the row names the combo.
+    const comboRow = row({ provider: "combo", model: "combo/pair", attempts: [{ ...attempt, model: definition.wireModelId, status: 200,
+      usageStatus: "reported", usage: { inputTokens: 100, outputTokens: 20 } }] });
+    appendUsageEntry(comboRow);
+    const [stored] = readUsageEntries().filter(entry => entry.requestId === comboRow.requestId);
+    expect(stored!.attempts![0]!.selectedModel).toBe(selected);
+    expect(usageIncrements(stored!).map(increment => increment.model)).toEqual([budgetModelKey(selected)]);
   });
 
   test("the store registers a file a crash left and its kept sidecars, never a sidecar it found", () => {

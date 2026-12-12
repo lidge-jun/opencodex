@@ -213,9 +213,11 @@ export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[]
   const parts = attempts.length > 0
     ? attempts.map((attempt, index) => ({
       provider: attempt.provider,
-      model: virtualModel && attempt.provider === entry.provider && attempt.model === virtualModel.wireModelId
-        ? virtualModel.selectedModelId
-        : attempt.model,
+      // A combo child records the selector it chose on its attempt; a direct row names it on the row.
+      model: attempt.selectedModel
+        ?? (virtualModel && attempt.provider === entry.provider && attempt.model === virtualModel.wireModelId
+          ? virtualModel.selectedModelId
+          : attempt.model),
       tokens: usageDisplayTotalTokens(attempt.usage, attempt.totalTokens) ?? 0,
       costUsd: cost.attemptEstimates?.[index]?.cost.total,
       hasUsage: attempt.usage !== undefined,
@@ -270,7 +272,8 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
     if (!store || !writeUnwritten(store)) throw new Error("api-key budget storage unavailable");
     store.add(increments);
   } catch {
-    holdUnwritten(entry.requestId, increments);
+    // An open store recorded its import boundary already; only a store yet to be opened needs ids.
+    holdUnwritten(store ? undefined : entry.requestId, increments);
     statusCache.delete(entry.apiKeyId);
     return;
   }
@@ -281,8 +284,8 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
   }
 }
 
-function holdUnwritten(requestId: string, increments: readonly KeyUsageIncrement[]): void {
-  if (increments.length > 0) heldRequestIds.add(requestId);
+function holdUnwritten(requestId: string | undefined, increments: readonly KeyUsageIncrement[]): void {
+  if (requestId !== undefined && increments.length > 0) heldRequestIds.add(requestId);
   for (const increment of increments) {
     const bucket = [increment.keyId, increment.day, increment.provider, increment.model].join("\u0000");
     const held = unwritten.get(bucket);

@@ -192,7 +192,9 @@ configured admissions only, and never throws.
 An OpenAI virtual model (a Pro selector from `resolveOpenAiVirtualModel`) is sent as its wire
 model, and its attempts record the wire id. Budgets name the selector the client chose, so an
 attempt on the row's own provider that sent the selector's wire id counts under the selector, and
-only there. A combo row names the combo, so its attempts keep the ids they recorded.
+only there. A combo row names the combo instead, so a combo child records the selector on its
+attempt (`selectedModel`, set by `applyOpenAiVirtualModel` and persisted with the attempt), and that
+attempt counts under it.
 
 The store is created the first time a key with budgets is read (management `GET`, `POST` or
 `PATCH`, or admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;

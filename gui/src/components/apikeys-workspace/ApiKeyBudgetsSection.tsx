@@ -54,6 +54,13 @@ function storedBudget(budget: ApiKeyBudgetStatus): ApiKeyBudget {
  * A chosen model list is offered as written. Otherwise the catalog offers its models, limited to
  * the chosen providers, which the server compares case-insensitively.
  */
+/**
+ * Model ids no budget can count. GitHub Copilot Auto (`github-copilot/auto`) is replaced by the
+ * concrete model Copilot picks before the request is sent, and usage is recorded under that model,
+ * so a budget on `auto` would never move. It stays a valid access-list entry.
+ */
+const UNACCOUNTED_MODEL_TARGETS = new Set(["github-copilot/auto"]);
+
 function targetOptions(entry: ApiKeyEntry, models: readonly ExternalModelRow[], t: (key: TKey, vars?: Record<string, string | number>) => string) {
   const destinations = policyDestinations(models);
   const allowedProviders = new Set(entry.allowedProviders?.map(provider => provider.trim().toLowerCase()));
@@ -72,7 +79,8 @@ function targetOptions(entry: ApiKeyEntry, models: readonly ExternalModelRow[], 
       value: "provider:" + provider,
       label: t("apiKeyPolicy.budget.providerTarget", { provider }),
     })),
-    ...[...new Set(modelIds)].sort().map(model => ({ value: "model:" + model, label: model })),
+    ...[...new Set(modelIds)].filter(model => !UNACCOUNTED_MODEL_TARGETS.has(model.trim().toLowerCase()))
+      .sort().map(model => ({ value: "model:" + model, label: model })),
   ];
 }
 

@@ -1893,6 +1893,7 @@ export function noteProviderAttemptSend(
     }
     // The response observer owns this live object; the sealed row keeps its snapshot.
     if (attempt.tierOutcome) fresh.tierOutcome = attempt.tierOutcome;
+    if (completed.selectedModel && (!resolved || resolved.model === completed.model)) fresh.selectedModel = completed.selectedModel;
     for (const key of Object.keys(attempt)) delete (attempt as unknown as Record<string, unknown>)[key];
     Object.assign(attempt, fresh);
     delete logCtx.usage;
