@@ -945,8 +945,8 @@ provider-specific) is already consumed.
 
 Providers with a live probe: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi,
 Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,
-Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed
-or Abliteration custom provider.
+Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed,
+Abliteration, or bf16.ai custom provider.
 
 **Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 
@@ -975,6 +975,12 @@ windows remain separate, and an absent monthly window is not shown as 0%.
 follow redirects. `total_credits` minus `total_usage` is the remaining USD balance, shown as a
 credits bar of consumed spend. An account with no credits shows no bar. A rejected key clears the
 row; `503 credit_balance_unavailable`, 408, and 429 keep the last reading.
+
+**bf16.ai balance and concurrency.** A provider of any name whose `baseUrl` is
+`https://api.bf16.ai` or `https://api.bf16.ai/v1` reads `GET https://api.bf16.ai/v1/me` with its
+active key as a Bearer token and does not follow redirects. `balance.available_usd` renders as a
+USD balance window and `concurrency.in_use` / `concurrency.limit` renders as a concurrency bar
+when reported. Non-retryable 4xx errors clear the last-good row; 408, 429, and 5xx keep it.
 
 **OpenCode Go quota.** The canonical `opencode-go` preset reads
 `GET https://opencode.ai/zen/go/v1/usage` with the configured key as a Bearer token and

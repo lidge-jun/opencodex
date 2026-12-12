@@ -57,6 +57,8 @@ const DEEPINFRA_BASE_URL = "https://api.deepinfra.com";
 const NEURALWATT_BASE_URL = "https://api.neuralwatt.com/v1";
 const ABLITERATION_BASE_URL = "https://api.abliteration.ai";
 const ABLITERATION_CREDITS_URL = `${ABLITERATION_BASE_URL}/v1/credits`;
+const BF16_BASE_URL = "https://api.bf16.ai";
+const BF16_ME_URL = `${BF16_BASE_URL}/v1/me`;
 
 
 function isCanonicalA6apiBaseUrl(baseUrl: string): boolean {
@@ -213,6 +215,11 @@ function isCanonicalNeuralwattBaseUrl(baseUrl: string): boolean {
 function isCanonicalAbliterationBaseUrl(baseUrl: string): boolean {
   const normalized = normalizedBaseUrl(baseUrl);
   return normalized === ABLITERATION_BASE_URL || normalized === `${ABLITERATION_BASE_URL}/v1`;
+}
+
+function isCanonicalBf16BaseUrl(baseUrl: string): boolean {
+  const normalized = normalizedBaseUrl(baseUrl);
+  return normalized === BF16_BASE_URL || normalized === `${BF16_BASE_URL}/v1`;
 }
 
 function a6apiPayload(value: unknown): Record<string, unknown> | null {
@@ -1233,6 +1240,61 @@ async function fetchAbliterationQuota(provider: string, config: OcxProviderConfi
   return keyReport(provider, "abliteration:credits", quota, config, apiKey, quota);
 }
 
+/**
+ * Parse bf16.ai `GET /v1/me` body: `{ balance: { available_usd }, concurrency?: { in_use, limit } }`.
+ * Returns display-only custom windows for the USD balance and optional live concurrency usage.
+ * A malformed reply returns null so the caller preserves the last-good row.
+ */
+export function parseBf16AccountMe(
+  body: Record<string, unknown> | null,
+): Array<{ label: string; percent: number }> | null {
+  const balance = asRecord(body?.balance);
+  const availableUsd = toFiniteNumber(balance?.available_usd);
+  if (availableUsd === undefined || availableUsd < 0) return null;
+  const windows: Array<{ label: string; percent: number }> = [
+    { label: `USD balance ($${availableUsd.toFixed(2)})`, percent: 0 },
+  ];
+  const concurrency = asRecord(body?.concurrency);
+  const inUse = toFiniteNumber(concurrency?.in_use);
+  const limit = toFiniteNumber(concurrency?.limit);
+  if (inUse !== undefined && limit !== undefined && inUse >= 0 && limit > 0) {
+    const percent = normalizePercent((inUse / limit) * 100);
+    if (percent !== undefined) {
+      windows.push({ label: `Concurrency (${Math.round(inUse)}/${Math.round(limit)})`, percent });
+    }
+  }
+  return windows;
+}
+
+/**
+ * bf16.ai `GET /v1/me` — prepaid USD balance and active concurrency window for the configured key.
+ * Non-retryable 4xx (except 408/429) clears the last-good row; transient failures keep it.
+ */
+async function fetchBf16Quota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
+  // Never send a configured API key to a lookalike host or through a redirect.
+  if (!isCanonicalBf16BaseUrl(config.baseUrl)) return null;
+  const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
+  if (!apiKey) return null;
+  const response = await quotaFetch(provider, config, BF16_ME_URL, {
+    headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    return response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
+      ? TERMINAL_QUOTA_FAILURE
+      : null;
+  }
+  const raw = await readQuotaJson(response);
+  if (raw === QUOTA_JSON_READ_FAILURE) return null;
+  const windows = parseBf16AccountMe(asRecord(raw));
+  if (!windows) return null;
+  return report(provider, "bf16:account-me", markDisplayOnlyQuota({
+    customWindows: windows,
+    updatedAt: Date.now(),
+  }));
+}
+
 
 export function normalizedBaseUrl(value: string): string | null {
   try {
@@ -1619,6 +1681,8 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   // Abliteration has no registry preset, so it is usually a custom provider under any name; the
   // canonical-URL guard alone decides eligibility and keeps the key off lookalike hosts.
   if (isCanonicalAbliterationBaseUrl(provider.baseUrl)) return fetchAbliterationQuota;
+  // bf16.ai has no registry preset either; match strictly on the canonical api.bf16.ai origin.
+  if (isCanonicalBf16BaseUrl(provider.baseUrl)) return fetchBf16Quota;
   return null;
 }
 
