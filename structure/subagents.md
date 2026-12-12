@@ -278,7 +278,7 @@ and `tests/server/server-native-catalog-priority.test.ts`.
 
 When account selectors are active, one featured bare native id expands into a complete selector row
 group. Catalog priorities use the selector count as a stride so each group stays together without
-widening Codex's five-row advertisement window. Fresh defaults are GPT-6.2 Astra, GPT-6.2 Sol and GPT-6 Luna
+widening Codex's five-row advertisement window. Fresh defaults are GPT-6.3 Astra, GPT-6.2 Sol and GPT-6 Luna
 (`DEFAULT_SUBAGENT_MODELS`). Startup upgrades unmarked rosters once: prepend `gpt-6-astra`, retain the first four unique
 non-Astra choices, then move retained bare `gpt-5.5` last. The old fifth choice is dropped;
 an unmarked empty list becomes Astra only, and an unset list receives the fresh defaults.
@@ -287,8 +287,8 @@ and drops every other bare `gpt-5.5`/`gpt-5.6` id; ids with a `/` are untouched,
 empty by the cleanup receives the defaults.
 A third one-time step (version 3) rewrites bare `gpt-6-sol` to `gpt-6.1-sol` in place without
 duplicating it; routed and account-qualified ids keep their spelling, and GPT-6 Sol re-added later
-stays. Version 4 replaces bare `gpt-6-astra` and `gpt-6.1-sol` in place with their GPT-6.2 successors and deduplicates while keeping qualified IDs.
-`subagentModelsVersion: 4` records completion, so later user edits (including an empty list or
+stays. Version 4 replaces bare `gpt-6-astra` and `gpt-6.1-sol` in place with their GPT-6.2 successors; version 5 advances bare `gpt-6.2-astra` to `gpt-6.3-astra`, deduplicating while keeping qualified IDs.
+`subagentModelsVersion: 5` records completion, so later user edits (including an empty list or
 removing Astra) persist. The migration rebases on the latest disk config under the existing
 mutation lock; failed persistence degrades to an in-memory roster for that run without a stale
 whole-config overwrite. Existing disabled-model visibility rules remain unchanged.
@@ -422,7 +422,7 @@ catalog-state gates still apply; stale or unknown catalog state suppresses proxy
 V1 uses the shared `MULTI_AGENT_MODE_HINT_RECOMMENDATION.text` inside `<multi_agent_mode>`
 at `max` or `ultra`. Only the separate explicit delegation-request trigger changes; user,
 authority, task-scope and collaboration-tool rules remain applicable. This is guidance,
-not an enforcement mechanism or a change to native settings or tool access.
+not an enforcement mechanism or a change to native settings or tool access. While the main-account hard lock blocks, a routed request's guidance omits native rows ([hard-lock side requests](codex-account-controls.md#native-side-requests-of-routed-sessions)).
 
 Both guidance paths start from `collabSurface()`, which reads only what the request declares. A
 directly declared `spawn_agent` and its companions decide the surface as before. Codex

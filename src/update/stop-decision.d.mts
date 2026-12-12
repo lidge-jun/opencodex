@@ -8,3 +8,5 @@ export declare function decidePostStopUpdate(input: {
   proceed: boolean;
   reason: "stop-failed" | "runtime-state" | "teardown-outstanding" | "proxy-live" | "proxy-unknown" | "history-only" | "history-deferred" | "handed-over" | "ok";
 };
+export declare function stoppedProxyGuidance(input: { hostname: string; port: number; serviceInstalled: boolean }): string;
+export declare function stopFailedWithProxyDown(decision: { proceed: boolean; reason: string }, liveness: "live" | "dead" | "unknown"): boolean;

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { afterEach, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import {
 import type { CatalogModel } from "../../src/codex/catalog";
 import type { OcxConfig } from "../../src/types";
 import { clearModelCache, reconcileModelCacheProviders, setCached } from "../../src/codex/model-cache";
+import * as router from "../../src/router";
 
 /**
  * A read-only caller has to be able to see what a writer would write without performing the
@@ -65,6 +66,36 @@ describe("a supplied roster replaces the gather and keeps the projection", () =>
     );
     const row = rows.find(candidate => candidate.id === "supplied-model");
     expect(row?.disabled).toBe(true);
+  });
+
+  test("management models flag only cross-provider redirects for the recovery picker", async () => {
+    const ids = ["qualified", "vendor/native", "bare", "local", "plain"];
+    const config: OcxConfig = {
+      ...CONFIG,
+      providers: {
+        ...CONFIG.providers,
+        supplied: { ...CONFIG.providers.supplied!, models: ids, modelAliases: { qualified: "stale" } },
+        backup: { adapter: "openai-chat", baseUrl: "https://backup.example/v1", authMode: "key", apiKey: "fixture-only" },
+      },
+      blockedModelRedirects: {
+        "supplied/qualified": "backup/redirected",
+        "supplied/vendor/native": "backup/redirected",
+        bare: "backup/redirected",
+        local: "replacement",
+      },
+    };
+    const roster: CatalogModel[] = [...ids, "stale"].map(id => ({ id, provider: "supplied" }));
+    const resolve = spyOn(router, "routeConcreteModel");
+    try {
+      const rows = await listManagementModelRows(config, { models: roster });
+      expect(rows.filter(row => row.provider === "supplied")).toHaveLength(6);
+      expect(rows.filter(row => row.compactionRecoveryRedirected).map(row => row.namespaced).sort())
+        .toEqual(["supplied/bare", "supplied/qualified", "supplied/stale", "supplied/vendor-native"]);
+      expect(resolve.mock.calls.map(([, selector]) => selector).sort())
+        .toEqual(["supplied/bare", "supplied/qualified", "supplied/stale", "supplied/vendor-native"]);
+    } finally {
+      resolve.mockRestore();
+    }
   });
 
   test("the export projection accepts a supplied roster without gathering", async () => {

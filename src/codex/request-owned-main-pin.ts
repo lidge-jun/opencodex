@@ -4,13 +4,14 @@ import type { CodexQuotaScope } from "./routing";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { computeCodexUsageScore, getCodexQuotaHealthSnapshot, isEffectiveCodexAccountPinned } from "./routing";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
-import { codexAccountUsesCreditsAfterLimit, codexUsageLimitResetAt } from "./account-credit-use";
+import { codexAccountUsesCreditsAfterLimit, codexUsageLimitResetAt, isCodexUsageLimitReached } from "./account-credit-use";
 import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, getMainPolicyQuota } from "./quota";
 import { hasSpendableCodexCredits } from "./quota-types";
 import { isMainAccountHardLocked } from "./main-account-hard-lock";
 import { authorizationCredential } from "../lib/authorization-scheme";
 import { extractAccountId } from "../oauth/chatgpt";
 import { matchesMainQuotaCredential } from "./main-account-cache";
+import { isDirectCallerEntitledToUltraFast } from "./model-entitlements";
 
 /**
  * A request-owned bearer cannot inspect the physical main credential for its plan, but cached
@@ -83,4 +84,29 @@ export function callerMatchesObservedMain(headers: Headers): boolean {
   const effectiveAccountId = headers.get("chatgpt-account-id")
     ?? extractAccountId(undefined, bearer);
   return matchesMainQuotaCredential(bearer, effectiveAccountId);
+}
+
+/**
+ * The workspace account id a request-owned `main` credential materializes under, or
+ * `undefined` when the caller's headers carry none. This is the `chatgpt-account-id`
+ * `materializeCodexUpstreamAuth` would set for a caller-owned `{ kind: "main" }` context,
+ * read here without touching a credential store so a rotation gate can compare workspace
+ * scope before a send is ever built.
+ */
+export function callerCodexWorkspaceAccountId(headers: Headers): string | undefined {
+  const explicit = headers.get("chatgpt-account-id");
+  if (explicit) return explicit;
+  const bearer = authorizationCredential(headers);
+  return bearer ? extractAccountId(undefined, bearer) : undefined;
+}
+
+/** Cache this request's caller-owned tier check without consulting stored-main credentials. */
+export function callerOwnedUltraFastEligibility(headers: Headers, config: OcxConfig, modelId: string | undefined, allowed: boolean): () => Promise<boolean> {
+  let grant: Promise<boolean> | undefined;
+  return () => {
+    if (!allowed || !modelId || (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(MAIN_CODEX_ACCOUNT_ID))) return Promise.resolve(false);
+    if (callerMatchesObservedMain(headers)
+      && isCodexUsageLimitReached(getMainPolicyQuota(), undefined, Date.now())) return Promise.resolve(false);
+    return grant ??= isDirectCallerEntitledToUltraFast(headers, modelId);
+  };
 }

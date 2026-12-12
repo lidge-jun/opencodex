@@ -48,6 +48,7 @@ import { codexAuthContextLogLabel } from "../../codex/account-label";
 import { forceRefreshMainAccountToken, mainAccountTokenQuotaWriter } from "../../codex/main-account";
 import { rebindPoolCreditPolicy } from "../../codex/pool-credit-policy";
 import { safeCallerSessionId } from "../caller-session-identity";
+import type { MainHardLockCallerCheck } from "./main-hard-lock-routing";
 import { copyResponsesClientMetadata } from "../../adapters/openai-responses/transport";
 import { AgentAssertionUnsupportedError, agentAssertionUnsupportedResponse, authorizationCredential, carryAgentAssertionForCallerBearer, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
 
@@ -239,6 +240,7 @@ export async function resolveResponsesCodexAuth(
   options: HandleResponsesOptions,
   credentialDomainWasRewritten = false,
   retainAccountForUploadedFiles = false,
+  serviceTier?: string,
 ): Promise<ResponsesAuthResolution> {
   let authCtx: CodexAuthContext | undefined;
   // Ingress already refuses assertion_only; a later internal hop must not reach a pool or
@@ -321,6 +323,7 @@ export async function resolveResponsesCodexAuth(
         signal: options.abortSignal,
         nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
         retainAccountForUploadedFiles,
+        serviceTier,
       });
       options.onCodexAuthContextResolved?.(authCtx);
     } else {
@@ -649,7 +652,7 @@ export async function refreshNativeMainForwardAuth(args: {
 /** Inspect the original credential domain, before fallback changes the route or drops headers. */
 export function mainHardLockFallbackCallerCheck(
   req: Request, config: OcxConfig, options: HandleResponsesOptions,
-): (sourceModel: string) => Promise<(() => boolean) | null> {
+): MainHardLockCallerCheck {
   return async sourceModel => {
     let sourceRoute: ReturnType<typeof routeConcreteModel>;
     try { sourceRoute = routeConcreteModel(config, sourceModel); }

@@ -71,7 +71,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   a request goes upstream as `gpt-6-astra-minor`.
 
 - The flagship roster that lists unconditionally is `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`,
-  `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol` and `gpt-6.2-astra` (Sol and Luna added 2026-09-23 from a
+  `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra` (Sol and Luna added 2026-09-23 from a
   live roster probe; https://openai.com/index/introducing-gpt-6-sol-and-luna/; 6.1 Sol added
   2026-09-30 and 6.1 Terra on 2026-10-27 from openai/codex models.json). None is gated, and all are native-main
   drain sentinels. Roster-absence ordering stays scoped to the first four (`ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS`); every registered ungated native also learns exact upstream unsupported-model refusals, including configured and discovered models.
@@ -83,7 +83,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   those accounts ahead of the priority tier. If that would leave no candidate the full list is
   restored, so evidence can never remove a model the way a fail-closed gate would (#3022). Unknown,
   unconfirmed, expired and too-old-client rosters stay unknown and change nothing; a grant under any
-  client version clears a denial recorded under another. Nothing refuses before dispatch, and the
+  client version clears a denial recorded under another. Roster absence stays an ordering hint, and the
   bounded alternate-account retry on an exact unsupported-model 400 remains the safety net (#4768).
   A cached roster lives five minutes and nothing on the flagship request path refetches it, so the
   roster alone left that evidence absent for most requests and both ordering rules became the
@@ -93,11 +93,11 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   `cachedDeniedCodexAccountIdsForModel`. It is confirmed, authenticated evidence, never a plan
   name and never remaining quota. An accepted refusal invalidates that account's cached rosters; rejected old-generation evidence does not. Invalidation also advances the account's pending-flight generation: earlier fetches cannot be joined or republish cached grants, but remain in the concurrency budget until they settle. Invalidated results return unconfirmed with no model or capability grants, including when a sibling fetch delays snapshot assembly. Snapshot validation rejects retired evidence after invalidation, replacement or eviction; weak references track the exact result objects without retaining account history. Flight fences retire when no fetch remains; a post-invalidation fetch can publish a later grant. Refusal evidence is bounded and retained for six hours, and a later
   confirmed roster grant for the same pair outranks it, it is cleared when that account successfully serves
-  that model, and it is discarded when the account's credential identity changes. Recording is
+  that model, and it is discarded when the account's credential identity changes. Main-pool success clears and refusal records require the captured dispatch to remain live. Recording is
   scoped to registered ungated natives, so an unrelated 400 cannot steer routing. Newer models
-  never infer denial from roster absence; a lagging roster leaves routing unchanged. Every
-  consumer treats it exactly like a roster denial, so the restore-on-empty and pin-exempt rules
-  above continue to hold and no request is refused before dispatch.
+  never infer denial from roster absence. Final automatic auth selection rechecks exact refusals
+  with `observedOnly` and returns a model-availability 400 before sending to a still-refused account.
+  Explicit selectors and manual pins remain authoritative. Expiry, credential replacement, a later grant or success restores selection. Eligible candidates prefer no observed refusal, then roster presence, Daybreak recency, included credits and priority, in that order.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
   `route.modelId`, because `prepareCodexDaybreakWire` resolves Daybreak to
   the selected credential's concrete wire model before dispatch; comparing against the route model alone never matched for the
@@ -125,17 +125,14 @@ Native Spark membership and its model-specific request/tool exceptions are remov
 > Decision record: [ADR-0088](../decisions/ADR-0088-model-and-wire-identity.md)
 - The two GPT-5.6 surfaces advertise different windows on purpose. API rows use 1,050,000
   context with 922,000 max input. Codex-login rows default to the live catalog 272,000
-  (auto-compact 244,800) and only rise to 922,000 / 829,800 when the user turns the 1M
-  switch on.
+  (auto-compact 244,800) and rise to ChatGPT's 872,000 / 784,800 ceiling when the user turns
+  the long-context switch on (aligned with GPT-6.x and live `/backend-api/codex/models`).
 
-  The ceiling is the same on both — probing a real Codex-login account accepted 921,508 input
-  tokens and refused 922,013 with `context_length_exceeded` on Sol, Terra and Luna alike,
-  matching the 922,000 the API surface already declared. A Codex-login `context_window` is a
-  spending budget, not a label: Codex fills `context_window * effective_context_window_percent`
-  (95% by default, codex-rs `turn_context.rs`). Advertising 1,050,000 there spent 997,500 and
-  blew past the ceiling. The 922,000 opt-in yields a 875,900-token budget and keeps ~46k of
-  headroom. Evidence: `devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md`
-  and `014_final_922k_with_margin.md`.
+  A Codex-login `context_window` is a spending budget, not a label: Codex fills
+  `context_window * effective_context_window_percent` (95% by default, codex-rs
+  `turn_context.rs`). Advertising 1,050,000 there spent 997,500 and blew past the ceiling. The
+  872,000 opt-in yields an 828,400-token budget, staying well inside the measured backend limit
+  (921,508 accepted / 922,013 refused, `devlog/_fin/260817_native_gpt56_1m_context/`).
 - `*-pro` selected ids rewrite to the base wire id with `reasoning.mode: "pro"`; request logs,
   usage, model visibility, subagent state, and injection state retain the selected virtual id.
 - Compact preserves provider/selected identity but sends the base model without a reasoning object.
@@ -507,8 +504,8 @@ threshold remains disabled.
 Refusal detection accepts the HTTP `detail` envelope and the WebSocket refused-create projection's
 `error.message` envelope. Both require HTTP 400 and the complete model-specific refusal sentence;
 malformed or competing envelopes, unrelated errors and postcommit stream errors authorize no replay.
-The same evidence feeds the bounded alternate attempt and later automatic selection without changing
-a manual pin or threshold-zero quota policy.
+The same evidence feeds bounded retries and automatic selection, including bound-thread preview and
+selection. Eligible unrefused siblings replace refused accounts while pins, upload scope and threshold-zero quota policy remain authoritative.
 `codexScopedExhaustionCode` exposes its result only to the post-resolution rotation gate; a code by
 itself cannot bind a refusal to every credential in a heterogeneous pool.
 
@@ -544,7 +541,7 @@ Opted-in main-account credit renewal follows the [spendable credit contract](ope
 
 `src/codex/account-use-remaining.ts` owns the persistent, default-off
 `codexUseRemainingQuotaAccountIds` opt-in. Effective auto-switch thresholds resolve to zero
-for listed accounts; main protection resolves to 100% in both governing windows.
+for listed accounts; the main hard lock is bypassed in both governing windows.
 Underlying thresholds remain stored, and disabling restores their current values.
 Account deletion removes its opt-in. No cooldown, pause, eligibility or credit-spending
 permission is removed. Selected-main and caller-owned Direct materialization use the same policy.
@@ -552,11 +549,9 @@ permission is removed. Selected-main and caller-owned Direct materialization use
 the live preference when persistence fails; GET never saves. Coverage is in
 `tests/codex-integration/codex-use-remaining-quota.test.ts` and the existing main-auth suite.
 
-The main-account admission policy defaults to 90% for short windows and 98% for long windows;
+The main-account admission policy defaults to 98% for both short and long windows;
 `codexMainAccountHardLockThresholds` permits ordered integer thresholds from 80 through 100.
-Policy evidence retention uses the minimum configurable 80%, so a partial update or elapsed reset
-cannot erase a reading that may block under an allowed configuration. Fresh lower usage and
-validated window-absence evidence still own recovery.
+Each window blocks independently. Its own passed known reset releases it and requests a fresh usage read; a missing reset keeps a measured block until fresh evidence. Use-remaining and authorized spendable credits bypass the lock. `src/codex/main-account-hard-lock-override.ts` keeps per-window unlocks in process memory; they end at the window reset, main identity change, changed reset, restart, or at most one window length when the reset is unknown.
 
 A hard-lock refusal reaches every Responses client as HTTP 429 with `error.type`/`error.code`
 `usage_limit_reached` (#7046), on HTTP through `cooldownErrorResponse` and on the WebSocket

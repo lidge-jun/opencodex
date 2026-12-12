@@ -464,7 +464,7 @@ Sol/Terra/Luna をフォールバックリストに入れています。
 
 | Codex 経路 | 事前登録されたモデル ID | Codex に表示されるコンテキスト |
 | --- | --- | --- |
-| Codex ログイン(Pool または Direct) | `gpt-5.6-*` | 922,000 |
+| Codex ログイン(Pool または Direct) | `gpt-5.6-*` | 272,000 / 872,000 |
 | OpenAI (API キー) | `openai-apikey/gpt-5.6-*` と `*-pro` | 922,000 (max input 922,000) |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`、`openrouter/openai/gpt-5.6-terra`、`openrouter/openai/gpt-5.6-luna` | 922,000 |
 | Codex | `gpt-6.1-terra` | 500,000 / 872,000 |

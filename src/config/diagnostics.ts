@@ -5,7 +5,6 @@ import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
 import { readExistingSpendSalt, spendPoolAliasesError, validatePoolAliasOwners } from "../lib/spend-pool-alias-validation";
 import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
 import { validRemainingQuotaAccountIds } from "../codex/account-use-remaining";
-import { protocolConfigSchema } from "./schema/config-schema";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +17,7 @@ import { desktopCompatibilityConfigError } from "./schema/desktop-compatibility"
 import { blockedModelRedirectsError } from "./schema/blocked-model-redirects";
 import { deniedModelsError } from "./schema/denied-models";
 import { mainAccountHardLockFallbackError } from "./schema/main-account-hard-lock-fallback";
+import { mainAccountHardLockConfigWarnings } from "./schema/main-account-hard-lock-config";
 import { fallbackPolicyError } from "./schema/fallback-policy";
 import { subscriptionReserveConfigError } from "./schema/subscription-reserve";
 import type { OcxConfig } from "../types";
@@ -74,7 +74,7 @@ import {
   inheritedFastWireConflictWarning,
   sanitizeModelDisplayNamesForLoad,
 } from "./load-degrade";
-import { configSchema } from "./schema/config-schema";
+import { configSchema, protocolConfigSchema, ultraFastAccountIdsSchema } from "./schema/config-schema";
 import { multiAgentModeByModelProblem } from "./multi-agent-surface";
 import {
   agentTaskRecoverySchema,
@@ -169,6 +169,7 @@ function validFileConfigDiagnostics(config: OcxConfig, rawParsed: unknown, repai
   if (nativeReasoningRetentionConfigError(rawParsed)) warnings.push("nativeReasoningRetention ignored: expected only optional boolean modelSwitch and accountSwitch fields; both remain off");
   if (workflowBudgetConfigError(rawParsed)) warnings.push("workflowBudget ignored: " + WORKFLOW_BUDGET_SHAPE_HINT + "; the built-in ceilings remain");
   if (routedCatalogDefaultsConfigError(rawParsed)) warnings.push("routedCatalogDefaults ignored: " + ROUTED_CATALOG_DEFAULTS_SHAPE_HINT + "; routed catalog rows keep their derived values");
+  warnings.push(...mainAccountHardLockConfigWarnings(rawParsed));
   if (mainAccountHardLockFallbackError(rawParsed)) warnings.push("codexMainAccountHardLockFallback ignored: expected a nonblank model selector and an optional declared reasoningEffort");
   if (fallbackPolicyError(rawParsed)) warnings.push("fallback partly ignored: expected boolean model/provider switches, providers/routes/devices maps of them, and devices.<id>.localFallback; ignored leaves keep today's fallback behavior");
   if (subscriptionReserveConfigError(rawParsed)) warnings.push("subscriptionReserve ignored: invalid weekly reserve policy");
@@ -818,6 +819,9 @@ export function telemetryConfigError(value: unknown): string | null {
 }
 
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
+  if (!ultraFastAccountIdsSchema.safeParse(rawConfigRecord(value)?.ultraFastAccountIds).success) {
+    return { ok: false, error: "schema_invalid: ultraFastAccountIds: expected an array of nonempty account IDs" };
+  }
   const chatgptDesktop = rawConfigRecord(value)?.chatgptDesktop;
   if (chatgptDesktop !== undefined) {
     const parsedDesktop = chatgptDesktopSchema.safeParse(chatgptDesktop);

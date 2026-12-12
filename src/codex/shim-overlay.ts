@@ -466,7 +466,9 @@ export function autoRestoreUnixOverlay(options: RestoreOptions): CodexShimAutoRe
   const result = readStateResult();
   if (!result.state) return { status: result.present ? "ineligible" : "not-installed", ...(result.warning ? { message: result.warning } : {}) };
   const state = decodeOverlayState(result.state, getConfigDir());
-  if (!state || state.platform !== process.platform) return { status: "ineligible", message: "Legacy Unix shim requires explicit migration: run ocx codex-shim install" };
+  if (!state || state.platform !== process.platform) {
+    return { status: "ineligible", message: "Legacy Unix shim requires explicit migration: run ocx codex-shim install", ...(result.state.mode === undefined ? { legacy: true as const } : {}) };
+  }
   try {
     const check = namespace(false);
     const inspection = inspectOverlay(state);

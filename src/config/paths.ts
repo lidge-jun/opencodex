@@ -41,11 +41,17 @@ export function hardenConfigDir(): void {
   // have changed the protected directory used by the test-home boundary.
   assertNotRealHomeUnderTest(dir);
   // Follow directory links as before, but never apply directory permissions to a file.
-  try { if (!statSync(dir).isDirectory()) return; } catch { return; }
+  let dirMode: number;
+  try {
+    const stat = statSync(dir);
+    if (!stat.isDirectory()) return;
+    dirMode = stat.mode & 0o7777;
+  } catch { return; }
   // Windows privacy is enforced by NTFS ACLs. chmod only changes DOS attributes there;
   // doing it before the ACL lookup can invalidate its ctime-based successful observation.
   if (!windowsSecretAclApplies()) {
-    try { chmodSync(dir, 0o700); } catch { /* best-effort */ }
+    // An unchanged mode is not re-applied: chmod bumps ctime even when nothing changes (#9477).
+    try { if (dirMode !== 0o700) chmodSync(dir, 0o700); } catch { /* best-effort */ }
   }
   if (windowsSecretAclApplies() && !configDirHardeningFlights.has(dir)) {
     // This is an optional read-path harden. Waiting synchronously here used to stop the Bun

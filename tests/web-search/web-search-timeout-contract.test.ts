@@ -5,6 +5,7 @@ import { responseWithDeferredRequestLog, type RequestLogEntry } from "../../src/
 import type { AdapterEvent, OcxProviderConfig } from "../../src/types";
 import { runWithWebSearch as runWithWebSearchProduction, type WebSearchLoopDeps } from "../../src/web-search/loop";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
+import { responseWithThrowingReader } from "../helpers/throwing-response-reader";
 
 function runWithWebSearch(
   deps: Omit<WebSearchLoopDeps, "incomingMeta"> & { incomingMeta?: WebSearchLoopDeps["incomingMeta"] },
@@ -171,16 +172,13 @@ describe("web-search timeout runtime contracts", () => {
 
   test("a synchronous non-2xx body reader failure is also status-only", async () => {
     let formatterCalls = 0;
-    const errorBody = new ReadableStream<Uint8Array>();
-    Object.defineProperty(errorBody, "getReader", {
-      value: () => { throw new Error("synchronous-provider-secret"); },
-    });
+    const upstream = responseWithThrowingReader(418, "synchronous-provider-secret");
     const adapter: ProviderAdapter = {
       name: "throwing-error-body-reader",
       buildRequest: () => ({ url: "https://routed.test/v1", method: "POST", headers: {}, body: "{}" }),
       fetchResponse: async (_req, ctx) => {
         ctx?.onPhysicalSend?.({ ordinal: 1 });
-        return new Response(errorBody, { status: 418 });
+        return upstream.response;
       },
       formatErrorBody: () => {
         formatterCalls++;
@@ -197,6 +195,7 @@ describe("web-search timeout runtime contracts", () => {
       error: { message: "Provider error 418", type: "upstream_error", code: null },
     });
     expect(JSON.stringify(body)).not.toContain("synchronous-provider-secret");
+    expect(upstream.getReader).toHaveBeenCalledTimes(1);
     expect(formatterCalls).toBe(0);
   });
 

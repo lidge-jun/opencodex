@@ -11,6 +11,7 @@ import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { handleResponses } from "../../src/server/responses/core";
 import type { OcxConfig } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
+import { reasoningReplayConversationIdFromResponsesRequest } from "../../src/server/request-log-conversation";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
 // #7269: a routed model searched through the sidecar, then called a client tool, which ended the
@@ -74,10 +75,10 @@ function nextTurn(cell: Record<string, unknown>, tools: unknown[] = [{ type: "we
   };
 }
 
-async function firstTurnCell(): Promise<Record<string, unknown>> {
+async function firstTurnCell(recordScope: OcxParsedRequest["_reasoningReplayScope"] = scope()): Promise<Record<string, unknown>> {
   const parsed: OcxParsedRequest = { modelId: "fixture", stream: true, options: {},
     context: { messages: [{ role: "user", content: "search", timestamp: 0 }], tools: [buildWebSearchTool()] },
-    _reasoningReplayScope: scope() };
+    _reasoningReplayScope: recordScope };
   const { frames } = await turn(parsed, [searchPass, shellPass]);
   const cell = frames.find(frame => frame.type === "response.output_item.done" && frame.item?.type === "web_search_call")?.item;
   expect(cell?.id).toMatch(/^ws_/);
@@ -113,6 +114,7 @@ test.each([
   { name: "another conversation", other: scope("thread-b") },
   { name: "another caller", other: scope("thread-a", "principal-b") },
   { name: "a caller without a principal", other: { clientThreadId: "thread-a" } },
+  { name: "a keyless loopback caller", other: { clientThreadId: "thread-a", keylessLoopback: true } },
 ])("$name keeps the fallback result instead of the recorded one", async ({ other }) => {
   const cell = await firstTurnCell();
   const parsed = parseRequest(nextTurn(cell));
@@ -122,6 +124,21 @@ test.each([
   expect(result?.content).not.toContain("Rank one");
   expect(result?.content).toContain('Earlier web search for: "munpia fantasy best 2026".');
   expect(result?.content).toContain("not available in the replayed conversation history");
+});
+
+test("a keyless loopback caller gets its own search back, isolated from keyed callers and other conversations (#9455)", async () => {
+  const keyless = (thread = "thread-a") => ({ clientThreadId: thread, keylessLoopback: true });
+  const cell = await firstTurnCell(keyless());
+  const replayedResult = async (replayScope: OcxParsedRequest["_reasoningReplayScope"]) => {
+    const parsed = parseRequest(nextTurn(cell));
+    parsed._reasoningReplayScope = replayScope;
+    const { seen } = await turn(parsed, [answerPass]);
+    return searchPair(seen[0]!, cell.id as string).result?.content;
+  };
+  expect(await replayedResult(keyless())).toContain("Rank one: The Archmage");
+  for (const other of [keyless("thread-b"), scope(), { clientThreadId: "thread-a" }]) {
+    expect(await replayedResult(other)).toContain("not available in the replayed conversation history");
+  }
 });
 
 test("a replayed cell without a recorded result still tells the model it searched, with its sources", () => {
@@ -307,11 +324,12 @@ test("without a sidecar plan the pairs are removed, restoring the pre-#7269 hist
   expect(callOrder(parsed.context.messages)).toEqual(["user", "assistant[thinking,A]", "result:A", "assistant[text]"]);
 });
 
-test("a routed Anthropic turn with the sidecar off sends no call to the undeclared web_search tool", async () => {
-  const MODEL = "claude-opus-5-5";
-  const wires: string[] = [];
+const ROUTED_MODEL = "claude-opus-5-5";
+
+/** A routed Anthropic provider that answers "ok" and records every wire body it receives. */
+function routedAnthropicConfig(wires: string[], webSearchSidecar: Record<string, unknown>): OcxConfig {
   const frames = [
-    { type: "message_start", message: { id: "msg_x", type: "message", role: "assistant", model: MODEL, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+    { type: "message_start", message: { id: "msg_x", type: "message", role: "assistant", model: ROUTED_MODEL, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } },
     { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
     { type: "content_block_stop", index: 0 },
@@ -322,15 +340,20 @@ test("a routed Anthropic turn with the sidecar off sends no call to the undeclar
     wires.push(String(init?.body));
     return new Response(frames.map(f => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
   }) as typeof globalThis.fetch;
-  const config = {
-    port: 0, defaultProvider: "anth", webSearchSidecar: { enabled: false },
-    providers: { anth: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "key", apiKey: "sk-ant-fixture", models: [MODEL], fetch } },
+  return {
+    port: 0, defaultProvider: "anth", webSearchSidecar,
+    providers: { anth: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "key", apiKey: "sk-ant-fixture", models: [ROUTED_MODEL], fetch } },
   } as unknown as OcxConfig;
+}
+
+test("a routed Anthropic turn with the sidecar off sends no call to the undeclared web_search tool", async () => {
+  const wires: string[] = [];
+  const config = routedAnthropicConfig(wires, { enabled: false });
   const release = acquireOwnedSpendHome();
   try {
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...nextTurn({ type: "web_search_call", id: "ws_cell", status: "completed", action: { type: "search", query: "q" } }), model: `anth/${MODEL}` }),
+      body: JSON.stringify({ ...nextTurn({ type: "web_search_call", id: "ws_cell", status: "completed", action: { type: "search", query: "q" } }), model: `anth/${ROUTED_MODEL}` }),
     }), config, { model: "", provider: "" } as RequestLogContext, {});
     expect(response.status).toBe(200);
     await response.text();
@@ -344,4 +367,34 @@ test("a routed Anthropic turn with the sidecar off sends no call to the undeclar
   expect(blocks.some(block => block.type === "tool_use" && block.name === "web_search")).toBe(false);
   expect(blocks.some(block => block.type === "tool_use" && block.name === "shell")).toBe(true);
   expect(JSON.stringify(wire)).not.toContain("ws_cell");
+});
+
+// #9455: Codex reaches a local proxy over loopback with no API key, so request preparation resolves
+// no principal. The sidecar result it recorded for that conversation must still reach the next request.
+const LOOPBACK = { kind: "loopback", source: "loopback" } as const;
+test.each([
+  { name: "restores the recorded result for a keyless loopback request", options: { admission: LOOPBACK }, restored: true },
+  { name: "keeps the fallback for a keyed caller on the same conversation",
+    options: { admission: LOOPBACK, replayPrincipal: { clientPrincipalId: "principal-a" } }, restored: false },
+  { name: "keeps the fallback for a keyless request without loopback admission", options: {}, restored: false },
+])("request preparation $name", async ({ options, restored }) => {
+  const clientThreadId = reasoningReplayConversationIdFromResponsesRequest({ threadIdHeader: "thread-9455" })!;
+  rememberSidecarSearch({ _reasoningReplayScope: { clientThreadId, keylessLoopback: true } }, "ws_keyless",
+    { id: "toolu_keyless", arguments: { query: "q" } }, "Recorded result: synthetic answer");
+  const wires: string[] = [];
+  const config = routedAnthropicConfig(wires, { backend: "exa", exaApiKey: "synthetic-search-key" });
+  const release = acquireOwnedSpendHome();
+  try {
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json", "thread-id": "thread-9455" },
+      body: JSON.stringify({ ...nextTurn({ type: "web_search_call", id: "ws_keyless", status: "completed", action: { type: "search", query: "q" } }), model: `anth/${ROUTED_MODEL}` }),
+    }), config, { model: "", provider: "" } as RequestLogContext, options);
+    expect(response.status).toBe(200);
+    await response.text();
+  } finally {
+    release();
+  }
+  expect(wires).toHaveLength(1);
+  expect(wires[0]!.includes("Recorded result: synthetic answer")).toBe(restored);
+  expect(wires[0]!.includes("not available in the replayed conversation history")).toBe(!restored);
 });

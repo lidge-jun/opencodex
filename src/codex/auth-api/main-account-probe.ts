@@ -8,7 +8,7 @@ import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../.
 import { providerCodexAccountMode } from "../../providers/registry";
 import { isSelectableCodexPoolAccount } from "../account-id";
 import type { OcxConfig } from "../../types";
-import { isValidWhamHistoryObservation, parseMainPolicyUsageQuota, parseUsageQuota, parseWhamCredits, setAccountQuotaFromParsed } from "../quota";
+import { isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseMainPolicyUsageQuota, parseUsageQuota, parseWhamCredits, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
 import { getMainChatgptAccountId, readCodexTokensResult } from "../auth-collision";
@@ -28,6 +28,7 @@ import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { WHAM_REQUEST_TIMEOUT_MS } from "../quota-recovery-timing";
 import { withNativeMainCredentialClaim, isNativeMainObservationUnavailable } from "./http";
 import { readMainAuthErrorCode, currentQuotaDispatchSequence, nextQuotaDispatchSequence, isQuotaDispatchCurrent, publishQuotaDispatch } from "./pool-quota-probe";
+import { hasMainUsageObservation } from "./main-usage-read-flight";
 
 /**
  * Last reset-credit count this process parsed for the main account, tagged with the
@@ -121,6 +122,8 @@ export interface MainAccountInfoFetchResult {
   identityGeneration?: number;
   /** Freshly parsed usage from the current credential; stale ordinary return values are excluded. */
   freshQuota?: Omit<StoredAccountQuota, "updatedAt">;
+  /** A measured main policy window was published under the current writer fence. */
+  mainUsagePublished?: true;
   /** Current-credential response's `rate_limit_reset_credits.available_count`, when present. */
   freshResetCredits?: number;
 }
@@ -439,6 +442,7 @@ export async function fetchMainAccountInfoWhileOwned(
       // Mirror main quota + plan into the shared stores so the rotation engine can
       // score and auto-switch the main account exactly like a pool account (Option A).
       setMainAccountPlan(result.plan);
+        observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), mainQuotaWriter, writerGeneration);
       if (result.quota) {
         setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, result.quota, writerGeneration, mainQuotaWriter, policyQuota, undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null);
       }
@@ -451,6 +455,7 @@ export async function fetchMainAccountInfoWhileOwned(
         credentialChecked: true,
         hasCredential: true,
         ...(quota ? { freshQuota: quota } : {}),
+        ...(quota && mainQuotaWriter && hasMainUsageObservation(policyQuota) ? { mainUsagePublished: true as const } : {}),
         ...(quota && mainQuotaWriter && credentialIsCurrent()
           ? { resetRecoveryProof: { writer: mainQuotaWriter, credentialGeneration: mainQuotaCredentialGeneration, dispatchSequence } }
           : {}),

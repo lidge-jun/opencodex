@@ -1,12 +1,12 @@
 import { OPENVIKING_USAGE_CLIENTS } from "../../../../src/usage/client";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { LaptopIcon } from "@hugeicons/core-free-icons";
 import type { Locale, TFn } from "../../i18n/shared";
 import { IconCheck, IconGlobe, IconKey, IconMonitor } from "../../icons";
 import { Select } from "../../ui";
 import { cn } from "../../lib/utils";
-import { hostOs } from "../../lib/desktop-shell";
+import { hostOs, isDesktopShell } from "../../lib/desktop-shell";
 import { withFetchDeadline } from "../../bounded-fetch";
 import { clientIconClass } from "../../client-icon";
 import { denyUsageSession, usageSessionSnapshot, USAGE_SESSION_CHANGED, USAGE_SOURCE_INVENTORY_CHANGED, sourceInventoryEventMatches } from "../../api";
@@ -16,10 +16,22 @@ type OpenVikingClient = (typeof OPENVIKING_USAGE_CLIENTS)[number];
 const optionalAppCounts: ReadonlySet<SourceClient> = new Set(["hermes", ...OPENVIKING_USAGE_CLIENTS]);
 type Facets = { sourceFilter: unknown; window: { since: number; until: number; timeZone: string }; apps: Record<Exclude<SourceClient, "hermes" | OpenVikingClient>, number> & Partial<Record<"hermes" | OpenVikingClient, number>>;
   devices: { device: SourceDevice; requests: number }[]; legacyUnclassifiedRequests: number; usageIncomplete: boolean; unavailableConfiguredKeys?: number };
-type Inventory = { apiKeyId: string; alias: string | null }[];
+/**
+ * `linked` is false for a key without a Remote Link, labelled by its configured name; `configured`
+ * marks the keys the facets route can select. Older servers send neither and list only links.
+ */
+type Inventory = { apiKeyId: string; alias: string | null; linked?: boolean; configured?: boolean }[];
 const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", antigravity: "Antigravity", agy: "Antigravity CLI (agy)", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot", other: "", unknown: "" };
 const sameDevice = (a: SourceDevice, b: SourceDevice) => a.kind === b.kind && (a.kind !== "key" || (b.kind === "key" && a.id === b.id));
 const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+/**
+ * Keyless traffic is the proxy host's own, so naming it after the browser's machine is only true
+ * when the dashboard is opened on that host (a loopback origin or the desktop shell). A dashboard
+ * reached over the network, such as a hub behind Tailscale, says "No key" instead.
+ */
+function servedLocally(): boolean {
+  return isDesktopShell() || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+}
 const defaultDevices: SourceDevice[] = [{ kind: "all" }, { kind: "no-key" }, { kind: "unconfigured" }];
 const clientMarks: Partial<Record<SourceClient, string>> = { codex: "openai.svg", claude_code: "claude-color.svg", claude_desktop: "claude-color.svg", grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg", antigravity: "antigravity-color.svg", agy: "antigravity-color.svg" };
 function appMark(client: SourceClient) {
@@ -70,7 +82,7 @@ type RosterState = { identity: string; devices: SourceDevice[] };
 // belongs to this one subscription and is cancelled when it is disposed.
 function subscribeToFacets({ apiBase, requested, generation, identity, resultKey, setResult, setKnownInventory, setRoster }: {
   apiBase: string; requested: SourceFilter; generation: number; identity: string; resultKey: string;
-  setResult: (value: FacetResult) => void; setKnownInventory: (value: InventoryState) => void; setRoster: (value: RosterState) => void;
+  setResult: (value: FacetResult) => void; setKnownInventory: (value: InventoryState) => void; setRoster: Dispatch<SetStateAction<RosterState>>;
 }) {
   let disposed = false;
   let sequence = 0;
@@ -82,39 +94,55 @@ function subscribeToFacets({ apiBase, requested, generation, identity, resultKey
     const currentController = controller;
     setResult({ key: resultKey });
     try {
-      const { facets, selectableInventory } = await withFetchDeadline(60_000, currentController.signal, async signal => {
-        try {
-          const get = async (url: string) => {
-            const response = await fetch(url, { signal, cache: "no-store" });
-            if (response.status === 401 && !signal.aborted && id === sequence) denyUsageSession(generation);
-            if (!response.ok || !noStore(response)) throw new Error("usage source unavailable");
-            return response;
-          };
-          const [response, inventoryResponse] = await Promise.all([
-            get(`${apiBase}/api/usage/source-facets?${sourceQuery(requested)}`),
-            get(`${apiBase}/api/usage/devices`),
-          ]);
-          const facets = await response.json() as Facets;
-          if (!validFacets(facets, requested)) throw new Error("invalid facets");
-          const body: unknown = await inventoryResponse.json();
-          if (!body || typeof body !== "object" || !Array.isArray((body as { devices?: unknown }).devices)) throw new Error("invalid inventory");
-          const inventory = (body as { devices: Inventory }).devices;
-          if (inventory.length > 1024) throw new Error("inventory too large");
-          const ids = new Set<string>(); let size = 0;
-          for (const item of inventory) {
-            if (!item || typeof item.apiKeyId !== "string" || !item.apiKeyId || item.apiKeyId.length > 256
-              || (size += item.apiKeyId.length) > 65536 || ids.has(item.apiKeyId) || (item.alias !== null && (typeof item.alias !== "string" || !item.alias.trim() || item.alias.length > 255))) throw new Error("invalid inventory");
-            ids.add(item.apiKeyId);
-          }
-          return { facets, selectableInventory: inventory.filter(item => item.apiKeyId === item.apiKeyId.trim()) };
-        } catch (error) {
-          // Cancel the sibling while the deadline still forwards caller aborts.
-          currentController.abort();
-          throw error;
-        }
+      // The device list and the counts load independently: the configured keys are listed as soon
+      // as the device list arrives, and counts fill in when (or if) the facets read completes. A
+      // first read on a large ledger can take a while, so slow or failed counts never hide the
+      // devices. Without a device list nothing is selectable, so its failure cancels the counts.
+      const get = async (url: string, signal: AbortSignal) => {
+        const response = await fetch(url, { signal, cache: "no-store" });
+        if (response.status === 401 && !signal.aborted && id === sequence) denyUsageSession(generation);
+        if (!response.ok || !noStore(response)) throw new Error("usage source unavailable");
+        return response;
+      };
+      const facetsWork = withFetchDeadline(60_000, currentController.signal, async signal => {
+        const facets = await (await get(`${apiBase}/api/usage/source-facets?${sourceQuery(requested)}`, signal)).json() as Facets;
+        if (!validFacets(facets, requested)) throw new Error("invalid facets");
+        return facets;
       });
-      if (!disposed && id === sequence && usageSessionSnapshot().generation === generation) {
+      const inventoryWork = withFetchDeadline(60_000, currentController.signal, async signal => {
+        const body: unknown = await (await get(`${apiBase}/api/usage/devices`, signal)).json();
+        if (!body || typeof body !== "object" || !Array.isArray((body as { devices?: unknown }).devices)) throw new Error("invalid inventory");
+        const inventory = (body as { devices: Inventory }).devices;
+        if (inventory.length > 1024) throw new Error("inventory too large");
+        const ids = new Set<string>(); let size = 0;
+        for (const item of inventory) {
+          if (!item || typeof item.apiKeyId !== "string" || !item.apiKeyId || item.apiKeyId.length > 256
+            || (size += item.apiKeyId.length) > 65536 || ids.has(item.apiKeyId) || (item.alias !== null && (typeof item.alias !== "string" || !item.alias.trim() || item.alias.length > 255))
+            || (item.linked !== undefined && typeof item.linked !== "boolean")
+            || (item.configured !== undefined && typeof item.configured !== "boolean")) throw new Error("invalid inventory");
+          ids.add(item.apiKeyId);
+        }
+        return inventory.filter(item => item.apiKeyId === item.apiKeyId.trim());
+      });
+      inventoryWork.catch(() => currentController.abort());
+      // Settled below; marked handled so a device failure does not leave it unobserved.
+      facetsWork.catch(() => undefined);
+      const current = () => !disposed && id === sequence && usageSessionSnapshot().generation === generation;
+      const selectableInventory = await inventoryWork;
+      if (current()) {
         setKnownInventory({ identity, items: selectableInventory });
+        // Seed the first roster from inventory, including legacy entries without a configured flag.
+        // Once established, only a valid facet response may replace this identity's roster.
+        const keys = selectableInventory.filter(item => item.configured !== false).map(item => ({ kind: "key" as const, id: item.apiKeyId }));
+        setRoster(previous => previous.identity === identity ? previous : { identity, devices: [defaultDevices[0]!, defaultDevices[1]!, ...keys, defaultDevices[2]!] });
+        setResult({ key: resultKey, inventory: selectableInventory });
+      }
+      let facets: Facets;
+      try { facets = await facetsWork; } catch {
+        if (current()) setResult({ key: resultKey, inventory: selectableInventory, failed: true });
+        return;
+      }
+      if (current()) {
         setRoster({ identity, devices: facets.devices.map(row => row.device) });
         setResult({ key: resultKey, facets, inventory: selectableInventory });
       }
@@ -147,10 +175,13 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
   const filterKey = JSON.stringify(filter);
   const clientLabel = (client: SourceClient) => clientNames[client] || t(client === "all" ? "usageV2.allApps" : client === "other" ? "usageV2.otherApps" : "usageV2.unknown");
   const resultKey = JSON.stringify([filterKey, identity]);
+  useEffect(() => () => {
+    setRoster(previous => previous.identity === identity ? { identity: "", devices: [] } : previous);
+  }, [identity]);
   const data = !session.blocked && result.key === resultKey ? result : { key: resultKey };
   const deviceLabel = (device: SourceDevice) => {
     if (device.kind === "all") return t("usageV2.allDevices");
-    if (device.kind === "no-key") return t(homeScope ? "usageV2.homeDevice" : hostOs() === "macos" ? "usageV2.thisMac" : "usageV2.thisDevice");
+    if (device.kind === "no-key") return t(homeScope ? "usageV2.homeDevice" : !servedLocally() ? "usageV2.noKey" : hostOs() === "macos" ? "usageV2.thisMac" : "usageV2.thisDevice");
     if (device.kind === "unconfigured") return t("usageV2.unconfigured");
     if (device.kind === "key") {
       const inventory = data.inventory ?? (!session.blocked && knownInventory.identity === identity ? knownInventory.items : []);
@@ -158,8 +189,15 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
       const entry = inventory[inventoryIndex];
       const facetIndex = data.facets?.devices.filter(row => row.device.kind === "key").findIndex(row => sameDevice(row.device, device)) ?? -1;
       const number = Math.max(1, (entry ? inventoryIndex : facetIndex) + 1);
-      if (entry?.alias) return entry.alias;
-      return t(entry ? "usageV2.unknownLinkedDevice" : "usageV2.unknownDeviceNumber", { number });
+      if (entry?.alias) {
+        // Two keys may share a name; the shortest start of the key ID that differs tells them apart.
+        const twins = inventory.filter(item => item !== entry && item.alias === entry.alias);
+        if (!twins.length) return entry.alias;
+        let length = Math.min(8, device.id.length);
+        while (length < device.id.length && twins.some(item => item.apiKeyId.startsWith(device.id.slice(0, length)))) length += 1;
+        return `${entry.alias} · ${device.id.slice(0, length)}`;
+      }
+      return t(entry && entry.linked !== false ? "usageV2.unknownLinkedDevice" : "usageV2.unknownDeviceNumber", { number });
     }
     return t("usageV2.unknown");
   };
@@ -209,7 +247,7 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
         <div className="flex justify-between px-2 text-fg-muted"><span>{t("usageV2.devices")}</span><span>{t("usageV2.last30")}</span></div>
         {visibleDevices.map(device => {
           const selected = !!filter && sameDevice(filter.device, device);
-          const linked = device.kind === "key" && data.inventory?.some(item => item.apiKeyId === device.id);
+          const linked = device.kind === "key" && data.inventory?.some(item => item.apiKeyId === device.id && item.linked !== false);
           return <button key={device.kind === "key" ? `key:${device.id}` : device.kind} type="button" role="radio" aria-checked={selected} tabIndex={filter && (selected || (!selectedDeviceVisible && visibleDevices[0] === device)) ? 0 : -1} onClick={() => onDevice(device)} disabled={deviceLocked} className={cn("flex w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-highlight", selected && "bg-surface")}>
             <span className="shrink-0 text-fg-muted">{device.kind === "key" ? <HugeiconsIcon icon={LaptopIcon} size={16} aria-hidden="true" /> : device.kind === "unconfigured" ? <IconKey width={16} height={16} aria-hidden="true" /> : <IconMonitor width={16} height={16} aria-hidden="true" />}</span>
             <span className="min-w-0 flex-1"><span className="block">{deviceLabel(device)}</span>{linked && <span className="block text-xs text-fg-muted">{t("usageV2.remoteLink")}</span>}</span>

@@ -50,7 +50,7 @@ const USAGE = `Usage:
   ocx account login <provider> [--id <account-id>] [--reauth] [--device] [--method builder-id|google|github] [--open-browser on|off] [--add-account on|off] [--code -] [--no-wait] [--json] [--accept-antigravity-risk]
   ocx account code <provider> [--flow <flow-id>] [--json]   (reads the code from stdin)
   ocx account cancel <provider> [--flow <flow-id>] [--json] (--flow required for codex)
-  ocx account reset-credits <account-id|main> [--consume --yes [--operation-id <uuid>]] [--json]
+  ocx account reset-credits <account-id|main> [--consume --yes [--credit-id <credit-id>] [--operation-id <uuid>]] [--json]
   ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <token-id>] [--operation-id <uuid>]] [--json]
 
 --device runs the device-code login instead of the browser callback (codex and
@@ -535,6 +535,7 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
   const yes = takeFlag(args, "--yes");
   // Before rejectArgs: takeOption splices its two tokens out of `args`.
   const operationId = takeOption(args, "--operation-id");
+  const creditId = takeOption(args, "--credit-id");
   if (!rawId) throw new CliUsageError("account id is required", USAGE);
   if (consume && !yes) throw new CliUsageError("consuming a reset credit requires --yes", USAGE);
   if (operationId !== undefined && !consume) {
@@ -543,14 +544,35 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
   if (operationId !== undefined && !isCodexResetCreditOperationId(operationId)) {
     throw new CliUsageError("--operation-id must be a UUIDv4", USAGE);
   }
+  if (creditId !== undefined && !consume) {
+    throw new CliUsageError("--credit-id requires --consume", USAGE);
+  }
+  if (creditId !== undefined && operationId === undefined) {
+    throw new CliUsageError("--credit-id requires --operation-id so retries reuse the same operation", USAGE);
+  }
+  // Opaque to the CLI; this only stops an empty or mangled value from reaching the
+  // server, where the server's own validation decides whether the credit exists.
+  if (creditId !== undefined && !/^[\x21-\x7e]{1,256}$/.test(creditId)) {
+    throw new CliUsageError("--credit-id must be 1-256 printable characters without spaces", USAGE);
+  }
   rejectArgs(args, USAGE);
   const accountId = rawId === "main" ? "__main__" : rawId;
+  // A chosen credit has its own route: an older server ignores an unknown `creditId` on
+  // `/consume` and spends whichever credit it picks. Its 404 here is final, never retried
+  // on `/consume`. Without creditId the server chooses the credit, as before.
+  const consumePath = creditId === undefined
+    ? "/api/codex-auth/reset-credits/consume"
+    : "/api/codex-auth/reset-credits/consume-selected";
   const result = consume
-    ? await runtimeRequest("/api/codex-auth/reset-credits/consume", {
+    ? await runtimeRequest(consumePath, {
       method: "POST",
       // Spread, not `operationId: undefined`: the server distinguishes an absent
       // key (legacy random id) from a caller who asked for a stable identity.
-      body: JSON.stringify({ accountId, ...(operationId === undefined ? {} : { operationId }) }),
+      body: JSON.stringify({
+        accountId,
+        ...(creditId === undefined ? {} : { creditId }),
+        ...(operationId === undefined ? {} : { operationId }),
+      }),
     }, deps)
     : await runtimeRequest(`/api/codex-auth/reset-credits?accountId=${encodeURIComponent(accountId)}`, {}, deps);
   printData(result, wantsJson);

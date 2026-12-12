@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ocx_child::daemon::pick_ephemeral_link_port;
 #[cfg(unix)]
 use ocx_child::daemon::stop_owned_daemon;
 use ocx_child::http_wire::read_response_head;
@@ -31,7 +30,7 @@ fn detached_foreground_serve_refuses_to_start() {
         ocx_child::platform::random_hex(6).unwrap()
     ));
     fs::create_dir_all(&scratch).unwrap();
-    let listen_port = pick_ephemeral_link_port().unwrap();
+    let listen_port = common::unique_link_port();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
         .args([
             "serve",
@@ -83,7 +82,7 @@ fn direct_foreground_server_revalidates_attachment_after_binding() {
         ocx_child::platform::random_hex(6).unwrap()
     ));
     fs::create_dir_all(&scratch).unwrap();
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -126,7 +125,7 @@ fn foreground_startup_waits_for_teardown_gate_before_binding() {
     let codex_home = scratch.join("codex");
     fs::create_dir_all(&ocx_home).unwrap();
     fs::create_dir_all(&codex_home).unwrap();
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -200,7 +199,7 @@ fn detach_stops_authenticated_foreground_without_recorded_pid() {
     let codex_home = scratch.join("codex");
     fs::create_dir_all(&ocx_home).unwrap();
     fs::create_dir_all(&codex_home).unwrap();
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -406,7 +405,7 @@ fn native_attach_starts_authorized_daemon_and_clears_rollback_snapshot() {
         ocx: ocx_home.clone(),
         codex: codex_home.clone(),
     };
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -483,7 +482,7 @@ fn captured_shutdown_proof_cannot_be_replayed_on_another_connection() {
         ocx: ocx_home.clone(),
         codex: codex_home.clone(),
     };
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -574,7 +573,7 @@ fn rejected_home_authentication_never_becomes_a_stale_sync_success() {
         ocx: ocx_home.clone(),
         codex: codex_home.clone(),
     };
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -685,7 +684,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
     )
     .unwrap();
 
-    let listen_port = pick_ephemeral_link_port().unwrap();
+    let listen_port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
