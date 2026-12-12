@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
+import QuotaSummaryBar, { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
 import { en } from "../src/i18n/en";
-import type { TFn, TKey } from "../src/i18n/shared";
+import { I18nContext, type TFn, type TKey } from "../src/i18n/shared";
 import { freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { buildQuotaSummary } from "../src/quota-summary";
 
@@ -417,4 +417,66 @@ test("active full standard windows show per-window full labels aligned with #951
   const popovers = [...view.container.querySelectorAll(".quota-summary-popover")];
   expect(popovers.some(el => el.textContent?.includes("Weekly 100%") && !el.textContent?.includes("resets"))).toBe(true);
   await view.unmount();
+});
+
+test("mounted QuotaSummaryBar recomputes headline and severity back to weekly 45% once an exhausted 5-hour window crosses its reset without refetching", async () => {
+  const enT = ((key: TKey, params?: Record<string, string | number>) => {
+    let text = String(en[key] ?? key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  }) as unknown as TFn;
+
+  const start = Date.now();
+  const resetAt = start + 150;
+  let fetches = 0;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (!String(input).endsWith("/api/provider-quotas")) throw new Error(`Unexpected fetch: ${String(input)}`);
+    fetches++;
+    return Response.json({
+      reports: [{
+        provider: "openai",
+        label: "OpenAI",
+        updatedAt: start,
+        quota: { weeklyPercent: 45, fiveHourPercent: 100, fiveHourResetAt: resetAt, updatedAt: start },
+      }],
+    });
+  }) as unknown as typeof fetch;
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nContext.Provider value={{ locale: "en", setLocale: () => {}, t: enT }}>
+          <QuotaSummaryBar apiBase="http://localhost:19382-reset" />
+        </I18nContext.Provider>,
+      );
+    });
+
+    const item = () => container.querySelector("li.quota-summary-item");
+    const headlinePct = () => container.querySelector(".quota-summary-pct")?.textContent;
+    expect(Date.now()).toBeLessThan(resetAt);
+    expect(headlinePct()).toBe("100%");
+    expect(item()?.className).toContain("quota-summary-item--critical");
+    expect(container.textContent).toContain("5-hour full");
+    expect(fetches).toBe(1);
+
+    await act(async () => {
+      await Bun.sleep(Math.max(0, resetAt - Date.now()) + 60);
+    });
+
+    expect(headlinePct()).toBe("45%");
+    expect(item()?.className).toContain("quota-summary-item--normal");
+    expect(container.textContent).not.toContain("5-hour full");
+    expect(fetches).toBe(1);
+  } finally {
+    await act(async () => { root.unmount(); });
+    globalThis.fetch = previousFetch;
+  }
 });

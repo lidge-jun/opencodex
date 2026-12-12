@@ -24,7 +24,7 @@ import {
   cmdRoutes,
   cmdStrategy,
 } from "./account-extended";
-import { accountClassificationConfig, apiError, apiJson, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
+import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
   from "./account-api";
 
 export { classifyAccount } from "./account-api";
@@ -144,32 +144,33 @@ function classifyStandardWindow(percent: number | undefined, resetAt: number | u
  *   time evidence to prove current blocking degrades to `window_full` (`quota-window-full`).
  */
 function rowQuotaWindowState(row: AccountRow, now: number): QuotaWindowState {
-  if (row.type === "api-key" || row.quotaUnavailable || !row.quota) return "none";
+  const quota = row.quota ?? cachedStatusQuota(row);
+  if (row.type === "api-key" || row.quotaUnavailable || !quota) return "none";
   if (hasNonEmptyOverageAfterLimit({
     creditsAfterLimit: row.creditsAfterLimit,
     credits: row.credits,
-    quotaCredits: row.quota.credits,
-    creditsUsd: row.quota.creditsUsd,
+    quotaCredits: quota.credits,
+    creditsUsd: quota.creditsUsd,
   })) return "none";
 
-  const shortPercent = row.quota.fiveHourPercent ?? row.quota.shortPercent;
-  const shortResetAt = row.quota.fiveHourResetAt ?? row.quota.shortResetAt;
+  const shortPercent = quota.fiveHourPercent ?? quota.shortPercent;
+  const shortResetAt = quota.fiveHourResetAt ?? quota.shortResetAt;
 
   if (row.type === "codex") {
     const codexQuota: StoredAccountQuota = {
       ...(typeof shortPercent === "number" ? { shortPercent } : {}),
       ...(typeof shortResetAt === "number" ? { shortResetAt } : {}),
-      ...(typeof row.quota.shortObservedAt === "number" ? { shortObservedAt: row.quota.shortObservedAt } : {}),
-      ...(typeof row.quota.weeklyPercent === "number" ? { weeklyPercent: row.quota.weeklyPercent } : {}),
-      ...(typeof row.quota.weeklyResetAt === "number" ? { weeklyResetAt: row.quota.weeklyResetAt } : {}),
-      ...(typeof row.quota.monthlyPercent === "number" ? { monthlyPercent: row.quota.monthlyPercent } : {}),
-      ...(typeof row.quota.monthlyResetAt === "number" ? { monthlyResetAt: row.quota.monthlyResetAt } : {}),
-      updatedAt: row.quota.updatedAt ?? now,
+      ...(typeof quota.shortObservedAt === "number" ? { shortObservedAt: quota.shortObservedAt } : {}),
+      ...(typeof quota.weeklyPercent === "number" ? { weeklyPercent: quota.weeklyPercent } : {}),
+      ...(typeof quota.weeklyResetAt === "number" ? { weeklyResetAt: quota.weeklyResetAt } : {}),
+      ...(typeof quota.monthlyPercent === "number" ? { monthlyPercent: quota.monthlyPercent } : {}),
+      ...(typeof quota.monthlyResetAt === "number" ? { monthlyResetAt: quota.monthlyResetAt } : {}),
+      updatedAt: quota.updatedAt ?? now,
     };
     if (codexUsageLimitResetAt(codexQuota, row.plan, now) !== undefined) return "unavailable";
     const governing: Array<[number | undefined, number | undefined]> = isThirtyDayOnlyCodexPlan(row.plan)
-      ? [[shortPercent, shortResetAt], [row.quota.monthlyPercent, row.quota.monthlyResetAt]]
-      : [[shortPercent, shortResetAt], [row.quota.weeklyPercent, row.quota.weeklyResetAt], [row.quota.monthlyPercent, row.quota.monthlyResetAt]];
+      ? [[shortPercent, shortResetAt], [quota.monthlyPercent, quota.monthlyResetAt]]
+      : [[shortPercent, shortResetAt], [quota.weeklyPercent, quota.weeklyResetAt], [quota.monthlyPercent, quota.monthlyResetAt]];
     return governing.some(([percent, resetAt]) => classifyStandardWindow(percent, resetAt, now) === "window_full")
       ? "window_full"
       : "none";
@@ -179,8 +180,8 @@ function rowQuotaWindowState(row: AccountRow, now: number): QuotaWindowState {
   // vendor-specific `customWindows` into an account-wide unavailability claim.
   const states = [
     classifyStandardWindow(shortPercent, shortResetAt, now),
-    classifyStandardWindow(row.quota.weeklyPercent, row.quota.weeklyResetAt, now),
-    classifyStandardWindow(row.quota.monthlyPercent, row.quota.monthlyResetAt, now),
+    classifyStandardWindow(quota.weeklyPercent, quota.weeklyResetAt, now),
+    classifyStandardWindow(quota.monthlyPercent, quota.monthlyResetAt, now),
   ];
   if (states.includes("unavailable")) return "unavailable";
   if (states.includes("window_full")) return "window_full";

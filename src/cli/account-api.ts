@@ -421,6 +421,17 @@ function projectQuota(quota: CodexQuotaDto | null | undefined): CodexQuotaDto | 
   return projected;
 }
 
+const cachedStatusQuotas = new WeakMap<AccountRow, CodexQuotaDto>();
+
+/**
+ * Cached Codex quota snapshot attached when `/api/codex-auth/accounts` already returned one
+ * on a non-`--quota` read (`list openai`, `current openai`). Kept off the serialized row so
+ * default JSON envelopes and the opt-in QUOTA column stay unchanged.
+ */
+export function cachedStatusQuota(row: AccountRow): (CodexQuotaDto & Partial<ProviderQuota>) | undefined {
+  return cachedStatusQuotas.get(row);
+}
+
 export async function fetchCodexRows(
   deps: AccountDeps,
   baseUrl: string,
@@ -456,41 +467,46 @@ export async function fetchCodexRows(
     ? activeRes.json.autoSwitchThreshold
     : undefined;
   const accounts = Array.isArray(accountsRes.json.accounts) ? accountsRes.json.accounts as CodexAccountDto[] : [];
-  const rows = accounts.map(a => ({
-    provider: "openai",
-    type: "codex" as const,
-    id: a.id,
-    slotId: a.id,
-    slotKind: a.id === "__main__" ? "native-main" as const : "pool" as const,
-    ...(a.slotId === a.id && typeof a.upstreamAccountKey === "string"
-      && /^uai1_[0-9a-f]{64}$/.test(a.upstreamAccountKey)
-      ? { upstreamAccountKey: a.upstreamAccountKey } : {}),
-    label: a.alias ?? a.plan ?? a.email,
-    email: a.email,
-    plan: a.plan,
-    active: a.id === activeId,
-    needsReauth: a.needsReauth,
-    ...projectAccountHealth(a, "openai", a.id),
-    ...(typeof a.creditsAfterLimit === "boolean" ? { creditsAfterLimit: a.creditsAfterLimit } : {}),
-    ...(projectCodexCredits(a.credits) ? { credits: projectCodexCredits(a.credits) } : {}),
-    ...(a.selectionExcludedReason === "plan_excluded" ? {
-      selectionExcludedReason: "plan_excluded" as const,
-      ...(typeof a.selectionExcludedPlan === "string" ? { selectionExcludedPlan: a.selectionExcludedPlan } : {}),
-    } : {}),
-    ...(a.health?.reason === "validation_pending" ? { validationPending: true } : {}),
-    priority: typeof a.priority === "number" ? a.priority : 0,
-    autoSwitchThresholdOverride: typeof a.autoSwitchThresholdOverride === "number"
-      ? a.autoSwitchThresholdOverride
-      : null,
-    paused: a.paused === true,
-    // Unknown display details are dropped defensively; the pause state above is retained.
-    pauseDetails: accountPauseDetailsSchema.safeParse(a.pauseDetails).data,
-    ...(includeQuota ? {
-      quota: projectQuota(a.quota),
-      quotaRefresh: projectCodexQuotaRefreshOutcome(a.quotaRefresh),
-      ...weeklyQuotaConflictsField(a.weeklyQuotaConflicts),
-    } : {}),
-  }));
+  const rows = accounts.map(a => {
+    const projectedQuota = projectQuota(a.quota);
+    const row: AccountRow = {
+      provider: "openai",
+      type: "codex" as const,
+      id: a.id,
+      slotId: a.id,
+      slotKind: a.id === "__main__" ? "native-main" as const : "pool" as const,
+      ...(a.slotId === a.id && typeof a.upstreamAccountKey === "string"
+        && /^uai1_[0-9a-f]{64}$/.test(a.upstreamAccountKey)
+        ? { upstreamAccountKey: a.upstreamAccountKey } : {}),
+      label: a.alias ?? a.plan ?? a.email,
+      email: a.email,
+      plan: a.plan,
+      active: a.id === activeId,
+      needsReauth: a.needsReauth,
+      ...projectAccountHealth(a, "openai", a.id),
+      ...(typeof a.creditsAfterLimit === "boolean" ? { creditsAfterLimit: a.creditsAfterLimit } : {}),
+      ...(projectCodexCredits(a.credits) ? { credits: projectCodexCredits(a.credits) } : {}),
+      ...(a.selectionExcludedReason === "plan_excluded" ? {
+        selectionExcludedReason: "plan_excluded" as const,
+        ...(typeof a.selectionExcludedPlan === "string" ? { selectionExcludedPlan: a.selectionExcludedPlan } : {}),
+      } : {}),
+      ...(a.health?.reason === "validation_pending" ? { validationPending: true } : {}),
+      priority: typeof a.priority === "number" ? a.priority : 0,
+      autoSwitchThresholdOverride: typeof a.autoSwitchThresholdOverride === "number"
+        ? a.autoSwitchThresholdOverride
+        : null,
+      paused: a.paused === true,
+      // Unknown display details are dropped defensively; the pause state above is retained.
+      pauseDetails: accountPauseDetailsSchema.safeParse(a.pauseDetails).data,
+      ...(includeQuota ? {
+        quota: projectedQuota,
+        quotaRefresh: projectCodexQuotaRefreshOutcome(a.quotaRefresh),
+        ...weeklyQuotaConflictsField(a.weeklyQuotaConflicts),
+      } : {}),
+    };
+    if (!includeQuota && projectedQuota) cachedStatusQuotas.set(row, projectedQuota);
+    return row;
+  });
   return { rows, activeId, autoSwitchThreshold, status: 200 };
 }
 

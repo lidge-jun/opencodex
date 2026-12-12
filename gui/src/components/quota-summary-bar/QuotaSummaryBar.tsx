@@ -142,9 +142,9 @@ function usePopoverPlacement(open: boolean, anchorRef: RefObject<HTMLElement | n
   }, [open, anchorRef, popoverRef]);
 }
 
-function QuotaSummaryItem({ row, t, locale, now }: { row: QuotaSummaryRow; t: TFn; locale: Locale; now?: number }) {
+function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSummaryRow; t: TFn; locale: Locale; now?: number; parentClock?: number }) {
   const [clock, setClock] = useState(Date.now);
-  const effectiveNow = now ?? clock;
+  const effectiveNow = now ?? Math.max(clock, parentClock ?? 0);
   const currentTime = Math.max(effectiveNow, row.passive ? row.updatedAt ?? 0 : 0);
   useEffect(() => {
     if (now !== undefined) return;
@@ -158,7 +158,17 @@ function QuotaSummaryItem({ row, t, locale, now }: { row: QuotaSummaryRow; t: TF
       ? window.setInterval(() => setClock(Date.now()), row.passive ? 60_000 : 1000)
       : undefined;
     const next = resets.length ? Math.min(...resets) : undefined;
-    const timeout = next === undefined ? undefined : window.setTimeout(() => setClock(Date.now()), Math.min(2_147_483_647, Math.max(0, next - Date.now())));
+    let timeout: number | undefined;
+    const arm = () => {
+      if (next === undefined) return;
+      const remaining = next - Date.now();
+      if (remaining <= 0) {
+        setClock(Date.now());
+        return;
+      }
+      timeout = window.setTimeout(arm, Math.min(2_147_483_647, remaining));
+    };
+    arm();
     return () => {
       if (interval !== undefined) window.clearInterval(interval);
       if (timeout !== undefined) window.clearTimeout(timeout);
@@ -354,7 +364,7 @@ const NO_OVERFLOW: ScrollEdges = { overflow: false, atStart: true, atEnd: true }
  * The provider chips on one scrolling row with « / » paging. Exported for tests; the bar
  * supplies the rows it derived from `/api/provider-quotas`.
  */
-export function QuotaSummaryChips({ rows, t, locale, now }: { rows: QuotaSummaryRow[]; t: TFn; locale: Locale; now?: number }) {
+export function QuotaSummaryChips({ rows, t, locale, now, clock }: { rows: QuotaSummaryRow[]; t: TFn; locale: Locale; now?: number; clock?: number }) {
   const listRef = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState<ScrollEdges>(NO_OVERFLOW);
 
@@ -419,7 +429,7 @@ export function QuotaSummaryChips({ rows, t, locale, now }: { rows: QuotaSummary
         </button>
       )}
       <ul ref={listRef} className="quota-summary-list" onScroll={measure}>
-        {rows.map(row => <QuotaSummaryItem key={row.passive ? JSON.stringify([row.provider, row.passive.keyId, row.passive.model]) : row.provider} row={row} t={t} locale={locale} now={now} />)}
+        {rows.map(row => <QuotaSummaryItem key={row.passive ? JSON.stringify([row.provider, row.passive.keyId, row.passive.model]) : row.provider} row={row} t={t} locale={locale} now={now} parentClock={clock} />)}
       </ul>
       {edges.overflow && (
         <button
@@ -454,17 +464,37 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
   );
 
   const data = resource.data;
-  // Re-render at an observed Muse reset so the exhausted row leaves without waiting for a successful poll.
+  // Re-render when an observed Muse window or any active full standard window resets so headline,
+  // severity, and full-window labels update together without waiting for a poll.
   const [clock, setClock] = useState(Date.now);
+  const reports = data ? withoutExpiredMuseObservation(data.reports, clock) : null;
+  const rows = reports ? buildQuotaSummary(reports, provider => formatProviderDisplayName(provider, t), clock) : [];
   const observedResetAt = data ? museObservationResetAt(data.reports) : undefined;
+  const resetCandidates: number[] = [];
+  if (observedResetAt !== undefined && observedResetAt > clock) resetCandidates.push(observedResetAt);
+  for (const row of rows) {
+    for (const window of row.windows) {
+      if (isActiveFullStandardWindow(window, clock) && window.resetAt !== undefined && window.resetAt > clock) {
+        resetCandidates.push(window.resetAt);
+      }
+    }
+  }
+  const nextResetAt = resetCandidates.length > 0 ? Math.min(...resetCandidates) : undefined;
   useEffect(() => {
-    if (observedResetAt === undefined || clock >= observedResetAt) return;
-    const timer = window.setTimeout(() => setClock(Date.now()), Math.max(0, observedResetAt - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [observedResetAt, clock]);
+    if (nextResetAt === undefined) return;
+    let timer: number | undefined;
+    const arm = () => {
+      const remaining = nextResetAt - Date.now();
+      if (remaining <= 0) {
+        setClock(Date.now());
+        return;
+      }
+      timer = window.setTimeout(arm, Math.min(2_147_483_647, remaining));
+    };
+    arm();
+    return () => { if (timer !== undefined) window.clearTimeout(timer); };
+  }, [nextResetAt]);
   if (!data) return null;
-  const reports = withoutExpiredMuseObservation(data.reports, clock);
-  const rows = buildQuotaSummary(reports, provider => formatProviderDisplayName(provider, t), clock);
   for (const passive of data.passive ?? []) {
     rows.push({ provider: passive.provider, label: `${formatProviderDisplayName(passive.provider, t)} · ${t("quotaSummary.account", { n: passive.account })} · ${passive.model}`,
       headline: { id: "passive", severity: "normal" }, windows: [], updatedAt: data.fetchedAt, observed: true, severity: "normal", passive });
@@ -474,7 +504,7 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
 
   return (
     <section className="quota-summary-bar" aria-label={t("quotaSummary.aria")} ref={publishStickyTop}>
-      <QuotaSummaryChips rows={rows} t={t} locale={locale} />
+      <QuotaSummaryChips rows={rows} t={t} locale={locale} clock={clock} />
       <span
         className={`quota-summary-updated${stale ? " quota-summary-updated--stale" : ""}`}
         title={stale ? t("quotaSummary.refreshFailed") : undefined}

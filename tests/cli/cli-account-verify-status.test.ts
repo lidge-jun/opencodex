@@ -157,6 +157,78 @@ describe("ocx account CLI verify status", () => {
     expect(listHuman.stdout).toContain("unavailable(quota-exhausted)");
     expect(listHuman.stdout).toContain("paid-credits: on");
   });
+
+  test("default list openai and current openai report cached Codex exhaustion without changing columns, JSON shape, or refresh behavior", async () => {
+    const future = Date.now() + 3_600_000;
+    const seenUrls: string[] = [];
+    const deps = (accounts: Record<string, unknown>[]): AccountDeps => ({
+      baseUrl: "http://127.0.0.1:10100",
+      loadConfigImpl: () => ({
+        port: 10100, defaultProvider: "openai",
+        providers: {
+          openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", codexAccountMode: "pool" },
+        },
+      }) as OcxConfig,
+      fetchImpl: (async (url) => {
+        seenUrls.push(String(url));
+        const path = new URL(String(url)).pathname;
+        if (path === "/api/codex-auth/active") return Response.json({ activeCodexAccountId: accounts[0]?.id ?? null });
+        return Response.json({ accounts });
+      }) as typeof fetch,
+    });
+    const runWith = async (accounts: Record<string, unknown>[], args: string[]) => {
+      const stdout: string[] = [];
+      const originalLog = console.log;
+      console.log = (...values: unknown[]) => { stdout.push(values.join(" ")); };
+      try { return { code: await cmdAccount(args, deps(accounts)), stdout: stdout.join("\n") }; }
+      finally { console.log = originalLog; }
+    };
+
+    const fullAccount = {
+      id: "acct_full",
+      plan: "plus",
+      active: true,
+      quota: { weeklyPercent: 100, weeklyResetAt: future },
+      quotaRefresh: { status: "ok" },
+    };
+
+    const listDefault = await runWith([fullAccount], ["list", "openai"]);
+    expect(listDefault.code).toBe(0);
+    expect(listDefault.stdout.split("\n")[0]).not.toContain("QUOTA");
+    expect(listDefault.stdout).toContain("selected unavailable(quota-exhausted)");
+
+    const currentDefault = await runWith([fullAccount], ["current", "openai"]);
+    expect(currentDefault.code).toBe(0);
+    expect(currentDefault.stdout.split("\n")[0]).not.toContain("QUOTA");
+    expect(currentDefault.stdout).toContain("selected unavailable(quota-exhausted)");
+
+    const listJson = await runWith([fullAccount], ["list", "openai", "--json"]);
+    expect(listJson.code).toBe(0);
+    const listRow = JSON.parse(listJson.stdout).accounts[0];
+    expect(listRow).not.toHaveProperty("quota");
+    expect(listRow).not.toHaveProperty("quotaRefresh");
+
+    const currentJson = await runWith([fullAccount], ["current", "openai", "--json"]);
+    expect(currentJson.code).toBe(0);
+    const currentRow = JSON.parse(currentJson.stdout).account;
+    expect(currentRow).not.toHaveProperty("quota");
+    expect(currentRow).not.toHaveProperty("quotaRefresh");
+
+    expect(seenUrls.some(url => url.includes("refresh=1"))).toBe(false);
+
+    const expiredAccount = {
+      id: "acct_expired",
+      plan: "plus",
+      active: true,
+      quota: { weeklyPercent: 100, weeklyResetAt: Date.now() - 60_000 },
+    };
+    const expiredList = await runWith([expiredAccount], ["list", "openai"]);
+    const expiredCurrent = await runWith([expiredAccount], ["current", "openai"]);
+    expect(expiredList.stdout).not.toContain("unavailable(quota-exhausted)");
+    expect(expiredList.stdout).not.toContain("quota-window-full");
+    expect(expiredCurrent.stdout).not.toContain("unavailable(quota-exhausted)");
+    expect(expiredCurrent.stdout).not.toContain("quota-window-full");
+  });
 });
 
 function listingHarness(accounts: Record<string, unknown>[] = []) {
