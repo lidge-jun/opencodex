@@ -55,6 +55,7 @@ import {
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_RESERVE_MODEL,
   NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS,
   NATIVE_OPENAI_MODELS,
@@ -85,6 +86,7 @@ export {
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS,
   NATIVE_OPENAI_MODELS,
   SELF_DESCRIBED_NATIVE_OPENAI_MODELS,
@@ -110,6 +112,7 @@ export const DOCUMENTED_NATIVE_OPENAI_ADDITIONS = [
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
 ];
 
 export function configuredNativeAliasSlugs(
@@ -222,6 +225,7 @@ export const NATIVE_OPENAI_CONTEXT_OVERRIDES: Record<string, { contextWindow?: n
   [NATIVE_GPT61_TERRA_MODEL]: { ...NATIVE_GPT61_TERRA_CONTEXT },
   [NATIVE_GPT62_SOL_MODEL]: { ...NATIVE_GPT6_CONTEXT, contextWindow: 500_000 },
   [NATIVE_GPT62_ASTRA_MODEL]: { ...NATIVE_GPT6_CONTEXT },
+  [NATIVE_GPT63_ASTRA_MODEL]: { ...NATIVE_GPT6_CONTEXT },
   // Astra Minor borrows Astra's row, so it inherits Astra's numbers. No account we hold can reach
   // it, so this is inheritance, not a measurement.
   [NATIVE_GPT6_ASTRA_MINOR_MODEL]: { ...NATIVE_GPT6_CONTEXT },
@@ -775,7 +779,7 @@ export function shouldUpgradeToUpstreamEntry(entry: RawEntry): boolean {
 // field still holds what the earlier build wrote, so any user edit keeps the row: borrowed fields
 // must equal the template, and build-derived fields must hold the exact values those builds wrote
 // (checked against rows generated at c320932c19^, the commit before GPT-6.2 was pinned).
-const HISTORICAL_CONFIGURED_TEMPLATES = [NATIVE_GPT61_SOL_MODEL, NATIVE_GPT6_SOL_MODEL] as const;
+const HISTORICAL_CONFIGURED_TEMPLATES = [NATIVE_GPT62_SOL_MODEL, NATIVE_GPT61_SOL_MODEL, NATIVE_GPT6_SOL_MODEL] as const;
 const HISTORICAL_CONFIGURED_DESCRIPTION = /^OpenAI native model added through providers\.openai\.models; uses GPT-[0-9.]+-Sol capabilities\.$/;
 const IDENTITY_FALLBACK_FIELDS: ReadonlySet<string> = new Set(["slug", "display_name", "description"]);
 // A Map, so a persisted key such as `constructor` never resolves to an inherited property.

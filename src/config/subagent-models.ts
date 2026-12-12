@@ -6,15 +6,16 @@ import {
   NATIVE_GPT61_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
 } from "../codex/catalog/native-models";
 
-export const SUBAGENT_MODELS_VERSION = 4;
+export const SUBAGENT_MODELS_VERSION = 5;
 
 /**
- * Native featured defaults: GPT-6.2 Astra, GPT-6.2 Sol and GPT-6 Luna. Codex advertises at most
+ * Native featured defaults: GPT-6.3 Astra, GPT-6.2 Sol and GPT-6 Luna. Codex advertises at most
  * five picker-visible rows.
  */
-export const DEFAULT_SUBAGENT_MODELS = [NATIVE_GPT62_ASTRA_MODEL, NATIVE_GPT62_SOL_MODEL, NATIVE_GPT6_LUNA_MODEL];
+export const DEFAULT_SUBAGENT_MODELS = [NATIVE_GPT63_ASTRA_MODEL, NATIVE_GPT62_SOL_MODEL, NATIVE_GPT6_LUNA_MODEL];
 
 /** Bare native families the version-2 upgrade removes from a roster. */
 const RETIRED_ROSTER_FAMILY = /^gpt-5\.[56](?:-|$)/;
@@ -55,6 +56,11 @@ const ROSTER_V4_SUCCESSORS = new Map([
   [NATIVE_GPT61_SOL_MODEL, NATIVE_GPT62_SOL_MODEL],
 ]);
 
+// V5 advances bare GPT-6.2 Astra to GPT-6.3 Astra while keeping qualified ids and earlier user re-selections.
+const ROSTER_V5_SUCCESSORS = new Map([
+  [NATIVE_GPT62_ASTRA_MODEL, NATIVE_GPT63_ASTRA_MODEL],
+]);
+
 function upgradeRosterRows(models: readonly string[], successors: ReadonlyMap<string, string>): string[] {
   return [...new Set(models.map(model => successors.get(model) ?? model))];
 }
@@ -78,7 +84,8 @@ export function migrateSubagentModels(config: OcxConfig): boolean {
   }
   if (config.subagentModels !== undefined) {
     if (version < 3) config.subagentModels = upgradeRosterRows(config.subagentModels, ROSTER_V3_SUCCESSORS);
-    config.subagentModels = upgradeRosterRows(config.subagentModels, ROSTER_V4_SUCCESSORS);
+    if (version < 4) config.subagentModels = upgradeRosterRows(config.subagentModels, ROSTER_V4_SUCCESSORS);
+    config.subagentModels = upgradeRosterRows(config.subagentModels, ROSTER_V5_SUCCESSORS);
   }
   config.subagentModelsVersion = SUBAGENT_MODELS_VERSION;
   return true;
