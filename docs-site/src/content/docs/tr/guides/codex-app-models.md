@@ -50,7 +50,7 @@ aynı modeli `openai/gpt-daybreak-blue-latest` olarak ortaya çıkarabilir:
 ```
 
 Yalnızca bu tam sağlayıcı, uç nokta ve model kimliği sabitlenmiş Sol yetenek
-anlık görüntüsünü alır: varsayılan bağlam 272.000, otomatik sıkıştırma eşiği 244.800 tokendir. Bağlam 922.000 olarak ayarlandığında eşik 829.800 olur. Bu satır ayrıca yerel akıl
+anlık görüntüsünü alır: varsayılan bağlam 272.000, otomatik sıkıştırma eşiği 244.800 tokendir. Bağlam 872.000 olarak ayarlandığında eşik 784.800 olur. Bu satır ayrıca yerel akıl
 yürütme düzeylerini ve Codex araç meta verilerini devralır. OpenCodex önce hesabın `gpt-daybreak-blue-latest` erişimini doğrular,
 ardından hesabın `daybreak_blue` için sunduğu en yeni modeli gönderir. OpenAI (Codex login) sağlayıcı ayarlarında belirli bir model seçilebilir. Kayıtlarda `wireModel` gönderilen modeli,
 `servedModel` ise üst hizmetin yanıtta belirttiği ve OpenCodex'in kaydedebildiği modeli gösterir.
@@ -85,7 +85,7 @@ bir etikettir:
 gpt-5.6-sol                         # Pool veya Direct üzerinden yalın Codex girişi rotası
 <seçici>/gpt-5.6-sol                # bu seçici tarafından eşlenen saklanan Codex hesabı
 openai-apikey/gpt-5.6-sol           # API anahtarı
-openai/gpt-daybreak-blue-latest     # açık Codex iletme özel satırı (varsayılan 272.000, en fazla 922.000)
+openai/gpt-daybreak-blue-latest     # açık Codex iletme özel satırı (varsayılan 272.000, en fazla 872.000)
 <seçici>/gpt-daybreak-blue-latest   # kullanılabilir olduğunda gözlemlenen hesap nitelikli yerel kimlik
 openai-apikey/daybreak-blue-latest  # ayrı API anahtarı rotası (1.050.000 / 922.000)
 ```
@@ -157,9 +157,9 @@ meta verileri sağladığı GPT-5.6 için kullanılır.
 
 | Rota | Seçici kimlikleri ve katalog meta verileri |
 | --- | --- |
-| Codex girişi (hesap nitelikli satırlar devre dışı) | `gpt-5.6-sol`, `gpt-5.6-terra` ve `gpt-5.6-luna` gibi yalın yerel kimlikler; Pool veya Direct `codexAccountMode` aracılığıyla seçilir. GPT-5.6 satırlarının varsayılan bağlam penceresi 272.000 tokendir ve 922.000 tokene kadar genişletilebilir. `gpt-6.1-terra`: varsayılan bağlam 500,000 / uzun bağlam 872,000. |
+| Codex girişi (hesap nitelikli satırlar devre dışı) | `gpt-5.6-sol`, `gpt-5.6-terra` ve `gpt-5.6-luna` gibi yalın yerel kimlikler; Pool veya Direct `codexAccountMode` aracılığıyla seçilir. GPT-5.6 satırlarının varsayılan bağlam penceresi 272.000 tokendir ve 872.000 tokene kadar genişletilebilir. `gpt-6.1-terra`: varsayılan bağlam 500,000 / uzun bağlam 872,000. |
 | Codex girişi (uygun seçicilerle hesap nitelikli satırlar etkin) | Uygun seçici ve desteklenen yerel model başına bir `<seçici>/<yerel-openai-modeli>` satırı; her satır yalnızca eşlenen hesabını kullanır ve yalın yerel satırlar seçiciden gizlenir. Yerel meta veriler ve bağlam pencereleri korunur. |
-| Codex girişi (açık Daybreak iletme satırı) | Yalnızca tam `customModels` satırı kurallı `openai` sağlayıcısında yapılandırıldığında `openai/gpt-daybreak-blue-latest`. Daybreak erişimini doğrular, seçilen Blue uyumlu modeli gönderir ve sabitlenmiş Sol yetenek anlık görüntüsünü kullanır (varsayılan bağlam 272.000, otomatik sıkıştırma 244.800; genişletilmiş bağlam 922.000, otomatik sıkıştırma 829.800). |
+| Codex girişi (açık Daybreak iletme satırı) | Yalnızca tam `customModels` satırı kurallı `openai` sağlayıcısında yapılandırıldığında `openai/gpt-daybreak-blue-latest`. Daybreak erişimini doğrular, seçilen Blue uyumlu modeli gönderir ve sabitlenmiş Sol yetenek anlık görüntüsünü kullanır (varsayılan bağlam 272.000, otomatik sıkıştırma 244.800; genişletilmiş bağlam 872.000, otomatik sıkıştırma 784.800). |
 | OpenAI (API anahtarı) | Ad alanlı modeller arasında `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, `*-pro` sanal kimlikleri ve Daybreak takma adları bulunur (1,050,000 bağlam; 922,000 maksimum girdi). `openai-apikey/gpt-6.1-terra` için bağlam 1,050,000, maksimum çıktı 128,000’dır. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (922.000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |

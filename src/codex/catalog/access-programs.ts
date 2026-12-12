@@ -31,7 +31,8 @@ function applyBuiltInCapabilities(
   const configured = nativeOpenAiConfiguredContextLimit(slug, limits);
   const window = Math.min(narrowNativeOpenAiContextWindow(defaultWindow, slug, limits) ?? defaultWindow, maximum);
   const retained = incoming.context_window === window ? incoming.auto_compact_token_limit : undefined;
-  const budget = clampAutoCompactTokenLimit(window, fallback?.maxInputTokens, limits.modelAutoCompactTokenLimits?.[slug]);
+  const maxInputTokens = roster.max_context_window !== undefined ? maximum : fallback?.maxInputTokens;
+  const budget = clampAutoCompactTokenLimit(window, maxInputTokens, limits.modelAutoCompactTokenLimits?.[slug]);
   entry.context_window = window;
   entry.max_context_window = Math.min(configured ?? maximum, maximum);
   entry.auto_compact_token_limit = typeof retained === "number" && Number.isSafeInteger(retained) && retained > 0

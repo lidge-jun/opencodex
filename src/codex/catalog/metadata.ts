@@ -55,6 +55,7 @@ import {
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_RESERVE_MODEL,
   NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS,
   NATIVE_OPENAI_MODELS,
@@ -85,6 +86,7 @@ export {
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS,
   NATIVE_OPENAI_MODELS,
   SELF_DESCRIBED_NATIVE_OPENAI_MODELS,
@@ -110,6 +112,7 @@ export const DOCUMENTED_NATIVE_OPENAI_ADDITIONS = [
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
 ];
 
 export function configuredNativeAliasSlugs(
@@ -176,13 +179,13 @@ export function isUnsupportedOpenAiNativeSlug(slug: string): boolean {
 export const NATIVE_GPT56_CONTEXT_WINDOW = 272_000;
 
 /**
- * Hard ceiling: the largest input the native GPT-5.6 family actually accepts (measured).
+ * ChatGPT Codex-login native ceiling for the GPT-5.6 family.
  *
- * Equal to the advertised window above rather than below it, because that window is already
- * capped under this ceiling. The clamp stays because routed and API-key rows carry the same
- * family at a 1,050,000 window, where 90% (945,000) WOULD overshoot this limit.
+ * Matches ChatGPT's live `/backend-api/codex/models` `max_context_window: 872000` (the same
+ * 872,000 ceiling every GPT-6.x native ships). API-key rows separately retain their 1,050,000 /
+ * 922,000 public API contract in the provider registry.
  */
-export const NATIVE_GPT56_MAX_INPUT_TOKENS = 922_000;
+export const NATIVE_GPT56_MAX_INPUT_TOKENS = 872_000;
 
 /** User-facing 1M opt-in: the largest window the native 5.6 family may advertise. */
 export const NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW = NATIVE_GPT56_MAX_INPUT_TOKENS;
@@ -222,6 +225,7 @@ export const NATIVE_OPENAI_CONTEXT_OVERRIDES: Record<string, { contextWindow?: n
   [NATIVE_GPT61_TERRA_MODEL]: { ...NATIVE_GPT61_TERRA_CONTEXT },
   [NATIVE_GPT62_SOL_MODEL]: { ...NATIVE_GPT6_CONTEXT, contextWindow: 500_000 },
   [NATIVE_GPT62_ASTRA_MODEL]: { ...NATIVE_GPT6_CONTEXT },
+  [NATIVE_GPT63_ASTRA_MODEL]: { ...NATIVE_GPT6_CONTEXT },
   // Astra Minor borrows Astra's row, so it inherits Astra's numbers. No account we hold can reach
   // it, so this is inheritance, not a measurement.
   [NATIVE_GPT6_ASTRA_MINOR_MODEL]: { ...NATIVE_GPT6_CONTEXT },
@@ -775,7 +779,7 @@ export function shouldUpgradeToUpstreamEntry(entry: RawEntry): boolean {
 // field still holds what the earlier build wrote, so any user edit keeps the row: borrowed fields
 // must equal the template, and build-derived fields must hold the exact values those builds wrote
 // (checked against rows generated at c320932c19^, the commit before GPT-6.2 was pinned).
-const HISTORICAL_CONFIGURED_TEMPLATES = [NATIVE_GPT61_SOL_MODEL, NATIVE_GPT6_SOL_MODEL] as const;
+const HISTORICAL_CONFIGURED_TEMPLATES = [NATIVE_GPT62_SOL_MODEL, NATIVE_GPT61_SOL_MODEL, NATIVE_GPT6_SOL_MODEL] as const;
 const HISTORICAL_CONFIGURED_DESCRIPTION = /^OpenAI native model added through providers\.openai\.models; uses GPT-[0-9.]+-Sol capabilities\.$/;
 const IDENTITY_FALLBACK_FIELDS: ReadonlySet<string> = new Set(["slug", "display_name", "description"]);
 // A Map, so a persisted key such as `constructor` never resolves to an inherited property.
@@ -783,6 +787,8 @@ const HISTORICAL_DERIVED_FALLBACK_VALUES: ReadonlyMap<string, ReadonlyArray<unkn
   ["shell_type", ["unified_exec"]],
   ["effective_context_window_percent", [95]],
   ["opencodex_native_source_priority", [1]],
+  // Configured natives receive NATIVE_GPT6_CONTEXT (272k) even when the Sol template ships 500k.
+  ["context_window", [NATIVE_GPT6_CONTEXT.contextWindow]],
   // 90% of the 272,000-token window configured natives received.
   ["auto_compact_token_limit", [244_800]],
   // Written only when WebSockets were enabled, and then as the template's own value.
