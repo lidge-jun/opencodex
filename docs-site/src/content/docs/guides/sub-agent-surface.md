@@ -386,7 +386,10 @@ featured models, the next rows take the remaining slots; see
 
 ### Do mode changes affect running sessions?
 
-No. Start a new Codex session after changing the mode. If a long-running App host still shows stale
+Catalog selection applies to new sessions; a running session keeps the surface it started with.
+The plaintext compiler is different: it follows the current setting for later eligible requests,
+including those from existing V2 sessions. Start a new Codex session after changing the catalog
+mode. If a long-running App host still shows stale
 catalog state, run `ocx sync` and restart that Codex surface.
 
 ### What happens when opencodex cannot trust the catalog?
@@ -441,7 +444,9 @@ OpenAI models retain their real context windows.
 The experimental `plaintextV2AgentMessages` field is unset in a fresh config. Explicit `true` or the separately selected `v2-plaintext` mode enables the compiler. That mode also selects V2 for new chats without enabling the global override; leaving it preserves the independent field. Compilation follows the current setting on subsequent eligible requests, including existing V2 sessions. Existing ciphertext is not decrypted or stored history rewritten, and disabling does not delete retained copies. The caller must use the Responses wire, and the final destination must use
 `adapter: "openai-responses"`, `authMode: "forward"`, and the exact base URL
 `https://chatgpt.com/backend-api/codex`. OpenAI API-key providers, custom compatible gateways,
-routes to other providers, and non-Responses callers are excluded. For an eligible new native
+routes to other providers, and non-Responses callers are excluded by default. The experimental
+`OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` process flag adds only a key-authenticated `openai-responses` provider posting to
+`https://api.openai.com/v1/responses`. For an eligible new native
 ChatGPT v2 tool call, the option assigns request-scoped aliases to the namespace and three reserved
 message-tool names, removes the message marker, and restores the original identities in the
 response. It handles

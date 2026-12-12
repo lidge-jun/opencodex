@@ -23,7 +23,7 @@ import { shouldPreparePlaintextV2AgentMessages } from "../../responses/plaintext
 import { isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { hasValidatedActiveReasoningEffort } from "../../responses/parser";
 import { responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
-import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { isCanonicalOpenAiForwardProvider, supportsPlaintextV2AgentMessages, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { applyOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { renameRoutedIdentityInContext } from "../../adapters/identity";
 import {
@@ -229,7 +229,7 @@ export async function applyFinalRouteRequestNormalization(args: {
     enabled: parsed._plaintextV2Decision === true
       && isPlaintextV2AgentMessagesEnabledForModel(config, logCtx.requestedModel ?? responseModelId),
     inboundWire,
-    canonicalChatGpt: isCanonicalOpenAiForwardProvider(route.provider),
+    supportedDestination: supportsPlaintextV2AgentMessages(route.provider),
     requestBody: parsed._rawBody,
   });
   if (parsed._plaintextV2AgentMessages) parsed._plaintextV2EverPrepared = true;

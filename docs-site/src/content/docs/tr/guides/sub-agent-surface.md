@@ -309,7 +309,9 @@ Codex sunduğu en fazla beş yuvayı katalogdan önceliğe göre doldurur. Beşt
 
 ### Mod değişiklikleri çalışan oturumları etkiler mi?
 
-Hayır. Modu değiştirdikten sonra yeni bir Codex oturumu başlatın. Uzun süredir
+Katalog seçimi yeni oturumlara uygulanır; çalışan bir oturum başladığı arayüzü korur. Düz metin
+derleyicisi farklıdır: mevcut V2 oturumlarındakiler dahil sonraki uygun isteklerde geçerli ayarı
+izler. Katalog modunu değiştirdikten sonra yeni bir Codex oturumu başlatın. Uzun süredir
 çalışan bir App ana bilgisayarı hala eski katalog durumunu gösteriyorsa `ocx
 sync` çalıştırın ve bu Codex arayüzünü yeniden başlatın.
 
@@ -370,6 +372,8 @@ saklanan kopyaları silmez. Çağıran Responses protokolünü kullanmalı ve so
 `adapter: "openai-responses"`, `authMode: "forward"` ve tam
 `https://chatgpt.com/backend-api/codex` adresine sahip kurallı ChatGPT rotası olmalıdır;
 API anahtarlı OpenAI sağlayıcıları, özel ağ geçitleri, diğer sağlayıcılar ve Responses
-dışı çağıranlar hariçtir. Görev metni Codex geçmişinde, sağlayıcı isteklerinde ve
+dışı çağıranlar varsayılan olarak hariçtir. Deneysel `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` süreç bayrağı yalnızca
+`https://api.openai.com/v1/responses` adresine gönderen, anahtarla kimlik doğrulayan bir `openai-responses`
+sağlayıcısı ekler. Görev metni Codex geçmişinde, sağlayıcı isteklerinde ve
 yerel yanıt/hata ayıklama durumunda kalabilir; HTTPS şifrelemesi korunur.
 Ayrıntılar için [ajan yapılandırmasına](/tr/reference/configuration/agents/#düz-metin-v2-ajan-mesajları) bakın.

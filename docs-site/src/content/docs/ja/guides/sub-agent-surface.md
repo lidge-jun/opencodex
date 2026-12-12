@@ -220,4 +220,4 @@ Codex は最大 5 つの提示枠を、カタログから priority 順に埋め�
 
 モデル コンテキストの上限は、サブエージェント モードから独立しています。 「モデル」ページで設定します。ネイティブ OpenAI モデルは、実際のコンテキスト ウィンドウを保持します。
 
-実験的な `plaintextV2AgentMessages` は新規設定では未設定です。明示的な `true` または独立した `v2-plaintext` モードのどちらでもコンパイラーが有効になり、モードを離れても独立したフラグは保持されます。呼び出し元は Responses を使い、最終送信先は `adapter: "openai-responses"`、`authMode: "forward"`、ベース URL `https://chatgpt.com/backend-api/codex` の正規 ChatGPT 経路である必要があります。他のプロバイダー、互換ゲートウェイ、非 Responses 呼び出しは対象外です。既存の暗号文は復号せず履歴も書き換えず、無効化しても保持済みのコピーは削除しません。[詳細](/reference/configuration/agents/#plaintext-v2-agent-messages)を参照してください。
+実験的な `plaintextV2AgentMessages` は新規設定では未設定です。明示的な `true` または独立した `v2-plaintext` モードのどちらでもコンパイラーが有効になり、モードを離れても独立したフラグは保持されます。呼び出し元は Responses を使い、最終送信先は `adapter: "openai-responses"`、`authMode: "forward"`、ベース URL `https://chatgpt.com/backend-api/codex` の正規 ChatGPT 経路である必要があります。既定では、他のプロバイダー、互換ゲートウェイ、非 Responses 呼び出しは対象外です。実験的なプロセスフラグ `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` は、`https://api.openai.com/v1/responses` に送信するキー認証の `openai-responses` プロバイダーだけを追加します。既存の暗号文は復号せず履歴も書き換えず、無効化しても保持済みのコピーは削除しません。[詳細](/reference/configuration/agents/#plaintext-v2-agent-messages)を参照してください。
