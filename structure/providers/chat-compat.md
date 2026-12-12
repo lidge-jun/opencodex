@@ -9,6 +9,15 @@ Native Codex Spark-specific request exceptions are absent. General Lite and name
 remain shared [Responses compatibility](../transports/responses.md#responses-httpsse), including
 other providers whose models happen to share a name fragment.
 
+## Qwen sFNX Code Mode continuation
+
+For `qwen3.8-flash-sfnx-arena`, `src/adapters/openai-chat/qwen-code-mode.ts` adds a polling
+reminder to the outbound copy of the latest `exec` result when the visible catalog offers
+Code Mode. A pending receipt or a trailing Desktop status identifying one running command
+supplies the ID. A completed receipt, conflicting status or later user turn suppresses the
+hint. The adapter keeps assistant XML as text. Coverage lives in
+`tests/adapters/exec-tool-result-normalize.test.ts`.
+
 ## Chronological in-conversation instructions
 
 `src/adapters/openai-chat/messages.ts` keeps text-only timeline developer messages in their

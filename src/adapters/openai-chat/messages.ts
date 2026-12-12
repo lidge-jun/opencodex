@@ -3,6 +3,7 @@ import { reasoningDetailSegmentForWire } from "./response-events";
 import { translatedChatDeveloperWireRole } from "./developer-role";
 import { singleLeadingSystemMessages } from "./single-system";
 import { limitMistralChatImages } from "./mistral-image-limit";
+import { qwenExecPollHint } from "./qwen-code-mode";
 import { isVolcengineArkPaygChatTarget } from "./tool-schema";
 import { contentPartsToText } from "../image";
 import { EMPTY_TOOL_OUTPUT_ANNOTATION, isWhitespaceOnlyTextPartArray } from "../empty-tool-output-annotation";
@@ -215,6 +216,8 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
     out.push({ role: "system", content: sys });
   }
 
+  const poll = toolCatalogNudge && parsed.modelId === "qwen3.8-flash-sfnx-arena"
+    ? qwenExecPollHint(parsed) : undefined;
   for (const msg of context.messages) {
     switch (msg.role) {
       case "user":
@@ -380,11 +383,13 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
       case "toolResult": {
         let toolCallId = msg.toolCallId;
         const matchIdx = toolCallId ? pendingToolCalls.findIndex(c => c.id === toolCallId) : -1;
+        let text = toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true);
+        if (poll?.result === msg && (matchIdx >= 0 || answeredToolResults.has(toolCallId))) text += poll.hint;
         if (matchIdx >= 0 && toolCallId) {
           const toolMsg = {
             role: "tool",
             tool_call_id: toolCallId,
-            content: toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true),
+            content: text,
           };
           out.push(toolMsg);
           answeredToolResults.set(toolCallId, toolMsg);
@@ -402,7 +407,6 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           && !pendingToolCalls.some(c => c.id === toolCallId)
         ) {
           const answer = answeredToolResults.get(toolCallId)!;
-          const text = toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true);
           if (out[out.length - 1] === answer && deferredBarrierMessages.length === 0) {
             // Adjacent results can share one reply without moving anything across a later turn.
             appendAnsweredToolResultText(answer, text);
@@ -467,7 +471,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           const toolMsg = {
             role: "tool",
             tool_call_id: toolCallId,
-            content: toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true),
+            content: text,
           };
           out.push(toolMsg);
           answeredToolResults.set(toolCallId, toolMsg);
