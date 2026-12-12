@@ -372,14 +372,14 @@ const DEVIN_PRICING = "https://docs.devin.ai/desktop/models (official modelCostD
 const DEVIN_FABLE_52_SOURCE = "https://docs.devin.ai/desktop/models (Claude Fable 5.2 listed at 8 / 40, cache read 0.20, cache write 10, 2026-11-10; uid claude-fable-5-2-<effort>, seed collapses to the base)";
 const DEVIN_SWE2_NOTE = "list rate; $0 self-serve through 2026-10-08 and 75%-off enterprise through 2026-12-31 are time-boxed promos, not baked in";
 
-const GPT62_PRICING = [
+const GPT62_63_PRICING = [
   { modelId: "gpt-6.2-sol", cost4: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, verifiedAt: "2026-11-18" },
   { modelId: "gpt-6.2-astra", cost4: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }, verifiedAt: "2026-11-18" },
   { modelId: "gpt-6.3-astra", cost4: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }, verifiedAt: "2026-12-12" },
 ];
 
 export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
-  ...GPT62_PRICING.flatMap(({ modelId, cost4, verifiedAt }): ExpectedPriceOverlay[] => {
+  ...GPT62_63_PRICING.flatMap(({ modelId, cost4, verifiedAt }): ExpectedPriceOverlay[] => {
     const source = `https://developers.openai.com/api/docs/models/${modelId}`;
     return [
       { provider: "openai-apikey", modelId, cost4, source, verifiedAt, status: "verified" },
@@ -816,7 +816,7 @@ const ANTHROPIC_FAST_PRICING = "https://platform.claude.com/docs/en/about-claude
  * because they reuse its model slug. Multipliers apply uniformly after cache discounts.
  */
 export const PRIORITY_PRICING_RULES: readonly PriorityPricingRule[] = [
-  ...GPT62_PRICING.flatMap(({ modelId, verifiedAt }) => ["openai", "openai-apikey"].map((provider): PriorityPricingRule => ({
+  ...GPT62_63_PRICING.flatMap(({ modelId, verifiedAt }) => ["openai", "openai-apikey"].map((provider): PriorityPricingRule => ({
     provider, modelId, multiplier: 2,
     source: "https://developers.openai.com/api/docs/pricing", verifiedAt,
   }))),
@@ -981,7 +981,7 @@ const OPENAI_CONTEXT_MODELS = [
 ];
 
 export const CONTEXT_TIERS: readonly ContextTier[] = [
-  ...GPT62_PRICING.flatMap(({ modelId, verifiedAt }): ContextTier[] => [
+  ...GPT62_63_PRICING.flatMap(({ modelId, verifiedAt }): ContextTier[] => [
     ...["openai", "openai-apikey"].map((provider): ContextTier => ({
       provider, modelId, thresholdInputTokens: 272_000, inclusive: false,
       multiplier: OPENAI_LONG_CONTEXT, confirmedPriorityRelation: "stack",

@@ -787,6 +787,8 @@ const HISTORICAL_DERIVED_FALLBACK_VALUES: ReadonlyMap<string, ReadonlyArray<unkn
   ["shell_type", ["unified_exec"]],
   ["effective_context_window_percent", [95]],
   ["opencodex_native_source_priority", [1]],
+  // Configured natives receive NATIVE_GPT6_CONTEXT (272k) even when the Sol template ships 500k.
+  ["context_window", [NATIVE_GPT6_CONTEXT.contextWindow]],
   // 90% of the 272,000-token window configured natives received.
   ["auto_compact_token_limit", [244_800]],
   // Written only when WebSockets were enabled, and then as the template's own value.
