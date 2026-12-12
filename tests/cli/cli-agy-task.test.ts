@@ -521,7 +521,7 @@ describe("ocx agy-task CLI and MCP server", () => {
       stderr: () => {},
     };
     expect(await runAgyTaskCommand(["mcp", "--allow-workspace", ws], baseDeps)).toBe(1);
-    expect(await runAgyTaskCommand(["mcp", "--agy-bin", "C:\\fake\\agy.exe"], baseDeps)).toBe(1);
+    expect(await runAgyTaskCommand(["mcp", "--agy-bin", join(root, "agy")], baseDeps)).toBe(1);
     expect(served).toBe(0);
     expect(await runAgyTaskCommand(["mcp"], baseDeps)).toBe(0);
     expect(served).toBe(1);

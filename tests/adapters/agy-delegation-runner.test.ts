@@ -1934,6 +1934,9 @@ describe("agy-delegation runner and workspace security", () => {
     const dirDiff = await diffGitWorkspaceSnapshots(dirBefore, dirBefore);
     expect(dirDiff.snapshotTruncated).toBe(true);
     expect(dirDiff.changedFilesStatus).toBe("unavailable");
+    const [dirKey, dirEntry] = [...dirBefore!.entries.entries()][0]!;
+    const dirUnhashed = await diffGitWorkspaceSnapshots(dirBefore, { ...dirBefore!, truncated: true, entries: new Map([[dirKey, { ...dirEntry, worktreeDigest: "UNHASHED" }]]) });
+    expect(dirUnhashed.changedFiles).toEqual([]);
     rmSync(join(dirSnap, "sub"), { recursive: true, force: true });
     writeFileSync(join(dirSnap, "sub"), "file\n", "utf8");
     const dirToFile = await diffGitWorkspaceSnapshots(dirBefore, await captureGitWorkspaceSnapshot(dirSnap, async (_d, args) => {

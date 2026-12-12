@@ -377,13 +377,13 @@ export async function diffGitWorkspaceSnapshots(
     }
     const statusChanged = beforeEntry.status !== afterEntry.status;
     const stagedChanged = canCompareIndex && beforeEntry.stagedHash !== afterEntry.stagedHash;
-    const bothHashed = beforeEntry.worktreeDigest !== "UNHASHED"
-      && afterEntry.worktreeDigest !== "UNHASHED"
-      && beforeEntry.worktreeDigest !== "UNREADABLE"
-      && afterEntry.worktreeDigest !== "UNREADABLE"
+    const beforeKnown = beforeEntry.worktreeDigest !== "UNHASHED" && beforeEntry.worktreeDigest !== "UNREADABLE";
+    const afterKnown = afterEntry.worktreeDigest !== "UNHASHED" && afterEntry.worktreeDigest !== "UNREADABLE";
+    const bothHashed = beforeKnown
+      && afterKnown
       && beforeEntry.worktreeDigest !== "DIR"
       && afterEntry.worktreeDigest !== "DIR";
-    const dirTransition = (beforeEntry.worktreeDigest === "DIR") !== (afterEntry.worktreeDigest === "DIR");
+    const dirTransition = beforeKnown && afterKnown && (beforeEntry.worktreeDigest === "DIR") !== (afterEntry.worktreeDigest === "DIR");
     const digestChanged = dirTransition || (bothHashed && beforeEntry.worktreeDigest !== afterEntry.worktreeDigest);
     if (statusChanged || stagedChanged || digestChanged) {
       changed.add(path);
