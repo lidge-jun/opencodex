@@ -1,6 +1,7 @@
 import { assistantReplayContent } from "../../responses/assistant-replay";
 import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 import { sumCreditReadings } from "../../usage/credit-billing";
+import { sumProviderCosts, withIncompleteCharges } from "../../usage/provider-cost";
 import type {
   AdapterEvent,
   OcxAssistantMessage,
@@ -201,8 +202,7 @@ export function isTerminalGuardPassthroughOnly(event: AdapterEvent): boolean {
 export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undefined, firstIsAttempt = false): OcxUsage | undefined {
   if (!first || !second) {
     const usage = first ?? second;
-    const providerCredits = firstIsAttempt ? sumCreditReadings([first?.providerCredits, second?.providerCredits]) : usage?.providerCredits;
-    return usage && { ...usage, ...(providerCredits !== undefined ? { providerCredits } : {}) };
+    return firstIsAttempt ? withIncompleteCharges(usage) : usage;
   }
   const sumOptional = (key: keyof OcxUsage): number | undefined => {
     const left = first[key];
@@ -217,6 +217,7 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
   const cacheCreation1hInputTokens = sumOptional("cacheCreation1hInputTokens");
   const reasoningOutputTokens = sumOptional("reasoningOutputTokens");
   const providerCredits = sumCreditReadings([first.providerCredits, second.providerCredits]);
+  const providerCost = sumProviderCosts([first.providerCost, second.providerCost]);
   const inputTokens = first.inputTokens + second.inputTokens;
   const outputTokens = first.outputTokens + second.outputTokens;
   return {
@@ -229,6 +230,7 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
     ...(cacheCreation1hInputTokens !== undefined ? { cacheCreation1hInputTokens } : {}),
     ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     ...(providerCredits !== undefined ? { providerCredits } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(first.estimated || second.estimated ? { estimated: true } : {}),
   };
 }

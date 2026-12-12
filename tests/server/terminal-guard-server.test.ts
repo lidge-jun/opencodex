@@ -185,6 +185,73 @@ describe("server terminal guard integration", () => {
     });
   }
 
+  test.each([
+    { metering: "complete", inputTokens: 30, outputTokens: 5, charge: 30 },
+    { metering: "missing first usage", inputTokens: 20, outputTokens: 3 },
+    { metering: "retry HTTP failure", inputTokens: 10, outputTokens: 2, failed: true },
+    { metering: "retry fetch rejection", inputTokens: 10, outputTokens: 2, failed: true },
+    { metering: "retry cancelled", inputTokens: 10, outputTokens: 2, failed: true },
+  ])("the request log requires a charge from every sent continuation ($metering)", async ({
+    metering, inputTokens, outputTokens, charge, failed,
+  }) => {
+    takeInheritedSpendHome();
+    const abort = new AbortController();
+    if (failed) {
+      globalThis.fetch = (async () => {
+        if (++calls === 1) return anthropicSse(firstTurn);
+        if (metering === "retry HTTP failure") return new Response("refused", { status: 500 });
+        if (metering === "retry cancelled") abort.abort(new Error("fixture cancelled the retry"));
+        throw new Error("fixture rejected before response headers");
+      }) as typeof fetch;
+    }
+    const originalResolve = resolver.resolveAdapter;
+    const adapterSpy = spyOn(resolver, "resolveAdapter").mockImplementation((...args) => {
+      const adapter = originalResolve(...args);
+      const parseStream = adapter.parseStream.bind(adapter);
+      return {
+        ...adapter,
+        async *parseStream(...params) {
+          for await (const event of parseStream(...params)) {
+            if (event.type !== "done" || !event.usage) {
+              yield event;
+              continue;
+            }
+            const { inputTokens } = event.usage;
+            const usage = metering === "missing first usage" && inputTokens === 10
+              ? undefined
+              : { ...event.usage, providerCost: { input: inputTokens, output: 0, cacheRead: 0, cacheWrite: 0 } };
+            yield { ...event, usage };
+          }
+        },
+      };
+    });
+    try {
+      const log: RequestLogContext = { model: "", provider: "" };
+      const requestId = crypto.randomUUID();
+      const start = Date.now();
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "se-claude-opus-4.8", input: "请检查这个问题并修复代码", stream: true,
+          tools: [{ type: "function", name: "exec_command", description: "run a command", parameters: { type: "object" } }],
+        }),
+      }), config, log, { abortSignal: abort.signal });
+      const logged = responseWithDeferredRequestLog(response, requestId, start, log);
+      expect(await logged.text()).toContain(failed ? "response.failed" : "response.completed");
+      expect(calls).toBe(2);
+      expect(log.usage).toMatchObject({ inputTokens, outputTokens });
+      const expectedCharge = charge === undefined ? undefined : { input: charge, output: 0, cacheRead: 0, cacheWrite: 0 };
+      expect(log.usage?.providerCost).toEqual(expectedCharge);
+      const row = readUsageEntries().find(entry => entry.requestId === requestId);
+      expect(row?.usage).toMatchObject({ inputTokens, outputTokens });
+      expect(row?.usage?.providerCost).toEqual(expectedCharge);
+      expect(row?.attempts?.[0]?.usage?.providerCost).toEqual(expectedCharge);
+    } finally {
+      adapterSpy.mockRestore();
+    }
+  });
+
   test("Chat Completions usage reports the final leg's prompt tokens; the log meters both legs", async () => {
     takeInheritedSpendHome();
     const log: RequestLogContext = { model: "", provider: "" };

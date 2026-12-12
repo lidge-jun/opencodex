@@ -11,7 +11,8 @@ import { buildResponsesTransport } from "../../adapters/openai-responses/transpo
 import { anthropicBillingPhysicalFetch } from "../../providers/anthropic-billing-ownership";
 import { passiveKeyPhysicalFetch } from "../../providers/passive-key-observation";
 import { captureCurrentPhysicalSendUsage, rebindPhysicalSend, recordCurrentPhysicalSendUsage } from "../../lib/request-execution-budget";
-import { withMissingCreditReading } from "../../usage/credit-billing";
+import { withIncompleteCharges, withoutProviderCost } from "../../usage/provider-cost";
+import { completeParsedAttemptCharge, noteMissingAttemptCharge, noteParsedAttemptUsage } from "../request-log-attempt-usage";
 import { anthropicModelQuotaFor } from "../../oauth/anthropic-model-quota";
 import { anthropicRatePolicyFor } from "../../oauth/anthropic-rate-limit-policy";
 import { configuredAnthropicInstance } from "../../providers/anthropic-instance";
@@ -708,27 +709,37 @@ export async function prepareResponsesTransport(
   const trackGuardedOAuthAttemptUsage = (): void => {
     if (route.provider.authMode === "oauth") guardedOAuthAttemptOrdinal = logCtx.activeAttempt?.ordinal;
   };
-  // Attempt ordinals that dispatched a parsed leg with no usage: their parser-built credit total
-  // is incomplete however many other legs reported one (#8452). Keyed by ordinal, never by the
+  // Attempt ordinals that dispatched a parsed leg with no usage: their parser-built charges
+  // are incomplete however many other legs reported one (#8452). Keyed by ordinal, never by the
   // attempt object: a rotation reuses the live object for the next attempt.
-  const attemptsMissingCredit = new Set<number>();
-  const markMissingCredit = (attempt: typeof logCtx.activeAttempt): void => {
-    if (attempt?.usage && attemptsMissingCredit.has(attempt.ordinal)) attempt.usage = withMissingCreditReading(attempt.usage);
+  const attemptsMissingUsage = new Set<number>();
+  const markMissingUsage = (attempt: typeof logCtx.activeAttempt): void => {
+    if (attempt?.usage && attemptsMissingUsage.has(attempt.ordinal)) attempt.usage = withIncompleteCharges(attempt.usage);
   };
-  const bindKeyUsageFromBridge = (usage: OcxUsage | undefined): void => {
+  const noteAttemptMissingCharge = (): void => {
+    if (logCtx.activeAttempt) noteMissingAttemptCharge(logCtx.activeAttempt);
+    if (logCtx.usage?.providerCost !== undefined) logCtx.usage = withoutProviderCost(logCtx.usage);
+  };
+  const bindKeyUsageFromBridge = (usage: OcxUsage | undefined, sidecarUsage = false): void => {
     logCtx.usageFromBridge = true;
     if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
     if (usesApiKeyAccount(route.provider)) {
       if (!logCtx.activeAttempt?.usage && usage) recordKeyAttemptUsage(logCtx, usage);
-      markMissingCredit(logCtx.activeAttempt);
-      logCtx.usage = logCtx.activeAttempt?.usage;
+      markMissingUsage(logCtx.activeAttempt);
+      const parsedUsage = logCtx.activeAttempt?.usage;
+      // The sidecar sees adapter-owned header retries that never reach the parser.
+      const metered = sidecarUsage && usage && usage.providerCost === undefined
+        ? withoutProviderCost(parsedUsage)
+        : parsedUsage;
+      logCtx.usage = completeParsedAttemptCharge(logCtx.activeAttempt, metered);
+      if (logCtx.activeAttempt) logCtx.activeAttempt.usage = logCtx.usage;
     } else if (guardedOAuthAttemptOrdinal !== undefined && logCtx.activeAttempt?.ordinal !== guardedOAuthAttemptOrdinal) {
       // The bridge can sum across accounts. The parser already bound each response before rotation.
-      markMissingCredit(logCtx.activeAttempt);
-      logCtx.usage = logCtx.activeAttempt?.usage;
+      markMissingUsage(logCtx.activeAttempt);
+      logCtx.usage = completeParsedAttemptCharge(logCtx.activeAttempt, logCtx.activeAttempt?.usage);
     } else if (usage) {
-      logCtx.usage = usage;
-      if (logCtx.activeAttempt) logCtx.activeAttempt.usage = usage;
+      logCtx.usage = completeParsedAttemptCharge(logCtx.activeAttempt, usage);
+      if (logCtx.activeAttempt) logCtx.activeAttempt.usage = logCtx.usage;
     }
     options.onBridgeUsageBound?.();
   };
@@ -834,8 +845,10 @@ export async function prepareResponsesTransport(
     const observeUsage = (event: AdapterEvent, response: object): void => {
       if (parserOwnsUsage() && "usage" in event && event.usage && !observedResponses.has(response)) {
         observedResponses.add(response);
+        const attempt = logCtx.activeAttempt;
+        if (attempt && !sealedCredentialRefusals.has(attempt)) noteParsedAttemptUsage(attempt);
         recordKeyAttemptUsage(logCtx, event.usage);
-        markMissingCredit(logCtx.activeAttempt);
+        markMissingUsage(attempt);
       }
     };
     // One parse is one physical response. Its usage settles the send that produced it (#8902),
@@ -855,11 +868,10 @@ export async function prepareResponsesTransport(
       const end = (): void => {
         releaseReadings();
         if (reported || ordinal === undefined || !parserOwnsUsage()) return;
-        attemptsMissingCredit.add(ordinal);
-        // A rotation during this parse sealed the issuing attempt into its own row; a row with no
-        // usage already leaves the request-wide credit sum incomplete.
+        attemptsMissingUsage.add(ordinal);
+        // A rotation seals the issuing attempt. The replacement keeps its own reading.
         const live = logCtx.activeAttempt;
-        markMissingCredit(live?.ordinal === ordinal ? live
+        markMissingUsage(live?.ordinal === ordinal ? live
           : logCtx.attempts?.find(attempt => attempt !== live && attempt.ordinal === ordinal));
       };
       return {
@@ -1890,6 +1902,7 @@ export async function prepareResponsesTransport(
     commitKeyAttemptSend,
     recoverAutoPausedSelection,
     bindKeyUsageFromBridge,
+    noteAttemptMissingCharge,
     trackGuardedOAuthAttemptUsage,
     anthropicSessionKey,
     isPassthrough,

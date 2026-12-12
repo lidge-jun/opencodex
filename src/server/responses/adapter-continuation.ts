@@ -105,7 +105,7 @@ export function createAdapterContinuations(
     | "genericFailoverLimit" | "anthropicFailoverLimit"
     | "applyFailoverSnapshot"
     | "replayOAuthCredentialSnapshot"
-    | "commitAdapterAttemptSend" | "createCredentialReplayAttempt" | "isCurrentInferenceResponse"
+    | "commitAdapterAttemptSend" | "createCredentialReplayAttempt" | "isCurrentInferenceResponse" | "noteAttemptMissingCharge"
   >,
   sidecarState: Pick<ResponsesSidecarAuth, "routedCompaction">,
   sendBudgetState: Pick<
@@ -229,7 +229,9 @@ export function createAdapterContinuations(
      * adapter rebuild is deterministic for the same parsed request (tests assert byte-identical
      * replays).
      */
-    const fetchContinuation = async (recoveryKind?: AttemptRecoveryKind): Promise<Response> => {
+    const fetchContinuation = async (
+      recoveryKind: AttemptRecoveryKind | undefined, onPhysicalSend: () => void,
+    ): Promise<Response> => {
       const replay = recoveryKind && credentialRecoveryStatus(recoveryKind) !== undefined && response && logCtx.activeAttempt?.sendCount
         ? transportState.createCredentialReplayAttempt(response.status, recoveryKind) : undefined;
       let continuationRequest: AdapterRequest | undefined;
@@ -285,7 +287,10 @@ export function createAdapterContinuations(
               timeoutMs: route.provider.authMode === "forward" ? connectMs : 0,
               sendBudget: adapterDispatchBudget,
               onPhysicalSend: send => {
-                if (transportState.activeAdapter.reportsPhysicalSends) publish();
+                if (transportState.activeAdapter.reportsPhysicalSends) {
+                  publish();
+                  onPhysicalSend();
+                }
                 noteAdapterPhysicalSend(continuationEstimate, send);
               },
               onRecoveryWithheld: noteAdapterRecoveryWithheld,
@@ -294,7 +299,10 @@ export function createAdapterContinuations(
                 pacingSlotAcquired: true,
                 pacingSlot,
                 dispatchOverride: oauthDispatch(builtContinuationRequest, nextParsed, "adapter", true),
-                onPhysicalDispatch: publish,
+                onPhysicalDispatch: () => {
+                  publish();
+                  if (!transportState.activeAdapter.reportsPhysicalSends) onPhysicalSend();
+                },
                 providerName: route.providerName,
                 modelId: nextParsed.modelId,
               }),
@@ -331,6 +339,7 @@ export function createAdapterContinuations(
                 onPhysicalDispatch: () => {
                   if (deferredContinuation && !deferredContinuation.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(builtContinuationRequest.url));
                   commit(recovery);
+                  onPhysicalSend();
                 },
                 providerName: route.providerName,
                 modelId: nextParsed.modelId,
@@ -362,10 +371,19 @@ export function createAdapterContinuations(
       }
     };
     const fetchObservedContinuation = async (recoveryKind?: AttemptRecoveryKind): Promise<Response> => {
-      const current = await fetchContinuation(recoveryKind);
-      await hasUpstreamReplayRefusal(current, upstream.signal, { requireCompleteBody: true });
-      observeContinuationResponse(current);
-      return current;
+      let physicalSends = 0;
+      let responseCanReportUsage = false;
+      try {
+        const current = await fetchContinuation(recoveryKind, () => { physicalSends++; });
+        await hasUpstreamReplayRefusal(current, upstream.signal, { requireCompleteBody: true });
+        observeContinuationResponse(current);
+        responseCanReportUsage = current.ok;
+        return current;
+      } finally {
+        // Only the response handed to the parser can contribute usage. Local failures that
+        // never dispatched leave the preceding charge intact.
+        if (physicalSends > Number(responseCanReportUsage)) transportState.noteAttemptMissingCharge();
+      }
     };
     while (true) {
       try {

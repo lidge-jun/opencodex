@@ -1,4 +1,5 @@
-import type { OcxProviderCost } from "../types/request";
+import type { OcxProviderCost, OcxUsage } from "../types/request";
+import { withMissingCreditReading } from "./credit-billing";
 
 export function providerCostTotal(cost: OcxProviderCost): number {
   return cost.input + cost.output + cost.cacheRead + cost.cacheWrite;
@@ -13,6 +14,18 @@ export function validProviderCost(raw: unknown): OcxProviderCost | undefined {
   if (!valid(input) || !valid(output) || !valid(cacheRead) || !valid(cacheWrite)) return undefined;
   const cost = { input, output, cacheRead, cacheWrite };
   return Number.isFinite(providerCostTotal(cost)) ? cost : undefined;
+}
+
+/** Omit an incomplete USD charge while retaining the measured usage. */
+export function withoutProviderCost(usage: OcxUsage | undefined): OcxUsage | undefined {
+  if (!usage || !("providerCost" in usage)) return usage;
+  const { providerCost: _providerCost, ...rest } = usage;
+  return rest;
+}
+
+/** Keep token usage when a dispatched send cannot contribute a charge reading. */
+export function withIncompleteCharges(usage: OcxUsage | undefined): OcxUsage | undefined {
+  return withoutProviderCost(withMissingCreditReading(usage));
 }
 
 /** A total is known only when every counted attempt reported its charge. */

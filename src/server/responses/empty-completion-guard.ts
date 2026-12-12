@@ -3,6 +3,7 @@ import type { AdapterEvent, OcxConfig, OcxUsage } from "../../types";
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import { isNonReplayableUpstreamCode, isReplayRefusalCode, replayRefusalEvent } from "../../lib/upstream-retry";
 import { sumCreditReadings } from "../../usage/credit-billing";
+import { sumProviderCosts, withIncompleteCharges } from "../../usage/provider-cost";
 
 /**
  * Empty-completion guard for Responses turns (port of codex-router's
@@ -166,8 +167,7 @@ export function mergeUsage(
 ): OcxUsage | undefined {
   if (!first || !second) {
     const usage = first ?? second;
-    const providerCredits = firstIsAttempt ? sumCreditReadings([first?.providerCredits, second?.providerCredits]) : usage?.providerCredits;
-    return usage && { ...usage, ...(providerCredits !== undefined ? { providerCredits } : {}) };
+    return firstIsAttempt ? withIncompleteCharges(usage) : usage;
   }
   const sumOptional = (key: keyof OcxUsage): number | undefined => {
     const left = first[key];
@@ -182,6 +182,7 @@ export function mergeUsage(
   const cacheCreation1hInputTokens = sumOptional("cacheCreation1hInputTokens");
   const reasoningOutputTokens = sumOptional("reasoningOutputTokens");
   const providerCredits = sumCreditReadings([first.providerCredits, second.providerCredits]);
+  const providerCost = sumProviderCosts([first.providerCost, second.providerCost]);
   const contextTotalTokens = second.contextTotalTokens ?? first.contextTotalTokens;
   const inputTokens = first.inputTokens + second.inputTokens;
   const outputTokens = first.outputTokens + second.outputTokens;
@@ -199,6 +200,7 @@ export function mergeUsage(
     ...(cacheCreation1hInputTokens !== undefined ? { cacheCreation1hInputTokens } : {}),
     ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     ...(providerCredits !== undefined ? { providerCredits } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(first.estimated || second.estimated ? { estimated: true } : {}),
     ...(rawUsage !== undefined ? { rawUsage } : {}),
   };

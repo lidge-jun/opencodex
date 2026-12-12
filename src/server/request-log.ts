@@ -4,7 +4,7 @@ import { clientNameField, normalizeRecordedClient, type UsageClient } from "../u
 import { daybreakProgramFields, observeDaybreakProgram, type DaybreakProgramFields } from "../usage/daybreak-program";
 import { anthropicAccountTagField, stampApiKeyAccountLabel, usesApiKeyAccount } from "../providers/label";
 import { finalizeProviderCacheAffinity } from "./request-log-cache-affinity";
-import { aggregateAttemptUsage } from "./request-log-attempt-usage";
+import { aggregateAttemptUsage, completeParsedAttemptCharge } from "./request-log-attempt-usage";
 export { aggregateAttemptUsage } from "./request-log-attempt-usage";
 
 import { attemptAccountChanged, sealRequestAttemptIdentity } from "./request-log-account-rotation";
@@ -1562,7 +1562,7 @@ function writeFinalRequestLog(
   logCtx.spendTracker?.settle(logCtx.usage);
   const existing = finalizedUsage(
     logCtx.providerAdapter ?? logCtx.provider,
-    logCtx.usage,
+    completeParsedAttemptCharge(logCtx.activeAttempt, logCtx.usage),
     logCtx.usageLogInputTokens,
     contextWindowForModel(logCtx.providerAdapter ?? logCtx.provider, logCtx.model),
     logCtx.localTerminalReason !== undefined,
@@ -1967,7 +1967,7 @@ export function finishRequestAttempt(
   if (sealedCredentialRefusals.has(attempt)) return attempt;
   const finalized = finalizedUsage(
     attempt.adapter,
-    usage ?? attempt.usage,
+    completeParsedAttemptCharge(attempt, usage ?? attempt.usage),
     attempt.inputTokenEstimate,
     contextWindowForModel(attempt.adapter, attempt.model),
     attempt.locallyAnswered === true,

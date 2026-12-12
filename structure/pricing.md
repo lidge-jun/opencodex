@@ -110,8 +110,8 @@ A cost estimate therefore carries an optional `billing` field. `{ source: "provi
 providerCredits, creditPriceUsd }` means the total is `providerCredits x creditPriceUsd` and the
 four token component fields carry no allocation; a Combo reports it only when every attempt shared
 one credit price, and reports `{ source: "mixed" }` when the attempts were billed differently, so
-the parent total is real but its split exists only per attempt. Absent `billing` means a token
-price. A retained valid reading on an older row can use the currently configured credit rate.
+the parent total is real but its split exists only per attempt. A retained valid reading on an
+older row can use the currently configured credit rate.
 Credit estimates require a model price match and measured usage status. An invalid token
 breakdown leaves `tokens: null` on a valid credit estimate and does not affect its amount.
 The credit amount's estimated flag follows usage provenance alone.
@@ -170,12 +170,22 @@ It does not use the referenced provider's operator rates, lookup hook or online 
 `skipOnlineCatalog` disables the online fallback for the namespace. A caller that disables
 `allowModelLevelFallback` also disables reference lookup.
 
+If a reference callback throws, the resolver removes the failing registration, logs a fixed
+diagnostic once and continues with normal fallback. The removal invalidates memoized pricing
+and usage totals.
+
 If no rate resolves, `acceptReportedCost` lets request and attempt estimates use the USD buckets
 in measured `OcxUsage.providerCost` with normalized tokens. A configured credit charge keeps its
 existing precedence. The estimator uses the reported amount as received, without applying the
 route's tier or multiplier. `src/usage/provider-cost.ts` validates the four nonnegative finite
 buckets and their sum. The usage log retains valid charges on request and attempt rows and
-aggregates them only when every dispatched attempt reports a complete charge.
+aggregates them only when every dispatched send reports a complete charge. Retry and
+continuation merges preserve that completeness rule even when a send has no usage object.
+Logs cost estimates expose `reportedCost: true` when the request or an attempt uses this
+fallback. Reported-charge estimates have no matched token price. For a Combo, only attempts
+priced with token rates contribute cache-detail and token-price explanations. Adding a reported
+charge to a known token-price floor preserves the floor when the remaining token-priced attempts
+are exact or have known floors.
 Registering or detaching a policy changes `userCostOverlayVersion()` so memoized prices and usage
 totals pick up the change.
 

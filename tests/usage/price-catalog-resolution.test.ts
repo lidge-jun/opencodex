@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { costResult } from "../../src/server/management/shared";
 import { aggregateAttemptUsage } from "../../src/server/request-log-attempt-usage";
 import { estimateAttemptCost, estimateComboCost, estimateRequestCost, resolveMatchedPrice } from "../../src/usage/cost";
 import { normalizePersistedUsageRow, type PersistedUsageAttempt } from "../../src/usage/log";
 import { refreshPriceCatalogs } from "../../src/usage/price-catalog";
 import { registerProviderPricing } from "../../src/usage/provider-pricing";
-import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
+import { refreshUserCostOverlays, userCostOverlayVersion } from "../../src/usage/user-cost-overlays";
 import type { OcxConfig } from "../../src/types";
 import { installCatalogSandbox, MODELS_DEV_URL } from "../helpers/price-catalog-fixtures";
 
@@ -136,6 +136,41 @@ describe("provider pricing", () => {
     expect(resolveMatchedPrice("acme", MODEL)).toBeNull();
   });
 
+  test("quarantines a throwing reference and refreshes memoized prices", async () => {
+    configure({ acme: {}, "other-relay": {} });
+    await loadCatalog();
+    let calls = 0;
+    unregister = registerProviderPricing("acme", {
+      priceReference: id => {
+        calls++;
+        if (id === MODEL) return REFERENCE;
+        throw new Error("private diagnostic");
+      },
+      skipOnlineCatalog: true,
+      acceptReportedCost: true,
+    });
+    const detachOther = registerProviderPricing("other-relay", { priceReference: () => REFERENCE });
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(resolveMatchedPrice("acme", MODEL)?.reference).toEqual(REFERENCE);
+      const version = userCostOverlayVersion();
+      expect(resolveMatchedPrice("acme", "orb-only-7")?.source).toBe("openrouter");
+      expect(userCostOverlayVersion()).not.toBe(version);
+      expect(resolveMatchedPrice("acme", "orb-only-7")?.source).toBe("openrouter");
+      const missing = "unknown-model-9";
+      expect(resolveMatchedPrice("acme", missing)).toBeNull();
+      expect(resolveMatchedPrice("acme", MODEL)?.source).toBe("models-dev");
+      expect(resolveMatchedPrice("other-relay", MODEL)?.reference).toEqual(REFERENCE);
+      expect(estimateRequestCost({ provider: "acme", model: missing, usageStatus: "reported",
+        usage: { ...USAGE, providerCost: BILL } })).toBeNull();
+      expect(calls).toBe(2);
+      expect(log.mock.calls).toEqual([["[opencodex] provider pricing registration disabled: pricing_callback_exception"]]);
+    } finally {
+      log.mockRestore();
+      detachOther();
+    }
+  });
+
   test("uses a measured reported charge only for an opted-in provider without a matched rate", async () => {
     configure({ acme: { priceMultiplier: 2 } });
     await loadCatalog();
@@ -144,7 +179,7 @@ describe("provider pricing", () => {
     unregister = registerProviderPricing("acme", { skipOnlineCatalog: true });
     expect(estimateRequestCost(input)).toBeNull();
     unregister = registerProviderPricing("acme", { skipOnlineCatalog: true, acceptReportedCost: true });
-    const expected = { cost: { ...BILL, total: 0.75 }, estimated: true };
+    const expected = { cost: { ...BILL, total: 0.75 }, estimated: true, reportedCost: true };
     expect(estimateRequestCost(input)).toMatchObject(expected);
     const attempt = { ...input, ordinal: 1 };
     expect(estimateAttemptCost(attempt)).toMatchObject(expected);
@@ -164,6 +199,59 @@ describe("provider pricing", () => {
     expect(estimateAttemptCost(attempt, undefined, undefined, undefined, new Map([["acme", 1]]))).toMatchObject(expected);
     const creditAttempt = { ...attempt, usage: { ...attempt.usage, providerCredits: 1 } };
     expect(estimateAttemptCost(creditAttempt, undefined, undefined, undefined, new Map([["acme", 1]]))).toBeNull();
+  });
+
+  test("Logs only attach token-price explanations to token-priced attempts", () => {
+    configure({ acme: {}, relay: { modelCosts: { [MODEL]: ZERO } } });
+    unregister = registerProviderPricing("acme", { skipOnlineCatalog: true, acceptReportedCost: true });
+    const charged: PersistedUsageAttempt = {
+      ordinal: 1, provider: "acme", model: MODEL, adapter: "openai-chat", status: 200, durationMs: 1,
+      sendCount: 1, recoveryKinds: [], usageStatus: "reported",
+      usage: { inputTokens: 10, outputTokens: 2, providerCost: BILL },
+    };
+    const single = costResult(charged);
+    expect(single).toMatchObject({ kind: "value", estimate: { reportedCost: true, cost: { total: 0.75 } }, estimateReasons: [] });
+    if (single.kind !== "value") throw new Error("expected a reported charge");
+    expect(single.estimate.price).toBeUndefined();
+
+    const priced = { ...charged, ordinal: 2, provider: "relay", usage: USAGE };
+    expect(costResult({ ...charged, attempts: [charged, { ...charged, ordinal: 2 }] })).toMatchObject({
+      kind: "value", estimate: { reportedCost: true, cost: { total: 1.5 } }, estimateReasons: [],
+    });
+    for (const [attempt, reasons] of [
+      [priced, ["provider_cost_overlay"]],
+      [{ ...priced, usage: { inputTokens: 10, outputTokens: 2 } }, ["cache_detail_missing", "provider_cost_overlay"]],
+    ] as const) {
+      const combo = costResult({ ...charged, attempts: [charged, attempt] });
+      expect(combo).toMatchObject({
+        kind: "value", estimate: { reportedCost: true, attempts: [
+          { reportedCost: true }, { price: { source: "user" } },
+        ] }, estimateReasons: reasons,
+      });
+    }
+  });
+
+  test("a reported charge preserves the Priority floor from a token-priced leg", () => {
+    configure({ acme: {}, xai: { authMode: "oauth" } });
+    unregister = registerProviderPricing("acme", { skipOnlineCatalog: true, acceptReportedCost: true });
+    const charged: PersistedUsageAttempt = {
+      ordinal: 1, provider: "acme", model: MODEL, adapter: "openai-chat", status: 200, durationMs: 1,
+      sendCount: 1, recoveryKinds: [], usageStatus: "reported", usage: { ...USAGE, providerCost: BILL },
+    };
+    const priority: PersistedUsageAttempt = {
+      ...charged, ordinal: 2, provider: "xai", model: "grok-4.7",
+      usage: { inputTokens: 300_000, outputTokens: 1_000, cacheReadInputTokens: 0 },
+      tierOutcome: {
+        canonical: "priority", wireKind: "service-tier", wireValue: "priority",
+        fastOutcome: "applied", confirmation: "confirmed", responseServiceTier: "priority",
+      },
+    };
+    const combo = costResult({ ...charged, attempts: [charged, priority] });
+    expect(combo).toMatchObject({
+      kind: "value", estimate: { reportedCost: true, priorityLowerBound: true, attempts: [
+        { reportedCost: true }, { priorityLowerBound: true },
+      ] }, estimateReasons: ["expected_price_overlay", "subscription_api_equivalent", "priority_lower_bound"],
+    });
   });
 
   test("persists complete charges on requests and attempts and drops incomplete aggregates", () => {

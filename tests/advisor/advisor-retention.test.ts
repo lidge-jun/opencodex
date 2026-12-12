@@ -31,13 +31,17 @@ async function run(firstEvents: AsyncIterable<AdapterEvent>, budget?: Translator
 }
 
 test.each([[2, 3, 5], [undefined, 3, -1], [2, undefined, -1]])(
-  "advisor continuation credits account for both dispatched legs (%s, %s)", async (first, second, total) => {
+  "advisor continuation charges account for both dispatched legs (%s, %s)", async (first, second, total) => {
     const terminal = (credits: number | undefined): AdapterEvent => ({ type: "done",
-      usage: credits === undefined ? undefined : { inputTokens: 1, outputTokens: 1, providerCredits: credits } });
+      usage: credits === undefined ? undefined : { inputTokens: 1, outputTokens: 1, providerCredits: credits,
+        providerCost: { input: credits, output: 0, cacheRead: 0, cacheWrite: 0 } } });
     const result = await run(stream([...call("c", '{"question":"fixture"}'), terminal(first)]), undefined,
       () => stream([{ type: "text_delta", text: "answer" }, terminal(second)]));
     expect(result.requests).toHaveLength(1);
-    expect(result.events.at(-1)).toMatchObject({ type: "done", usage: { providerCredits: total } });
+    const delivered = result.events.at(-1) as Extract<AdapterEvent, { type: "done" }>;
+    expect(delivered.usage?.providerCredits).toBe(total);
+    expect(delivered.usage?.providerCost).toEqual(total === -1 ? undefined
+      : { input: total, output: 0, cacheRead: 0, cacheWrite: 0 });
   },
 );
 

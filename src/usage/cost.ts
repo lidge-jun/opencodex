@@ -29,7 +29,7 @@ import { canonicalAntigravityUsageModel } from "../providers/antigravity-models"
 import { activeAccountPricingProviders, activeConfiguredProviders, activeCreditPrices, activePriceMultipliers, activeSubscriptionProviders, activeUserCostOverlays, userCostOverlayVersion } from "./user-cost-overlays";
 import { priceCatalogMissRetryAt, resolveCatalogPrice } from "./price-catalog";
 import { providerCostTotal, validProviderCost } from "./provider-cost";
-import { providerPricing, type ProviderPriceReference } from "./provider-pricing";
+import { providerPricing, resolveProviderPriceReference, type ProviderPriceReference } from "./provider-pricing";
 import { costTokensWithinBound, isValidCreditPriceBound, isRepresentableCreditCount, type CreditBilling } from "./credit-billing";
 import {
   EXPECTED_PRICE_OVERLAYS,
@@ -113,7 +113,9 @@ export interface AttemptCostEstimate {
   provider: string;
   model: string;
   tokens: CostTokens | null;
-  price: MatchedPrice;
+  price?: MatchedPrice;
+  /** The amount came directly from the provider's reported USD charge. */
+  reportedCost?: true;
   cost: CostBreakdown;
   estimated: boolean;
   /** Applied provider priority-tier multiplier (undefined or 1 = standard). */
@@ -139,6 +141,8 @@ export interface CostEstimate {
   estimated: boolean;
   attempts?: AttemptCostEstimate[];
   price?: MatchedPrice;
+  /** The request or at least one of its attempts used a provider-reported USD charge. */
+  reportedCost?: true;
   /** Applied provider priority-tier multiplier (undefined or 1 = standard). */
   priorityMultiplier?: number;
   /** Set when any priced attempt used the published long-context rate (#908). */
@@ -379,14 +383,13 @@ function resolveMatchedPriceExact(
     if (options.allowModelLevelFallback === false) return null;
     const fallback = resolveModelLevelPrice(provider, modelId);
     if (fallback) return { ...fallback, cost4: multiplyCursorFastCost(fallback.cost4, provider, modelId), ...cursorFastPriceProvenance(provider, modelId) };
-    const pricing = providerPricing(provider);
-    const reference = pricing?.priceReference?.(modelId);
+    const reference = resolveProviderPriceReference(provider, modelId);
     if (reference) {
       // Read only the named vendor's compiled rates. Do not follow its hook or operator overrides.
       const compiled = resolveMatchedPriceExact(reference.provider, reference.modelId, overlays, [], { allowModelLevelFallback: false });
       if (compiled) return { ...compiled, provider, modelId, reference, status: "verified-derived" };
     }
-    return pricing?.skipOnlineCatalog ? null : resolveOnlineCatalogPrice(provider, modelId);
+    return providerPricing(provider)?.skipOnlineCatalog ? null : resolveOnlineCatalogPrice(provider, modelId);
   }
   if (overlay.status === "unverified") return null;
   return {
@@ -849,29 +852,14 @@ function hasMeasuredUsage<T extends CostInput>(input: T): input is T & { usage: 
 
 function reportedCostEstimate(
   input: CostInput & { usage: OcxUsage }, tokens: CostTokens | null, creditPrices: ReadonlyMap<string, number>,
-): Pick<AttemptCostEstimate, "tokens" | "price" | "cost" | "estimated"> | null {
+): Pick<AttemptCostEstimate, "tokens" | "reportedCost" | "cost" | "estimated"> | null {
   if (!tokens || !providerPricing(pricingNamespace(input.provider))?.acceptReportedCost) return null;
   if (creditCost(input.provider, input.usage, creditPrices).kind !== "absent") return null;
   const billed = validProviderCost(input.usage.providerCost);
   if (!billed) return null;
-  const rate = (amount: number, count: number): number => count > 0 ? (amount / count) * 1_000_000 : 0;
-  const cost4 = {
-    input: rate(billed.input, tokens.input),
-    output: rate(billed.output, tokens.output),
-    cacheRead: rate(billed.cacheRead, tokens.cacheRead),
-    cacheWrite: rate(billed.cacheWrite, tokens.cacheWrite),
-  };
-  if (!validCost4(cost4)) return null;
   return {
     tokens,
-    price: {
-      provider: input.provider,
-      modelId: input.model,
-      cost4,
-      source: "expected",
-      sourceRef: "cost reported by the provider for this request",
-      status: "verified-derived",
-    },
+    reportedCost: true,
     cost: { ...billed, total: providerCostTotal(billed) },
     estimated: true,
   };
@@ -1029,20 +1017,19 @@ function comboBilling(estimates: readonly AttemptCostEstimate[], total: number):
 }
 
 /**
- * A token-only Combo requires every attempt to be a floor. Credit charges are exact at the
- * configured price. With credit billing, at least one token-priced attempt must be a floor,
- * and every other token-priced attempt must be a known floor or use non-estimated pricing
- * and usage with observed cache detail.
+ * A token-only Combo requires every attempt to be a floor. A credit or reported USD charge
+ * can be added to a floor. Every token-priced attempt must be a known floor or use
+ * non-estimated pricing and usage with observed cache detail, and at least one must be a floor.
  */
 function comboIsLowerBound(
   attempts: readonly AttemptCostInput[],
   estimates: readonly AttemptCostEstimate[],
-  billing: CreditBilling | undefined,
+  includesCharges: boolean,
 ): boolean {
-  if (!billing) return estimates.length > 0 && estimates.every(est => est.priorityLowerBound === true);
-  return estimates.some(est => est.billing === undefined && est.priorityLowerBound === true)
+  if (!includesCharges) return estimates.length > 0 && estimates.every(est => est.priorityLowerBound === true);
+  return estimates.some(est => est.priorityLowerBound === true)
     && estimates.every((est, index) => {
-      if (est.billing || est.priorityLowerBound) return true;
+      if (est.billing || est.reportedCost || est.priorityLowerBound) return true;
       const { usage, cacheProvenance } = attempts[index]!;
       return !est.estimated && cacheObservationFromUsage(usage, cacheProvenance).provenance === "observed";
     });
@@ -1095,18 +1082,20 @@ export function estimateComboCost(
   // closed rather than serve a total that serializes as null.
   if (!Number.isFinite(cost.total) || (tokens && Object.values(tokens).some(value => !Number.isFinite(value)))) return null;
   const billing = comboBilling(estimates, cost.total);
+  const reportedCost = estimates.some(est => est.reportedCost);
   return {
     tokens,
     cost,
     estimated: estimates.some(est => est.estimated),
     attempts: estimates,
+    ...(reportedCost ? { reportedCost: true as const } : {}),
     ...(billing ? { billing } : {}),
     ...(estimates.some(est => est.priorityMultiplier && est.priorityMultiplier !== 1)
       ? { priorityMultiplier: estimates.find(est => est.priorityMultiplier)?.priorityMultiplier }
       : {}),
     ...(estimates.some(est => est.contextTier) ? { contextTier: "long" as const } : {}),
     ...(estimates.some(est => est.customThresholdApplied) ? { customThresholdApplied: true as const } : {}),
-    ...(comboIsLowerBound(attempts, estimates, billing) ? { priorityLowerBound: true as const } : {}),
+    ...(comboIsLowerBound(attempts, estimates, billing !== undefined || reportedCost) ? { priorityLowerBound: true as const } : {}),
     ...(estimates.some(est => est.serviceTierPricing)
       ? { serviceTierPricing: comboServiceTierPricing(estimates) }
       : {}),

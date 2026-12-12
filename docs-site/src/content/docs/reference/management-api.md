@@ -333,11 +333,14 @@ proxy does not have:
   token-priced one, or two credit prices), so only the per-attempt estimates have a split; the
   parent total is still their sum.
 
-Absent `billing` on an available estimate indicates token pricing. A previously recorded row
-with a retained valid reading can get credit pricing at the current configured rate, regardless
-of when it was logged. Positive-output rows without a reading can fall back to tokens. Clients
-can show the token component breakdown when `billing` is absent. For a credit-priced estimate,
-`tokens` is `null` if the token breakdown could not be normalized.
+An estimate with `reportedCost: true` uses the provider's reported USD charge for the request
+or for one or more Combo attempts. Each reported-charge leg omits the matched `price`.
+Token-price and cache-detail explanations apply to the token-priced legs. Clients can show
+the input, output, cache-read, and cache-write cost components when `billing` is absent.
+
+A previously recorded row with a retained valid credit reading can get credit pricing at the
+current configured rate. Positive-output rows without a reading can fall back to tokens.
+For a credit-priced estimate, `tokens` is `null` if the token breakdown could not be normalized.
 
 A missing credit reading with zero output, or a count or price that cannot yield a representable
 credit estimate, gives `{ "kind": "unavailable", "reason": "credit_cost_unrepresentable" }`.

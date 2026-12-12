@@ -31,6 +31,20 @@ export function providerPricing(provider: string): Readonly<ProviderPricing> | u
   return registry.get(provider);
 }
 
+export function resolveProviderPriceReference(provider: string, modelId: string): ProviderPriceReference | undefined {
+  const entry = registry.get(provider);
+  try {
+    return entry?.priceReference?.(modelId);
+  } catch {
+    if (registry.get(provider) === entry) {
+      registry.delete(provider);
+      version++;
+      console.error("[opencodex] provider pricing registration disabled: pricing_callback_exception");
+    }
+    return undefined;
+  }
+}
+
 export function providerPricingVersion(): number {
   return version;
 }
