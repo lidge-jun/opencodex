@@ -28,6 +28,13 @@ export function qwenExecPollHint({ context, options }: OcxParsedRequest) {
   const visible = tools?.filter(toolChoiceToolPredicate(options.toolChoice, tools));
   if (!visible?.some(isCodexCodeModeExecTool) || visible.some(isBareShellBridgeTool)) return;
 
+  // A result can arrive after the user has moved on, including a second output
+  // for a call that yielded. Stop at the last user message when looking up its owner.
+  const owner = messages.findLast(message => message.role === "user"
+    || (message.role === "assistant"
+      && message.content.some(part => part.type === "toolCall" && part.id === result.toolCallId)));
+  if (owner?.role !== "assistant") return;
+
   const output = typeof result.content === "string" ? result.content
     : result.content.map(part => part.type === "text" ? part.text : "").join("");
   let session = latestReceipt(output);
@@ -37,8 +44,10 @@ export function qwenExecPollHint({ context, options }: OcxParsedRequest) {
   // A newer status of none, multiple commands or a different ID is ambiguous.
   for (let i = messages.length - 1; i > index; i--) {
     const message = messages[i]!;
-    if (message.role !== "developer" || typeof message.content !== "string") continue;
-    const status = message.content.trim();
+    if (message.role !== "developer") continue;
+    const { content } = message;
+    if (typeof content !== "string" && !content.every(part => part.type === "text")) continue;
+    const status = (typeof content === "string" ? content : content.map(part => part.text).join("")).trim();
     if (!status.startsWith("<command_sessions>")) continue;
     const running = /^<command_sessions>running ([1-9]\d*)<\/command_sessions>$/.exec(status);
     const id = Number(running?.[1]);
