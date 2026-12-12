@@ -372,9 +372,82 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(code).toBe(1);
     expect(savedEnabled).toBe(true);
     expect(readFileSync(lockStatePath, "utf8")).toBe("{corrupt-lock-json");
-    const parsed = JSON.parse(out[0]!) as { ok: boolean; error: string; published: boolean };
+    const parsed = JSON.parse(out[0]!) as { ok: boolean; error: string; published: boolean; message: string };
     expect(parsed.ok).toBe(false);
     expect(parsed.error).toBe("config_write_published_incomplete");
     expect(parsed.published).toBe(true);
+    expect(parsed.message).toContain("delegation locks could not be reset");
+  });
+
+  test("reports lockReset retention when external live owner holds child_launched and clears dead/unconfirmed entries", async () => {
+    const root = makeTempDir("agy-task-cli-lockreset-");
+    const configDir = join(root, "config");
+    const ws = join(root, "ws");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+
+    const lockDir = join(configDir, "agy-delegation-locks");
+    const lockStatePath = join(lockDir, "active.json");
+    mkdirSync(lockDir, { recursive: true });
+
+    // Spawn a real live external process so isPidAlive returns true for its PID
+    const { spawn } = await import("node:child_process");
+    const extProc = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "ignore", windowsHide: true });
+    try {
+      const extPid = extProc.pid!;
+      writeFileSync(
+        lockStatePath,
+        JSON.stringify({
+          resetEpoch: 0,
+          entries: [
+            { id: "live-ext", pid: extPid, startedAt: Date.now(), workspacePath: ws, status: "child_launched" },
+            { id: "dead-ext", pid: 99999999, startedAt: Date.now() - 10_000, workspacePath: ws, status: "child_launched" },
+            { id: "tainted", pid: 99999999, startedAt: Date.now() - 20_000, workspacePath: ws, status: "unconfirmed_cleanup" },
+          ],
+        }),
+        "utf8",
+      );
+
+      const outText: string[] = [];
+      const codeText = await runAgyTaskCommand(["enable", "--workspace", ws], {
+        configDir,
+        env: {},
+        readConfig: () => ({
+          config: { port: 10100, defaultProvider: "openai", providers: {} },
+          source: "default",
+          path: join(root, "opencodex.json"),
+          error: null,
+        }),
+        saveConfig: () => {},
+        stdout: line => outText.push(line),
+      });
+      expect(codeText).toBe(0);
+      expect(outText.join("\n")).toContain("1 live owner delegation lock(s) were retained");
+
+      const outJson: string[] = [];
+      const codeJson = await runAgyTaskCommand(["disable", "--json"], {
+        configDir,
+        env: {},
+        readConfig: () => ({
+          config: { port: 10100, defaultProvider: "openai", providers: {}, agyDelegation: { enabled: true, allowedWorkspaces: [ws] } },
+          source: "file",
+          path: join(root, "opencodex.json"),
+          error: null,
+        }),
+        saveConfig: () => {},
+        stdout: line => outJson.push(line),
+      });
+      expect(codeJson).toBe(0);
+      const parsed = JSON.parse(outJson[0]!) as {
+        ok: boolean;
+        lockReset: { clearedCount: number; retainedActiveCount: number; resetEpoch: number };
+      };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.lockReset.retainedActiveCount).toBe(1);
+      expect(parsed.lockReset.clearedCount).toBe(0);
+      expect(parsed.lockReset.resetEpoch).toBe(2);
+    } finally {
+      try { extProc.kill("SIGKILL"); } catch { /* ignore */ }
+    }
   });
 });

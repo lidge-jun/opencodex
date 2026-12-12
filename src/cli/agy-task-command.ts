@@ -13,7 +13,7 @@ import {
   resolveDelegationBinary,
 } from "../agy-delegation/config";
 import { MAX_TASK_CHARS } from "../agy-delegation/prompt";
-import { clearUnconfirmedDelegationLocks, runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions } from "../agy-delegation/runner";
+import { clearUnconfirmedDelegationLocks, runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions, type ClearDelegationLocksResult } from "../agy-delegation/runner";
 import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
 import { isFilesystemRoot, isPathWithinRoot } from "../agy-delegation/workspace";
 import { readConfigDiagnostics } from "../config/diagnostics";
@@ -372,7 +372,6 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   if (!parsed) return printUsageError(stderr);
 
   if (parsed.subcommand === "mcp") {
-    let publishedToDisk = false;
     try {
       const serve = deps.serveMcp ?? (async opts => (await import("../agy-delegation/mcp-server")).serveAgyDelegationMcp(opts));
       await serve({
@@ -456,8 +455,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
         }
         for (const ws of parsed.removeWorkspaces) {
           removedWorkspaces.add(ws);
-          let publishedToDisk = false;
-    try {
+          try {
             removedWorkspaces.add(await realpath(ws));
           } catch {
             /* ignore missing path when removing */
@@ -541,20 +539,24 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
         else stderr(`Error: ${savedNext.unavailable}`);
         return 1;
       }
+      let lockReset: ClearDelegationLocksResult | undefined;
       if (parsed.subcommand === "disable" || parsed.subcommand === "enable") {
         try {
-          clearUnconfirmedDelegationLocks(configDir);
+          lockReset = clearUnconfirmedDelegationLocks(configDir);
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
-          throw new ConfigWritePublishedError(
-            `Configuration was saved, but delegation locks could not be reset: ${detail}`,
-          );
+          throw new Error(`Configuration was saved, but delegation locks could not be reset: ${detail}`);
         }
       }
       if (parsed.json) {
-        stdout(JSON.stringify({ ok: true, agyDelegation: savedNext }));
+        stdout(JSON.stringify({ ok: true, agyDelegation: savedNext, ...(lockReset ? { lockReset } : {}) }));
       } else {
         stdout(`Saved agyDelegation configuration (enabled: ${savedNext.enabled === true ? "true" : "false"}).`);
+        if (lockReset && lockReset.retainedActiveCount > 0) {
+          stdout(
+            `Warning: ${lockReset.retainedActiveCount} live owner delegation lock(s) were retained (still active or awaiting owner reconciliation); if no task is running, retry via the owning host or stop that process and reset again.`,
+          );
+        }
       }
       return 0;
     } catch (error) {
@@ -577,7 +579,6 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   // subcommand === "run"
   let taskText = parsed.task;
   if (parsed.taskStdin) {
-    let publishedToDisk = false;
     try {
       if (deps.readStdin) {
         taskText = await deps.readStdin();
@@ -585,8 +586,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
         const reader = Bun.stdin.stream().getReader();
         const decoder = new TextDecoder();
         let text = "";
-        let publishedToDisk = false;
-    try {
+        try {
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
@@ -678,6 +678,9 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
     }
     if (result.diagnostics.cleanupUnconfirmed) {
       stdout("Warning: Antigravity child process-tree cleanup was not confirmed; overlapping tasks remain blocked until cleared by a human.");
+    }
+    if (result.diagnostics.lockReleaseFailed) {
+      stdout("Warning: Shared delegation lock release failed after confirmed cleanup; release will be retried automatically when storage recovers.");
     }
     stdout(`Diagnostics: [${result.diagnostics.code}] ${result.diagnostics.message} (${result.durationMs} ms)`);
   }

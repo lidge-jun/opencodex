@@ -11,6 +11,12 @@ export const MAX_REPORTED_CHANGED_FILES = 200;
 
 const GIT_TIMEOUT_MS = 5_000;
 const MAX_GIT_OUTPUT_BYTES = 2 * 1024 * 1024;
+const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
+
+function emptyTreeOidForCommit(commitSha: string): string {
+  return /^[0-9a-f]{64}$/i.test(commitSha) ? EMPTY_TREE_SHA256 : EMPTY_TREE_SHA1;
+}
 
 export interface GitSnapshotEntry {
   status: string;
@@ -270,9 +276,12 @@ export async function captureGitWorkspaceSnapshot(
       const symRef = symOut?.trim();
       if (symRef) {
         const refCheckTimeoutMs = Math.max(100, captureDeadline - Date.now());
-        const refOut = await runGit(repoRoot, ["for-each-ref", "--format=%(objectname)", symRef], refCheckTimeoutMs);
-        if (refOut !== null && refOut.trim() === "") {
-          headState = "unborn";
+        const refOut = await runGit(repoRoot, ["for-each-ref", "--format=%(refname)", symRef], refCheckTimeoutMs);
+        if (refOut !== null) {
+          const exactExists = refOut.split(/\r?\n/).some(line => line === symRef);
+          if (!exactExists) {
+            headState = "unborn";
+          }
         }
       }
     }
@@ -390,18 +399,45 @@ export async function diffGitWorkspaceSnapshots(
   const headChanged = headStateKnown
     ? (before.headSha !== after.headSha || before.headState !== after.headState)
     : false;
-  if (headChanged && after.headState === "commit" && after.headSha) {
+  if (headChanged) {
     const scopeArgs = buildLiteralScopeArgs(after.workspacePrefix);
-    const diffArgs = before.headState === "commit" && before.headSha
-      ? ["diff", "--name-only", "--no-renames", "-z", before.headSha, after.headSha, ...scopeArgs]
-      : ["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--root", after.headSha, ...scopeArgs];
-    const committedOut = await runGit(after.repoRoot, diffArgs, timeoutMs);
-    if (committedOut === null) {
-      incomplete = true;
-    } else {
-      for (const rawPath of committedOut.split("\0")) {
-        const rebased = rebaseRepoPathToWorkspace(rawPath, after.workspacePrefix, platform);
-        if (rebased) changed.add(rebased);
+    let diffArgs: string[] | undefined;
+    if (before.headState === "commit" && before.headSha && after.headState === "commit" && after.headSha) {
+      diffArgs = ["diff", "--name-only", "--no-renames", "-z", before.headSha, after.headSha, ...scopeArgs];
+    } else if (before.headState === "unborn" && after.headState === "commit" && after.headSha) {
+      diffArgs = [
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "--no-renames",
+        "-r",
+        "-z",
+        emptyTreeOidForCommit(after.headSha),
+        after.headSha,
+        ...scopeArgs,
+      ];
+    } else if (before.headState === "commit" && before.headSha && after.headState === "unborn") {
+      diffArgs = [
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "--no-renames",
+        "-r",
+        "-z",
+        before.headSha,
+        emptyTreeOidForCommit(before.headSha),
+        ...scopeArgs,
+      ];
+    }
+    if (diffArgs) {
+      const committedOut = await runGit(after.repoRoot, diffArgs, timeoutMs);
+      if (committedOut === null) {
+        incomplete = true;
+      } else {
+        for (const rawPath of committedOut.split("\0")) {
+          const rebased = rebaseRepoPathToWorkspace(rawPath, after.workspacePrefix, platform);
+          if (rebased) changed.add(rebased);
+        }
       }
     }
   }

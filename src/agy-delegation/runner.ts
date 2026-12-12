@@ -1,6 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
 import {
   ACP_AUTH_REQUIRED,
   MAX_ACP_LINE_BYTES,
@@ -87,22 +85,29 @@ import type {
   AgyDelegationTaskRequest,
   AgyDelegationTaskResult,
 } from "./types";
+import {
+  acquireCrossProcessSlot,
+  clearUnconfirmedDelegationLocks,
+  type AcquireSlotResult,
+  type ClearDelegationLocksResult,
+  type CrossProcessLockHooks,
+  type CrossProcessLockStatus,
+} from "./lock";
 import { isPathWithinRoot, validateAuthorizedWorkspace, type WorkspaceFs } from "./workspace";
+
+export {
+  clearUnconfirmedDelegationLocks,
+  type AcquireSlotResult,
+  type ClearDelegationLocksResult,
+  type CrossProcessLockHooks,
+  type CrossProcessLockStatus,
+};
 
 const AGY_DELEGATION_ARGS = ["acp", "--sandbox"] as const;
 const VERSION_TIMEOUT_MS = 10_000;
 const CANCEL_GRACE_MS = 1_500;
 const KILL_GRACE_MS = 2_000;
 const REAP_TIMEOUT_MS = 5_000;
-
-export type AcquireSlotResult =
-  | {
-    ok: true;
-    release: () => void;
-    markChildLaunched?: () => boolean;
-    markCleanupUnconfirmed?: () => boolean;
-  }
-  | { ok: false; reason: "concurrency_limit" | "workspace_busy" | "lock_unavailable" };
 
 export interface AgyDelegationLimiter {
   tryAcquire(limit: number, workspacePath?: string, platform?: NodeJS.Platform): AcquireSlotResult;
@@ -136,334 +141,16 @@ export function createAgyDelegationLimiter(): AgyDelegationLimiter {
           return true;
         },
         release: () => {
-          if (released) return;
+          if (released) return true;
           released = true;
           active = Math.max(0, active - 1);
           if (workspacePath && !tainted) activeWorkspaces.delete(workspacePath);
+          return true;
         },
       };
     },
     activeCount: () => active,
   };
-}
-
-export type CrossProcessLockStatus = "admitted" | "child_launched" | "unconfirmed_cleanup";
-
-interface CrossProcessLockEntry {
-  id: string;
-  pid: number;
-  startedAt: number;
-  workspacePath: string;
-  status: CrossProcessLockStatus;
-}
-
-interface CrossProcessLockState {
-  resetEpoch: number;
-  entries: CrossProcessLockEntry[];
-}
-
-const liveProcessSlotIds = new Set<string>();
-const localTaintedSlots = new Map<string, Map<string, { workspacePath: string; resetEpoch: number }>>();
-
-function addLocalTaintedSlot(configDir: string, id: string, workspacePath: string, resetEpoch: number): void {
-  let map = localTaintedSlots.get(configDir);
-  if (!map) {
-    map = new Map();
-    localTaintedSlots.set(configDir, map);
-  }
-  map.set(id, { workspacePath, resetEpoch });
-}
-
-function reconcileLocalTaints(configDir: string, currentResetEpoch: number): Set<string> {
-  const clearedIds = new Set<string>();
-  const map = localTaintedSlots.get(configDir);
-  if (!map) return clearedIds;
-  for (const [id, info] of map) {
-    if (info.resetEpoch < currentResetEpoch) {
-      clearedIds.add(id);
-      map.delete(id);
-    }
-  }
-  if (map.size === 0) localTaintedSlots.delete(configDir);
-  return clearedIds;
-}
-
-function isPidAlive(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException | null)?.code !== "ESRCH";
-  }
-}
-
-function isEntryOwnerAlive(entry: Pick<CrossProcessLockEntry, "id" | "pid">): boolean {
-  return entry.pid === process.pid ? liveProcessSlotIds.has(entry.id) : isPidAlive(entry.pid);
-}
-
-function withLockMutex<T>(configDir: string, fn: (statePath: string) => T): T {
-  const lockDir = join(configDir, "agy-delegation-locks");
-  mkdirSync(lockDir, { recursive: true });
-  const mutexPath = join(lockDir, "lock.mutex");
-  const statePath = join(lockDir, "active.json");
-  const deadline = Date.now() + 1_000;
-  let fd: number | undefined;
-  while (fd === undefined) {
-    try {
-      fd = openSync(mutexPath, "wx");
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      if (code !== "EEXIST") throw error;
-      try {
-        const st = statSync(mutexPath);
-        if (Date.now() - st.mtimeMs > 10_000) unlinkSync(mutexPath);
-      } catch {
-        /* ignore race */
-      }
-      if (Date.now() >= deadline) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try {
-    return fn(statePath);
-  } finally {
-    try { closeSync(fd); } catch { /* ignore */ }
-    try { unlinkSync(mutexPath); } catch { /* ignore */ }
-  }
-}
-
-function isValidLockStatus(value: unknown): value is CrossProcessLockStatus {
-  return value === "admitted" || value === "child_launched" || value === "unconfirmed_cleanup";
-}
-
-function isValidRawLockEntry(item: unknown): boolean {
-  if (!item || typeof item !== "object") return false;
-  const candidate = item as {
-    id?: unknown;
-    pid?: unknown;
-    workspacePath?: unknown;
-    status?: unknown;
-    unconfirmedCleanup?: unknown;
-  };
-  return (
-    typeof candidate.id === "string"
-    && typeof candidate.pid === "number"
-    && typeof candidate.workspacePath === "string"
-    && (candidate.status === undefined || isValidLockStatus(candidate.status))
-    && (candidate.unconfirmedCleanup === undefined || typeof candidate.unconfirmedCleanup === "boolean")
-  );
-}
-
-function normalizeLockEntry(item: unknown): CrossProcessLockEntry {
-  const raw = item as {
-    id: string;
-    pid: number;
-    startedAt?: unknown;
-    workspacePath: string;
-    status?: CrossProcessLockStatus;
-    unconfirmedCleanup?: boolean;
-  };
-  return {
-    id: raw.id,
-    pid: raw.pid,
-    startedAt: typeof raw.startedAt === "number" ? raw.startedAt : 0,
-    workspacePath: raw.workspacePath,
-    status: raw.status ?? (raw.unconfirmedCleanup === true ? "unconfirmed_cleanup" : "admitted"),
-  };
-}
-
-function readLockStateStrict(statePath: string): CrossProcessLockState {
-  let raw: string;
-  try {
-    raw = readFileSync(statePath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-      return { resetEpoch: 0, entries: [] };
-    }
-    throw error;
-  }
-  const parsed = JSON.parse(raw) as unknown;
-  if (Array.isArray(parsed)) {
-    if (!parsed.every(isValidRawLockEntry)) {
-      throw new Error("Invalid lock state entries.");
-    }
-    return { resetEpoch: 0, entries: parsed.map(normalizeLockEntry) };
-  }
-  if (!parsed || typeof parsed !== "object") {
-    throw new Error("Invalid lock state object.");
-  }
-  const obj = parsed as { resetEpoch?: unknown; entries?: unknown };
-  if (
-    typeof obj.resetEpoch !== "number"
-    || !Number.isSafeInteger(obj.resetEpoch)
-    || obj.resetEpoch < 0
-    || !Array.isArray(obj.entries)
-    || !obj.entries.every(isValidRawLockEntry)
-  ) {
-    throw new Error("Invalid lock state schema.");
-  }
-  return { resetEpoch: obj.resetEpoch, entries: obj.entries.map(normalizeLockEntry) };
-}
-
-function writeLockStateAtomic(statePath: string, state: CrossProcessLockState): void {
-  const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  try {
-    writeFileSync(tmpPath, JSON.stringify(state), "utf8");
-    renameSync(tmpPath, statePath);
-  } catch (error) {
-    try { unlinkSync(tmpPath); } catch { /* ignore temp cleanup failure */ }
-    throw error;
-  }
-}
-
-function pruneLiveEntries(
-  configDir: string,
-  entries: readonly CrossProcessLockEntry[],
-  clearedIds: ReadonlySet<string> = new Set(),
-): CrossProcessLockEntry[] {
-  const localTainted = localTaintedSlots.get(configDir);
-  return entries.filter(entry => {
-    if (clearedIds.has(entry.id)) return false;
-    if (entry.status === "unconfirmed_cleanup" || entry.status === "child_launched") {
-      return true;
-    }
-    if (entry.pid === process.pid && localTainted?.has(entry.id)) {
-      return true;
-    }
-    return isEntryOwnerAlive(entry);
-  });
-}
-
-function acquireCrossProcessSlot(
-  configDir: string,
-  limit: number,
-  workspacePath: string,
-  platform: NodeJS.Platform,
-): AcquireSlotResult {
-  try {
-    return withLockMutex(configDir, statePath => {
-      const state = readLockStateStrict(statePath);
-      const clearedIds = reconcileLocalTaints(configDir, state.resetEpoch);
-      const entries = pruneLiveEntries(configDir, state.entries, clearedIds);
-      const localTainted = localTaintedSlots.get(configDir);
-
-      if (localTainted) {
-        for (const held of localTainted.values()) {
-          if (isPathWithinRoot(workspacePath, held.workspacePath, platform) || isPathWithinRoot(held.workspacePath, workspacePath, platform)) {
-            writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries });
-            return { ok: false, reason: "workspace_busy" as const };
-          }
-        }
-      }
-      for (const held of entries) {
-        if (isPathWithinRoot(workspacePath, held.workspacePath, platform) || isPathWithinRoot(held.workspacePath, workspacePath, platform)) {
-          writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries });
-          return { ok: false, reason: "workspace_busy" as const };
-        }
-      }
-      const activeCount = entries.filter(
-        e => e.status !== "unconfirmed_cleanup" && !localTainted?.has(e.id) && isEntryOwnerAlive(e),
-      ).length;
-      if (activeCount >= Math.max(1, limit)) {
-        writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries });
-        return { ok: false, reason: "concurrency_limit" as const };
-      }
-
-      const acquiredEpoch = state.resetEpoch;
-      const id = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      const entryStartedAt = Date.now();
-      liveProcessSlotIds.add(id);
-      entries.push({ id, pid: process.pid, startedAt: entryStartedAt, workspacePath, status: "admitted" });
-      writeLockStateAtomic(statePath, { resetEpoch: acquiredEpoch, entries });
-
-      let released = false;
-      let tainted = false;
-      return {
-        ok: true,
-        markChildLaunched: () => {
-          try {
-            return withLockMutex(configDir, p => {
-              const curState = readLockStateStrict(p);
-              const curCleared = reconcileLocalTaints(configDir, curState.resetEpoch);
-              const curEntries = pruneLiveEntries(configDir, curState.entries, curCleared);
-              const idx = curEntries.findIndex(e => e.id === id);
-              if (idx < 0) return false;
-              curEntries[idx] = { ...curEntries[idx]!, status: "child_launched" };
-              writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curEntries });
-              return true;
-            });
-          } catch {
-            return false;
-          }
-        },
-        markCleanupUnconfirmed: () => {
-          tainted = true;
-          let recordedEpoch = acquiredEpoch;
-          try {
-            return withLockMutex(configDir, p => {
-              const curState = readLockStateStrict(p);
-              const curCleared = reconcileLocalTaints(configDir, curState.resetEpoch);
-              curCleared.delete(id);
-              recordedEpoch = curState.resetEpoch;
-              addLocalTaintedSlot(configDir, id, workspacePath, recordedEpoch);
-              const curEntries = pruneLiveEntries(configDir, curState.entries, curCleared);
-              const idx = curEntries.findIndex(e => e.id === id);
-              if (idx >= 0) {
-                curEntries[idx] = { ...curEntries[idx]!, status: "unconfirmed_cleanup" };
-              } else {
-                curEntries.push({
-                  id,
-                  pid: process.pid,
-                  startedAt: entryStartedAt,
-                  workspacePath,
-                  status: "unconfirmed_cleanup",
-                });
-              }
-              writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curEntries });
-              return true;
-            });
-          } catch {
-            addLocalTaintedSlot(configDir, id, workspacePath, recordedEpoch);
-            return false;
-          }
-        },
-        release: () => {
-          if (released) return;
-          released = true;
-          liveProcessSlotIds.delete(id);
-          if (tainted) return;
-          try {
-            withLockMutex(configDir, p => {
-              const curState = readLockStateStrict(p);
-              const curCleared = reconcileLocalTaints(configDir, curState.resetEpoch);
-              const curEntries = pruneLiveEntries(configDir, curState.entries, curCleared).filter(e => e.id !== id);
-              writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curEntries });
-            });
-          } catch {
-            /* best-effort lock cleanup */
-          }
-        },
-      };
-    });
-  } catch {
-    return { ok: false, reason: "lock_unavailable" };
-  }
-}
-
-/** Clear tainted unconfirmed-cleanup workspace locks after human operator verification/reset. */
-export function clearUnconfirmedDelegationLocks(configDir = getConfigDir()): void {
-  withLockMutex(configDir, statePath => {
-    const state = readLockStateStrict(statePath);
-    const nextEpoch = state.resetEpoch + 1;
-    const curEntries = pruneLiveEntries(configDir, state.entries).filter(entry => {
-      if (entry.status === "unconfirmed_cleanup") return false;
-      if (entry.status === "child_launched" && !isEntryOwnerAlive(entry)) return false;
-      return true;
-    });
-    writeLockStateAtomic(statePath, { resetEpoch: nextEpoch, entries: curEntries });
-    localTaintedSlots.delete(configDir);
-  });
 }
 
 export interface AgyDelegationRunOptions {
@@ -486,6 +173,7 @@ export interface AgyDelegationDeps {
   workspaceFs?: WorkspaceFs;
   runGit?: RunGitCommand;
   limiter?: AgyDelegationLimiter;
+  lockHooks?: CrossProcessLockHooks;
   clientVersion?: string;
   env?: NodeJS.ProcessEnv;
   which?: (name: string) => string | null;
@@ -718,7 +406,7 @@ export async function runAgyDelegatedTask(
   const maxConcurrent = options.config.maxConcurrentTasks || DEFAULT_MAX_CONCURRENT_TASKS;
   const slot = deps.limiter
     ? deps.limiter.tryAcquire(maxConcurrent, workspaceResult.workspacePath, platform)
-    : acquireCrossProcessSlot(configDir, maxConcurrent, workspaceResult.workspacePath, platform);
+    : acquireCrossProcessSlot(configDir, maxConcurrent, workspaceResult.workspacePath, platform, deps.lockHooks);
   if (!slot.ok) {
     if (slot.reason === "lock_unavailable") {
       return makeFailureResult(
@@ -740,7 +428,7 @@ export async function runAgyDelegatedTask(
     );
   }
 
-  try {
+  const executeWithSlot = async (): Promise<AgyDelegationTaskResult> => {
     if (options.signal?.aborted) {
       return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before starting.", {
         executionMode: effectiveMode,
@@ -833,7 +521,6 @@ export async function runAgyDelegatedTask(
     let beforeGit: GitWorkspaceSnapshot | null = null;
     let child: AgyAcpChild | undefined;
     let spawnFailed = false;
-    let childClosed = false;
     let pinnedWorkspaceHandle: FileHandle | undefined;
 
     try {
@@ -917,6 +604,11 @@ export async function runAgyDelegatedTask(
         }
       }
 
+      if (options.signal?.aborted) {
+        return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before launch.", {
+          executionMode: effectiveMode,
+        });
+      }
       if (remainingMs() <= 0) {
         return makeFailureResult(startedAt, "timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`, {
           executionMode: effectiveMode,
@@ -931,6 +623,17 @@ export async function runAgyDelegatedTask(
           "Could not persist child-launch state in the shared Antigravity delegation lock; refusing to spawn child process.",
           { executionMode: effectiveMode },
         );
+      }
+
+      if (options.signal?.aborted) {
+        return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before launch.", {
+          executionMode: effectiveMode,
+        });
+      }
+      if (remainingMs() <= 0) {
+        return makeFailureResult(startedAt, "timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`, {
+          executionMode: effectiveMode,
+        });
       }
 
       try {
@@ -950,7 +653,6 @@ export async function runAgyDelegatedTask(
         spawnFailed = agySpawnCreatedNoProcess(activeChild, error);
       };
       const onEarlyClose = (code: number | null): void => {
-        childClosed = true;
         earlyCloseCode = code;
       };
       activeChild.on("error", onEarlyError);
@@ -983,7 +685,7 @@ export async function runAgyDelegatedTask(
       }
 
       const reapAndBuildCleanupSuffix = async (immediate: boolean): Promise<string> => {
-        if (spawnFailed || (childClosed && platform === "win32")) return "";
+        if (spawnFailed) return "";
         try {
           await reapChild(activeChild, immediate);
           return "";
@@ -1058,12 +760,9 @@ export async function runAgyDelegatedTask(
         signal: options.signal,
         onProgress: options.onProgress,
         onSpawnNoProcess: () => { spawnFailed = true; },
-        onChildClosed: () => { childClosed = true; },
       });
 
-      const leaderAlreadyExited = childClosed || activeChild.exitCode !== null || activeChild.signalCode !== null;
-      const shouldReap = !spawnFailed && !(leaderAlreadyExited && platform === "win32");
-      if (shouldReap) {
+      if (!spawnFailed) {
         try {
           const immediate = outcome.kind === "cancelled" || outcome.kind === "timed_out";
           await reapChild(activeChild, immediate);
@@ -1132,9 +831,26 @@ export async function runAgyDelegatedTask(
         await tempWorkspace.remove().catch(() => { /* best-effort temp cleanup */ });
       }
     }
+  };
+
+  let result: AgyDelegationTaskResult;
+  try {
+    result = await executeWithSlot();
   } finally {
     slot.release();
   }
+  const released = slot.release();
+  if (!released && !result.diagnostics.cleanupUnconfirmed) {
+    return {
+      ...result,
+      diagnostics: {
+        ...result.diagnostics,
+        lockReleaseFailed: true,
+        message: `${result.diagnostics.message} (Shared delegation lock release failed after confirmed cleanup; release will be retried automatically when storage recovers.)`,
+      },
+    };
+  }
+  return result;
 }
 
 interface SessionOutcome {
@@ -1265,7 +981,6 @@ async function driveDelegationSession(params: {
   signal?: AbortSignal;
   onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
   onSpawnNoProcess: () => void;
-  onChildClosed: () => void;
 }): Promise<SessionOutcome> {
   const { child, workspacePath, workspaceName, request, effectiveMode, cliVersion, clientVersion, timeoutMs, signal, onProgress } = params;
   const { stdin, stdout, stderr } = child;
@@ -1722,7 +1437,6 @@ async function driveDelegationSession(params: {
   };
 
   const onChildClose = (code: number | null): void => {
-    params.onChildClosed();
     if (settled) return;
     if (cancelPending) {
       finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);

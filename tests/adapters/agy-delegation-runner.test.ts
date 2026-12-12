@@ -5,7 +5,7 @@ import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { AgyAcpCleanupError, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "../../src/adapters/agy-acp/process";
+import { AgyAcpCleanupError, AgyAcpTreeCleanupError, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { captureGitWorkspaceSnapshot, diffGitWorkspaceSnapshots } from "../../src/agy-delegation/git-evidence";
 import { clearUnconfirmedDelegationLocks, createAgyDelegationLimiter, runAgyDelegatedTask, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
@@ -681,7 +681,7 @@ describe("agy-delegation runner and workspace security", () => {
       expect(truncRes.summary.length).toBeLessThanOrEqual(65_536);
     }
 
-    // 10. Windows natural-exit vs live-leader reap behavior
+    // 10. Windows exited-leader fail-closed vs live-leader reap behavior
     {
       const { workspace: tempWs1 } = createFakeTempWorkspace(root);
       const child1 = new FakeAgyChild();
@@ -690,21 +690,34 @@ describe("agy-delegation runner and workspace security", () => {
         child1.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } });
         child1.finishExit(0);
       });
-      const winNatural = await runAgyDelegatedTask(
-        { task: "Win natural exit", workspace: ws },
+      const winExitedLeader = await runAgyDelegatedTask(
+        { task: "Win exited leader", workspace: ws },
         { config, configDir },
         {
           platform: "win32",
           resolveBinary: () => process.execPath,
           probeVersion: async () => ({ ok: true, version: "1.5.28" }),
           createTempWorkspace: async () => tempWs1,
-          reap: async () => { reapCount1++; },
+          reap: async () => {
+            reapCount1++;
+            throw new AgyAcpTreeCleanupError("win32");
+          },
           spawn: (() => child1 as unknown as AgyAcpChild) as AgyAcpSpawn,
           runGit: async () => null,
         },
       );
-      expect(winNatural.status).toBe("completed");
-      expect(reapCount1).toBe(0);
+      expect(reapCount1).toBe(1);
+      expect(winExitedLeader.status).toBe("failed");
+      expect(winExitedLeader.diagnostics.code).toBe("agy_cleanup_unconfirmed");
+      expect(winExitedLeader.diagnostics.cleanupUnconfirmed).toBe(true);
+
+      const blockedAfterWinExit = await runAgyDelegatedTask(
+        { task: "Blocked after win exited leader", workspace: ws },
+        { config, configDir },
+      );
+      expect(blockedAfterWinExit.status).toBe("busy");
+      expect(blockedAfterWinExit.diagnostics.code).toBe("workspace_busy");
+      clearUnconfirmedDelegationLocks(configDir);
 
       const { workspace: tempWs2 } = createFakeTempWorkspace(root);
       const child2 = new FakeAgyChild();
@@ -726,9 +739,60 @@ describe("agy-delegation runner and workspace security", () => {
         },
       );
       expect(winLive.status).toBe("completed");
+      expect(winLive.diagnostics.cleanupUnconfirmed).toBeUndefined();
       expect(winLive.completion.protocolCompleted).toBe(true);
       expect(winLive.completion.independentlyVerified).toBe(false);
       expect(reapCount2).toBe(1);
+
+      const { workspace: tempWs3 } = createFakeTempWorkspace(root);
+      const child3 = new FakeAgyChild();
+      attachScriptedAcp(child3, ({ frameId }) => {
+        child3.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } });
+      });
+      const winConsecutive = await runAgyDelegatedTask(
+        { task: "Win consecutive run", workspace: ws },
+        { config, configDir },
+        {
+          platform: "win32",
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs3,
+          reap: async () => { child3.finishExit(0); },
+          spawn: (() => child3 as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+        },
+      );
+      expect(winConsecutive.status).toBe("completed");
+
+      // Early exit before ACP startup on win32 must still call reap and lock workspace if unconfirmed.
+      const { workspace: tempWs4 } = createFakeTempWorkspace(root);
+      const child4 = new FakeAgyChild();
+      let reapCount4 = 0;
+      const winEarlyExit = await runAgyDelegatedTask(
+        { task: "Win early exit before ACP", workspace: ws },
+        { config, configDir },
+        {
+          platform: "win32",
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs4,
+          reap: async () => {
+            reapCount4++;
+            throw new AgyAcpTreeCleanupError("win32");
+          },
+          spawn: (() => {
+            setTimeout(() => child4.finishExit(1), 0);
+            return child4 as unknown as AgyAcpChild;
+          }) as AgyAcpSpawn,
+          runGit: async () => null,
+        },
+      );
+      // Note: earlyCloseCode fires if close occurs during the postcheck await or immediately after spawn;
+      // either way reapCount4 === 1 and cleanupUnconfirmed === true.
+      expect(reapCount4).toBe(1);
+      expect(winEarlyExit.status).toBe("failed");
+      expect(winEarlyExit.diagnostics.cleanupUnconfirmed).toBe(true);
+      clearUnconfirmedDelegationLocks(configDir);
     }
   }, 20_000);
 
@@ -1407,7 +1471,7 @@ describe("agy-delegation runner and workspace security", () => {
     expect(duringRun.entries.some(e => e.workspacePath === realWsActive && e.status === "child_launched")).toBe(true);
 
     // Run clearUnconfirmedDelegationLocks in a separate process while active task is running.
-    const runnerPath = join(process.cwd(), "src", "agy-delegation", "runner.ts");
+    const runnerPath = new URL("../../src/agy-delegation/runner.ts", import.meta.url).href;
     execFileSync(
       process.execPath,
       [
@@ -1415,7 +1479,7 @@ describe("agy-delegation runner and workspace security", () => {
         `const { clearUnconfirmedDelegationLocks } = await import(process.env.RUNNER_PATH); clearUnconfirmedDelegationLocks(process.env.TEST_CONFIG_DIR);`,
       ],
       {
-        cwd: process.cwd(),
+        cwd: root,
         env: { ...process.env, RUNNER_PATH: runnerPath, TEST_CONFIG_DIR: configDir },
         stdio: "pipe",
       },
@@ -1549,6 +1613,369 @@ describe("agy-delegation runner and workspace security", () => {
       const colonAfter = await captureGitWorkspaceSnapshot(colonSub);
       const colonDiff = await diffGitWorkspaceSnapshots(colonBefore, colonAfter);
       expect(colonDiff.changedFiles).toEqual(["colon.ts"]);
+    }
+  });
+
+  test("enforces unknown-epoch taint preservation, pending-release recovery, write-failure reconciliation, and post-launch deadline/abort checks", async () => {
+    const root = makeTempDir("agy-lock-failure-injection-");
+    const configDir = join(root, "config");
+    const ws = join(root, "ws");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    const realWs = realpathSync(ws);
+    const cfg = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws], executionMode: "auto" }, configDir);
+    const lockDir = join(configDir, "agy-delegation-locks");
+    const lockStatePath = join(lockDir, "active.json");
+    const mutexPath = join(lockDir, "lock.mutex");
+
+    // 1. Unknown-epoch taint: external reset runs mid-task, then mutex is held during cleanup failure.
+    {
+      const { workspace: tempWs } = createFakeTempWorkspace(root);
+      const child = new FakeAgyChild();
+      let promptStarted!: () => void;
+      const promptStartedPromise = new Promise<void>(resolve => { promptStarted = resolve; });
+      let finishPrompt!: () => void;
+      attachScriptedAcp(child, ({ frameId }) => {
+        promptStarted();
+        finishPrompt = () => child.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } });
+      });
+
+      const taskPromise = runAgyDelegatedTask(
+        { task: "Unknown epoch test", workspace: ws },
+        { config: cfg, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs,
+          reap: async () => { throw new AgyAcpCleanupError("Tree alive"); },
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+        },
+      );
+
+      await promptStartedPromise;
+      // External reset advances resetEpoch while active task is running.
+      const runnerUrl = new URL("../../src/agy-delegation/runner.ts", import.meta.url).href;
+      execFileSync(
+        process.execPath,
+        ["-e", `const { clearUnconfirmedDelegationLocks } = await import(process.env.RUNNER_PATH); clearUnconfirmedDelegationLocks(process.env.TEST_CONFIG_DIR);`],
+        { cwd: root, env: { ...process.env, RUNNER_PATH: runnerUrl, TEST_CONFIG_DIR: configDir }, stdio: "pipe" },
+      );
+
+      // Hold lock.mutex so markCleanupUnconfirmed cannot acquire mutex or read resetEpoch.
+      writeFileSync(mutexPath, "held-by-test", "utf8");
+      finishPrompt();
+      const res = await taskPromise;
+      expect(res.status).toBe("failed");
+      expect(res.diagnostics.cleanupUnconfirmed).toBe(true);
+      expect(res.diagnostics.message).toContain("shared lock persistence failed");
+      unlinkSync(mutexPath);
+
+      // Next admission MUST remain blocked (unknown epoch must NOT be cleared by the earlier reset)
+      // and must durably publish unconfirmed_cleanup.
+      let spawnCount = 0;
+      const blocked = await runAgyDelegatedTask(
+        { task: "Must be blocked by unknown-epoch taint", workspace: ws },
+        { config: cfg, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          spawn: (() => { spawnCount++; return new FakeAgyChild() as unknown as AgyAcpChild; }) as AgyAcpSpawn,
+        },
+      );
+      expect(blocked.status).toBe("busy");
+      expect(blocked.diagnostics.code).toBe("workspace_busy");
+      expect(spawnCount).toBe(0);
+      const stateAfterBlock = JSON.parse(readFileSync(lockStatePath, "utf8")) as {
+        entries: Array<{ workspacePath: string; status: string }>;
+      };
+      expect(stateAfterBlock.entries.some(e => e.workspacePath === realWs && e.status === "unconfirmed_cleanup")).toBe(true);
+
+      // Only a second reset clears it and allows admission.
+      const secondReset = clearUnconfirmedDelegationLocks(configDir);
+      expect(secondReset.clearedCount).toBeGreaterThanOrEqual(1);
+    }
+
+    // 2. Write failure after reading epoch during markCleanupUnconfirmed: external reset retains live PID row,
+    //    and owning host reconciles to unconfirmed_cleanup so a subsequent external reset clears it.
+    {
+      const { workspace: tempWs } = createFakeTempWorkspace(root);
+      const child = new FakeAgyChild();
+      attachScriptedAcp(child, ({ frameId }) => {
+        setTimeout(() => child.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 10);
+      });
+      const res = await runAgyDelegatedTask(
+        { task: "Taint write failure", workspace: ws },
+        { config: cfg, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => tempWs,
+          reap: async () => { throw new AgyAcpCleanupError("Tree still alive"); },
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+          lockHooks: {
+            beforeWrite: op => {
+              if (op === "taint") throw new Error("Injected taint write failure");
+            },
+          },
+        },
+      );
+      expect(res.status).toBe("failed");
+      expect(res.diagnostics.cleanupUnconfirmed).toBe(true);
+
+      // External reset sees live owner child_launched and retains it.
+      const runnerUrl = new URL("../../src/agy-delegation/runner.ts", import.meta.url).href;
+      const extOut = execFileSync(
+        process.execPath,
+        ["-e", `const { clearUnconfirmedDelegationLocks } = await import(process.env.RUNNER_PATH); console.log(JSON.stringify(clearUnconfirmedDelegationLocks(process.env.TEST_CONFIG_DIR)));`],
+        { cwd: root, env: { ...process.env, RUNNER_PATH: runnerUrl, TEST_CONFIG_DIR: configDir }, encoding: "utf8" },
+      );
+      const extReset = JSON.parse(extOut.trim()) as { clearedCount: number; retainedActiveCount: number };
+      expect(extReset.retainedActiveCount).toBe(1);
+
+      // Next call in owning host reconciles and stays blocked (and promotes to unconfirmed_cleanup when epoch >= recorded).
+      const blocked = await runAgyDelegatedTask({ task: "Blocked after write fail", workspace: ws }, { config: cfg, configDir });
+      expect(blocked.status).toBe("busy");
+      clearUnconfirmedDelegationLocks(configDir);
+    }
+
+    // 3. Pending-release recovery after confirmed cleanup: release write fails -> lockReleaseFailed: true,
+    //    next call in same host flushes pending release and completes cleanly.
+    {
+      const mkDeps = (ch: FakeAgyChild, extra: Partial<AgyDelegationDeps> = {}): AgyDelegationDeps => ({
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => createFakeTempWorkspace(root).workspace,
+        reap: async () => ch.finishExit(0),
+        spawn: (() => ch as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+        ...extra,
+      });
+      const child1 = new FakeAgyChild();
+      attachScriptedAcp(child1, ({ frameId }) => {
+        setTimeout(() => child1.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 10);
+      });
+      const res1 = await runAgyDelegatedTask(
+        { task: "Release write failure", workspace: ws },
+        { config: cfg, configDir },
+        mkDeps(child1, { lockHooks: { beforeWrite: op => { if (op === "release") throw new Error("Injected release write failure"); } } }),
+      );
+      expect(res1.status).toBe("completed");
+      expect(res1.diagnostics.cleanupUnconfirmed).toBeUndefined();
+      expect(res1.diagnostics.lockReleaseFailed).toBe(true);
+      expect((JSON.parse(readFileSync(lockStatePath, "utf8")) as { entries: unknown[] }).entries.length).toBe(1);
+
+      // Next call in same host flushes pending release and succeeds without needing manual reset.
+      const child2 = new FakeAgyChild();
+      attachScriptedAcp(child2, ({ frameId }) => {
+        setTimeout(() => child2.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 10);
+      });
+      const res2 = await runAgyDelegatedTask({ task: "Recovers from pending release", workspace: ws }, { config: cfg, configDir }, mkDeps(child2));
+      expect(res2.status).toBe("completed");
+      expect(res2.diagnostics.lockReleaseFailed).toBeUndefined();
+      expect((JSON.parse(readFileSync(lockStatePath, "utf8")) as { entries: unknown[] }).entries).toEqual([]);
+    }
+
+    // 4. Shared registry read failure on acquire -> fail-closed delegation_lock_unavailable.
+    {
+      writeFileSync(lockStatePath, "{corrupt-json", "utf8");
+      const corruptRes = await runAgyDelegatedTask({ task: "Corrupt lock file", workspace: ws }, { config: cfg, configDir });
+      expect(corruptRes.status).toBe("unavailable");
+      expect(corruptRes.diagnostics.code).toBe("delegation_lock_unavailable");
+      writeFileSync(lockStatePath, JSON.stringify({ resetEpoch: 0, entries: [] }), "utf8");
+    }
+
+    // 5. Post-markChildLaunched abort recheck prevents spawn and releases slot cleanly.
+    {
+      const controller = new AbortController();
+      let spawnCount = 0;
+      const abortedRes = await runAgyDelegatedTask(
+        { task: "Abort right after markChildLaunched", workspace: ws },
+        { config: cfg, configDir, signal: controller.signal },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+          createTempWorkspace: async () => createFakeTempWorkspace(root).workspace,
+          spawn: (() => { spawnCount++; return new FakeAgyChild() as unknown as AgyAcpChild; }) as AgyAcpSpawn,
+          runGit: async () => null,
+          lockHooks: { beforeWrite: op => { if (op === "launch") controller.abort(); } },
+        },
+      );
+      expect(abortedRes.status).toBe("cancelled");
+      expect(spawnCount).toBe(0);
+      expect((JSON.parse(readFileSync(lockStatePath, "utf8")) as { entries: unknown[] }).entries).toEqual([]);
+    }
+  });
+
+  if (process.platform === "win32") {
+    test("reaps real Windows process trees and locks workspace when leader exits leaving a surviving descendant", async () => {
+      const root = makeTempDir("agy-win-tree-");
+      const configDir = join(root, "config");
+      const ws = join(root, "ws");
+      mkdirSync(configDir, { recursive: true });
+      mkdirSync(ws, { recursive: true });
+      const cfg = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws], executionMode: "auto" }, configDir);
+
+      const spawnLeaderWithGrandchild = async (leaderExitsEarly: boolean): Promise<{
+        child: AgyAcpChild;
+        grandchildPid: number;
+      }> => {
+        const pidFile = join(root, `gc-${leaderExitsEarly ? "early" : "live"}.pid`);
+        const { defaultAgyAcpSpawn } = await import("../../src/adapters/agy-acp/process");
+        const script = [
+          `const { spawn } = require("node:child_process");`,
+          `const fs = require("node:fs");`,
+          `const gc = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", windowsHide: true });`,
+          `fs.writeFileSync(${JSON.stringify(pidFile)}, String(gc.pid), "utf8");`,
+          `gc.unref();`,
+          leaderExitsEarly
+            ? `setTimeout(() => process.exit(0), 30);`
+            : `setTimeout(() => {}, 30000);`,
+        ].join(" ");
+        const child = defaultAgyAcpSpawn(process.execPath, ["-e", script], { cwd: ws, env: { ...process.env } });
+        child.stdout?.resume();
+        child.stderr?.resume();
+        const deadline = Date.now() + 5_000;
+        let grandchildPid: number | undefined;
+        while (Date.now() < deadline) {
+          try {
+            const raw = readFileSync(pidFile, "utf8").trim();
+            if (/^\d+$/.test(raw)) {
+              grandchildPid = Number(raw);
+              break;
+            }
+          } catch { /* wait for pidFile */ }
+          await new Promise(r => setTimeout(r, 25));
+        }
+        if (!grandchildPid) throw new Error("Grandchild PID was not written in time");
+        if (leaderExitsEarly) {
+          await new Promise<void>(resolve => {
+            if (child.exitCode !== null || child.signalCode !== null) return resolve();
+            child.once("close", () => resolve());
+          });
+        }
+        return { child, grandchildPid };
+      };
+
+      const isPidRunning = (pid: number): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch (err) {
+          return (err as NodeJS.ErrnoException | null)?.code !== "ESRCH";
+        }
+      };
+
+      // Case 1: Live leader -> real taskkill /T /F kills both leader and grandchild; workspace unlocked.
+      const { child: liveChild, grandchildPid: liveGcPid } = await spawnLeaderWithGrandchild(false);
+      try {
+        const { reapProcessTree } = await import("../../src/adapters/agy-acp/process");
+        await reapProcessTree(liveChild, { graceMs: 0, reapTimeoutMs: 5_000, platform: "win32" });
+        expect(isPidRunning(liveGcPid)).toBe(false);
+      } finally {
+        try { process.kill(liveGcPid, "SIGKILL"); } catch { /* ignore */ }
+      }
+
+      // Case 2: Leader exits while grandchild survives -> reapProcessTree rejects, workspace stays locked.
+      const pidFile2 = join(root, "gc-early.pid");
+      let earlyGcPid: number | undefined;
+      try {
+        const { defaultAgyAcpSpawn } = await import("../../src/adapters/agy-acp/process");
+        const { workspace: tempWs } = createFakeTempWorkspace(root);
+        const earlyScript = [
+          `const { spawn } = require("node:child_process");`,
+          `const fs = require("node:fs");`,
+          `const gc = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", windowsHide: true });`,
+          `fs.writeFileSync(${JSON.stringify(pidFile2)}, String(gc.pid), "utf8");`,
+          `gc.unref();`,
+          `process.stdin.once("data", () => { setTimeout(() => process.exit(0), 30); });`,
+        ].join(" ");
+        const res = await runAgyDelegatedTask(
+          { task: "Windows early-exit surviving grandchild", workspace: ws },
+          { config: cfg, configDir },
+          {
+            resolveBinary: () => process.execPath,
+            probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+            createTempWorkspace: async () => tempWs,
+            spawn: (() => defaultAgyAcpSpawn(process.execPath, ["-e", earlyScript], { cwd: ws, env: { ...process.env } })) as AgyAcpSpawn,
+            runGit: async () => null,
+          },
+        );
+        try {
+          const raw = readFileSync(pidFile2, "utf8").trim();
+          if (/^\d+$/.test(raw)) earlyGcPid = Number(raw);
+        } catch { /* ignore */ }
+        expect(res.status).toBe("failed");
+        expect(res.diagnostics.cleanupUnconfirmed).toBe(true);
+        const blocked = await runAgyDelegatedTask(
+          { task: "Blocked after Windows unverified exit", workspace: ws },
+          { config: cfg, configDir },
+        );
+        expect(blocked.status).toBe("busy");
+        expect(blocked.diagnostics.code).toBe("workspace_busy");
+      } finally {
+        if (earlyGcPid) {
+          try { process.kill(earlyGcPid, "SIGKILL"); } catch { /* ignore */ }
+        }
+        clearUnconfirmedDelegationLocks(configDir);
+      }
+    }, 20_000);
+  }
+
+  test("handles exact HEAD ref checks, unborn-to-multi-commit, commit-to-unborn, and SHA-256 repositories", async () => {
+    const root = makeTempDir("agy-git-transitions-");
+
+    // 1. Descendant ref refs/heads/demo/nested must NOT mark unborn refs/heads/demo as unavailable
+    const nestedSnap = await captureGitWorkspaceSnapshot(
+      "/virtual/repo",
+      async (_dir, args) => {
+        if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return "/virtual/repo\n";
+        if (args[0] === "rev-parse" && args[1] === "--verify") return null;
+        if (args[0] === "symbolic-ref") return "refs/heads/demo\n";
+        if (args[0] === "for-each-ref") return "refs/heads/demo/nested\n";
+        return "";
+      },
+      { platform: "linux" },
+    );
+    expect(nestedSnap?.headState).toBe("unborn");
+    expect(nestedSnap?.incomplete).toBe(false);
+
+    // 2. Unborn -> 2 commits + Commit -> unborn in both SHA-1 and SHA-256 repositories
+    for (const objectFormat of ["sha1", "sha256"] as const) {
+      const repo = join(root, `repo-${objectFormat}`);
+      mkdirSync(repo, { recursive: true });
+      execFileSync("git", ["init", `--object-format=${objectFormat}`], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo, stdio: "ignore" });
+
+      const unbornBefore = await captureGitWorkspaceSnapshot(repo);
+      expect(unbornBefore?.headState).toBe("unborn");
+
+      writeFileSync(join(repo, "first.ts"), "export const first = 1;\n");
+      execFileSync("git", ["add", "."], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "c1"], { cwd: repo, stdio: "ignore" });
+
+      writeFileSync(join(repo, "second.ts"), "export const second = 2;\n");
+      execFileSync("git", ["add", "."], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "c2"], { cwd: repo, stdio: "ignore" });
+
+      const twoCommitsAfter = await captureGitWorkspaceSnapshot(repo);
+      expect(twoCommitsAfter?.headState).toBe("commit");
+      const multiCommitDiff = await diffGitWorkspaceSnapshots(unbornBefore, twoCommitsAfter);
+      expect(multiCommitDiff.headChanged).toBe(true);
+      expect(multiCommitDiff.changedFilesStatus).toBe("observed");
+      expect(multiCommitDiff.snapshotTruncated).toBe(false);
+      expect(multiCommitDiff.changedFiles).toEqual(["first.ts", "second.ts"]);
+
+      // Commit -> unborn (switch --orphan clears index & tracked files)
+      execFileSync("git", ["switch", "--orphan", "empty-branch"], { cwd: repo, stdio: "ignore" });
+      const unbornAfter = await captureGitWorkspaceSnapshot(repo);
+      expect(unbornAfter?.headState).toBe("unborn");
+      const commitToUnbornDiff = await diffGitWorkspaceSnapshots(twoCommitsAfter, unbornAfter);
+      expect(commitToUnbornDiff.headChanged).toBe(true);
+      expect(commitToUnbornDiff.changedFilesStatus).toBe("observed");
+      expect(commitToUnbornDiff.changedFiles).toEqual(["first.ts", "second.ts"]);
     }
   });
 });
