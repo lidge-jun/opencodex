@@ -32,6 +32,8 @@ export const MAX_ACP_PROMPT_CHARS = MAX_ACP_PROMPT_BYTES;
 export const MAX_ACP_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024;
 /** Hard ceiling on aggregate base64-encoded bytes across all inline ACP image blocks in one prompt. */
 export const MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES = 6 * 1024 * 1024;
+/** Hard ceiling on inline image parts considered for one ACP prompt. */
+export const MAX_ACP_IMAGES = 100;
 /** ACP v1 "Authentication required". */
 export const ACP_AUTH_REQUIRED = -32000;
 /** JSON-RPC "Method not found". */
@@ -649,6 +651,7 @@ export function parseAcpInlineImage(imageUrl: string): { base64: string; mediaTy
  */
 export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
   const images: AcpPromptBlock[] = [];
+  let imageParts = 0;
   let totalImageBytes = 0;
   const marker = crypto.randomUUID();
   const messages = parsed.context.messages.map(message => {
@@ -656,6 +659,9 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     const content = message.content.map(part => {
       if (part.type === "document") return { type: "text" as const, text: part.text };
       if (part.type !== "image") return part;
+      if (++imageParts > MAX_ACP_IMAGES) {
+        throw new UnsupportedAcpMedia(`An ACP prompt supports at most ${MAX_ACP_IMAGES} inline images.`);
+      }
       const image = parseAcpInlineImage(part.imageUrl);
       if (message.role === "developer" || !image) {
         throw new UnsupportedAcpMedia("Gemini ACP requires inline image attachments in user messages or tool results.");

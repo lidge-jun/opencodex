@@ -17,7 +17,7 @@ import {
 import {
   ACP_IMAGE_BUDGET_NOTE, ACP_IMAGE_TOO_LARGE_NOTE, fitAcpImages,
 } from "../../src/adapters/agy-acp/images";
-import { recordedEmittedPosition } from "../../src/adapters/anthropic-image-codec";
+import { recordedEmittedPosition, TIER_SPECS } from "../../src/adapters/anthropic-image-codec";
 import { resetNormalizeStateForTests } from "../../src/adapters/anthropic-image-normalize";
 import type { OcxParsedRequest, OcxTool } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -278,6 +278,34 @@ describe("inline images fitted to the ACP encoded byte caps", () => {
     expect(await fitAcpImages(developer)).toBe(developer);
   });
 
+  test("ACP image fitting stops after the first encode when the caller aborts", async () => {
+    // One 1x1 PNG with enough metadata to reach the fitter, with no native encode.
+    const image = paddedPng(MAX_ACP_IMAGE_ENCODED_BYTES * 3 / 4);
+    const controller = new AbortController();
+    const reason = new Error("ACP image fitting cancelled");
+    const entered = Promise.withResolvers<void>();
+    const encoded = { data: "AAAA", mediaType: "image/jpeg" };
+    const firstEncode = Promise.withResolvers<typeof encoded>();
+    const qualities: number[] = [];
+    const firstTier = TIER_SPECS[0];
+    const result = fitAcpImages(imageRequest(dataUrl(image)), controller.signal, {
+      encode: async (_input, _tier, quality) => {
+        qualities.push(quality);
+        if (qualities.length !== 1) return encoded;
+        entered.resolve();
+        return firstEncode.promise;
+      },
+      validate: async () => {},
+    });
+
+    await entered.promise;
+    controller.abort(reason);
+    firstEncode.resolve({ ...encoded, data: "A".repeat(firstTier.hardCap + 4) });
+
+    await expect(result).rejects.toBe(reason);
+    expect(qualities).toEqual([firstTier.qualities[0]]);
+  });
+
   test("stops before decoding when the caller aborts", async () => {
     const abort = new AbortController();
     abort.abort();
@@ -326,4 +354,91 @@ describe("fitted images on the ACP prompt path", () => {
       expect(terminal(second)).toMatchObject([{ type: "done" }]);
     });
   }
+});
+
+describe("image fitting across retained ACP sessions", () => {
+  async function retainWithImage() {
+    const first = imageRequest(dataUrl(PIXEL.toString("base64")));
+    const initial = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      api.exit(0);
+      return true;
+    }, { resume: true, image: true }), { parsed: first });
+    expect(terminal(initial)).toMatchObject([{ type: "done" }]);
+    expect(initial.removed).toBe(false);
+    const followUp = parsed();
+    followUp.context.messages = [
+      first.context.messages[0]!,
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: [{ type: "text", text: "FOLLOW-UP" }, { type: "image", imageUrl: dataUrl(PIXEL.toString("base64")) }] },
+    ];
+    return { followUp, initial };
+  }
+
+  test.each([false, true])("fits only the history used by the ACP prompt (resume fails: %s)", async resumeFails => {
+    const { followUp } = await retainWithImage();
+    const fitMessageCounts: number[] = [];
+    const fitBudgets: Array<object | undefined> = [];
+    const second = await run(script((frame, api) => {
+      if (!resumeFails || frame.method !== "session/resume") return;
+      api.error(frame.id, -32002, "session not found");
+      return true;
+    }, { resume: true, image: true }), {
+      parsed: followUp,
+      deps: {
+        fitImages: (request, signal, options) => {
+          fitMessageCounts.push(request.context.messages.length);
+          fitBudgets.push(options?.workBudget);
+          return fitAcpImages(request, signal, options);
+        },
+      },
+    });
+    expect(fitMessageCounts).toEqual(resumeFails ? [1, 3] : [1]);
+    expect(fitBudgets[0]).toBeDefined();
+    if (resumeFails) expect(fitBudgets[1]).toBe(fitBudgets[0]);
+    expect(methods(second).filter(method => method.startsWith("session/")))
+      .toEqual(resumeFails ? ["session/resume", "session/new", "session/prompt"] : ["session/resume", "session/prompt"]);
+    const prompt = second.sent.find(frame => frame.method === "session/prompt")?.params.prompt as Frame[];
+    expect(prompt.filter(block => block.type === "image")).toHaveLength(resumeFails ? 2 : 1);
+    expect(terminal(second)).toMatchObject([{ type: "done" }]);
+  });
+
+  test.each(["caller abort", "child exit"] as const)("%s cancels full-replay fitting and cleans up", async settlement => {
+    const { followUp, initial } = await retainWithImage();
+    const caller = new AbortController();
+    let fittingSignal: AbortSignal | undefined;
+    let aborted = false;
+    let closeChild = () => {};
+    const second = await run(script((frame, api) => {
+      if (frame.method !== "session/resume") return;
+      closeChild = () => api.exit(1);
+      api.error(frame.id, -32002, "session not found");
+      return true;
+    }, { resume: true, image: true }), {
+      parsed: followUp,
+      abort: caller,
+      deps: {
+        fitImages: (request, signal, options) => {
+          if (request.context.messages.length === 1) return fitAcpImages(request, signal, options);
+          fittingSignal = signal;
+          return new Promise<OcxParsedRequest>((_resolve, reject) => {
+            signal?.addEventListener("abort", () => {
+              aborted = true;
+              reject(signal.reason);
+            }, { once: true });
+            setTimeout(settlement === "caller abort" ? () => caller.abort() : closeChild, 0);
+          });
+        },
+      },
+    });
+    expect(fittingSignal?.aborted).toBe(true);
+    expect(aborted).toBe(true);
+    expect(methods(second)).not.toContain("session/new");
+    expect(methods(second)).not.toContain("session/prompt");
+    expect(initial.removed).toBe(true);
+    if (settlement === "child exit") expect(errorCode(second)).toBe("agy_acp_protocol");
+    else expect(terminal(second)).toEqual([]);
+  });
 });
