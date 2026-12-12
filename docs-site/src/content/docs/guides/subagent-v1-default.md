@@ -37,7 +37,7 @@ The spawn is rejected rather than silently producing an empty child task:
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery or select a native ChatGPT model."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for this provider model, then start a new thread."
   }
 }
 ```

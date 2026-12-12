@@ -268,6 +268,7 @@ describe("V2 routed agent-message ciphertext guard", () => {
       code: "unreadable_encrypted_agent_task",
     });
     expect(json.error?.message).toContain("encrypted");
+    expect(json.error?.message).toContain("ocx v2 model-mode <model> v1");
     expect(fetchCalls).toBe(0);
     expect(raw).not.toContain(FERNET_TASK);
     expect(raw).not.toContain("gAAAA");
