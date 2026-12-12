@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createBatchClient } from "../../src/cli/openai-batch-wire";
 import { prepareBatch } from "../../src/cli/openai-batch-input";
 import { batchCredential, handleOpenAiBatchCommand } from "../../src/cli/openai-batch";
@@ -130,6 +131,128 @@ describe("deferred OpenAI Responses work", () => {
     }
     const config = cfg(); config.blockedModelRedirects = { "gpt-4.1-mini": "other-model" };
     expect(() => batchCredential(config, "gpt-4.1-mini", never, human)).toThrow("blocked or redirected");
+  });
+});
+
+describe("offline Batch JSONL export", () => {
+  const model = "gpt-4.1-mini";
+  const prompt = "한 줄로 요약";
+  const submit = ["submit", "--model", model, "--prompt", prompt];
+
+  test("writes the prepared UTF-8 JSONL bytes and reports their SHA-256 without config or network", async () => {
+    const input = join(home, "한글 input.txt");
+    const output = join(home, "batch input.jsonl");
+    const source = "첫 줄\n둘째 줄\n";
+    writeFileSync(input, source);
+    const expected = Buffer.from(prepareBatch(model, prompt, [input]).jsonl, "utf8");
+    const load = mock(never);
+    const fetcher = mock(never);
+    const out = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await handleOpenAiBatchCommand([...submit, "--file", input, "--dry-run", "--output", output, "--json"], load, fake(fetcher), human)).toBe(0);
+      expect(out).toHaveBeenCalledTimes(1);
+      const exported = readFileSync(output);
+      expect(exported).toEqual(expected);
+      expect(exported.at(-1)).toBe(0x0a);
+      if (process.platform === "win32") {
+        const { verifyWindowsPrivateEntries, WINDOWS_OWNER_ACL_TIMEOUT_MS } = await import("../../src/lib/windows-owner-acl");
+        expect(verifyWindowsPrivateEntries([{ path: output, directory: false }], WINDOWS_OWNER_ACL_TIMEOUT_MS)).toBe(true);
+      } else {
+        expect(statSync(output).mode & 0o077).toBe(0);
+      }
+      expect(JSON.parse(String(out.mock.calls[0]?.[0]))).toMatchObject({
+        submitted: false,
+        model,
+        count: 1,
+        bytes: exported.length,
+        sha256: createHash("sha256").update(exported).digest("hex"),
+        creation: { endpoint: "/v1/responses", completion_window: "24h", metadata: { source: "ocx-responses-v1" } },
+        output: realpathSync(output),
+      });
+      expect(readFileSync(input, "utf8")).toBe(source);
+      expect(readdirSync(home).sort()).toEqual(["batch input.jsonl", "한글 input.txt"]);
+      expect(load).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(ledger()).toEqual([]);
+    } finally { out.mockRestore(); }
+  });
+
+  test("refuses an existing output or the input itself without replacing files or leaving partial artifacts", async () => {
+    const input = join(home, "input.txt");
+    const output = join(home, "existing.jsonl");
+    writeFileSync(input, "source input\n");
+    writeFileSync(output, "previous batch\n");
+    const load = mock(never);
+    const fetcher = mock(never);
+    const out = spyOn(console, "log").mockImplementation(() => {});
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const destination of [output, input]) {
+        expect(await handleOpenAiBatchCommand([...submit, "--file", input, "--dry-run", "--output", destination, "--json"], load, fake(fetcher), human)).not.toBe(0);
+        expect(readFileSync(input, "utf8")).toBe("source input\n");
+        expect(readFileSync(output, "utf8")).toBe("previous batch\n");
+        expect(readdirSync(home).sort()).toEqual(["existing.jsonl", "input.txt"]);
+      }
+      expect(out).not.toHaveBeenCalled();
+      expect(load).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { out.mockRestore(); err.mockRestore(); }
+  });
+
+  test.skipIf(process.platform === "win32")("chooses trusted staging for a shared POSIX output directory", async () => {
+    const root = mkdtempSync(join(realpathSync("/tmp"), "ocx-batch-policy-"));
+    const shared = mkdtempSync(join(root, "shared-"));
+    const trusted = mkdtempSync(join(root, "private-"));
+    const { createBatchStage } = await import("../../src/cli/openai-batch-stage");
+    try {
+      chmodSync(shared, 0o777);
+      await expect(createBatchStage(shared, [shared])).rejects.toThrow("trusted staging directory");
+      expect(dirname(await createBatchStage(shared, [trusted]))).toBe(trusted);
+      if (process.geteuid?.() !== 0) {
+        const readOnly = mkdtempSync(join(root, "read-only-"));
+        chmodSync(readOnly, 0o500);
+        expect(dirname(await createBatchStage(shared, [readOnly, trusted]))).toBe(trusted);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform !== "win32")("checks inherited permissions on the direct Windows staging parent", async () => {
+    const { createBatchStage } = await import("../../src/cli/openai-batch-stage");
+    const { setWindowsOwnerAclRunnerForTests, windowsOwnerAclDefaultRunnerForTests } = await import("../../src/lib/windows-owner-acl");
+    const policies: string[][] = [];
+    setWindowsOwnerAclRunnerForTests((entries, timeout) => {
+      policies.push(entries.map(entry => "policy" in entry ? String(entry.policy) : "private"));
+      return windowsOwnerAclDefaultRunnerForTests(entries, timeout);
+    });
+    let stage: string | undefined;
+    try {
+      stage = await createBatchStage(home);
+      expect(policies.length).toBeGreaterThan(0);
+      for (const [parent, ...ancestors] of policies) {
+        expect(parent).toBe("write-private");
+        expect(ancestors.every(policy => policy === "trusted-ancestry")).toBe(true);
+      }
+    } finally {
+      setWindowsOwnerAclRunnerForTests(null);
+      if (stage) rmSync(stage, { recursive: true });
+    }
+  });
+
+  test("rejects --output without --dry-run before preparing input or reading config", async () => {
+    const input = join(home, "missing.txt");
+    const output = join(home, "batch.jsonl");
+    const load = mock(never);
+    const fetcher = mock(never);
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await handleOpenAiBatchCommand([...submit, "--file", input, "--output", output, "--json"], load, fake(fetcher), human)).toBe(2);
+      expect(err.mock.calls.flat().join(" ")).toMatch(/--output requires --dry-run/);
+      expect(readdirSync(home)).toEqual([]);
+      expect(load).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { err.mockRestore(); }
   });
 });
 

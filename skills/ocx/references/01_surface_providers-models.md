@@ -132,7 +132,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx batch submit`
 
-Usage: `ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] [--json]`
+Usage: `ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run [--output FILE]] [--json]`
 
 Submit independent text requests to the official OpenAI Batch API (opt-in; refuses agent-driven runs).
 
@@ -146,6 +146,7 @@ Drives no management route.
 | `--prompt` | string | Shared instruction. |
 | `--file` | string | Explicit UTF-8 file; repeat for independent items. |
 | `--dry-run` | boolean | Preview without credentials or upload. |
+| `--output` | string | With --dry-run, save the exact JSONL to a new private file. |
 | `--json` | boolean | Print machine-readable results. |
 
 ### `ocx batch list`

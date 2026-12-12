@@ -13,7 +13,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "batch", usage: "ocx batch <submit|list|status|results> [options]",
     summary: "Send independent text tasks to OpenAI Batch and retrieve results later.",
-    details: ["Off unless openaiBatch.enabled is true. Uses the configured official OpenAI API project over a direct connection. Submit is billable and refuses agent-driven runs; --dry-run never uploads. No running proxy or open chat required."],
+    details: ["Live commands require openaiBatch.enabled and use the configured official OpenAI API project over a direct connection. Submit is billable and refuses agent-driven runs. --dry-run previews offline. Add --output FILE to save the exact JSONL to a new private file. No running proxy or open chat required."],
   },
   {
     name: "codex-provider",

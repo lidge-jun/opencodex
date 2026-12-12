@@ -352,7 +352,7 @@ function windowsAclAllows(entries: readonly WindowsAclEntry[]): boolean {
  * an allow entry; deny entries (such as the stock "everyone deny delete") take nothing away from the
  * owner. A failed read counts as an allow entry.
  */
-function darwinAclsDenyOnly(paths: readonly string[]): boolean {
+export function darwinAclsDenyOnly(paths: readonly string[]): boolean {
   for (let start = 0; start < paths.length; start += DARWIN_LS_BATCH) {
     const result = Bun.spawnSync(["/bin/ls", "-lde", "--", ...paths.slice(start, start + DARWIN_LS_BATCH)], {
       stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },

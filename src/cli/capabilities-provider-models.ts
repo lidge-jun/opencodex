@@ -4,8 +4,8 @@ import type { Capability } from "./capability-types";
 export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
   {
     command: ["batch", "submit"], summary: "Submit independent text requests to the official OpenAI Batch API (opt-in; refuses agent-driven runs).",
-    usage: "ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] [--json]",
-    routes: [], flags: [{"name":"--model","value":"string","summary":"Native Batch-capable OpenAI model."},{"name":"--prompt","value":"string","summary":"Shared instruction."},{"name":"--file","value":"string","summary":"Explicit UTF-8 file; repeat for independent items."},{"name":"--dry-run","value":"boolean","summary":"Preview without credentials or upload."},{"name":"--json","value":"boolean","summary":"Print machine-readable results."}], mutates: true, json: "envelope",
+    usage: "ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run [--output FILE]] [--json]",
+    routes: [], flags: [{"name":"--model","value":"string","summary":"Native Batch-capable OpenAI model."},{"name":"--prompt","value":"string","summary":"Shared instruction."},{"name":"--file","value":"string","summary":"Explicit UTF-8 file; repeat for independent items."},{"name":"--dry-run","value":"boolean","summary":"Preview without credentials or upload."},{"name":"--output","value":"string","summary":"With --dry-run, save the exact JSONL to a new private file."},{"name":"--json","value":"boolean","summary":"Print machine-readable results."}], mutates: true, json: "envelope",
     bannerLines: ["ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs"],
   },
   {
