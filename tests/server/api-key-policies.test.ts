@@ -782,6 +782,15 @@ describe("API key budgets", () => {
     expect(statuses[0]?.exhausted).toBe(true);
   });
 
+  test("a row without attempts counts under the routed model, not the provider-qualified selector it logged", () => {
+    // Standalone search logs the selector the client sent; admission judged the routed model.
+    const search = row({ provider: "devin", model: "devin/swe-2", attempts: undefined });
+    expect(usageIncrements(search).map(increment => [increment.provider, increment.model])).toEqual([["devin", "swe-2"]]);
+    expect(budgetCoversDestination({ model: "swe-2" }, "devin", usageIncrements(search)[0]!.model)).toBe(true);
+    // A model id of another provider that merely contains a slash keeps it.
+    expect(usageIncrements(row({ provider: "openrouter", model: "anthropic/claude-test" }))[0]!.model).toBe("anthropic/claude-test");
+  });
+
   test("a combo child that chose a virtual model counts under the selector, through the ledger and back", () => {
     const [selected, definition] = Object.entries(
       PROVIDER_REGISTRY.find(candidate => candidate.id === OPENAI_API_PROVIDER_ID)!.virtualModels!,

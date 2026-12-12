@@ -225,7 +225,7 @@ export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[]
     }))
     : [{
       provider: entry.provider,
-      model: entry.model,
+      model: rowModelId(entry),
       tokens: usageDisplayTotalTokens(entry.usage, entry.totalTokens) ?? 0,
       costUsd: cost.estimate?.cost.total,
       hasUsage: entry.usage !== undefined,
@@ -244,11 +244,19 @@ export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[]
 }
 
 /** The virtual model a row selected, when its model is one. A combo row names the combo instead. */
-function rowVirtualModel(entry: PersistedUsageEntry): OpenAiVirtualModelResolution | undefined {
+/**
+ * The row's model without a `<row provider>/` prefix. A row without attempts (standalone search)
+ * can record the selector the client sent, `devin/swe-2`; admission judged the routed `swe-2`, so
+ * that is what a bare model budget has to see. A model id that only contains a slash is left as is.
+ */
+function rowModelId(entry: PersistedUsageEntry): string {
   const prefix = entry.provider + "/";
-  const model = entry.model.startsWith(prefix) ? entry.model.slice(prefix.length) : entry.model;
+  return entry.model.startsWith(prefix) ? entry.model.slice(prefix.length) : entry.model;
+}
+
+function rowVirtualModel(entry: PersistedUsageEntry): OpenAiVirtualModelResolution | undefined {
   try {
-    return resolveOpenAiVirtualModel(entry.provider, model);
+    return resolveOpenAiVirtualModel(entry.provider, rowModelId(entry));
   } catch {
     // An invalid registry definition is refused at routing; the row keeps its recorded models.
     return undefined;

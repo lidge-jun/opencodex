@@ -195,6 +195,10 @@ attempt on the row's own provider that sent the selector's wire id counts under 
 only there. A combo row names the combo instead, so a combo child records the selector on its
 attempt (`selectedModel`, set by `applyOpenAiVirtualModel` and persisted with the attempt), and that
 attempt counts under it.
+A row without attempts (standalone search) counts under its model without a `<row provider>/`
+prefix (`rowModelId`), the routed id admission judged. Known gaps: a `combo/search` row names only the
+combo, and a Codex account-namespace row (`openai-desktop`) is labelled with the namespace, so
+neither reaches a budget on the routed provider or model.
 
 The store is created the first time a key with budgets is read (management `GET`, `POST` or
 `PATCH`, or admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
