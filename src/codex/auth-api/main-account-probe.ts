@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { rememberCodexCredits } from "../credits";
 import { fetchCodexUsage } from "../quota-query-backoff";
 import type { CodexUsageOwner } from "../quota-query-backoff";
+import { codexAccountFetch } from "../account-egress-runtime";
+import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import { loadConfig } from "../../config";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -405,7 +407,23 @@ export async function fetchMainAccountInfoWhileOwned(
       }
       quotaPhase = "decode";
       const plan = nonEmptyPlan(data.plan_type) ?? nonEmptyPlan(cached?.plan) ?? nonEmptyPlan(getMainAccountPlan());
-      const usage = { ...data, ...(plan ? { plan_type: plan } : {}) };
+      const whamUsage: WhamUsageResponse = { ...data, ...(plan ? { plan_type: plan } : {}) };
+      let usage = whamUsage;
+      // Team WHAM can report credits without an amount. The pool probe already fills that
+      // amount from the workspace; the main login has to use the same read before it parses.
+      // The lookup awaits, so a newer main read can publish while it is in flight. Keep this
+      // attempt from moving the publication fence backwards.
+      if (credentialIsCurrent() && writerGeneration === captureConfigGeneration()
+        && isQuotaDispatchCurrent(dispatchSequence)) {
+        const resolved = await withWorkspaceCreditBalance(whamUsage, {
+          accessToken: tokens.access_token, chatgptAccountId: tokens.account_id,
+        }, codexAccountFetch(null), quotaSignal);
+        if (!isQuotaDispatchCurrent(dispatchSequence)) {
+          return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
+            credentialChecked: true, hasCredential: true };
+        }
+        usage = credentialIsCurrent() && writerGeneration === captureConfigGeneration() ? resolved : whamUsage;
+      }
       const quota = parseUsageQuota(usage);
       const policyQuota = parseMainPolicyUsageQuota(usage);
       quotaPhase = "publish";

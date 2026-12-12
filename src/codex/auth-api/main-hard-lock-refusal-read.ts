@@ -11,6 +11,8 @@ import {
 } from "../main-account-cache";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { isNativeMainTrafficBlocked } from "../native-profile-startup";
+import { codexAccountFetch } from "../account-egress-runtime";
+import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import {
   getMainPolicyUsageObservedAt, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
   parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
@@ -193,9 +195,10 @@ async function readCallerMainUsage(
   // Ordered like the main probe: a response publishes only if no later dispatch already published.
   const sequence = nextQuotaDispatchSequence();
   const key = `main:${writerGeneration}:${dispatch.credentialGeneration}`;
+  const signal = AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS);
   const admission = await fetchCodexUsage(key, {
     headers: { Authorization: `Bearer ${caller.bearer}`, "ChatGPT-Account-Id": caller.accountId },
-    signal: AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS),
+    signal,
   }, undefined, { pacingKey: key });
   // A joined read belongs to another owner, which publishes its own evidence.
   if (!admission || admission.kind === "joined") return false;
@@ -205,14 +208,20 @@ async function readCallerMainUsage(
     const data = await admission.response.json() as WhamUsageResponse;
     if (data === null || typeof data !== "object" || Array.isArray(data)) return false;
     // The main login may have changed while the read was in flight; never publish across it.
-    if (!isMainQuotaDispatchLive(dispatch) || !matchesMainQuotaCredential(caller.bearer, caller.accountId)
-      || writerGeneration !== captureConfigGeneration() || !isQuotaDispatchCurrent(sequence)) return false;
-    observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), dispatch.writer, writerGeneration);
-    const quota = parseUsageQuota(data);
+    const stillCurrent = () => isMainQuotaDispatchLive(dispatch)
+      && matchesMainQuotaCredential(caller.bearer, caller.accountId)
+      && writerGeneration === captureConfigGeneration() && isQuotaDispatchCurrent(sequence);
+    if (!stillCurrent()) return false;
+    const usage = await withWorkspaceCreditBalance(data, {
+      accessToken: caller.bearer, chatgptAccountId: caller.accountId,
+    }, codexAccountFetch(null), signal);
+    if (!stillCurrent()) return false;
+    observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), dispatch.writer, writerGeneration);
+    const quota = parseUsageQuota(usage);
     if (!quota) return false;
-    const policyQuota = parseMainPolicyUsageQuota(data);
+    const policyQuota = parseMainPolicyUsageQuota(usage);
     setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, policyQuota,
-      undefined, false, false, isValidWhamHistoryObservation(data) ? quota : null);
+      undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null);
     publishQuotaDispatch(sequence);
     usable = true;
     return hasMainUsageObservation(policyQuota);
