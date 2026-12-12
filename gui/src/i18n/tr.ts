@@ -3269,6 +3269,10 @@ export const tr: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "Daha önce seçilen kredi bekleniyor",
   "codexAuth.resetCreditRetrySame": "Aynı isteği yeniden dene",
   "codexAuth.resetCreditConflict": "Bu hesap için başka bir sıfırlama kredisi isteği henüz sonuçlanmadı, bu yüzden hiçbir şey harcanmadı. Önce o isteği yeniden deneyin.",
+  "codexAuth.resetCreditPreviousServerUnknown": "Bu isteğin ilk gönderildiği sunucu veya hesap doğrulanamadı. Aşağıdaki işlem kimliğini kopyalayın ve sonucu ilk isteği alan sunucuda kontrol edin. Sonuç belli olana kadar bu sekmeyi açık tutun.",
+  "codexAuth.resetCreditOutcomeGuide": "Kaydedilen sonuç nasıl kontrol edilir?",
+  "codexAuth.resetCreditAccountUnverified": "Sunucu bu kredilerin gösterilen hesaba ait olduğunu doğrulayamadı. Hesap listesini yenileyip bu pencereyi tekrar açın. Eski sunucuların güncellenmesi gerekebilir.",
+  "codexAuth.resetCreditRelayUpgrade": "Bu aktarıcı, kredinin kullanılacağı sunucuyu doğrulayamıyor. Aktarıcıyı güncelleyin veya panoyu doğrudan kullanmak istediğiniz sunucuda açın.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} Grok sıfırlama kuponu",

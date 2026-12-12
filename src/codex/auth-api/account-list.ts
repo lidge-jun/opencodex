@@ -36,10 +36,8 @@ import type { PoolQuotaResult } from "./pool-quota-probe";
 import { getRuntimeConfig, configuredPoolAccount, mapWithConcurrency } from "./runtime-config";
 import { isPassiveRead } from "../../lib/passive-read";
 import { configuredAdminToken } from "../../lib/admin-secrets";
-import { nativeUserIdClaims } from "../reserve-availability";
-import { extractAccountIdClaims } from "../../oauth/chatgpt";
-import { codexUpstreamAccountKey } from "./account-identity";
-import { CODEX_MAIN_DUPLICATE_ACTION, configuredCodexMainDuplicate, getObservedMainCodexCollisionIdentity } from "../collision-identity";
+import { codexBearerAccountKey, codexUpstreamAccountKey } from "./account-identity";
+import { CODEX_MAIN_DUPLICATE_ACTION, configuredCodexMainDuplicate, getObservedMainCodexCollisionIdentity, getObservedMainCodexMember } from "../collision-identity";
 
 export function quotaForPlan<T extends Omit<StoredAccountQuota, "updatedAt"> | StoredAccountQuota | null>(
   quota: T,
@@ -326,7 +324,7 @@ export async function listCodexAuthAccountsSnapshot(
     ? { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO, credentialChecked: false, hasCredential: false,
       identityGeneration: captureMainAccountIdentityGeneration() }
     : await fetchMainAccountInfoAttempt(forceRefresh, 1, undefined, false, forceRefresh, false, runtimeConfig);
-  const observedMainIdentity = getObservedMainCodexCollisionIdentity();
+  const observedMainMember = getObservedMainCodexMember();
   const refreshedPool = await mapWithConcurrency(poolAccounts, POOL_QUOTA_REFRESH_CONCURRENCY, async account => {
     const cred = getCodexAccountCredential(account.id);
     let quotaResult: PoolQuotaResult;
@@ -403,10 +401,6 @@ export async function listCodexAuthAccountsSnapshot(
     const dtoAccount = generationLive && quotaResult.freshPlan
       ? { ...currentAccount, plan: quotaResult.freshPlan }
       : currentAccount;
-    const user = nativeUserIdClaims(currentCredential.accessToken);
-    const accountClaim = extractAccountIdClaims(currentCredential.accessToken);
-    const verifiedAccountId = !accountClaim.conflict && accountClaim.accountId === currentCredential.chatgptAccountId
-      ? accountClaim.accountId : undefined;
     return [poolAccountDto(
       runtimeConfig,
       dtoAccount,
@@ -415,8 +409,7 @@ export async function listCodexAuthAccountsSnapshot(
       isCodexAccountPaused(runtimeConfig, accountId),
       getCodexAccountPriority(runtimeConfig, accountId),
       maskEmails,
-      codexUpstreamAccountKey(identitySecret, verifiedAccountId,
-        user.conflict ? undefined : user.userId),
+      codexBearerAccountKey(identitySecret, currentCredential.chatgptAccountId, currentCredential.accessToken),
       codexAccountRecordFromSnapshot(storeRecords, accountId),
     )];
   });
@@ -449,9 +442,8 @@ export async function listCodexAuthAccountsSnapshot(
         ? mainResult.terminalAuthFailure === true && liveQuotaRefresh?.status === "http_error"
           ? "unauthorized" : "refresh_failed"
         : mainHealth.status === "reauth_required" ? mainHealth.reason : undefined;
-    const mainIdentity = mainSnapshotLive && getObservedMainCodexCollisionIdentity() === observedMainIdentity
-      ? observedMainIdentity : undefined;
-    const mainAccountKey = codexUpstreamAccountKey(identitySecret, mainIdentity?.accountId, mainIdentity?.userId);
+    const mainAccountKey = mainSnapshotLive && observedMainMember && getObservedMainCodexMember() === observedMainMember
+      ? codexUpstreamAccountKey(identitySecret, observedMainMember.accountId, observedMainMember.userId) : undefined;
     const main: CodexAuthAccountDto = {
       id: MAIN_CODEX_ACCOUNT_ID,
       slotId: MAIN_CODEX_ACCOUNT_ID,

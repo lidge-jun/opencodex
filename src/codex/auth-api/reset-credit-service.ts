@@ -25,6 +25,8 @@ import { fetchMainAccountInfoAttempt } from "./main-account-probe";
 import type { MainResetQuotaProof } from "./main-account-probe";
 import { currentQuotaDispatchSequence, fetchPoolAccountQuota } from "./pool-quota-probe";
 import { getRuntimeConfig, configuredPoolAccount } from "./runtime-config";
+import { configuredAdminToken } from "../../lib/admin-secrets";
+import { codexBearerAccountKey } from "./account-identity";
 
 interface ResetCreditAuth {
   isMain: boolean;
@@ -302,7 +304,7 @@ async function refreshAfterManualReset(
   }
 }
 
-export async function inspectResetCredits(config: OcxConfig, accountId: string, signal: AbortSignal): Promise<Response> {
+export async function inspectResetCredits(config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false): Promise<Response> {
   const result = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
     const linkedSignal = signalWithTimeout(8000, signal);
     let detachBodyAbort = () => {};
@@ -337,7 +339,8 @@ export async function inspectResetCredits(config: OcxConfig, accountId: string, 
       if (!parsed.ok) {
         return jsonResponse({ error: "Invalid upstream reset-credit response" }, 502);
       }
-      return jsonResponse(safeResetCreditsDto(parsed.value));
+      const accountReceipt = confirmAccount ? codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken) : undefined;
+      return jsonResponse({ ...safeResetCreditsDto(parsed.value), ...(accountReceipt ? { accountReceipt } : {}) });
     } finally {
       detachBodyAbort();
       linkedSignal.cleanup();
@@ -355,8 +358,13 @@ export async function consumeResetCredits(
   accountId: string,
   requestedOperationId: string | undefined,
   creditId?: string,
+  accountReceipt?: string,
 ): Promise<Response> {
   const operation = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
+    // Check the exact bearer and workspace used below, before opening a ledger row or spending.
+    if (accountReceipt !== undefined && accountReceipt !== codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken)) {
+      return jsonResponse({ error: "reset_credit_account_changed", code: "account_changed" }, 409);
+    }
     // The ledger keys manual operations by the *physical* ChatGPT account, which is
     // only known after the auth wrapper resolves credentials. Open here, not earlier.
     let identity = requestedOperationId === undefined

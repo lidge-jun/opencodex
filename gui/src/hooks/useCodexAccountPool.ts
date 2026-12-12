@@ -67,6 +67,7 @@ export interface CodexCredits {
 
 export interface CodexAccountEntry {
   id: string;
+  upstreamAccountKey?: string;
   email: string;
   alias?: string;
   /** Stable non-PII identity shared with Logs and per-account usage aggregation. */

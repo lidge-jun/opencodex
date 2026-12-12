@@ -3336,6 +3336,10 @@ export const en = {
   "codexAuth.resetCreditHeldWhich": "Waiting on the credit chosen earlier",
   "codexAuth.resetCreditRetrySame": "Retry same request",
   "codexAuth.resetCreditConflict": "Another reset-credit request for this account is still unresolved, so nothing was spent. Retry that request first.",
+  "codexAuth.resetCreditPreviousServerUnknown": "The original server or account for this request could not be verified. Copy the operation ID below and check the result on the original server. Keep this tab open while the result is unknown.",
+  "codexAuth.resetCreditOutcomeGuide": "How to check the recorded result",
+  "codexAuth.resetCreditAccountUnverified": "The server could not confirm that these credits belong to the displayed account. Refresh the account list and reopen this dialog. Older servers may need an update.",
+  "codexAuth.resetCreditRelayUpgrade": "This relay cannot verify the server for a credit reset. Update the relay or open the dashboard directly on the intended server.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} Grok reset coupon(s)",

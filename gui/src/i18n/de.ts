@@ -2593,6 +2593,10 @@ export const de: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "Wartet auf die zuvor gewählte Gutschrift",
   "codexAuth.resetCreditRetrySame": "Gleiche Anfrage wiederholen",
   "codexAuth.resetCreditConflict": "Eine andere Reset-Gutschrift-Anfrage für dieses Konto ist noch offen, daher wurde nichts verbraucht. Wiederhole zuerst diese Anfrage.",
+  "codexAuth.resetCreditPreviousServerUnknown": "Der ursprüngliche Server oder das Konto für diese Anfrage konnte nicht bestätigt werden. Kopiere die Vorgangs-ID unten und prüfe das Ergebnis auf dem ursprünglichen Server. Lass diesen Tab geöffnet, solange das Ergebnis unklar ist.",
+  "codexAuth.resetCreditOutcomeGuide": "Gespeichertes Ergebnis nachschlagen",
+  "codexAuth.resetCreditAccountUnverified": "Der Server konnte nicht bestätigen, dass diese Credits zum angezeigten Konto gehören. Aktualisiere die Kontoliste und öffne diesen Dialog erneut. Bei älteren Servern kann ein Update erforderlich sein.",
+  "codexAuth.resetCreditRelayUpgrade": "Dieses Relay kann den Server für das Zurücksetzen mit einem Guthaben nicht bestätigen. Aktualisiere das Relay oder öffne das Dashboard direkt auf dem gewünschten Server.",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} Grok-Reset-Coupon(s)",

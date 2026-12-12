@@ -3149,6 +3149,10 @@ export const ja: Record<TKey, string> = {
   "codexAuth.resetCreditHeldWhich": "先に選択したクレジットの結果を待っています",
   "codexAuth.resetCreditRetrySame": "同じリクエストを再試行",
   "codexAuth.resetCreditConflict": "このアカウントの別のリセットクレジットのリクエストが未確定のため、何も使用されていません。先にそのリクエストを再試行してください。",
+  "codexAuth.resetCreditPreviousServerUnknown": "この要求の送信先サーバーまたは使用したアカウントを確認できません。以下の操作 ID をコピーし、元のサーバーで結果を確認してください。結果が分かるまでこのタブは開いたままにしてください。",
+  "codexAuth.resetCreditOutcomeGuide": "記録された結果を確認する方法",
+  "codexAuth.resetCreditAccountUnverified": "表示中のアカウントのクレジットであることをサーバーで確認できませんでした。アカウント一覧を更新して、このダイアログを開き直してください。サーバーが古い場合は更新が必要なことがあります。",
+  "codexAuth.resetCreditRelayUpgrade": "このリレーではクレジットを使用するサーバーを確認できません。リレーを更新するか、使用するサーバーのダッシュボードを直接開いてください。",
 
   // grok reset coupons (xAI account rows)
   "grokCoupon.badgeAria": "{count} 個の Grok リセットクーポン",

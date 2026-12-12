@@ -8,7 +8,7 @@ import type { CodexResetCredit } from "./codex-account-pool-utils";
  * account so closing and reopening the dialog cannot lose it; `credit` is the row as it was
  * listed, for display after it stops being listed.
  */
-export type ResetCreditHold = ResetCreditRequest & { credit?: CodexResetCredit };
+export type ResetCreditHold = ResetCreditRequest & { accountReceipt?: string; credit?: CodexResetCredit };
 
 const STORAGE_KEY = "ocx.codexResetCreditHolds.v1";
 const OPERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

@@ -3,7 +3,7 @@ import { isValidProviderName } from "../config/provider-name";
 import { runCatalogAction } from "./catalog-command-result";
 import { modelSelectionGuidance, modelSelectionNextSteps } from "./model-selection-guidance";
 import { warnIfCodexCatalogRefreshPending } from "./account-catalog-refresh";
-import { isCodexResetCreditOperationId } from "../codex/reset-credit-recovery";
+import { isCodexResetCreditOperationId, isResetCreditAccountReceipt } from "../codex/reset-credit-recovery";
 import { BROWSER_LAUNCH_FAILED_NOTICE } from "../lib/browser-launch-notice";
 import {
   ANTIGRAVITY_RISK_ACK_FIELD,
@@ -50,7 +50,7 @@ const USAGE = `Usage:
   ocx account login <provider> [--id <account-id>] [--reauth] [--device] [--method builder-id|google|github] [--open-browser on|off] [--add-account on|off] [--code -] [--no-wait] [--json] [--accept-antigravity-risk]
   ocx account code <provider> [--flow <flow-id>] [--json]   (reads the code from stdin)
   ocx account cancel <provider> [--flow <flow-id>] [--json] (--flow required for codex)
-  ocx account reset-credits <account-id|main> [--consume --yes [--credit-id <credit-id>] [--operation-id <uuid>]] [--json]
+  ocx account reset-credits <account-id|main> [--confirm-account | --consume --yes [--account-receipt <receipt>] [--credit-id <credit-id>] [--operation-id <uuid>]] [--json]
   ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <token-id>] [--operation-id <uuid>]] [--json]
 
 --device runs the device-code login instead of the browser callback (codex and
@@ -536,6 +536,12 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
   // Before rejectArgs: takeOption splices its two tokens out of `args`.
   const operationId = takeOption(args, "--operation-id");
   const creditId = takeOption(args, "--credit-id");
+  const confirmAccount = takeFlag(args, "--confirm-account");
+  const accountReceipt = takeOption(args, "--account-receipt");
+  if (confirmAccount && consume) throw new CliUsageError("--confirm-account is for inspection", USAGE);
+  if (accountReceipt !== undefined && (!consume || !isResetCreditAccountReceipt(accountReceipt))) {
+    throw new CliUsageError("--account-receipt requires --consume and a receipt from --confirm-account", USAGE);
+  }
   if (!rawId) throw new CliUsageError("account id is required", USAGE);
   if (consume && !yes) throw new CliUsageError("consuming a reset credit requires --yes", USAGE);
   if (operationId !== undefined && !consume) {
@@ -560,7 +566,7 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
   // A chosen credit has its own route: an older server ignores an unknown `creditId` on
   // `/consume` and spends whichever credit it picks. Its 404 here is final, never retried
   // on `/consume`. Without creditId the server chooses the credit, as before.
-  const consumePath = creditId === undefined
+  const consumePath = accountReceipt !== undefined ? "/api/codex-auth/reset-credits/consume-confirmed" : creditId === undefined
     ? "/api/codex-auth/reset-credits/consume"
     : "/api/codex-auth/reset-credits/consume-selected";
   const result = consume
@@ -570,11 +576,15 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
       // key (legacy random id) from a caller who asked for a stable identity.
       body: JSON.stringify({
         accountId,
+        ...(accountReceipt === undefined ? {} : { accountReceipt }),
         ...(creditId === undefined ? {} : { creditId }),
         ...(operationId === undefined ? {} : { operationId }),
       }),
     }, deps)
-    : await runtimeRequest(`/api/codex-auth/reset-credits?accountId=${encodeURIComponent(accountId)}`, {}, deps);
+    : await runtimeRequest(`/api/codex-auth/reset-credits?accountId=${encodeURIComponent(accountId)}${confirmAccount ? "&confirmAccount=1" : ""}`, {}, deps);
+  if (confirmAccount && (!result || typeof result !== "object" || !("accountReceipt" in result) || !isResetCreditAccountReceipt(result.accountReceipt))) {
+    throw new Error("The server could not confirm the reset-credit account.");
+  }
   printData(result, wantsJson);
 }
 
