@@ -294,6 +294,11 @@ Snapshot and identity checks still refuse to overwrite an external auth writer, 
 If publication is refused after an exchange, the active request alone receives the new access token, or throws its abort reason if the caller cancelled. The other writer's auth.json stays intact, the exchanged grant is not stored, and the old grant keeps its rejection status (#2999).
 Same-identity device reauth obtains a new login grant and keeps its pre-publication fence.
 
+`observedMainAccountPlan` returns the plan already published for the current process. It does not
+read the login file or the retained login, and identity replacement clears that plan with the
+other main-account memory. Its caller-owned use is the
+[hard-lock refusal read](../codex-account-controls.md#hard-lock-refusal-read).
+
 ## Pool login policy and cancellation
 
 For ChatGPT/Codex pool logins, `codexAuthMethod` applies at proxy startup. With `"device-only"`, `src/codex/auth-api/login-flow.ts` forces a device grant and returns `authMethod: "device-only"`. `src/cli/account-auth.ts` attempts to cancel that flow when the caller supplies `--code` or requests a JSON wait without `--no-wait`. The policy covers only pool login.
