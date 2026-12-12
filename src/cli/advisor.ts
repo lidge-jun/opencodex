@@ -86,7 +86,9 @@ function summarizeMcpTrustLines(payload: unknown): string[] {
     const configPath = String(item.configPath ?? "");
     const trustStatus = String(item.trustStatus ?? "unknown");
     const trustNote = typeof item.trustNoteEn === "string" ? item.trustNoteEn : "";
-    lines.push(`- ${label} (${trustStatus}): ${configPath}${trustNote && trustStatus !== "trusted" && trustStatus !== "auto_enabled" ? ` — ${trustNote}` : ""}`);
+    const registration = item.registrationOwner === "operator" ? "operator-registered, "
+      : item.registrationOwner === "opencodex" ? "OpenCodex-managed, " : "";
+    lines.push(`- ${label} (${registration}${trustStatus}): ${configPath}${trustNote && trustStatus !== "trusted" && trustStatus !== "auto_enabled" ? ` — ${trustNote}` : ""}`);
   }
   return lines;
 }

@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { inspectCodexAdvisorRegistration, syncCodexAdvisorRegistration } from "../../src/advisor/codex-mcp-config";
 import { getAgentsMaxThreads, getLogicalMaxThreads, getMaxConcurrentThreads, hasAgentsMaxThreads, transitionMultiAgentV2 } from "../../src/codex/features";
+import { CONFIG_UNINSTALL_MANIFEST, configPathOwnership, initializeConfigOwnership, recordOwnedConfigPath } from "../../src/lib/config-ownership";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 function fixtureConfig(content: string): string {
   const dir = mkdtempSync(join(tmpdir(), "ocx-canonical-limit-"));
@@ -85,6 +88,103 @@ describe("canonical [agents] thread-limit compatibility", () => {
     expect(transitionMultiAgentV2(false, flip, { configPath: path })).toMatchObject({ ok: true, threadLimit: 16 });
     expect(Bun.TOML.parse(readFileSync(path, "utf8")).agents).toEqual({ max_concurrent_threads_per_session: 16 });
     expect(readFileSync(path, "utf8")).toContain("# tuned");
+  });
+
+  test("native V2 thread-limit removal keeps the Advisor digest and the CLI edit", () => {
+    const initial = "[features.multi_agent_v2]\r\nenabled = true\r\nmax_concurrent_threads_per_session = 17\r\n";
+    const path = fixtureConfig(initial);
+    const owner = join(dirname(path), "opencodex");
+    const name = "opencodex-advisor";
+    const read = () => readFileSync(path, "utf8");
+    try {
+      expect(syncCodexAdvisorRegistration(path, name, owner, { command: "fixture", args: [], env: {} }))
+        .toEqual({ ok: true, changed: true });
+      const block = read().slice(initial.length);
+      writeFileSync(path, "# operator comment\n".repeat(16) + read());
+      const transitioned = transitionMultiAgentV2(false, (enabled, _env, validate) => {
+        validate();
+        const next = read().replaceAll("\r\n", "\n").replace("enabled = true", `enabled = ${enabled}`);
+        writeFileSync(path, "# native CLI edit\n" + next);
+      }, { configPath: path });
+      expect(transitioned).toEqual({ ok: true, changed: true, threadLimit: 16 });
+      expect(getMaxConcurrentThreads(path)).toBe(null);
+      expect(getAgentsMaxThreads(path)).toBe(16);
+      expect(read()).toStartWith("# native CLI edit\n# operator comment\n");
+      expect(read()).toContain(block);
+      expect(inspectCodexAdvisorRegistration(path, name, owner).registrationOwner).toBe("opencodex");
+    } finally { removeTreeWithRetry(dirname(path)); }
+  });
+
+  test.each([
+    { enabled: true, editAdvisor: false },
+    { enabled: false, editAdvisor: false },
+    { enabled: false, editAdvisor: true },
+  ])("native feature rewrite with no thread-limit migration preserves Advisor as appropriate (%j)", ({ enabled, editAdvisor }) => {
+    const initial = `[features.multi_agent_v2]\r\nenabled = ${!enabled}\r\n`;
+    const path = fixtureConfig(initial);
+    const owner = join(dirname(path), "opencodex");
+    const name = "opencodex-advisor";
+    const read = () => readFileSync(path, "utf8");
+    try {
+      expect(syncCodexAdvisorRegistration(path, name, owner, { command: "fixture", args: [], env: {} }))
+        .toEqual({ ok: true, changed: true });
+      const block = read().slice(initial.length);
+      const transitioned = transitionMultiAgentV2(enabled, (nextEnabled, _env, validate) => {
+        validate();
+        let next = read().replaceAll("\r\n", "\n").replace(`enabled = ${!enabled}`, `enabled = ${nextEnabled}`);
+        if (editAdvisor) next = next.replace('command = "fixture"', 'command = "operator"');
+        writeFileSync(path, "# native CLI edit\n" + next);
+      }, { configPath: path });
+      expect(transitioned).toEqual({ ok: true, changed: true, threadLimit: null });
+      const expectedBlock = editAdvisor
+        ? block.replaceAll("\r\n", "\n").replace('command = "fixture"', 'command = "operator"')
+        : block;
+      const expected = `# native CLI edit\n[features.multi_agent_v2]\nenabled = ${enabled}\n`;
+      expect(read()).toBe(expected + expectedBlock);
+      expect(inspectCodexAdvisorRegistration(path, name, owner).registrationOwner).toBe(editAdvisor ? "operator" : "opencodex");
+      expect(syncCodexAdvisorRegistration(path, name, owner)).toEqual({ ok: true, changed: !editAdvisor });
+      expect(read()).toBe(editAdvisor ? expected + expectedBlock : expected);
+    } finally { removeTreeWithRetry(dirname(path)); }
+  });
+
+  test("Advisor EOL repair leaves an existing Codex config outside the uninstall manifest", () => {
+    const configDir = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-advisor-feature-manifest-")));
+    const previousHome = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = configDir;
+    try {
+      expect(initializeConfigOwnership(configDir)).toBe(true);
+      const ownedFile = join(configDir, "owned-fixture.txt");
+      writeFileSync(ownedFile, "owned");
+      expect(recordOwnedConfigPath(configDir, ownedFile)).toBe(true);
+      const codexHome = join(configDir, "codex");
+      mkdirSync(codexHome);
+      const path = join(codexHome, "config.toml");
+      const name = "opencodex-advisor";
+      const initial = "[features.multi_agent_v2]\r\nenabled = true\r\n";
+      const read = () => readFileSync(path, "utf8");
+      const manifestPaths = () => (JSON.parse(readFileSync(join(configDir, CONFIG_UNINSTALL_MANIFEST), "utf8")) as { paths: string[] }).paths;
+      writeFileSync(path, initial);
+      expect(configPathOwnership(configDir, path)).toBe("unlisted");
+      expect(syncCodexAdvisorRegistration(path, name, configDir, { command: "fixture", args: [], env: {} }))
+        .toEqual({ ok: true, changed: true });
+      const block = read().slice(initial.length);
+      expect(manifestPaths()).toContain("owned-fixture.txt");
+      const transitioned = transitionMultiAgentV2(false, (enabled, _env, validate) => {
+        validate();
+        writeFileSync(path, read().replaceAll("\r\n", "\n").replace("enabled = true", `enabled = ${enabled}`));
+      }, { configPath: path });
+      expect(transitioned).toEqual({ ok: true, changed: true, threadLimit: null });
+      expect(read()).toBe("[features.multi_agent_v2]\nenabled = false\n" + block);
+      expect(inspectCodexAdvisorRegistration(path, name, configDir).registrationOwner).toBe("opencodex");
+      const after = manifestPaths();
+      expect(after).toContain("owned-fixture.txt");
+      expect(after).not.toContain("codex/config.toml");
+      expect(configPathOwnership(configDir, path)).toBe("unlisted");
+    } finally {
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      removeTreeWithRetry(configDir);
+    }
   });
 
   test("canonical no-op preserves numeric formatting and whitespace; old trailing spaces remain valid", () => {

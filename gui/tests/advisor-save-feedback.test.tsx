@@ -7,6 +7,7 @@ import { AdvisorEditor, type AdvisorSettings } from "../src/pages/Advisor";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { advisorModelValues } from "../src/advisor-models";
 import { AdvisorActivityTable } from "../src/pages/advisor/AdvisorActivity";
+import type { AdvisorMcpClientStatusDto } from "../src/pages/advisor/AdvisorClientMcpPanel";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chooseOption, selectOptions, selectTrigger, selectValue } from "./helpers/custom-select";
 
@@ -62,6 +63,7 @@ const catalogValues = ["expert/gpt-first", "expert/gpt-second", "expert/model-1"
 
 async function mountEditor(initial = initialSettings, loadCatalog: () => Response | Promise<Response> = () =>
   Response.json(catalogValues.map(namespaced => ({ namespaced }))),
+  initialMcpClients: readonly AdvisorMcpClientStatusDto[] = [],
 ): Promise<{ root: Root; container: HTMLElement }> {
   const saveFetch = globalThis.fetch;
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
@@ -74,7 +76,7 @@ async function mountEditor(initial = initialSettings, loadCatalog: () => Respons
     root = createRoot(container);
     root.render(
       <LanguageProvider>
-        <AdvisorEditor apiBase="http://localhost:3000" initial={initial} />
+        <AdvisorEditor apiBase="http://localhost:3000" initial={initial} initialMcpClients={initialMcpClients} />
       </LanguageProvider>,
     );
   });
@@ -103,6 +105,78 @@ async function clickSave(container: HTMLElement): Promise<void> {
     await new Promise(r => setTimeout(r, 0));
   });
 }
+
+test("native Codex registration requires explicit selection and still shows client confirmation", async () => {
+  const codex: AdvisorMcpClientStatusDto = {
+    clientId: "codex",
+    label: "Codex",
+    detected: true,
+    routed: true,
+    mounted: false,
+    selected: false,
+    defaultAutoMount: false,
+    supportsHooks: false,
+    supportsSkills: false,
+    hooksMounted: false,
+    skillMounted: false,
+    trustStatus: "not_mounted",
+    configPath: "/synthetic/.codex/config.toml",
+    trustNoteZh: "",
+    trustNoteEn: "",
+  };
+  const claude: AdvisorMcpClientStatusDto = {
+    ...codex,
+    clientId: "claude",
+    label: "Claude Code",
+    defaultAutoMount: true,
+  };
+  const submitted: AdvisorSettings[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const settings = JSON.parse(String(init?.body)) as AdvisorSettings;
+    submitted.push(settings);
+    return Response.json({
+      settings,
+      runnable: true,
+      mcpClients: [
+        { ...codex, mounted: true, selected: true, trustStatus: "action_required", registrationOwner: "operator" },
+        claude,
+      ],
+    });
+  }) as typeof fetch;
+  const { root, container } = await mountEditor(
+    { ...initialSettings, autoMountMcp: true },
+    undefined,
+    [codex, claude],
+  );
+  try {
+    const checkbox = container.querySelector<HTMLInputElement>('input[aria-labelledby="advisor-mcp-client-codex"]')!;
+    const row = checkbox.closest("label")!;
+    expect(checkbox.checked).toBe(false);
+    expect(row.textContent).toContain("Not connected");
+    const selectRouted = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent === "Select all routed clients")!;
+    const claudeCheckbox = container.querySelector<HTMLInputElement>('input[aria-labelledby="advisor-mcp-client-claude"]')!;
+    await act(async () => { claudeCheckbox.click(); });
+    expect(claudeCheckbox.checked).toBe(false);
+    await act(async () => { selectRouted.click(); });
+    expect(claudeCheckbox.checked).toBe(true);
+    expect(checkbox.checked).toBe(false);
+    await act(async () => { checkbox.click(); });
+    expect(checkbox.checked).toBe(true);
+    await clickSave(container);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]?.mcpClients).toEqual(["claude", "codex"]);
+    expect(row.textContent).toContain("Registered");
+    expect(row.textContent).toContain("Check in Codex");
+    const note = row.querySelector("#advisor-mcp-note-codex")!;
+    expect(note.textContent).toContain("Registration confirms the server entry");
+    expect(note.textContent).toContain("Check in Codex that consult_advisor is available");
+    expect(note.textContent).toContain("approve it in Codex");
+    expect(row.textContent).toContain("This existing registration stays in place if you deselect Codex.");
+    expect(row.textContent).not.toContain("Connected");
+    expect(row.textContent).not.toContain("Trusted");
+  } finally { await act(async () => root.unmount()); }
+});
 
 test("question-only mode saves explicitly, pauses policy selection and can be switched back", async () => {
   const submitted: Record<string, unknown>[] = [];

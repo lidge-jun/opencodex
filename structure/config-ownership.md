@@ -4,6 +4,8 @@
 manifest (`.opencodex-uninstall.json`) that bound what `ocx uninstall` may remove from the
 OpenCodex state root. The removal rules themselves are in [Config Surface](config.md).
 
+Managing the Advisor table in the operator's Codex `config.toml` leaves this manifest unchanged, including when the Codex home sits inside the OpenCodex state root. Advisor records ownership of the table in the file itself.
+
 ## One lock for every manifest update
 
 Every manifest read-modify-write holds one cross-process lock, `.opencodex-uninstall.lock` in the

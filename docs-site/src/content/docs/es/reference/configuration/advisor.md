@@ -9,6 +9,8 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 <a id="question-only-mode"></a>
 
+<a id="external-clients-and-full-context"></a>
+
 ## Clientes externos y contexto completo
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
@@ -16,6 +18,22 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 `context` comparte contexto limitado. `question-only` envía solo la pregunta y pausa las consultas automáticas. Para adjuntar una transcripción local que coincida, el operador debe usar el modo `full` e indicar `--task-id` en la CLI, o bien `sessionId`, `taskId` o una ruta permitida en `transcriptPath` en la API de administración. En MCP, los ID solo sirven para aplicar el límite de consultas adaptativas. En MCP, incluye el material pertinente en `question` en el modo `question-only` y en `context` en los modos `context` y `full`. El texto de la transcripción y los resultados de las herramientas pueden enviarse al proveedor del asesor si se encuentra la transcripción.
 
 `timeoutMs` mide inactividad y los datos recibidos reinician el temporizador. El límite total es `max(4 × timeoutMs, 600000 ms)`; el valor predeterminado es 600000 ms y el máximo configurable es 1800000 ms.
+
+### Codex nativo
+
+Para registrar la herramienta, habilita el asesor, elige un modelo experto y concede el [consentimiento vigente para compartir contexto](#external-clients-and-full-context). En el equipo donde se ejecuta el proxy, abre **Asesor → Conexiones de clientes (MCP y recordatorios anti-olvido)**, selecciona **Codex** expresamente y guarda los cambios.
+
+**Registrado** confirma que existe la entrada del servidor. Comprueba en Codex que el servidor esté habilitado y ofrezca `consult_advisor`, también si configuraste la entrada por tu cuenta. Cuando la herramienta esté disponible, Codex podrá usarla en un chat nativo de Responses y conservar su modelo de trabajo. Codex decide cuándo usar la herramienta y aplica sus propios permisos. Si bloquea una llamada, la consulta no llega al experto. El registro por sí solo no envía solicitudes al modelo ni activa la consulta previa del proxy en los turnos nativos.
+
+El proceso auxiliar gestionado por OpenCodex se inicia en el directorio activo de Codex para todos los proyectos, incluso cuando `config.toml` es un enlace a un archivo en otro lugar. Guarda de nuevo la selección de Codex para actualizar una entrada anterior gestionada por OpenCodex.
+
+Para comprobar la conexión, pide a Codex una segunda opinión sobre una decisión concreta. Con la política adaptativa, cada nueva consulta debe incluir un `taskId` o `sessionId` estable. Si faltan ambos, la API devuelve `advisor_budget_identity_required` antes de contactar con el experto. Para consultar el estado, se usa `consultationId`. El experto recibe solo la pregunta en el modo `question-only`. En los modos `context` y `full`, recibe la pregunta y el contexto que se incluya en la llamada. Las consultas completadas aparecen en la actividad del asesor.
+
+Si prefieres gestionar la entrada, usa `codex mcp add opencodex-advisor -- ocx advisor mcp` cuando ambos comandos estén en la ruta del cliente. Para inspeccionarla, usa `codex mcp get opencodex-advisor`. Una entrada existente puede estar deshabilitada o apuntar a otro comando. OpenCodex conserva las entradas del operador tanto al seleccionar como al desmarcar la conexión gestionada. Si hay un conflicto, OpenCodex guarda los ajustes del asesor, informa por separado del error de sincronización MCP y deja intacto `config.toml`. Para pasar a la gestión de OpenCodex, elimina la entrada del operador con `codex mcp remove opencodex-advisor` y vuelve a intentar la sincronización MCP con **Codex** seleccionado.
+
+Si el proxy usa un directorio propio que Codex no hereda, añade `--env "OPENCODEX_HOME=<absolute-proxy-home>"` antes de `--` en el comando de registro. Sustituye el marcador por la ruta absoluta del directorio de OpenCodex que usa el proxy en ejecución para que el proceso MCP pueda encontrarlo.
+
+Si la configuración define `mcp_servers` como tabla en línea, conviértela a la sintaxis estándar de tabla `[mcp_servers]` antes de añadir un servidor gestionado. Conserva las entradas de los servidores existentes al convertirla.
 
 ## Modo de solo pregunta
 
