@@ -24,12 +24,12 @@ Drives no management route.
 | `--yes` | boolean | Apply an orchestrated update with --json. |
 | `--json` | boolean | Emit a versioned plan or result. |
 | `--tag` | string | Select latest or preview for the legacy update or plan. |
-| `--version` | string | Select an exact version for a plan or apply. |
-| `--allow-downgrade` | boolean | With --version, permit a version older than the installed one (not below 2.97.0). |
+| `--version` | string | Select an exact package version for a plan or apply. With --desktop, pin the published release or the installed version. An installed pin can report up-to-date even when a newer release exists. |
+| `--allow-downgrade` | boolean | With a package --plan or --yes and --version, permit an older version (minimum 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
 | `--not-after` | string | Refuse mutation after this Unix millisecond deadline. |
 | `--desktop` | boolean | Update a Desktop installation headlessly (Windows MSI, macOS app, Linux deb; signature- and SHA-256-verified). |
-| `--check` | boolean | With --desktop, report the published and serving versions without installing. |
+| `--check` | boolean | Check Desktop without installing. Omit --version to discover updates. A newer target reports available. For a target at or below the installed version, the updater reports old-runtime-serving if it identifies an older runtime serving this installation. |
 
 - Orchestrated exit codes: 0 verified or up-to-date; 10 refused; 11 previous version verified; 12 uncertain; 64 usage.
 - --desktop exit codes: 0 done or up to date; 1 nothing installed; 2 old runtime still serving or reboot pending; 3 installer uncertain; 64 usage.
