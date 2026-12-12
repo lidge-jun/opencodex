@@ -403,6 +403,21 @@ with no redirect, so switch a saved V2.5 default before then; opencodex does not
 
 **Reasoning capabilities.** Model metadata describes three independent capabilities: `supportsReasoning`, `supportsThinkingToggle`, and `supportsReasoningEffort`. An omitted value is unknown; `false` is an explicit declaration. `defaultThinkingEnabled` records the default switch state, while `reasoningEfforts` lists actual strength choices. Per-model declarations live in the provider's `modelCapabilities` map; reasoning axes merge over registry defaults using case-insensitive model IDs, with operator values taking precedence. `/v1/models` exposes the corresponding `supports_reasoning`, `supports_thinking_toggle`, `supports_reasoning_effort`, and `default_thinking_enabled` fields under `capabilities`, without inventing an effort list for fixed-strength models.
 
+**Bedrock Responses compatibility.** Some Responses endpoints reject `output.encrypted_content` in `include` or `search_content_types` in hosted web-search declarations. For a model that rejects either field, add its exact model entry to `modelCapabilities`:
+
+```json
+{
+  "modelCapabilities": {
+    "global.amazon.ergo-1.0": {
+      "responsesOutputEncryptedContent": false,
+      "responsesWebSearchContentTypes": false
+    }
+  }
+}
+```
+
+These two settings match the model ID with exact spelling and case. Use `PATCH /api/providers?name=<provider>` to change either boolean; set one to `null` to clear just that override. A false value removes only its corresponding field from the final Responses request. Other search options and encrypted reasoning items stay intact. The catalog declares hosted search as `text` for the restricted native Responses model, while sidecar routes keep `text_and_image`; `supports_search_tool` remains enabled for deferred tool discovery.
+
 Legacy configurations with an explicit empty effort list and no reasoning capability declarations retain `capabilities.supports_reasoning: false` in `/v1/models` discovery. An explicit `supportsReasoning: true` or `supportsThinkingToggle: true` still advertises thinking when the effort list is empty.
 
 Public MiMo V2.6 is one instance: its three models support reasoning and an on/off switch, but no adjustable intensity; thinking defaults to enabled. The wire adapter sends `thinking.type: enabled/disabled`. OCX's Responses ingress also accepts `reasoning.enabled` independently of `reasoning.effort`. For clients that only offer effort enums, Codex catalogs and OpenCode/Kilo exports represent this switch as `none/high`; those values are client compatibility aliases, not MiMo strength levels. Client-owned labels may still say “High.” Fixed reasoning models without a switch get no fabricated control. Xiaomi's [deep-thinking guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/other/deep-thinking) describes the public MiMo switch; free, token-plan, third-party routes and older MiMo models keep their existing declarations.

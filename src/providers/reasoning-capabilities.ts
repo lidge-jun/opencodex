@@ -7,27 +7,94 @@ export const REASONING_CAPABILITY_FIELDS = [
   "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled",
 ] as const;
 
-/** Case-equal model declarations merge per axis; unrelated axes retain registry defaults. */
+export const RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS = [
+  "responsesOutputEncryptedContent", "responsesWebSearchContentTypes",
+] as const;
+export type ResponseCompatibilityCapability = typeof RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS[number];
+
+function hasResponseCompatibilityField(row: ModelCapabilities): boolean {
+  return RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.some(field => Object.hasOwn(row, field));
+}
+
+function hasLegacyCapabilityField(row: ModelCapabilities): boolean {
+  return Object.keys(row).some(field =>
+    !RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.includes(field as ResponseCompatibilityCapability));
+}
+
+function isLegacyCapabilityRow(row: ModelCapabilities): boolean {
+  return !hasResponseCompatibilityField(row) || hasLegacyCapabilityField(row);
+}
+
+function legacyCapabilities(row: ModelCapabilities): ModelCapabilities {
+  const legacy = structuredClone(row);
+  for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) delete legacy[field];
+  return legacy;
+}
+
+/** Read a Responses compatibility declaration only from the exact model id. */
+export function exactModelCapability(
+  rows: Readonly<Record<string, ModelCapabilities>> | undefined,
+  modelId: string,
+  field: ResponseCompatibilityCapability,
+): boolean | undefined {
+  const value = rows?.[modelId]?.[field];
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** Keep legacy fields on the folded row and overlay Responses declarations at exact model ids. */
 export function mergeReasoningModelCapabilities(
   registry: Record<string, ModelCapabilities> | undefined,
   explicit: Record<string, ModelCapabilities> | undefined,
 ): Record<string, ModelCapabilities> | undefined {
   if (!registry && !explicit) return undefined;
-  const merged: Record<string, ModelCapabilities> = {};
-  const keys = new Map<string, string>();
+  const legacyByModel = new Map<string, {
+    key: string;
+    capabilities: Partial<ModelCapabilities>;
+    hasLegacyRow: boolean;
+  }>();
+  const exactRows = new Map<string, Partial<ModelCapabilities>>();
   for (const rows of [registry, explicit]) {
     for (const [id, row] of Object.entries(rows ?? {})) {
-      const key = keys.get(id.toLowerCase()) ?? id;
-      keys.set(id.toLowerCase(), key);
-      merged[key] = { ...merged[key], ...structuredClone(row) };
+      const normalizedId = id.toLowerCase();
+      const legacy = legacyCapabilities(row);
+      const previous = legacyByModel.get(normalizedId);
+      const rowIsLegacy = isLegacyCapabilityRow(row);
+      legacyByModel.set(normalizedId, {
+        // Empty legacy rows retain their key; rows with only exact axes do not.
+        key: previous?.hasLegacyRow ? previous.key : rowIsLegacy ? id : previous?.key ?? id,
+        capabilities: { ...previous?.capabilities, ...legacy },
+        hasLegacyRow: previous?.hasLegacyRow || rowIsLegacy,
+      });
+      for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
+        const value = row[field];
+        if (typeof value !== "boolean") continue;
+        exactRows.set(id, { ...exactRows.get(id), [field]: value });
+      }
     }
+  }
+  const merged: Record<string, ModelCapabilities> = {};
+  for (const { key, capabilities } of legacyByModel.values()) merged[key] = { ...capabilities };
+  for (const [id, exact] of exactRows) {
+    merged[id] = { ...(merged[id] ?? {}), ...exact };
   }
   return merged;
 }
 
-/** Match a declared model case-insensitively, without inheriting suffix or family aliases. */
+/** Match legacy fields case-insensitively while keeping Responses declarations on exact rows. */
 export function declaredModelCapabilities(rows: Readonly<Record<string, ModelCapabilities>> | undefined, modelId: string): ModelCapabilities | undefined {
-  return rows?.[modelId] ?? Object.entries(rows ?? {}).find(([id]) => id.toLowerCase() === modelId.toLowerCase())?.[1];
+  const exact = rows?.[modelId];
+  if (exact) {
+    if (hasLegacyCapabilityField(exact) || !hasResponseCompatibilityField(exact)) return exact;
+    const folded = Object.entries(rows ?? {}).find(([id, row]) => id !== modelId
+      && id.toLowerCase() === modelId.toLowerCase()
+      && (hasLegacyCapabilityField(row) || !hasResponseCompatibilityField(row)))?.[1];
+    return folded ? { ...legacyCapabilities(folded), ...exact } : exact;
+  }
+  const folded = Object.entries(rows ?? {}).find(([id, row]) => id.toLowerCase() === modelId.toLowerCase()
+    && (hasLegacyCapabilityField(row) || !hasResponseCompatibilityField(row)))?.[1];
+  if (!folded || !hasResponseCompatibilityField(folded)) return folded;
+  const legacy = legacyCapabilities(folded);
+  return hasLegacyCapabilityField(legacy) ? legacy : undefined;
 }
 
 /** Captured-policy variant: never reads the live registry after admission. */

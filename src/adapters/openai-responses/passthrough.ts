@@ -55,7 +55,11 @@ import { bridgeSearchReplayScope } from "../../responses/bridge-search-replay-ca
 import { tagHistoricalInputItems } from "../../responses/item-provenance";
 import { applyTierDecisionToResponsesBody, normalizeCanonicalForwardContinuationEnvelope, normalizeCanonicalForwardPromptEnvelope, stripCanonicalForwardSamplingParams, stripPreviousResponseId, stripStatefulResponsesParams, stripUnsupportedForwardParams } from "./canonical-forward";
 import { normalizeImageGenClientTools, preferConfiguredHostedTools } from "./image-gen";
-import { stripMuseSparkUnsupportedWebSearchFields, stripOpenAiOnlyWebSearchFields } from "./web-search";
+import {
+  stripMuseSparkUnsupportedWebSearchFields,
+  stripOpenAiOnlyWebSearchFields,
+  stripUnsupportedSearchContentTypes,
+} from "./web-search";
 import { observeOutbound } from "../../usage/cache-diagnostic";
 
 import { normalizeMuseToolCatalog } from "./muse-tool-catalog";
@@ -558,6 +562,13 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       let wireBody = applyGithubCopilotContextTier(finalBody, provider, parsed.modelId, incoming.providerName);
       if (isOpenAiOperatedResponsesDestination(provider) || provider.reasoningWireFormat !== "gateway-object") {
         wireBody = stripInternalReasoningEnabled(wireBody);
+      }
+      const modelCapabilities = provider.modelCapabilities?.[parsed.modelId];
+      if (modelCapabilities?.responsesOutputEncryptedContent === false) {
+        wireBody = stripUnsupportedOutputInclude(wireBody);
+      }
+      if (modelCapabilities?.responsesWebSearchContentTypes === false) {
+        wireBody = stripUnsupportedSearchContentTypes(wireBody);
       }
       // xAI cannot take a continuation ID and instructions together. Check the
       // final wire because a portable checkpoint can append instructions late.

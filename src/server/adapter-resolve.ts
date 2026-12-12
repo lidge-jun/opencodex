@@ -1,5 +1,5 @@
 import { createRegisteredAdapter } from "../adapters/registry";
-import type { OcxProviderConfig } from "../types";
+import type { ModelCapabilities, OcxProviderConfig } from "../types";
 import { isWirePinnedModel, MODEL_ADAPTER_OVERRIDE_ALLOWED, pinnedWireAdapter } from "../types";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers";
 import { type InboundWire, providerModelWireDefault } from "../providers/registry";
@@ -13,10 +13,9 @@ function selectWire(provider: OcxProviderConfig, adapter: string): OcxProviderCo
 }
 
 /**
- * Project only the captured exact-model custom-tool contract onto a call-local provider copy.
- * The captured route policy already folds the provider value under any model declaration, so a
- * refreshed transport cannot add or keep a capability the captured route did not resolve. Native
- * compact uses this alone: it keeps the provider's own wire and credential.
+ * Project captured Responses capabilities onto a call-local provider copy. A refreshed transport
+ * cannot add a restriction the route did not capture, or remove one it did. Native compact uses
+ * the same projection while keeping the provider's own wire and credential.
  */
 export function projectCapturedCustomToolPolicy(
   provider: OcxProviderConfig,
@@ -24,12 +23,40 @@ export function projectCapturedCustomToolPolicy(
 ): OcxProviderConfig {
   if (!staticPolicy) return provider;
   const supportsResponsesCustomTools = staticPolicy.model.supportsResponsesCustomTools;
-  if (supportsResponsesCustomTools === provider.supportsResponsesCustomTools) return provider;
-  if (supportsResponsesCustomTools === undefined) {
-    const { supportsResponsesCustomTools: _discardedLiveCapability, ...captured } = provider;
-    return captured;
+  let projected = provider;
+  if (supportsResponsesCustomTools !== provider.supportsResponsesCustomTools) {
+    if (supportsResponsesCustomTools === undefined) {
+      const { supportsResponsesCustomTools: _discardedLiveCapability, ...captured } = projected;
+      projected = captured;
+    } else {
+      projected = { ...projected, supportsResponsesCustomTools };
+    }
   }
-  return { ...provider, supportsResponsesCustomTools };
+
+  const modelId = staticPolicy.modelId;
+  const current = projected.modelCapabilities?.[modelId];
+  const next: ModelCapabilities = { ...(current ?? {}) };
+  let changed = false;
+  for (const field of ["responsesOutputEncryptedContent", "responsesWebSearchContentTypes"] as const) {
+    const captured = staticPolicy.model[field];
+    if (captured === undefined) {
+      if (Object.hasOwn(next, field)) {
+        delete next[field];
+        changed = true;
+      }
+    } else if (next[field] !== captured) {
+      next[field] = captured;
+      changed = true;
+    }
+  }
+  if (!changed) return projected;
+
+  const modelCapabilities = { ...(projected.modelCapabilities ?? {}) };
+  if (Object.keys(next).length) modelCapabilities[modelId] = next;
+  else delete modelCapabilities[modelId];
+  if (Object.keys(modelCapabilities).length) return { ...projected, modelCapabilities };
+  const { modelCapabilities: _emptyCapabilities, ...withoutModelCapabilities } = projected;
+  return withoutModelCapabilities;
 }
 
 /**

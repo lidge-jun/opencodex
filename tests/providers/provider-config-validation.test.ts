@@ -74,6 +74,46 @@ describe("provider config validation leaf", () => {
     )).toEqual({ claude: { inputModalities: ["text"] } });
   });
 
+  test("Responses output and web-search compatibility are strict model-scoped booleans", () => {
+    const model = "global.amazon.ergo-1.0";
+    const otherCase = model.toUpperCase();
+    const valid = {
+      adapter: "openai-responses",
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+      authMode: "key",
+      modelCapabilities: {
+        [model]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: true },
+        [otherCase]: { responsesOutputEncryptedContent: true },
+      },
+    };
+    expect(providerConfigSchema.safeParse(valid).success).toBe(true);
+    expect(providerManagementConfigError("bedrock", valid)).toBeNull();
+
+    for (const axis of ["responsesOutputEncryptedContent", "responsesWebSearchContentTypes"]) {
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: "false" } })).toContain("must be a boolean");
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: null } })).not.toBeNull();
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: null } }, true)).toBeNull();
+    }
+
+    expect(mergeModelCapabilities(
+      {
+        [model]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: false },
+        [otherCase]: { inputModalities: ["text"] },
+      },
+      { [model]: { responsesOutputEncryptedContent: null } },
+    )).toEqual({
+      [model]: { responsesWebSearchContentTypes: false },
+      [otherCase]: { inputModalities: ["text"] },
+    });
+    expect(sanitizeModelCapabilitiesForLoad({
+      [model]: { responsesOutputEncryptedContent: "false", responsesWebSearchContentTypes: false },
+      [otherCase]: { responsesOutputEncryptedContent: true },
+    })).toEqual({
+      [model]: { responsesWebSearchContentTypes: false },
+      [otherCase]: { responsesOutputEncryptedContent: true },
+    });
+  });
+
   test("Mistral image caps are bounded integers that PATCH can clear", () => {
     const base = { adapter: "openai-chat", baseUrl: "https://api.mistral.ai/v1", authMode: "key" };
     for (const value of [{ "deepseek-v4-1-flash-1017": { mistralMaxImages: 20 } }, { "mistral-medium-latest": { mistralMaxImages: 1 } }]) {

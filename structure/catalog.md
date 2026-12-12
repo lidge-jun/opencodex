@@ -465,7 +465,7 @@ All routed rows pair `supports_search_tool: true` with `tool_mode: "code_mode_on
 executed `tools.mcp__node_repl__js`, devlog `260813_tool_catalog_deferral/010+020`). Stamping `false` forces MCP
 declarations into `exec.description`, a measured 2.7x turn-1 payload increase (96,699 → 258,929 chars); for Cursor
 this can exceed the 120,000-byte `McpTools` ceiling and drop `exec` and `wait` (#1830). Hosted search is separate:
-non-Cursor routes keep `web_search_tool_type: "text_and_image"`; Cursor omits it because runTurn bypasses the sidecar.
+non-Cursor routes keep `web_search_tool_type: "text_and_image"`; Cursor omits it because runTurn bypasses the sidecar. A captured exact-model `responsesWebSearchContentTypes: false` changes the hosted-search declaration to `"text"` for native Responses catalog rows, in both template-backed and template-less generation. It leaves `supports_search_tool` enabled and does not alter sidecar routes; `src/codex/catalog/model-hints.ts` supplies this hint. Before applying current policy, `applyProviderConfigHints` removes a cached `webSearchToolType`, so removing the restriction, setting it to `true`, or switching to a sidecar clears the old `"text"` hint.
 
 Canonical Codex identities or turn metadata activate a diagnostic, never a refusal: `src/server/responses/codex-tool-catalog.ts` warns at 64 eager MCP definitions,
 logging only count and threshold. It counts top-level `tools`, client-sent Responses Lite `additional_tools`, and rendered Code Mode `exec` sections.
