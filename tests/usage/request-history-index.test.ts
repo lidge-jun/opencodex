@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -296,6 +297,48 @@ describe("request-history index (RI-02)", () => {
     expect(page.meta.lastError).toContain("rebuilt");
   });
 
+  test("conversation lookups page raw, hashed and linked identities in one stable order", async () => {
+    const digest = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
+    const raw = "fixture-chat";
+    const link = `codex://threads/${raw}?hostId=fixture`;
+    for (const [id, timestamp, key, provider] of [
+      ["c", 100, digest(raw), "one"], ["b", 100, digest(link), "one"], ["a", 99, raw, "one"],
+      ["other", 105, digest("another-chat"), "one"], ["filtered", 103, digest(raw), "two"],
+      ["old", 88, digest(raw), "one"],
+    ] as const) appendUsageEntry(entry(id, timestamp, provider, "model", { conversationId: key }));
+    const search = (query: string, cursor?: string) =>
+      queryRequestHistory({ conversationId: query, provider: "one", from: 90 }, cursor, 2);
+    const first = await search(link);
+    expect(first.rows.map(r => r.requestId)).toEqual(["c", "b"]);
+    expect(first.hasMore).toBe(true);
+    const last = await search(link, first.nextCursor);
+    expect(last.rows.map(r => r.requestId)).toEqual(["a"]);
+    expect(last.hasMore).toBe(false);
+    expect((await search(raw)).rows.map(r => r.requestId)).toEqual(["c", "a"]);
+    expect((await search(digest(raw))).rows.map(r => r.requestId)).toEqual(["c"]);
+    expect((await search("missing")).rows).toEqual([]);
+    const params = new URLSearchParams({ conversationId: link, provider: "one", from: "90", limit: "2" });
+    const response = await apiGet(`/api/request-history?${params}`);
+    expect(response.status).toBe(200);
+    const body = await response.json() as { entries: Array<{ requestId: string }>; nextCursor: string };
+    expect(body.entries.map(row => row.requestId)).toEqual(["c", "b"]);
+    expect(body.nextCursor).toBe(first.nextCursor!);
+  });
+
+  test("keeps digest-shaped original IDs and Claude session forms distinct", async () => {
+    const digest = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
+    const raw = digest("other-session");
+    appendUsageEntry(entry("literal", 10, "one", "model", { conversationId: raw }));
+    appendUsageEntry(entry("hashed", 11, "one", "model", { conversationId: digest(raw) }));
+    const metadata = { session: "example-session" };
+    appendUsageEntry(entry("claude", 12, "one", "model", { conversationId: digest(JSON.stringify(metadata)) }));
+    const lookup = async (conversationId: string) =>
+      (await queryRequestHistory({ conversationId }, undefined, 10)).rows.map(row => row.requestId);
+    expect(await lookup(raw)).toEqual(["hashed", "literal"]);
+    expect(await lookup(JSON.stringify({ ...metadata, tk: "example-turn" }))).toEqual(["claude"]);
+    expect(await lookup("")).toEqual([]);
+  });
+
   test("API key, conversation and profile pages read their index in order without a sort (#9103)", async () => {
     // Equal timestamps check that request_id DESC still breaks ties across cursor pages.
     for (const [id, timestamp, key] of [["k1", 1000, "key-a"], ["k2", 2000, "key-b"], ["k3", 3000, "key-a"], ["k4", 3000, "key-a"], ["k5", 4000, "key-a"]] as const) {
@@ -306,11 +349,26 @@ describe("request-history index (RI-02)", () => {
     const second = await queryRequestHistory({ apiKeyId: "key-a", from: 1000, to: 4000 }, first.nextCursor, 2);
     expect(second.rows.map(row => row.requestId)).toEqual(["k3", "k1"]);
     expect(second.hasMore).toBe(false);
-    const byConversation = await queryRequestHistory({ conversationId: "conv-key-a" }, undefined, 10);
+    const querySpy = spyOn(Database.prototype, "query");
+    let conversationSql: string | undefined;
+    let byConversation;
+    try {
+      byConversation = await queryRequestHistory({ conversationId: "conv-key-a" }, undefined, 10);
+      conversationSql = querySpy.mock.calls.map(([sql]) => sql)
+        .find(sql => sql.includes("conversation_id = ?") && sql.includes("ORDER BY timestamp DESC"));
+    } finally {
+      querySpy.mockRestore();
+    }
     expect(byConversation.rows.map(row => row.requestId)).toEqual(["k5", "k4", "k3", "k1"]);
 
     const db = new Database(join(getConfigDir(), HISTORY_DB_FILENAME), { readonly: true });
     try {
+      expect(conversationSql).toBeDefined();
+      const lookupPlan = db.query(`EXPLAIN QUERY PLAN ${conversationSql!}`).all(
+        ...Array.from(conversationSql!.matchAll(/\?/g), () => 1),
+      ) as Array<{ detail: string }>;
+      expect(lookupPlan.some(row => row.detail.includes("idx_requests_conversation"))).toBe(true);
+      expect(lookupPlan.some(row => row.detail.includes("TEMP B-TREE"))).toBe(false);
       for (const [column, index] of [["api_key_id", "idx_requests_api_key"], ["conversation_id", "idx_requests_conversation"], ["profile_id", "idx_requests_profile"]]) {
         for (const extra of ["", " AND timestamp >= 0 AND timestamp <= 9999", " AND (timestamp < 3000 OR (timestamp = 3000 AND request_id < 'k4'))"]) {
           const plan = (db.query(
