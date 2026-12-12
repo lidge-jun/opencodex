@@ -5,7 +5,9 @@
  * having `catalog.ts` import it from `dispatch.ts` would make the two files circular.
  */
 import { afterCatalogWriteHandleAppServers } from "../codex/app-server-processes";
-import type { AfterCatalogWriteAppServerResult } from "../codex/app-server-processes";
+import type { AfterCatalogWriteAppServerResult, CodexAppServerProcessIo } from "../codex/app-server-processes";
+import { isTestHomeGuardArmed } from "../lib/test-home-guard";
+import type { SshAppServerIo } from "../codex/app-server-macos-ssh";
 import type { DesktopAppRestartIo, DesktopAppRestartResult } from "../codex/desktop-app-restart";
 
 /**
@@ -26,6 +28,8 @@ export interface RestartScope {
   appServers: boolean;
   /** Fully quit and relaunch the Codex desktop app. */
   desktopApp: boolean;
+  /** A Link Child invocation may be scheduled unattended. It cannot escalate. */
+  allowForce?: boolean;
 }
 
 export function readRestartScope(
@@ -60,6 +64,8 @@ export function readRestartScope(
 export interface RestartScopeOutcome {
   appServers?: AfterCatalogWriteAppServerResult;
   desktopApp?: DesktopAppRestartResult;
+  restartIncomplete?: boolean;
+  sshAppServerRestarted?: boolean;
 }
 
 /**
@@ -75,7 +81,38 @@ export interface RestartScopeOutcome {
 export async function handleRestartScopeAfterWrite(
   scope: RestartScope,
   log: Pick<Console, "log" | "error">,
+  macSsh?: SshAppServerIo,
+  processIo?: CodexAppServerProcessIo,
 ): Promise<RestartScopeOutcome> {
+  const useMacLifecycle = scope.appServers
+    && (macSsh !== undefined || (process.platform === "darwin" && !isTestHomeGuardArmed()));
+  let filter: Parameters<typeof afterCatalogWriteHandleAppServers>[0]["includeProcess"];
+  let restartedSsh = false;
+  let restartIncomplete = false;
+  if (useMacLifecycle) {
+    const ssh = await import("../codex/app-server-macos-ssh");
+    const view = await ssh.inspectMacSshAppServer(macSsh);
+    const outcome = view.kind === "owned" ? await ssh.restartMacSshAppServer(view.owner, macSsh, scope.allowForce) : view;
+    restartIncomplete = outcome.kind !== "absent" && outcome.kind !== "restarted";
+    const excludedSshPids = new Set<number>();
+    if (view.kind === "owned") excludedSshPids.add(view.owner.pid);
+    if ("pid" in outcome) excludedSshPids.add(outcome.pid);
+    if (outcome.kind === "restarted") excludedSshPids.add(outcome.replacementPid);
+    const excludeListener = restartIncomplete ? ssh.usesMacUnixListener : ssh.usesDefaultMacSshListener;
+    filter = process => !excludedSshPids.has(process.pid) && !excludeListener(process);
+    if (outcome.kind === "restarted") {
+      restartedSsh = true;
+      log.log(outcome.forced
+        ? "The previous SSH Codex app-server was forced to exit. Its replacement accepted a connection."
+        : "The previous SSH Codex app-server exited and its replacement accepted a connection.");
+    } else if (outcome.kind !== "absent") {
+      log.error(outcome.kind === "busy"
+        ? scope.allowForce === false
+          ? "The SSH Codex app-server could not be confirmed idle. No stop was requested for it."
+          : "The SSH Codex app-server changed or another restart is in progress. Check its status before retrying."
+        : "The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying.");
+    }
+  }
   const { listCodexDesktopAppPids } = await import("../codex/desktop-app-restart");
   // KNOWN LIMITATION on Windows. The exclusion matches pids against the discovered
   // desktop tree, and the Windows probe enumerates only ChatGPT.exe, while Windows
@@ -90,10 +127,14 @@ export async function handleRestartScopeAfterWrite(
   // extra interrupted turn.
   const excludePids = scope.desktopApp ? (listCodexDesktopAppPids() ?? []) : [];
   const appServers = afterCatalogWriteHandleAppServers({
-    restart: scope.appServers, log, excludePids,
+    restart: scope.appServers, log, excludePids, includeProcess: filter, io: processIo,
   });
   const desktopApp = scope.desktopApp ? await handleDesktopAppRestart(log) : undefined;
-  return { appServers, desktopApp };
+  return {
+    appServers, desktopApp,
+    ...(restartIncomplete ? { restartIncomplete: true } : {}),
+    ...(restartedSsh ? { sshAppServerRestarted: true } : {}),
+  };
 }
 
 /**

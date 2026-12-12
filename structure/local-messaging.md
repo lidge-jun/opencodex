@@ -8,6 +8,10 @@ messaging. Explicit enrolled peers belong to [remote messaging](remote-messaging
 The separate opt-in stored-queue MCP host is described below; it does not replace
 the loaded-session transport or change its discovery/admission rules.
 
+Explicit macOS SSH app-server restarts lazily reuse socket validation and read-only
+RPC probes for idle and readiness checks. The restart path does not activate message
+submission, and proxy startup does not invoke these probes.
+
 > Decision record: [ADR-6478](decisions/ADR-6478-local-messaging-foundation.md)
 
 ## Local transport and trust

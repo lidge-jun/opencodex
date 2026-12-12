@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n/shared";
-import { requestCodexRestart } from "./codex-restart";
+import { describeCodexRestart, requestCodexRestart } from "./codex-restart";
 import type { CodexRestartCode } from "./codex-restart";
 import { confirmAction } from "./action-dialogs";
 import type { NoticeTone } from "./ui";
@@ -19,10 +19,9 @@ export interface CodexRestartController {
 
 export interface CodexRestartOptions {
   /**
-   * Called after any outcome that means no stale app-server remains. This is how
-   * a surface that renders staleness stays correct no matter which button the
-   * user pressed — including the sidebar button, which knows nothing about the
-   * models page.
+   * Re-read staleness after a settled restart or a confirmed stop, including a
+   * stop reported with a warning. Both the Models page and the sidebar use this
+   * callback to refresh the observation.
    */
   onSettled?: (code: CodexRestartCode) => void;
   /** Replacement for a reload trigger removed while the consent dialog is open. */
@@ -139,20 +138,12 @@ export function useCodexRestart(
     }
 
     const result = outcome.result;
-    if (result.code === "stopped") {
-      report.current(t("dash.codexRestartDone", { count: String(result.stopped.length) }), "ok");
-    } else if (result.code === "nothing_running") {
-      report.current(t("dash.codexRestartNothing"), "ok");
-    } else if (result.code === "enumeration_unavailable") {
-      report.current(t("dash.codexRestartUnknown"), "warn");
-    } else {
-      // Degraded, not failed: something is still running, so it must not read as success.
-      report.current(t("dash.codexRestartPartial", { count: String(result.surviving.length) }), "warn");
-    }
+    const notice = describeCodexRestart(result, t);
+    report.current(notice.message, notice.tone);
 
     // Only while mounted: a settled callback typically starts a refresh fetch,
     // and firing it from a page the user already left is work nobody reads.
-    if (mounted.current && isRestartSettled(result.code)) onSettled.current?.(result.code);
+    if (mounted.current && (isRestartSettled(result.code) || result.stopped.length > 0)) onSettled.current?.(result.code);
     return result.code;
   }, [apiBase, t]);
 
