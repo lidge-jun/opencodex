@@ -152,7 +152,9 @@ lecture coopérative dans une table de transit, fusionnée en une transaction à
 lignes écrites après la création passent par le hook de finalisation de `request-log.ts`. Les
 deux ensembles sont disjoints, donc rien n'est compté deux fois. Un import interrompu par un arrêt
 est repris depuis zéro au démarrage suivant. Si le ledger change d'identité pendant l'import,
-l'import est marqué incomplet et l'interface le signale.
+l'import est marqué incomplet et l'interface le signale. Il l'est aussi quand une ligne antérieure à
+l'offset n'a pas pu être lue (malformée, invalide ou trop longue) : les lignes lues sont tout de
+même comptées.
 
 Une fois le fichier présent, chaque requête d'une clé configurée y est enregistrée, même si sa clé
 n'a pas encore de budget : un budget ajouté plus tard part de l'historique réel.
@@ -163,6 +165,12 @@ n'est jamais réécrite. Pour chaque budget déplacé, la migration ajoute dans 
 alias propre à ce budget, de l'ancien fournisseur (avec tous ses modèles) ou de l'ancien modèle vers
 le nouveau. Le budget déplacé continue ainsi de compter les lignes enregistrées sous son ancienne
 identité, et les autres budgets de la clé comptent exactement ce qu'ils comptaient avant.
+Des alias que la migration n'a pas pu écrire sont gardés et réécrits comme les incréments ci-dessous,
+et les budgets de leur clé restent indisponibles jusque-là.
+
+Un modèle virtuel OpenAI (un sélecteur Pro) est envoyé sous son modèle de transport, que ses
+tentatives enregistrent. La consommation d'une tentative qui a envoyé le sélecteur choisi par la
+ligne est comptée sous ce sélecteur, et seulement sous lui.
 
 Une écriture de consommation qui échoue, ou qui arrive pendant que le stockage ne s'ouvre pas, n'est
 pas perdue. Ses incréments sont gardés en mémoire, fusionnés par compartiment, et écrits avant

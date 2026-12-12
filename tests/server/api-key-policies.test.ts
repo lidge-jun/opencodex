@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
@@ -31,6 +31,7 @@ import { captureAdmissionPolicy } from "../../src/server/capture-admission-polic
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
 import {
   apiKeyStatus,
+  budgetModelKey,
   budgetCoversDestination,
   budgetPeriodBounds,
   parseBudgetsInput,
@@ -42,12 +43,14 @@ import {
   carryApiKeyBudgetUsage,
   recordApiKeyUsage,
   resetApiKeyBudgetRuntime,
+  usageIncrements,
   waitForApiKeyBudgetImportForTests,
 } from "../../src/server/api-key-budgets/runtime";
 import { API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore } from "../../src/server/api-key-budgets/store";
 import { clearApiKeyUsageCacheForTests } from "../../src/server/management/api-key-usage";
 import {
-  appendUsageEntry, currentUsageLogRevision, readUsageEntries, usageLogIdentityKey, type PersistedUsageEntry,
+  appendUsageEntry, currentUsageLogRevision, readUsageEntries, usageLogIdentityKey, usageLogPath,
+  type PersistedUsageAttempt, type PersistedUsageEntry,
 } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
 import { projectAlibabaRegionMigration } from "../../src/providers/alibaba-region-migration";
@@ -57,6 +60,7 @@ import { runDevinProviderMergeStartupMigration } from "../../src/providers/devin
 import { MODEL_RENAMES, projectModelRenames } from "../../src/providers/model-rename-migration";
 import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
+import { OPENAI_API_PROVIDER_ID } from "../../src/providers/openai-tiers";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 import { chatStream, chatSuccess } from "../helpers/combo-failover-upstream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -550,6 +554,89 @@ describe("API key budgets", () => {
     }
     resetApiKeyBudgetRuntime();
     expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: true });
+  });
+
+  test("migration aliases a failed write could not record are held, and their budgets fail closed until they land", async () => {
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total", model: "gpt-test" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row());
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: true });
+    const renamed = key({ budgets: [{ ...entry.budgets![0]!, model: "gpt-renamed" }] });
+    const addAliases = spyOn(ApiKeyBudgetStore.prototype, "addAliases").mockImplementation(() => {
+      throw new Error("SQLITE_BUSY: database is locked");
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      carryApiKeyBudgetUsage({ apiKeys: [entry] }, { apiKeys: [renamed] });
+      expect(warn).toHaveBeenCalledTimes(1);
+      // Without the alias the renamed budget would read 0 of 1 and reopen.
+      expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ exhausted: true, unavailable: true });
+    } finally {
+      addAliases.mockRestore();
+      warn.mockRestore();
+    }
+    try {
+      setSystemTime(new Date(Date.now() + 10_000));
+      const [status] = apiKeyBudgetStatuses(renamed);
+      expect(status).toMatchObject({ used: 1, exhausted: true });
+      expect(status?.unavailable).toBeUndefined();
+    } finally {
+      setSystemTime();
+    }
+    resetApiKeyBudgetRuntime();
+    expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ used: 1, exhausted: true });
+  });
+
+  test("history rows the import could not read mark it incomplete and keep the rows it read", async () => {
+    appendUsageEntry(row());
+    appendFileSync(usageLogPath(), "{not a usage row\n");
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 10, period: "total" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetHistoryState()).toBe("incomplete");
+    expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(1);
+  });
+
+  test("an unreadable row after the store's offset leaves the history import complete", async () => {
+    appendUsageEntry(row());
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 10, period: "total" }] });
+    apiKeyBudgetStatuses(entry);
+    // Written after the store recorded its offset: live recording owns it, the import does not.
+    appendFileSync(usageLogPath(), "{a row still being written");
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetHistoryState()).toBe("complete");
+    expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(1);
+  });
+
+  test("an attempt that sent a virtual model's wire id counts under the selector the row chose", async () => {
+    const [selected, definition] = Object.entries(
+      PROVIDER_REGISTRY.find(candidate => candidate.id === OPENAI_API_PROVIDER_ID)!.virtualModels!,
+    )[0]!;
+    const attempt = (model: string) => ({
+      ordinal: 1, provider: OPENAI_API_PROVIDER_ID, model, adapter: "openai-responses", status: 200, durationMs: 10,
+      sendCount: 1, recoveryKinds: [], usageStatus: "reported", usage: { inputTokens: 100, outputTokens: 20 },
+    }) as PersistedUsageAttempt;
+    const virtualRow = () => row({
+      provider: OPENAI_API_PROVIDER_ID, model: selected, wireModel: definition.wireModelId,
+      attempts: [attempt(definition.wireModelId)],
+    });
+    expect(usageIncrements(virtualRow()).map(increment => increment.model)).toEqual([budgetModelKey(selected)]);
+    // A row that chose the wire model itself keeps it.
+    const wireRow = row({ provider: OPENAI_API_PROVIDER_ID, model: definition.wireModelId, attempts: [attempt(definition.wireModelId)] });
+    expect(usageIncrements(wireRow).map(increment => increment.model)).toEqual([budgetModelKey(definition.wireModelId)]);
+
+    const entry = key({ budgets: [
+      { id: "selector", metric: "requests", limit: 1, period: "total", model: OPENAI_API_PROVIDER_ID + "/" + selected },
+      { id: "wire", metric: "requests", limit: 1, period: "total", model: OPENAI_API_PROVIDER_ID + "/" + definition.wireModelId },
+      { id: "whole-key", metric: "requests", limit: 10, period: "total" },
+    ] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(virtualRow());
+    const statuses = apiKeyBudgetStatuses(entry);
+    expect(statuses.map(status => [status.id, status.used])).toEqual([["selector", 1], ["wire", 0], ["whole-key", 1]]);
+    expect(statuses[0]?.exhausted).toBe(true);
   });
 
   test("the store registers a file a crash left and its kept sidecars, never a sidecar it found", () => {

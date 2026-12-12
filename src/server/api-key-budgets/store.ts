@@ -247,8 +247,11 @@ export class ApiKeyBudgetStore {
     this.db.exec("DELETE FROM import_days");
   }
 
-  /** Fold the staged import into the live buckets and mark it complete, in one transaction. */
-  commitImport(): void {
+  /**
+   * Fold the staged import into the live buckets and record how it ended, in one transaction.
+   * `incomplete` keeps what was read of a history that lost rows.
+   */
+  commitImport(state: "complete" | "incomplete" = "complete"): void {
     assertPrivateSqliteSidecars(this.path);
     this.db.transaction(() => {
       this.db.exec(`
@@ -260,7 +263,7 @@ export class ApiKeyBudgetStore {
           cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
           unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
       this.db.exec("DELETE FROM import_days");
-      this.db.query("INSERT INTO meta (key, value) VALUES ('import_state', 'complete') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+      this.db.query("INSERT INTO meta (key, value) VALUES ('import_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(state);
     })();
   }
 

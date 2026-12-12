@@ -29,6 +29,12 @@ export interface ScanUsageLedgerOptions {
    * index can address the same row later without re-reading the whole ledger.
    */
   onEntry: (entry: PersistedUsageEntry, rowStartBytes: number) => void;
+  /**
+   * Receives the absolute byte offset each skipped row starts at: a malformed, schema-invalid or
+   * oversized row, or the unterminated suffix. Lets a caller that reads only part of the ledger
+   * tell whether that part lost a row, which the whole-scan counts cannot say.
+   */
+  onSkippedRow?: (rowStartBytes: number) => void;
   /** Absolute LF boundary returned by a previous scan. Defaults to byte zero. */
   startAtBytes?: number;
   /** Stable path/dev/ino/birthtime identity; required when startAtBytes is nonzero. */
@@ -340,10 +346,12 @@ export async function scanUsageLedgerCooperatively(
         entry = normalizePersistedUsageRow(JSON.parse(text));
       } catch {
         invalidRows += 1;
+        options.onSkippedRow?.(rowStartBytes);
         return;
       }
       if (!entry) {
         invalidRows += 1;
+        options.onSkippedRow?.(rowStartBytes);
         return;
       }
       options.onEntry(entry, rowStartBytes);
@@ -378,6 +386,8 @@ export async function scanUsageLedgerCooperatively(
         if (!droppingOversizedLine) {
           if (lineLength + segmentLength > USAGE_LEDGER_MAX_LINE_BYTES) {
             oversizedRows += 1;
+            // The current line started at the last handled LF.
+            options.onSkippedRow?.(processedThroughBytes);
             droppingOversizedLine = true;
             lineLength = 0;
           } else if (segmentLength > 0) {
@@ -432,6 +442,7 @@ export async function scanUsageLedgerCooperatively(
     let tornSuffix: UsageLedgerScanResult["tornSuffix"] = droppingOversizedLine ? "oversized" : "none";
     if (!droppingOversizedLine && lineLength > 0 && !isJsonWhitespace(line, lineLength)) {
       invalidRows += 1;
+      options.onSkippedRow?.(processedThroughBytes);
       tornSuffix = "invalid";
     }
 

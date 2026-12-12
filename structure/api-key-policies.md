@@ -174,13 +174,20 @@ the answering attempt when the status is below 400, and one unpriced request whe
 without a price. `recordApiKeyUsage` is called from `addRequestLog` in `src/server/request-log.ts`
 through `persistUsageRow` in `src/server/request-log-usage-row.ts`, before the ledger append, for
 configured admissions only, and never throws.
+An OpenAI virtual model (a Pro selector from `resolveOpenAiVirtualModel`) is sent as its wire
+model, and its attempts record the wire id. Budgets name the selector the client chose, so an
+attempt on the row's own provider that sent the selector's wire id counts under the selector, and
+only there. A combo row names the combo, so its attempts keep the ids they recorded.
 
 The store is created the first time a key with budgets is read (management `GET`, `POST` or
 `PATCH`, or admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
 rows below that offset are imported into a staging table by a cooperative scan and merged in one
 transaction, rows after it are recorded live, so nothing is counted twice. An import interrupted by
 a restart starts over from an empty staging table. A ledger whose identity changed during the import
-marks it `incomplete`. Once the file exists every configured-key row is recorded, budgeted or not.
+marks it `incomplete`. So does a row before the offset that the scan skipped (malformed,
+schema-invalid or oversized, reported through `onSkippedRow`): the rows that were read are still
+committed. A skipped row after the offset is live recording's, so it changes nothing.
+Once the file exists every configured-key row is recorded, budgeted or not.
 `GET /api/keys` reports `budgetHistory` (`complete`, `importing`, `incomplete`), read after the
 key views, so the request that creates the store already reports it.
 
@@ -199,6 +206,8 @@ increments are held in memory, merged per bucket, and written before the next wr
 read. Until they land, the budgets of the keys they belong to read as `unavailable` and fail
 closed. `add` is one transaction, so a retried write counts nothing twice. Held increments do
 not survive a restart.
+Migration aliases `carryApiKeyBudgetUsage` could not write are held the same way, written before
+held increments, and keep their keys' budgets `unavailable` until they land.
 
 ## Surfaces
 
