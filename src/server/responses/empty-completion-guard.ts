@@ -213,6 +213,12 @@ export interface EmptyCompletionGuardOptions {
    * Receives no arguments — the request must not be modified between attempts.
    */
   continuation: () => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
+  /**
+   * Physical sends made by this request's continuations so far. A lazy continuation can be
+   * refused before it sends, and then it owes no charge reading. Without this callback, every
+   * continuation that was created counts as sent.
+   */
+  continuationSends?: () => number;
   /** Preserve locally classified retry failures whose precise status must reach the caller. */
   preserveRetryError?: (event: AdapterEvent) => boolean;
   /** An upstream transport veto overrides the configured retry allowance. */
@@ -251,11 +257,19 @@ export async function* guardEmptyCompletionEventStream(
   let sawContent = false;
   let passthrough = false;
   let retries = 0;
-  let dispatchedLegs = 1;
+  let sendsBeforeLeg = 0;
   let usage: OcxUsage | undefined;
 
+  const openContinuation = async (): Promise<AsyncIterable<AdapterEvent>> => {
+    sendsBeforeLeg = options.continuationSends?.() ?? 0;
+    return options.continuation();
+  };
+  /** Whether the current leg is a continuation that reached the provider. */
+  const continuationSent = (): boolean => retries > 0
+    && (options.continuationSends === undefined || options.continuationSends() > sendsBeforeLeg);
+
   const withUsage = (event: AdapterEvent & { usage?: OcxUsage }): AdapterEvent => {
-    const merged = mergeUsage(usage, event.usage, dispatchedLegs > 1);
+    const merged = mergeUsage(usage, event.usage, continuationSent());
     return merged ? { ...event, ...(merged ? { usage: merged } : {}) } : event;
   };
   const releaseHeld = (): AdapterEvent[] => {
@@ -294,7 +308,7 @@ export async function* guardEmptyCompletionEventStream(
         continue;
       }
       if (event.type === "done") {
-        usage = mergeUsage(usage, event.usage, dispatchedLegs > 1);
+        usage = mergeUsage(usage, event.usage, continuationSent());
         if (event.stopReason !== undefined && VISIBLE_INCOMPLETE_STOP_REASONS.has(event.stopReason)) {
           // Rendered as response.incomplete: a stated failure, not the silent
           // empty success this guard exists to catch.
@@ -308,8 +322,7 @@ export async function* guardEmptyCompletionEventStream(
           markRetryBoundary();
           retries += 1;
           try {
-            source = await options.continuation();
-            dispatchedLegs += 1;
+            source = await openContinuation();
           } catch {
             yield failure(usage, true);
             return;
@@ -328,12 +341,11 @@ export async function* guardEmptyCompletionEventStream(
           // The upstream failed the turn before any text or tool call (#6876: Vertex dropped a
           // malformed function call). Nothing actionable reached the client, so this is the same
           // replay-safe shape as an empty completion: retry the identical turn once.
-          usage = mergeUsage(usage, event.usage, dispatchedLegs > 1);
+          usage = mergeUsage(usage, event.usage, continuationSent());
           markRetryBoundary();
           retries += 1;
           try {
-            source = await options.continuation();
-            dispatchedLegs += 1;
+            source = await openContinuation();
           } catch {
             yield failure(usage, true);
             return;
@@ -348,7 +360,7 @@ export async function* guardEmptyCompletionEventStream(
           // the stream's own error framing — same move as the router's
           // empty_completion_retry_failed. Client cancels (499) pass through, and a
           // replay-safe failure that repeats keeps its own, more specific message.
-          yield failure(mergeUsage(usage, event.usage, dispatchedLegs > 1), true);
+          yield failure(mergeUsage(usage, event.usage, continuationSent()), true);
           return;
         }
         yield* releaseHeld();
@@ -384,7 +396,7 @@ export async function* guardEmptyCompletionEventStream(
       if (isReasoningEvent(event)) yield { type: "heartbeat" };
     }
     if (!terminalSeen) {
-      usage = mergeUsage(usage, undefined, dispatchedLegs > 1);
+      usage = mergeUsage(usage, undefined, continuationSent());
       // A terminal-less EOF before text or a tool call is replay-safe: nothing
       // actionable reached the client. Retry once, then surface a stated error
       // instead of letting the bridge reduce the turn to adapter_eof.
@@ -392,8 +404,7 @@ export async function* guardEmptyCompletionEventStream(
         markRetryBoundary();
         retries += 1;
         try {
-          source = await options.continuation();
-          dispatchedLegs += 1;
+          source = await openContinuation();
         } catch {
           yield failure(usage, true);
           return;

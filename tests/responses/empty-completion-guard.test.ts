@@ -564,6 +564,24 @@ test("a continuation rejected before dispatch leaves the first credit reading in
   });
 });
 
+test.each([false, true])("a lazy continuation owes a charge reading only after it sends (sent: %s)", async sent => {
+  const usage = { inputTokens: 1, outputTokens: 0, providerCredits: 2,
+    providerCost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  let sends = 0;
+  const events = await collect(guardEmptyCompletionEventStream({
+    firstEvents: eventsOf({ type: "done", usage }),
+    continuation: () => (async function* (): AsyncGenerator<AdapterEvent> {
+      if (sent) sends++;
+      yield { type: "error", message: "fixture refusal" };
+    })(),
+    continuationSends: () => sends,
+  }));
+  const terminal = events.at(-1) as Extract<AdapterEvent, { type: "error" }>;
+  expect(terminal).toMatchObject({ code: "empty_completion_retry_failed", usage: { inputTokens: 1, outputTokens: 0 } });
+  expect(terminal.usage?.providerCredits).toBe(sent ? -1 : 2);
+  expect(terminal.usage?.providerCost).toEqual(sent ? undefined : usage.providerCost);
+});
+
 test("an empty accumulator retains the first send's charge while a second send needs a valid reading", () => {
   const first = { inputTokens: 1, outputTokens: 1, providerCredits: 3,
     providerCost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } };

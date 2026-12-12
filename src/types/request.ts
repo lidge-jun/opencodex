@@ -277,6 +277,8 @@ export interface OcxParsedRequest {
     firstEvents: AsyncIterable<AdapterEvent>;
     /** One bounded worker continuation re-dispatch (same machinery as the terminal guard). */
     continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
+    /** Physical sends made by this request's continuations so far. */
+    continuationSends?: () => number;
   }) => AsyncGenerator<AdapterEvent>;
 }
 

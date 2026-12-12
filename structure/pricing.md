@@ -181,6 +181,8 @@ route's tier or multiplier. `src/usage/provider-cost.ts` validates the four nonn
 buckets and their sum. The usage log retains valid charges on request and attempt rows and
 aggregates them only when every dispatched send reports a complete charge. Retry and
 continuation merges preserve that completeness rule even when a send has no usage object.
+A continuation refused before its physical send owes no reading and leaves earlier charges
+intact. The rule covers API-key and OAuth attempts.
 Logs cost estimates expose `reportedCost: true` when the request or an attempt uses this
 fallback. Reported-charge estimates have no matched token price. For a Combo, only attempts
 priced with token rates contribute cache-detail and token-price explanations. Adding a reported

@@ -189,6 +189,10 @@ export function createAdapterContinuations(
       || (transportState.activeAdapter.name === "openai-chat" && route.provider.terminalContinuationGuard === true))
     && !options.comboAttempt && !routedCompaction;
   let continuationReplayVetoed = false;
+  // Sends across every continuation of this request, so each guard can tell a leg that reached
+  // the provider from one refused while it was being built or paced.
+  let continuationSendCount = 0;
+  const continuationSends = (): number => continuationSendCount;
   const observeContinuationResponse = (response: Response): void => {
     continuationReplayVetoed ||= isAutomaticReplayBlocked(response);
   };
@@ -374,7 +378,7 @@ export function createAdapterContinuations(
       let physicalSends = 0;
       let responseCanReportUsage = false;
       try {
-        const current = await fetchContinuation(recoveryKind, () => { physicalSends++; });
+        const current = await fetchContinuation(recoveryKind, () => { physicalSends++; continuationSendCount++; });
         await hasUpstreamReplayRefusal(current, upstream.signal, { requireCompleteBody: true });
         observeContinuationResponse(current);
         responseCanReportUsage = current.ok;
@@ -919,6 +923,7 @@ export function createAdapterContinuations(
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
+          continuationSends,
           onHiddenUsage,
         })
       : retryEvents;
@@ -928,12 +933,14 @@ export function createAdapterContinuations(
           translatorBudget,
           firstEvents: terminalGuardedRetry,
           continuation: fetchTerminalGuardContinuation,
+          continuationSends,
         })
       : terminalGuardedRetry;
   };
 
   return {
     terminalGuardEnabled,
+    continuationSends,
     observeContinuationResponse,
     fetchTerminalGuardContinuation,
     fetchGuardedEmptyCompletionRetry,

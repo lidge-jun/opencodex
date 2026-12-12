@@ -29,9 +29,13 @@ export class AdvisorRetention {
     this.shared?.chargeRetained(bytes, { kind });
   }
 
-  /** Usage can alias a terminal payload. Keep its own owner after the raw leg ends. */
-  usage(first: OcxUsage | undefined, second: OcxUsage | undefined): OcxUsage | undefined {
-    const hasEarlierLeg = this.dispatchedLegs++ > 0;
+  /**
+   * Usage can alias a terminal payload. Keep its own owner after the raw leg ends.
+   * `sent: false` marks a leg refused before any physical send, which owes no charge reading.
+   */
+  usage(first: OcxUsage | undefined, second: OcxUsage | undefined, sent = true): OcxUsage | undefined {
+    const hasEarlierLeg = sent && this.dispatchedLegs > 0;
+    if (sent) this.dispatchedLegs++;
     const snapshot = second ?? first;
     if (!snapshot) return undefined;
     const missingReading = hasEarlierLeg && (!first || !second)

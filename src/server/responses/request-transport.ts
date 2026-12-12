@@ -842,11 +842,18 @@ export async function prepareResponsesTransport(
     // Each adapter parser is called once per physical response; bridge totals are client-only.
     const observedResponses = new WeakSet<object>();
     const parserOwnsUsage = (): boolean => usesApiKeyAccount(provider) || guardedOAuthAttemptOrdinal !== undefined;
+    const countedReadings = new WeakSet<object>();
     const observeUsage = (event: AdapterEvent, response: object): void => {
-      if (parserOwnsUsage() && "usage" in event && event.usage && !observedResponses.has(response)) {
-        observedResponses.add(response);
-        const attempt = logCtx.activeAttempt;
+      if (!("usage" in event) || !event.usage) return;
+      const attempt = logCtx.activeAttempt;
+      // Charge completeness compares readings with sends for every auth mode. Only a
+      // parser-owned attempt accumulates its token usage here.
+      if (!countedReadings.has(response)) {
+        countedReadings.add(response);
         if (attempt && !sealedCredentialRefusals.has(attempt)) noteParsedAttemptUsage(attempt);
+      }
+      if (parserOwnsUsage() && !observedResponses.has(response)) {
+        observedResponses.add(response);
         recordKeyAttemptUsage(logCtx, event.usage);
         markMissingUsage(attempt);
       }

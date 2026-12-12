@@ -15,7 +15,7 @@ function* call(id: string, args = "{}", metadata?: OcxProviderOpaqueToolCallMeta
   yield { type: "tool_call_delta", arguments: args };
   yield { type: "tool_call_end" };
 }
-async function run(firstEvents: AsyncIterable<AdapterEvent>, budget?: TranslatorBudget, continuation?: (next: OcxParsedRequest) => AsyncIterable<AdapterEvent>) {
+async function run(firstEvents: AsyncIterable<AdapterEvent>, budget?: TranslatorBudget, continuation?: (next: OcxParsedRequest) => AsyncIterable<AdapterEvent>, continuationSends?: () => number) {
   const requests: OcxParsedRequest[] = [];
   const questions: (string | undefined)[] = [];
   const guard = createAdvisorGuard({
@@ -23,7 +23,7 @@ async function run(firstEvents: AsyncIterable<AdapterEvent>, budget?: Translator
     formatUnavailable: () => "limit result",
   });
   const events: AdapterEvent[] = [];
-  for await (const event of guard({ parsed: parsed(), firstEvents, translatorBudget: budget, continuation: next => {
+  for await (const event of guard({ parsed: parsed(), firstEvents, translatorBudget: budget, continuationSends, continuation: next => {
     requests.push(next);
     return continuation?.(next) ?? stream([{ type: "text_delta", text: "answer" }, done]);
   } })) events.push(event);
@@ -395,4 +395,19 @@ test.each(["error", "incomplete", "throw", "abort", "close", "boundary", "contin
     expect(sourceClosed).toBe(true);
     expect(budget.snapshot().currentBytes).toBe(17);
   } finally { await iterator.return(); budget.dispose(); }
+});
+
+test.each([false, true])("a lazy advisor continuation owes a charge reading only after it sends (sent: %s)", async sent => {
+  const usage = { inputTokens: 1, outputTokens: 1, providerCredits: 2,
+    providerCost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  let sends = 0;
+  const { events } = await run(stream([...call("c", '{"question":"fixture"}'), { type: "done", usage }]), undefined,
+    () => (async function* (): AsyncGenerator<AdapterEvent> {
+      if (sent) sends++;
+      yield { type: "error", message: "fixture refusal" };
+    })(), () => sends);
+  const terminal = events.at(-1) as Extract<AdapterEvent, { type: "error" }>;
+  expect(terminal).toMatchObject({ type: "error", usage: { inputTokens: 1, outputTokens: 1 } });
+  expect(terminal.usage?.providerCredits).toBe(sent ? -1 : 2);
+  expect(terminal.usage?.providerCost).toEqual(sent ? undefined : usage.providerCost);
 });
