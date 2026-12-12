@@ -229,7 +229,7 @@ A caller-owned main request (caller-owned Direct, or a request-scoped main beare
 physical credential: it reads with its own bearer and publishes only while that bearer still HMAC-matches the
 observed main credential and its `MainQuotaDispatch` proof is still live, which also fences credential commits
 that advance the mutation epoch before the observed credential changes, and it takes a quota dispatch sequence so a response
-older than a published dispatch never overwrites it. A Team response that reports credits without an amount uses the same workspace-balance fill as the main probe, then rechecks those fences before publishing. An explicit stored-account selection is proxy-owned whatever bearer
+older than a published dispatch never overwrites it. A Team response that reports credits without an amount uses the same workspace-balance fill as the main probe, then rechecks those fences before publishing. If that response omits its plan, the fill uses the plan on this bearer or the plan already published in this process, and does not read the login file. An explicit plan in the response is left unchanged. An explicit stored-account selection is proxy-owned whatever bearer
 arrived. Coverage:
 `tests/codex-integration/main-account-hard-lock-refusal-read.test.ts` and the startup restore cases in
 `tests/codex-integration/main-account-hard-lock-auth.test.ts`.

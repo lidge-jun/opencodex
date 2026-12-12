@@ -400,6 +400,61 @@ test("a caller-owned Team read fills a missing workspace balance before it publi
   expect(getAccountQuota(MAIN)?.credits?.balance).toBe(18.25);
 });
 
+test("a caller-owned read fills a missing Team balance when WHAM omits the plan", async () => {
+  const callerToken = bearer(accountId, "caller");
+  observeMainQuotaCredential(callerToken, accountId);
+  setMainAccountPlan("team");
+  const physicalReads = spyOn(authCollision, "readCodexTokensResult");
+  const paths: string[] = [];
+  globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    paths.push(path);
+    if (path.endsWith("/remaining_balance")) {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + callerToken);
+      expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe(accountId);
+      return Response.json({ balance: "18.25" });
+    }
+    return Response.json({
+      account_id: accountId,
+      credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+      spend_control: { reached: false },
+      rate_limit: { primary_window: {
+        used_percent: 100, limit_window_seconds: 18_000, reset_at: Math.floor(clock / 1000) + 3_600,
+      } },
+    });
+  }, { preconnect: previousFetch.preconnect });
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  expect(await refreshMainHardLockBeforeRefusal(config(), undefined, undefined, { bearer: callerToken, accountId })).toBe(false);
+  expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(1);
+  expect(getAccountQuota(MAIN)?.credits?.balance).toBe(18.25);
+  expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+  expect(physicalReads).not.toHaveBeenCalled();
+  physicalReads.mockRestore();
+});
+
+test("an explicit non-team plan does not use the observed Team balance lookup", async () => {
+  const callerToken = bearer(accountId, "caller");
+  observeMainQuotaCredential(callerToken, accountId);
+  setMainAccountPlan("team");
+  const paths: string[] = [];
+  globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0]) => {
+    paths.push(new URL(String(input)).pathname);
+    return Response.json({
+      plan_type: "plus", account_id: accountId,
+      credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+      spend_control: { reached: false },
+      rate_limit: { primary_window: {
+        used_percent: 100, limit_window_seconds: 18_000, reset_at: Math.floor(clock / 1000) + 3_600,
+      } },
+    });
+  }, { preconnect: previousFetch.preconnect });
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  expect(await refreshMainHardLockBeforeRefusal(config(), undefined, undefined, { bearer: callerToken, accountId })).toBe(false);
+  expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(0);
+  expect(getAccountQuota(MAIN)?.credits?.balance).toBeUndefined();
+  expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+});
+
 test("an explicit stored-main selection reads through the owned probe whatever bearer arrives", async () => {
   const calls = wham(() => usage(0));
   age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
