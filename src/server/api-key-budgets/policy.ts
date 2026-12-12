@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { apiKeyBudgetsSchema, apiKeyEntrySchema } from "../../config/schema/leaf-validators";
-import { baseProviderLabel } from "../../providers/label";
+import { baseProviderLabel, canonicalUsageProviderLabel } from "../../providers/label";
 import type { OcxApiKeyBudget, OcxApiKeyEntry } from "../../types";
 import type { ApiKeyBudgetStatus } from "./runtime";
 
@@ -57,11 +57,15 @@ export function utcDayKey(timestamp: number): string {
 }
 
 /**
- * The provider name budgets, buckets and routes are compared under. Lowercased before the base
- * label, which recognizes its aliases case-sensitively, so `CHATGPT` and `chatgpt` agree.
+ * The provider name budgets, buckets and routes are compared under. The usage aliases of OpenAI
+ * (`chatgpt`, `openai-multi`) are recognized in any case, so `CHATGPT` counts `openai` usage. The
+ * account-label suffix is stripped from the name as written, before lowercasing, so a configured
+ * provider whose name only looks like one in another case (`work-PABCDEF`) stays its own provider.
  */
 export function budgetProviderKey(provider: string): string {
-  return baseProviderLabel(provider.trim().toLowerCase());
+  const name = provider.trim();
+  const alias = canonicalUsageProviderLabel(name.toLowerCase());
+  return alias !== name.toLowerCase() ? alias : baseProviderLabel(name).toLowerCase();
 }
 
 /** The model name budgets, buckets and routes are compared under. */

@@ -58,7 +58,9 @@ Only the in-process self-fetch (`selfFetchAdmissionToken`) skips an inactive key
 A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd`, `tokens` or
 `requests`), a limit, a UTC calendar period (`day`, ISO `week` from Monday, `month`, or `total`)
 and an optional `provider` and `model`. `model` uses the `allowedModels` grammar: a bare id or
-`provider/model`. Providers compare after `baseProviderLabel`, case-insensitively.
+`provider/model`. Providers compare after `baseProviderLabel`, case-insensitively (`budgetProviderKey`): the
+OpenAI usage aliases fold in any case, while the account-label suffix is stripped only as written, so
+`work` and `work-PABCDEF` stay two providers.
 `apiKeyBudgetSchema` in `src/config/schema/leaf-validators.ts` is strict and never `.catch`ed, like
 the scope lists: a damaged budget, `disabled` or `expiresAt` drops the key rather than lifting the
 limit. At most 32 budgets, with unique ids.
@@ -133,6 +135,7 @@ A combo whose every target the scope skips answers with the refusal of the targe
 first (`earliestReopeningRefusal`): a target closed by a `total` budget decides only when no other
 budget-closed target reopens, and with no target closed by a budget the refusal is a plain scope refusal.
 A JEV combo whose scope leaves it no member to choose answers the same way.
+A refusal whose budget reset while the combo waited on a cooldown is left out of that choice.
 
 `/v1/models` filters with `resolveAdmissionModelScope(config, admission, { budgets: false })`: a
 model whose budget is exhausted stays listed. The Gemini catalog in `src/server/gemini-inbound.ts`
@@ -215,8 +218,10 @@ increments are held in memory, merged per bucket, and written before the next wr
 read. Until they land, the budgets of the keys they belong to read as `unavailable` and fail
 closed. `add` is one transaction, so a retried write counts nothing twice. Held increments do
 not survive a restart.
-A store created after its first open failed discards the held consumption when it records its import
-offset: those rows were already appended to the ledger, below the offset, so the import counts them.
+A store created after its first open failed takes as its import offset the ledger position where
+holding began (`heldFrom`, or zero when no ledger existed then): every later row was held, whether or
+not its ledger append succeeded, so the import reads only what came before and nothing is counted
+twice or lost. Held consumption and aliases are dropped when the config home changes.
 Migration aliases `carryApiKeyBudgetUsage` could not write are held the same way, written before
 held increments, and keep their keys' budgets `unavailable` until they land.
 

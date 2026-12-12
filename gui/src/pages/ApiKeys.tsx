@@ -132,20 +132,23 @@ function validPendingRotation(value: ApiKeyEntry["pendingRotation"] | unknown): 
 
 /**
  * A key after the server accepted a PATCH. Only the fields that PATCH sent take the server's answer,
- * a field the answer omits being cleared, and `status` follows a lifecycle edit. Every other field
- * stays as last read: sections save concurrently, so an older answer must not undo a field another
- * section saved since.
+ * a field the answer omits being cleared. Every other field stays as last read: sections save
+ * concurrently, so an older answer must not undo a field another section saved since. For the same
+ * reason `status` is derived from the merged `disabled` and `expiresAt`, never copied from an answer
+ * that may predate the other lifecycle save.
  */
 function withSavedPolicy(entry: ApiKeyEntry, saved: Partial<ApiKeyEntry>, sent: { id: string; name?: string } & ApiKeyPolicyPatch): ApiKeyEntry {
   const fields = Object.keys(sent).filter(field => field !== "id");
-  if ("disabled" in sent || "expiresAt" in sent) fields.push("status");
   const next = { ...entry } as unknown as Record<string, unknown>;
   const answer = saved as Record<string, unknown>;
   for (const field of fields) {
     if (answer[field] === undefined) delete next[field];
     else next[field] = answer[field];
   }
-  return next as unknown as ApiKeyEntry;
+  const merged = next as unknown as ApiKeyEntry;
+  if (!("disabled" in sent) && !("expiresAt" in sent)) return merged;
+  const expired = merged.expiresAt !== undefined && !(Date.parse(merged.expiresAt) > Date.now());
+  return { ...merged, status: merged.disabled === true ? "disabled" : expired ? "expired" : "active" };
 }
 
 /**
@@ -442,16 +445,22 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       }
       if (!res.ok) return { ok: false, kind: "failed" };
       // Publish the server's answer before the save resolves. An editor that builds its next
-      // change from the whole list (budgets) must never start from the list before this save.
-      const saved = await readJsonIfOk<Partial<ApiKeyEntry>>(res);
+      // change from the whole list (budgets) must never start from the list before this save, so an
+      // answer whose body cannot be read is replaced by a read of the committed list, and the save
+      // only resolves once one of them supplied it.
+      const saved = await readJsonIfOk<Partial<ApiKeyEntry>>(res).catch(() => null);
+      const answered = saved?.id === body.id && typeof saved.name === "string" ? saved : null;
+      const reread = answered ? null : await fetchKeys(bounded.signal).catch(() => null);
       // Checked after the body is read: the user may have switched targets while it arrived.
       if (currentApiBase.current !== apiBase) {
         invalidateClientResource(keysResourceKey);
         return { ok: true };
       }
+      if (!answered && !reread) return { ok: false, kind: "failed" };
       const current = latestKeysData.current;
-      if (saved?.id === body.id && typeof saved.name === "string" && current) {
-        const next = { ...current, keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, saved, body) : key) };
+      const next = reread
+        ?? (current && answered ? { ...current, keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, answered, body) : key) } : null);
+      if (next) {
         writeSessionListCacheEntry(keysCacheKey, next);
         setClientResourceData(keysResourceKey, next);
       }

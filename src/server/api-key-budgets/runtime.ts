@@ -57,6 +57,12 @@ let importRun: Promise<void> | null = null;
  */
 const unwritten = new Map<string, KeyUsageIncrement>();
 const unwrittenAliases: KeyUsageAlias[] = [];
+/**
+ * Where the ledger ended when consumption was first held, before that row was appended. A store
+ * created while consumption is held imports only the rows below this point: every row from here on
+ * went through `recordApiKeyUsage` and is held, whether or not its ledger append then succeeded.
+ */
+let heldFrom: { offset: number; identity: string } | undefined;
 /** Per key: its statuses, and the aliases they were read with so recorded rows can be folded in. */
 const statusCache = new Map<string, {
   signature: string;
@@ -87,15 +93,18 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
       // Captured in the same synchronous turn that created the store. Every row before this
       // offset is imported; every row after it reaches `recordApiKeyUsage`. Nothing is counted twice.
       const revision = currentUsageLogRevision();
+      const identity = usageLogIdentityKey(revision);
+      // Consumption held while this store could not be opened is written once the store is; the
+      // import stops where holding began so it does not read those rows a second time.
+      // A ledger that did not exist when holding began holds only rows written since: all of them held.
+      const offset = heldFrom && (heldFrom.identity === identity || heldFrom.identity === usageLogIdentityKey(null))
+        ? heldFrom.offset
+        : revision?.size ?? 0;
       store.setMeta({
         import_state: "pending",
-        import_offset: String(revision?.size ?? 0),
-        import_identity: usageLogIdentityKey(revision),
+        import_offset: String(offset),
+        import_identity: identity,
       });
-      // Consumption held while this store could not be opened belongs to rows already appended to
-      // the ledger, below the offset just taken: the import counts them, so writing them too would
-      // count them twice. Held aliases are not in the ledger and stay.
-      unwritten.clear();
       startImport(store);
     } else if (state === "pending") {
       // An import a previous process did not finish starts over from its staging table.
@@ -246,6 +255,10 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
 }
 
 function holdUnwritten(increments: readonly KeyUsageIncrement[]): void {
+  if (increments.length > 0 && !heldFrom) {
+    const revision = currentUsageLogRevision();
+    heldFrom = { offset: revision?.size ?? 0, identity: usageLogIdentityKey(revision) };
+  }
   for (const increment of increments) {
     const bucket = [increment.keyId, increment.day, increment.provider, increment.model].join("\u0000");
     const held = unwritten.get(bucket);
@@ -273,6 +286,7 @@ function writeUnwritten(store: ApiKeyBudgetStore | null): boolean {
     return false;
   }
   unwritten.clear();
+  heldFrom = undefined;
   return true;
 }
 
@@ -498,6 +512,8 @@ export function resetApiKeyBudgetRuntime(): void {
   slot = null;
   statusCache.clear();
   unwritten.clear();
+  unwrittenAliases.length = 0;
+  heldFrom = undefined;
 }
 
 /** Test seam: resolves once the running history import, if any, has finished. */

@@ -274,6 +274,9 @@ describe("selfFetchAdmissionToken", () => {
       expect(selfFetchAdmissionToken(config, keyed, { OCX_API_TOKEN_FILE: file })).toBe("ocx_data_activesecret");
       writeFileSync(file, "ocx_data_servicetoken\n", { mode: 0o600 });
       expect(selfFetchAdmissionToken(config, keyed, { OCX_API_TOKEN_FILE: file })).toBe("ocx_data_servicetoken");
+      // The environment token is environment authority, honoured before any key's status.
+      const onlyDisabled = { apiKeys: [config.apiKeys![0]!] } as Partial<OcxConfig> as OcxConfig;
+      expect(selfFetchAdmissionToken(onlyDisabled, keyed, { OPENCODEX_API_AUTH_TOKEN: "ocx_data_disabledsecret" })).toBe("ocx_data_disabledsecret");
     } finally {
       removeTreeWithRetry(dir);
     }

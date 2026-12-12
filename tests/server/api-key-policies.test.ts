@@ -9,6 +9,7 @@ import { startServer } from "../../src/server";
 import {
   AdmissionModelDeniedError,
   admissionModelDeniedBody,
+  earliestReopeningRefusal,
   intersectAdmissionModelScopes,
   KEY_BUDGET_EXCEEDED,
   resolveAdmissionModelScope,
@@ -213,6 +214,9 @@ describe("API key policy", () => {
     // Provider aliases fold whatever their case: a budget on CHATGPT counts openai usage.
     expect(budgetCoversDestination({ provider: "CHATGPT" }, "openai", "gpt-5.5")).toBe(true);
     expect(budgetCoversDestination({ provider: "chatgpt" }, "OpenAI", "gpt-5.5")).toBe(true);
+    // An account-label suffix is recognized only as written, so these two configured providers stay apart.
+    expect(budgetCoversDestination({ provider: "work" }, "work-PABCDEF", "gpt-5.5")).toBe(false);
+    expect(budgetCoversDestination({ provider: "work-PABCDEF" }, "work", "gpt-5.5")).toBe(false);
     expect(budgetCoversDestination({}, "test", "gpt-test")).toBe(true);
   });
 
@@ -347,7 +351,13 @@ describe("API key budgets", () => {
       // A scope captured before the day ended still closes the model only until that reset.
       const daySpan = { providers: [], models: [], excluded: [{ ...daily, model: "gpt-test" }] };
       expect(routeAllowedByScope(daySpan, route)).toBe(false);
+      // A combo that waited past the day's reset leaves the target that reopened out of its answer.
+      const closedForTheDay = new AdmissionModelDeniedError("combo/pair", route, daySpan);
+      const closedForTheMonth = new AdmissionModelDeniedError("combo/pair", { providerName: "test", modelId: "gpt-other" },
+        { providers: [], models: [], excluded: [{ budgetId: "monthly", model: "gpt-other", resetsAt: monthReset }] });
+      expect(earliestReopeningRefusal([closedForTheDay, closedForTheMonth])).toBe(closedForTheDay);
       setSystemTime(new Date(dayReset + 1));
+      expect(earliestReopeningRefusal([closedForTheDay, closedForTheMonth])).toBe(closedForTheMonth);
       expect(routeAllowedByScope(daySpan, route)).toBe(true);
       expect(routeAllowedByScope({ providers: [], models: [], excluded: [{ budgetId: "total", model: "gpt-test", resetsAt: null }] }, route)).toBe(false);
 
@@ -591,25 +601,61 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: true });
   });
 
-  test("a row held while the first store could not be opened is counted once, by the import of the store that replaces it", async () => {
+  test.each([
+    ["reached the ledger", true, 0],
+    ["never reached the ledger", false, 0],
+    ["reached a ledger with earlier history", true, 1],
+  ])("a row held while the first store could not be opened is counted once when its append %s", async (_label, appended, earlier) => {
+    for (let index = 0; index < earlier; index++) appendUsageEntry(row());
     const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
     const foreign = new Database(path, { create: true });
     foreign.exec("CREATE TABLE unrelated (value TEXT)");
     foreign.close();
-    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 2, period: "total" }] });
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 3, period: "total" }] });
     expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ unavailable: true });
-    // A request finalizes now: its increments are held, and its row still reaches the ledger.
+    // A request finalizes now: its increments are held, and its row is then appended or not.
     const finalized = row();
     recordApiKeyUsage(finalized);
-    appendUsageEntry(finalized);
+    if (appended) appendUsageEntry(finalized);
     rmSync(path);
     try {
       setSystemTime(new Date(Date.now() + 10_000));
       apiKeyBudgetStatuses(entry);
       await waitForApiKeyBudgetImportForTests();
-      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: false });
+      // Earlier history comes from the import, the held row from the held consumption, each once.
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1 + earlier, exhausted: false });
     } finally {
       setSystemTime();
+    }
+  });
+
+  test("aliases held for one config home are never written into another", async () => {
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total", model: "gpt-test" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    const renamed = key({ budgets: [{ ...entry.budgets![0]!, model: "gpt-renamed" }] });
+    const addAliases = spyOn(ApiKeyBudgetStore.prototype, "addAliases").mockImplementation(() => {
+      throw new Error("SQLITE_BUSY: database is locked");
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      carryApiKeyBudgetUsage({ apiKeys: [entry] }, { apiKeys: [renamed] });
+    } finally {
+      addAliases.mockRestore();
+      warn.mockRestore();
+    }
+    const otherHome = mkdtempSync(join(tmpdir(), "ocx-key-policies-other-"));
+    try {
+      process.env.OPENCODEX_HOME = otherHome;
+      expect(apiKeyBudgetStatuses(renamed)[0]?.unavailable).toBeUndefined();
+      await waitForApiKeyBudgetImportForTests();
+      resetApiKeyBudgetRuntime();
+      const store = ApiKeyBudgetStore.open(otherHome, join(otherHome, API_KEY_BUDGETS_DB_FILENAME), { create: false })!;
+      expect(store.aliases(entry.id)).toEqual([]);
+      store.close();
+    } finally {
+      process.env.OPENCODEX_HOME = testHome;
+      removeTreeWithRetry(otherHome);
     }
   });
 

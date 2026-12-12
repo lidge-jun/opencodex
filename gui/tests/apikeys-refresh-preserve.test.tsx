@@ -417,6 +417,154 @@ test("an older PATCH answer arriving last does not undo a field another section 
 });
 
 
+test("a late lifecycle answer leaves the status the merged lifecycle fields give", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+  let answerExpiry: (() => void) | undefined;
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active" }] });
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const head = { id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt };
+      if (typeof body.expiresAt === "string") {
+        // Committed before the disable, so its answer still reads the key as active.
+        return new Promise<Response>(resolve => {
+          answerExpiry = () => resolve(Response.json({ ...head, status: "active", expiresAt: body.expiresAt }));
+        });
+      }
+      return Response.json({ ...head, status: "disabled", disabled: true });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".awi-keylist-name")!.click(); });
+    await settle();
+    await act(async () => { button("Set a date").click(); });
+    const date = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(date, "2099-03-15");
+      date.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { button("Save date").click(); });
+    await act(async () => { button("Disable").click(); });
+    await settle();
+    const badge = () => container.querySelector(".akp-title-row .badge")?.textContent;
+    expect(badge()).toBe("Disabled");
+    await act(async () => { answerExpiry!(); });
+    await settle();
+    expect(badge()).toBe("Disabled");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+test("a save whose answer cannot be read resolves only once the committed list is read", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+  const budget = (id: string, limit: number) => ({
+    id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  });
+  let committed = [budget("b1", 10), budget("b2", 20)];
+  let readsFail = false;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      if (readsFail) return new Response(null, { status: 500 });
+      return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active", ...(committed.length > 0 ? { budgets: committed } : {}) }] });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as { budgets: Array<{ id: string; limit: number }> | null };
+      committed = (body.budgets ?? []).map(entry => budget(entry.id, entry.limit));
+      // Saved, but the answer's body never arrives intact.
+      return new Response("{truncated", { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".awi-keylist-name")!.click(); });
+    await settle();
+    const removeButtons = () => [...container.querySelectorAll<HTMLButtonElement>(".akp-budget-remove")];
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    // The committed list was read in place of the answer.
+    expect(removeButtons()).toHaveLength(1);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    readsFail = true;
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    // Neither the answer nor a read confirmed the list, so the save is not reported as done.
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Could not save the change. Try again.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
 test("while budget history is importing the page reads the key list again until it completes", async () => {
   const testWindow = new Window({ url: "http://localhost/" });
   const container = testWindow.document.createElement("div");
