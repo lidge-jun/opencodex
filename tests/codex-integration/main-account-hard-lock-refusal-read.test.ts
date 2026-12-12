@@ -17,7 +17,7 @@ import { CodexMainAccountHardLockError, cooldownErrorMessage, cooldownErrorRespo
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { setMainAccountPlan } from "../../src/codex/main-account";
-import { clearAccountQuota, getMainPolicyUsageObservedAt, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { clearAccountQuota, getAccountQuota, getMainPolicyUsageObservedAt, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { resetQuotaQueryBackoffForTests } from "../../src/codex/quota-query-backoff";
 import { clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
@@ -368,6 +368,36 @@ test("a caller-owned response older than a published dispatch does not overwrite
   gate.resolve();
   await expect(pending).rejects.toBeInstanceOf(CodexMainAccountHardLockError);
   expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+});
+
+test("a caller-owned Team read fills a missing workspace balance before it publishes", async () => {
+  const callerToken = bearer(accountId, "caller");
+  observeMainQuotaCredential(callerToken, accountId);
+  const paths: string[] = [];
+  globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    paths.push(path);
+    if (path.endsWith("/remaining_balance")) {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + callerToken);
+      expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe(accountId);
+      expect(init?.redirect).toBe("error");
+      return Response.json({ balance: "18.25" });
+    }
+    return Response.json({
+      plan_type: "team", account_id: accountId,
+      credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+      spend_control: { reached: false },
+      rate_limit: { primary_window: {
+        used_percent: 100, limit_window_seconds: 18_000, reset_at: Math.floor(clock / 1000) + 3_600,
+      } },
+    });
+  }, { preconnect: previousFetch.preconnect });
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  // The 5-hour window stays full, so the lock remains. The published balance is the result.
+  expect(await refreshMainHardLockBeforeRefusal(config(), undefined, undefined, { bearer: callerToken, accountId })).toBe(false);
+  expect(paths.filter(path => path.endsWith("/wham/usage"))).toEqual(["/backend-api/wham/usage"]);
+  expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(1);
+  expect(getAccountQuota(MAIN)?.credits?.balance).toBe(18.25);
 });
 
 test("an explicit stored-main selection reads through the owned probe whatever bearer arrives", async () => {
