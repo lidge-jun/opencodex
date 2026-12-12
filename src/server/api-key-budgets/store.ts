@@ -145,7 +145,8 @@ export class ApiKeyBudgetStore {
       }
       db.exec(SCHEMA);
       db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
-      registerKeptSidecars(configDir, path);
+      // A store created here registered its names above; only a file a crash left needs this.
+      if (existed) registerKeptSidecars(configDir, path);
       return new ApiKeyBudgetStore(db, path);
     } catch (error) {
       try { db.close(); } catch { /* already closed */ }

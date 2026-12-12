@@ -65,6 +65,7 @@ export default function ApiKeyUsageSection({
   keyId,
   localeTag,
   attributionMetadata,
+  usageStamp,
   children,
 }: {
   apiBase: string;
@@ -72,16 +73,19 @@ export default function ApiKeyUsageSection({
   localeTag?: string;
   /** Gaps in the key list's read, which the lifetime attribution below the totals comes from. */
   attributionMetadata?: UsageReadMetadata;
+  /** Changes when the key list reports new usage for this key, which reads the window again. */
+  usageStamp?: string;
   /** Lifetime attribution details shown under the window totals. */
   children?: ReactNode;
 }) {
   const t = useT();
   const [range, setRange] = useState<UsageRange>("30d");
   const [reload, setReload] = useState(0);
-  /** The last answer and the request it answers; a newer request reads as loading until it lands. */
-  const [result, setResult] = useState<{ request: string; usage: KeyUsage | null } | null>(null);
-  const request = keyId + "|" + range + "|" + reload;
-  const usage = result?.usage ?? null;
+  /** The last answer, the request it answers and its window; a newer request reads as loading until it lands. */
+  const [result, setResult] = useState<{ request: string; range: UsageRange; usage: KeyUsage | null } | null>(null);
+  const request = keyId + "|" + range + "|" + reload + "|" + (usageStamp ?? "");
+  // A re-read of the same window keeps its totals on screen; another window's totals are never shown as this one's.
+  const usage = result?.range === range ? result.usage : null;
   const state = result?.request !== request ? "loading" : usage ? "ready" : "failed";
   // The window and the lifetime attribution are two reads of one ledger; either missing records
   // makes the section incomplete, and it says so once.
@@ -98,7 +102,7 @@ export default function ApiKeyUsageSection({
     })
       .catch(() => null)
       .then(usage => {
-        if (!controller.signal.aborted) setResult({ request, usage });
+        if (!controller.signal.aborted) setResult({ request, range, usage });
       });
     return () => controller.abort();
   }, [apiBase, keyId, range, request]);

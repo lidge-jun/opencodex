@@ -61,6 +61,7 @@ import { MODEL_RENAMES, projectModelRenames } from "../../src/providers/model-re
 import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { OPENAI_API_PROVIDER_ID } from "../../src/providers/openai-tiers";
+import { XAI_OAUTH_FAST_MODELS } from "../../src/providers/xai-fast-model";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 import { chatStream, chatSuccess } from "../helpers/combo-failover-upstream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -147,10 +148,11 @@ async function chat(server: { url: URL }, secret: string, model: string): Promis
   return res;
 }
 
+/** Polls on the monotonic clock, so a test that freezes `Date` still gets its deadline. */
 async function waitFor(condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + 5_000;
+  const deadline = performance.now() + 5_000;
   while (!condition()) {
-    if (Date.now() > deadline) throw new Error("condition not reached");
+    if (performance.now() > deadline) throw new Error("condition not reached");
     await Bun.sleep(10);
   }
 }
@@ -208,6 +210,9 @@ describe("API key policy", () => {
     expect(budgetCoversDestination({ model: "other/gpt-test" }, "test", "gpt-test")).toBe(false);
     expect(budgetCoversDestination({ provider: "test" }, "test", "anything")).toBe(true);
     expect(budgetCoversDestination({ provider: "other" }, "test", "anything")).toBe(false);
+    // Provider aliases fold whatever their case: a budget on CHATGPT counts openai usage.
+    expect(budgetCoversDestination({ provider: "CHATGPT" }, "openai", "gpt-5.5")).toBe(true);
+    expect(budgetCoversDestination({ provider: "chatgpt" }, "OpenAI", "gpt-5.5")).toBe(true);
     expect(budgetCoversDestination({}, "test", "gpt-test")).toBe(true);
   });
 
@@ -317,24 +322,54 @@ describe("API key budgets", () => {
   });
 
   test("a refusal reports when every exhausted budget covering the destination has reset", () => {
-    const route = { providerName: "test", modelId: "gpt-test" };
-    const dayReset = Date.parse("2026-12-12T00:00:00.000Z");
-    const monthReset = Date.parse("2027-01-01T00:00:00.000Z");
-    const refusal = (scope: AdmissionModelScope) => admissionModelDeniedBody(new AdmissionModelDeniedError("gpt-test", route, scope)).error;
-    const daily = { budgetId: "daily", resetsAt: dayReset };
-    const monthly = { budgetId: "monthly", model: "gpt-test", resetsAt: monthReset };
-    // Two overlapping budgets of one key: the model stays closed until the monthly one resets.
-    const overlapping = refusal({ providers: [], models: [], excluded: [daily, monthly] });
-    expect(overlapping.resets_at).toBe(monthReset / 1000);
-    expect(overlapping.message).toContain(new Date(monthReset).toISOString());
-    // The same holds when the exclusions come from a scope and the one it inherits.
-    const inherited = intersectAdmissionModelScopes({ providers: [], models: [], excluded: [daily] }, { providers: [], models: [], excluded: [monthly] });
-    expect(refusal(inherited!).resets_at).toBe(monthReset / 1000);
-    // A total budget never resets, so no reset is promised.
-    const total = refusal({ providers: [], models: [], excluded: [daily, { budgetId: "total", resetsAt: null }] });
-    expect(total.code).toBe(KEY_BUDGET_EXCEEDED);
-    expect(total.resets_at).toBeUndefined();
-    expect(total.message).not.toContain(" until ");
+    // Both resets lie ahead of this instant; an exclusion whose reset has passed closes nothing.
+    setSystemTime(new Date("2026-12-11T12:00:00.000Z"));
+    try {
+      const route = { providerName: "test", modelId: "gpt-test" };
+      const dayReset = Date.parse("2026-12-12T00:00:00.000Z");
+      const monthReset = Date.parse("2027-01-01T00:00:00.000Z");
+      const refusal = (scope: AdmissionModelScope) => admissionModelDeniedBody(new AdmissionModelDeniedError("gpt-test", route, scope)).error;
+      const daily = { budgetId: "daily", resetsAt: dayReset };
+      const monthly = { budgetId: "monthly", model: "gpt-test", resetsAt: monthReset };
+      // Two overlapping budgets of one key: the model stays closed until the monthly one resets.
+      const overlapping = refusal({ providers: [], models: [], excluded: [daily, monthly] });
+      expect(overlapping.resets_at).toBe(monthReset / 1000);
+      expect(overlapping.message).toContain(new Date(monthReset).toISOString());
+      // The same holds when the exclusions come from a scope and the one it inherits.
+      const inherited = intersectAdmissionModelScopes({ providers: [], models: [], excluded: [daily] }, { providers: [], models: [], excluded: [monthly] });
+      expect(refusal(inherited!).resets_at).toBe(monthReset / 1000);
+      // A total budget never resets, so no reset is promised.
+      const total = refusal({ providers: [], models: [], excluded: [daily, { budgetId: "total", resetsAt: null }] });
+      expect(total.code).toBe(KEY_BUDGET_EXCEEDED);
+      expect(total.resets_at).toBeUndefined();
+      expect(total.message).not.toContain(" until ");
+
+      // A scope captured before the day ended still closes the model only until that reset.
+      const daySpan = { providers: [], models: [], excluded: [{ ...daily, model: "gpt-test" }] };
+      expect(routeAllowedByScope(daySpan, route)).toBe(false);
+      setSystemTime(new Date(dayReset + 1));
+      expect(routeAllowedByScope(daySpan, route)).toBe(true);
+      expect(routeAllowedByScope({ providers: [], models: [], excluded: [{ budgetId: "total", model: "gpt-test", resetsAt: null }] }, route)).toBe(false);
+
+      // A configured model literally named like the unnamed marker is still a named model a budget closed.
+      const marker = { providerName: "test", modelId: "(unnamed)" };
+      const markerScope = { providers: [], models: ["(unnamed)"], excluded: [{ budgetId: "named", model: "(unnamed)", resetsAt: monthReset }] };
+      expect(admissionModelDeniedBody(new AdmissionModelDeniedError("(unnamed)", marker, markerScope)).error.code).toBe(KEY_BUDGET_EXCEEDED);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("an exhausted budget on a model closes its xAI Fast lane, while the lists keep the wire id", () => {
+    const [logical, wire] = Object.entries(XAI_OAUTH_FAST_MODELS)[0]!;
+    const fast = { providerName: "xai", modelId: wire };
+    // Fast usage is bucketed under the logical model, so the budget counting it closes the lane.
+    const exhausted = { providers: [], models: [], excluded: [{ budgetId: "b1", model: "xai/" + logical, resetsAt: null }] };
+    expect(routeAllowedByScope(exhausted, fast)).toBe(false);
+    expect(routeAllowedByScope(exhausted, { providerName: "xai", modelId: logical })).toBe(false);
+    // A model list still names the lane by the id it is sent as.
+    expect(routeAllowedByScope({ providers: [], models: ["xai/" + logical] }, fast)).toBe(false);
+    expect(routeAllowedByScope({ providers: [], models: ["xai/" + wire] }, fast)).toBe(true);
   });
 
   test("a refusal outside the configured scope stays a scope refusal", async () => {
@@ -556,6 +591,28 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: true });
   });
 
+  test("a row held while the first store could not be opened is counted once, by the import of the store that replaces it", async () => {
+    const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+    const foreign = new Database(path, { create: true });
+    foreign.exec("CREATE TABLE unrelated (value TEXT)");
+    foreign.close();
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 2, period: "total" }] });
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ unavailable: true });
+    // A request finalizes now: its increments are held, and its row still reaches the ledger.
+    const finalized = row();
+    recordApiKeyUsage(finalized);
+    appendUsageEntry(finalized);
+    rmSync(path);
+    try {
+      setSystemTime(new Date(Date.now() + 10_000));
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: false });
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("migration aliases a failed write could not record are held, and their budgets fail closed until they land", async () => {
     const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total", model: "gpt-test" }] });
     apiKeyBudgetStatuses(entry);
@@ -646,8 +703,10 @@ describe("API key budgets", () => {
     const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
     // Something else's file at a sidecar name before the store exists.
     writeFileSync(path + "-journal", "", { mode: 0o600 });
+    writeFileSync(path + "-wal", "", { mode: 0o600 });
     ApiKeyBudgetStore.open(testHome, path, { create: true })!.close();
     expect(owned()).not.toContain(API_KEY_BUDGETS_DB_FILENAME + "-journal");
+    expect(owned()).not.toContain(API_KEY_BUDGETS_DB_FILENAME + "-wal");
     expect(owned()).toContain(API_KEY_BUDGETS_DB_FILENAME);
 
     // An empty file left between the private create and the first open is still this store.
@@ -661,7 +720,7 @@ describe("API key budgets", () => {
   });
 
   test("a provider-id migration carries the consumption its re-pointed budgets recorded", async () => {
-    const before: OcxConfig = { providers: { "alibaba-token-plan": {
+    const before: OcxConfig = { port: 0, defaultProvider: "alibaba-token-plan", providers: { "alibaba-token-plan": {
       adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", authMode: "key", apiKey: "sk-test",
     } }, apiKeys: [key({ budgets: [
       { id: "total", metric: "tokens", limit: 10_000, period: "total", provider: "alibaba-token-plan" },
@@ -671,10 +730,6 @@ describe("API key budgets", () => {
     expect(migrated.apiKeys![0]!.budgets!.map(budget => budget.provider ?? budget.model)).toEqual([
       "alibaba-token-plan-intl", "alibaba-token-plan-intl/qwen3.8-max",
     ]);
-    // Without a store there is nothing to carry, and nothing is created.
-    carryApiKeyBudgetUsage(before, migrated);
-    expect(existsSync(join(testHome, API_KEY_BUDGETS_DB_FILENAME))).toBe(false);
-
     apiKeyBudgetStatuses(before.apiKeys![0]!);
     await waitForApiKeyBudgetImportForTests();
     recordApiKeyUsage(row({ provider: "alibaba-token-plan", model: "qwen3.8-max" }));
@@ -685,9 +740,30 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!).map(status => status.used)).toEqual(used);
   });
 
+  test("a migration before the store exists creates it, so the history it imports counts under the new identity", async () => {
+    const before: OcxConfig = { port: 0, defaultProvider: "alibaba-token-plan", providers: { "alibaba-token-plan": {
+      adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", authMode: "key", apiKey: "sk-test",
+    } }, apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", provider: "alibaba-token-plan" }] })] };
+    const migrated = projectAlibabaRegionMigration(before).config;
+    appendUsageEntry(row({ provider: "alibaba-token-plan", model: "qwen3.8-max" }));
+    expect(existsSync(join(testHome, API_KEY_BUDGETS_DB_FILENAME))).toBe(false);
+    carryApiKeyBudgetUsage(before, migrated);
+    expect(existsSync(join(testHome, API_KEY_BUDGETS_DB_FILENAME))).toBe(true);
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!)[0]?.used).toBe(120);
+  });
+
+  test("a configuration without re-pointed budgets creates no store", () => {
+    const entry = key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", provider: "test" }] });
+    carryApiKeyBudgetUsage({ apiKeys: [entry] }, { apiKeys: [entry] });
+    expect(existsSync(join(testHome, API_KEY_BUDGETS_DB_FILENAME))).toBe(false);
+  });
+
   test("a model rename carries the consumption its re-pointed budgets recorded, counting each bucket once", async () => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
     const before: OcxConfig = {
+      port: 0,
+      defaultProvider: "alibaba-token-plan-intl",
       providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
       apiKeys: [key({ budgets: [
         { id: "total", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" },
@@ -728,7 +804,7 @@ describe("API key budgets", () => {
   });
 
   test("a provider rename followed by a model rename chains the aliases of a budget both re-point", async () => {
-    const before: OcxConfig = { providers: { "alibaba-token-plan": {
+    const before: OcxConfig = { port: 0, defaultProvider: "alibaba-token-plan", providers: { "alibaba-token-plan": {
       adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", authMode: "key", apiKey: "sk-test",
     } }, apiKeys: [key({ budgets: [
       { id: "chained", metric: "tokens", limit: 10_000, period: "total", model: "alibaba-token-plan/qwen3.8-max-preview" },
@@ -768,7 +844,7 @@ describe("API key budgets", () => {
   });
 
   test("the Alibaba region startup migration carries the consumption of the budgets it re-points", async () => {
-    const before: OcxConfig = { port: 0, providers: { "alibaba-token-plan": {
+    const before: OcxConfig = { port: 0, defaultProvider: "alibaba-token-plan", providers: { "alibaba-token-plan": {
       adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", authMode: "key", apiKey: "sk-test",
     } }, apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", provider: "alibaba-token-plan" }] })] };
     saveConfig(before);
@@ -811,6 +887,7 @@ describe("API key budgets", () => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
     const config: OcxConfig = {
       port: 0,
+      defaultProvider: "alibaba-token-plan-intl",
       providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
       apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" }] })],
     };
@@ -838,6 +915,7 @@ describe("API key budgets", () => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
     const config: OcxConfig = {
       port: 0,
+      defaultProvider: "alibaba-token-plan-intl",
       providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
       apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" }] })],
     };
@@ -858,6 +936,7 @@ describe("API key budgets", () => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
     const config: OcxConfig = {
       port: 0,
+      defaultProvider: "alibaba-token-plan-intl",
       providers: {
         "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] },
         // Still serves the retired id, so the bare budget stays on it.
@@ -987,6 +1066,15 @@ describe("API key management and key info", () => {
 });
 
 describe("API key budgets on the data plane", () => {
+  // Seeded rows, admission and the expected resets all read one instant, mid-day UTC, so no test
+  // straddles a day boundary. Servers a test started are stopped after it whatever happened.
+  const listening: Array<{ stop(force: boolean): Promise<unknown> }> = [];
+  beforeEach(() => setSystemTime(new Date("2026-12-15T12:00:00.000Z")));
+  afterEach(async () => {
+    setSystemTime();
+    await Promise.allSettled(listening.splice(0).map(server => server.stop(true)));
+  });
+
   test("Chat Completions and Responses refuse a model whose budget is exhausted, and only that model", async () => {
     const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "day", model: "gpt-test" }] });
     const config = remoteConfig(entry);
@@ -1022,6 +1110,7 @@ describe("API key budgets on the data plane", () => {
 
   test("a finalized request grows the presenting key's bucket and nothing else's", async () => {
     const upstream = chatUpstream();
+    listening.push(upstream.server);
     const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 10, period: "day" }] });
     const config = remoteConfig(entry);
     config.providers.test = {
@@ -1042,12 +1131,12 @@ describe("API key budgets on the data plane", () => {
       expect(upstream.models).toEqual(["gpt-test", "gpt-test"]);
     } finally {
       await server.stop(true);
-      await upstream.server.stop(true);
     }
   });
 
   test("a combo skips the target whose budget is exhausted and answers from the next one", async () => {
     const upstream = chatUpstream();
+    listening.push(upstream.server);
     const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "day", model: "gpt-test" }] });
     const config = remoteConfig(entry);
     config.providers.test = {
@@ -1071,7 +1160,6 @@ describe("API key budgets on the data plane", () => {
       expect(upstream.models).toEqual(["gpt-other"]);
     } finally {
       await server.stop(true);
-      await upstream.server.stop(true);
     }
   });
 
@@ -1088,10 +1176,16 @@ describe("API key budgets on the data plane", () => {
     config.providers.test = {
       adapter: "openai-chat", authMode: "key", apiKey: "synthetic", baseUrl: "https://provider.example/v1",
       models: ["gpt-test", "gpt-other", "gpt-third", "gpt-unlisted"],
+      modelReasoningEfforts: { "gpt-test": ["low"], "gpt-other": ["low"] },
+    };
+    config.providers.decider = {
+      adapter: "jev-decision", baseUrl: "https://decider.example/v1/systemone", defaultModel: "tev1:4b", liveModels: false, apiKey: "synthetic",
     };
     const failover = (...models: string[]) => ({ strategy: "failover" as const, targets: models.map(model => ({ provider: "test", model })) });
     config.combos = {
       budgets: failover("gpt-test", "gpt-other", "gpt-third"),
+      budgetsMonthFirst: failover("gpt-other", "gpt-third", "gpt-test"),
+      jev: { strategy: "jev", decisionProvider: "decider", targets: [{ provider: "test", model: "gpt-other" }, { provider: "test", model: "gpt-test" }] },
       lifetime: failover("gpt-third"),
       listedLast: failover("gpt-test", "gpt-unlisted"),
       listedFirst: failover("gpt-unlisted", "gpt-test"),
@@ -1114,7 +1208,10 @@ describe("API key budgets on the data plane", () => {
     try {
       const dailyReset = budgetPeriodBounds("day").resetsAt! / 1000;
       // The day budget reopens first; neither the month budget nor the total one decides it.
-      expect(await refusal("budgets")).toMatchObject({ code: KEY_BUDGET_EXCEEDED, resets_at: dailyReset });
+      // That holds whatever order the combo lists them in, and when JEV has no member left to choose.
+      for (const combo of ["budgets", "budgetsMonthFirst", "jev"]) {
+        expect(await refusal(combo)).toMatchObject({ code: KEY_BUDGET_EXCEEDED, resets_at: dailyReset });
+      }
       const lifetime = await refusal("lifetime");
       expect(lifetime.code).toBe(KEY_BUDGET_EXCEEDED);
       expect(lifetime.resets_at).toBeUndefined();
@@ -1132,6 +1229,7 @@ describe("API key budgets on the data plane", () => {
 
   test("an internal hop on a keyed bind spends its caller's budgets, never those of the key the proxy chose", async () => {
     const upstream = chatUpstream();
+    listening.push(upstream.server);
     const gptTestDaily = (limit: number) => [{ id: "b1", metric: "requests" as const, limit, period: "day" as const, model: "gpt-test" }];
     const selfFetchKey = key({ budgets: gptTestDaily(1) });
     const caller = key({ id: "key-caller", name: "caller", key: "ocx_data_policiescaller", budgets: gptTestDaily(2) });
@@ -1186,7 +1284,6 @@ describe("API key budgets on the data plane", () => {
       expect(upstream.models).toEqual(["gpt-test", "gpt-test"]);
     } finally {
       await server.stop(true);
-      await upstream.server.stop(true);
     }
   });
 });

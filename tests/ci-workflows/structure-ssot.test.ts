@@ -651,6 +651,18 @@ describe("structure/ SSOT", () => {
     fires(root, "names src/alpha/scratch.ts, which this tree does not have");
   });
 
+  test("a tracked tree rejects a docFiles tier file until it is staged", () => {
+    const root = gitScaffold();
+    const { docs, ...rest } = manifestOf(root);
+    write(root, "structure/manifest/foundation.json", JSON.stringify(docs, null, 2) + "\n");
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: ["manifest/foundation.json"] }, null, 2) + "\n");
+    // The main manifest is staged and the tier file is not: a clean checkout would not have it.
+    expect(Bun.spawnSync(["git", "add", "structure/manifest.json"], { cwd: root, env: fixtureGitEnv() }).exitCode).toBe(0);
+    fires(root, "lists structure/manifest/foundation.json in docFiles, but git does not track it");
+    stage(root);
+    expect(runStructureChecks(root)).toEqual([]);
+  });
+
   test("a record shown inside a fenced example is not a second owner", () => {
     const root = scaffold();
     const manifest = manifestOf(root);

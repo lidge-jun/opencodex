@@ -434,6 +434,13 @@ export function runStructureChecks(repoRoot: string): string[] {
   });
   // A tier file docFiles does not list holds entries the gate never reads.
   const docFileDir = join(structureDir, "manifest");
+  // A tier file docFiles lists is read from disk, so an untracked one would pass here and be
+  // missing from a clean checkout; it is held to the same index-first rule as any other path.
+  for (const file of manifest.docFiles ?? []) {
+    const real = pathIsReal("structure/" + file);
+    if (real === "missing") fail("structure/manifest.json lists structure/" + file + " in docFiles, but git does not track it");
+    else if (real !== "ok") fail("structure/manifest.json lists structure/" + file + " in docFiles, but git tracks it as " + real);
+  }
   if (existsSync(docFileDir)) {
     for (const entry of readdirSync(docFileDir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;

@@ -4,6 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import ApiKeysWorkspace, { type ApiKeysWorkspaceProps } from "../src/components/apikeys-workspace/ApiKeysWorkspace";
+import ApiKeyUsageSection from "../src/components/apikeys-workspace/ApiKeyUsageSection";
 import {
   MAX_API_KEY_BUDGET_LIMIT,
   MAX_API_KEY_BUDGETS,
@@ -245,6 +246,21 @@ test("choosing providers saves them as the key's allowed providers", async () =>
   expect(calls.at(-1)).toEqual({ allowedModels: ["test/gpt-test"], allowedProviders: ["test"], allowMeteredComboTargets: false });
 });
 
+test("access controls stay locked while their save runs, so no edit is lost when it lands", async () => {
+  let finish!: (result: Awaited<ReturnType<NonNullable<ApiKeysWorkspaceProps["onUpdatePolicy"]>>>) => void;
+  const container = await openDetail(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => { button(container, "All models").click(); });
+  await act(async () => { button(container, "Save access").click(); });
+  const controls = () => [
+    ...container.querySelectorAll<HTMLInputElement>(".akp-check input, .akp-chip input"),
+    button(container, "All models"), button(container, "Selected models"),
+    button(container, "All providers"), button(container, "Selected providers"),
+  ];
+  expect(controls().every(control => control.disabled)).toBe(true);
+  await act(async () => { finish(SAVED); });
+  expect(controls().every(control => !control.disabled)).toBe(true);
+});
+
 test("budgets say when earlier usage is still being counted, could not be counted, or cannot be read", async () => {
   const notices = (container: HTMLElement) => [...container.querySelectorAll('[aria-labelledby="akp-budgets-title"] .notice')]
     .map(notice => notice.textContent);
@@ -477,6 +493,42 @@ test("a failed consumption read offers a retry that loads it again", async () =>
   expect(usageReads).toBe(2);
   expect(container.textContent).not.toContain("Could not load this key's consumption.");
   expect(container.querySelector(".akp-stats")!.textContent).toContain("1,200");
+});
+
+test("another window's totals never show under the window being read", async () => {
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: (input: string) => String(input).includes("range=7d") ? new Promise<Response>(() => {}) : Promise.resolve(Response.json(usageBody)),
+  });
+  const container = await openDetail(async () => SAVED);
+  const firstValue = () => container.querySelector(".akp-stats .value")?.textContent;
+  expect(firstValue()).toBe("3");
+  await act(async () => { button(container, "7 days").click(); });
+  await settle();
+  expect(firstValue()).toBe("—");
+});
+
+test("new usage reported for the key reads its consumption again, keeping the current totals meanwhile", async () => {
+  let usageReads = 0;
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: async () => { usageReads += 1; return Response.json(usageBody); },
+  });
+  const { createRoot } = await import("react-dom/client");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = (usageStamp: string) => act(async () => {
+    root.render(<LanguageProvider><ApiKeyUsageSection apiBase="" keyId="k1" localeTag="en-US" usageStamp={usageStamp} /></LanguageProvider>);
+  });
+  await render("3");
+  await settle();
+  expect(usageReads).toBe(1);
+  await render("4");
+  expect(container.querySelector(".akp-stats .value")?.textContent).toBe("3");
+  await settle();
+  expect(usageReads).toBe(2);
+  await act(async () => root.unmount());
 });
 
 test("a consumption read that never answers times out into the failed state with Retry", async () => {

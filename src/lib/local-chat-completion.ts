@@ -10,10 +10,12 @@
  * Admission: selfFetchAdmissionToken (env token, hardened service token file, first active apiKeys
  * entry; only a recognized one when the destination requires no admission), sent as
  * x-opencodex-api-key and never Authorization, because an admission secret in a forwardable header
- * is a forwarding hazard. Never the admin token. That credential only admits the call: an
- * `admissionPolicy` captured from the caller is registered for the request and sent with the
+ * is a forwarding hazard. Never the admin token. When the caller supplies an `admissionPolicy`,
+ * that credential only admits the call: the policy is registered for the request and sent with the
  * internal capability, so the caller's scope, budgets and paid-combo consent bind the call and its
- * usage is attributed to the caller.
+ * usage is attributed to the caller. Without one, the listener applies the presented credential's
+ * own policy: on a keyed bind that key's scope and budgets bind the call and its usage is charged
+ * to that key.
  */
 import type { OcxConfig } from "../types";
 import { localInferenceDestination, selfFetchAdmissionToken } from "./local-destinations";

@@ -348,13 +348,21 @@ function renameBudgetModels(config: OcxConfig, rename: ModelRename, bareTargets:
   return renamed;
 }
 
-/** Whether a provider's saved row, a custom model on it, or its live model discovery names this model id. */
+/**
+ * Whether a provider's saved row, a custom model on it, or its live model discovery names this model
+ * id. Ids compare the way a budget matches them (`budgetModelKey`), so a gateway listing the id in
+ * another case counts as serving it, as the bare budget covers its traffic.
+ */
 function providerNamesModel(config: OcxConfig, name: string, prov: OcxProviderConfig, id: string): boolean {
+  const key = budgetModelKey(id);
+  const names = (value: unknown) => typeof value === "string" && budgetModelKey(value) === key;
+  const lists = (container: unknown) => Array.isArray(container) ? container.some(names)
+    : !!container && typeof container === "object" && Object.keys(container).some(names);
   const row = prov as unknown as Record<string, unknown>;
-  return MODEL_ID_SCALARS.some(field => row[field] === id)
-    || [...MODEL_ID_LISTS, ...MODEL_KEYED_RECORDS].some(field => publishes(row[field], id))
-    || (config.customModels ?? []).some(model => model.provider === name && model.modelId === id)
-    || (config.modelDiscovery?.knownModels?.[name]?.ids ?? []).includes(id);
+  return MODEL_ID_SCALARS.some(field => names(row[field]))
+    || [...MODEL_ID_LISTS, ...MODEL_KEYED_RECORDS].some(field => lists(row[field]))
+    || (config.customModels ?? []).some(model => model.provider === name && names(model.modelId))
+    || (config.modelDiscovery?.knownModels?.[name]?.ids ?? []).some(names);
 }
 
 /** Where a bare budget without a provider on a retired id moves, and whether keeping it warns. */

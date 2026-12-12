@@ -64,6 +64,8 @@ export default function ApiKeyAccessSection({
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
+  // A save sends the draft as it was clicked; edits made while it runs would be lost when it lands.
+  const locked = !onUpdatePolicy || pending;
 
   const destinations = useMemo(() => policyDestinations(models), [models]);
   const modelIds = useMemo(() => {
@@ -112,7 +114,7 @@ export default function ApiKeyAccessSection({
           className={`usage-segmented-btn${all === option ? " active" : ""}`}
           aria-label={option ? labels[0] : labels[1]}
           aria-pressed={all === option}
-          disabled={!onUpdatePolicy}
+          disabled={locked}
           onClick={() => onChange(option)}
         >
           {option ? labels[0] : labels[1]}
@@ -152,7 +154,7 @@ export default function ApiKeyAccessSection({
                     <input
                       type="checkbox"
                       checked={draft.models.includes(id)}
-                      disabled={!onUpdatePolicy}
+                      disabled={locked}
                       onChange={() => setDraft(current => ({ ...current, models: toggled(current.models, id) }))}
                     />
                     <code className="mono">{id}</code>
@@ -186,7 +188,7 @@ export default function ApiKeyAccessSection({
                 <input
                   type="checkbox"
                   checked={draft.providers.includes(id)}
-                  disabled={!onUpdatePolicy}
+                  disabled={locked}
                   onChange={() => setDraft(current => ({ ...current, providers: toggled(current.providers, id) }))}
                 />
                 {id}
@@ -203,7 +205,7 @@ export default function ApiKeyAccessSection({
         </div>
         <Switch
           on={draft.metered}
-          disabled={!onUpdatePolicy}
+          disabled={locked}
           label={t("apiKeyPolicy.access.metered")}
           onClick={() => setDraft(current => ({ ...current, metered: !current.metered }))}
         />

@@ -828,8 +828,9 @@ send back the `budgets` it read with only the edited entry changed.
 The list response carries `budgetHistory` once budget storage exists, which happens the first time
 a key with budgets is read. `importing` means consumption recorded in `usage.jsonl` before that
 moment is still being added, so `used` can still rise. `complete` means the import finished.
-`incomplete` means the usage ledger changed during the import, so earlier consumption may be
-missing from `used`.
+`incomplete` means the import could not read all of that history: the usage ledger changed
+during the import, a row in it could not be read, or the import failed. Earlier consumption may
+be missing from `used`.
 
 ### Protocol paths
 

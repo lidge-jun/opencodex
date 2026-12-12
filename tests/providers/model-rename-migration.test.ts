@@ -115,9 +115,9 @@ describe("registry model rename migration (#1610)", () => {
     ]);
   });
 
-  test("a bare budget stays on the retired id while another configured provider still serves it", () => {
+  test.each(["qwen3.8-max-preview", "QWEN3.8-MAX-PREVIEW"])("a bare budget stays on the retired id while another configured provider still serves it as %s", servedId => {
     const stale = staleConfig();
-    stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1", models: ["qwen3.8-max-preview"] };
+    stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1", models: [servedId] };
     stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
       { id: "bare", metric: "requests", limit: 1, period: "total", model: "qwen3.8-max-preview" },
       { id: "pinned", metric: "requests", limit: 1, period: "total", model: "alibaba-token-plan-intl/qwen3.8-max-preview" },
@@ -125,7 +125,7 @@ describe("registry model rename migration (#1610)", () => {
     const { config, warnings } = projectModelRenames(stale, [RENAME]);
     const [bare, pinned] = config.apiKeys![0]!.budgets!;
     expect(bare!.model).toBe("qwen3.8-max-preview");
-    expect(budgetCoversDestination(bare!, "gw", "qwen3.8-max-preview")).toBe(true);
+    expect(budgetCoversDestination(bare!, "gw", servedId)).toBe(true);
     expect(pinned!.model).toBe("alibaba-token-plan-intl/qwen3.8-max");
     expect(warnings.filter(warning => warning.includes('API key "friend" budget "bare"'))).toHaveLength(1);
   });

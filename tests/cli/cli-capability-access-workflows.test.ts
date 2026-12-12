@@ -92,6 +92,7 @@ describe("access capability workflows preserve consent and handler grammar", () 
       { id: "b1", metric: "usd", limit: 5, period: "month", provider: "p", model: "m", used: 1.5, unpricedRequests: 3, resetsAt, exhausted: false },
       { id: "b2", metric: "tokens", limit: 1000, period: "day", model: "p/m", used: 1000, unpricedRequests: 2, resetsAt, exhausted: true },
       { id: "b3", metric: "requests", limit: 10, period: "total", used: 4, unpricedRequests: 0, resetsAt: null, exhausted: false },
+      { id: "b4", metric: "usd", limit: 20, period: "month", used: 0, unpricedRequests: 0, resetsAt, exhausted: true, unavailable: true },
     ] }] });
     expect(await handleAccessCommand(["key", "get", "Fixture"], io.deps)).toBe(0);
     const budgetLines = output.mock.calls.map(call => String(call[0])).join("\n").split("\n")
@@ -101,6 +102,8 @@ describe("access capability workflows preserve consent and handler grammar", () 
       "usd $1.50 / $5.00 per month on provider p, model m, resets " + resetsAt + ", 3 unpriced requests counted as $0",
       "tokens 1,000 / 1,000 per day on model p/m, resets " + resetsAt + " (exhausted)",
       "requests 4 / 10 per total on all models",
+      // Unreadable storage reports a zero that measures nothing, so the line says so instead.
+      "usd unavailable / $20.00 per month on all models, resets " + resetsAt + " (storage unreadable: requests it covers are refused)",
     ]);
   });
   test("scope set replaces named dimensions and preserves repeatable values", async () => {

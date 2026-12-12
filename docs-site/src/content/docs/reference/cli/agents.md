@@ -775,9 +775,11 @@ ocx access key get friend
 ```
 
 These limits apply to callers the proxy admits with the key, which happens on a
-non-loopback bind and for linked callers. A loopback bind admits local callers
-without reading any key, so the key's scope, budgets, expiry and disabled state
-are never checked for them.
+non-loopback bind and for linked callers. A loopback bind admits most local
+callers without reading any key, so the key's scope, budgets, expiry and disabled
+state are not checked for them. Audio routes such as `POST /v1/audio/transcriptions`
+always require a valid key, so a disabled or expired key is refused there even on a
+loopback bind.
 
 Local client configurations the proxy writes, such as the Claude Code
 environment, the Claude Desktop profile and the OpenCode provider, present the

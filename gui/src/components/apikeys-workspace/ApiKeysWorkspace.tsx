@@ -472,6 +472,7 @@ export default function ApiKeysWorkspace({
                   keyId={selected.id}
                   localeTag={localeTag}
                   attributionMetadata={usageMetadata}
+                  usageStamp={JSON.stringify(selected.usage)}
                 >
                   <div className="akp-attribution" aria-live="polite">
                     {/* Branch on the DATASET field, not on `usage`: a key with zero

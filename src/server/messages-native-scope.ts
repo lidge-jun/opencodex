@@ -2,7 +2,7 @@ import { ADVISOR_SERVER_TOOL_NAME, planAnthropicServerTools } from "../adapters/
 import type { OcxProviderConfig } from "../types";
 import { clientFacingModelLabel } from "../lib/error-destination";
 import {
-  AdmissionModelDeniedError, destinationAllowedByScope, UNNAMED_DESTINATION_MODEL, type AdmissionModelScope,
+  AdmissionModelDeniedError, destinationAllowedByScope, type AdmissionModelScope,
 } from "./admission-model-scope";
 
 type Rec = Record<string, unknown>;
@@ -62,7 +62,7 @@ export function nativeMessagesToolScopeDenial(
     if (!isAdvisor(tool)) continue;
     const modelId = typeof tool.model === "string" && tool.model.trim() ? tool.model : undefined;
     if (!destinationAllowedByScope(scope, { providerName, modelId })) {
-      return new AdmissionModelDeniedError(clientFacingModelLabel(requestedModel), { providerName, modelId: modelId ?? UNNAMED_DESTINATION_MODEL }, scope);
+      return new AdmissionModelDeniedError(clientFacingModelLabel(requestedModel), { providerName, modelId }, scope);
     }
   }
   return undefined;

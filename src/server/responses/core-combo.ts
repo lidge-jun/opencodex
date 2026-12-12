@@ -810,13 +810,18 @@ export async function executeComboResponses(
   }
   let jevDecision: JevDecision | undefined;
   let failedPinEffortDecision: JevDecision | undefined;
+  // Every target the key's scope closed, so a choice set or ladder that ends on them reports the earliest reopening.
+  const scopeRefusals: AdmissionModelDeniedError[] = [];
   if (combo.strategy === "jev" && !toolLoopPin) {
     // Live spend authority only: consent and the key's current scope.
     const spendAllowed = (scope: typeof admissionScope) => (target: (typeof combo.targets)[number]): boolean => {
       if (!maySpendOnTarget(target)) return false;
       if (!scope) return true;
       try {
-        return routeAllowedByScope(scope, routeConcreteModel(config, `${target.provider}/${target.model}`));
+        const route = routeConcreteModel(config, `${target.provider}/${target.model}`);
+        if (routeAllowedByScope(scope, route)) return true;
+        scopeRefusals.push(new AdmissionModelDeniedError(clientModelLabel, route, scope));
+        return false;
       } catch (error) {
         if (error instanceof ModelDeniedError) { denial.observe(error); }
         return false;
@@ -828,6 +833,7 @@ export async function executeComboResponses(
       target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets);
     const first = choices[0];
     if (!first) {
+      if (scopeRefusals.length > 0) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
       return comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
         targetEligible(target) && target.provider !== JEV_PROVIDER_ID && jevChoiceEfforts(config, target, false) !== undefined));
     }
@@ -1123,8 +1129,6 @@ export async function executeComboResponses(
   const callerOutputCeilingTokens = logCtx.spendOutputCeilingTokens
     ?? (typeof callerBudget === "number" && Number.isFinite(callerBudget) && callerBudget > 0
       ? Math.trunc(callerBudget) : undefined);
-  // Every target the key's scope skipped, so a ladder that ends on them reports the earliest reopening.
-  const scopeRefusals: AdmissionModelDeniedError[] = [];
   while (pick) {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
     const firstComboTarget = comboTargetsDispatched === 0;
@@ -1149,9 +1153,7 @@ export async function executeComboResponses(
       if (options.abortSignal?.aborted) return clientCancelledResponse();
       if (!pick) {
         // A scope refusal keeps the child's own 403; a consent refusal ends like any exhausted ladder.
-        if (!scopeAllowed && targetRoute !== null) {
-          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
-        }
+        if (!scopeAllowed && targetRoute !== null) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
         // A member that was permitted and attempted owns the answer here: the policy refusal
         // belongs to a ladder with no permitted destination left, so lastFailure comes first.
         if (lastFailure) return exhaustedFailure();

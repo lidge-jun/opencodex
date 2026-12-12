@@ -85,6 +85,17 @@ describe("policyDestinations", () => {
     expect(policyDestinations(rows)).toEqual([{ id: "local/model--v2", provider: "local" }]);
   });
 
+  test("keeps a double-dash id beside its base when the suffix is no selector", () => {
+    const rows = [
+      classifyExternalModel({ id: "local/model", owned_by: "local" }),
+      classifyExternalModel({ id: "local/model--v2", owned_by: "local" }),
+    ];
+    expect(policyDestinations(rows)).toEqual([
+      { id: "local/model", provider: "local" },
+      { id: "local/model--v2", provider: "local" },
+    ]);
+  });
+
   test("names account-qualified rows and their effort and fast siblings by policy_id", () => {
     const rows = [
       { id: "work/gpt-5.5", owned_by: "openai", policy_id: "openai/gpt-5.5" },

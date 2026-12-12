@@ -92,6 +92,10 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
         import_offset: String(revision?.size ?? 0),
         import_identity: usageLogIdentityKey(revision),
       });
+      // Consumption held while this store could not be opened belongs to rows already appended to
+      // the ledger, below the offset just taken: the import counts them, so writing them too would
+      // count them twice. Held aliases are not in the ledger and stay.
+      unwritten.clear();
       startImport(store);
     } else if (state === "pending") {
       // An import a previous process did not finish starts over from its staging table.
@@ -449,9 +453,9 @@ function budgetUsageAliases(keyId: string, before: OcxApiKeyBudget, after: OcxAp
  * before and after. `before` and `after` are the config on either side of the migration. Call it
  * once `after` is committed, or adopted for the run when the config cannot be persisted, and never
  * for a projection that may be discarded.
- * A missing store stays missing. Never throws: when the store cannot be written, the aliases are
- * held and retried like unwritten consumption, their keys' budgets read as unavailable meanwhile,
- * and a warning says so.
+ * A missing store is created, so the aliases apply to the history its import then reads. Never
+ * throws: when the store cannot be written, the aliases are held and retried like unwritten
+ * consumption, their keys' budgets read as unavailable meanwhile, and a warning says so.
  */
 export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
   const aliases: KeyUsageAlias[] = [];
@@ -464,9 +468,7 @@ export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after
   }
   if (aliases.length === 0) return;
   statusCache.clear();
-  const store = currentStore(false);
-  // No store in this home: no consumption was recorded under the old identities.
-  if (!store && slot?.failedAt === undefined) return;
+  const store = currentStore(true);
   try {
     if (!store) throw new Error("api-key budget storage unavailable");
     store.addAliases(aliases);

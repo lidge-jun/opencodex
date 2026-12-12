@@ -56,9 +56,12 @@ export function utcDayKey(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-/** The provider name budgets, buckets and routes are compared under. */
+/**
+ * The provider name budgets, buckets and routes are compared under. Lowercased before the base
+ * label, which recognizes its aliases case-sensitively, so `CHATGPT` and `chatgpt` agree.
+ */
 export function budgetProviderKey(provider: string): string {
-  return baseProviderLabel(provider.trim()).toLowerCase();
+  return baseProviderLabel(provider.trim().toLowerCase());
 }
 
 /** The model name budgets, buckets and routes are compared under. */

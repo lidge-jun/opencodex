@@ -185,8 +185,9 @@ function localAdmissionTokenCandidates(
  * applies that key's limits to an internal hop a loopback listener admitted without reading it
  * (#7894). An unrecognized one, such as a hub client key a loopback bind deliberately left out of
  * its admission credentials, is not sent: Chat refuses any credential it cannot resolve.
- * A disabled or expired configured key is never offered: the data plane refuses it like an
- * unknown key, so the ladder takes the first active one instead.
+ * A disabled or expired configured key is never offered, whichever rung holds it (a service token
+ * file can hold a configured key's secret): the data plane refuses it like an unknown key, so the
+ * ladder takes the next credential instead. A token that matches no configured key keeps its place.
  */
 export function selfFetchAdmissionToken(
   config: Pick<OcxConfig, "apiKeys"> | undefined,
@@ -194,7 +195,10 @@ export function selfFetchAdmissionToken(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   const activeKeys = config?.apiKeys?.filter(entry => apiKeyStatus(entry) === "active");
-  const candidates = localAdmissionTokenCandidates(config, env, activeKeys);
+  const inactiveSecrets = new Set((config?.apiKeys ?? [])
+    .filter(entry => apiKeyStatus(entry) !== "active")
+    .flatMap(entry => [entry.key.trim(), ...(entry.pendingRotation ? [entry.pendingRotation.key.trim()] : [])]));
+  const candidates = localAdmissionTokenCandidates(config, env, activeKeys).filter(token => !inactiveSecrets.has(token));
   if (destination.requiresAdmissionToken) return candidates[0];
   return candidates.find(token => resolveDataPlaneAdmissionSecret(token, config ?? {}) !== null);
 }

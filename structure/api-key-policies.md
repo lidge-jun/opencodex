@@ -121,9 +121,18 @@ seconds like the usage-limit envelope in `src/bridge/errors.ts`, is when the des
 the latest reset among the exhausted budgets covering it, in the key's scope and in every scope it
 inherits. It is absent when one of them is a `total` budget, which never resets. A 429 is not used
 because Codex and the SDKs retry it.
+`key_budget_exceeded` is not in the closed Chat code tables of `structure/data-planes/error-detail.md`
+(they mirror `src/lib/client-error-body.ts`): the refusal is built by `admissionModelDeniedBody`
+before any Chat cleanup, so its `code` and `resets_at` reach Chat Completions clients intact.
+An exclusion whose `resetsAt` has passed closes nothing (`exclusionCloses`), so a scope captured at
+authentication and read by a later internal hop reopens with the budget, as a fresh admission would.
+It also closes a serving lane sent under its own wire id when the budget covers the lane's logical
+model, the identity its usage is bucketed under: an xAI Fast request (`grok-4.7-build-fast`) is
+closed by a budget on `grok-4.7` (`xaiOauthFastLogicalModel`). The configured lists keep matching the wire id.
 A combo whose every target the scope skips answers with the refusal of the target that reopens
 first (`earliestReopeningRefusal`): a target closed by a `total` budget decides only when no other
 budget-closed target reopens, and with no target closed by a budget the refusal is a plain scope refusal.
+A JEV combo whose scope leaves it no member to choose answers the same way.
 
 `/v1/models` filters with `resolveAdmissionModelScope(config, admission, { budgets: false })`: a
 model whose budget is exhausted stays listed. The Gemini catalog in `src/server/gemini-inbound.ts`
@@ -206,6 +215,8 @@ increments are held in memory, merged per bucket, and written before the next wr
 read. Until they land, the budgets of the keys they belong to read as `unavailable` and fail
 closed. `add` is one transaction, so a retried write counts nothing twice. Held increments do
 not survive a restart.
+A store created after its first open failed discards the held consumption when it records its import
+offset: those rows were already appended to the ledger, below the offset, so the import counts them.
 Migration aliases `carryApiKeyBudgetUsage` could not write are held the same way, written before
 held increments, and keep their keys' budgets `unavailable` until they land.
 

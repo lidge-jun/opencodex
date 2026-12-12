@@ -55,6 +55,7 @@ import { parseKiroIamOptions } from "../../oauth/kiro-iam-identity-center";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { accountDisplayLabel, emailMaskingEnabled, maskedAccountLabel } from "../../lib/privacy";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { enrichProviderFromCatalog, listKeyLoginProviders } from "../../oauth/key-providers";
 import { deriveProviderPresets } from "../../providers/derive";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -1541,8 +1542,16 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       return jsonResponse({ error: "name or a policy field required" }, 400, req, config);
     }
     // Publish the validated replacement only after every field is accepted.
-    config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
-    saveConfigPreservingClaudeCode(config);
+    const previousKeys = config.apiKeys!;
+    config.apiKeys = previousKeys.map(key => key === existing ? entry : key);
+    try {
+      saveConfigPreservingClaudeCode(config);
+    } catch (error) {
+      // A save refused before publication (a held mutation lock, a failed write) must not leave
+      // an enabled key or a lifted budget live while disk still records the old policy.
+      if (!(error instanceof ConfigWritePublishedError)) config.apiKeys = previousKeys;
+      throw error;
+    }
     reconcileLiveStateStores();
     // Never echo key material from a rename.
     return jsonResponse({

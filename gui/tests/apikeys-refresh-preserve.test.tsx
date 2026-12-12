@@ -323,6 +323,100 @@ test("a budget edit starts from the list the server confirmed, not from a refres
 });
 
 
+test("an older PATCH answer arriving last does not undo a field another section saved since", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const budget = (id: string, limit: number) => ({
+    id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  });
+  const patches: Array<Record<string, unknown>> = [];
+  let answerDisable: (() => void) | undefined;
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) {
+        return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active", budgets: [budget("b1", 10), budget("b2", 20)] }] });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      patches.push(body);
+      const head = { id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt };
+      if (body.disabled === true) {
+        // Committed before the budget edit, so its whole-policy answer still lists both budgets.
+        return new Promise<Response>(resolve => {
+          answerDisable = () => resolve(Response.json({
+            ...head, status: "disabled", disabled: true, budgets: [budget("b1", 10), budget("b2", 20)],
+          }));
+        });
+      }
+      const kept = ((body.budgets ?? []) as Array<{ id: string; limit: number }>).map(entry => budget(entry.id, entry.limit));
+      return Response.json({ ...head, status: "active", ...(kept.length > 0 ? { budgets: kept } : {}) });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    const disable = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Disable");
+    await act(async () => { disable!.click(); });
+    await settle();
+    const removeButtons = () => [...container.querySelectorAll<HTMLButtonElement>(".akp-budget-remove")];
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(removeButtons()).toHaveLength(1);
+
+    await act(async () => { answerDisable!(); });
+    await settle();
+    // The late lifecycle answer sets the status and leaves the budgets the later save confirmed.
+    expect(container.querySelector(".akp-title-row .badge")?.textContent).toBe("Disabled");
+    expect(removeButtons()).toHaveLength(1);
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(patches.at(-1)?.budgets).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
 test("while budget history is importing the page reads the key list again until it completes", async () => {
   const testWindow = new Window({ url: "http://localhost/" });
   const container = testWindow.document.createElement("div");

@@ -67,6 +67,12 @@ export interface PolicyDestination {
 }
 
 /**
+ * The suffixes the server publishes selector rows under: `--fast` (src/server/fast-row.ts) and
+ * `--<effort>` for each declared effort but `none` (src/server/effort-row.ts).
+ */
+const SELECTOR_ROW_SUFFIXES = new Set(["fast", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+
+/**
  * The destinations a key policy can name, from `/v1/models` rows. The server matches a policy
  * against the routed provider and model, so a row counts as its `policy_id` when it has one (an
  * account-qualified `<selector>/<model>` row), else as its `native_id` when published under an
@@ -81,9 +87,11 @@ export function policyDestinations(models: readonly ExternalModelRow[]): PolicyD
     const slashIndex = id.indexOf("/");
     byId.set(id, { id, provider: slashIndex > 0 ? id.slice(0, slashIndex) : model.provider });
   }
-  // A selector row is always published beside its base, so a `--` suffix on a listed id is one.
+  // A selector row is published beside its base under a known suffix; any other `--` id is a model.
   return [...byId.values()].filter(destination => {
     const separator = destination.id.lastIndexOf("--");
-    return separator <= 0 || !byId.has(destination.id.slice(0, separator));
+    return separator <= 0
+      || !SELECTOR_ROW_SUFFIXES.has(destination.id.slice(separator + 2))
+      || !byId.has(destination.id.slice(0, separator));
   });
 }

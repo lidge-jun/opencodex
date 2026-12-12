@@ -131,15 +131,21 @@ function validPendingRotation(value: ApiKeyEntry["pendingRotation"] | unknown): 
 }
 
 /**
- * A key after the server accepted a PATCH. The answer carries its name and whole policy view, and
- * a policy field it omits is cleared; prefix, usage and pending rotation stay as last read.
+ * A key after the server accepted a PATCH. Only the fields that PATCH sent take the server's answer,
+ * a field the answer omits being cleared, and `status` follows a lifecycle edit. Every other field
+ * stays as last read: sections save concurrently, so an older answer must not undo a field another
+ * section saved since.
  */
-function withSavedPolicy(entry: ApiKeyEntry, saved: Partial<ApiKeyEntry>): ApiKeyEntry {
-  const {
-    status: _status, allowedProviders: _providers, allowedModels: _models, allowMeteredComboTargets: _metered,
-    disabled: _disabled, expiresAt: _expiresAt, budgets: _budgets, ...kept
-  } = entry;
-  return { ...kept, ...saved };
+function withSavedPolicy(entry: ApiKeyEntry, saved: Partial<ApiKeyEntry>, sent: { id: string; name?: string } & ApiKeyPolicyPatch): ApiKeyEntry {
+  const fields = Object.keys(sent).filter(field => field !== "id");
+  if ("disabled" in sent || "expiresAt" in sent) fields.push("status");
+  const next = { ...entry } as unknown as Record<string, unknown>;
+  const answer = saved as Record<string, unknown>;
+  for (const field of fields) {
+    if (answer[field] === undefined) delete next[field];
+    else next[field] = answer[field];
+  }
+  return next as unknown as ApiKeyEntry;
 }
 
 /**
@@ -435,16 +441,17 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
         return { ok: false, kind: "rejected", ...(typeof refusal?.error === "string" && refusal.error ? { reason: refusal.error } : {}) };
       }
       if (!res.ok) return { ok: false, kind: "failed" };
+      // Publish the server's answer before the save resolves. An editor that builds its next
+      // change from the whole list (budgets) must never start from the list before this save.
+      const saved = await readJsonIfOk<Partial<ApiKeyEntry>>(res);
+      // Checked after the body is read: the user may have switched targets while it arrived.
       if (currentApiBase.current !== apiBase) {
         invalidateClientResource(keysResourceKey);
         return { ok: true };
       }
-      // Publish the server's answer before the save resolves. An editor that builds its next
-      // change from the whole list (budgets) must never start from the list before this save.
-      const saved = await readJsonIfOk<Partial<ApiKeyEntry>>(res);
       const current = latestKeysData.current;
       if (saved?.id === body.id && typeof saved.name === "string" && current) {
-        const next = { ...current, keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, saved) : key) };
+        const next = { ...current, keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, saved, body) : key) };
         writeSessionListCacheEntry(keysCacheKey, next);
         setClientResourceData(keysResourceKey, next);
       }
