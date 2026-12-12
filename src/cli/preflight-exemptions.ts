@@ -25,6 +25,8 @@ export function skipsCodexShimAutoRestore(command: string | undefined, args: str
   if (command === "lab") return true;
   // Local messaging owns its helpers; even malformed usage must not repair/start anything.
   if (command === "message") return true;
+  // Explicit Antigravity task delegation owns its stdio MCP and CLI subcommands without shim repair.
+  if (command === "agy-task") return true;
   // `resolve` is read-only inspection for embedding shells: a lookup made to populate
   // a consent surface must not trigger a shim repair side effect first.
   if (command === "resolve") return true;

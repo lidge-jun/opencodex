@@ -28,6 +28,15 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     details: ["Remote listeners/tunnels require explicit foreground serve; no daemon start. queued is submission, not processing; never replay an unknown send."],
   },
   {
+    name: "agy-task",
+    usage: "ocx agy-task <status|enable|disable|config|run|mcp> [options]",
+    summary: "Explicitly delegate complete local development tasks to the official Antigravity CLI (`agy acp --sandbox`).",
+    details: [
+      "Opt-in and local-only; disabled by default and separate from the `antigravity-acp` model-routing provider.",
+      "enable/disable/config refuse agent-driven runs (agent_consent_required).",
+    ],
+  },
+  {
     name: "chatgpt",
     usage: "ocx chatgpt <launch|restore|status>",
     summary: "Experimental ChatGPT app-server shim (macOS only, default off).",

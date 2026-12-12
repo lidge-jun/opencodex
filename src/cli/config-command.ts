@@ -301,6 +301,9 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       if (pathSegments(path)[0] === "telemetry") {
         throw new CliUsageError("telemetry cannot be modified via ocx config; use `ocx telemetry enable` or `ocx telemetry disable`", USAGE);
       }
+      if (pathSegments(path)[0] === "agyDelegation") {
+        throw new CliUsageError("agyDelegation cannot be modified via ocx config; use `ocx agy-task enable`, `ocx agy-task disable`, or `ocx agy-task config`", USAGE);
+      }
       // #1835/#1838: the read used to happen OUTSIDE the mutation lock, so a concurrent
       // edit landing between it and the save was reverted by this whole-snapshot write.
       // `mutatePersistedConfig` reruns this callback against the latest validated disk
@@ -392,6 +395,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           delete (rawInput as Record<string, unknown>).telemetry;
           console.warn("Note: ignored telemetry block during config import; use `ocx telemetry` to manage telemetry consent.");
         }
+        if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) && Object.hasOwn(rawInput, "agyDelegation")) {
+          delete (rawInput as Record<string, unknown>).agyDelegation;
+          console.warn("Note: ignored agyDelegation block during config import; use `ocx agy-task` to manage Antigravity task delegation consent.");
+        }
         const imported = validate(rawInput);
         // Do not hold the shared lock while reading stdin. Recheck the live mode and
         // the active client connection, then save in the same synchronous transaction;
@@ -408,7 +415,13 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           } else {
             delete imported.telemetry;
           }
-          requireDedicatedPlaintextTransition(readCliConfigForMutation(), imported);
+          const inLockCurrent = readCliConfigForMutation();
+          if (inLockCurrent.agyDelegation !== undefined) {
+            imported.agyDelegation = structuredClone(inLockCurrent.agyDelegation);
+          } else {
+            delete imported.agyDelegation;
+          }
+          requireDedicatedPlaintextTransition(inLockCurrent, imported);
           saveConfig(imported);
         });
       });
