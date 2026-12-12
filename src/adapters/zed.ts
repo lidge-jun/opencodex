@@ -193,13 +193,22 @@ export function zedEventStream(
         fail(controller, "Zed stream ended inside a partial frame");
         return;
       }
-      if (sawNativeTerminal) emit(controller, nativeTerminalPayload(provider));
-      else fail(controller, "Zed stream ended before completion");
+      // The provider's own terminal event already carries the real finish reason.
+      if (!sawNativeTerminal) fail(controller, "Zed stream ended before completion");
     },
   });
 
   function emit(controller: TransformStreamDefaultController<Uint8Array>, payload: Record<string, unknown>): void {
     controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+  }
+
+  /**
+   * Close a stream whose provider never sent its own terminal event. Once it has, a synthetic
+   * one would follow it, and last-wins delegate parsers would replace a real `length`,
+   * `content_filter` or `MAX_TOKENS` finish reason with a plain stop.
+   */
+  function emitTerminal(controller: TransformStreamDefaultController<Uint8Array>): void {
+    if (!sawNativeTerminal) emit(controller, nativeTerminalPayload(provider));
   }
 
   function fail(controller: TransformStreamDefaultController<Uint8Array>, message: string): void {
@@ -213,7 +222,7 @@ export function zedEventStream(
     if (text.startsWith("data:")) text = text.slice(5).trimStart();
     if (!text || text.startsWith(":") || text.startsWith("event:")) return;
     if (text === "[DONE]") {
-      emit(controller, nativeTerminalPayload(provider));
+      emitTerminal(controller);
       finished = true;
       return;
     }
@@ -231,7 +240,7 @@ export function zedEventStream(
       if (status?.type === "failed" || status?.type === "error") {
         fail(controller, status.message ? scrub(status.message) : "Zed request failed");
       } else if (status?.type === "stream_ended" || status?.type === "completed") {
-        emit(controller, nativeTerminalPayload(provider));
+        emitTerminal(controller);
         finished = true;
       }
       return;

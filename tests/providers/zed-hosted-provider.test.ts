@@ -999,6 +999,17 @@ describe("Zed stream framing", () => {
     ]);
   });
 
+  test("a native terminal event keeps its own finish reason instead of a synthetic stop", async () => {
+    const xai = { choices: [{ delta: {}, finish_reason: "length" }] };
+    const google = { candidates: [{ finishReason: "MAX_TOKENS" }] };
+    for (const [provider, terminal] of [["x_ai", xai], ["google", google]] as const) {
+      for (const end of [`${JSON.stringify({ status: "stream_ended" })}\n`, "data: [DONE]\n", ""]) {
+        const frames = await translate([`${JSON.stringify({ event: terminal })}\n${end}`], provider);
+        expect(frames).toEqual([terminal]);
+      }
+    }
+  });
+
   test("a malformed frame fails the stream instead of being skipped", async () => {
     const frames = await translate([`${JSON.stringify({ event: { type: "ping" } })}\n{not json\n${JSON.stringify({ status: "stream_ended" })}\n`]);
     expect(frames).toEqual([
