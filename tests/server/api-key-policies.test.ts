@@ -519,7 +519,37 @@ describe("API key budgets", () => {
       setSystemTime();
     }
     const entry = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total" }] });
-    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 120, exhausted: false });
+    // The row recorded while the file was unreadable was held, and lands with the next one.
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 240, exhausted: false });
+  });
+
+  test("a failed write is held, closes only its key's budgets, and lands once writes succeed", async () => {
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total" }] });
+    const other = key({ id: "key-two", budgets: [{ id: "b2", metric: "requests", limit: 5, period: "total" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 0, exhausted: false });
+    const add = spyOn(ApiKeyBudgetStore.prototype, "add").mockImplementation(() => {
+      throw new Error("SQLITE_BUSY: database is locked");
+    });
+    try {
+      recordApiKeyUsage(row());
+      // Not written and not forgotten: the budget fails closed instead of reading 0 of 1.
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ exhausted: true, unavailable: true });
+      expect(apiKeyBudgetStatuses(other)[0]).toMatchObject({ used: 0, exhausted: false });
+    } finally {
+      add.mockRestore();
+    }
+    try {
+      setSystemTime(new Date(Date.now() + 10_000));
+      const [status] = apiKeyBudgetStatuses(entry);
+      expect(status).toMatchObject({ used: 1, exhausted: true });
+      expect(status?.unavailable).toBeUndefined();
+    } finally {
+      setSystemTime();
+    }
+    resetApiKeyBudgetRuntime();
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: true });
   });
 
   test("the store registers a file a crash left and its kept sidecars, never a sidecar it found", () => {

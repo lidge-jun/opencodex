@@ -48,6 +48,12 @@ interface StoreSlot {
 
 let slot: StoreSlot | null = null;
 let importRun: Promise<void> | null = null;
+/**
+ * Consumption a failed write could not record, merged per bucket. It is written before anything
+ * newer, and until it is, the budgets of the keys it belongs to read as unavailable. `add` is one
+ * transaction, so a failed attempt wrote nothing and retrying it counts nothing twice.
+ */
+const unwritten = new Map<string, KeyUsageIncrement>();
 /** Per key: its statuses, and the aliases they were read with so recorded rows can be folded in. */
 const statusCache = new Map<string, {
   signature: string;
@@ -184,16 +190,55 @@ export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[]
  * Record one finalized usage row. Called by `persistUsageRow` (src/server/request-log-usage-row.ts)
  * before the row is appended to usage.jsonl, so consumption counts even when the append fails.
  * Never throws: budget accounting must not fail the request it accounts for, nor skip the append.
+ * A write that fails is held and retried, and the key's budgets fail closed until it lands.
  */
 export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
   if (entry.admissionKind !== "configured" || !entry.apiKeyId) return;
+  const store = currentStore(false);
+  // No store in this home: nothing records until a budget creates one.
+  if (!store && slot?.failedAt === undefined) return;
+  let increments: KeyUsageIncrement[] = [];
   try {
-    const store = currentStore(false);
-    if (!store) return;
-    const increments = usageIncrements(entry);
+    increments = usageIncrements(entry);
+    if (!store || !writeUnwritten(store)) throw new Error("api-key budget storage unavailable");
     store.add(increments);
+  } catch {
+    holdUnwritten(increments);
+    statusCache.delete(entry.apiKeyId);
+    return;
+  }
+  try {
     addToCachedStatuses(entry.apiKeyId, increments);
-  } catch { /* storage failure: statuses report the store as unavailable */ }
+  } catch {
+    statusCache.delete(entry.apiKeyId);
+  }
+}
+
+function holdUnwritten(increments: readonly KeyUsageIncrement[]): void {
+  for (const increment of increments) {
+    const bucket = [increment.keyId, increment.day, increment.provider, increment.model].join("\u0000");
+    const held = unwritten.get(bucket);
+    unwritten.set(bucket, held ? {
+      ...held,
+      requests: held.requests + increment.requests,
+      tokens: held.tokens + increment.tokens,
+      costMicroUsd: held.costMicroUsd + increment.costMicroUsd,
+      unpricedRequests: held.unpricedRequests + increment.unpricedRequests,
+    } : { ...increment });
+  }
+}
+
+/** Write the held consumption. Returns whether none is left. */
+function writeUnwritten(store: ApiKeyBudgetStore | null): boolean {
+  if (unwritten.size === 0) return true;
+  if (!store) return false;
+  try {
+    store.add([...unwritten.values()]);
+  } catch {
+    return false;
+  }
+  unwritten.clear();
+  return true;
 }
 
 /**
@@ -275,14 +320,17 @@ export function apiKeyBudgetStatuses(
   const cached = statusCache.get(entry.id);
   if (cached && cached.signature === signature && now < cached.validUntil) return cached.statuses;
   const store = currentStore(true);
-  let unavailable = store === null;
+  // Consumption still held after a failed write is missing from the store, so this key's
+  // budgets cannot be read until it is written.
+  const unrecorded = !writeUnwritten(store) && [...unwritten.values()].some(increment => increment.keyId === entry.id);
+  let unavailable = store === null || unrecorded;
   let aliases: readonly KeyUsageAlias[] | undefined;
   const bucketsBySinceDay = new Map<string | null, readonly KeyUsageBucket[]>();
   const statuses = budgets.map((budget): ApiKeyBudgetStatus => {
     const bounds = budgetPeriodBounds(budget.period, now);
     const base = { ...budget, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt) };
     try {
-      if (!store) throw new Error("api-key budget storage unavailable");
+      if (!store || unrecorded) throw new Error("api-key budget storage unavailable");
       const keyAliases = aliases ??= store.aliases(entry.id);
       const sinceDay = bounds.start === null ? null : utcDayKey(bounds.start);
       let buckets = bucketsBySinceDay.get(sinceDay);
@@ -406,6 +454,7 @@ export function resetApiKeyBudgetRuntime(): void {
   slot?.store?.close();
   slot = null;
   statusCache.clear();
+  unwritten.clear();
 }
 
 /** Test seam: resolves once the running history import, if any, has finished. */

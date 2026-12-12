@@ -194,6 +194,11 @@ with the same micro-dollar sums as a fresh read, so a busy key does not read the
 Statuses cached while the store was unavailable hold no consumption and are dropped instead. A
 store that cannot be opened reports every budget as `unavailable` and exhausted, so the
 covered destinations fail closed, and both reads and recording retry the open after five seconds.
+A row whose write fails, or that arrives while the store cannot be opened, is not dropped: its
+increments are held in memory, merged per bucket, and written before the next write or fresh
+read. Until they land, the budgets of the keys they belong to read as `unavailable` and fail
+closed. `add` is one transaction, so a retried write counts nothing twice. Held increments do
+not survive a restart.
 
 ## Surfaces
 

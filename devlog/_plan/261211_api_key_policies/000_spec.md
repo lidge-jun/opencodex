@@ -164,6 +164,12 @@ alias propre à ce budget, de l'ancien fournisseur (avec tous ses modèles) ou d
 le nouveau. Le budget déplacé continue ainsi de compter les lignes enregistrées sous son ancienne
 identité, et les autres budgets de la clé comptent exactement ce qu'ils comptaient avant.
 
+Une écriture de consommation qui échoue, ou qui arrive pendant que le stockage ne s'ouvre pas, n'est
+pas perdue. Ses incréments sont gardés en mémoire, fusionnés par compartiment, et écrits avant
+l'écriture ou la lecture suivante. Tant qu'ils ne sont pas écrits, les budgets de la clé concernée
+sont indisponibles et ferment ce qu'ils couvrent. L'écriture est une transaction, donc une reprise
+ne compte rien deux fois. Ces incréments ne survivent pas à un redémarrage.
+
 Les états de budget sont mis en cache en mémoire par clé. Chaque enregistrement de la clé met à
 jour son cache en place. Le cache est invalidé par une modification de ses budgets, au début de la
 période suivante et après 60 secondes. Un état mis en cache pendant que le stockage était illisible
