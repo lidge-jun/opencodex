@@ -163,7 +163,7 @@ export function parseGitPorcelainZ(
   return { statuses, truncated };
 }
 
-/** Parse `git diff --cached --raw -z` to map workspace-relative staged paths to their index blob OID. */
+/** Parse `git diff --cached --raw -z` to map workspace-relative staged paths to their index mode + blob OID. */
 export function parseGitDiffCachedRawZ(
   stdout: string,
   workspacePrefix = "",
@@ -176,7 +176,9 @@ export function parseGitDiffCachedRawZ(
     if (!header || !header.startsWith(":")) continue;
     const parts = header.slice(1).split(" ");
     if (parts.length < 5) continue;
+    const dstMode = parts[1] ?? "";
     const dstHash = parts[3] ?? "";
+    const stagedFingerprint = `${dstMode}:${dstHash}`;
     const statusToken = parts[4] ?? "";
     const rawPath1 = tokens[i + 1];
     if (!rawPath1) continue;
@@ -186,13 +188,13 @@ export function parseGitDiffCachedRawZ(
       const rawPath2 = tokens[i + 1];
       if (rawPath2) {
         const path2 = rebaseRepoPathToWorkspace(rawPath2, workspacePrefix, platform);
-        if (path1) staged.set(path1, `SRC:${dstHash}`);
-        if (path2) staged.set(path2, dstHash);
+        if (path1) staged.set(path1, `SRC:${stagedFingerprint}`);
+        if (path2) staged.set(path2, stagedFingerprint);
         i++;
         continue;
       }
     }
-    if (path1) staged.set(path1, dstHash);
+    if (path1) staged.set(path1, stagedFingerprint);
   }
   return staged;
 }

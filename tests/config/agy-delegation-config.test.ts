@@ -1,7 +1,22 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { agyAcpPolicyRefusal } from "../../src/adapters/agy-acp/policy";
 import { resolveAgyDelegationConfig, validateAgyDelegationConfigCandidate } from "../../src/agy-delegation/config";
+import { runAgyTaskCommand } from "../../src/cli/agy-task-command";
+import { loadConfig } from "../../src/config";
 import { configDiagnosticsFromRaw, validateConfigCandidate } from "../../src/config/diagnostics";
+import { armClaudeCodeBaseline, saveConfigPreservingClaudeCode } from "../../src/config/live-reconcile";
+import { getConfigPath } from "../../src/config/paths";
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
 
 describe("agyDelegation config schema, Windows path support, and agy-acp policy preservation", () => {
   test("degrades malformed agyDelegation on load without dropping providers, and rejects invalid writes", () => {
@@ -83,5 +98,44 @@ describe("agyDelegation config schema, Windows path support, and agy-acp policy 
     const remoteRefusal = agyAcpPolicyRefusal({ headers: new Headers(), local: false });
     expect(remoteRefusal?.status).toBe(403);
     expect(remoteRefusal?.code).toBe("agy_acp_local_only");
+  });
+
+  test("preserves initial CLI agyDelegation opt-in across unrelated live proxy config saves", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-live-reconcile-"));
+    tempDirs.push(root);
+    const configDir = join(root, "home");
+    const ws = join(root, "ws");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    const prevHome = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = configDir;
+    try {
+      writeFileSync(
+        getConfigPath(),
+        JSON.stringify({ port: 10100, defaultProvider: "openai", providers: {} }, null, 2),
+        "utf8",
+      );
+      const liveConfig = loadConfig();
+      armClaudeCodeBaseline(liveConfig);
+      const enableCode = await runAgyTaskCommand(["enable", "--workspace", ws, "--mode", "auto", "--json"], {
+        configDir,
+        env: {},
+        stdout: () => {},
+        stderr: () => {},
+      });
+      expect(enableCode).toBe(0);
+
+      liveConfig.codexAutoStart = true;
+      saveConfigPreservingClaudeCode(liveConfig);
+
+      const reloaded = loadConfig();
+      expect(reloaded.codexAutoStart).toBe(true);
+      expect(reloaded.agyDelegation?.enabled).toBe(true);
+      expect(reloaded.agyDelegation?.executionMode).toBe("auto");
+      expect(reloaded.agyDelegation?.allowedWorkspaces).toEqual([realpathSync(ws)]);
+    } finally {
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = prevHome;
+    }
   });
 });

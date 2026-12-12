@@ -1921,15 +1921,32 @@ describe("agy-delegation runner and workspace security", () => {
       expect(commitToUnbornDiff.changedFiles).toEqual(["first.ts", "second.ts"]);
     }
 
-    // 3. Dirty DIR/submodule entry marks snapshot incomplete so diff does not report observed complete.
+    // 3. Index-only executable bit change (core.filemode=false + staged file + update-index --chmod=+x)
+    const modeRepo = join(root, "repo-index-mode");
+    mkdirSync(modeRepo, { recursive: true });
+    for (const args of [["init"], ["config", "user.email", "test@example.com"], ["config", "user.name", "Test"], ["config", "core.filemode", "false"]]) {
+      execFileSync("git", args, { cwd: modeRepo, stdio: "ignore" });
+    }
+    writeFileSync(join(modeRepo, "script.sh"), "#!/bin/sh\necho 1\n");
+    execFileSync("git", ["add", "script.sh"], { cwd: modeRepo, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: modeRepo, stdio: "ignore" });
+    writeFileSync(join(modeRepo, "script.sh"), "#!/bin/sh\necho 2\n");
+    execFileSync("git", ["add", "script.sh"], { cwd: modeRepo, stdio: "ignore" });
+    const modeBefore = await captureGitWorkspaceSnapshot(modeRepo);
+    execFileSync("git", ["update-index", "--chmod=+x", "script.sh"], { cwd: modeRepo, stdio: "ignore" });
+    const modeDiff = await diffGitWorkspaceSnapshots(modeBefore, await captureGitWorkspaceSnapshot(modeRepo));
+    expect(modeDiff.changedFilesStatus).toBe("observed");
+    expect(modeDiff.changedFiles).toContain("script.sh");
+
+    // 4. Dirty DIR/submodule entry marks snapshot incomplete so diff does not report observed complete.
     const dirSnap = join(root, "dir-snap");
     mkdirSync(join(dirSnap, "sub"), { recursive: true });
-    const dirBefore = await captureGitWorkspaceSnapshot(dirSnap, async (_d, args) => {
+    const stubDirGit = (statusLine: string) => async (_d: string, args: readonly string[]) => {
       if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return `${dirSnap}\n`;
       if (args[0] === "rev-parse" && args[1] === "--verify") return "1111111111111111111111111111111111111111\n";
-      if (args[0] === "status") return " M sub/\0";
-      return "";
-    });
+      return args[0] === "status" ? statusLine : "";
+    };
+    const dirBefore = await captureGitWorkspaceSnapshot(dirSnap, stubDirGit(" M sub/\0"));
     expect(dirBefore?.incomplete).toBe(true);
     const dirDiff = await diffGitWorkspaceSnapshots(dirBefore, dirBefore);
     expect(dirDiff.snapshotTruncated).toBe(true);
@@ -1939,16 +1956,11 @@ describe("agy-delegation runner and workspace security", () => {
     expect(dirUnhashed.changedFiles).toEqual([]);
     rmSync(join(dirSnap, "sub"), { recursive: true, force: true });
     writeFileSync(join(dirSnap, "sub"), "file\n", "utf8");
-    const dirToFile = await diffGitWorkspaceSnapshots(dirBefore, await captureGitWorkspaceSnapshot(dirSnap, async (_d, args) => {
-      if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return `${dirSnap}\n`;
-      if (args[0] === "rev-parse" && args[1] === "--verify") return "1111111111111111111111111111111111111111\n";
-      if (args[0] === "status") return " M sub\0";
-      return "";
-    }));
+    const dirToFile = await diffGitWorkspaceSnapshots(dirBefore, await captureGitWorkspaceSnapshot(dirSnap, stubDirGit(" M sub\0")));
     expect(dirToFile.snapshotTruncated).toBe(true);
     expect(dirToFile.changedFiles).toContain("sub");
 
-    // 4. Multibyte UTF-8 prompt > MAX_ACP_PROMPT_BYTES and model drift on set_thought are both rejected.
+    // 5. Multibyte UTF-8 prompt > MAX_ACP_PROMPT_BYTES and model drift on set_thought are both rejected.
     const cfgDir = join(root, "acp-guards-cfg");
     const guardWs = join(root, "acp-guards-ws");
     mkdirSync(cfgDir, { recursive: true });
@@ -1956,11 +1968,7 @@ describe("agy-delegation runner and workspace security", () => {
     const guardCfg = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [guardWs], executionMode: "auto" }, cfgDir);
     const bigChild = new FakeAgyChild();
     attachScriptedAcp(bigChild, () => {});
-    const bigRes = await runAgyDelegatedTask(
-      { task: "한".repeat(61_000), workspace: guardWs },
-      { config: guardCfg, configDir: cfgDir },
-      createRunnerDeps(root, bigChild),
-    );
+    const bigRes = await runAgyDelegatedTask({ task: "한".repeat(61_000), workspace: guardWs }, { config: guardCfg, configDir: cfgDir }, createRunnerDeps(root, bigChild));
     expect(bigRes.status).toBe("invalid_request");
     expect(bigRes.diagnostics.code).toBe("agy_prompt_too_large");
 
@@ -1984,11 +1992,7 @@ describe("agy-delegation runner and workspace security", () => {
         }
       }
     });
-    const driftRes = await runAgyDelegatedTask(
-      { task: "Model drift check", workspace: guardWs, model: "gemini-4-neon", reasoningEffort: "high" },
-      { config: guardCfg, configDir: cfgDir },
-      createRunnerDeps(root, driftChild),
-    );
+    const driftRes = await runAgyDelegatedTask({ task: "Model drift check", workspace: guardWs, model: "gemini-4-neon", reasoningEffort: "high" }, { config: guardCfg, configDir: cfgDir }, createRunnerDeps(root, driftChild));
     expect(driftRes.status).toBe("failed");
     expect(driftRes.diagnostics.code).toBe("agy_model_unconfirmed");
   });
