@@ -54,10 +54,12 @@ Boş çocuk görevi sessizce oluşturulmak yerine spawn reddedilir:
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery or select a native ChatGPT model."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+Düzeltmek için görevi başlatan üst modeli `ocx v2 model-mode <model> v1` ile V1'e sabitleyin ve yeni bir konuşma başlatın, çünkü mevcut konuşma şifreli ajan mesajlarını saklar. Codex App hâlâ eski ayarı kullanıyorsa `ocx sync` çalıştırıp uygulamayı yeniden başlatın. Bu, yerel hedefi değiştirir. Ayrı bir canlı runtime için `ocx v2 off --live` (yalnızca temel modda) ve `ocx v2 model-mode <model> v1 --live` çalıştırın, ardından `ocx v2 status --live --json` ile doğrulayın. Temel modda, Codex'in genel `multi_agent_v2` geçersiz kılması açıkken sabitleme reddedilir; bu yüzden önce `ocx v2 off` çalıştırın. Açık bir `ocx v2 mode` altında sabitleme bu geçersiz kılmayı kapatır, böylece sabitlenmemiş modellerin yeni oturumları da V1 kullanabilir.
 
 HTTP 400 döner ve şifreli metin hiçbir zaman geri yansıtılmaz. Güvenli biçimde
 başarısız olmak bilinçlidir: okunamayan yükü iletmek çocuğa boş talimat verip

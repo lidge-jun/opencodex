@@ -34,10 +34,12 @@ tâche enfant vide :
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery or select a native ChatGPT model."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+Pour corriger, épinglez en V1 le modèle parent qui a lancé la tâche avec `ocx v2 model-mode <model> v1` et ouvrez un nouveau fil, car un fil existant conserve ses messages d'agent chiffrés. Si la Codex App utilise encore l'ancienne configuration, lancez `ocx sync` et redémarrez l'application. Cela modifie la cible locale. Pour un runtime live distinct, lancez `ocx v2 off --live` (mode de base uniquement) et `ocx v2 model-mode <model> v1 --live`, puis vérifiez avec `ocx v2 status --live --json`. En mode de base, l'épinglage est refusé tant que la surcharge globale `multi_agent_v2` de Codex est active : lancez d'abord `ocx v2 off`. Avec un `ocx v2 mode` explicite, l'épinglage désactive cette surcharge, si bien que les nouvelles sessions des modèles non épinglés peuvent aussi utiliser V1.
 
 Le serveur renvoie HTTP 400 sans jamais renvoyer le texte chiffré. Cet échec
 fermé est volontaire : transmettre une charge illisible donnerait à l'enfant

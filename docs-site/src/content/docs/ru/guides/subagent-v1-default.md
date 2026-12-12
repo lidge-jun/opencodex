@@ -28,10 +28,12 @@ v2 нечитаемая зашифрованная задача завершае
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery or select a native ChatGPT model."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+Чтобы исправить, закрепите за V1 родительскую модель, запустившую задачу, командой `ocx v2 model-mode <model> v1` и начните новый тред: существующий тред хранит зашифрованные сообщения агентов. Если Codex App продолжает использовать старую настройку, выполните `ocx sync` и перезапустите приложение. Это меняет локальную цель. Для отдельного live-рантайма выполните `ocx v2 off --live` (только в базовом режиме) и `ocx v2 model-mode <model> v1 --live`, затем проверьте через `ocx v2 status --live --json`. В базовом режиме закрепление отклоняется, пока включено глобальное переопределение `multi_agent_v2` в Codex, поэтому сначала выполните `ocx v2 off`. При явном `ocx v2 mode` закрепление отключает это переопределение, и новые сессии незакреплённых моделей тоже могут использовать V1.
 
 Возвращается HTTP 400, а шифротекст никогда не выдаётся обратно. Отказ
 преднамерен: передача нечитаемых данных дала бы подагенту пустую инструкцию

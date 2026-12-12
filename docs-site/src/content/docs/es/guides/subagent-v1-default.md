@@ -31,10 +31,12 @@ La creación del subagente se rechaza para evitar que reciba una tarea vacía si
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery or select a native ChatGPT model."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+Para recuperarte, fija en V1 el modelo padre que creó la tarea con `ocx v2 model-mode <model> v1` y abre un hilo nuevo, porque un hilo existente conserva sus mensajes de agente cifrados. Si la Codex App sigue usando la configuración anterior, ejecuta `ocx sync` y reinicia la aplicación. Esto cambia el destino local. Para un runtime en vivo independiente, ejecuta `ocx v2 off --live` (solo en modo base) y `ocx v2 model-mode <model> v1 --live`, y confirma con `ocx v2 status --live --json`. En el modo base, la fijación se rechaza mientras la anulación global `multi_agent_v2` de Codex esté activa, así que ejecuta antes `ocx v2 off`. Con un `ocx v2 mode` explícito, la fijación desactiva esa anulación, por lo que las sesiones nuevas de modelos no fijados también pueden usar V1.
 
 La respuesta es HTTP 400 y nunca devuelve el texto cifrado. El rechazo es deliberado: reenviar una carga ilegible entregaría al subagente instrucciones vacías y podría producir una respuesta incorrecta presentada con seguridad.
 
