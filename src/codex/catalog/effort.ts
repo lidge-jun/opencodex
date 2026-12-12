@@ -41,9 +41,10 @@ import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
-import { loadBundledCodexCatalog } from "./bundled";
+import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
+  compareCodexVersions,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -418,9 +419,10 @@ export function ensureUltraReasoningLevel(entry: RawEntry): void {
   entry.supported_reasoning_levels = levels;
 }
 
-/** Derive the installed Codex effort vocabulary from caller-observed bundled catalog bytes. */
+/** Derive the installed Codex effort vocabulary from the observed bundle and its runtime. */
 export function supportedCodexReasoningEffortsFromObservedCatalog(
   catalog: ReadonlyRawCatalog | null,
+  version: string | null = null,
 ): ReadonlySet<string> | null {
   if (!catalog) return null;
   const efforts = new Set<string>();
@@ -433,13 +435,15 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     }
     if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
   }
-  return efforts.size > 0 ? efforts : null;
+  if (!efforts.size) return null;
+  // Codex 0.177 supports persistent_turn_budget before its bundle lists GPT-6.3 Astra.
+  if (compareCodexVersions(version, "0.177.0") >= 0) efforts.add("persistent");
+  return efforts;
 }
 
 export function codexSupportedReasoningEfforts(deps: BundledCatalogDeps = {}): ReadonlySet<string> | null {
-  return supportedCodexReasoningEffortsFromObservedCatalog(
-    deps.observedCatalog !== undefined ? deps.observedCatalog : loadBundledCodexCatalog(deps),
-  );
+  const { observedCatalog, observedVersion } = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
+  return supportedCodexReasoningEffortsFromObservedCatalog(observedCatalog ?? null, observedVersion);
 }
 
 export function clampedDefaultEffort(original: string, surviving: readonly string[]): string {

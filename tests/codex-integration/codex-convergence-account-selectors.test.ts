@@ -38,6 +38,7 @@ import {
 import { getConfigPath, saveConfig } from "../../src/config";
 import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-tiers";
 import type { OcxConfig } from "../../src/types";
+import { recordDiscoveredNativeModels, resetDiscoveredNativeModelsForTests } from "../../src/codex/catalog/discovered-natives";
 import { setBundledCatalogCacheForTests } from "../../src/codex/catalog/bundled";
 import { catalogEntryEfforts } from "../../src/codex/catalog/effort";
 import {
@@ -236,7 +237,8 @@ function seedObservedRuntimeSupport(efforts = ["low", "medium", "high", "xhigh"]
   });
 }
 
-function createCodexRuntimeFixture(efforts = ["low", "medium", "high", "xhigh"]): string {
+function createCodexRuntimeFixture(version = "0.145.0"): string {
+  const efforts = ["low", "medium", "high", "xhigh"];
   const scriptPath = join(root, "codex-runtime-fixture.js");
   const bundled = JSON.stringify({
     models: [{
@@ -247,7 +249,7 @@ function createCodexRuntimeFixture(efforts = ["low", "medium", "high", "xhigh"])
   });
   writeFileSync(scriptPath, [
     'if (process.argv.includes("--version")) {',
-    '  console.log("codex-cli 0.145.0");',
+    `  console.log("codex-cli ${version}");`,
     '} else {',
     `  process.stdout.write(${JSON.stringify(bundled)});`,
     '}',
@@ -265,8 +267,8 @@ function createCodexRuntimeFixture(efforts = ["low", "medium", "high", "xhigh"])
   return commandPath;
 }
 
-function primeCodexRuntimeFixture(): void {
-  process.env.CODEX_CLI_PATH = createCodexRuntimeFixture();
+function primeCodexRuntimeFixture(version?: string): void {
+  process.env.CODEX_CLI_PATH = createCodexRuntimeFixture(version);
   resetCatalogRuntimeStateForTests();
   resetCodexRuntimeResolveCacheForTests();
   resetCodexModelEntitlementCacheForTests();
@@ -1006,6 +1008,28 @@ test("disabled-provider selections cannot delete a foreign row in either writer"
   expect(resync.skippedReason).toBeUndefined();
   expect(resync.catalogWritten).toBe(false);
   expect(readFileSync(catalogPath, "utf8")).toBe(convergenceBytes);
+});
+
+test.each(["convergence", "retained"] as const)("%s restores Persistent from discovery when the CLI bundle predates Astra", async writer => {
+  primeCodexRuntimeFixture("0.177.1");
+  const slug = "gpt-6.3-astra";
+  const astra = { ...nativeEntry(), slug, display_name: "GPT-6.3 Astra", supported_in_api: true,
+    default_reasoning_level: "medium", model_messages: { instructions_template: "Fixture", persistent_turn_budget: { budget_seconds: 60 } },
+    supported_reasoning_levels: [{ effort: "medium", description: "Medium" }, { effort: "persistent", description: "Persistent" }] };
+  try {
+    recordDiscoveredNativeModels([astra], "0.177.1");
+    writeCatalog([nativeEntry(), { ...astra, model_messages: nativeEntry().model_messages,
+      supported_reasoning_levels: astra.supported_reasoning_levels.slice(0, 1) }]);
+    const next = config(false);
+    if (writer === "convergence") await convergeCatalog(next);
+    else expect((await syncCatalogModels(next)).skippedReason).toBeUndefined();
+    const rows = (JSON.parse(readFileSync(catalogPath, "utf8")) as RawCatalog).models;
+    const written = rows?.find(row => row.slug === slug);
+    expect(written?.supported_reasoning_levels).toContainEqual(astra.supported_reasoning_levels[1]);
+    expect(written?.model_messages).toMatchObject({ persistent_turn_budget: { budget_seconds: 60 } });
+  } finally {
+    resetDiscoveredNativeModelsForTests();
+  }
 });
 
 test("convergence clamps clampable rungs but keeps exempt max/ultra on native, routed, and account rows", async () => {
