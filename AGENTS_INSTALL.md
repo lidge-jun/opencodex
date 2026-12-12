@@ -181,11 +181,16 @@ Regression coverage: `tests/server/startup-prompt.test.ts`,
 
 ### Paid OpenAI Batch submission
 
-`ocx batch submit` without `--dry-run` spends the user's OpenAI API credit. It is
-off unless the user sets `openaiBatch.enabled`, and it refuses agent-driven runs
-before reading configuration. Prepare the `--dry-run` preview and read status or
-results, but leave the paid submit to the user's own terminal. Do not unset the
-agent markers or call the Batch API directly to work around this boundary.
+`ocx batch submit` and `ocx batch approve` without `--dry-run` spend the user's
+OpenAI API credit. They require `openaiBatch.enabled` and refuse agent-driven
+runs. An agent can prepare an offline review or dry run and read job status or
+results with authorized credentials. The user runs paid commands in their own
+terminal. For `approve`, the user's OpenCodex configuration supplies the active
+official `openai-apikey` credential. The user checks the reviewed artifact and
+project and chooses Yes at the confirmation, which defaults to No. Keep the
+operator's configuration and key in an OS account or environment separate from
+the preparing agent. Do not unset the agent markers or call the Batch API
+directly to work around this boundary.
 
 ### Pending Codex account validation
 
