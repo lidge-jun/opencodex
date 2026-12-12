@@ -1484,3 +1484,33 @@ export const ABLITERATEDLLM_MODEL_INPUT_MODALITIES: Record<string, string[]> = O
     id, ABLITERATEDLLM_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
   ]),
 );
+
+/**
+ * Atlara's curated chat models (https://api.atlara.ai/v1/model-catalogue, no key needed), checked
+ * 2026-11-30. All eight call tools. Windows are each row's `context_window`; image input follows
+ * each row's `vision` capability.
+ */
+export const ATLARA_MODELS = [
+  "DeepSeek-V4.1-Flash",
+  "NVIDIA-Nemotron-3-Ultra-550B-A55B",
+  "GLM-5.3",
+  "deepseek/deepseek-v4-pro",
+  "moonshotai/kimi-k3.1-pro",
+  "qwen3.5:122b",
+  "gemma4:26b",
+  "meta-llama/llama-4-maverick",
+];
+export const ATLARA_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "DeepSeek-V4.1-Flash": 1_000_000,
+  "NVIDIA-Nemotron-3-Ultra-550B-A55B": 256_000,
+  "GLM-5.3": 1_000_000,
+  "deepseek/deepseek-v4-pro": 1_048_576,
+  "moonshotai/kimi-k3.1-pro": 1_048_576,
+  "qwen3.5:122b": 262_144,
+  "gemma4:26b": 262_144,
+  "meta-llama/llama-4-maverick": 1_048_576,
+};
+const ATLARA_TEXT_ONLY = new Set(["NVIDIA-Nemotron-3-Ultra-550B-A55B", "GLM-5.3", "deepseek/deepseek-v4-pro"]);
+export const ATLARA_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  ATLARA_MODELS.map(id => [id, ATLARA_TEXT_ONLY.has(id) ? ["text"] : ["text", "image"]]),
+);
