@@ -19,19 +19,17 @@ for configuration and snapshot lifetime details.
 
 ### Astra roster upgrade
 
-On the first start after upgrading, existing `subagentModels` lists receive
-`gpt-6-astra` first. The first four unique non-Astra choices are retained and the
-old fifth choice is dropped. If `gpt-5.5` is retained, it moves to the end.
-The previous default list therefore becomes Astra, Sol, Terra, Luna, 5.5.
-An unset legacy list receives the current defaults; an explicit empty legacy list becomes
-`["gpt-6.3-astra"]` after all migrations. Existing Astra entries are not duplicated.
+The version 1 step (stored `subagentModelsVersion < 1`) prepends `gpt-6-astra` to an existing
+`subagentModels` list, keeping the first four unique non-Astra choices (moving `gpt-5.5` to the end)
+and replacing an explicit empty legacy list with `["gpt-6-astra"]`, which later steps advance to
+`["gpt-6.3-astra"]`. An unset legacy list receives the current defaults; existing Astra entries are
+not duplicated.
 
-The current default is `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna`. On the first
-start after upgrading, a stored list is cleaned of retired rows: `gpt-5.6-sol` and
-`gpt-5.6-luna` become `gpt-6-sol` and `gpt-6-luna` in the same position, and every
-other `gpt-5.5` or `gpt-5.6` model is removed. Ids with a `/` (routed
-`provider/model` or account-qualified choices) are left as written. A list that
-held only retired rows receives the current default; an empty list stays empty.
+The current default is `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna`. The version 2 step (`< 2`)
+cleans retired rows: `gpt-5.6-sol` and `gpt-5.6-luna` become `gpt-6-sol` and `gpt-6-luna` in place,
+and every other `gpt-5.5` or `gpt-5.6` model is removed. Ids with a `/` (routed `provider/model` or
+account-qualified choices) are left as written. A list that held only retired rows receives the
+current default; an already-migrated empty list (`subagentModelsVersion >= 1`) stays empty.
 
 GPT-6.1 Sol replaced GPT-6 Sol as the default on September 30, 2026. On the first start
 after that upgrade, a bare `gpt-6-sol` in a stored list becomes `gpt-6.1-sol` in the same

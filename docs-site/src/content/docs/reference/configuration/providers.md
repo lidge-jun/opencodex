@@ -212,8 +212,8 @@ Availability still depends on the upstream account. Native Astra keeps the shipp
 272,000 context, `low` reasoning, and the `low`/`medium`/`high`/`xhigh`/`max`/`ultra` ladder.
 Its Fast catalog description is **2x speed**; that is not the billing multiplier.
 
-Set `providerContextCaps.openai` to `922000` to opt the native group into long context; Astra
-stops at its own **872,000** ceiling. Per-model `providers.openai.modelContextWindows`
+Set `providerContextCaps.openai` to `872000` to opt the native group into long context; Astra
+stops at its **872,000** ceiling. Per-model `providers.openai.modelContextWindows`
 and `modelAutoCompactTokenLimits` can narrow its window and soft compaction budget. For example,
 `modelAutoCompactTokenLimits: { "gpt-6-astra": 700000 }` lowers the long-window default of 784,800.
 An explicit smaller provider cap or target limit still wins, including native-alias combos.
@@ -253,7 +253,7 @@ Codex native models, on `openai-apikey`, and as `openai/gpt-6.2-sol`, `openai/gp
 `openai/gpt-6.3-astra` through OpenRouter (all with Fast routing). Codex defaults to 500,000 tokens
 for Sol and 272,000 for Astra, with an 872,000 opt-in ceiling. The OpenAI API has a 1,050,000-token
 context window with up to 922,000 input and 128,000 output tokens. Codex lists `low` through `ultra`
-(plus `persistent` on GPT-6.3 Astra, Fast only — no Ultrafast) and defaults to `low`; the API supports
+(plus `persistent` on GPT-6.3 Astra when the observed Codex runtime supports it; Fast only — no Ultrafast) and defaults to `low`; the API supports
 `low` through `max`. Kiro, CodeBuddy, Devin, TokenLab, Modelflare and GitHub Copilot also seed these
 models ahead of their own catalogs, mirroring each provider's GPT-6.1 Sol row; no default changes.
 

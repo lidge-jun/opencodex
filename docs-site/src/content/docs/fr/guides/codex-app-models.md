@@ -46,7 +46,7 @@ l'intermédiaire du fournisseur canonique de transfert de la connexion Codex :
 ```
 
 Seuls ce fournisseur, ce point de terminaison et cet identifiant de modèle exacts reçoivent l'instantané de
-capacités Sol épinglé : la fenêtre par défaut est de 272 000 jetons, avec compactage automatique à 244 800. Avec une fenêtre étendue à 922 000 jetons, le compactage passe à 829 800. La ligne reprend aussi l’échelle de
+capacités Sol épinglé : la fenêtre par défaut est de 272 000 jetons, avec compactage automatique à 244 800. Avec une fenêtre étendue à 872 000 jetons, le compactage passe à 784 800. La ligne reprend aussi l’échelle de
 raisonnement native et les métadonnées des outils Codex. OpenCodex vérifie que le compte a accès à `gpt-daybreak-blue-latest`,
 puis envoie le modèle compatible avec `daybreak_blue` le plus récent pour ce compte. Un modèle précis peut être choisi dans les paramètres du fournisseur OpenAI (Codex login). Dans le journal, `wireModel` indique le modèle envoyé.
 `servedModel` indique le modèle déclaré par la réponse si OpenCodex peut l’enregistrer.
@@ -78,7 +78,7 @@ par `codexAccountNamespaces` :
 gpt-5.6-sol                         # route de connexion Codex nue via Pool ou Direct
 <selector>/gpt-5.6-sol              # compte Codex enregistré associé à ce sélecteur
 openai-apikey/gpt-5.6-sol           # clé API
-openai/gpt-daybreak-blue-latest     # ligne personnalisée explicite relayée vers Codex (272 000 par défaut, jusqu’à 922 000)
+openai/gpt-daybreak-blue-latest     # ligne personnalisée explicite relayée vers Codex (272 000 par défaut, jusqu’à 872 000)
 <selector>/gpt-daybreak-blue-latest # identifiant natif qualifié par compte observé, si disponible
 openai-apikey/daybreak-blue-latest  # route à clé API distincte (1 050 000 / 922 000)
 ```
@@ -143,9 +143,9 @@ approximation fondée sur un ancien modèle d'entrée.
 
 | Route | Identifiants du sélecteur et métadonnées du catalogue |
 | --- | --- |
-| Connexion Codex (lignes qualifiées par compte désactivées) | Identifiants natifs non qualifiés comme `gpt-5.6-sol`, `gpt-5.6-terra` et `gpt-5.6-luna` ; Pool ou Direct est choisi avec `codexAccountMode`. Les lignes GPT-5.6 utilisent une fenêtre par défaut de 272 000 jetons, extensible à 922 000. `gpt-6.1-terra` : contexte par défaut 500,000 / étendu 872,000. |
+| Connexion Codex (lignes qualifiées par compte désactivées) | Identifiants natifs non qualifiés comme `gpt-5.6-sol`, `gpt-5.6-terra` et `gpt-5.6-luna` ; Pool ou Direct est choisi avec `codexAccountMode`. Les lignes GPT-5.6 utilisent une fenêtre par défaut de 272 000 jetons, extensible à 872 000. `gpt-6.1-terra` : contexte par défaut 500,000 / étendu 872,000. |
 | Connexion Codex (lignes qualifiées par compte activées avec des sélecteurs admissibles) | Une ligne `<selector>/<native-openai-model>` par sélecteur admissible et modèle natif pris en charge ; chaque ligne utilise exclusivement le compte associé, et les lignes natives non qualifiées sont masquées dans le sélecteur. Les métadonnées natives et les fenêtres de contexte sont préservées. |
-| Connexion Codex (ligne Daybreak transférée explicitement) | `openai/gpt-daybreak-blue-latest` uniquement lorsque l'entrée `customModels` exacte est configurée sur le fournisseur canonique `openai`. OpenCodex vérifie l’accès à Daybreak, envoie le modèle compatible avec Blue sélectionné et utilise l'instantané de capacités Sol épinglé (fenêtre par défaut de 272 000 jetons et compactage à 244 800, ou fenêtre étendue à 922 000 et compactage à 829 800). |
+| Connexion Codex (ligne Daybreak transférée explicitement) | `openai/gpt-daybreak-blue-latest` uniquement lorsque l'entrée `customModels` exacte est configurée sur le fournisseur canonique `openai`. OpenCodex vérifie l’accès à Daybreak, envoie le modèle compatible avec Blue sélectionné et utilise l'instantané de capacités Sol épinglé (fenêtre par défaut de 272 000 jetons et compactage à 244 800, ou fenêtre étendue à 872 000 et compactage à 784 800). |
 | OpenAI (clé API) | Les modèles avec espace de noms comprennent `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, les identifiants virtuels `*-pro` et les alias Daybreak (contexte de 1,050,000 ; entrée maximale de 922,000). `openai-apikey/gpt-6.1-terra` ajoute un contexte de 1,050,000 et une sortie maximale de 128,000. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (1 050 000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |

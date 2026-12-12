@@ -144,7 +144,7 @@ El control del panel de control Codex Auth posee mapas que tienen un campo expl�
 
 `gpt-6-astra` usa la ruta de inicio de sesión de Codex; `openai-apikey/gpt-6-astra` usa su clave API. La disponibilidad sigue dependiendo de la cuenta aguas arriba. Astra nativo conserva los valores predeterminados que envía Codex: 272 000 de contexto, razonamiento `low` y la escalera `low` / `medium` / `high` / `xhigh` / `max` / `ultra`. Su descripción de Fast en el catálogo es **2x velocidad**; no es el multiplicador de facturación.
 
-Establecer `providerContextCaps.openai` a `922000` para optar por el grupo nativo en contexto largo; Astra se detiene en su propio techo **872,000**. Los modelos `providers.openai.modelContextWindows` y `modelAutoCompactTokenLimits` pueden reducir su ventana y su presupuesto de compactación suave. Por ejemplo, `modelAutoCompactTokenLimits: { "gpt-6-astra": 700000 }` reduce el valor predeterminado de la ventana larga de 784.800. Un límite de proveedor explícito más pequeño o límite de destino aún gana, incluidos los combos de alias nativos.
+Establecer `providerContextCaps.openai` a `872000` para optar por el grupo nativo en contexto largo; Astra se detiene en su techo **872,000**. Los modelos `providers.openai.modelContextWindows` y `modelAutoCompactTokenLimits` pueden reducir su ventana y su presupuesto de compactación suave. Por ejemplo, `modelAutoCompactTokenLimits: { "gpt-6-astra": 700000 }` reduce el valor predeterminado de la ventana larga de 784.800. Un límite de proveedor explícito más pequeño o límite de destino aún gana, incluidos los combos de alias nativos.
 
 Sin un límite rígido configurado, el catálogo nativo mantiene el `max_context_window` anunciado separado del `context_window` predeterminado (para Astra, 872 000 frente a 272 000). La compactación usa la ventana predeterminada efectiva. Para asignar 500 000 tokens a un modelo y 300 000 a los demás, establece `providers.openai.contextWindow` a `300000` y `providers.openai.modelContextWindows` a `{ "gpt-6.1-sol": 500000 }`. El valor por modelo anula la ventana del proveedor; `providerContextCaps.openai`, cuando está habilitado, sigue siendo un techo para cada modelo nativo y debe ser al menos `500000` para este ejemplo. La capacidad de cada modelo limita el resultado.
 
@@ -159,7 +159,7 @@ La fila API tiene 1.050.000 contextos, 922.000 entradas máximas, 128.000 salida
 
 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) también está
 disponible como modelo nativo de Codex (`gpt-6.3-astra`, 272.000 predeterminados / techo de
-872.000, `low` hasta `ultra` y `persistent`, solo Fast — sin Ultrafast), en `openai-apikey`
+872.000, `low` hasta `ultra` y `persistent` cuando el runtime Codex observado lo admite, solo Fast — sin Ultrafast), en `openai-apikey`
 (1.050.000 de contexto / 922.000 de entrada / 128.000 de salida, `low` a `max`) y como
 `openai/gpt-6.3-astra` en OpenRouter (con enrutamiento Fast).
 
