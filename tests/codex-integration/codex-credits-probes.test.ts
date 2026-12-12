@@ -183,6 +183,36 @@ describe("main credits publication", () => {
     expect(codexCreditsFor("__main__", "fixture-replacement-identity")).toBeUndefined();
     expect(getAccountQuota("__main__")?.credits?.balance).toBeUndefined();
   });
+
+  test("a slower main balance lookup cannot overwrite a newer published read", async () => {
+    writeMain();
+    let releaseBalance!: (response: Response) => void;
+    const balance = new Promise<Response>(resolve => { releaseBalance = resolve; });
+    let balanceStarted!: () => void;
+    const started = new Promise<void>(resolve => { balanceStarted = resolve; });
+    let whamReads = 0;
+    globalThis.fetch = (async input => {
+      if (String(input).endsWith("/remaining_balance")) {
+        balanceStarted();
+        return balance;
+      }
+      whamReads += 1;
+      return Response.json({
+        plan_type: "team", account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false,
+          ...(whamReads === 1 ? { balance: null } : { balance: "30" }) },
+        spend_control: { reached: false },
+      });
+    }) as typeof fetch;
+    const older = fetchMainAccountInfoSnapshot(true, config());
+    await started;
+    await fetchMainAccountInfoSnapshot(true, config());
+    expect(codexCreditsFor("__main__", "fixture-main-identity")?.balance).toBe("30");
+    releaseBalance(Response.json({ balance: "1" }));
+    await older;
+    expect(codexCreditsFor("__main__", "fixture-main-identity")?.balance).toBe("30");
+    expect(getAccountQuota("__main__")?.credits?.balance).toBe(30);
+  });
 });
 
 describe("pool credits publication", () => {
