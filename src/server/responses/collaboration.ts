@@ -370,6 +370,7 @@ function directCollabSurface(tools: OcxParsedRequest["context"]["tools"]): {
 
 
 export interface MultiAgentGuidanceOptions {
+  config?: OcxConfig;
   multiAgentGuidanceEnabled?: boolean;
   codexAccountNamespace?: string;
   injectionModel?: string;
@@ -424,14 +425,14 @@ export async function resolveEffectiveSubagentRoster(
  * believed. It does not rewrite the file — the row on disk stays whatever the last sync wrote,
  * and `ocx sync` remains what refreshes it.
  */
-async function freshSubagentCatalogEntries(): Promise<RawEntry[]> {
-  const { readCatalog, readCodexCatalogPath, nativeContextLimits } = await import("../../codex/catalog");
+async function freshSubagentCatalogEntries(config?: OcxConfig): Promise<readonly RawEntry[]> {
+  const { readCatalogSnapshot, readCodexCatalogPath, nativeContextLimits } = await import("../../codex/catalog");
   const { applyNativeOpenAiContextOverride } = await import("../../codex/catalog/parsing");
-  const entries = readCatalog(readCodexCatalogPath())?.models ?? [];
+  const entries = readCatalogSnapshot(readCodexCatalogPath())?.models ?? [];
   if (entries.length === 0) return [];
   let limits: ReturnType<typeof nativeContextLimits>;
   try {
-    limits = nativeContextLimits(loadConfig());
+    limits = nativeContextLimits(config ?? loadConfig());
   } catch {
     // An unreadable config must not cost the caller its roster; serve the file as written.
     return entries;
@@ -444,11 +445,11 @@ async function freshSubagentCatalogEntries(): Promise<RawEntry[]> {
 }
 
 /** Reuse one parsed catalog snapshot across every roster projection for this request. */
-async function createRequestScopedSubagentRosterResolver(): Promise<NonNullable<
+async function createRequestScopedSubagentRosterResolver(config?: OcxConfig): Promise<NonNullable<
   MultiAgentGuidanceDeps["resolveEffectiveSubagentRoster"]
 >> {
   const { effectiveSubagentRoster } = await import("../../codex/catalog");
-  const catalogEntries = await freshSubagentCatalogEntries();
+  const catalogEntries = await freshSubagentCatalogEntries(config);
   return (configuredModels, surface) =>
     effectiveSubagentRoster(configuredModels, surface, catalogEntries);
 }
@@ -462,6 +463,7 @@ export async function multiAgentGuidanceText(
 ): Promise<string | null> {
   if (options.multiAgentGuidanceEnabled === false) return null;
   const {
+    config,
     injectionModel,
     injectionEffort,
     codexAccountNamespace,
@@ -508,7 +510,7 @@ export async function multiAgentGuidanceText(
       ...(injectionModel ? [injectionModel] : []),
     ];
     const resolveRoster = deps.resolveEffectiveSubagentRoster
-      ?? await createRequestScopedSubagentRosterResolver();
+      ?? await createRequestScopedSubagentRosterResolver(config);
     const effective = await resolveRoster(configuredForGuidance, "v2");
     // Resolve the roster and preferred roles independently so a bare native can project onto its
     // generated account rows without making an unrelated provider/gpt-* row look equivalent.

@@ -331,6 +331,7 @@ export async function applyFinalRouteRequestNormalization(args: {
 
   {
     const guidance = await multiAgentGuidanceText(parsed, {
+      config,
       multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
       codexAccountNamespace: route.codexAccountNamespace,
       // While the hard lock blocks, a routed request's roster omits native rows.

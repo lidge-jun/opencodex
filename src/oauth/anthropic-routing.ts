@@ -21,7 +21,8 @@ import { getAnthropicResetNearQuota } from "../providers/quota/account-cache";
  */
 import { clearAllAnthropicRatePauses, anthropicRatePolicyFor, classifyAnthropic429, anthropicRetryAfterMs } from "./anthropic-rate-limit-policy";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
-import { captureOAuthAccountSelection, commitOAuthAccountSelection, credentialGeneration, getAccountSet, getAccountCredential, getAccountCredentialWithStatus } from "./store";
+import { captureOAuthAccountSelection, commitOAuthAccountSelection, credentialGeneration, getAccountSet, getAccountCredentialWithStatus, withAuthStoreReadSnapshot } from "./store";
+import type { ProviderAccount, ProviderAccountSet } from "./types";
 import type { OAuthAccessSnapshot } from "./index";
 import { getCachedProviderAccountQuota } from "../providers/quota";
 import { fallbackCodexAccountLogLabel } from "../codex/account-label";
@@ -632,26 +633,41 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   }
 
 
-  /** Background `local-cli` slots with expired access are not pool-eligible (identity adoption risk). */
-  function isPoolCredentialUsable(accountId: string, now: number): boolean {
-    const cred = getAccountCredential(PROVIDER, accountId);
+  /** Whether an already-loaded account may refresh its token inside this snapshot. */
+  function canRefreshAccountInSet(set: ProviderAccountSet, account: ProviderAccount | undefined): boolean {
+    if (!account || account.paused) return false;
+    const cred = account.credential;
     if (!cred) return false;
     if (instance === "anthropic2" && cred.source === "local-cli") return false;
     if (cred.source !== "local-cli") return true;
-    if (canRefreshAnthropicPoolAccount(accountId)) return true;
+    return set.activeAccountId === account.id;
+  }
+
+  /** Background `local-cli` slots with expired access are not pool-eligible (identity adoption risk). */
+  function isAccountCredentialUsableInSet(set: ProviderAccountSet, account: ProviderAccount | undefined, now: number): boolean {
+    const cred = account?.credential;
+    if (!cred) return false;
+    if (instance === "anthropic2" && cred.source === "local-cli") return false;
+    if (cred.source !== "local-cli") return true;
+    if (canRefreshAccountInSet(set, account)) return true;
     return cred.expires > now + REFRESH_SKEW_MS;
   }
 
-  function getEligibleAnthropicAccounts(now = Date.now(), model?: string): string[] {
-    const set = getAccountSet(PROVIDER);
-    if (!set) return [];
+  /** Derive eligible account ids from one already-loaded store snapshot. */
+  function getEligibleAnthropicAccountsInSet(set: ProviderAccountSet, now: number, model?: string): string[] {
     return set.accounts
       .filter(account =>
         account.paused !== true && account.needsReauth !== true
         && !isCooled(account.id, now) && !anthropicRatePauseUntil(account.id, now) && !anthropicFamilyRejected(account.id, model, now)
-        && isPoolCredentialUsable(account.id, now))
+        && isAccountCredentialUsableInSet(set, account, now))
       .map(account => account.id);
   }
+
+  const getEligibleAnthropicAccounts = withAuthStoreReadSnapshot((now: number = Date.now(), model?: string): string[] => {
+    const set = getAccountSet(PROVIDER);
+    if (!set) return [];
+    return getEligibleAnthropicAccountsInSet(set, now, model);
+  });
 
   /**
    * How long a quorum answer may be reused before the store is consulted again.
@@ -698,7 +714,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * account as absent would switch the feature off for the length of the cooldown -- precisely
    * when it is needed.
    *
-   * `isPoolCredentialUsable` is still applied, so the fail-closed background `local-cli` rule
+   * The credential usability check applies the fail-closed background `local-cli` rule
    * holds: an expired background slot is not a quorum and cannot be adopted.
    */
   function hasAnthropicFailoverQuorum(now = Date.now()): boolean {
@@ -713,7 +729,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       let usable = 0;
       for (const account of set.accounts) {
         if (account.paused === true || account.needsReauth === true) continue;
-        if (!isPoolCredentialUsable(account.id, now)) continue;
+        if (!isAccountCredentialUsableInSet(set, account, now)) continue;
         if (++usable >= 2) { value = true; break; }
       }
     }
@@ -777,19 +793,22 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * reset instead of retrying. The reset is the earliest known window reset, and is omitted when
    * any held account's reset is unknown, since that account could reopen first.
    */
-  function anthropicPoolCooldownError(now = Date.now(), decision: AnthropicRouteDecision | null = null, model?: string): AnthropicAccountCooldownError {
+  const anthropicPoolCooldownError = withAuthStoreReadSnapshot((
+    now: number = Date.now(), decision: AnthropicRouteDecision | null = null, model?: string,
+  ): AnthropicAccountCooldownError => {
     const set = getAccountSet(PROVIDER);
     if (!set) return new AnthropicAccountCooldownError(null, decision?.position);
+    const eligible = getEligibleAnthropicAccountsInSet(set, now, model);
     // Once an explicit fallback route has no eligible declared account, selection may use
     // the ordinary pool. Its earliest usable cooldown must determine the advertised wait.
     const fallbackExpanded = decision?.fallback === true
-      && !getEligibleAnthropicAccounts(now, model).some(id => decision.accounts.includes(id));
+      && !eligible.some(id => decision.accounts.includes(id));
     let earliest: number | null = null;
     let allQuota = true;
     let earliestReset: number | null = null;
     let resetsKnown = true;
     for (const account of set.accounts) {
-      if (account.paused === true || account.needsReauth === true || !isPoolCredentialUsable(account.id, now)) continue;
+      if (account.paused === true || account.needsReauth === true || !isAccountCredentialUsableInSet(set, account, now)) continue;
       if (decision && !fallbackExpanded && !decision.accounts.includes(account.id)) continue;
       const hold = anthropicAccountHold(account.id, now, model);
       if (!hold) continue;
@@ -799,10 +818,10 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       if (earliest === null || hold.until < earliest) earliest = hold.until;
     }
     if (earliest === null) return new AnthropicAccountCooldownError(null, decision?.position);
-    const exhausted = allQuota && routeCandidates(getEligibleAnthropicAccounts(now, model), decision).length === 0;
+    const exhausted = allQuota && routeCandidates(eligible, decision).length === 0;
     return new AnthropicAccountCooldownError(Math.max(1, Math.ceil((earliest - now) / 1000)), decision?.position,
       exhausted ? { resetsAt: resetsKnown ? earliestReset : null } : null);
-  }
+  });
 
   /**
    * After an upstream refusal found no replacement: the usage-limit refusal when the pool is
@@ -814,13 +833,12 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return refusal.usageLimit === null ? null : refusal;
   }
 
-  function pickLowestUsage(config: OcxConfig, excludeId: string | undefined, now: number, decision: AnthropicRouteDecision | null = null, model?: string, excludedAccountIds?: ReadonlySet<string>): string | null {
+  function pickLowestUsage(config: OcxConfig, candidates: string[], model?: string): string | null {
     const window = anthropicQuotaWindow(anthropicAccountPoolConfig(config));
-    const unfiltered = routeCandidates(getEligibleAnthropicAccounts(now, model), decision).filter(id => id !== excludeId && !excludedAccountIds?.has(id));
-    const available = window === "weekly" ? unfiltered.filter(id => !exhausted5h(id)
-      || isAnthropicAccountPoolEnabled(config) && anthropicAccountAutoSwitchThreshold(config, id) === 0) : unfiltered;
+    const available = window === "weekly" ? candidates.filter(id => !exhausted5h(id)
+      || isAnthropicAccountPoolEnabled(config) && anthropicAccountAutoSwitchThreshold(config, id) === 0) : candidates;
     const modelAvailable = model ? available.filter(id => !anthropicModelExhausted(id, model)) : available;
-    const availableOrFallback = modelAvailable.length > 0 ? modelAvailable : available.length > 0 ? available : unfiltered;
+    const availableOrFallback = modelAvailable.length > 0 ? modelAvailable : available.length > 0 ? available : candidates;
     // Thresholds are preferences, never eligibility. Keep the old lowest-usage fallback
     // when every candidate is drained, and keep pool-off reactive recovery policy inert.
     const hasKnownUnderThreshold = isAnthropicAccountPoolEnabled(config)
@@ -852,6 +870,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   /** Next eligible Anthropic account in stable order after `afterId` (wrapping). */
   function pickNextFillFirstAnthropicAccount(
     config: OcxConfig,
+    set: ProviderAccountSet,
     afterId: string,
     eligible: string[],
     decision: AnthropicRouteDecision | null,
@@ -865,10 +884,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     if (candidates.length === 0) return null;
     const routeOrder = usesDeclaredRouteOrder(eligible, decision);
     const ordered = routeOrder ? candidates : [...candidates].sort((a, b) => a.localeCompare(b));
-    const set = getAccountSet(PROVIDER);
-    const stableAll = routeOrder ? [...decision!.accounts] : set
-      ? [...set.accounts.map(a => a.id)].sort((a, b) => a.localeCompare(b))
-      : ordered;
+    const stableAll = routeOrder ? decision!.accounts : set.accounts.map(a => a.id).sort((a, b) => a.localeCompare(b));
     const startIdx = stableAll.indexOf(afterId);
     if (startIdx < 0) {
       for (const id of ordered) {
@@ -887,26 +903,28 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return fallback ?? ordered[0] ?? null;
   }
 
-  function pickAlternateAnthropicAccount(
+  const pickAlternateAnthropicAccount = withAuthStoreReadSnapshot((
     config: OcxConfig,
     excludeId: string,
     now: number,
     decision: AnthropicRouteDecision | null,
     model?: string,
     excludedAccountIds?: ReadonlySet<string>,
-  ): string | null {
+  ): string | null => {
     if (!admitted(config)) return null;
+    const set = getAccountSet(PROVIDER);
+    if (!set) return null;
     const strategy = isAnthropicAccountPoolEnabled(config) ? anthropicPoolStrategy(config) : "quota";
-    const eligible = routeCandidates(getEligibleAnthropicAccounts(now, model), decision).filter(id => id !== excludeId && !excludedAccountIds?.has(id));
+    const eligible = routeCandidates(getEligibleAnthropicAccountsInSet(set, now, model), decision).filter(id => id !== excludeId && !excludedAccountIds?.has(id));
     if (strategy === "round-robin" || strategy === "reset-near-weighted") {
       const weightOf = strategy === "reset-near-weighted" ? anthropicResetNearWeightOf(eligible, now) : undefined;
       return peekRoundRobinAccount(poolKey, eligible, stickyLimitForPool(config), weightOf);
     }
     if (strategy === "fill-first") {
-      return pickNextFillFirstAnthropicAccount(config, excludeId, eligible, decision, model);
+      return pickNextFillFirstAnthropicAccount(config, set, excludeId, eligible, decision, model);
     }
-    return pickLowestUsage(config, excludeId, now, decision, model, excludedAccountIds);
-  }
+    return pickLowestUsage(config, eligible, model);
+  });
 
   function anthropicResetNearWeightOf(eligible: readonly string[], now: number) {
     return resetNearWeightOf(eligible, id => getAnthropicResetNearQuota(PROVIDER, id, now), now);
@@ -934,25 +952,16 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * Fill-first: keep eligible active under threshold; otherwise advance to the next
    * eligible id in stable sorted order after the current active (wrapping).
    */
-  function pickFillFirstAnthropicAccount(config: OcxConfig, now: number, decision: AnthropicRouteDecision | null, model?: string): string | null {
-    const eligible = routeCandidates(getEligibleAnthropicAccounts(now, model), decision);
+  function pickFillFirstAnthropicAccount(
+    config: OcxConfig, set: ProviderAccountSet, eligible: string[], decision: AnthropicRouteDecision | null, model?: string,
+  ): string | null {
     if (eligible.length === 0) return null;
 
-    const set = getAccountSet(PROVIDER);
-    const active = set?.activeAccountId;
-    if (active && eligible.includes(active) && (!model || !anthropicModelExhausted(active, model)) && isActiveUnderFillFirstThreshold(config, active, model)) {
+    const active = set.activeAccountId;
+    if (eligible.includes(active) && (!model || !anthropicModelExhausted(active, model)) && isActiveUnderFillFirstThreshold(config, active, model)) {
       return active;
     }
-
-    if (!active || !set) {
-      const ordered = usesDeclaredRouteOrder(eligible, decision) ? eligible : [...eligible].sort((a, b) => a.localeCompare(b));
-      for (const id of ordered) {
-        if (isActiveUnderFillFirstThreshold(config, id, model)) return id;
-      }
-      return ordered[0] ?? null;
-    }
-
-    return pickNextFillFirstAnthropicAccount(config, active, eligible, decision, model);
+    return pickNextFillFirstAnthropicAccount(config, set, active, eligible, decision, model);
   }
 
   /**
@@ -961,6 +970,8 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    */
   function pickUnboundStrategyAccount(
     config: OcxConfig,
+    set: ProviderAccountSet,
+    eligible: string[],
     now: number,
     decision: AnthropicRouteDecision | null,
     model?: string,
@@ -969,7 +980,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     if (strategy === "quota") return null;
 
     if (strategy === "round-robin" || strategy === "reset-near-weighted") {
-      const eligible = routeCandidates(getEligibleAnthropicAccounts(now, model), decision);
       const limit = stickyLimitForPool(config);
       const headroom = model ? eligible.filter(id => !anthropicModelExhausted(id, model)) : eligible;
       const candidates = headroom.length ? headroom : eligible;
@@ -980,7 +990,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     }
 
     if (strategy === "fill-first") {
-      const picked = pickFillFirstAnthropicAccount(config, now, decision, model);
+      const picked = pickFillFirstAnthropicAccount(config, set, eligible, decision, model);
       if (!picked) return null;
       return { accountId: picked, reason: "fill-first" };
     }
@@ -992,13 +1002,13 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * Resolve which Anthropic OAuth account should serve this session.
    * When the pool is disabled, retain the active account unless the operator paused it.
    */
-  function resolveAnthropicAccountForSession(
+  const resolveAnthropicAccountForSession = withAuthStoreReadSnapshot((
     sessionKey: string | null | undefined,
     config: OcxConfig,
-    now = Date.now(),
+    now: number = Date.now(),
     decision: AnthropicRouteDecision | null = null,
     model?: string,
-  ): AnthropicAccountSelection {
+  ): AnthropicAccountSelection => {
     if (!admitted(config)) return { accountId: null, reason: "none", routePosition: decision?.position };
     const set = getAccountSet(PROVIDER);
     if (!set || set.accounts.length === 0) return { accountId: null, reason: "none", ...(decision ? { routePosition: decision.position } : {}) };
@@ -1014,13 +1024,13 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
         : null;
     }
 
-    const eligible = routeCandidates(getEligibleAnthropicAccounts(now, model), decision);
+    const eligible = routeCandidates(getEligibleAnthropicAccountsInSet(set, now, model), decision);
     if (eligible.length === 0) {
       // Pause, removal and reauthentication are not cooldown evidence. Classify only
       // usable members of this strict route (or the ordinary pool after fallback widens).
       const recoverable = set.accounts.filter(account =>
         (!decision || decision.fallback || decision.accounts.includes(account.id))
-        && account.paused !== true && account.needsReauth !== true && isPoolCredentialUsable(account.id, now));
+        && account.paused !== true && account.needsReauth !== true && isAccountCredentialUsableInSet(set, account, now));
       const cooled = recoverable.length > 0 && recoverable.every(account => isCooled(account.id, now) || anthropicRatePauseUntil(account.id, now) || anthropicFamilyRejected(account.id, model, now));
       if (cooled || decision) return { accountId: null, reason: cooled ? "all-cooled" : "none", routePosition: decision?.position };
     }
@@ -1053,9 +1063,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     if (key) {
       const affined = sessionAffinity.get(key, set, now);
       if (affined && now - affined.lastUsedAt <= AFFINITY_IDLE_TTL_MS) {
-        const stillThere = set.accounts.some(a => a.id === affined.accountId && a.paused !== true && a.needsReauth !== true);
-        const stillUsable = stillThere && !isCooled(affined.accountId, now)
-          && isPoolCredentialUsable(affined.accountId, now);
+        const affinedAccount = set.accounts.find(a => a.id === affined.accountId && a.paused !== true && a.needsReauth !== true);
+        const stillUsable = affinedAccount !== undefined && !isCooled(affined.accountId, now)
+          && isAccountCredentialUsableInSet(set, affinedAccount, now);
         if (stillUsable && eligible.includes(affined.accountId) && (!model || !anthropicModelExhausted(affined.accountId, model))) {
           sessionAffinity.set(key, { ...affined, lastUsedAt: now }, set);
           return { accountId: affined.accountId, reason: "affinity", routePosition: decision?.position };
@@ -1078,7 +1088,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       }
     }
 
-    const strategyPick = pickUnboundStrategyAccount(config, now, decision, model);
+    const strategyPick = pickUnboundStrategyAccount(config, set, eligible, now, decision, model);
     if (strategyPick) {
       return { accountId: strategyPick.accountId, reason: strategyPick.reason, routePosition: decision?.position };
     }
@@ -1100,7 +1110,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
         accountId = set.activeAccountId;
         reason = "active";
       } else {
-        const picked = pickLowestUsage(config, undefined, now, decision, model);
+        const picked = pickLowestUsage(config, eligible, model);
         if (picked) {
           accountId = picked;
           reason = activeOk && picked === set.activeAccountId ? "active" : "lowest-usage";
@@ -1113,7 +1123,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       accountId = set.activeAccountId;
       reason = "active";
     } else {
-      const picked = pickLowestUsage(config, set.activeAccountId, now, decision, model);
+      const picked = pickLowestUsage(config, eligible.filter(id => id !== set.activeAccountId), model);
       if (picked) {
         accountId = picked;
         reason = "only-eligible";
@@ -1126,7 +1136,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     }
 
     return { accountId, reason, routePosition: decision?.position };
-  }
+  });
 
   /** Shared local refusal policy for Responses and native Messages after asynchronous waits. */
   async function resolveAnthropicDispatchAccountId(
@@ -1207,9 +1217,8 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     // presence-only recovery must not silently reactivate round-robin/fill-first merely
     // because those dormant values remain in config. The quota picker is the neutral
     // recovery policy already used by the default strategy.
-    const next = isAnthropicAccountPoolEnabled(config)
-      ? pickAlternateAnthropicAccount(config, failedAccountId, now, decision, model, excludedAccountIds)
-      : pickLowestUsage(config, failedAccountId, now, null, model, excludedAccountIds);
+    const next = pickAlternateAnthropicAccount(config, failedAccountId, now,
+      isAnthropicAccountPoolEnabled(config) ? decision : null, model, excludedAccountIds);
     if (!next) {
       console.warn(`[${instance}-pool] ${decision ? `route:#${decision.position} ` : ""}no eligible replacement; returning ${status}`);
       return null;
@@ -1448,12 +1457,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    */
   function canRefreshAnthropicPoolAccount(accountId: string): boolean {
     const set = getAccountSet(PROVIDER);
-    if (set?.accounts.find(account => account.id === accountId)?.paused) return false;
-    const cred = getAccountCredential(PROVIDER, accountId);
-    if (!cred) return false;
-    if (instance === "anthropic2" && cred.source === "local-cli") return false;
-    if (cred.source !== "local-cli") return true;
-    return set?.activeAccountId === accountId;
+    if (!set) return false;
+    const account = set.accounts.find(row => row.id === accountId);
+    return canRefreshAccountInSet(set, account);
   }
 
   // Pause changes eligibility, not health. Do not reset cooldowns or cancel sent turns.

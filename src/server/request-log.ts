@@ -24,7 +24,7 @@ import {
   responsesCompletionError,
   upstreamErrorMessageFromPayload,
 } from "../lib/errors";
-import { CODEX_CONFIG_PATH, readRootTomlString } from "../codex/paths";
+import { CODEX_CONFIG_PATH, readCachedRootTomlString } from "../codex/paths";
 import type { CodexAffinityMove, CodexAffinityReason } from "../codex/routing";
 import type { CodexAuthContext } from "../codex/auth-context";
 import { readCodexCatalogPath } from "../codex/catalog";
@@ -1006,12 +1006,7 @@ export function requestLogSpeedLabel(serviceTier: string | undefined): string | 
 }
 
 export function readConfiguredCodexServiceTier(): string | undefined {
-  try {
-    if (!existsSync(CODEX_CONFIG_PATH)) return undefined;
-    return readRootTomlString(readFileSync(CODEX_CONFIG_PATH, "utf-8"), "service_tier") ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return readCachedRootTomlString(CODEX_CONFIG_PATH, "service_tier") ?? undefined;
 }
 
 export function catalogModelSupportsServiceTier(modelId: string, serviceTier: string | undefined): boolean | undefined {
