@@ -372,6 +372,9 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   if (!parsed) return printUsageError(stderr);
 
   if (parsed.subcommand === "mcp") {
+    if ((parsed.allowedWorkspaces.length > 0 || parsed.binaryPath !== undefined) && isAgentDriven(env)) {
+      return rejectAgentDrivenMutation(false, env, stdout, stderr);
+    }
     try {
       const serve = deps.serveMcp ?? (async opts => (await import("../agy-delegation/mcp-server")).serveAgyDelegationMcp(opts));
       await serve({

@@ -110,17 +110,12 @@ function withLockMutex<T>(configDir: string, fn: (statePath: string) => T): T {
   try {
     db.exec("PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE");
     txOpen = true;
-    const result = fn(statePath);
-    db.exec("COMMIT");
-    txOpen = false;
-    return result;
-  } catch (error) {
+    return fn(statePath);
+  } finally {
     if (txOpen) {
       try { db.exec("ROLLBACK"); } catch { /* close below releases the OS lock */ }
       txOpen = false;
     }
-    throw error;
-  } finally {
     try { db.close(); } catch { /* ignore */ }
   }
 }
@@ -218,9 +213,17 @@ function prepareLockReconciliation(
   const pendingReleases = localPendingReleases.get(configDir);
   const clearedTaintIds = new Set<string>();
   if (taints) {
+    const stateEntryIds = new Set(state.entries.map(e => e.id));
     for (const [id, info] of taints) {
-      // Only a taint durably published as unconfirmed_cleanup can be cleared by a subsequent resetEpoch advance.
-      if (id !== options.excludeTaintId && info.persisted && info.resetEpoch !== null && info.resetEpoch < state.resetEpoch) {
+      // Only a taint durably published as unconfirmed_cleanup and no longer present in state.entries
+      // (i.e. actually removed by a reset, not spared by a targeted expectedEntries reset) can be cleared.
+      if (
+        id !== options.excludeTaintId
+        && info.persisted
+        && info.resetEpoch !== null
+        && info.resetEpoch < state.resetEpoch
+        && !stateEntryIds.has(id)
+      ) {
         clearedTaintIds.add(id);
       }
     }

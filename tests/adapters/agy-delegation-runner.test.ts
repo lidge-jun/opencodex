@@ -1934,6 +1934,16 @@ describe("agy-delegation runner and workspace security", () => {
     const dirDiff = await diffGitWorkspaceSnapshots(dirBefore, dirBefore);
     expect(dirDiff.snapshotTruncated).toBe(true);
     expect(dirDiff.changedFilesStatus).toBe("unavailable");
+    rmSync(join(dirSnap, "sub"), { recursive: true, force: true });
+    writeFileSync(join(dirSnap, "sub"), "file\n", "utf8");
+    const dirToFile = await diffGitWorkspaceSnapshots(dirBefore, await captureGitWorkspaceSnapshot(dirSnap, async (_d, args) => {
+      if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return `${dirSnap}\n`;
+      if (args[0] === "rev-parse" && args[1] === "--verify") return "1111111111111111111111111111111111111111\n";
+      if (args[0] === "status") return " M sub\0";
+      return "";
+    }));
+    expect(dirToFile.snapshotTruncated).toBe(true);
+    expect(dirToFile.changedFiles).toContain("sub");
 
     // 4. Multibyte UTF-8 prompt > MAX_ACP_PROMPT_BYTES and model drift on set_thought are both rejected.
     const cfgDir = join(root, "acp-guards-cfg");

@@ -496,9 +496,70 @@ describe("ocx agy-task CLI and MCP server", () => {
       const after = readConfigDiagnostics({ passive: true });
       expect(after.config.agyDelegation?.enabled).toBe(false);
       expect(after.config.agyDelegation?.executionMode).toBe("default");
+
+      // Importing a config with agyDelegation when persisted config has none must not introduce agyDelegation.
+      saveConfig({ port: 10100, defaultProvider: "openai", providers: validProviders as never });
+      const importWithoutPersisted = await handleConfigCommand(["import", importPath, "--yes"]);
+      expect(importWithoutPersisted).toBe(0);
+      expect(readConfigDiagnostics({ passive: true }).config.agyDelegation).toBeUndefined();
     } finally {
       if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = prevHome;
     }
+  });
+
+  test("rejects agent-driven mcp --allow-workspace and --agy-bin overrides while allowing plain mcp", async () => {
+    const root = makeTempDir("agy-mcp-consent-");
+    const ws = join(root, "ws");
+    mkdirSync(ws, { recursive: true });
+    let served = 0;
+    const baseDeps = {
+      configDir: root,
+      env: { OPENCODEX_HOME: root, CODEX_THREAD_ID: "thread-1" },
+      serveMcp: async () => { served += 1; },
+      stdout: () => {},
+      stderr: () => {},
+    };
+    expect(await runAgyTaskCommand(["mcp", "--allow-workspace", ws], baseDeps)).toBe(1);
+    expect(await runAgyTaskCommand(["mcp", "--agy-bin", "C:\\fake\\agy.exe"], baseDeps)).toBe(1);
+    expect(served).toBe(0);
+    expect(await runAgyTaskCommand(["mcp"], baseDeps)).toBe(0);
+    expect(served).toBe(1);
+  });
+
+  test("preserves persisted taint across targeted expectedEntries reset on another workspace until unfiltered reset", async () => {
+    const root = makeTempDir("agy-targeted-taint-");
+    const wsA = join(root, "ws-a");
+    const wsB = join(root, "ws-b");
+    mkdirSync(wsA, { recursive: true });
+    mkdirSync(wsB, { recursive: true });
+    const { acquireCrossProcessSlot, clearUnconfirmedDelegationLocks } = await import("../../src/agy-delegation/lock");
+    const slotA = acquireCrossProcessSlot(root, 2, wsA, process.platform);
+    const slotB = acquireCrossProcessSlot(root, 2, wsB, process.platform);
+    expect(slotA.ok).toBe(true);
+    expect(slotB.ok).toBe(true);
+    if (!slotA.ok || !slotB.ok) throw new Error("expected both slots");
+    slotA.markChildLaunched();
+    slotB.markChildLaunched();
+    slotA.markCleanupUnconfirmed();
+    slotB.markCleanupUnconfirmed();
+
+    const state = JSON.parse(readFileSync(join(root, "agy-delegation-locks", "active.json"), "utf8")) as {
+      entries: Array<{ id: string; status: "admitted" | "child_launched" | "unconfirmed_cleanup"; workspacePath: string }>;
+    };
+    const entryA = state.entries.find(e => e.workspacePath.toLowerCase() === wsA.toLowerCase())!;
+
+    // Targeted reset targeting only wsA must not clear wsB's persisted taint.
+    const targeted = clearUnconfirmedDelegationLocks(root, { expectedEntries: [{ id: entryA.id, status: entryA.status }] });
+    expect(targeted.clearedCount).toBe(1);
+    expect(targeted.retainedActiveCount).toBe(1);
+    expect(acquireCrossProcessSlot(root, 2, wsB, process.platform)).toEqual({ ok: false, reason: "workspace_busy" });
+
+    // Unfiltered reset removes wsB's entry and clears its taint so wsB can be acquired again.
+    const full = clearUnconfirmedDelegationLocks(root);
+    expect(full.clearedCount).toBe(1);
+    const slotB2 = acquireCrossProcessSlot(root, 2, wsB, process.platform);
+    expect(slotB2.ok).toBe(true);
+    if (slotB2.ok) slotB2.release();
   });
 });

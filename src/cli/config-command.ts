@@ -415,13 +415,13 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           } else {
             delete imported.telemetry;
           }
-          const persistedAgyDelegation = readConfigDiagnostics({ passive: true }).config.agyDelegation ?? current.agyDelegation;
-          if (persistedAgyDelegation !== undefined) {
-            imported.agyDelegation = structuredClone(persistedAgyDelegation);
+          const inLockCurrent = readCliConfigForMutation();
+          if (inLockCurrent.agyDelegation !== undefined) {
+            imported.agyDelegation = structuredClone(inLockCurrent.agyDelegation);
           } else {
             delete imported.agyDelegation;
           }
-          requireDedicatedPlaintextTransition(readCliConfigForMutation(), imported);
+          requireDedicatedPlaintextTransition(inLockCurrent, imported);
           saveConfig(imported);
         });
       });

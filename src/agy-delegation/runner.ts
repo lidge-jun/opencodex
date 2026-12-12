@@ -993,6 +993,7 @@ async function driveDelegationSession(params: {
   let sessionId: string | undefined;
   let state: AcpConfigOption[] = [];
   let selectedModel: string | undefined;
+  let requestedModelValue: string | undefined;
   let prompting = false;
   let settled = false;
   let sawFrame = false;
@@ -1119,12 +1120,9 @@ async function driveDelegationSession(params: {
   const confirmModelBeforePrompt = (): boolean => {
     const modelSelector = findSelector(state, "model");
     selectedModel = modelSelector.ok ? currentSelection(modelSelector.selector)?.value : undefined;
-    if (request.model) {
-      const matched = modelSelector.ok ? matchValue(modelSelector.selector.values, [request.model]) : { ok: false as const };
-      if (!matched.ok || selectedModel !== matched.value.value) {
-        finish("failed", "agy_model_unconfirmed", "Antigravity CLI changed or dropped the requested model before prompting.");
-        return false;
-      }
+    if (request.model && (!requestedModelValue || selectedModel !== requestedModelValue)) {
+      finish("failed", "agy_model_unconfirmed", "Antigravity CLI changed or dropped the requested model before prompting.");
+      return false;
     }
     return true;
   };
@@ -1185,6 +1183,7 @@ async function driveDelegationSession(params: {
         finish("invalid_request", "agy_model_not_offered", "The requested model is not offered by this Antigravity CLI.");
         return;
       }
+      requestedModelValue = matched.value.value;
       if (currentSelection(modelSelector.selector)?.value !== matched.value.value) {
         sendRequest("set_model", id => setConfigOptionFrame(id, sessionId!, modelSelector.selector.id, matched.value.value));
         return;

@@ -383,7 +383,8 @@ export async function diffGitWorkspaceSnapshots(
       && afterEntry.worktreeDigest !== "UNREADABLE"
       && beforeEntry.worktreeDigest !== "DIR"
       && afterEntry.worktreeDigest !== "DIR";
-    const digestChanged = bothHashed && beforeEntry.worktreeDigest !== afterEntry.worktreeDigest;
+    const dirTransition = (beforeEntry.worktreeDigest === "DIR") !== (afterEntry.worktreeDigest === "DIR");
+    const digestChanged = dirTransition || (bothHashed && beforeEntry.worktreeDigest !== afterEntry.worktreeDigest);
     if (statusChanged || stagedChanged || digestChanged) {
       changed.add(path);
     }
