@@ -41,6 +41,7 @@
   "advisor-web-search.test.ts": "advisor",
   "codex-launcher-endpoint.test.ts": "codex-integration",
     "t3code-client.test.ts": "clients",
+    "desktop-copilot-client.test.ts": "clients",
     "t3code-client-lifecycle.test.ts": "clients",
   "fix-jsonc-cr-comments.test.ts": "lib",
   "definite-overflow-verdict.test.ts": "lib",

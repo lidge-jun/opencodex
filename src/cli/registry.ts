@@ -564,6 +564,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "Droid exports documented customModels for settings.json; use integration client enable --client droid for a journaled write.",
       "Gentle Shell uses its persistent selected home; use integration client enable --client gentle-shell for a journaled write, or Pi for link/shared homes.",
       "T3 Code exports providerInstances.opencodex for settings.json, a Claude provider instance routed through the proxy; use integration client enable --client t3code for a journaled write.",
+      "GitHub Copilot Desktop App exports reference JSON only; use integration client enable --client github-copilot-app for the journaled SQLite write.",
       "The config never contains a real key; it carries a documented env reference or a non-secret loopback placeholder.",
       "The destination path is printed for merging by hand — ocx never writes your real client config.",
       "Hermes and Command Code accept --model-names alias|routed; explicit naming uses a passive cached roster and can refuse while cold or stale. Omission keeps the existing routed export flow without changing managed policy.",

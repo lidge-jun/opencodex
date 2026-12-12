@@ -32,12 +32,16 @@ export const FILE_INTEGRATION_CLIENTS = [
   "workbuddy-ai",
   "gentle-shell",
   "t3code",
+  "github-copilot-app",
 ] as const;
 
 export const INTEGRATION_REFUSAL_REASONS: ReadonlySet<string> = new Set<IntegrationRefusalReason>([
   "not_installed",
   "conflict",
   "unsafe",
+  "copilot_linked_sessions",
+  "copilot_active_models",
+  "copilot_unsafe_settings",
   "non_loopback",
   "superseded_store",
   "drift_requires_confirm",
@@ -74,6 +78,8 @@ const PLAN_SCHEMA_PATHS = new Set([
   "customModels.*",
   "modelConfigs.customModels.*",
   "providerInstances.opencodex",
+  "model_providers.opencodex",
+  "provider_models.opencodex",
   // ZCode reads its providers from a second file; a plan for it publishes that
   // file's templates, and a path missing here is rejected as an invalid preview.
   "config.providerConfigRules.providerRules.[providerId=opencodex]",

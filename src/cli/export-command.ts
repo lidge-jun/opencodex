@@ -170,11 +170,14 @@ export async function handleExportCommand(argv: string[], deps: ExportCommandDep
     const force = takeFlag(args, "--force");
     const out = takeOption(args, "--out");
     rejectArgs(args, USAGE);
+    if (client === "github-copilot-app" && out !== undefined && (force || !out.toLowerCase().endsWith(".json"))) {
+      throw new CliUsageError("Copilot Desktop export can only create a new .json reference file; use the managed integration to write data.db.", USAGE);
+    }
 
     const spec = EXPORT_CLIENTS[client];
     const root = await runtimeBaseUrl(deps);
     let built: { document: unknown; text: string };
-    if (modelNames !== undefined || client === "pi" || client === "t3code" || client === "raycast" || client === "droid" || client === "qoder" || client === "qoder-cn" || client === "workbuddy" || client === "workbuddy-ai") {
+    if (modelNames !== undefined || client === "pi" || client === "t3code" || client === "github-copilot-app" || client === "raycast" || client === "droid" || client === "qoder" || client === "qoder-cn" || client === "workbuddy" || client === "workbuddy-ai") {
       // The dial address alone cannot distinguish a wildcard authenticated bind
       // from loopback. Let the live server resolve its admission/listener policy;
       // saved config can differ from the process serving this request.
@@ -229,7 +232,7 @@ export async function handleExportCommand(argv: string[], deps: ExportCommandDep
       "",
       ...(out !== undefined ? [`Wrote ${out}`] : []),
       `Destination: ${destination}`,
-      "Merge this generated configuration into that file; do not replace it.",
+      client === "github-copilot-app" ? "Reference only; this JSON is not a SQLite database." : "Merge this generated configuration into that file; do not replace it.",
       `Before launching: ${spec.exportHint}`,
       `${modelCount} model${modelCount === 1 ? "" : "s"}; ${modelsWithoutLimits} omit context limits (the client applies its own defaults).`,
     ]);

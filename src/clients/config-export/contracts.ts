@@ -265,6 +265,8 @@ export interface ExportContext {
    * default root, exactly as before.
    */
   document?: unknown;
+  /** Read-only model IDs still referenced by non-archived client sessions (e.g. Copilot Desktop App). */
+  activeSessionModels?: readonly string[];
 }
 
 /** Namespaced model selector to one of that model's declared reasoning efforts. */

@@ -419,3 +419,9 @@ committing it.
   plate carrying a white "T3" glyph. **Not masked:** two neutral inks on an opaque plate, the
   plated case `qoder.svg` and `omo.svg` already record, so masking would fill the tile and
   discard the glyph. As an image it reads on both surfaces.
+
+## GitHub Copilot Desktop App
+
+- `github-copilot-color.svg` — reused without modification from the existing
+  GitHub Copilot provider asset in this repository (`8dc2dea9`). The artwork
+  uses a single dark ink, so the client mark is masked to follow the theme.

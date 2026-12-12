@@ -43,6 +43,16 @@ function reasonKey(reason: string | undefined): TKey {
   return "integrations.error.generic";
 }
 
+/** Shared by previews and write-time refusals, which may arrive after a valid preview. */
+export function copilotRefusalKey(reason: string | undefined): TKey | undefined {
+  switch (reason) {
+    case "copilot_linked_sessions": return "integrations.plan.refusal.copilotLinkedSessions";
+    case "copilot_active_models": return "integrations.plan.refusal.copilotActiveModels";
+    case "copilot_unsafe_settings": return "integrations.plan.refusal.copilotUnsafeSettings";
+    default: return undefined;
+  }
+}
+
 /**
  * Reasons whose localized copy REPLACES the server's message rather than
  * accompanying it.
@@ -116,9 +126,11 @@ export function describeAsideProfileOutcome(t: Translate, row: AsideProfileOutco
 export function describeIntegrationRefusalParts(t: Translate, refusal: {
   reason?: string; message?: string; clientId: string; snapshotPath?: string; residual?: boolean;
 }): string {
-  const message = LOCALIZED_REASONS.has(refusal.reason ?? "")
-    ? t(reasonKey(refusal.reason), { client: refusal.clientId })
-    : refusal.message || t(reasonKey(refusal.reason));
+  const copilotKey = copilotRefusalKey(refusal.reason);
+  const message = copilotKey ? t(copilotKey)
+    : LOCALIZED_REASONS.has(refusal.reason ?? "")
+      ? t(reasonKey(refusal.reason), { client: refusal.clientId })
+      : refusal.message || t(reasonKey(refusal.reason));
   if (refusal.snapshotPath) {
     // A dead end the user cannot finish by hand is worse than no rollback at
     // all, so the path rides along whenever the server sent one.

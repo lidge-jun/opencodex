@@ -94,6 +94,10 @@ import { buildQoderClientConfig, summarizeQoder, buildQoderContribution, qoderCo
 export { buildQoderClientConfig, qoderConfigPath, qoderHomeDir, type QoderGeneratedConfig } from "./config-export/qoder";
 import { buildT3CodeClientConfig, summarizeT3Code, buildT3CodeContribution, t3codeApplyRefusal, t3codeConfigPath } from "./config-export/t3code";
 export { buildT3CodeClientConfig, t3codeConfigPath, t3codeHomeDir, type T3CodeGeneratedConfig } from "./config-export/t3code";
+import {
+  buildGithubCopilotAppClientConfig as buildCopilotApp,
+  buildGithubCopilotAppContribution, githubCopilotAppApplyRefusal, githubCopilotAppConfigPath, summarizeGithubCopilotApp,
+} from "./config-export/github-copilot-app";
 
 
 
@@ -1845,6 +1849,19 @@ export const EXPORT_CLIENTS: Record<ExportClientId, ExportClientSpec> = {
     summarize: summarizeT3Code,
     validateApply: t3codeApplyRefusal,
     buildContribution: buildT3CodeContribution,
+    loopbackOnly: true,
+  },
+  "github-copilot-app": {
+    id: "github-copilot-app",
+    filename: "github-copilot-app-provider.json",
+    destination: () => githubCopilotAppConfigPath(),
+    apiKeyEnv: "",
+    exportHint: "Reference JSON only; never copy it over data.db. Use integration client enable --client github-copilot-app for the journaled SQLite write.",
+    build: buildCopilotApp,
+    format: "json",
+    summarize: summarizeGithubCopilotApp,
+    validateApply: githubCopilotAppApplyRefusal,
+    buildContribution: buildGithubCopilotAppContribution,
     loopbackOnly: true,
   },
 };

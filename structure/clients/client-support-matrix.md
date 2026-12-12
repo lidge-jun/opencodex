@@ -30,6 +30,7 @@ fields, reviewed claims and linked tests. Generation fails when one no longer ho
   A field marked `perModel` (OpenCode's per-model `provider.npm` / `package` overrides) is the one
   exception to "every matched entry carries it": entries may inherit the provider default, but the
   fixture must contain at least one explicit override, which the direct-Chat fixture model provides.
+  A `jsonKey` reads a protocol field from a JSON-encoded SQLite column in the Copilot Desktop App reference export.
 - Rows whose client picks the endpoint (ZCode, Raycast) and native/gateway rows are curated. Each keeps a
   source anchor; the client-selected rows also pin the exporter file's sha256, so any edit asks for a
   fresh review.
